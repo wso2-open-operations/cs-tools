@@ -1160,7 +1160,14 @@ is keyed by the case id, and `Trigger.Record` is `case`.
   case team's own lead), with every ABT list in Cc by day. An unknown
   `unassignedLeads` value is logged and read as `shift_leads`. The ABT lead pool
   is found by team type when `teams.abts` is empty; entity-service compares
-  `team.type` lower-cased, so a synced `CRE-ABT` matches `cre-abt`.
+  `team.type` lower-cased, so a synced `CRE-ABT` matches `cre-abt`. When that
+  read finds no lead (an entity-service from before the lower-cased match, or a
+  type stored with spaces around it, which `lower()` does not trim; prod on 17
+  Nov and 11 Dec: every "Team leads" rung -- R2's LEVEL_2, U1's LEVEL_1 -- went
+  to the heads while `isABT` still routed the case as on an ABT),
+  `abtLeadsByKey` reads the catalogue's teams by key and keeps the leads whose
+  type matches as `isABT` compares it (trimmed, any case), logged as "found the
+  leads by team key" (`TestABTLeadPool_*`).
   `TestNoCRECaseCallsTheHeadsFirst` pins, for every shift, ABT and no ABT, both
   modes, that a head is never a chain's first call; with nobody below at all the
   heads' calls stay held (`Safety.CallHeadsWithoutLowerTiers`, off).

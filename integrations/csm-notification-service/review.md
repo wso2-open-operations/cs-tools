@@ -173,3 +173,8 @@ review catches it too.
 - [ ] Work that retires state under a key a newer run reuses (same key, same wake members) is
       serialised with that newer run, or checks it still holds the run it read before each write: an
       SME stop already under way deleted the replacement ladder and its calls.
+- [ ] A rung that selects people by a value entity-service filters on (team type, role) still
+      resolves when entity-service matches it differently from this service — the ABT lead pool
+      asked for `cre-abt` by type, an entity-service that compared type case-sensitively missed
+      the synced `CRE-ABT`, and every "Team leads" rung went straight to the heads while `isABT`
+      (an `EqualFold` in Go) still routed the case as on an ABT.
