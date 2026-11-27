@@ -1593,6 +1593,12 @@ type ProjectDetailsView struct {
 	// onboarding. Nil when no owner is assigned — most projects, since only
 	// onboarding-enabled projects have one. Populated by every data source.
 	OnboardingOwner *PersonRef `json:"onboardingOwner"`
+	// OnboardingPackagePrice is what the customer paid for the project's
+	// onboarding (the total price of its "WSO2 Onboarding Services" opportunity
+	// line). Internal callers only: it is nil for a customer, and for a project
+	// with no priced onboarding line. It is a bare number because the stored
+	// line has no currency. Postgres data sources only; nil on ServiceNow.
+	OnboardingPackagePrice *float64 `json:"onboardingPackagePrice"`
 	// VerificationEnabled gates the Pending Verification feature for this
 	// project -- see domain.Project.VerificationEnabled's own doc comment.
 	VerificationEnabled bool `json:"verificationEnabled"`
