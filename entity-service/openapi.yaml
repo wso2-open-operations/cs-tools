@@ -25231,6 +25231,18 @@ components:
             onboarding-enabled projects have one.
           allOf:
             - $ref: '#/components/schemas/PersonRef'
+        onboardingPackagePrice:
+          type: number
+          nullable: true
+          description: >
+            What the customer paid for the project's onboarding: the total price of
+            its "WSO2 Onboarding Services" opportunity line. Internal callers only
+            (null for a customer, including WSO2 staff reading through the customer
+            portal). Null when no priced onboarding line is linked to the project.
+            The stored line carries no currency, so this is a bare number. When
+            several lines are linked, a live one wins over an ended one, then the
+            earliest start (the line the onboarding window follows), then for ended
+            lines the latest end. Postgres data sources only; null on ServiceNow.
 
     ProjectView:
       type: object
