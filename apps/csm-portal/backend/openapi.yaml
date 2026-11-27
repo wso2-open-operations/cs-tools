@@ -26256,6 +26256,16 @@ components:
                 The WSO2 staff member assigned to lead this project's onboarding. Null
                 when no owner is assigned (most projects, since it is only set for
                 onboarding-enabled projects).
+            onboardingPackagePrice:
+              type: number
+              nullable: true
+              description: >
+                What the customer paid for the project's onboarding (the total price
+                of its "WSO2 Onboarding Services" opportunity line), passed through
+                from the entity service, which sends it to internal callers only. A
+                bare number: the stored line carries no currency. Null when no priced
+                onboarding line is linked to the project. Only meaningful when
+                onboardingStatus indicates onboarding is enabled.
             onboardingStartDate:
               type: string
               format: date-time
