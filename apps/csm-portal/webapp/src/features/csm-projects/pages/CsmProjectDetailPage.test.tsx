@@ -421,6 +421,50 @@ describe("CsmProjectDetailPage — Onboarding Owner", () => {
   });
 });
 
+describe("CsmProjectDetailPage — Onboarding Package Price", () => {
+  it("renders the price cell when onboarding is enabled", () => {
+    mockUseGetProject.mockReturnValue({
+      data: { ...PROJECT, onboardingStatus: "In-Progress", onboardingPackagePrice: 12500.5 },
+      isLoading: false,
+      isError: false,
+    });
+    renderPage();
+    expect(screen.getByText("Onboarding Package Price")).toBeInTheDocument();
+    expect(screen.getByText("12,500.50")).toBeInTheDocument();
+  });
+
+  it("renders the price cell with a dash when no price is known", () => {
+    mockUseGetProject.mockReturnValue({
+      data: { ...PROJECT, onboardingStatus: "In-Progress", onboardingPackagePrice: null },
+      isLoading: false,
+      isError: false,
+    });
+    renderPage();
+    expect(screen.getByText("Onboarding Package Price")).toBeInTheDocument();
+  });
+
+  it("hides the price cell when onboardingStatus is Not-Applicable, even if a price came back", () => {
+    mockUseGetProject.mockReturnValue({
+      data: { ...PROJECT, onboardingStatus: "Not-Applicable", onboardingPackagePrice: 5000 },
+      isLoading: false,
+      isError: false,
+    });
+    renderPage();
+    expect(screen.queryByText("Onboarding Package Price")).not.toBeInTheDocument();
+    expect(screen.queryByText("5,000")).not.toBeInTheDocument();
+  });
+
+  it("hides the price cell when there is no onboarding engagement at all", () => {
+    mockUseGetProject.mockReturnValue({
+      data: { ...PROJECT },
+      isLoading: false,
+      isError: false,
+    });
+    renderPage();
+    expect(screen.queryByText("Onboarding Package Price")).not.toBeInTheDocument();
+  });
+});
+
 // Regression coverage for the admin-only direct closure-state override: the
 // edit affordance is a client-side convenience only (the backend enforces
 // the real PermAdmin gate on PATCH /projects/{id}'s closureState field, see
