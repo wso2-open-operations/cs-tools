@@ -1208,6 +1208,8 @@ func (d *Dispatcher) dispatchByType(ctx context.Context, record eventbus.Record,
 		return d.handleWorkaroundProvided(ctx, env.Payload)
 	case events.TypeCaseTypeChanged:
 		return d.handleCaseTypeChanged(ctx, env.Payload)
+	case events.TypeCaseGithubIssueCreated:
+		return d.handleCaseGithubIssueCreated(ctx, env.Payload)
 	case events.TypeIncidentCreated:
 		return d.handleIncidentCreated(ctx, record, env.EntityID, env.Payload)
 	case events.TypeIncidentAssigned:
@@ -1975,6 +1977,26 @@ func (d *Dispatcher) handleCaseTypeChanged(ctx context.Context, raw json.RawMess
 	if d.slaEngine != nil {
 		d.slaEngine.ReviseClocks(ctx, p.CaseID, p.Priority, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.Product, p.Team, p.NewType, p.NewEngagementType)
 	}
+	return nil
+}
+
+// handleCaseGithubIssueCreated accepts case.github_issue_created, which
+// entity-service publishes for a P0 issue only, and, for now, only logs it.
+// The intended reaction is a call to the on-duty engineer of the issue's
+// product (the product's rota in the Team Schedule, through the same paging
+// ladder incidents use); that needs the product-to-rota mapping to be
+// decided and configured first, and is deliberately not wired yet. The type
+// is accepted now so entity-service can start publishing without this
+// consumer dead-lettering every event. No claim/release: there is no side
+// effect to repeat. Logs ids only, never the filer's email.
+func (d *Dispatcher) handleCaseGithubIssueCreated(ctx context.Context, raw json.RawMessage) error {
+	var p events.CaseGithubIssueCreatedPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return fmt.Errorf("dispatch: decode case.github_issue_created payload: %w", err)
+	}
+	slog.InfoContext(ctx, "dispatch: case.github_issue_created received, paging reaction not configured yet",
+		"caseId", p.CaseID, "caseNumber", p.CaseNumber, "severity", p.Severity, "product", p.Product,
+		"issueRepo", p.IssueRepo, "issueNumber", p.IssueNumber, "priorityLevel", p.PriorityLevel)
 	return nil
 }
 

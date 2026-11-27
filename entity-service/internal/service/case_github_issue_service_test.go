@@ -18,11 +18,14 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -68,9 +71,11 @@ func (f *fakeCGIRepo) SetCaseGithubIssueNumber(_ context.Context, _ string, n in
 	return true, nil
 }
 
-// fakeCaseSvcForIssue supplies only what this service reads: the case's state.
+// fakeCaseSvcForIssue supplies what this service reads: the case's state,
+// and for the event, the view's other fields when a test sets view.
 type fakeCaseSvcForIssue struct {
 	state domain.CaseState
+	view  *domain.CaseView
 	err   error
 }
 
@@ -79,6 +84,11 @@ func (f *fakeCaseSvcForIssue) GetCaseByID(context.Context, string) (domain.CaseV
 		return domain.CaseView{}, f.err
 	}
 	st := f.state
+	if f.view != nil {
+		cv := *f.view
+		cv.State = &st
+		return cv, nil
+	}
 	return domain.CaseView{State: &st}, nil
 }
 
@@ -92,7 +102,30 @@ func cgiRequest() domain.CreateCaseGithubIssueRequest {
 }
 
 func cgiService(gh githubIssueCreator, repo caseGithubIssueRepo, state domain.CaseState) CaseGithubIssueService {
-	return NewCaseGithubIssueService(gh, repo, &fakeCaseSvcForIssue{state: state}, DefaultGithubLabels())
+	return NewCaseGithubIssueService(gh, repo, &fakeCaseSvcForIssue{state: state}, DefaultGithubLabels(), nil)
+}
+
+// cgiCaseView is a case with everything the event carries filled in.
+func cgiCaseView() *domain.CaseView {
+	sev := domain.CaseSeverityCritical
+	typ := "case"
+	return &domain.CaseView{
+		ID:             cgiCaseID,
+		Number:         "CS0000001",
+		InternalID:     "WSO2-1000",
+		Subject:        "Gateway returns 502 under load",
+		Severity:       &sev,
+		Type:           &typ,
+		ProjectDetails: &domain.EntityRef{ID: "p1", Name: "Project One"},
+		AccountDetails: &domain.AccountRef{ID: "a1", Name: "Acme", CreTeam: &domain.EntityRef{ID: "t1", Name: "Team Nova"}},
+		DeployedProductDetails: &domain.DeployedProductRef{
+			Product: &domain.EntityRef{ID: "pr1", Name: "Choreo"},
+		},
+	}
+}
+
+func cgiServiceWithPublisher(gh githubIssueCreator, repo caseGithubIssueRepo, publisher caseGithubIssuePublisher) CaseGithubIssueService {
+	return NewCaseGithubIssueService(gh, repo, &fakeCaseSvcForIssue{state: domain.CaseStateOpen, view: cgiCaseView()}, DefaultGithubLabels(), publisher)
 }
 
 func cgiMappedRepo() *fakeCGIRepo {
@@ -243,5 +276,106 @@ func TestCreateCaseGithubIssue_ClosedCaseIsRefused(t *testing.T) {
 	}
 	if gh.calls != 0 {
 		t.Errorf("filed an issue for a closed case")
+	}
+}
+
+// THE EVENT. Filing a P0 issue announces it on the bus, keyed by the case,
+// so the on-duty engineer for the product can be paged. Published only
+// after the case is linked, carrying what a consumer needs to route and to
+// show.
+func TestCreateCaseGithubIssue_PublishesCaseGithubIssueCreated(t *testing.T) {
+	gh, repo, pub := &fakeIssueCreator{}, cgiMappedRepo(), &fakePublisher{}
+	ctx := auth.WithIdentity(context.Background(), auth.Identity{UserEmail: "engineer@example.com"})
+	req := cgiRequest()
+	label, level := "Type/Bug", "Priority/Immediate(P0)"
+	req.IssueTypeLabel, req.PriorityLevel = &label, &level
+
+	if _, err := cgiServiceWithPublisher(gh, repo, pub).CreateCaseGithubIssue(ctx, req); err != nil {
+		t.Fatalf("CreateCaseGithubIssue: %v", err)
+	}
+	if len(pub.sent) != 1 {
+		t.Fatalf("published %d events, want 1", len(pub.sent))
+	}
+	got := pub.sent[0]
+	if got.Type != events.TypeCaseGithubIssueCreated || got.EntityID != cgiCaseID {
+		t.Fatalf("published %s keyed by %q, want %s keyed by the case", got.Type, got.EntityID, events.TypeCaseGithubIssueCreated)
+	}
+	var p events.CaseGithubIssueCreatedPayload
+	if err := json.Unmarshal(got.Payload, &p); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	want := events.CaseGithubIssueCreatedPayload{
+		CaseID: cgiCaseID, CaseNumber: "CS0000001", WSO2CaseID: "WSO2-1000",
+		CaseTitle: "Gateway returns 502 under load", CaseType: "CASE", Severity: "CRITICAL",
+		Product: "Choreo", Team: "Team Nova", ProjectID: "p1", AccountID: "a1",
+		IssueURL: "https://github.com/wso2/choreo/issues/42", IssueNumber: 42, IssueRepo: "wso2/choreo",
+		Reason: "default", IssueTypeLabel: "Type/Bug", PriorityLevel: "Priority/Immediate(P0)",
+		FiledByEmail: "engineer@example.com",
+	}
+	if p != want {
+		t.Errorf("payload = %+v\nwant      %+v", p, want)
+	}
+}
+
+// P0 ONLY. The event pages someone, and only an immediate-attention issue
+// warrants that: P1..P3 and a Patch (no priority at all) publish nothing.
+func TestCreateCaseGithubIssue_OnlyP0Publishes(t *testing.T) {
+	cases := map[string]*string{
+		"P0":           strPtr("Priority/Immediate(P0)"),
+		"P0 lowercase": strPtr("priority/immediate(p0)"),
+		"P1":           strPtr("Priority/High(P1)"),
+		"P2":           strPtr("Priority/Medium(P2)"),
+		"P3":           strPtr("Priority/Low(P3)"),
+		"no priority":  nil,
+	}
+	for name, level := range cases {
+		t.Run(name, func(t *testing.T) {
+			gh, repo, pub := &fakeIssueCreator{}, cgiMappedRepo(), &fakePublisher{}
+			req := cgiRequest()
+			req.PriorityLevel = level
+			if _, err := cgiServiceWithPublisher(gh, repo, pub).CreateCaseGithubIssue(context.Background(), req); err != nil {
+				t.Fatalf("CreateCaseGithubIssue: %v", err)
+			}
+			want := strings.HasPrefix(name, "P0")
+			if got := len(pub.sent) == 1; got != want {
+				t.Errorf("published = %v, want %v (%d events)", got, want, len(pub.sent))
+			}
+			if repo.linkedTo != 42 {
+				t.Errorf("issue not linked as usual: %d", repo.linkedTo)
+			}
+		})
+	}
+}
+
+// cgiP0Request is a request that qualifies for the event.
+func cgiP0Request() domain.CreateCaseGithubIssueRequest {
+	req := cgiRequest()
+	req.PriorityLevel = strPtr("Priority/Immediate(P0)")
+	return req
+}
+
+// An orphaned issue (filed, not linked) is not announced: a consumer paging
+// someone must be able to reach the issue from the case.
+func TestCreateCaseGithubIssue_LinkFailurePublishesNothing(t *testing.T) {
+	gh, repo, pub := &fakeIssueCreator{}, cgiMappedRepo(), &fakePublisher{}
+	repo.linkErr = errors.New("connection refused")
+	if _, err := cgiServiceWithPublisher(gh, repo, pub).CreateCaseGithubIssue(context.Background(), cgiP0Request()); err == nil {
+		t.Fatal("want an error")
+	}
+	if len(pub.sent) != 0 {
+		t.Errorf("published %d events for an unlinked issue", len(pub.sent))
+	}
+}
+
+// The publish is best effort: the issue exists and is linked, so a bus
+// failure must not fail the request (a retry would file a duplicate).
+func TestCreateCaseGithubIssue_PublishFailureDoesNotFailTheRequest(t *testing.T) {
+	gh, repo := &fakeIssueCreator{}, cgiMappedRepo()
+	resp, err := cgiServiceWithPublisher(gh, repo, &failingPublisher{}).CreateCaseGithubIssue(context.Background(), cgiP0Request())
+	if err != nil {
+		t.Fatalf("CreateCaseGithubIssue: %v", err)
+	}
+	if resp.Issue.Number != 42 || repo.linkedTo != 42 {
+		t.Errorf("issue not filed and linked as usual: %+v, linked %d", resp.Issue, repo.linkedTo)
 	}
 }

@@ -127,6 +127,16 @@ const (
 	// TypeProjectContactRegistered is published when a membership moves into
 	// REGISTERED; csm-notification-service sends the Welcome email.
 	TypeProjectContactRegistered Type = "project_contact.registered"
+	// TypeCaseGithubIssueCreated is published once a **P0** GitHub issue
+	// has been filed from a case (POST /cases/{id}/github-issues) and the
+	// case is linked to it; an issue of any other priority, or with none,
+	// publishes nothing. It is the trigger for paging the product's
+	// on-duty engineer about the issue; csm-notification-service owns that
+	// reaction (which product maps to which rota, and the call itself).
+	// This service only publishes the fact and what it knows: the case,
+	// its severity and product, the issue, and who filed it. See
+	// CaseGithubIssueCreatedPayload. Keyed by the case id.
+	TypeCaseGithubIssueCreated Type = "case.github_issue_created"
 )
 
 // Envelope is the wire shape of every record on the case-events topic.
@@ -320,6 +330,46 @@ type CaseAcknowledgedPayload struct {
 	// carries a severity, so csm-notification-service uses this to render a
 	// dedicated ack card with no severity line instead of "Unknown".
 	CaseType string `json:"caseType,omitempty"`
+}
+
+// CaseGithubIssueCreatedPayload is the Payload shape for
+// TypeCaseGithubIssueCreated. Published for a P0 issue only, after the
+// issue exists AND the case is linked to it, never before: a consumer that pages someone must be able
+// to open the issue from the case. Both implementations of
+// CaseGithubIssueService publish it, so a caller cannot tell them apart.
+//
+// Severity is the raw uppercase severity string (e.g. "CRITICAL"), the same
+// value CaseAcknowledgedPayload.Severity carries, "" when the case has none.
+// Product is the deployed product's display name (caseProductName) and is
+// the key a consumer is expected to route on; IssueRepo ("owner/repo") is
+// carried for display, not routing, since several products share one
+// repository. FiledByEmail is the signed-in person who filed the issue, ""
+// for a machine caller. No Recipients: the reaction is a page, not a mail.
+type CaseGithubIssueCreatedPayload struct {
+	CaseID     string `json:"caseId"`
+	CaseNumber string `json:"caseNumber,omitempty"`
+	// WSO2CaseID — see CommentAddedPayload's own doc comment.
+	WSO2CaseID string `json:"wso2CaseId,omitempty"`
+	CaseTitle  string `json:"caseTitle,omitempty"`
+	CaseType   string `json:"caseType,omitempty"`
+	Severity   string `json:"severity,omitempty"`
+	Product    string `json:"product,omitempty"`
+	// Team is the account's CRE team display name (caseTeamName).
+	Team      string `json:"team,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	AccountID string `json:"accountId,omitempty"`
+	// IssueURL/IssueNumber/IssueRepo identify the GitHub issue just filed.
+	IssueURL    string `json:"issueUrl"`
+	IssueNumber int    `json:"issueNumber"`
+	IssueRepo   string `json:"issueRepo"`
+	// Reason is the CaseGithubIssueReason the issue was filed under
+	// ("default", "migration", "rd_ticket").
+	Reason string `json:"reason,omitempty"`
+	// IssueTypeLabel/PriorityLevel are the labels the caller chose, as
+	// given; "" when not chosen.
+	IssueTypeLabel string `json:"issueTypeLabel,omitempty"`
+	PriorityLevel  string `json:"priorityLevel,omitempty"`
+	FiledByEmail   string `json:"filedByEmail,omitempty"`
 }
 
 // WorkaroundProvidedPayload is the Payload shape for

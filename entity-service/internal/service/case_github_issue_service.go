@@ -65,11 +65,16 @@ type caseGithubIssueService struct {
 	repo    caseGithubIssueRepo
 	caseSvc caseStateReader
 	labels  GithubLabels
+	// publisher announces the filed issue (case.github_issue_created); nil
+	// publishes nothing. See publishCaseGithubIssueCreated.
+	publisher caseGithubIssuePublisher
 }
 
-// NewCaseGithubIssueService constructs the native implementation.
-func NewCaseGithubIssueService(gh githubIssueCreator, repo caseGithubIssueRepo, caseSvc caseStateReader, labels GithubLabels) CaseGithubIssueService {
-	return &caseGithubIssueService{gh: gh, repo: repo, caseSvc: caseSvc, labels: labels}
+// NewCaseGithubIssueService constructs the native implementation. publisher
+// may be nil (no Event Hub configured): the issue is still filed and linked,
+// only the case.github_issue_created event is skipped.
+func NewCaseGithubIssueService(gh githubIssueCreator, repo caseGithubIssueRepo, caseSvc caseStateReader, labels GithubLabels, publisher caseGithubIssuePublisher) CaseGithubIssueService {
+	return &caseGithubIssueService{gh: gh, repo: repo, caseSvc: caseSvc, labels: labels, publisher: publisher}
 }
 
 // CreateCaseGithubIssue implements CaseGithubIssueService.
@@ -123,13 +128,18 @@ func (s *caseGithubIssueService) CreateCaseGithubIssue(ctx context.Context, req 
 			issue.HTMLURL, issue.Number, err)
 	}
 
+	detail := domain.CaseGithubIssueDetail{
+		URL:    issue.HTMLURL,
+		Number: issue.Number,
+		Repo:   owner + "/" + repoName,
+	}
+	// Only once the case is linked: a consumer paging someone about the
+	// issue must find it from the case.
+	publishCaseGithubIssueCreated(ctx, s.publisher, caseView, req, detail)
+
 	return domain.CreateCaseGithubIssueResponse{
 		Message: "GitHub issue created successfully",
-		Issue: domain.CaseGithubIssueDetail{
-			URL:    issue.HTMLURL,
-			Number: issue.Number,
-			Repo:   owner + "/" + repoName,
-		},
+		Issue:   detail,
 	}, nil
 }
 

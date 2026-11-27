@@ -1426,10 +1426,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	case githubClient != nil:
 		// Native: files the issue against GitHub and writes the issue number
 		// onto the case, which is what opens the outbound gate for it.
+		// eventPublisher (nil when Event Hub is off) announces each filed
+		// issue as case.github_issue_created on the shared case topic.
 		caseGithubIssueHandler = handler.NewCaseGithubIssueHandler(
-			service.NewCaseGithubIssueService(githubClient, githubSyncRepo, activeCaseSvc, githubLabelSet))
+			service.NewCaseGithubIssueService(githubClient, githubSyncRepo, activeCaseSvc, githubLabelSet, eventPublisher))
 	case cfg.DataSource == config.DataSourceServiceNow:
-		caseGithubIssueHandler = handler.NewCaseGithubIssueHandler(service.NewServiceNowCaseGithubIssueService(serviceNowIntegrationServiceClient, activeCaseSvc))
+		caseGithubIssueHandler = handler.NewCaseGithubIssueHandler(service.NewServiceNowCaseGithubIssueService(serviceNowIntegrationServiceClient, activeCaseSvc, eventPublisher))
 	}
 
 	// case_escalation/case_escalation_notification_list (migration 0054)
