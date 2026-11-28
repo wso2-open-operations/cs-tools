@@ -40,7 +40,7 @@ type AlertProcessorRepository interface {
 	// WithFingerprintLock runs fn in one transaction holding a lock on the fingerprint, so one fingerprint is decided by one worker at a time.
 	WithFingerprintLock(ctx context.Context, fingerprint string, fn func(AlertFingerprintTx) error) error
 	// RecordFailure counts a failed attempt; failed makes it final (FAILED), else the alert goes back to the outbox and
-	// the relay publishes it again at nextAttempt.
+	// the sweep publishes it again once nextAttempt has passed.
 	RecordFailure(ctx context.Context, alertID, owner, lastError string, nextAttempt time.Time, failed bool) error
 	// ServiceIDByName returns the newest service named name, ignoring case, as alert-core's service lookup picks it.
 	ServiceIDByName(ctx context.Context, name string) (string, bool, error)

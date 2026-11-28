@@ -97,17 +97,46 @@ func alertIDs(alerts []domain.AlertToPublish) []string {
 	return ids
 }
 
-// publishAll marks every waiting alert published, as the relay does before it sends alert.created.
+// publishAll marks every waiting alert published, as the consumer or the sweep does before it sends alert.created.
 func publishAll(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	if _, err := NewAlertRelayRepository(NewScoped(pool)).MarkAlertsToPublish(WithSystemIdentity(context.Background()), 1000, 1000); err != nil {
+	if _, err := NewAlertOutboxRepository(NewScoped(pool)).MarkAlertsToPublish(WithSystemIdentity(context.Background()), 0, 1000); err != nil {
 		t.Fatalf("MarkAlertsToPublish: %v", err)
 	}
 }
 
-func TestAlertRelayRepositoryIntegration_MarksPriorityFirstOnceAndWithinTheLimit(t *testing.T) {
+func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *testing.T) {
 	pool := newAlertProcessorIntegrationPool(t)
-	relay := NewAlertRelayRepository(NewScoped(pool))
+	outbox := NewAlertOutboxRepository(NewScoped(pool))
+	ctx := WithSystemIdentity(context.Background())
+
+	second := processorAlert("ALT900000041", "it-alert-processor-40", domain.AlertTierHigh)
+	second.MessageIndex, second.RawBody, second.ContentType = 1, nil, ""
+	insertProcessorAlerts(t, pool, second, processorAlert("ALT900000040", "it-alert-processor-40", domain.AlertTierHigh),
+		processorAlert("ALT900000042", "it-alert-processor-42", domain.AlertTierHigh))
+
+	marked, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40")
+	if err != nil || !slices.Equal(alertIDs(marked), []string{"ALT900000040", "ALT900000041"}) || marked[0].Fingerprint != "fp-it" {
+		t.Fatalf("marked = %v (%v), want the message's two alerts in message order, and not the other message's", alertIDs(marked), err)
+	}
+	// A redelivery of a message whose alerts were already published (a lost ACK) publishes them again.
+	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || len(again) != 2 {
+		t.Fatalf("marked again = %v (%v), want both again: the processor skips an event for an alert it already decided", alertIDs(again), err)
+	}
+	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alert SET processed_on = now(), status = 'PROCESSED' WHERE id = 'ALT900000040'`); err != nil {
+		t.Fatalf("decide one: %v", err)
+	}
+	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || !slices.Equal(alertIDs(again), []string{"ALT900000041"}) {
+		t.Fatalf("after a decision = %v (%v), want only the undecided alert", alertIDs(again), err)
+	}
+	if none, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-unknown"); err != nil || len(none) != 0 {
+		t.Fatalf("unknown message = %v (%v), want nothing", alertIDs(none), err)
+	}
+}
+
+func TestAlertOutboxRepositoryIntegration_SweepTakesOldUnpublishedAlertsPriorityFirst(t *testing.T) {
+	pool := newAlertProcessorIntegrationPool(t)
+	outbox := NewAlertOutboxRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 
 	failed := processorAlert("ALT900000001", "it-alert-processor-1", domain.AlertTierHigh)
@@ -119,25 +148,22 @@ func TestAlertRelayRepositoryIntegration_MarksPriorityFirstOnceAndWithinTheLimit
 		failed,
 	)
 
-	first, err := relay.MarkAlertsToPublish(ctx, 2, 10)
-	if err != nil {
-		t.Fatalf("MarkAlertsToPublish: %v", err)
+	if young, err := outbox.MarkAlertsToPublish(ctx, time.Hour, 10); err != nil || len(young) != 0 {
+		t.Fatalf("within the grace = %v (%v), want nothing: the consumer is publishing those", alertIDs(young), err)
 	}
-	if got := alertIDs(first); !slices.Equal(got, []string{"ALT900000003", "ALT900000004"}) || first[0].Fingerprint != "fp-it" {
-		t.Fatalf("first batch = %v, want the two priority alerts, oldest first, stopping at 2 in flight", got)
+	first, err := outbox.MarkAlertsToPublish(ctx, 0, 2)
+	if err != nil || !slices.Equal(alertIDs(first), []string{"ALT900000003", "ALT900000004"}) || first[0].Fingerprint != "fp-it" {
+		t.Fatalf("first batch = %v (%v), want the two priority alerts first, within the limit", alertIDs(first), err)
 	}
-	if atLimit, err := relay.MarkAlertsToPublish(ctx, 2, 10); err != nil || len(atLimit) != 0 {
-		t.Fatalf("batch at the limit = %v (%v), want nothing: the backlog waits in the table", alertIDs(atLimit), err)
-	}
-	second, err := relay.MarkAlertsToPublish(ctx, 10, 10)
+	second, err := outbox.MarkAlertsToPublish(ctx, 0, 10)
 	if err != nil || !slices.Equal(alertIDs(second), []string{"ALT900000002"}) {
 		t.Fatalf("second batch = %v (%v), want only the standard alert: published and error rows are never taken", alertIDs(second), err)
 	}
 
-	if err := relay.UnmarkPublished(ctx, []string{"ALT900000004"}); err != nil {
+	if err := outbox.UnmarkPublished(ctx, []string{"ALT900000004"}); err != nil {
 		t.Fatalf("UnmarkPublished: %v", err)
 	}
-	again, err := relay.MarkAlertsToPublish(ctx, 10, 10)
+	again, err := outbox.MarkAlertsToPublish(ctx, 0, 10)
 	if err != nil || !slices.Equal(alertIDs(again), []string{"ALT900000004"}) {
 		t.Fatalf("after giving one back = %v (%v), want that alert taken again", alertIDs(again), err)
 	}
@@ -209,7 +235,7 @@ func TestAlertProcessorRepositoryIntegration_RecordsOutcomesForTheClaimOwnerOnly
 func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndThenFail(t *testing.T) {
 	pool := newAlertProcessorIntegrationPool(t)
 	repo := NewAlertProcessorRepository(NewScoped(pool))
-	relay := NewAlertRelayRepository(NewScoped(pool))
+	outbox := NewAlertOutboxRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 	insertProcessorAlerts(t, pool, processorAlert("ALT900000020", "it-alert-processor-20", domain.AlertTierHigh))
 	publishAll(t, pool)
@@ -223,14 +249,14 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000020", "worker-a", time.Minute); err != nil || ok {
 		t.Fatalf("claim from the old event after a failure = %v, %v; want nothing: the alert went back to the outbox", ok, err)
 	}
-	if early, err := relay.MarkAlertsToPublish(ctx, 10, 10); err != nil || len(early) != 0 {
+	if early, err := outbox.MarkAlertsToPublish(ctx, 0, 10); err != nil || len(early) != 0 {
 		t.Fatalf("publish before the retry is due = %v (%v), want nothing", alertIDs(early), err)
 	}
 	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alert SET next_attempt_on = now() - interval '1 second' WHERE id = 'ALT900000020'`); err != nil {
 		t.Fatalf("make the retry due: %v", err)
 	}
-	if due, err := relay.MarkAlertsToPublish(ctx, 10, 10); err != nil || !slices.Equal(alertIDs(due), []string{"ALT900000020"}) {
-		t.Fatalf("publish once due = %v (%v), want the alert again", alertIDs(due), err)
+	if due, err := outbox.MarkAlertsToPublish(ctx, time.Hour, 10); err != nil || !slices.Equal(alertIDs(due), []string{"ALT900000020"}) {
+		t.Fatalf("publish once due = %v (%v), want the alert again, whatever the grace", alertIDs(due), err)
 	}
 	claimed, ok, err := repo.ClaimAlert(ctx, "ALT900000020", "worker-a", time.Minute)
 	if err != nil || !ok || claimed.Attempts != 1 {
@@ -250,10 +276,10 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	}
 }
 
-func TestAlertRelayRepositoryIntegration_RepublishesOnlyStaleUnclaimedAlerts(t *testing.T) {
+func TestAlertOutboxRepositoryIntegration_RepublishesOnlyStaleUnclaimedAlerts(t *testing.T) {
 	pool := newAlertProcessorIntegrationPool(t)
 	repo := NewAlertProcessorRepository(NewScoped(pool))
-	relay := NewAlertRelayRepository(NewScoped(pool))
+	outbox := NewAlertOutboxRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 	insertProcessorAlerts(t, pool,
 		processorAlert("ALT900000030", "it-alert-processor-30", domain.AlertTierHigh),
@@ -268,11 +294,11 @@ func TestAlertRelayRepositoryIntegration_RepublishesOnlyStaleUnclaimedAlerts(t *
 		t.Fatalf("age the events: %v", err)
 	}
 
-	n, err := relay.RepublishStale(ctx, 5*time.Minute)
+	n, err := outbox.RepublishStale(ctx, 5*time.Minute)
 	if err != nil || n != 1 {
 		t.Fatalf("RepublishStale = %d, %v; want 1: the claimed and the recent alert stay", n, err)
 	}
-	if again, err := relay.MarkAlertsToPublish(ctx, 10, 10); err != nil || !slices.Equal(alertIDs(again), []string{"ALT900000030"}) {
+	if again, err := outbox.MarkAlertsToPublish(ctx, 0, 10); err != nil || !slices.Equal(alertIDs(again), []string{"ALT900000030"}) {
 		t.Fatalf("published again = %v (%v), want the stale unclaimed alert", alertIDs(again), err)
 	}
 }

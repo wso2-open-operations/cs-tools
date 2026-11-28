@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS alert (
     -- NEW waits for the processor; ERROR is a message that could not be read and is never processed; the rest are the
     -- processor's outcomes.
     status             TEXT        NOT NULL DEFAULT 'NEW',
-    -- The relay took the alert to publish alert.created; cleared again when the publish or the decision fails.
+    -- The consumer or the sweep took the alert to publish alert.created; cleared again when the publish or the decision fails.
     published_on       TIMESTAMPTZ,
     -- The processor's lease on the alert while it decides.
     claimed_by         TEXT,
@@ -65,10 +65,10 @@ CREATE TABLE IF NOT EXISTS alert (
     CONSTRAINT alert_shadow_decision_check CHECK (shadow_decision IN ('WOULD_CREATE', 'WOULD_ATTACH', 'WOULD_IGNORE'))
 );
 
--- What the relay publishes next: waiting alerts not yet published, priority tier first, then oldest.
+-- What the sweep publishes next: waiting alerts not yet published, priority tier first, then oldest.
 CREATE INDEX IF NOT EXISTS alert_unpublished_idx ON alert (tier DESC, id)
     WHERE processed_on IS NULL AND error_reason IS NULL AND published_on IS NULL;
--- Published and still undecided: the relay's backpressure count and the stale sweep.
+-- Published and still undecided: the stale sweep.
 CREATE INDEX IF NOT EXISTS alert_in_flight_idx ON alert (published_on)
     WHERE processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL;
 -- An incident's alerts.
@@ -76,13 +76,13 @@ CREATE INDEX IF NOT EXISTS alert_incident_id_idx ON alert (incident_id) WHERE in
 -- The newest messages that could not be read, for whoever looks into a source.
 CREATE INDEX IF NOT EXISTS alert_error_idx ON alert (received_on DESC) WHERE error_reason IS NOT NULL;
 
--- The rows carry their own outcome and are written only by the consumer, the relay and the processor, so the alert
+-- The rows carry their own outcome and are written only by the consumer, the sweep and the processor, so the alert
 -- table is left out of the field-level audit log (where that log is installed).
 DO $$
 BEGIN
     IF to_regprocedure('exclude_from_audit(text, text, text)') IS NOT NULL THEN
         PERFORM exclude_from_audit(current_schema(), 'alert',
-            'SRE alert queue table: written by the alert consumer, relay and processor only; rows carry their own outcome');
+            'SRE alert queue table: written by the alert consumer, sweep and processor only; rows carry their own outcome');
     END IF;
 END $$;
 
@@ -92,5 +92,5 @@ COMMENT ON COLUMN alert.status IS
     'PROCESSED: linked to its incident (incident_id), or a resolving alert with no open incident. '
     'SHADOWED: hybrid mode recorded shadow_decision and raised nothing. FAILED: gave up after repeated errors (last_error).';
 COMMENT ON COLUMN alert.published_on IS
-    'When the alert relay took this waiting alert to publish alert.created. NULL with processed_on NULL: still to publish '
+    'When the consumer or the sweep took this waiting alert to publish alert.created. NULL with processed_on NULL: still to publish '
     '(new, or a failed attempt waiting for next_attempt_on).';

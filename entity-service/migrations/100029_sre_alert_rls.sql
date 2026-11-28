@@ -14,7 +14,7 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- Row-level security on the SRE alert table (migration 0308): internal only. The alert consumer, relay and processor
+-- Row-level security on the SRE alert table (migration 0308): internal only. The alert consumer, sweep and processor
 -- run under the system identity; nobody else reads or writes alert rows. Safe to run again.
 SET lock_timeout = '5s';
 BEGIN;

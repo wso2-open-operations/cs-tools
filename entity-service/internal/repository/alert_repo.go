@@ -31,36 +31,25 @@ type AlertRepository interface {
 	// ReserveAlertIDs returns n new alert ids (ALT followed by nine digits), in ascending order.
 	ReserveAlertIDs(ctx context.Context, n int) ([]string, error)
 	// InsertAlerts stores alert and error rows in one statement and returns how many were new. A row whose message was
-	// already stored is skipped, so a redelivered message stores nothing. When a NEW alert was stored it also notifies
-	// AlertStoredChannel, which Postgres delivers only if the statement's transaction commits.
+	// already stored is skipped, so a redelivered message stores nothing.
 	InsertAlerts(ctx context.Context, alerts []domain.NewAlert) (int64, error)
 }
-
-// AlertStoredChannel is the Postgres notification channel the insert signals when it stored at least one NEW alert; the
-// alert relay LISTENs on it to publish at once instead of waiting for its next poll.
-const AlertStoredChannel = "alert_stored"
 
 // alertIDFormat turns a sequence value into an alert id.
 const alertIDFormat = "ALT%09d"
 
 const reserveAlertIDsQuery = `SELECT nextval('alert_seq') FROM generate_series(1, $1)`
 
-// insertAlertsQuery stores the rows and, in the same statement, notifies $13 once when any NEW alert was stored. An
-// error row is stored as ERROR, so NEW counts only alerts the processor will take.
-const insertAlertsQuery = `WITH inserted AS (
-    INSERT INTO alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
-                       error_reason, error, received_on, status)
-    SELECT a.*, CASE WHEN a.error_reason IS NULL THEN 'NEW' ELSE 'ERROR' END
-    FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bytea[],
-                $9::text[], $10::text[], $11::text[], $12::timestamptz[])
-        AS a(id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type, error_reason,
-             error, received_on)
-    ON CONFLICT (message_id, message_index) DO NOTHING
-    RETURNING status
-), notified AS (
-    SELECT pg_notify($13::text, '') FROM inserted WHERE status = 'NEW' LIMIT 1
-)
-SELECT (SELECT count(*) FROM inserted), (SELECT count(*) FROM notified)`
+// insertAlertsQuery stores the rows in one statement. An error row is stored as ERROR, so NEW counts only alerts the
+// processor will take.
+const insertAlertsQuery = `INSERT INTO alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
+                   error_reason, error, received_on, status)
+SELECT a.*, CASE WHEN a.error_reason IS NULL THEN 'NEW' ELSE 'ERROR' END
+FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bytea[],
+            $9::text[], $10::text[], $11::text[], $12::timestamptz[])
+    AS a(id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type, error_reason,
+         error, received_on)
+ON CONFLICT (message_id, message_index) DO NOTHING`
 
 type alertRepository struct {
 	db *Scoped
@@ -120,10 +109,10 @@ func (r *alertRepository) InsertAlerts(ctx context.Context, alerts []domain.NewA
 		errorTexts[i] = nullIfEmpty(a.Error)
 		receivedOn[i] = a.ReceivedOn
 	}
-	var inserted, notified int64
-	if err := r.db.QueryRow(ctx, insertAlertsQuery, ids, sources, bodies, fingerprints, tiers, messageIDs, indexes,
-		rawBodies, contentTypes, errorReasons, errorTexts, receivedOn, AlertStoredChannel).Scan(&inserted, &notified); err != nil {
+	tag, err := r.db.Exec(ctx, insertAlertsQuery, ids, sources, bodies, fingerprints, tiers, messageIDs, indexes,
+		rawBodies, contentTypes, errorReasons, errorTexts, receivedOn)
+	if err != nil {
 		return 0, fmt.Errorf("insert alerts: %w", err)
 	}
-	return inserted, nil
+	return tag.RowsAffected(), nil
 }

@@ -50,7 +50,7 @@ type Config struct {
 	Topic string
 	// BatchTimeout is how long the producer waits for more records before it sends a batch that is not full. Zero
 	// keeps kafka-go's default of one second, which a lone Publish waits out in full; a producer whose Publish sits on a
-	// latency path (an incident create, the alert relay) sets PromptBatchTimeout.
+	// latency path (an incident create, an alert.created) sets PromptBatchTimeout.
 	BatchTimeout time.Duration
 }
 

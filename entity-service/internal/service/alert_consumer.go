@@ -71,11 +71,16 @@ const (
 const maxAlertErrorText = 1000
 
 // AlertConsumer receives SRE alerts from the priority and standard queues of every cloud, turns each message into
-// canonical alerts with its source's transform, stores them in the alert table and only then completes the message.
+// canonical alerts with its source's transform, stores them in the alert table, publishes alert.created for them, and
+// only then completes the message: a queue message is acknowledged once its alerts are both committed and published.
 // A message it cannot read is stored as an error row and completed, so it is kept, not lost or retried forever. A
-// free worker always takes a waiting priority message before a standard one.
+// free worker always takes a waiting priority message before a standard one. When publishing keeps failing, the
+// receivers pause (alertPublishBreaker), so an Event Hub outage does not use up the queues' delivery counts.
 type AlertConsumer struct {
 	store      repository.AlertRepository
+	outbox     repository.AlertOutboxRepository
+	producer   AlertEventProducer
+	breaker    *alertPublishBreaker
 	transforms AlertTransforms
 	priority   []AlertQueue
 	standard   []AlertQueue
@@ -85,10 +90,14 @@ type AlertConsumer struct {
 }
 
 // NewAlertConsumer returns an AlertConsumer; Run starts it.
-func NewAlertConsumer(store repository.AlertRepository, transforms AlertTransforms, priority, standard []AlertQueue, cfg AlertConsumerConfig) *AlertConsumer {
+func NewAlertConsumer(store repository.AlertRepository, outbox repository.AlertOutboxRepository, producer AlertEventProducer,
+	transforms AlertTransforms, priority, standard []AlertQueue, cfg AlertConsumerConfig) *AlertConsumer {
 	cfg.Concurrency = max(cfg.Concurrency, 1)
 	return &AlertConsumer{
 		store:      store,
+		outbox:     outbox,
+		producer:   producer,
+		breaker:    newAlertPublishBreaker(time.Now),
 		transforms: transforms,
 		priority:   priority,
 		standard:   standard,
@@ -150,6 +159,14 @@ func (c *AlertConsumer) Run(ctx context.Context) {
 func (c *AlertConsumer) receive(ctx context.Context, q AlertQueue, tier domain.AlertTier, out chan<- *heldAlertMessage, tokens chan struct{}) {
 	wait := alertReceiveRetryMin
 	for ctx.Err() == nil {
+		// While publishing keeps failing, receive nothing: a received message could not be completed anyway, and
+		// receiving it again and again would use up its delivery count.
+		if d := c.breaker.pause(); d > 0 {
+			if !c.sleep(ctx, d) {
+				return
+			}
+			continue
+		}
 		// Take at least one token, then as many more as are free, up to a batch.
 		select {
 		case <-tokens:
@@ -250,7 +267,7 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 	defer cancel()
 	err := c.store1(storeCtx, h, rows)
 	if err == nil {
-		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Complete(sctx, h.msg) }, "complete")
+		c.publishThenComplete(ctx, storeCtx, h)
 		return
 	}
 	if !isPermanentStoreError(err) {
@@ -263,6 +280,7 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 	slog.ErrorContext(ctx, "alert consumer: the database refused a message's alerts; storing it as an error row", "queue", h.queue.Name(), "messageId", h.msg.ID(), "err", err)
 	errRow := c.errorRow(h, domain.AlertErrorStoreRefused, err.Error())
 	if err2 := c.store1(storeCtx, h, []domain.NewAlert{errRow}); err2 == nil {
+		// An error row is never published; completing it needs nothing more.
 		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Complete(sctx, h.msg) }, "complete")
 		return
 	} else if !isPermanentStoreError(err2) {
@@ -274,6 +292,28 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 	c.settle(ctx, h, func(sctx context.Context) error {
 		return h.queue.DeadLetter(sctx, h.msg, domain.AlertErrorStoreRefused, truncateRunes(err.Error(), maxAlertErrorText))
 	}, "dead-letter")
+}
+
+// publishThenComplete publishes alert.created for the message's undecided alerts, including on a redelivery that stored
+// nothing new, and completes the message only when that worked. A failed publish gives the message back, so the queue
+// delivers it again; the alerts are already stored, and the sweep publishes them if the queue gives up first.
+func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *heldAlertMessage) {
+	marked, err := c.outbox.MarkMessageAlertsPublished(storeCtx, c.messageKey(h))
+	if err == nil {
+		_, err = publishAlertEvents(storeCtx, c.producer, c.outbox, marked)
+	}
+	if err != nil {
+		c.breaker.failed(ctx)
+		slog.ErrorContext(ctx, "alert consumer: publishing alert.created failed; the message will be delivered again",
+			"queue", h.queue.Name(), "messageId", h.msg.ID(), "err", err)
+		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Abandon(sctx, h.msg) }, "abandon")
+		return
+	}
+	if len(marked) > 0 {
+		// Only a publish that reached the hub closes the breaker; a message with nothing to publish proves nothing.
+		c.breaker.succeeded()
+	}
+	c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Complete(sctx, h.msg) }, "complete")
 }
 
 // store1 reserves ids for rows and stores them. Ids are reserved per attempt, so a retried message gets new ones; the
@@ -294,7 +334,7 @@ func (c *AlertConsumer) store1(ctx context.Context, h *heldAlertMessage, rows []
 		return err
 	}
 	if n == 0 {
-		slog.InfoContext(ctx, "alert consumer: message already stored, completing it", "queue", h.queue.Name(), "messageId", h.msg.ID())
+		slog.InfoContext(ctx, "alert consumer: message already stored; publishing its undecided alerts again", "queue", h.queue.Name(), "messageId", h.msg.ID())
 	}
 	return nil
 }
@@ -390,6 +430,61 @@ func isPermanentStoreError(err error) bool {
 		return strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")
 	}
 	return false
+}
+
+// After alertBreakerThreshold publish failures in a row the receivers pause, first for alertBreakerMinPause, doubling
+// with each further failure up to alertBreakerMaxPause. One successful publish closes the breaker.
+const (
+	alertBreakerThreshold = 3
+	alertBreakerMinPause  = time.Second
+	alertBreakerMaxPause  = 30 * time.Second
+)
+
+// alertPublishBreaker counts publish failures in a row across workers and tells the receivers how long to pause.
+type alertPublishBreaker struct {
+	mu        sync.Mutex
+	now       func() time.Time
+	failures  int
+	openUntil time.Time
+}
+
+func newAlertPublishBreaker(now func() time.Time) *alertPublishBreaker {
+	return &alertPublishBreaker{now: now}
+}
+
+// failed counts a failed publish and, at the threshold and beyond, opens the breaker for a growing pause.
+func (b *alertPublishBreaker) failed(ctx context.Context) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.failures++
+	if b.failures < alertBreakerThreshold {
+		return
+	}
+	pause := alertBreakerMinPause
+	for i := alertBreakerThreshold; i < b.failures && pause < alertBreakerMaxPause; i++ {
+		pause *= 2
+	}
+	pause = min(pause, alertBreakerMaxPause)
+	b.openUntil = b.now().Add(pause)
+	slog.WarnContext(ctx, "alert consumer: publishing keeps failing, pausing intake", "failuresInARow", b.failures, "pause", pause)
+}
+
+// succeeded closes the breaker.
+func (b *alertPublishBreaker) succeeded() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.failures = 0
+	b.openUntil = time.Time{}
+}
+
+// pause is how long receivers should still wait; zero when the breaker is closed.
+func (b *alertPublishBreaker) pause() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if d := b.openUntil.Sub(b.now()); d > 0 {
+		return d
+	}
+	return 0
 }
 
 // sleepContext waits d; false when ctx ends first.

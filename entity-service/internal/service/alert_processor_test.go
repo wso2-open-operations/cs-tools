@@ -423,7 +423,7 @@ func TestAlertIncidentRules(t *testing.T) {
 	}
 }
 
-// alertCreatedEvent is the record the relay publishes for alert id.
+// alertCreatedEvent is the record the consumer publishes for alert id.
 func alertCreatedEvent(t *testing.T, id string) []byte {
 	t.Helper()
 	payload, err := json.Marshal(events.AlertCreatedPayload{AlertID: id, Fingerprint: testAlertFingerprint, Tier: "high"})
@@ -441,9 +441,6 @@ func TestAlertProcessor_HandleEventDecidesTheAlertItNames(t *testing.T) {
 	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
 	repo.claimable = map[string]domain.ClaimedAlert{"ALT000000050": claimedAlert(t, "ALT000000050", firingAlert)}
 	p := newTestProcessor(true, repo, creator)
-	decided := 0
-	p.cfg.Decided = func() { decided++ }
-
 	if err := p.HandleEvent(context.Background(), alertCreatedEvent(t, "ALT000000050")); err != nil {
 		t.Fatalf("HandleEvent = %v, want nil", err)
 	}
@@ -453,16 +450,11 @@ func TestAlertProcessor_HandleEventDecidesTheAlertItNames(t *testing.T) {
 	if o, ok := repo.outcomes["ALT000000050"]; !ok || o.Status != domain.AlertStatusProcessed || len(creator.requests) != 1 {
 		t.Errorf("outcome = %+v (recorded %v), creates %d; want PROCESSED with one incident", o, ok, len(creator.requests))
 	}
-	if decided != 1 {
-		t.Errorf("Decided called %d times, want 1 so the relay uses the room", decided)
-	}
 }
 
 func TestAlertProcessor_HandleEventSkipsWhatHasNothingToDecide(t *testing.T) {
 	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
 	p := newTestProcessor(true, repo, creator)
-	decided := 0
-	p.cfg.Decided = func() { decided++ }
 
 	other, err := json.Marshal(events.Envelope{Type: events.TypeIncidentCreated, EntityID: "ALT000000051"})
 	if err != nil {
@@ -481,8 +473,8 @@ func TestAlertProcessor_HandleEventSkipsWhatHasNothingToDecide(t *testing.T) {
 	if !slices.Equal(repo.claims, []string{"ALT000000051"}) {
 		t.Errorf("claims = %v, want only the alert.created event with an id", repo.claims)
 	}
-	if len(repo.outcomes) != 0 || len(creator.requests) != 0 || decided != 0 {
-		t.Errorf("outcomes %d, creates %d, decided %d; want nothing", len(repo.outcomes), len(creator.requests), decided)
+	if len(repo.outcomes) != 0 || len(creator.requests) != 0 {
+		t.Errorf("outcomes %d, creates %d; want nothing", len(repo.outcomes), len(creator.requests))
 	}
 }
 
@@ -492,23 +484,5 @@ func TestAlertProcessor_HandleEventReturnsAFailedClaim(t *testing.T) {
 	p := newTestProcessor(true, repo, &fakeIncidentCreator{})
 	if err := p.HandleEvent(context.Background(), alertCreatedEvent(t, "ALT000000052")); err == nil {
 		t.Fatal("HandleEvent = nil, want the claim error so the consumer retries")
-	}
-}
-
-func TestAlertWaker_BroadcastWakesEveryWaiterOnce(t *testing.T) {
-	w := alertWaker{ch: make(chan struct{})}
-	first, second := w.wait(), w.wait()
-	w.broadcast()
-	for i, ch := range []<-chan struct{}{first, second} {
-		select {
-		case <-ch:
-		default:
-			t.Fatalf("waiter %d was not woken", i)
-		}
-	}
-	select {
-	case <-w.wait():
-		t.Fatal("a wait taken after the broadcast is already woken")
-	default:
 	}
 }

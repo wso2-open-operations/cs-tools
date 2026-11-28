@@ -108,8 +108,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_CONSUMER_CONCURRENCY` | no | `8` | Queue messages stored at once (1-64) |
 | `ALERT_EVENT_HUB_TOPIC` | no | `alert-events` | The Event Hub `alert.created` goes over; must differ from every other topic setting (csm-notification-service dead-letters unknown types) |
 | `ALERT_PROCESSOR_CONSUMER_GROUP` | no | `entity-service-alert-processor` | The processor's consumer group on it |
-| `ALERT_RELAY_MAX_IN_FLIGHT` | no | `20` | Backpressure (1-1000): no more is published while this many alerts are published and undecided |
-| `ALERT_RELAY_POLL_INTERVAL` | no | `5s` | The relay's backstop poll; a committed alert and every decision wake it at once |
+| `ALERT_SWEEP_INTERVAL` | no | `1m` | How often the sweep publishes alerts the consumer could not (unpublished for over a minute), retries that are due and alerts published but undecided for 5 minutes; it also runs at start |
 | `ALERT_PROCESSOR_CALLER_ID` | v2 | none | The `"user"` UUID alert-born incidents are raised by (alert-core's `CALLER_ID`) |
 | `ALERT_PROCESSOR_CONCURRENCY` | no | `4` | `alert.created` consumers per replica (1-16). `ALERT_CONSUMER_CONCURRENCY` + 1 + twice this must stay below `DB_POOL_MAX_CONNS` |
 | `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `24h` | How old an open incident may be and still take new alerts of its fingerprint; `0` is no limit |
@@ -481,19 +480,24 @@ from `routes.go` after the incident service is fully built, and stopped first in
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
   retired). Each alert becomes a row with its fingerprint; the message's raw body is kept on its first row. A message
   with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The
-  message is completed only after its rows commit; a database outage gives it back for redelivery; rows the database
-  refuses become one `StoreRefused` error row, and only if even that is refused is the message dead-lettered.
+  message is completed only after its rows commit **and** their `alert.created` is published (`publishThenComplete`:
+  mark the message's undecided alerts published, publish them in message order, then complete); a database outage or
+  a failed publish gives it back for redelivery, which stores nothing new and publishes again. After 3 failed
+  publishes in a row the breaker (`alertPublishBreaker`) pauses every receiver, 1 s doubling to 30 s, so an Event Hub
+  outage keeps messages in the queues instead of using up their delivery count; a success closes it. An error row
+  needs no publish and is completed at once. Rows the database refuses become one `StoreRefused` error row, and only
+  if even that is refused is the message dead-lettered.
 - **Store** (`repository/alert_repo.go`, migrations 0308, 100029). `alert` is internal only (RLS); every reader and
   writer uses the system identity. The stored message id is `<queue>/<message id>`, unique with the alert's index, so a
-  redelivery stores nothing. The insert notifies `alert_stored` once, on commit, when it stored a NEW alert.
-- **Relay** (`service/alert_relay.go`, `repository/alert_relay_repo.go`). The alert row is the outbox: it marks up to
-  10 waiting, unpublished, due alerts (priority first) with `published_on` and commits, then publishes `alert.created`
-  keyed by fingerprint, with a 5 ms batch wait (`eventbus.Config.BatchTimeout`) and no lock held. A failed publish
-  clears `published_on` on the rest of the batch. Backpressure: nothing more while `ALERT_RELAY_MAX_IN_FLIGHT` alerts
-  are published and undecided. Woken by `repository.ListenAlertStored` (one LISTEN connection outside the pool, so one
-  Postgres connection over `DB_POOL_MAX_CONNS`; needs a session-level connection, not a transaction-mode pooler) and
-  by every decision; `ALERT_RELAY_POLL_INTERVAL` is the backstop. A sweep, at start and every minute, republishes
-  alerts published over 5 minutes ago that are undecided and unclaimed. The payload carries ids only, never the body.
+  redelivery stores nothing.
+- **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
+  (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
+  failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
+  5 ms batch wait (`eventbus.PromptBatchTimeout`), and carries ids only, never the body. The sweep is the safety net
+  behind the consumer: at start and every `ALERT_SWEEP_INTERVAL` it returns to the outbox alerts published over 5
+  minutes ago that are undecided and unclaimed, then publishes, 50 at a time and priority first, alerts never
+  published and older than a minute (a crash between the commit and the publish) and alerts whose retry is due. No
+  LISTEN connection and no backpressure.
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
   migration 0309). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the alert it
   names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and skipped.
@@ -501,16 +505,16 @@ from `routes.go` after the incident service is fully built, and stopped first in
   `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes the alert; a resolving alert with none is PROCESSED
   with no incident; otherwise `CreateIncident` (alert-core's request mapping, correlation id `[fp:<12>:<ms>]`, looked up
   first so a lost create is found, not repeated). `hybrid` records `WOULD_*` (SHADOWED). A failure clears
-  `published_on`, so the relay republishes the alert after 5 s doubling to 5 min; the 8th attempt, an unreadable alert
+  `published_on` and sets `next_attempt_on` (5 s doubling to 5 min); the next sweep after that republishes it; the 8th attempt, an unreadable alert
   or a create refused as invalid is FAILED (logged at ERROR). `processed_on` is `clock_timestamp()`, the decision's
   real end. No mute rules yet.
 - **Not audited.** 0308 excludes `alert` from the audit log; its rows carry their own outcome.
 
-Tests: `alert_consumer_test.go`, `alert_processor_test.go`, `alert_relay_test.go` (service, fakes),
+Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`
+(service, fakes),
 `internal/alertqueue/*/queue_test.go`, `internal/alertsource/...` (the ported transform tests),
 `config/alerting_test.go`, and against real Postgres (skipped without `ENTITY_TEST_DATABASE_URL`; run as a role
-without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go`, `alert_processor_repo_integration_test.go`,
-`alert_listener_integration_test.go`.
+without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go` (the processor and the outbox).
 
 ## Service request events (`sr.*`)
 

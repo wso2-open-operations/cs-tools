@@ -37,12 +37,12 @@ import (
 
 // alertTopicRetryPolicy is the alert.created consumers' in-place retry. The processor records a failed decision itself
 // and the alert goes back to the outbox, so a handler error here means only that the alert could not even be claimed;
-// a short retry, then the record is dropped and the relay's stale sweep publishes the alert again. Long retries would
-// hold every later alert on the partition.
+// a short retry, then the record is dropped and the sweep publishes the alert again. Long retries would hold every
+// later alert on the partition.
 var alertTopicRetryPolicy = eventbus.RetryPolicy{Attempts: 3, Delay: time.Second}
 
-// startAlertPipeline runs the SRE alert pipeline: the queue consumer (Service Bus and SQS to the alert table), the
-// alert relay (the alert table as the outbox, publishing alert.created), the alert_stored listener that wakes it, and
+// startAlertPipeline runs the SRE alert pipeline: the queue consumer (Service Bus and SQS → the alert table →
+// alert.created, then the queue ACK), the sweep (the safety net that publishes what the consumer could not), and
 // ALERT_PROCESSOR_CONCURRENCY alert.created consumers in one group, each deciding the alerts of its partitions. It
 // returns the function that stops them in that order and waits for the alerts in flight. A configuration that cannot
 // start (a source config that does not parse, a queue that cannot be opened) refuses to start the service.
@@ -55,9 +55,6 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 	if err != nil {
 		panic(fmt.Sprintf("alert pipeline: %v", err))
 	}
-	alertConsumer := service.NewAlertConsumer(repository.NewAlertRepository(repository.NewScoped(db)), transforms, priority, standard,
-		service.AlertConsumerConfig{Concurrency: cfg.AlertConsumerConcurrency})
-
 	topicCfg := eventbus.Config{
 		Broker:           cfg.EventHubBroker,
 		ConnectionString: cfg.EventHubConnectionString,
@@ -65,10 +62,11 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		BatchTimeout:     eventbus.PromptBatchTimeout,
 	}
 	producer := eventbus.NewProducer(topicCfg)
-	relay := service.NewAlertRelay(repository.NewAlertRelayRepository(repository.NewScoped(db)), producer, service.AlertRelayConfig{
-		MaxInFlight:  cfg.AlertRelayMaxInFlight,
-		PollInterval: cfg.AlertRelayPollInterval,
-	})
+	outbox := repository.NewAlertOutboxRepository(repository.NewScoped(db))
+
+	alertConsumer := service.NewAlertConsumer(repository.NewAlertRepository(repository.NewScoped(db)), outbox, producer,
+		transforms, priority, standard, service.AlertConsumerConfig{Concurrency: cfg.AlertConsumerConcurrency})
+	sweep := service.NewAlertSweep(outbox, producer, service.AlertSweepConfig{Interval: cfg.AlertSweepInterval})
 	processor := service.NewAlertProcessor(
 		repository.NewAlertProcessorRepository(repository.NewScoped(db)),
 		incidents,
@@ -78,8 +76,6 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 			DefaultServiceID: cfg.IncidentDefaultServiceID,
 			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
 			Owner:            alertProcessorOwner(),
-			// A decision frees room under ALERT_RELAY_MAX_IN_FLIGHT, so the relay looks again at once.
-			Decided: relay.Wake,
 		},
 	)
 	consumers := make([]*eventbus.Consumer, cfg.AlertProcessorConcurrency)
@@ -87,18 +83,16 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		consumers[i] = eventbus.NewConsumer(topicCfg, cfg.AlertProcessorConsumerGroup, alertTopicRetryPolicy)
 	}
 
-	// alert is internal only: the consumer, the relay and the processor read and write it as the system.
+	// alert is internal only: the consumer, the sweep and the processor read and write it as the system.
 	consumerCtx, stopConsumer := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	var consumerWG sync.WaitGroup
 	consumerWG.Go(func() { alertConsumer.Run(consumerCtx) })
-	slog.Info("alert consumer running", "priorityQueues", len(priority), "standardQueues", len(standard), "workers", cfg.AlertConsumerConcurrency)
+	slog.Info("alert consumer running", "priorityQueues", len(priority), "standardQueues", len(standard),
+		"workers", cfg.AlertConsumerConcurrency, "topic", topicCfg.Topic)
 
 	ctx, cancel := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	var wg sync.WaitGroup
-	wg.Go(func() { relay.Run(ctx) })
-	// The consumer notifies alert_stored when it commits a NEW alert; the listener wakes the relay at once.
-	// ALERT_RELAY_POLL_INTERVAL is the backstop for a missed notification and for retries falling due.
-	wg.Go(func() { repository.ListenAlertStored(ctx, db, relay.Wake) })
+	wg.Go(func() { sweep.Run(ctx) })
 	for _, consumer := range consumers {
 		wg.Go(func() {
 			consumer.Run(ctx, func(ctx context.Context, record eventbus.Record) error {
@@ -106,12 +100,12 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 			}, nil)
 		})
 	}
-	slog.Info("alert relay and processor running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
+	slog.Info("alert sweep and processor running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
 		"topic", topicCfg.Topic, "consumerGroup", cfg.AlertProcessorConsumerGroup, "consumers", len(consumers),
-		"maxInFlight", cfg.AlertRelayMaxInFlight, "backstopPoll", cfg.AlertRelayPollInterval, "maxIncidentAge", cfg.AlertProcessorMaxIncidentAge)
+		"sweepInterval", cfg.AlertSweepInterval, "maxIncidentAge", cfg.AlertProcessorMaxIncidentAge)
 
 	return func() {
-		// The consumer first: a message in flight is stored and completed, the rest are given back to the queues.
+		// The consumer first: a message in flight is stored, published and completed; the rest go back to the queues.
 		stopConsumer()
 		consumerWG.Wait()
 		closeQueues()

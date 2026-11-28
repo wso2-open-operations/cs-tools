@@ -24,7 +24,7 @@ import (
 // AlertTier is the kind of queue an SRE alert arrived on: a priority queue (high-tier services) or a standard one.
 type AlertTier string
 
-// Alert tiers. The relay publishes high before default, so a priority alert is decided first.
+// Alert tiers. The consumer takes high before default, and so does the sweep, so a priority alert is decided first.
 const (
 	AlertTierHigh    AlertTier = "high"
 	AlertTierDefault AlertTier = "default"
@@ -99,7 +99,7 @@ const (
 	AlertShadowWouldIgnore = "WOULD_IGNORE"
 )
 
-// AlertToPublish is one waiting alert the alert relay took to publish as alert.created.
+// AlertToPublish is one waiting alert the consumer or the sweep took to publish as alert.created.
 type AlertToPublish struct {
 	ID          string
 	Fingerprint string

@@ -51,9 +51,6 @@ type AlertProcessorConfig struct {
 	MaxIncidentAge time.Duration
 	// Owner names this replica on the claims it takes.
 	Owner string
-	// Decided, when set, is called after every event the processor acted on (decided, failed or lost the claim), so
-	// the relay can publish into the room it freed.
-	Decided func()
 }
 
 // alertProcessorActor is the created_by of the incidents the processor raises.
@@ -115,7 +112,7 @@ func NewAlertProcessor(repo repository.AlertProcessorRepository, incidents Alert
 // HandleEvent acts on one alert.created event: it claims the alert the event names and decides it. An event that is
 // not alert.created, cannot be read, or names an alert with nothing left to decide (already decided, sent back to the
 // outbox by a failed attempt, or claimed by another replica) is acknowledged and skipped. Only a failed claim returns
-// an error: the consumer retries it briefly, then drops the record, and the relay's stale sweep publishes the alert
+// an error: the consumer retries it briefly, then drops the record, and the sweep publishes the alert
 // again. A failed decision is recorded on the alert and is not an error here, so it never holds the partition.
 func (p *AlertProcessor) HandleEvent(ctx context.Context, value []byte) error {
 	var env events.Envelope
@@ -136,9 +133,6 @@ func (p *AlertProcessor) HandleEvent(ctx context.Context, value []byte) error {
 		return nil
 	}
 	p.handle(ctx, claimed)
-	if p.cfg.Decided != nil {
-		p.cfg.Decided()
-	}
 	return nil
 }
 

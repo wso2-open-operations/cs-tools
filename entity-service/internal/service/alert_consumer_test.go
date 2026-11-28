@@ -178,9 +178,14 @@ var twoAlertTransform = fakeTransforms{
 }
 
 func newTestConsumer(store *fakeAlertStore, priority, standard []AlertQueue, concurrency int) *AlertConsumer {
-	c := NewAlertConsumer(store, twoAlertTransform, priority, standard, AlertConsumerConfig{Concurrency: concurrency})
-	c.now = func() time.Time { return testAlertReceivedOn }
+	c, _, _ := newPublishingTestConsumer(store, &fakeOutbox{}, &fakeAlertProducer{}, priority, standard, concurrency)
 	return c
+}
+
+func newPublishingTestConsumer(store *fakeAlertStore, outbox *fakeOutbox, producer *fakeAlertProducer, priority, standard []AlertQueue, concurrency int) (*AlertConsumer, *fakeOutbox, *fakeAlertProducer) {
+	c := NewAlertConsumer(store, outbox, producer, twoAlertTransform, priority, standard, AlertConsumerConfig{Concurrency: concurrency})
+	c.now = func() time.Time { return testAlertReceivedOn }
+	return c, outbox, producer
 }
 
 func handleOne(t *testing.T, c *AlertConsumer, q *fakeAlertQueue, tier domain.AlertTier, m AlertQueueMessage) {
@@ -387,5 +392,136 @@ func TestAlertConsumer_ShutdownFinishesInFlightAndGivesTheRestBack(t *testing.T)
 	completed, abandoned, _ := q.snapshot()
 	if !slices.Equal(completed, []string{"m1"}) || !slices.Equal(abandoned, []string{"m2"}) {
 		t.Fatalf("completed %v, abandoned %v; want m1 finished and m2 given back", completed, abandoned)
+	}
+}
+
+func TestAlertConsumer_PublishesTheMessagesAlertsBeforeItCompletes(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	outbox := &fakeOutbox{byMessage: map[string][]domain.AlertToPublish{
+		"priority-queue/m7": {toPublish("ALT000000001", "fp-a", domain.AlertTierHigh), toPublish("ALT000000002", "fp-b", domain.AlertTierHigh)}}}
+	c, _, producer := newPublishingTestConsumer(&fakeAlertStore{}, outbox, &fakeAlertProducer{}, nil, nil, 1)
+
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m7", source: "prometheus"})
+
+	if got := producer.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000002"}) {
+		t.Fatalf("published %v, want the message's alerts in order", got)
+	}
+	if completed, abandoned, _ := q.snapshot(); !slices.Equal(completed, []string{"m7"}) || len(abandoned) != 0 {
+		t.Fatalf("completed %v, abandoned %v; want m7 completed only after the publish", completed, abandoned)
+	}
+}
+
+func TestAlertConsumer_ARedeliveryThatStoresNothingStillPublishes(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	// The rows were stored by an earlier delivery whose publish failed: the insert finds them and stores nothing new.
+	store := &fakeAlertStore{insertErrs: nil}
+	outbox := &fakeOutbox{byMessage: map[string][]domain.AlertToPublish{"priority-queue/m8": {toPublish("ALT000000009", "fp-a", domain.AlertTierHigh)}}}
+	c, _, producer := newPublishingTestConsumer(store, outbox, &fakeAlertProducer{}, nil, nil, 1)
+
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m8", source: "prometheus"})
+
+	if got := producer.ids(); !slices.Equal(got, []string{"ALT000000009"}) {
+		t.Fatalf("published %v, want the undecided alert the earlier delivery stored", got)
+	}
+	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m8"}) {
+		t.Fatalf("completed %v, want m8", completed)
+	}
+}
+
+func TestAlertConsumer_AFailedPublishGivesTheMessageBack(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	outbox := &fakeOutbox{byMessage: map[string][]domain.AlertToPublish{"priority-queue/m9": {toPublish("ALT000000010", "fp-a", domain.AlertTierHigh)}}}
+	c, _, _ := newPublishingTestConsumer(&fakeAlertStore{}, outbox, &fakeAlertProducer{failAll: true}, nil, nil, 1)
+
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m9", source: "prometheus"})
+
+	completed, abandoned, _ := q.snapshot()
+	if len(completed) != 0 || !slices.Equal(abandoned, []string{"m9"}) {
+		t.Fatalf("completed %v, abandoned %v; want m9 given back, never completed unpublished", completed, abandoned)
+	}
+	if !slices.Equal(outbox.unmarked, []string{"ALT000000010"}) {
+		t.Fatalf("unmarked %v, want the alert back in the outbox for the sweep", outbox.unmarked)
+	}
+}
+
+func TestAlertConsumer_AnErrorRowNeedsNoPublish(t *testing.T) {
+	q := newFakeAlertQueue("standard-queue")
+	c, _, producer := newPublishingTestConsumer(&fakeAlertStore{}, &fakeOutbox{}, &fakeAlertProducer{failAll: true}, nil, nil, 1)
+
+	handleOne(t, c, q, domain.AlertTierDefault, fakeQueueMessage{id: "m10", source: "nagios"})
+
+	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m10"}) || len(producer.ids()) != 0 {
+		t.Fatalf("completed %v, published %v; want the error row completed with nothing published, even with the broker down", completed, producer.ids())
+	}
+}
+
+func TestAlertConsumer_AMessageWithNothingToPublishLeavesTheBreakerOpen(t *testing.T) {
+	q := newFakeAlertQueue("standard-queue")
+	c, _, _ := newPublishingTestConsumer(&fakeAlertStore{}, &fakeOutbox{}, &fakeAlertProducer{}, nil, nil, 1)
+	for range alertBreakerThreshold {
+		c.breaker.failed(context.Background())
+	}
+
+	handleOne(t, c, q, domain.AlertTierDefault, fakeQueueMessage{id: "m11", source: "nagios"})
+
+	if d := c.breaker.pause(); d == 0 {
+		t.Fatal("an error row closed the breaker; only a publish that reached the hub may")
+	}
+}
+
+func TestAlertPublishBreaker_PausesAfterRepeatedFailuresAndClosesOnSuccess(t *testing.T) {
+	now := testAlertReceivedOn
+	b := newAlertPublishBreaker(func() time.Time { return now })
+	ctx := context.Background()
+	b.failed(ctx)
+	b.failed(ctx)
+	if d := b.pause(); d != 0 {
+		t.Fatalf("pause after 2 failures = %s, want none below the threshold", d)
+	}
+	b.failed(ctx)
+	if d := b.pause(); d != alertBreakerMinPause {
+		t.Fatalf("pause after 3 failures = %s, want %s", d, alertBreakerMinPause)
+	}
+	b.failed(ctx)
+	if d := b.pause(); d != 2*alertBreakerMinPause {
+		t.Fatalf("pause after 4 failures = %s, want it doubled", d)
+	}
+	for range 20 {
+		b.failed(ctx)
+	}
+	if d := b.pause(); d != alertBreakerMaxPause {
+		t.Fatalf("pause after many failures = %s, want the cap %s", d, alertBreakerMaxPause)
+	}
+	now = now.Add(alertBreakerMaxPause)
+	if d := b.pause(); d != 0 {
+		t.Fatalf("pause once it ran out = %s, want none", d)
+	}
+	b.failed(ctx)
+	b.succeeded()
+	if d := b.pause(); d != 0 {
+		t.Fatalf("pause after a success = %s, want the breaker closed", d)
+	}
+}
+
+func TestAlertConsumer_ReceiversWaitWhileTheBreakerIsOpen(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue", fakeQueueMessage{id: "m11", source: "prometheus"})
+	c := newTestConsumer(&fakeAlertStore{}, nil, nil, 1)
+	for range alertBreakerThreshold {
+		c.breaker.failed(context.Background())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var slept []time.Duration
+	c.sleep = func(_ context.Context, d time.Duration) bool {
+		slept = append(slept, d)
+		cancel()
+		return false
+	}
+	c.receive(ctx, q, domain.AlertTierHigh, make(chan *heldAlertMessage, 1), make(chan struct{}, 1))
+
+	q.mu.Lock()
+	left := len(q.pending)
+	q.mu.Unlock()
+	if len(slept) != 1 || slept[0] <= 0 || left != 1 {
+		t.Fatalf("slept %v with %d message(s) left; want one pause and nothing received while the breaker is open", slept, left)
 	}
 }

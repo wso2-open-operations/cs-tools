@@ -10,17 +10,17 @@ pipeline (v2)".
 ```
 gateways ──► priority queues (Service Bus, SQS) ─┐
          └─► standard queues (Service Bus, SQS) ─┴─► AlertConsumer ──► alert table (raw body + canonical alert)
-                                                                          │ pg_notify on commit
-                                       AlertRelay (priority first, backpressure)┘──► Event Hub ALERT_EVENT_HUB_TOPIC
-                                                                                       │ alert.created
-                                         AlertProcessor (claim, lock, decide) ◄───────┘──► IncidentService.CreateIncident
+                                                       │ COMMIT, then publish alert.created, then ACK
+                                                       ├──────────────────────────────► Event Hub ALERT_EVENT_HUB_TOPIC
+                       AlertSweep (every ALERT_SWEEP_INTERVAL: missed, due, stale) ──┘        │ alert.created
+                                         AlertProcessor (claim, lock, decide) ◄───────────────┘──► IncidentService.CreateIncident
 ```
 
 | Requirement | How |
 |---|---|
 | Any number of clouds and queues | Queues are configuration per tier and cloud; one adapter per provider type (`internal/alertqueue`) |
-| Priority before standard | The consumer's free worker takes a priority message first; the relay publishes priority first and holds a backlog in the table, so at most `ALERT_RELAY_MAX_IN_FLIGHT` alerts are ahead of a priority one on the topic |
-| Never lose an alert | ACK only after commit; dedup on `(message_id, message_index)`; the row is the outbox and a sweep republishes what nobody acted on; claims on a lease; retries, then FAILED |
+| Priority before standard | The consumer's free worker takes a priority message first and publishes its alerts as soon as they commit; the sweep takes priority rows first too |
+| Never lose an alert | ACK only after the rows commit AND `alert.created` is published; dedup on `(message_id, message_index)`; the row is the outbox and a sweep publishes what was missed or left undecided; claims on a lease; retries, then FAILED |
 | Raw body kept | `alert.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
 | One incident : many alerts | `alert.incident_id`; an open incident of the fingerprint takes later alerts |
 | No duplicate incident | Per-fingerprint advisory lock; exact correlation-id lookup before every create |
@@ -35,14 +35,24 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   re-raises what already worked.
 - **Queued hand-off over Event Hubs, the alert row as the outbox.** The processor consumes `alert.created` instead of
   polling. The conditions that keep the hop fast and safe:
-  - one topic, with relay backpressure, so the backlog stays in the priority-ordered table and no second topic or wait
-    gate is needed;
+  - one topic. The consumer publishes a message's alerts itself, right after the commit and before the ACK, so an
+    alert reaches the topic in milliseconds and a message is only ACKed once its alerts are on the topic. A failed
+    publish gives the message back (redelivery stores nothing new and publishes again). After 3 failures in a row a
+    circuit breaker pauses every receiver, 1 s doubling to 30 s, so an Event Hub outage leaves messages in the queues
+    instead of burning their delivery count; a success closes it;
   - a 5 ms producer batch wait (`eventbus.PromptBatchTimeout`; kafka-go's default holds a lone record for a second). The
     producers that carry `incident.created` use it too, since every create publishes it inside the decision: with the
     default, a consumer raised about one new incident a second and a priority alert waited ~7 s in a 40-alert storm;
     with it, the whole storm was decided within 0.1 s.
   - no row lock held while publishing: mark and commit, publish, and give back on failure;
-  - a stale sweep, because Event Hubs has no per-message acknowledgement or dead letter.
+  - a sweep (`AlertSweep`, every `ALERT_SWEEP_INTERVAL`, 1 min, and at start) as the safety net: rows never published
+    and older than 1 min (a crash between the commit and the publish), rows whose retry is due, and rows published
+    over 5 min ago but undecided and unclaimed (Event Hubs has no per-message acknowledgement or dead letter). A due
+    retry is published by the next sweep, so the 5 s backoff steps wait up to an interval.
+
+  This replaced a relay woken by `pg_notify` with backpressure: it needed a LISTEN connection outside the pool (and
+  a session-mode connection), and an ACK before the publish left a stored alert one crash away from depending on the
+  sweep alone.
 
   The event carries ids only: the processor decides from the row, which stays the record, and an alert can hold
   customer details the topic would otherwise keep for its retention. One table, no separate outbox: the outbox state
@@ -68,16 +78,17 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - Nothing pages on a FAILED alert or a dead-lettered message beyond the ERROR log.
 - Alerts of one fingerprint are serialized, not strictly ordered: under retries a later alert can be decided first.
 - One AWS region and one Service Bus namespace.
-- The backpressure count is not locked: relays on several replicas can go a batch over the limit for a moment.
-- If production reaches Postgres through a pooler in transaction mode, LISTEN receives nothing and publishing waits
-  for the 5 s backstop.
+- A priority alert can sit behind standard alerts already on the topic: there is one topic and no backpressure.
+- The breaker is per replica; each replica finds the outage on its own.
+- A redelivered message whose alerts were already published (a lost ACK) publishes them again; the processor skips
+  an event for an alert it already decided.
 
 ## Phase 2 (before v2 replaces v1)
 
 1. **Mute rules** once they are on main: hold back matching alerts (MUTED) and re-check them when the rule ends.
 2. **Paging for what was not raised:** FAILED rows, dead-lettered messages and error rows per source.
 3. **Work notes and severity escalation** on an attached incident (alert-core's `BuildWorkNote`, `MoreSevere`).
-4. **Observability:** alerts in flight, publish and decision lag, oldest waiting alert per tier, counts by status.
+4. **Observability:** breaker state, sweep publishes, publish and decision lag, oldest waiting alert per tier, counts by status.
 5. **Shadow-run gates** in `hybrid`, daily (v1 purges after 7 days): every v1 fingerprint stored by v2, error rows
    explained per source, no unexplained dead letters, decisions matching v1's incidents.
 6. **Cutover runbook and retention** for the alert table.

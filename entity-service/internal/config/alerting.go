@@ -32,7 +32,7 @@ type AlertingVersion string
 
 // Alerting versions; v1 is the default, so nothing changes until a deployment opts in.
 const (
-	// AlertingVersionV1 runs the v1 services only: the consumer, relay and processor are off.
+	// AlertingVersionV1 runs the v1 services only: the consumer, sweep and processor are off.
 	AlertingVersionV1 AlertingVersion = "v1"
 	// AlertingVersionHybrid runs the pipeline in shadow: alerts are stored and decided, and the decision is recorded
 	// (SHADOWED) but no incident is raised.
@@ -45,17 +45,16 @@ const (
 const (
 	maxAlertConsumerConcurrency  = 64
 	maxAlertProcessorConcurrency = 16
-	maxAlertRelayMaxInFlight     = 1000
 )
 
 // AlertProcessorConnectionsPerWorker is how many pool connections one alert processor consumer can hold at once: the
 // fingerprint lock's transaction and the incident create it runs.
 const AlertProcessorConnectionsPerWorker = 2
 
-// AlertRelayConnections is the pool connections the alert relay holds at once: one short transaction to mark a batch.
-const AlertRelayConnections = 1
+// AlertSweepConnections is the pool connections the alert sweep holds at once: one short transaction to mark a batch.
+const AlertSweepConnections = 1
 
-// AlertingConfig is the SRE alert pipeline's configuration: the queue consumer, the relay that hands each stored
+// AlertingConfig is the SRE alert pipeline's configuration: the queue consumer, which hands each stored
 // alert over through Event Hubs, and the processor that turns it into an incident.
 type AlertingConfig struct {
 	// AlertingVersion picks which alert pipeline runs (ALERTING_VERSION: v1, hybrid or v2; default v1).
@@ -86,18 +85,16 @@ type AlertingConfig struct {
 	// AlertConsumerConcurrency is how many queue messages are stored at once (ALERT_CONSUMER_CONCURRENCY, default 8).
 	AlertConsumerConcurrency int
 
-	// AlertEventHubTopic is the Event Hub the relay publishes alert.created to and the processor consumes
+	// AlertEventHubTopic is the Event Hub the consumer (and the sweep) publish alert.created to and the processor consumes
 	// (ALERT_EVENT_HUB_TOPIC, default alert-events). It must be its own: csm-notification-service dead-letters event
 	// types it does not know.
 	AlertEventHubTopic string
 	// AlertProcessorConsumerGroup is the processor's consumer group on it (ALERT_PROCESSOR_CONSUMER_GROUP, default
 	// entity-service-alert-processor).
 	AlertProcessorConsumerGroup string
-	// AlertRelayMaxInFlight is the relay's backpressure (ALERT_RELAY_MAX_IN_FLIGHT, default 20): no more is published
-	// while this many alerts are published and undecided, so a backlog waits in the table, priority first.
-	AlertRelayMaxInFlight int
-	// AlertRelayPollInterval is the relay's backstop poll (ALERT_RELAY_POLL_INTERVAL, default 5s).
-	AlertRelayPollInterval time.Duration
+	// AlertSweepInterval is how often the sweep publishes what the consumer could not: alerts never published, retries
+	// that are due, and alerts nobody acted on (ALERT_SWEEP_INTERVAL, default 1m).
+	AlertSweepInterval time.Duration
 
 	// AlertProcessorCallerID is the "user" UUID alert-born incidents are raised by (ALERT_PROCESSOR_CALLER_ID);
 	// required for v2.
@@ -125,8 +122,7 @@ func loadAlertingConfig() AlertingConfig {
 		AlertConsumerConcurrency:        envIntInRange("ALERT_CONSUMER_CONCURRENCY", 8, 1, maxAlertConsumerConcurrency),
 		AlertEventHubTopic:              strings.TrimSpace(getEnvOrDefault("ALERT_EVENT_HUB_TOPIC", "alert-events")),
 		AlertProcessorConsumerGroup:     strings.TrimSpace(getEnvOrDefault("ALERT_PROCESSOR_CONSUMER_GROUP", "entity-service-alert-processor")),
-		AlertRelayMaxInFlight:           envIntInRange("ALERT_RELAY_MAX_IN_FLIGHT", 20, 1, maxAlertRelayMaxInFlight),
-		AlertRelayPollInterval:          envDuration("ALERT_RELAY_POLL_INTERVAL", 5*time.Second),
+		AlertSweepInterval:              envDuration("ALERT_SWEEP_INTERVAL", time.Minute),
 		AlertProcessorCallerID:          strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
 		AlertProcessorConcurrency:       envIntInRange("ALERT_PROCESSOR_CONCURRENCY", 4, 1, maxAlertProcessorConcurrency),
 		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 24*time.Hour),
@@ -144,7 +140,7 @@ func envList(key string) []string {
 	return out
 }
 
-// AlertConsumerEnabled reports whether the alert pipeline (consumer, relay, processor) runs: in hybrid and v2.
+// AlertConsumerEnabled reports whether the alert pipeline (consumer, sweep, processor) runs: in hybrid and v2.
 func (c *AlertingConfig) AlertConsumerEnabled() bool {
 	return c.AlertingVersion == AlertingVersionHybrid || c.AlertingVersion == AlertingVersionV2
 }
@@ -208,11 +204,11 @@ func (c *Config) validateAlerting() error {
 	if err := c.validateAlertTopic(); err != nil {
 		return err
 	}
-	// The consumer, the relay and the processor share the pool with API traffic, so together they must leave room.
-	used := c.AlertConsumerConcurrency + AlertRelayConnections + AlertProcessorConnectionsPerWorker*c.AlertProcessorConcurrency
+	// The consumer, the sweep and the processor share the pool with API traffic, so together they must leave room.
+	used := c.AlertConsumerConcurrency + AlertSweepConnections + AlertProcessorConnectionsPerWorker*c.AlertProcessorConcurrency
 	if int64(used) >= int64(c.DBPoolMaxConns) {
-		return fmt.Errorf("ALERT_CONSUMER_CONCURRENCY (%d) plus the relay's %d connection plus %d per ALERT_PROCESSOR_CONCURRENCY (%d) must stay below DB_POOL_MAX_CONNS (%d)",
-			c.AlertConsumerConcurrency, AlertRelayConnections, AlertProcessorConnectionsPerWorker, c.AlertProcessorConcurrency, c.DBPoolMaxConns)
+		return fmt.Errorf("ALERT_CONSUMER_CONCURRENCY (%d) plus the sweep's %d connection plus %d per ALERT_PROCESSOR_CONCURRENCY (%d) must stay below DB_POOL_MAX_CONNS (%d)",
+			c.AlertConsumerConcurrency, AlertSweepConnections, AlertProcessorConnectionsPerWorker, c.AlertProcessorConcurrency, c.DBPoolMaxConns)
 	}
 	if c.AlertingVersion == AlertingVersionV2 && c.AlertProcessorCallerID == "" {
 		return fmt.Errorf("ALERTING_VERSION v2 needs ALERT_PROCESSOR_CALLER_ID, the user its incidents are raised by")
@@ -273,7 +269,7 @@ func (c *Config) validateAlertSQS() error {
 	return nil
 }
 
-// validateAlertTopic checks the Event Hub the relay publishes alert.created to and the processor reads it from: the
+// validateAlertTopic checks the Event Hub the consumer publishes alert.created to and the processor reads it from: the
 // connection, and a topic of its own, apart from every topic another reader consumes.
 func (c *Config) validateAlertTopic() error {
 	if c.EventHubBroker == "" || c.EventHubConnectionString == "" {

@@ -127,7 +127,7 @@ const (
 	// TypeProjectContactRegistered is published when a membership moves into
 	// REGISTERED; csm-notification-service sends the Welcome email.
 	TypeProjectContactRegistered Type = "project_contact.registered"
-	// TypeAlertCreated is published by the alert relay for each stored SRE
+	// TypeAlertCreated is published by the alert consumer (or its sweep) for each stored SRE
 	// alert, to this service's own alert processor, on ALERT_EVENT_HUB_TOPIC,
 	// never on a topic csm-notification-service reads. The key is the
 	// alert's fingerprint, so one fingerprint's alerts stay on one partition.

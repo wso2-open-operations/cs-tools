@@ -42,8 +42,7 @@ func alertingConfig() Config {
 		AlertConsumerConcurrency:        8,
 		AlertEventHubTopic:              "alert-events",
 		AlertProcessorConsumerGroup:     "entity-service-alert-processor",
-		AlertRelayMaxInFlight:           20,
-		AlertRelayPollInterval:          5 * time.Second,
+		AlertSweepInterval:              time.Minute,
 		AlertProcessorCallerID:          "00000000-0000-4000-8000-000000000002",
 		AlertProcessorConcurrency:       4,
 		AlertProcessorMaxIncidentAge:    24 * time.Hour,
@@ -97,8 +96,8 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 		{name: "no consumer group", change: func(c *Config) { c.AlertProcessorConsumerGroup = "" }, wantErr: "ALERT_PROCESSOR_CONSUMER_GROUP"},
 		{name: "alert topic shared with sre-events", change: func(c *Config) { c.SREEventHubTopic = "Alert-Events" }, wantErr: "must be its own"},
 		{name: "alert topic shared with the case topic", change: func(c *Config) { c.EventHubTopic = "alert-events" }, wantErr: "must be its own"},
-		{name: "consumer, relay and processor take the whole pool", change: func(c *Config) { c.AlertConsumerConcurrency = 11 }, wantErr: "DB_POOL_MAX_CONNS"},
-		{name: "consumer, relay and processor leave room in the pool", change: func(c *Config) { c.AlertConsumerConcurrency = 10 }},
+		{name: "consumer, sweep and processor take the whole pool", change: func(c *Config) { c.AlertConsumerConcurrency = 11 }, wantErr: "DB_POOL_MAX_CONNS"},
+		{name: "consumer, sweep and processor leave room in the pool", change: func(c *Config) { c.AlertConsumerConcurrency = 10 }},
 		{name: "v2 without a caller", change: func(c *Config) { c.AlertingVersion = AlertingVersionV2; c.AlertProcessorCallerID = "" }, wantErr: "ALERT_PROCESSOR_CALLER_ID"},
 		{name: "hybrid without a caller", change: func(c *Config) { c.AlertProcessorCallerID = "" }},
 		{name: "caller that is not a UUID", change: func(c *Config) { c.AlertProcessorCallerID = "alert-core" }, wantErr: "not a valid UUID"},
@@ -123,17 +122,17 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 
 func TestLoad_AlertingDefaults(t *testing.T) {
 	for _, key := range []string{"ALERTING_VERSION", "ALERT_CONSUMER_CONCURRENCY", "ALERT_EVENT_HUB_TOPIC", "ALERT_PROCESSOR_CONSUMER_GROUP",
-		"ALERT_RELAY_MAX_IN_FLIGHT", "ALERT_RELAY_POLL_INTERVAL", "ALERT_PROCESSOR_CONCURRENCY", "ALERT_PROCESSOR_MAX_INCIDENT_AGE"} {
+		"ALERT_SWEEP_INTERVAL", "ALERT_PROCESSOR_CONCURRENCY", "ALERT_PROCESSOR_MAX_INCIDENT_AGE"} {
 		t.Setenv(key, "")
 	}
 	c := Load()
 	if c.AlertingVersion != AlertingVersionV1 || c.AlertConsumerEnabled() || c.AlertProcessorLive() {
 		t.Errorf("version %q (enabled %v, live %v), want v1 with the pipeline off", c.AlertingVersion, c.AlertConsumerEnabled(), c.AlertProcessorLive())
 	}
-	if c.AlertConsumerConcurrency != 8 || c.AlertProcessorConcurrency != 4 || c.AlertRelayMaxInFlight != 20 ||
-		c.AlertRelayPollInterval != 5*time.Second || c.AlertProcessorMaxIncidentAge != 24*time.Hour {
-		t.Errorf("defaults = %d, %d, %d, %s, %s; want 8, 4, 20, 5s, 24h", c.AlertConsumerConcurrency, c.AlertProcessorConcurrency,
-			c.AlertRelayMaxInFlight, c.AlertRelayPollInterval, c.AlertProcessorMaxIncidentAge)
+	if c.AlertConsumerConcurrency != 8 || c.AlertProcessorConcurrency != 4 ||
+		c.AlertSweepInterval != time.Minute || c.AlertProcessorMaxIncidentAge != 24*time.Hour {
+		t.Errorf("defaults = %d, %d, %s, %s; want 8, 4, 1m and 24h", c.AlertConsumerConcurrency, c.AlertProcessorConcurrency,
+			c.AlertSweepInterval, c.AlertProcessorMaxIncidentAge)
 	}
 	if c.AlertEventHubTopic != "alert-events" || c.AlertProcessorConsumerGroup != "entity-service-alert-processor" {
 		t.Errorf("topic %q, group %q; want alert-events and entity-service-alert-processor", c.AlertEventHubTopic, c.AlertProcessorConsumerGroup)
@@ -144,7 +143,7 @@ func TestLoad_AlertingSettings(t *testing.T) {
 	t.Setenv("ALERTING_VERSION", " V2 ")
 	t.Setenv("ALERT_SERVICEBUS_PRIORITY_QUEUES", " p1 , ,p2")
 	t.Setenv("ALERT_SQS_STANDARD_QUEUE_URLS", "https://sqs.ap-south-1.amazonaws.com/000000000000/s")
-	t.Setenv("ALERT_RELAY_MAX_IN_FLIGHT", "5000")
+	t.Setenv("ALERT_SWEEP_INTERVAL", "30s")
 	t.Setenv("ALERT_PROCESSOR_MAX_INCIDENT_AGE", "0")
 	c := Load()
 	if c.AlertingVersion != AlertingVersionV2 || !c.AlertConsumerEnabled() || !c.AlertProcessorLive() {
@@ -156,8 +155,8 @@ func TestLoad_AlertingSettings(t *testing.T) {
 	if c.AlertSQSResolvedRegion() != "ap-south-1" {
 		t.Errorf("SQS region = %q, want ap-south-1 from the URL", c.AlertSQSResolvedRegion())
 	}
-	if c.AlertRelayMaxInFlight != 20 || c.AlertProcessorMaxIncidentAge != 0 {
-		t.Errorf("max in flight %d (want the default 20 for a value above the cap), max incident age %s (want 0, no limit)",
-			c.AlertRelayMaxInFlight, c.AlertProcessorMaxIncidentAge)
+	if c.AlertSweepInterval != 30*time.Second || c.AlertProcessorMaxIncidentAge != 0 {
+		t.Errorf("sweep interval %s (want 30s), max incident age %s (want 0, no limit)",
+			c.AlertSweepInterval, c.AlertProcessorMaxIncidentAge)
 	}
 }
