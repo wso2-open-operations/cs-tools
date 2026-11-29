@@ -93,6 +93,13 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   it again on the next sweep (a duplicate note, never a lost one).
 - The roll-up's last alerts wait for the next sweep after the interval, so they reach the incident up to
   `ALERT_SWEEP_INTERVAL` late.
+- A graceful stop takes about 12 s (queue long polls, the consumers leaving their group). A platform that kills the
+  process sooner leaves its `alert.created` consumers in the group, and the next start waits about a minute for their
+  sessions to expire before deciding anything. Seen locally with a 10 s stop timeout.
+- Right after a replica stops, its last queue long poll can still take a message, which then waits out the queue's
+  visibility timeout or lock before another replica gets it (seen locally: up to about a minute, not every time).
+- In `hybrid` nothing is raised, so a repeat of a fingerprint records `WOULD_CREATE` again, not `WOULD_ATTACH`: compare
+  the shadow run with v1 per fingerprint, not per alert.
 - Nothing pages on a FAILED alert or a dead-lettered message beyond the ERROR log.
 - Alerts of one fingerprint are serialized, not strictly ordered: under retries a later alert can be decided first.
 - One AWS region and one Service Bus namespace.
@@ -100,6 +107,13 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - The breaker is per replica; each replica finds the outage on its own.
 - A redelivered message whose alerts were already published (a lost ACK) publishes them again; the processor skips
   an event for an alert it already decided.
+
+## Testing before staging
+
+`scripts/csm-compose/alert-e2e.sh` runs the whole flow on the local stack: sample alerts of every source go to SQS
+(LocalStack) and Service Bus (the emulator), and the harness checks in the database that each one was stored with its
+raw body, published, decided and turned into the right incident and work notes, in `v2` and in `hybrid`. Scenarios and
+what is not covered yet: `entity-service/CLAUDE.md`, "SRE alert pipeline (v2)".
 
 ## Phase 2 (before v2 replaces v1)
 
