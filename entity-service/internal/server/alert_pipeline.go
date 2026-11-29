@@ -46,7 +46,7 @@ var alertTopicRetryPolicy = eventbus.RetryPolicy{Attempts: 3, Delay: time.Second
 // ALERT_PROCESSOR_CONCURRENCY alert.created consumers in one group, each deciding the alerts of its partitions. It
 // returns the function that stops them in that order and waits for the alerts in flight. A configuration that cannot
 // start (a source config that does not parse, a queue that cannot be opened) refuses to start the service.
-func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.AlertIncidentCreator) func() {
+func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.AlertIncidents) func() {
 	transforms, err := alertsource.New()
 	if err != nil {
 		panic(fmt.Sprintf("alert pipeline: loading the alert source configs: %v", err))
@@ -66,7 +66,6 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 
 	alertConsumer := service.NewAlertConsumer(repository.NewAlertRepository(repository.NewScoped(db)), outbox, producer,
 		transforms, priority, standard, service.AlertConsumerConfig{Concurrency: cfg.AlertConsumerConcurrency})
-	sweep := service.NewAlertSweep(outbox, producer, service.AlertSweepConfig{Interval: cfg.AlertSweepInterval})
 	processor := service.NewAlertProcessor(
 		repository.NewAlertProcessorRepository(repository.NewScoped(db)),
 		incidents,
@@ -76,8 +75,12 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 			DefaultServiceID: cfg.IncidentDefaultServiceID,
 			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
 			Owner:            alertProcessorOwner(),
+
+			RelatedIncidentWindow:  cfg.AlertRelatedIncidentWindow,
+			WorkNoteRollupInterval: cfg.AlertWorkNoteRollupInterval,
 		},
 	)
+	sweep := service.NewAlertSweep(outbox, producer, processor, service.AlertSweepConfig{Interval: cfg.AlertSweepInterval})
 	consumers := make([]*eventbus.Consumer, cfg.AlertProcessorConcurrency)
 	for i := range consumers {
 		consumers[i] = eventbus.NewConsumer(topicCfg, cfg.AlertProcessorConsumerGroup, alertTopicRetryPolicy)
@@ -102,7 +105,8 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 	}
 	slog.Info("alert sweep and processor running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
 		"topic", topicCfg.Topic, "consumerGroup", cfg.AlertProcessorConsumerGroup, "consumers", len(consumers),
-		"sweepInterval", cfg.AlertSweepInterval, "maxIncidentAge", cfg.AlertProcessorMaxIncidentAge)
+		"sweepInterval", cfg.AlertSweepInterval, "maxIncidentAge", cfg.AlertProcessorMaxIncidentAge,
+		"relatedIncidentWindow", cfg.AlertRelatedIncidentWindow, "workNoteRollupInterval", cfg.AlertWorkNoteRollupInterval)
 
 	return func() {
 		// The consumer first: a message in flight is stored, published and completed; the rest go back to the queues.

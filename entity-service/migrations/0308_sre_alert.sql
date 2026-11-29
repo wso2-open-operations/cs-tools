@@ -55,15 +55,28 @@ CREATE TABLE IF NOT EXISTS alert (
     next_attempt_on    TIMESTAMPTZ,
     processed_on       TIMESTAMPTZ,
     incident_id        UUID        REFERENCES incident (id) ON DELETE SET NULL,
+    -- What v2 did (CREATED, ATTACHED, RELATED, IGNORED); NULL until decided, and in hybrid.
+    decision           TEXT,
+    -- When a work note on the incident covered this alert: the creation note, or a rolled-up note of repeats.
+    noted_on           TIMESTAMPTZ,
     shadow_decision    TEXT,
     shadow_incident_id UUID,
     CONSTRAINT alert_message_key UNIQUE (message_id, message_index),
     CONSTRAINT alert_raw_body_first_row CHECK ((message_index = 0) = (raw_body IS NOT NULL)),
     CONSTRAINT alert_status_check CHECK (status IN ('NEW', 'ERROR', 'PROCESSED', 'SHADOWED', 'FAILED')),
     CONSTRAINT alert_error_row_check CHECK ((status = 'ERROR') = (error_reason IS NOT NULL)),
-    CONSTRAINT alert_readable_row_check CHECK (error_reason IS NOT NULL OR (alert IS NOT NULL AND fingerprint IS NOT NULL)),
-    CONSTRAINT alert_shadow_decision_check CHECK (shadow_decision IN ('WOULD_CREATE', 'WOULD_ATTACH', 'WOULD_IGNORE'))
+    CONSTRAINT alert_readable_row_check CHECK (error_reason IS NOT NULL OR (alert IS NOT NULL AND fingerprint IS NOT NULL))
 );
+
+-- A database that ran an earlier version of this file (local ones only: it was never applied anywhere shared) gets the
+-- columns and checks added since. Dropping and adding the checks keeps a second run harmless.
+ALTER TABLE alert ADD COLUMN IF NOT EXISTS decision TEXT;
+ALTER TABLE alert ADD COLUMN IF NOT EXISTS noted_on TIMESTAMPTZ;
+ALTER TABLE alert DROP CONSTRAINT IF EXISTS alert_shadow_decision_check;
+ALTER TABLE alert ADD CONSTRAINT alert_shadow_decision_check
+    CHECK (shadow_decision IN ('WOULD_CREATE', 'WOULD_ATTACH', 'WOULD_RELATE', 'WOULD_IGNORE'));
+ALTER TABLE alert DROP CONSTRAINT IF EXISTS alert_decision_check;
+ALTER TABLE alert ADD CONSTRAINT alert_decision_check CHECK (decision IN ('CREATED', 'ATTACHED', 'RELATED', 'IGNORED'));
 
 -- What the sweep publishes next: waiting alerts not yet published, priority tier first, then oldest.
 CREATE INDEX IF NOT EXISTS alert_unpublished_idx ON alert (tier DESC, id)
@@ -73,6 +86,12 @@ CREATE INDEX IF NOT EXISTS alert_in_flight_idx ON alert (published_on)
     WHERE processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL;
 -- An incident's alerts.
 CREATE INDEX IF NOT EXISTS alert_incident_id_idx ON alert (incident_id) WHERE incident_id IS NOT NULL;
+-- A fingerprint's alerts by arrival: is there a resolving alert received after this firing one?
+CREATE INDEX IF NOT EXISTS alert_fingerprint_received_idx ON alert (fingerprint, received_on) WHERE error_reason IS NULL;
+-- Attached alerts no work note covers yet, per incident: the next rolled-up note's alerts.
+CREATE INDEX IF NOT EXISTS alert_pending_note_idx ON alert (incident_id) WHERE noted_on IS NULL AND decision = 'ATTACHED';
+-- An incident's last work note from its alerts.
+CREATE INDEX IF NOT EXISTS alert_incident_noted_idx ON alert (incident_id, noted_on) WHERE noted_on IS NOT NULL;
 -- The newest messages that could not be read, for whoever looks into a source.
 CREATE INDEX IF NOT EXISTS alert_error_idx ON alert (received_on DESC) WHERE error_reason IS NOT NULL;
 
@@ -94,3 +113,9 @@ COMMENT ON COLUMN alert.status IS
 COMMENT ON COLUMN alert.published_on IS
     'When the consumer or the sweep took this waiting alert to publish alert.created. NULL with processed_on NULL: still to publish '
     '(new, or a failed attempt waiting for next_attempt_on).';
+COMMENT ON COLUMN alert.decision IS
+    'What v2 did: CREATED (a new incident), ATTACHED (joined the open incident), RELATED (a new incident linked to the '
+    'one of the fingerprint resolved within ALERT_RELATED_INCIDENT_WINDOW), IGNORED (raised nothing). NULL until decided, and in hybrid.';
+COMMENT ON COLUMN alert.noted_on IS
+    'When a work note on the incident covered this alert: the creation note, or the rolled-up note of repeats '
+    '(at most one per ALERT_WORK_NOTE_ROLLUP_INTERVAL). NULL with decision ATTACHED: waiting for the next note.';

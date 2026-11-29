@@ -163,7 +163,7 @@ func TestAlertSweep_ReturnsStaleAlertsThenPublishesEverythingDue(t *testing.T) {
 		outbox.waiting = append(outbox.waiting, toPublish("ALT00000000"+string(rune('1'+i)), "fp", domain.AlertTierDefault))
 	}
 	producer := &fakeAlertProducer{}
-	sweep := NewAlertSweep(outbox, producer, AlertSweepConfig{BatchSize: 2, Grace: 45 * time.Second})
+	sweep := NewAlertSweep(outbox, producer, nil, AlertSweepConfig{BatchSize: 2, Grace: 45 * time.Second})
 
 	sweep.sweep(context.Background())
 
@@ -180,7 +180,7 @@ func TestAlertSweep_ReturnsStaleAlertsThenPublishesEverythingDue(t *testing.T) {
 
 func TestAlertSweep_StopsThePassWhenPublishingFails(t *testing.T) {
 	outbox := &fakeOutbox{waiting: []domain.AlertToPublish{toPublish("ALT000000001", "fp", domain.AlertTierHigh), toPublish("ALT000000002", "fp", domain.AlertTierHigh)}}
-	sweep := NewAlertSweep(outbox, &fakeAlertProducer{failAll: true}, AlertSweepConfig{BatchSize: 1})
+	sweep := NewAlertSweep(outbox, &fakeAlertProducer{failAll: true}, nil, AlertSweepConfig{BatchSize: 1})
 
 	sweep.sweep(context.Background())
 
@@ -191,7 +191,7 @@ func TestAlertSweep_StopsThePassWhenPublishingFails(t *testing.T) {
 
 func TestAlertSweep_RunSweepsAtStartAndEveryInterval(t *testing.T) {
 	outbox := &fakeOutbox{}
-	sweep := NewAlertSweep(outbox, &fakeAlertProducer{}, AlertSweepConfig{Interval: 30 * time.Second})
+	sweep := NewAlertSweep(outbox, &fakeAlertProducer{}, nil, AlertSweepConfig{Interval: 30 * time.Second})
 	var waits []time.Duration
 	ctx, cancel := context.WithCancel(context.Background())
 	sweep.sleep = func(_ context.Context, d time.Duration) bool {
@@ -207,5 +207,22 @@ func TestAlertSweep_RunSweepsAtStartAndEveryInterval(t *testing.T) {
 
 	if outbox.staleCalls != 2 || !slices.Equal(waits, []time.Duration{30 * time.Second, 30 * time.Second}) {
 		t.Errorf("sweeps %d with waits %v; want a sweep at start and after each 30s interval", outbox.staleCalls, waits)
+	}
+}
+
+type countingNoteFlusher struct{ calls int }
+
+func (f *countingNoteFlusher) FlushWorkNotes(context.Context) { f.calls++ }
+
+func TestAlertSweep_EachPassFlushesTheWorkNotesThatAreDue(t *testing.T) {
+	notes := &countingNoteFlusher{}
+	sweep := NewAlertSweep(&fakeOutbox{}, &fakeAlertProducer{failAll: true}, notes, AlertSweepConfig{})
+	sweep.outbox.(*fakeOutbox).waiting = []domain.AlertToPublish{toPublish("ALT000000001", "fp", domain.AlertTierHigh)}
+
+	sweep.sweep(context.Background())
+	sweep.sweep(context.Background())
+
+	if notes.calls != 2 {
+		t.Errorf("flushes = %d, want one per pass, even when publishing failed", notes.calls)
 	}
 }

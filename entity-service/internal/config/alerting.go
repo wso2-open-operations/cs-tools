@@ -18,6 +18,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -43,16 +44,19 @@ const (
 
 // Bounds of the alerting settings.
 const (
-	maxAlertConsumerConcurrency  = 64
-	maxAlertProcessorConcurrency = 16
+	maxAlertConsumerConcurrency    = 64
+	maxAlertProcessorConcurrency   = 16
+	maxAlertRelatedIncidentWindow  = 7 * 24 * time.Hour
+	maxAlertWorkNoteRollupInterval = 24 * time.Hour
 )
 
 // AlertProcessorConnectionsPerWorker is how many pool connections one alert processor consumer can hold at once: the
 // fingerprint lock's transaction and the incident create it runs.
 const AlertProcessorConnectionsPerWorker = 2
 
-// AlertSweepConnections is the pool connections the alert sweep holds at once: one short transaction to mark a batch.
-const AlertSweepConnections = 1
+// AlertSweepConnections is the pool connections the alert sweep holds at once: a rolled-up work note holds the
+// fingerprint lock's transaction while the incident service writes the note.
+const AlertSweepConnections = 2
 
 // AlertingConfig is the SRE alert pipeline's configuration: the queue consumer, which hands each stored
 // alert over through Event Hubs, and the processor that turns it into an incident.
@@ -105,6 +109,14 @@ type AlertingConfig struct {
 	// AlertProcessorMaxIncidentAge is how old an open incident may be and still take a new alert of its fingerprint
 	// (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 24h, 0 = no limit).
 	AlertProcessorMaxIncidentAge time.Duration
+	// AlertRelatedIncidentWindow is how long after an incident of a fingerprint was resolved (or closed) a firing
+	// alert of it opens a new incident linked to it as its parent (ALERT_RELATED_INCIDENT_WINDOW, default 2m, 0 = no
+	// link, at most 7 days). It never holds a page back: the new incident pages as any other.
+	AlertRelatedIncidentWindow time.Duration
+	// AlertWorkNoteRollupInterval is the least time between two work notes repeat alerts add to one open incident;
+	// the alerts in between are summed up in the next note (ALERT_WORK_NOTE_ROLLUP_INTERVAL, default 5m, 0 = a note
+	// for every alert, at most 24h).
+	AlertWorkNoteRollupInterval time.Duration
 }
 
 func loadAlertingConfig() AlertingConfig {
@@ -126,7 +138,24 @@ func loadAlertingConfig() AlertingConfig {
 		AlertProcessorCallerID:          strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
 		AlertProcessorConcurrency:       envIntInRange("ALERT_PROCESSOR_CONCURRENCY", 4, 1, maxAlertProcessorConcurrency),
 		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 24*time.Hour),
+		AlertRelatedIncidentWindow:      envDurationOrZero("ALERT_RELATED_INCIDENT_WINDOW", 2*time.Minute),
+		AlertWorkNoteRollupInterval:     envDurationOrZero("ALERT_WORK_NOTE_ROLLUP_INTERVAL", 5*time.Minute),
 	}
+}
+
+// envDurationOrZero reads a duration where 0 is a meaningful value. A value that does not parse, or a negative one,
+// keeps the default (logged), so a typo never switches the behaviour off.
+func envDurationOrZero(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		slog.Warn("invalid duration configuration value, using the default", "key", key, "value", v, "default", def)
+		return def
+	}
+	return d
 }
 
 // envList reads a comma-separated list, trimming each entry and dropping empty ones.
@@ -207,8 +236,14 @@ func (c *Config) validateAlerting() error {
 	// The consumer, the sweep and the processor share the pool with API traffic, so together they must leave room.
 	used := c.AlertConsumerConcurrency + AlertSweepConnections + AlertProcessorConnectionsPerWorker*c.AlertProcessorConcurrency
 	if int64(used) >= int64(c.DBPoolMaxConns) {
-		return fmt.Errorf("ALERT_CONSUMER_CONCURRENCY (%d) plus the sweep's %d connection plus %d per ALERT_PROCESSOR_CONCURRENCY (%d) must stay below DB_POOL_MAX_CONNS (%d)",
+		return fmt.Errorf("ALERT_CONSUMER_CONCURRENCY (%d) plus the sweep's %d connections plus %d per ALERT_PROCESSOR_CONCURRENCY (%d) must stay below DB_POOL_MAX_CONNS (%d)",
 			c.AlertConsumerConcurrency, AlertSweepConnections, AlertProcessorConnectionsPerWorker, c.AlertProcessorConcurrency, c.DBPoolMaxConns)
+	}
+	if c.AlertRelatedIncidentWindow > maxAlertRelatedIncidentWindow {
+		return fmt.Errorf("ALERT_RELATED_INCIDENT_WINDOW (%s) must be at most %s", c.AlertRelatedIncidentWindow, maxAlertRelatedIncidentWindow)
+	}
+	if c.AlertWorkNoteRollupInterval > maxAlertWorkNoteRollupInterval {
+		return fmt.Errorf("ALERT_WORK_NOTE_ROLLUP_INTERVAL (%s) must be at most %s", c.AlertWorkNoteRollupInterval, maxAlertWorkNoteRollupInterval)
 	}
 	if c.AlertingVersion == AlertingVersionV2 && c.AlertProcessorCallerID == "" {
 		return fmt.Errorf("ALERTING_VERSION v2 needs ALERT_PROCESSOR_CALLER_ID, the user its incidents are raised by")

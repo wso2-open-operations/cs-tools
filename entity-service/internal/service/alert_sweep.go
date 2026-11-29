@@ -33,6 +33,11 @@ type AlertEventProducer interface {
 	Publish(ctx context.Context, key, value []byte) error
 }
 
+// AlertNoteFlusher writes the rolled-up work notes that are due; *AlertProcessor satisfies it.
+type AlertNoteFlusher interface {
+	FlushWorkNotes(ctx context.Context)
+}
+
 // AlertSweepConfig tunes the alert sweep.
 type AlertSweepConfig struct {
 	// Interval is how often the sweep runs.
@@ -62,16 +67,17 @@ const alertPublishTimeout = 10 * time.Second
 // a crash between the commit and the publish) once they are older than Grace, alerts whose retry is due (a failed
 // decision clears published_on and sets next_attempt_on), and alerts published but left undecided and unclaimed for
 // StaleAfter (a lost event, a processor that died). The 8th failed decision makes an alert FAILED in the processor, so
-// nothing is republished for ever.
+// nothing is republished for ever. Each pass then writes the rolled-up work notes that are due.
 type AlertSweep struct {
 	outbox   repository.AlertOutboxRepository
 	producer AlertEventProducer
+	notes    AlertNoteFlusher
 	cfg      AlertSweepConfig
 	sleep    func(ctx context.Context, d time.Duration) bool
 }
 
-// NewAlertSweep returns an AlertSweep; Run starts it.
-func NewAlertSweep(outbox repository.AlertOutboxRepository, producer AlertEventProducer, cfg AlertSweepConfig) *AlertSweep {
+// NewAlertSweep returns an AlertSweep; Run starts it. notes may be nil (no work notes are flushed).
+func NewAlertSweep(outbox repository.AlertOutboxRepository, producer AlertEventProducer, notes AlertNoteFlusher, cfg AlertSweepConfig) *AlertSweep {
 	if cfg.Interval <= 0 {
 		cfg.Interval = alertSweepDefaultInterval
 	}
@@ -84,7 +90,7 @@ func NewAlertSweep(outbox repository.AlertOutboxRepository, producer AlertEventP
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = alertSweepDefaultBatchSize
 	}
-	return &AlertSweep{outbox: outbox, producer: producer, cfg: cfg, sleep: sleepContext}
+	return &AlertSweep{outbox: outbox, producer: producer, notes: notes, cfg: cfg, sleep: sleepContext}
 }
 
 // Run sweeps at start (a restart may follow a crash between a commit and its publish) and then every Interval, until
@@ -99,8 +105,15 @@ func (s *AlertSweep) Run(ctx context.Context) {
 }
 
 // sweep runs one pass: stale alerts are returned to the outbox first, then everything due is published, a batch at a
-// time, until a batch comes back short or a publish fails (the next pass tries again).
+// time, until a batch comes back short or a publish fails (the next pass tries again); then the due work notes.
 func (s *AlertSweep) sweep(ctx context.Context) {
+	s.publish(ctx)
+	if s.notes != nil && ctx.Err() == nil {
+		s.notes.FlushWorkNotes(ctx)
+	}
+}
+
+func (s *AlertSweep) publish(ctx context.Context) {
 	if n, err := s.outbox.RepublishStale(ctx, s.cfg.StaleAfter); err != nil {
 		if ctx.Err() == nil {
 			slog.ErrorContext(ctx, "alert sweep: returning stale alerts to the outbox failed", "err", err)

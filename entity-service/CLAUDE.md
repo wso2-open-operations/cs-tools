@@ -110,8 +110,10 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_PROCESSOR_CONSUMER_GROUP` | no | `entity-service-alert-processor` | The processor's consumer group on it |
 | `ALERT_SWEEP_INTERVAL` | no | `1m` | How often the sweep publishes alerts the consumer could not (unpublished for over a minute), retries that are due and alerts published but undecided for 5 minutes; it also runs at start |
 | `ALERT_PROCESSOR_CALLER_ID` | v2 | none | The `"user"` UUID alert-born incidents are raised by (alert-core's `CALLER_ID`) |
-| `ALERT_PROCESSOR_CONCURRENCY` | no | `4` | `alert.created` consumers per replica (1-16). `ALERT_CONSUMER_CONCURRENCY` + 1 + twice this must stay below `DB_POOL_MAX_CONNS` |
+| `ALERT_PROCESSOR_CONCURRENCY` | no | `4` | `alert.created` consumers per replica (1-16). `ALERT_CONSUMER_CONCURRENCY` + 2 (the sweep) + twice this must stay below `DB_POOL_MAX_CONNS` |
 | `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `24h` | How old an open incident may be and still take new alerts of its fingerprint; `0` is no limit |
+| `ALERT_RELATED_INCIDENT_WINDOW` | no | `2m` | How long after an incident of a fingerprint is resolved (or closed) a firing alert of it opens a new incident linked to it as its parent; it pages like any other. `0` links nothing; at most 7 days; a value that does not parse keeps the default |
+| `ALERT_WORK_NOTE_ROLLUP_INTERVAL` | no | `5m` | The least time between two work notes repeat alerts add to one open incident; the alerts in between are summed up in the next note. `0` writes a note for every alert; at most 24h; a value that does not parse keeps the default |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
 | `CR_STRICT_VISIBILITY_FROM` | no | — | RFC 3339 instant **with a zone**: change requests created at or after it are visible to a customer only when designated to them; earlier ones are "legacy" and keep today's visibility. Unset/empty = no cutover, every change request is legacy (the safe default and the rollback; a WARN is logged at startup). An unparsable value refuses to start. Set once per environment at release and never move it — see "Customer visibility and the cutover" |
 | `MIGRATION_CASE_REPORT_HOLD_TAG` | no | `s_mig_hold` | Tag (ignoring case) for the weekly migration scan's "customer requested to hold" table |
@@ -499,15 +501,32 @@ from `routes.go` after the incident service is fully built, and stopped first in
   published and older than a minute (a crash between the commit and the publish) and alerts whose retry is due. No
   LISTEN connection and no backpressure.
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
-  migration 0309). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the alert it
-  names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and skipped.
-  Under `pg_advisory_xact_lock` on the fingerprint: an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged
-  `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes the alert; a resolving alert with none is PROCESSED
-  with no incident; otherwise `CreateIncident` (alert-core's request mapping, correlation id `[fp:<12>:<ms>]`, looked up
-  first so a lost create is found, not repeated). `hybrid` records `WOULD_*` (SHADOWED). A failure clears
-  `published_on` and sets `next_attempt_on` (5 s doubling to 5 min); the next sweep after that republishes it; the 8th attempt, an unreadable alert
-  or a create refused as invalid is FAILED (logged at ERROR). `processed_on` is `clock_timestamp()`, the decision's
-  real end. No mute rules yet.
+  migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the
+  alert it names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and
+  skipped. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alert.decision`:
+  1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
+     the alert (ATTACHED);
+  2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
+  3. so does a firing alert when a resolving alert of the fingerprint was received after it (IGNORED): the resolve was
+     decided first;
+  4. otherwise `CreateIncident` (alert-core's request mapping, correlation id `[fp:<12>:<ms>]`, looked up first so a
+     lost create is found, not repeated). When an incident of the fingerprint was resolved or closed within
+     `ALERT_RELATED_INCIDENT_WINDOW` (`resolved_on`, set on entering RESOLVED), the new one gets it as
+     `parentIncidentId` (RELATED), like related cases; the resolved one is never reopened or changed. Else CREATED.
+
+  `hybrid` records `WOULD_CREATE` / `WOULD_ATTACH` / `WOULD_RELATE` / `WOULD_IGNORE` (SHADOWED) and writes no notes. A
+  failure clears `published_on` and sets `next_attempt_on` (5 s doubling to 5 min); the next sweep after that
+  republishes it; the 8th attempt, an unreadable alert or a create refused as invalid is FAILED (logged at ERROR).
+  `processed_on` is `clock_timestamp()`, the decision's real end. No mute rules yet.
+- **Rolled-up work notes.** An ATTACHED alert waits (`noted_on` NULL) for a note. When the incident's last note from
+  its alerts (the creation note counts: the creating alert is recorded noted) is older than
+  `ALERT_WORK_NOTE_ROLLUP_INTERVAL`, one note sums up every waiting alert: alert-core's `BuildWorkNote` text word for
+  word for one alert ("Duplicate" / "OK"), else the counts, first and last arrival and the newest alert. It is written
+  through `UpdateIncident{WorkNotes}` (the system actor) and its alerts are marked noted in the same fingerprint-locked
+  transaction, by the decision that makes it due or, for the alerts after a burst, by the sweep
+  (`AlertProcessor.FlushWorkNotes`, every pass, 50 incidents at most). A failed write leaves them for the next sweep;
+  a note the incident refuses (gone, invalid) is dropped. The note commits in the incident service's own transaction,
+  so a crash between it and the alert transaction's commit writes it again on the next pass.
 - **Not audited.** 0308 excludes `alert` from the audit log; its rows carry their own outcome.
 
 Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`

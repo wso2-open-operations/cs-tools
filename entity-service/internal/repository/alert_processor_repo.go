@@ -44,6 +44,9 @@ type AlertProcessorRepository interface {
 	RecordFailure(ctx context.Context, alertID, owner, lastError string, nextAttempt time.Time, failed bool) error
 	// ServiceIDByName returns the newest service named name, ignoring case, as alert-core's service lookup picks it.
 	ServiceIDByName(ctx context.Context, name string) (string, bool, error)
+	// IncidentsWithDueNotes returns up to limit incidents with attached alerts no work note covers yet whose last note
+	// is older than interval, oldest waiting alert first, for the sweep to write their rolled-up note.
+	IncidentsWithDueNotes(ctx context.Context, interval time.Duration, limit int) ([]domain.AlertNoteDue, error)
 }
 
 // AlertFingerprintTx is what a worker may do while it holds a fingerprint's lock.
@@ -51,10 +54,21 @@ type AlertFingerprintTx interface {
 	// OpenIncidentByTagPrefix returns the newest open incident whose correlation id starts with prefix and, when maxAge
 	// is positive, that was created within maxAge.
 	OpenIncidentByTagPrefix(ctx context.Context, prefix string, maxAge time.Duration) (string, bool, error)
+	// RecentlyResolvedIncidentByTagPrefix returns the incident whose correlation id starts with prefix that was most
+	// recently resolved (RESOLVED or CLOSED, resolved_on set) within window.
+	RecentlyResolvedIncidentByTagPrefix(ctx context.Context, prefix string, window time.Duration) (string, bool, error)
+	// ResolvedLater reports whether a resolving alert (OK, Clear) of the fingerprint was received after receivedOn.
+	ResolvedLater(ctx context.Context, fingerprint string, receivedOn time.Time) (bool, error)
 	// IncidentByCorrelationID returns an incident with exactly this correlation id, in any state.
 	IncidentByCorrelationID(ctx context.Context, correlationID string) (string, bool, error)
 	// RecordOutcome makes the alert's decision final; ErrAlertClaimLost when owner no longer holds the claim.
 	RecordOutcome(ctx context.Context, alertID, owner string, outcome domain.AlertProcessorOutcome) error
+	// NoteDue reports whether the incident's last work note from its alerts is older than interval (or there is none).
+	NoteDue(ctx context.Context, incidentID string, interval time.Duration) (bool, error)
+	// PendingNoteSummary sums up the incident's attached alerts that no work note covers yet; false when there are none.
+	PendingNoteSummary(ctx context.Context, incidentID string) (domain.AlertNoteSummary, bool, error)
+	// MarkNoted records the incident's attached alerts up to and including upToID as covered by a work note.
+	MarkNoted(ctx context.Context, incidentID, upToID string) (int64, error)
 }
 
 // claimAlertQuery takes the alert an event names while it is waiting, published (so not sent back to the outbox by a
@@ -66,7 +80,7 @@ WHERE id = $1 AND processed_on IS NULL AND error_reason IS NULL AND published_on
   AND (claim_expires_on IS NULL OR claim_expires_on < now())
 RETURNING id, source, alert, fingerprint, tier, received_on, attempts`
 
-// openIncidentByTagPrefixQuery repeats idx_incident_open_alert_correlation's predicate (migration 0310) word for word,
+// openIncidentByTagPrefixQuery repeats idx_incident_open_alert_correlation's predicate (migration 0309) word for word,
 // so the planner reads the small partial index instead of the incident table.
 const openIncidentByTagPrefixQuery = `SELECT i.id::text FROM incident i
 JOIN work_item w ON w.id = i.id
@@ -76,13 +90,56 @@ WHERE i.correlation_id LIKE $1
 ORDER BY w.created_on DESC, i.id
 LIMIT 1`
 
+// recentlyResolvedIncidentByTagPrefixQuery repeats idx_incident_resolved_alert_correlation's predicate (migration 0310)
+// word for word. CLOSED counts like RESOLVED: both carry resolved_on, which is set on entering RESOLVED.
+const recentlyResolvedIncidentByTagPrefixQuery = `SELECT i.id::text FROM incident i
+WHERE i.correlation_id LIKE $1
+  AND i.correlation_id LIKE '[fp:%' AND i.state IN ('RESOLVED', 'CLOSED') AND i.resolved_on IS NOT NULL
+  AND i.resolved_on > now() - make_interval(secs => $2)
+ORDER BY i.resolved_on DESC, i.id
+LIMIT 1`
+
+// alertIsResolvingSQL is alertIsResolving over the stored canonical alert: OK and Clear, ignoring case and spaces. A
+// severity it does not know counts as firing, as in the processor.
+const alertIsResolvingSQL = `lower(btrim(coalesce(alert->>'severity', ''))) IN ('ok', 'clear')`
+
+// resolvedLaterQuery reads alert_fingerprint_received_idx (migration 0308).
+const resolvedLaterQuery = `SELECT EXISTS (SELECT 1 FROM alert
+WHERE fingerprint = $1 AND received_on > $2 AND error_reason IS NULL AND ` + alertIsResolvingSQL + `)`
+
 const incidentByCorrelationIDQuery = `SELECT id::text FROM incident WHERE correlation_id = $1 ORDER BY id LIMIT 1`
+
+// noteDueQuery reads alert_incident_noted_idx (migration 0308). A creation note counts: the alert that raised the
+// incident is recorded noted.
+const noteDueQuery = `SELECT NOT EXISTS (SELECT 1 FROM alert
+WHERE incident_id = $1::uuid AND noted_on IS NOT NULL AND noted_on > now() - make_interval(secs => $2))`
+
+// pendingNoteSummaryQuery reads alert_pending_note_idx (migration 0308).
+const pendingNoteSummaryQuery = `SELECT
+    count(*) FILTER (WHERE NOT (` + alertIsResolvingSQL + `)),
+    count(*) FILTER (WHERE ` + alertIsResolvingSQL + `),
+    min(received_on), max(received_on), max(id)
+FROM alert WHERE incident_id = $1::uuid AND noted_on IS NULL AND decision = 'ATTACHED'`
+
+// Alert ids are fixed-width ("ALT" and nine digits) and grow, so "up to the newest id summed up" is the summary's set.
+const markNotedQuery = `UPDATE alert SET noted_on = clock_timestamp()
+WHERE incident_id = $1::uuid AND noted_on IS NULL AND decision = 'ATTACHED' AND id <= $2`
+
+const incidentsWithDueNotesQuery = `SELECT p.incident_id::text, min(p.fingerprint) FROM alert p
+WHERE p.noted_on IS NULL AND p.decision = 'ATTACHED' AND p.incident_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM alert n
+      WHERE n.incident_id = p.incident_id AND n.noted_on IS NOT NULL AND n.noted_on > now() - make_interval(secs => $1))
+GROUP BY p.incident_id
+ORDER BY min(p.received_on)
+LIMIT $2`
 
 const recordAlertOutcomeQuery = `UPDATE alert SET
     status = $3,
     incident_id = $4::uuid,
     shadow_decision = $5,
     shadow_incident_id = $6::uuid,
+    decision = $7,
+    noted_on = CASE WHEN $8::boolean THEN clock_timestamp() END,
     processed_on = clock_timestamp(),
     claimed_by = NULL,
     claim_expires_on = NULL,
@@ -176,6 +233,26 @@ func (r *alertProcessorRepository) ServiceIDByName(ctx context.Context, name str
 	return id, true, nil
 }
 
+func (r *alertProcessorRepository) IncidentsWithDueNotes(ctx context.Context, interval time.Duration, limit int) ([]domain.AlertNoteDue, error) {
+	rows, err := r.db.Query(ctx, incidentsWithDueNotesQuery, interval.Seconds(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("find incidents with work notes due: %w", err)
+	}
+	defer rows.Close()
+	var due []domain.AlertNoteDue
+	for rows.Next() {
+		var d domain.AlertNoteDue
+		if err := rows.Scan(&d.IncidentID, &d.Fingerprint); err != nil {
+			return nil, fmt.Errorf("read incident with work notes due: %w", err)
+		}
+		due = append(due, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find incidents with work notes due: %w", err)
+	}
+	return due, nil
+}
+
 type alertFingerprintTx struct {
 	tx pgx.Tx
 }
@@ -193,6 +270,61 @@ func (t alertFingerprintTx) OpenIncidentByTagPrefix(ctx context.Context, prefix 
 	return id, true, nil
 }
 
+func (t alertFingerprintTx) RecentlyResolvedIncidentByTagPrefix(ctx context.Context, prefix string, window time.Duration) (string, bool, error) {
+	var id string
+	err := t.tx.QueryRow(ctx, recentlyResolvedIncidentByTagPrefixQuery, escapeLike(prefix)+"%", window.Seconds()).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("find recently resolved incident by correlation tag: %w", err)
+	}
+	return id, true, nil
+}
+
+func (t alertFingerprintTx) ResolvedLater(ctx context.Context, fingerprint string, receivedOn time.Time) (bool, error) {
+	var found bool
+	if err := t.tx.QueryRow(ctx, resolvedLaterQuery, fingerprint, receivedOn).Scan(&found); err != nil {
+		return false, fmt.Errorf("find a later resolving alert: %w", err)
+	}
+	return found, nil
+}
+
+func (t alertFingerprintTx) NoteDue(ctx context.Context, incidentID string, interval time.Duration) (bool, error) {
+	var due bool
+	if err := t.tx.QueryRow(ctx, noteDueQuery, incidentID, interval.Seconds()).Scan(&due); err != nil {
+		return false, fmt.Errorf("check the incident's last work note: %w", err)
+	}
+	return due, nil
+}
+
+func (t alertFingerprintTx) PendingNoteSummary(ctx context.Context, incidentID string) (domain.AlertNoteSummary, bool, error) {
+	var s domain.AlertNoteSummary
+	var first, last *time.Time
+	var latest *string
+	if err := t.tx.QueryRow(ctx, pendingNoteSummaryQuery, incidentID).Scan(&s.Firing, &s.Resolving, &first, &last, &latest); err != nil {
+		return domain.AlertNoteSummary{}, false, fmt.Errorf("sum up alerts waiting for a work note: %w", err)
+	}
+	if latest == nil || first == nil || last == nil {
+		return domain.AlertNoteSummary{}, false, nil
+	}
+	s.FirstSeen, s.LastSeen, s.LatestID = *first, *last, *latest
+	var body []byte
+	if err := t.tx.QueryRow(ctx, `SELECT alert FROM alert WHERE id = $1`, s.LatestID).Scan(&body); err != nil {
+		return domain.AlertNoteSummary{}, false, fmt.Errorf("read the latest alert waiting for a work note: %w", err)
+	}
+	s.Latest = body
+	return s, true, nil
+}
+
+func (t alertFingerprintTx) MarkNoted(ctx context.Context, incidentID, upToID string) (int64, error) {
+	tag, err := t.tx.Exec(ctx, markNotedQuery, incidentID, upToID)
+	if err != nil {
+		return 0, fmt.Errorf("record alerts as noted: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (t alertFingerprintTx) IncidentByCorrelationID(ctx context.Context, correlationID string) (string, bool, error) {
 	var id string
 	err := t.tx.QueryRow(ctx, incidentByCorrelationIDQuery, correlationID).Scan(&id)
@@ -207,7 +339,7 @@ func (t alertFingerprintTx) IncidentByCorrelationID(ctx context.Context, correla
 
 func (t alertFingerprintTx) RecordOutcome(ctx context.Context, alertID, owner string, o domain.AlertProcessorOutcome) error {
 	tag, err := t.tx.Exec(ctx, recordAlertOutcomeQuery, alertID, owner, o.Status,
-		nullIfEmpty(o.IncidentID), nullIfEmpty(o.ShadowDecision), nullIfEmpty(o.ShadowIncidentID))
+		nullIfEmpty(o.IncidentID), nullIfEmpty(o.ShadowDecision), nullIfEmpty(o.ShadowIncidentID), nullIfEmpty(o.Decision), o.Noted)
 	if err != nil {
 		return fmt.Errorf("record alert outcome: %w", err)
 	}

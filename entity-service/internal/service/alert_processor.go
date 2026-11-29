@@ -34,9 +34,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// AlertIncidentCreator creates incidents; IncidentService satisfies it.
-type AlertIncidentCreator interface {
+// AlertIncidents creates incidents and adds their work notes; IncidentService satisfies it.
+type AlertIncidents interface {
 	CreateIncident(ctx context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error)
+	UpdateIncident(ctx context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error)
 }
 
 // AlertProcessorConfig tunes the alert processor.
@@ -49,6 +50,12 @@ type AlertProcessorConfig struct {
 	DefaultServiceID string
 	// MaxIncidentAge is how old an open incident may be and still take new alerts of its fingerprint; 0 is no limit.
 	MaxIncidentAge time.Duration
+	// RelatedIncidentWindow is how long after an incident of the fingerprint was resolved a firing alert opens a new
+	// incident linked to it (parent_incident_id) instead of one with no link; 0 links nothing.
+	RelatedIncidentWindow time.Duration
+	// WorkNoteRollupInterval is the least time between two work notes the alerts add to one incident: alerts attached
+	// in between wait, and the next note sums them all up. 0 writes a note for every alert at once.
+	WorkNoteRollupInterval time.Duration
 	// Owner names this replica on the claims it takes.
 	Owner string
 }
@@ -74,6 +81,12 @@ const (
 // alertServiceCacheTTL is how long a service name's id is reused.
 const alertServiceCacheTTL = 10 * time.Minute
 
+// alertNoteFlushBatch is how many incidents one sweep writes rolled-up work notes for; the rest wait for the next.
+const alertNoteFlushBatch = 50
+
+// alertNoteTimeout bounds one rolled-up work note, its lock and its write.
+const alertNoteTimeout = 30 * time.Second
+
 // errAlertUnreadable marks a stored alert the processor can never decide on, so it fails at once instead of being retried.
 var errAlertUnreadable = errors.New("the stored alert cannot be read")
 
@@ -81,7 +94,7 @@ var errAlertUnreadable = errors.New("the stored alert cannot be read")
 // its fingerprint, or raises one, and records the decision on the alert row.
 type AlertProcessor struct {
 	repo      repository.AlertProcessorRepository
-	incidents AlertIncidentCreator
+	incidents AlertIncidents
 	cfg       AlertProcessorConfig
 	now       func() time.Time
 
@@ -96,7 +109,7 @@ type cachedServiceID struct {
 }
 
 // NewAlertProcessor returns an AlertProcessor; HandleEvent is its alert.created consumer's handler.
-func NewAlertProcessor(repo repository.AlertProcessorRepository, incidents AlertIncidentCreator, cfg AlertProcessorConfig) *AlertProcessor {
+func NewAlertProcessor(repo repository.AlertProcessorRepository, incidents AlertIncidents, cfg AlertProcessorConfig) *AlertProcessor {
 	if cfg.Owner == "" {
 		cfg.Owner = alertProcessorActor
 	}
@@ -143,7 +156,7 @@ func (p *AlertProcessor) handle(ctx context.Context, claimed domain.ClaimedAlert
 	outcome, err := p.process(processCtx, claimed)
 	if err == nil {
 		slog.InfoContext(ctx, "alert processor: alert decided", "alertId", claimed.ID, "tier", claimed.Tier, "status", outcome.Status,
-			"incidentId", outcome.IncidentID, "shadowDecision", outcome.ShadowDecision)
+			"decision", outcome.Decision, "incidentId", outcome.IncidentID, "shadowDecision", outcome.ShadowDecision)
 		return
 	}
 	if errors.Is(err, repository.ErrAlertClaimLost) {
@@ -184,11 +197,15 @@ func isPermanentAlertError(err error) bool {
 }
 
 // process decides one alert under its fingerprint's lock. The decision, in order:
-//  1. an open incident of the fingerprint (by correlation tag, so alert-core's open incidents count too) takes the alert;
-//  2. a resolving alert (OK, Clear) with no open incident raises nothing;
-//  3. otherwise an incident is raised; a create that already reached CSM on an earlier attempt is found by its tag.
+//  1. an open incident of the fingerprint (by correlation tag, so alert-core's open incidents count too) takes the alert
+//     (ATTACHED), which a rolled-up work note covers later;
+//  2. a resolving alert (OK, Clear) with no open incident raises nothing (IGNORED);
+//  3. a firing alert that a resolving alert received after it already cleared raises nothing (IGNORED): the resolve
+//     was decided first;
+//  4. otherwise an incident is raised: linked to the fingerprint's incident resolved within the related incident window
+//     (RELATED), else with no link (CREATED). A create that already reached CSM on an earlier attempt is found by its tag.
 //
-// In hybrid (not Live) the same decision is recorded as SHADOWED with shadow_decision, and nothing is raised.
+// In hybrid (not Live) the same decision is recorded as SHADOWED with shadow_decision, and nothing is raised or noted.
 func (p *AlertProcessor) process(ctx context.Context, claimed domain.ClaimedAlert) (domain.AlertProcessorOutcome, error) {
 	var alert model.Alert
 	if len(claimed.Alert) == 0 || claimed.Fingerprint == "" {
@@ -204,36 +221,66 @@ func (p *AlertProcessor) process(ctx context.Context, claimed domain.ClaimedAler
 
 	var outcome domain.AlertProcessorOutcome
 	err := p.repo.WithFingerprintLock(ctx, claimed.Fingerprint, func(tx repository.AlertFingerprintTx) error {
-		openID, open, err := tx.OpenIncidentByTagPrefix(ctx, alertTagPrefix(claimed.Fingerprint), p.cfg.MaxIncidentAge)
+		var err error
+		outcome, err = p.decide(ctx, tx, claimed, alert, level)
 		if err != nil {
 			return err
 		}
-		outcome, err = p.decide(ctx, tx, claimed, alert, level, openID, open)
-		if err != nil {
+		if err := tx.RecordOutcome(ctx, claimed.ID, p.cfg.Owner, outcome); err != nil {
 			return err
 		}
-		return tx.RecordOutcome(ctx, claimed.ID, p.cfg.Owner, outcome)
+		if outcome.Decision == domain.AlertDecisionAttached {
+			return p.noteIfDue(ctx, tx, outcome.IncidentID)
+		}
+		return nil
 	})
 	return outcome, err
 }
 
 // decide picks the outcome for one alert, raising the incident when Live calls for one.
-func (p *AlertProcessor) decide(ctx context.Context, tx repository.AlertFingerprintTx, claimed domain.ClaimedAlert, alert model.Alert, level int, openID string, open bool) (domain.AlertProcessorOutcome, error) {
-	switch {
-	case open:
+func (p *AlertProcessor) decide(ctx context.Context, tx repository.AlertFingerprintTx, claimed domain.ClaimedAlert, alert model.Alert, level int) (domain.AlertProcessorOutcome, error) {
+	prefix := alertTagPrefix(claimed.Fingerprint)
+	openID, open, err := tx.OpenIncidentByTagPrefix(ctx, prefix, p.cfg.MaxIncidentAge)
+	if err != nil {
+		return domain.AlertProcessorOutcome{}, err
+	}
+	if open {
 		if !p.cfg.Live {
 			return shadowOutcome(domain.AlertShadowWouldAttach, openID), nil
 		}
-		return domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed, IncidentID: openID}, nil
-	case alertIsResolving(level):
+		return processedOutcome(domain.AlertDecisionAttached, openID, false), nil
+	}
+	ignored := alertIsResolving(level)
+	if !ignored {
+		if ignored, err = tx.ResolvedLater(ctx, claimed.Fingerprint, claimed.ReceivedOn); err != nil {
+			return domain.AlertProcessorOutcome{}, err
+		} else if ignored {
+			slog.InfoContext(ctx, "alert processor: a later alert already resolved this one, raising nothing", "alertId", claimed.ID)
+		}
+	}
+	if ignored {
 		if !p.cfg.Live {
 			return shadowOutcome(domain.AlertShadowWouldIgnore, ""), nil
 		}
-		return domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed}, nil
+		return processedOutcome(domain.AlertDecisionIgnored, "", false), nil
 	}
 
+	var parentID string
+	if p.cfg.RelatedIncidentWindow > 0 {
+		id, found, err := tx.RecentlyResolvedIncidentByTagPrefix(ctx, prefix, p.cfg.RelatedIncidentWindow)
+		if err != nil {
+			return domain.AlertProcessorOutcome{}, err
+		}
+		if found {
+			parentID = id
+		}
+	}
+	decision, shadow := domain.AlertDecisionCreated, domain.AlertShadowWouldCreate
+	if parentID != "" {
+		decision, shadow = domain.AlertDecisionRelated, domain.AlertShadowWouldRelate
+	}
 	if !p.cfg.Live {
-		return shadowOutcome(domain.AlertShadowWouldCreate, ""), nil
+		return shadowOutcome(shadow, parentID), nil
 	}
 
 	tag := alertCorrelationTag(claimed.Fingerprint, claimed.ReceivedOn)
@@ -241,28 +288,108 @@ func (p *AlertProcessor) decide(ctx context.Context, tx repository.AlertFingerpr
 	if id, found, err := tx.IncidentByCorrelationID(ctx, tag); err != nil {
 		return domain.AlertProcessorOutcome{}, err
 	} else if found {
-		return domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed, IncidentID: id}, nil
+		return processedOutcome(decision, id, true), nil
 	}
-	id, err := p.createIncident(ctx, claimed, alert, level, tag)
+	id, err := p.createIncident(ctx, claimed, alert, level, tag, parentID)
 	if err != nil {
 		return domain.AlertProcessorOutcome{}, err
 	}
-	return domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed, IncidentID: id}, nil
+	// The incident was created with this alert's note, so the alert counts as noted.
+	return processedOutcome(decision, id, true), nil
+}
+
+func processedOutcome(decision, incidentID string, noted bool) domain.AlertProcessorOutcome {
+	return domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed, Decision: decision, IncidentID: incidentID, Noted: noted}
 }
 
 func shadowOutcome(decision, incidentID string) domain.AlertProcessorOutcome {
 	return domain.AlertProcessorOutcome{Status: domain.AlertStatusShadowed, ShadowDecision: decision, ShadowIncidentID: incidentID}
 }
 
+// noteIfDue writes the incident's rolled-up work note when its last one is older than the work note roll-up interval,
+// and records the alerts it covers as noted, in the caller's transaction under the fingerprint lock, so an attach and
+// a sweep never both write it. A note the incident service refuses or fails to write is logged and left for the next
+// sweep; only a database error is returned (the transaction is then unusable).
+func (p *AlertProcessor) noteIfDue(ctx context.Context, tx repository.AlertFingerprintTx, incidentID string) error {
+	due, err := tx.NoteDue(ctx, incidentID, p.cfg.WorkNoteRollupInterval)
+	if err != nil || !due {
+		return err
+	}
+	summary, ok, err := tx.PendingNoteSummary(ctx, incidentID)
+	if err != nil || !ok {
+		return err
+	}
+	var latest model.Alert
+	if err := json.Unmarshal(summary.Latest, &latest); err != nil {
+		slog.WarnContext(ctx, "alert processor: the latest alert of a work note cannot be read; noting it without its fields",
+			"alertId", summary.LatestID, "err", err)
+	}
+	note := alertRollupNote(summary, latest)
+	noteCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: alertProcessorActor})
+	if _, err := p.incidents.UpdateIncident(noteCtx, domain.UpdateIncidentRequest{ID: incidentID, WorkNotes: &note}); err != nil {
+		if !isPermanentNoteError(err) {
+			slog.WarnContext(ctx, "alert processor: writing a rolled-up work note failed; the sweep tries again",
+				"incidentId", incidentID, "alerts", summary.Firing+summary.Resolving, "err", err)
+			return nil
+		}
+		// The incident takes no note (gone, or refused): drop it rather than retry it for ever.
+		slog.WarnContext(ctx, "alert processor: the incident refused a rolled-up work note; dropping it",
+			"incidentId", incidentID, "alerts", summary.Firing+summary.Resolving, "err", err)
+	}
+	n, err := tx.MarkNoted(ctx, incidentID, summary.LatestID)
+	if err != nil {
+		return err
+	}
+	slog.InfoContext(ctx, "alert processor: rolled-up work note written", "incidentId", incidentID, "alerts", n,
+		"duplicates", summary.Firing, "oks", summary.Resolving)
+	return nil
+}
+
+// isPermanentNoteError reports a note the incident will never take: invalid, or the incident is gone.
+func isPermanentNoteError(err error) bool {
+	var validation *apierror.ValidationError
+	var notFound *apierror.NotFoundError
+	return errors.As(err, &validation) || errors.As(err, &notFound)
+}
+
+// FlushWorkNotes writes the rolled-up work notes that are due and that no new alert triggered: the alerts a burst
+// attached after an incident's last note. The sweep calls it every pass. Nothing is noted in hybrid.
+func (p *AlertProcessor) FlushWorkNotes(ctx context.Context) {
+	if !p.cfg.Live {
+		return
+	}
+	due, err := p.repo.IncidentsWithDueNotes(ctx, p.cfg.WorkNoteRollupInterval, alertNoteFlushBatch)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.ErrorContext(ctx, "alert processor: finding work notes that are due failed", "err", err)
+		}
+		return
+	}
+	for _, d := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		noteCtx, cancel := context.WithTimeout(ctx, alertNoteTimeout)
+		err := p.repo.WithFingerprintLock(noteCtx, d.Fingerprint, func(tx repository.AlertFingerprintTx) error {
+			return p.noteIfDue(noteCtx, tx, d.IncidentID)
+		})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "alert processor: writing a due work note failed; the next sweep tries again", "incidentId", d.IncidentID, "err", err)
+		}
+	}
+}
+
 // createIncident raises the incident for an alert as alert-core does: no assignment group (the service's support group
-// is used), the creation note as its first work note, and the correlation tag.
-func (p *AlertProcessor) createIncident(ctx context.Context, claimed domain.ClaimedAlert, alert model.Alert, level int, tag string) (string, error) {
+// is used), the creation note as its first work note, and the correlation tag. parentID, when set, links it to the
+// fingerprint's recently resolved incident, which is left as it is.
+func (p *AlertProcessor) createIncident(ctx context.Context, claimed domain.ClaimedAlert, alert model.Alert, level int, tag, parentID string) (string, error) {
 	serviceID, err := p.serviceID(ctx, alert.Service)
 	if err != nil {
 		return "", err
 	}
 	impact, urgency := alertImpactUrgency(level)
-	note := alertCreationNote(claimed.ID, alert)
+	note := alertCreationNote(claimed.ID, alert, parentID)
 	req := domain.CreateIncidentRequest{
 		CallerID:      p.cfg.CallerID,
 		Category:      alertIncidentCategory(alert.Category),
@@ -274,6 +401,9 @@ func (p *AlertProcessor) createIncident(ctx context.Context, claimed domain.Clai
 		ContactType:   alertContactType(alert.Source),
 		CorrelationID: &tag,
 	}
+	if parentID != "" {
+		req.ParentIncidentID = &parentID
+	}
 	createCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: alertProcessorActor})
 	resp, err := p.incidents.CreateIncident(createCtx, req)
 	if err != nil {
@@ -283,7 +413,7 @@ func (p *AlertProcessor) createIncident(ctx context.Context, claimed domain.Clai
 		return "", errors.New("create incident: no incident id in the response")
 	}
 	slog.InfoContext(ctx, "alert processor: incident raised", "alertId", claimed.ID, "incidentId", resp.Incident.ID,
-		"incidentNumber", resp.Incident.Number, "tier", claimed.Tier, "correlationId", tag)
+		"incidentNumber", resp.Incident.Number, "tier", claimed.Tier, "correlationId", tag, "parentIncidentId", parentID)
 	return resp.Incident.ID, nil
 }
 

@@ -18,7 +18,8 @@ package service
 
 // The rules alert-core (integrations/sre-alert-core-service) uses to turn an alert into a CSM incident, copied so an
 // incident the alert processor raises looks exactly like one alert-core raised: severity, impact and urgency
-// (internal/model), category, subject, contact type, correlation tag and creation note (internal/notify). Keep the two
+// (internal/model), category, subject, contact type, correlation tag, creation note (internal/notify) and the work note
+// of a repeat (model.BuildWorkNote, rolled up here when several arrive between notes). Keep the two
 // copies in step until alert-core is retired. Alert mute rules are not applied yet (phase 2).
 
 import (
@@ -126,8 +127,9 @@ func alertCorrelationTag(fingerprint string, firstSeen time.Time) string {
 	return fmt.Sprintf("%s%d]", alertTagPrefix(fingerprint), firstSeen.UnixMilli())
 }
 
-// alertCreationNote is the work note an incident is created with: the alert id and its fields as an HTML table.
-func alertCreationNote(alertID string, a model.Alert) string {
+// alertCreationNote is the work note an incident is created with: the alert id and its fields as an HTML table. An
+// incident linked to a recently resolved one (parentID) says so first.
+func alertCreationNote(alertID string, a model.Alert, parentID string) string {
 	fields := [][2]string{
 		{"service", a.Service},
 		{"metric_name", a.MetricName},
@@ -146,5 +148,53 @@ func alertCreationNote(alertID string, a model.Alert) string {
 			html.EscapeString(f[0]), html.EscapeString(f[1]))
 	}
 	b.WriteString(`</table>`)
-	return fmt.Sprintf("<p>Incident auto-created from Alert: %s</p>%s", html.EscapeString(alertID), b.String())
+	related := ""
+	if parentID != "" {
+		related = "<p>The alert fired again soon after its previous incident was resolved; that incident is linked as the parent.</p>"
+	}
+	return fmt.Sprintf("<p>Incident auto-created from Alert: %s</p>%s%s", html.EscapeString(alertID), related, b.String())
+}
+
+// alertRollupNote is the work note for the alerts attached to an incident since its last note. One alert gets
+// alert-core's note word for word (model.BuildWorkNote: "Duplicate" for a firing alert, "OK" for a resolving one);
+// several get one note with their counts, when they arrived, and the newest one's alert, metric and source.
+func alertRollupNote(s domain.AlertNoteSummary, latest model.Alert) string {
+	metric, source := alertOrNA(latest.MetricName), alertOrNA(latest.Source)
+	if s.Firing+s.Resolving == 1 {
+		kind := "Duplicate"
+		if s.Resolving == 1 {
+			kind = "OK"
+		}
+		return fmt.Sprintf("%s alert received.<br>Alert: %s<br>Metric: %s<br>Source: %s",
+			kind, html.EscapeString(s.LatestID), html.EscapeString(metric), html.EscapeString(source))
+	}
+	var lines []string
+	switch {
+	case s.Firing == 1:
+		lines = append(lines, "<b>Duplicate alert received.</b>")
+	case s.Firing > 1:
+		lines = append(lines, fmt.Sprintf("<b>%d duplicate alerts received.</b>", s.Firing))
+	}
+	switch {
+	case s.Resolving == 1:
+		lines = append(lines, "<b>OK alert received.</b>")
+	case s.Resolving > 1:
+		lines = append(lines, fmt.Sprintf("<b>%d OK alerts received.</b>", s.Resolving))
+	}
+	const layout = "2006-01-02 15:04:05 MST"
+	lines = append(lines,
+		"First: "+s.FirstSeen.UTC().Format(layout),
+		"Last: "+s.LastSeen.UTC().Format(layout),
+		"Latest alert: "+html.EscapeString(s.LatestID),
+		"Metric: "+html.EscapeString(metric),
+		"Source: "+html.EscapeString(source))
+	return strings.Join(lines, "<br>")
+}
+
+// alertOrNA is alert-core's firstNonEmpty(v, "N/A").
+func alertOrNA(v string) string {
+	if v == "" {
+		return "N/A"
+	}
+	return v
 }

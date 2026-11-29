@@ -139,6 +139,9 @@ failure class turns up during review that isn't on this list, add it here in the
       a message waits in a local buffer counts against the lock.
 - [ ] A consumer that gives a message back on a downstream failure (a publish) stops receiving while it keeps failing
       (the alert consumer's breaker), or an outage burns every message's delivery count and dead-letters them.
+- [ ] A write through another service while a transaction is open (an incident work note under the alert fingerprint
+      lock) commits on its own: mark what it covered in the open transaction, and say which way a crash between the two
+      fails (the alert notes: written twice, never lost).
 - [ ] A mode or flag that turns on a producer (a consumer storing rows, an outbox sweep) also starts whatever acts on
       its output, or is refused; stored alerts that nothing turns into incidents are silently lost pages.
 - [ ] A SQL parameter whose only uses are in `CASE` branches or next to `NULL` has an explicit cast (`$4::timestamptz`);

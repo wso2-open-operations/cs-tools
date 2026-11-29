@@ -360,3 +360,149 @@ func TestAlertProcessorRepositoryIntegration_ServiceByNameIgnoresCase(t *testing
 		t.Fatalf("partial name found=%v (%v), want only an exact name to match", found, err)
 	}
 }
+
+// inFingerprintTx runs fn under fp-it's lock and fails the test on an error.
+func inFingerprintTx(t *testing.T, repo AlertProcessorRepository, fn func(ctx context.Context, tx AlertFingerprintTx) error) {
+	t.Helper()
+	ctx := WithSystemIdentity(context.Background())
+	if err := repo.WithFingerprintLock(ctx, "fp-it", func(tx AlertFingerprintTx) error { return fn(ctx, tx) }); err != nil {
+		t.Fatalf("in fingerprint tx: %v", err)
+	}
+}
+
+// decideAlert claims a published alert and records outcome for it.
+func decideAlert(t *testing.T, repo AlertProcessorRepository, id string, outcome domain.AlertProcessorOutcome) {
+	t.Helper()
+	ctx := WithSystemIdentity(context.Background())
+	if _, ok, err := repo.ClaimAlert(ctx, id, "worker-a", time.Minute); err != nil || !ok {
+		t.Fatalf("ClaimAlert(%s) = %v, %v", id, ok, err)
+	}
+	inFingerprintTx(t, repo, func(ctx context.Context, tx AlertFingerprintTx) error {
+		return tx.RecordOutcome(ctx, id, "worker-a", outcome)
+	})
+}
+
+func TestAlertProcessorRepositoryIntegration_FindsAnIncidentResolvedWithinTheWindow(t *testing.T) {
+	pool := newAlertProcessorIntegrationPool(t)
+	repo := NewAlertProcessorRepository(NewScoped(pool))
+	ctx := WithSystemIdentity(context.Background())
+	now := time.Now()
+	insertIncident(t, pool, itProcessorIncidentOpen, "RESOLVED", "[fp:cccccccccccc:1]", now.Add(-time.Hour))
+	insertIncident(t, pool, itProcessorIncidentClosed, "CLOSED", "[fp:dddddddddddd:1]", now.Add(-time.Hour))
+	insertIncident(t, pool, itProcessorIncidentOld, "RESOLVED", "[fp:eeeeeeeeeeee:1]", now.Add(-time.Hour))
+	for _, q := range []string{
+		`UPDATE incident SET resolved_on = now() - interval '60 seconds' WHERE id = '` + itProcessorIncidentOpen + `'`,
+		`UPDATE incident SET resolved_on = now() - interval '30 seconds' WHERE id = '` + itProcessorIncidentClosed + `'`,
+	} {
+		if _, err := NewScoped(pool).Exec(ctx, q); err != nil {
+			t.Fatalf("set resolved_on: %v", err)
+		}
+	}
+	find := func(prefix string, window time.Duration) (id string, found bool) {
+		t.Helper()
+		inFingerprintTx(t, repo, func(ctx context.Context, tx AlertFingerprintTx) (err error) {
+			id, found, err = tx.RecentlyResolvedIncidentByTagPrefix(ctx, prefix, window)
+			return err
+		})
+		return id, found
+	}
+	if id, ok := find("[fp:cccccccccccc:", 2*time.Minute); !ok || id != itProcessorIncidentOpen {
+		t.Fatalf("resolved 60s ago, 2m window = %q %v; want the resolved incident", id, ok)
+	}
+	if id, ok := find("[fp:cccccccccccc:", 50*time.Second); ok {
+		t.Fatalf("resolved 60s ago, 50s window found %q; want nothing", id)
+	}
+	if id, ok := find("[fp:dddddddddddd:", 2*time.Minute); !ok || id != itProcessorIncidentClosed {
+		t.Fatalf("closed 30s ago = %q %v; want it: CLOSED counts like RESOLVED", id, ok)
+	}
+	if id, ok := find("[fp:eeeeeeeeeeee:", 24*time.Hour); ok {
+		t.Fatalf("resolved with no resolved_on found %q; want nothing", id)
+	}
+}
+
+func TestAlertProcessorRepositoryIntegration_FindsAResolvingAlertReceivedLater(t *testing.T) {
+	pool := newAlertProcessorIntegrationPool(t)
+	repo := NewAlertProcessorRepository(NewScoped(pool))
+	firing := processorAlert("ALT900000050", "it-alert-processor-50", domain.AlertTierHigh)
+	resolving := processorAlert("ALT900000051", "it-alert-processor-51", domain.AlertTierHigh)
+	resolving.Alert, resolving.ReceivedOn = json.RawMessage(`{"service":"svc-a","severity":" OK "}`), firing.ReceivedOn.Add(time.Minute)
+	insertProcessorAlerts(t, pool, firing, resolving)
+
+	later := func(after time.Time) (found bool) {
+		t.Helper()
+		inFingerprintTx(t, repo, func(ctx context.Context, tx AlertFingerprintTx) (err error) {
+			found, err = tx.ResolvedLater(ctx, "fp-it", after)
+			return err
+		})
+		return found
+	}
+	if !later(firing.ReceivedOn) {
+		t.Fatal("a resolving alert received a minute after the firing one was not found")
+	}
+	if later(resolving.ReceivedOn) {
+		t.Fatal("found a resolving alert for a firing one received after it")
+	}
+}
+
+func TestAlertProcessorRepositoryIntegration_RollsUpTheAttachedAlertsOfAnIncident(t *testing.T) {
+	pool := newAlertProcessorIntegrationPool(t)
+	repo := NewAlertProcessorRepository(NewScoped(pool))
+	ctx := WithSystemIdentity(context.Background())
+	insertIncident(t, pool, itProcessorIncidentOpen, "NEW", "[fp:fpitfpitfpit:1]", time.Now())
+	ok := processorAlert("ALT900000062", "it-alert-processor-62", domain.AlertTierHigh)
+	ok.Alert, ok.ReceivedOn = json.RawMessage(`{"service":"svc-a","severity":"Clear"}`), ok.ReceivedOn.Add(2*time.Minute)
+	created := processorAlert("ALT900000059", "it-alert-processor-59", domain.AlertTierHigh)
+	insertProcessorAlerts(t, pool, created, processorAlert("ALT900000060", "it-alert-processor-60", domain.AlertTierHigh),
+		processorAlert("ALT900000061", "it-alert-processor-61", domain.AlertTierHigh), ok)
+	publishAll(t, pool)
+
+	decideAlert(t, repo, "ALT900000059", domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed,
+		Decision: domain.AlertDecisionCreated, IncidentID: itProcessorIncidentOpen, Noted: true})
+	attached := domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed, Decision: domain.AlertDecisionAttached, IncidentID: itProcessorIncidentOpen}
+	for _, id := range []string{"ALT900000060", "ALT900000061", "ALT900000062"} {
+		decideAlert(t, repo, id, attached)
+	}
+
+	inFingerprintTx(t, repo, func(ctx context.Context, tx AlertFingerprintTx) error {
+		if due, err := tx.NoteDue(ctx, itProcessorIncidentOpen, 5*time.Minute); err != nil || due {
+			t.Errorf("note due within 5m of the creation note = %v (%v), want false", due, err)
+		}
+		if due, err := tx.NoteDue(ctx, itProcessorIncidentOpen, 0); err != nil || !due {
+			t.Errorf("note due with a 0 interval = %v (%v), want true", due, err)
+		}
+		s, found, err := tx.PendingNoteSummary(ctx, itProcessorIncidentOpen)
+		if err != nil || !found || s.Firing != 2 || s.Resolving != 1 || s.LatestID != "ALT900000062" || len(s.Latest) == 0 ||
+			!s.LastSeen.Equal(ok.ReceivedOn) || !s.FirstSeen.Equal(created.ReceivedOn) {
+			t.Errorf("summary = %+v, %v, %v; want 2 duplicates and 1 OK up to ALT900000062, the creating alert left out", s, found, err)
+		}
+		return nil
+	})
+	if due, err := repo.IncidentsWithDueNotes(ctx, 5*time.Minute, 10); err != nil || len(due) != 0 {
+		t.Fatalf("due within 5m of the last note = %v (%v), want none", due, err)
+	}
+	due, err := repo.IncidentsWithDueNotes(ctx, 0, 10)
+	if err != nil || len(due) != 1 || due[0].IncidentID != itProcessorIncidentOpen || due[0].Fingerprint != "fp-it" {
+		t.Fatalf("due = %v (%v), want the incident and its fingerprint", due, err)
+	}
+
+	inFingerprintTx(t, repo, func(ctx context.Context, tx AlertFingerprintTx) error {
+		if n, err := tx.MarkNoted(ctx, itProcessorIncidentOpen, "ALT900000061"); err != nil || n != 2 {
+			t.Errorf("MarkNoted up to ALT900000061 = %d, %v; want 2, the newer alert left waiting", n, err)
+		}
+		s, found, err := tx.PendingNoteSummary(ctx, itProcessorIncidentOpen)
+		if err != nil || !found || s.Firing+s.Resolving != 1 {
+			t.Errorf("after marking = %+v, %v, %v; want only the OK alert waiting", s, found, err)
+		}
+		return nil
+	})
+	if due, err := repo.IncidentsWithDueNotes(ctx, 5*time.Minute, 10); err != nil || len(due) != 0 {
+		t.Fatalf("due right after a note = %v (%v), want none until the interval passes", due, err)
+	}
+
+	var decision string
+	var noted *time.Time
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT decision, noted_on FROM alert WHERE id = 'ALT900000059'`).Scan(&decision, &noted); err != nil ||
+		decision != domain.AlertDecisionCreated || noted == nil {
+		t.Fatalf("creating alert = %q noted %v (%v), want CREATED and noted", decision, noted, err)
+	}
+}

@@ -13,7 +13,8 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
                                                        │ COMMIT, then publish alert.created, then ACK
                                                        ├──────────────────────────────► Event Hub ALERT_EVENT_HUB_TOPIC
                        AlertSweep (every ALERT_SWEEP_INTERVAL: missed, due, stale) ──┘        │ alert.created
-                                         AlertProcessor (claim, lock, decide) ◄───────────────┘──► IncidentService.CreateIncident
+                                         AlertProcessor (claim, lock, decide) ◄───────────────┘──► IncidentService
+                                         attach · ignore · create (linked when recently resolved) · rolled-up notes
 ```
 
 | Requirement | How |
@@ -22,7 +23,8 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 | Priority before standard | The consumer's free worker takes a priority message first and publishes its alerts as soon as they commit; the sweep takes priority rows first too |
 | Never lose an alert | ACK only after the rows commit AND `alert.created` is published; dedup on `(message_id, message_index)`; the row is the outbox and a sweep publishes what was missed or left undecided; claims on a lease; retries, then FAILED |
 | Raw body kept | `alert.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
-| One incident : many alerts | `alert.incident_id`; an open incident of the fingerprint takes later alerts |
+| One incident : many alerts | `alert.incident_id`; an open incident of the fingerprint takes later alerts, summed up in rolled-up work notes |
+| A problem that comes back | A re-fire within `ALERT_RELATED_INCIDENT_WINDOW` (2 min) of a resolve opens a new incident linked to the resolved one (`parent_incident_id`); it pages, nothing is reopened |
 | No duplicate incident | Per-fingerprint advisory lock; exact correlation-id lookup before every create |
 | Incidents like v1's | Same transforms and fingerprint (ported from alert-ingestion), same request mapping, correlation tag and creation note (from alert-core) |
 | Safe rollout | `hybrid` records decisions (SHADOWED) and raises nothing; `v2` raises |
@@ -67,6 +69,18 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   during the overlap at cutover a v2 alert joins the incident v1 opened instead of paging again.
 - **Attach while the incident is open, capped by `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (24h).** Without a cap an incident
   left open for days would swallow a new outage of the same fingerprint.
+- **A re-fire after a resolve is a new, linked incident, never a reopen.** Within `ALERT_RELATED_INCIDENT_WINDOW` of an
+  incident of the fingerprint being resolved or closed, the new incident gets it as its parent, as related cases do:
+  the problem is back, so it pages, and the link keeps the history. A resolved incident is left as it is, because a
+  reopen would restart its SLA and hide that it was resolved. `0` turns the link off; raising the window (up to 7
+  days) links recurrences over a longer span and never holds a page back.
+- **A firing alert already resolved by a later alert raises nothing.** Alerts of one fingerprint are not strictly
+  ordered (retries, partitions), so a resolve can be decided first. Before creating, the processor looks for a
+  resolving alert of the fingerprint received after the firing one; with one, the firing alert is IGNORED.
+- **Rolled-up work notes, at most one per `ALERT_WORK_NOTE_ROLLUP_INTERVAL` (5 min).** alert-core wrote a note per
+  repeat, which floods an incident in a storm. One alert still gets alert-core's note word for word; several get one
+  note with their counts. The note's alerts are marked in the fingerprint-locked transaction that writes it, so a
+  decision and the sweep never both note them.
 - **In entity-service.** The consumer needs a long-running process to hold long polls and renew locks, and the
   processor needs the database and the in-process incident service. A separate deployment of the same image with only
   the alert workers on is the way to scale or isolate it later.
@@ -74,7 +88,11 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 ## Known limits of phase 1
 
 - **No mute rules.** Alert mute rules are not applied; a muted alert in v1 raises an incident here. Phase 2.
-- An alert that joins an open incident adds nothing to it: no Duplicate / OK work note, no severity escalation.
+- An alert that joins an open incident adds a rolled-up note but no severity escalation.
+- A work note commits in the incident service's own transaction: a crash before the alert transaction commits writes
+  it again on the next sweep (a duplicate note, never a lost one).
+- The roll-up's last alerts wait for the next sweep after the interval, so they reach the incident up to
+  `ALERT_SWEEP_INTERVAL` late.
 - Nothing pages on a FAILED alert or a dead-lettered message beyond the ERROR log.
 - Alerts of one fingerprint are serialized, not strictly ordered: under retries a later alert can be decided first.
 - One AWS region and one Service Bus namespace.
@@ -87,7 +105,7 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 
 1. **Mute rules** once they are on main: hold back matching alerts (MUTED) and re-check them when the rule ends.
 2. **Paging for what was not raised:** FAILED rows, dead-lettered messages and error rows per source.
-3. **Work notes and severity escalation** on an attached incident (alert-core's `BuildWorkNote`, `MoreSevere`).
+3. **Severity escalation** on an attached incident (alert-core's `MoreSevere`).
 4. **Observability:** breaker state, sweep publishes, publish and decision lag, oldest waiting alert per tier, counts by status.
 5. **Shadow-run gates** in `hybrid`, daily (v1 purges after 7 days): every v1 fingerprint stored by v2, error rows
    explained per source, no unexplained dead letters, decisions matching v1's incidents.

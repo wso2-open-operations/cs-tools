@@ -85,19 +85,57 @@ type ClaimedAlert struct {
 // AlertProcessorOutcome is what the alert processor recorded for one alert.
 type AlertProcessorOutcome struct {
 	Status string
+	// Decision is what was done in v2 (Status PROCESSED): one of the AlertDecision* values.
+	Decision string
 	// IncidentID is the incident the alert was linked to (PROCESSED), empty when none.
 	IncidentID string
+	// Noted records the alert as already in a work note: the creation note of the incident it raised.
+	Noted bool
 	// ShadowDecision and ShadowIncidentID are set in hybrid mode only (Status SHADOWED).
 	ShadowDecision   string
 	ShadowIncidentID string
 }
 
+// Decisions (alert.decision): what the alert processor did with an alert in v2.
+const (
+	// AlertDecisionCreated raised a new incident.
+	AlertDecisionCreated = "CREATED"
+	// AlertDecisionAttached joined the open incident of the fingerprint; it waits for the next rolled-up work note.
+	AlertDecisionAttached = "ATTACHED"
+	// AlertDecisionRelated raised a new incident linked (parent_incident_id) to one of the fingerprint that was
+	// resolved within the related incident window.
+	AlertDecisionRelated = "RELATED"
+	// AlertDecisionIgnored raised nothing: a resolving alert with no open incident, or a firing alert a later alert
+	// already resolved.
+	AlertDecisionIgnored = "IGNORED"
+)
+
 // Shadow decisions: what the alert processor would have done in v2.
 const (
 	AlertShadowWouldCreate = "WOULD_CREATE"
 	AlertShadowWouldAttach = "WOULD_ATTACH"
+	AlertShadowWouldRelate = "WOULD_RELATE"
 	AlertShadowWouldIgnore = "WOULD_IGNORE"
 )
+
+// AlertNoteSummary sums up the attached alerts of one incident that no work note covers yet.
+type AlertNoteSummary struct {
+	// Firing and Resolving count the alerts by kind: a firing one is a "Duplicate", a resolving one an "OK".
+	Firing, Resolving int
+	// FirstSeen and LastSeen are the earliest and latest received_on among them.
+	FirstSeen, LastSeen time.Time
+	// LatestID is the newest of them (alert ids grow); the note names it and covers every alert up to it.
+	LatestID string
+	// Latest is LatestID's canonical alert.
+	Latest json.RawMessage
+}
+
+// AlertNoteDue is an incident with alerts waiting for a rolled-up work note whose last note is older than the work
+// note roll-up interval, and the fingerprint whose lock guards its notes.
+type AlertNoteDue struct {
+	IncidentID  string
+	Fingerprint string
+}
 
 // AlertToPublish is one waiting alert the consumer or the sweep took to publish as alert.created.
 type AlertToPublish struct {

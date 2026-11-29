@@ -60,6 +60,20 @@ type fakeProcessorRepo struct {
 	claimable map[string]domain.ClaimedAlert
 	claims    []string
 	claimErr  error
+
+	// resolvedByPrefix is the recently resolved incident each tag prefix finds; lastWindow the window it was asked for.
+	resolvedByPrefix map[string]string
+	lastWindow       time.Duration
+	windowAsked      bool
+	// resolvedLater makes ResolvedLater find a later resolving alert.
+	resolvedLater bool
+	// noteDue answers NoteDue; pending is what PendingNoteSummary sums up; marked records MarkNoted's calls.
+	noteDue      bool
+	lastInterval time.Duration
+	pending      *domain.AlertNoteSummary
+	marked       []string
+	// due is what IncidentsWithDueNotes hands out.
+	due []domain.AlertNoteDue
 }
 
 type recordedFailure struct {
@@ -70,10 +84,11 @@ type recordedFailure struct {
 
 func newFakeProcessorRepo() *fakeProcessorRepo {
 	return &fakeProcessorRepo{
-		openByPrefix:  map[string]string{},
-		byCorrelation: map[string]string{},
-		services:      map[string]string{},
-		outcomes:      map[string]domain.AlertProcessorOutcome{},
+		openByPrefix:     map[string]string{},
+		byCorrelation:    map[string]string{},
+		resolvedByPrefix: map[string]string{},
+		services:         map[string]string{},
+		outcomes:         map[string]domain.AlertProcessorOutcome{},
 	}
 }
 
@@ -111,7 +126,41 @@ func (r *fakeProcessorRepo) ServiceIDByName(_ context.Context, name string) (str
 	return id, ok, nil
 }
 
+func (r *fakeProcessorRepo) IncidentsWithDueNotes(_ context.Context, interval time.Duration, _ int) ([]domain.AlertNoteDue, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lastInterval = interval
+	return slices.Clone(r.due), nil
+}
+
 type fakeFingerprintTx struct{ r *fakeProcessorRepo }
+
+func (t fakeFingerprintTx) RecentlyResolvedIncidentByTagPrefix(_ context.Context, prefix string, window time.Duration) (string, bool, error) {
+	t.r.lastWindow, t.r.windowAsked = window, true
+	id, ok := t.r.resolvedByPrefix[prefix]
+	return id, ok, nil
+}
+
+func (t fakeFingerprintTx) ResolvedLater(context.Context, string, time.Time) (bool, error) {
+	return t.r.resolvedLater, nil
+}
+
+func (t fakeFingerprintTx) NoteDue(_ context.Context, _ string, interval time.Duration) (bool, error) {
+	t.r.lastInterval = interval
+	return t.r.noteDue, nil
+}
+
+func (t fakeFingerprintTx) PendingNoteSummary(context.Context, string) (domain.AlertNoteSummary, bool, error) {
+	if t.r.pending == nil {
+		return domain.AlertNoteSummary{}, false, nil
+	}
+	return *t.r.pending, true, nil
+}
+
+func (t fakeFingerprintTx) MarkNoted(_ context.Context, incidentID, upToID string) (int64, error) {
+	t.r.marked = append(t.r.marked, incidentID+"<="+upToID)
+	return 1, nil
+}
 
 func (t fakeFingerprintTx) OpenIncidentByTagPrefix(_ context.Context, prefix string, maxAge time.Duration) (string, bool, error) {
 	t.r.lastPrefixAge = maxAge
@@ -132,10 +181,17 @@ func (t fakeFingerprintTx) RecordOutcome(_ context.Context, alertID, _ string, o
 	return nil
 }
 
-// fakeIncidentCreator records every create and answers with a fixed id, or err.
+// fakeIncidentCreator records every create and work note and answers with a fixed id, or err (noteErr for notes).
 type fakeIncidentCreator struct {
 	requests []domain.CreateIncidentRequest
 	err      error
+	notes    []domain.UpdateIncidentRequest
+	noteErr  error
+}
+
+func (f *fakeIncidentCreator) UpdateIncident(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
+	f.notes = append(f.notes, req)
+	return domain.UpdateIncidentResponse{}, f.noteErr
 }
 
 func (f *fakeIncidentCreator) CreateIncident(_ context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
@@ -152,6 +208,7 @@ func (f *fakeIncidentCreator) CreateIncident(_ context.Context, req domain.Creat
 func newTestProcessor(live bool, repo *fakeProcessorRepo, creator *fakeIncidentCreator) *AlertProcessor {
 	p := NewAlertProcessor(repo, creator, AlertProcessorConfig{
 		Live: live, CallerID: testAlertCaller, DefaultServiceID: testAlertDefaultService, MaxIncidentAge: 24 * time.Hour,
+		RelatedIncidentWindow: 2 * time.Minute, WorkNoteRollupInterval: 5 * time.Minute,
 	})
 	p.now = func() time.Time { return testAlertReceivedOn.Add(time.Minute) }
 	return p
@@ -192,8 +249,12 @@ func TestAlertProcessor_RaisesAnIncidentAsAlertCoreDoes(t *testing.T) {
 	if req.WorkNotes == nil || !strings.Contains(*req.WorkNotes, "Incident auto-created from Alert: ALT000000001") || !strings.Contains(*req.WorkNotes, "cpu &lt;b&gt;95%&lt;/b&gt;") {
 		t.Fatalf("work note = %v, want the creation note with the alert escaped", req.WorkNotes)
 	}
-	if o := repo.outcomes["ALT000000001"]; o.Status != domain.AlertStatusProcessed || o.IncidentID != "00000000-0000-4000-8000-0000000000bb" {
-		t.Fatalf("outcome = %+v, want PROCESSED linked to the new incident", o)
+	if o := repo.outcomes["ALT000000001"]; o.Status != domain.AlertStatusProcessed || o.IncidentID != "00000000-0000-4000-8000-0000000000bb" ||
+		o.Decision != domain.AlertDecisionCreated || !o.Noted {
+		t.Fatalf("outcome = %+v, want PROCESSED, CREATED and noted, linked to the new incident", o)
+	}
+	if req.ParentIncidentID != nil || !repo.windowAsked {
+		t.Fatalf("parent = %v (window asked %v), want no parent after looking for a recently resolved incident", req.ParentIncidentID, repo.windowAsked)
 	}
 	if len(repo.lockedFP) != 1 || repo.lockedFP[0] != testAlertFingerprint {
 		t.Fatalf("locked = %v, want the alert's fingerprint", repo.lockedFP)
@@ -213,8 +274,12 @@ func TestAlertProcessor_JoinsTheOpenIncidentOfItsFingerprint(t *testing.T) {
 	if len(creator.requests) != 0 {
 		t.Fatal("an alert with an open incident raised another one")
 	}
-	if o := repo.outcomes["ALT000000002"]; o.Status != domain.AlertStatusProcessed || o.IncidentID != testOpenIncident {
-		t.Fatalf("outcome = %+v, want PROCESSED linked to the open incident", o)
+	if o := repo.outcomes["ALT000000002"]; o.Status != domain.AlertStatusProcessed || o.IncidentID != testOpenIncident ||
+		o.Decision != domain.AlertDecisionAttached || o.Noted {
+		t.Fatalf("outcome = %+v, want PROCESSED and ATTACHED to the open incident, not yet noted", o)
+	}
+	if len(creator.notes) != 0 || repo.lastInterval != 5*time.Minute {
+		t.Fatalf("notes %d, interval asked %s; want no note while the last one is recent, checked against 5m", len(creator.notes), repo.lastInterval)
 	}
 }
 
@@ -245,8 +310,8 @@ func TestAlertProcessor_ResolvingAlertWithNoOpenIncidentRaisesNothing(t *testing
 		if len(creator.requests) != 0 {
 			t.Fatalf("severity %s raised an incident", severity)
 		}
-		if o := repo.outcomes["ALT000000004"]; o.Status != domain.AlertStatusProcessed || o.IncidentID != "" {
-			t.Fatalf("severity %s: outcome = %+v, want PROCESSED with no incident", severity, o)
+		if o := repo.outcomes["ALT000000004"]; o.Status != domain.AlertStatusProcessed || o.IncidentID != "" || o.Decision != domain.AlertDecisionIgnored {
+			t.Fatalf("severity %s: outcome = %+v, want PROCESSED and IGNORED with no incident", severity, o)
 		}
 	}
 }
@@ -484,5 +549,174 @@ func TestAlertProcessor_HandleEventReturnsAFailedClaim(t *testing.T) {
 	p := newTestProcessor(true, repo, &fakeIncidentCreator{})
 	if err := p.HandleEvent(context.Background(), alertCreatedEvent(t, "ALT000000052")); err == nil {
 		t.Fatal("HandleEvent = nil, want the claim error so the consumer retries")
+	}
+}
+
+func TestAlertProcessor_AReFireSoonAfterAResolveOpensALinkedIncident(t *testing.T) {
+	const resolved = "00000000-0000-4000-8000-0000000000cc"
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.resolvedByPrefix["[fp:0123456789ab:"] = resolved
+	p := newTestProcessor(true, repo, creator)
+
+	p.handle(context.Background(), claimedAlert(t, "ALT000000020", firingAlert))
+
+	if len(creator.requests) != 1 {
+		t.Fatalf("creates = %d, want a new incident: a resolved incident is never reopened", len(creator.requests))
+	}
+	req := creator.requests[0]
+	if req.ParentIncidentID == nil || *req.ParentIncidentID != resolved || repo.lastWindow != 2*time.Minute {
+		t.Fatalf("parent = %v (window %s), want the incident resolved within the 2m window", req.ParentIncidentID, repo.lastWindow)
+	}
+	if req.WorkNotes == nil || !strings.Contains(*req.WorkNotes, "previous incident was resolved") {
+		t.Fatalf("creation note = %v, want it to say why it is linked", req.WorkNotes)
+	}
+	if o := repo.outcomes["ALT000000020"]; o.Decision != domain.AlertDecisionRelated || o.IncidentID == resolved || !o.Noted {
+		t.Fatalf("outcome = %+v, want RELATED, linked to the new incident, noted", o)
+	}
+}
+
+func TestAlertProcessor_AWindowOfZeroLinksNothing(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.resolvedByPrefix["[fp:0123456789ab:"] = "00000000-0000-4000-8000-0000000000cc"
+	p := newTestProcessor(true, repo, creator)
+	p.cfg.RelatedIncidentWindow = 0
+
+	p.handle(context.Background(), claimedAlert(t, "ALT000000021", firingAlert))
+
+	if repo.windowAsked || len(creator.requests) != 1 || creator.requests[0].ParentIncidentID != nil {
+		t.Fatalf("window asked %v, creates %d; want one incident with no link and no lookup", repo.windowAsked, len(creator.requests))
+	}
+	if o := repo.outcomes["ALT000000021"]; o.Decision != domain.AlertDecisionCreated {
+		t.Fatalf("outcome = %+v, want CREATED", o)
+	}
+}
+
+func TestAlertProcessor_AFiringAlertALaterAlertResolvedRaisesNothing(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+		repo.resolvedLater = true
+		p := newTestProcessor(live, repo, creator)
+
+		p.handle(context.Background(), claimedAlert(t, "ALT000000022", firingAlert))
+
+		o := repo.outcomes["ALT000000022"]
+		if len(creator.requests) != 0 {
+			t.Fatalf("live %v: an alert already resolved by a later one raised an incident", live)
+		}
+		if live && (o.Status != domain.AlertStatusProcessed || o.Decision != domain.AlertDecisionIgnored) {
+			t.Fatalf("outcome = %+v, want PROCESSED and IGNORED", o)
+		}
+		if !live && o.ShadowDecision != domain.AlertShadowWouldIgnore {
+			t.Fatalf("hybrid outcome = %+v, want WOULD_IGNORE", o)
+		}
+	}
+}
+
+func TestAlertProcessor_HybridRecordsWouldRelateWithTheResolvedIncident(t *testing.T) {
+	const resolved = "00000000-0000-4000-8000-0000000000cc"
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.resolvedByPrefix["[fp:0123456789ab:"] = resolved
+	p := newTestProcessor(false, repo, creator)
+
+	p.handle(context.Background(), claimedAlert(t, "ALT000000023", firingAlert))
+
+	o := repo.outcomes["ALT000000023"]
+	if len(creator.requests) != 0 || o.ShadowDecision != domain.AlertShadowWouldRelate || o.ShadowIncidentID != resolved || o.Decision != "" {
+		t.Fatalf("outcome = %+v, creates %d; want SHADOWED WOULD_RELATE naming the resolved incident, nothing raised", o, len(creator.requests))
+	}
+}
+
+func pendingSummary(firing, resolving int) *domain.AlertNoteSummary {
+	latest, _ := json.Marshal(firingAlert)
+	return &domain.AlertNoteSummary{Firing: firing, Resolving: resolving, FirstSeen: testAlertReceivedOn,
+		LastSeen: testAlertReceivedOn.Add(90 * time.Second), LatestID: "ALT000000039", Latest: latest}
+}
+
+func TestAlertProcessor_AnAttachWritesTheRolledUpNoteWhenItIsDue(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.openByPrefix["[fp:0123456789ab:"] = testOpenIncident
+	repo.noteDue, repo.pending = true, pendingSummary(3, 1)
+	p := newTestProcessor(true, repo, creator)
+
+	p.handle(context.Background(), claimedAlert(t, "ALT000000039", firingAlert))
+
+	if len(creator.notes) != 1 || creator.notes[0].ID != testOpenIncident || creator.notes[0].WorkNotes == nil {
+		t.Fatalf("notes = %+v, want one work note on the open incident", creator.notes)
+	}
+	if note := *creator.notes[0].WorkNotes; !strings.Contains(note, "3 duplicate alerts received.") || !strings.Contains(note, "OK alert received.") {
+		t.Fatalf("note = %q, want the counts of both kinds", note)
+	}
+	if !slices.Equal(repo.marked, []string{testOpenIncident + "<=ALT000000039"}) {
+		t.Fatalf("marked %v, want every pending alert up to the newest", repo.marked)
+	}
+	if o := repo.outcomes["ALT000000039"]; o.Decision != domain.AlertDecisionAttached {
+		t.Fatalf("outcome = %+v, want ATTACHED", o)
+	}
+}
+
+func TestAlertProcessor_AFailedNoteLeavesTheAlertsForTheSweep(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{noteErr: errors.New("connection reset")}
+	repo.openByPrefix["[fp:0123456789ab:"] = testOpenIncident
+	repo.noteDue, repo.pending = true, pendingSummary(2, 0)
+	p := newTestProcessor(true, repo, creator)
+
+	p.handle(context.Background(), claimedAlert(t, "ALT000000040", firingAlert))
+
+	if len(repo.marked) != 0 || len(repo.failures) != 0 {
+		t.Fatalf("marked %v, failures %v; want nothing marked noted and the decision kept", repo.marked, repo.failures)
+	}
+	if o := repo.outcomes["ALT000000040"]; o.Decision != domain.AlertDecisionAttached {
+		t.Fatalf("outcome = %+v, want ATTACHED despite the failed note", o)
+	}
+}
+
+func TestAlertProcessor_ARefusedNoteIsDropped(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{noteErr: &apierror.NotFoundError{Msg: "incident not found"}}
+	repo.openByPrefix["[fp:0123456789ab:"] = testOpenIncident
+	repo.noteDue, repo.pending = true, pendingSummary(2, 0)
+	p := newTestProcessor(true, repo, creator)
+
+	p.handle(context.Background(), claimedAlert(t, "ALT000000041", firingAlert))
+
+	if len(repo.marked) != 1 {
+		t.Fatalf("marked %v, want the alerts marked so a note the incident never takes is not retried for ever", repo.marked)
+	}
+}
+
+func TestAlertProcessor_FlushWorkNotesWritesEachDueNoteUnderItsFingerprintLock(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.due = []domain.AlertNoteDue{{IncidentID: testOpenIncident, Fingerprint: testAlertFingerprint}}
+	repo.noteDue, repo.pending = true, pendingSummary(5, 0)
+	p := newTestProcessor(true, repo, creator)
+
+	p.FlushWorkNotes(context.Background())
+
+	if len(creator.notes) != 1 || !slices.Equal(repo.lockedFP, []string{testAlertFingerprint}) || len(repo.marked) != 1 {
+		t.Fatalf("notes %d, locked %v, marked %v; want one note written under the fingerprint's lock", len(creator.notes), repo.lockedFP, repo.marked)
+	}
+
+	hybrid := newTestProcessor(false, repo, creator)
+	hybrid.FlushWorkNotes(context.Background())
+	if len(creator.notes) != 1 {
+		t.Fatal("hybrid wrote a work note")
+	}
+}
+
+func TestAlertRollupNote(t *testing.T) {
+	single := *pendingSummary(1, 0)
+	if got, want := alertRollupNote(single, firingAlert), "Duplicate alert received.<br>Alert: ALT000000039<br>Metric: High CPU<br>Source: Azure"; got != want {
+		t.Errorf("one duplicate = %q, want alert-core's note %q", got, want)
+	}
+	ok := *pendingSummary(0, 1)
+	if got, want := alertRollupNote(ok, model.Alert{}), "OK alert received.<br>Alert: ALT000000039<br>Metric: N/A<br>Source: N/A"; got != want {
+		t.Errorf("one OK with no fields = %q, want %q", got, want)
+	}
+	many := *pendingSummary(10, 2)
+	got := alertRollupNote(many, model.Alert{MetricName: "<cpu>", Source: "Azure"})
+	for _, want := range []string{"<b>10 duplicate alerts received.</b>", "<b>2 OK alerts received.</b>", "First: 2026-11-25 08:00:00 UTC",
+		"Last: 2026-11-25 08:01:30 UTC", "Latest alert: ALT000000039", "Metric: &lt;cpu&gt;"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rolled-up note = %q, want it to contain %q", got, want)
+		}
 	}
 }
