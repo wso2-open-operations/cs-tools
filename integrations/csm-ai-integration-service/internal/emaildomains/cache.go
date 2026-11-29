@@ -21,7 +21,9 @@ import (
 	"time"
 )
 
-// maxCached bounds the cache; when full, expired entries are dropped, then all.
+// maxCached bounds the cache; when full, the oldest entry is evicted (FIFO),
+// so a flood of distinct domains pushes out old answers one at a time rather
+// than flushing the whole cache.
 const maxCached = 10000
 
 type cacheEntry struct {
@@ -31,10 +33,11 @@ type cacheEntry struct {
 
 // cache keeps the model's answers by domain, in memory only.
 type cache struct {
-	mu  sync.Mutex
-	m   map[string]cacheEntry
-	ttl time.Duration
-	now func() time.Time
+	mu    sync.Mutex
+	m     map[string]cacheEntry
+	order []string // domains in insertion order, oldest first
+	ttl   time.Duration
+	now   func() time.Time
 }
 
 func newCache(ttl time.Duration) *cache {
@@ -55,15 +58,12 @@ func (c *cache) set(domain string, class Classification) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
-	if len(c.m) >= maxCached {
-		for d, e := range c.m {
-			if now.After(e.expires) {
-				delete(c.m, d)
-			}
+	if _, exists := c.m[domain]; !exists {
+		for len(c.m) >= maxCached && len(c.order) > 0 {
+			delete(c.m, c.order[0])
+			c.order = c.order[1:]
 		}
-		if len(c.m) >= maxCached {
-			clear(c.m)
-		}
+		c.order = append(c.order, domain)
 	}
 	c.m[domain] = cacheEntry{class: class, expires: now.Add(c.ttl)}
 }

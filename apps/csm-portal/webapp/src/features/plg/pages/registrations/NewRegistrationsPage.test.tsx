@@ -98,6 +98,26 @@ describe("NewRegistrationsPage", () => {
     expect(page.acknowledge.mock.calls.map(([arg]) => arg.orgPlatformId)).toEqual(["p1", "p2"]);
   });
 
+  it("attempts every platform when one fails and names the failures in one message", async () => {
+    page.registrations = [
+      item("o1", "cloud-1", [
+        platform("p1", "AGENT_PLATFORM", "Agent Platform"),
+        platform("p2", "IAM", "Identity & Access Management"),
+        platform("p3", "API_PLATFORM", "API Platform"),
+      ]),
+    ];
+    page.acknowledge.mockImplementation(async ({ orgPlatformId }: { orgPlatformId: string }) => {
+      if (orgPlatformId !== "p3") throw new Error("boom");
+      return {};
+    });
+    render(<NewRegistrationsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge" }));
+    const alert = await screen.findByRole("alert");
+    expect(page.acknowledge).toHaveBeenCalledTimes(3);
+    expect(alert).toHaveTextContent("Agent Platform, Identity & Access Management");
+    expect(alert).not.toHaveTextContent("API Platform");
+  });
+
   it("disables Acknowledge when nothing is left to acknowledge", () => {
     render(<NewRegistrationsPage />);
     expect(screen.getAllByRole("button", { name: "Acknowledge" })[1]).toBeDisabled();

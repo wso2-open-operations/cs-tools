@@ -76,7 +76,10 @@ func registerPLGRoutes(mux *http.ServeMux, db *pgxpool.Pool, access service.Acce
 
 	// --- organisations -------------------------------------------------------
 	mux.HandleFunc("POST /plg/organizations/search", organizationHandler.SearchOrganizations)
-	mux.HandleFunc("POST /plg/organizations/identities", organizationHandler.Identities)
+	// Returns a registered email, owner user id and organisation name, so it is
+	// internal-only. Not serviceOnly: the portal backend forwards the user's id
+	// token on this call (the reveal flow), which serviceOnly would refuse.
+	mux.HandleFunc("POST /plg/organizations/identities", internalOnly(access, organizationHandler.Identities))
 	mux.HandleFunc("POST /plg/organizations/aggregate", organizationHandler.AggregateOrganizations)
 	mux.HandleFunc("GET /plg/organizations/{organizationId}", organizationHandler.GetOrganization)
 	mux.HandleFunc("PATCH /plg/organizations/{organizationId}", organizationHandler.PatchOrganization)

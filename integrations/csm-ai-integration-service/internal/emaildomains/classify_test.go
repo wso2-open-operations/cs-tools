@@ -122,7 +122,7 @@ func TestClassifyRules(t *testing.T) {
 		"Mail.WSO2.com.": Internal,
 		"mailinator.com": Disposable,
 		"gmail.com":      Personal,
-		"21cn.com":       Personal, // on the upstream list, but a real provider
+		"21cn.com":       Personal,   // on the upstream list, but a real provider
 		"gone.example":   Disposable, // no mail server and no address
 	} {
 		res, err := c.Classify(context.Background(), domain)
@@ -237,5 +237,30 @@ func TestCacheExpiresAndStaysBounded(t *testing.T) {
 	}
 	if len(c.m) > maxCached {
 		t.Errorf("cache holds %d, over %d", len(c.m), maxCached)
+	}
+}
+
+func TestCacheEvictsTheOldestEntryWhenFull(t *testing.T) {
+	c := newCache(time.Hour)
+	for i := range maxCached {
+		c.set(fmt.Sprintf("d%d.example", i), Personal)
+	}
+	c.set("new.example", Corporate)
+	if len(c.m) != maxCached {
+		t.Fatalf("cache holds %d, want %d", len(c.m), maxCached)
+	}
+	if _, ok := c.get("d0.example"); ok {
+		t.Error("the oldest entry survived")
+	}
+	if _, ok := c.get("d1.example"); !ok {
+		t.Error("a newer entry was flushed")
+	}
+	if got, ok := c.get("new.example"); !ok || got != Corporate {
+		t.Error("the new entry is missing")
+	}
+	// Re-setting a present domain does not grow or evict.
+	c.set("d1.example", Corporate)
+	if len(c.m) != maxCached || len(c.order) != maxCached {
+		t.Errorf("overwrite changed size: %d / %d", len(c.m), len(c.order))
 	}
 }

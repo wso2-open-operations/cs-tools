@@ -175,7 +175,6 @@ func (h *Handlers) GetOrganization(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, org)
 }
 
-// PatchOrganization serves PATCH /organizations/{organizationId}.
 // RevealOrganization serves POST /plg/organizations/{organizationId}/reveal:
 // one organisation's name and owner email. Never cached; audited with the id
 // only, never what was revealed.
@@ -218,6 +217,7 @@ func writeRevealLimited(w http.ResponseWriter, retryAfter time.Duration, daily b
 	apierror.WriteJSON(w, http.StatusTooManyRequests, msg)
 }
 
+// PatchOrganization serves PATCH /organizations/{organizationId}.
 func (h *Handlers) PatchOrganization(w http.ResponseWriter, r *http.Request) {
 	var req domain.PatchOrganizationRequest
 	if !decodeRequest(w, r, &req) {

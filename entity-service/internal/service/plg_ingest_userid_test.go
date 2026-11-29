@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -59,5 +60,39 @@ func TestIngestUserIDMustBeAUUID(t *testing.T) {
 	}
 	if len(repo.got) != 2 || repo.got[1].UserID != "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b" {
 		t.Errorf("repository saw %+v; want the empty and the trimmed UUID only", repo.got)
+	}
+}
+
+type failingIngestRepo struct{ err error }
+
+func (r failingIngestRepo) Register(context.Context, domain.Registration,
+	[]domain.OrganizationAttribute) (*domain.IngestResult, error) {
+	return nil, r.err
+}
+
+// A storage failure carries driver text, ids and names; the caller must get a
+// fixed message, while a validation refusal stays readable.
+func TestIngestFailureMessageIsSanitised(t *testing.T) {
+	svc := &ingestService{repo: failingIngestRepo{err: errors.New(
+		`insert plg_organization: ERROR: duplicate key (organization_name)=(Acme Corp) SQLSTATE 23505`)}}
+	res, err := svc.Register(context.Background(), domain.IngestRegistrationsRequest{
+		Registrations: []domain.IngestRegistration{
+			{Registration: domain.Registration{CompanyID: "c-1"}},
+			{Registration: domain.Registration{CompanyID: "c-2", UserID: "not-a-uuid"}},
+		},
+	})
+	if err != nil || res.Failed != 2 {
+		t.Fatalf("err %v, failed %d; want nil and 2", err, res.Failed)
+	}
+	for _, leak := range []string{"SQLSTATE", "Acme", "duplicate", "plg_organization"} {
+		if strings.Contains(res.Results[0].Message, leak) {
+			t.Errorf("storage failure message leaks %q: %q", leak, res.Results[0].Message)
+		}
+	}
+	if res.Results[0].Message == "" {
+		t.Error("storage failure message is empty")
+	}
+	if !strings.Contains(res.Results[1].Message, "userId") {
+		t.Errorf("validation message not readable: %q", res.Results[1].Message)
 	}
 }

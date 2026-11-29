@@ -397,3 +397,124 @@ func TestCloudRegistrationIsReadAgainstEveryPlatform(t *testing.T) {
 		t.Error("only the four platform products and the Cloud product can be validated")
 	}
 }
+
+// overflowMoesif reports "more" for any query naming more than maxIDs companies,
+// or any query naming a company in always.
+type overflowMoesif struct {
+	maxIDs  int
+	always  map[string]bool
+	hits    []moesif.Hit
+	queries [][]string
+}
+
+func queryIDs(q moesif.Query) []string {
+	must := q.Filter["bool"].(map[string]any)["must"].([]map[string]any)
+	return must[1]["terms"].(map[string]any)["company_id.raw"].([]string)
+}
+
+func (f *overflowMoesif) SearchEvents(_ context.Context, q moesif.Query) ([]moesif.Hit, bool, error) {
+	ids := queryIDs(q)
+	f.queries = append(f.queries, ids)
+	if len(ids) > f.maxIDs {
+		return nil, true, nil
+	}
+	var out []moesif.Hit
+	for _, id := range ids {
+		if f.always[id] {
+			return nil, true, nil
+		}
+		for _, h := range f.hits {
+			if moesif.Text(h.Source, "company_id") == id {
+				out = append(out, h)
+			}
+		}
+	}
+	return out, false, nil
+}
+
+func TestAnOverflowingBatchIsSplitAndRead(t *testing.T) {
+	var items []QueueItem
+	var hits []moesif.Hit
+	for i := range 5 {
+		c := fmt.Sprintf("c%d", i)
+		items = append(items, QueueItem{OrgPlatformID: "p" + c, CompanyID: c, RegisteredOn: now.Add(-6 * time.Hour)})
+		hits = append(hits, hit(c, now.Add(-5*time.Hour), "created-agent"))
+	}
+	src := &overflowMoesif{maxIDs: 2, hits: hits}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour}
+	if err := Run(src, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(ent.applied) != 5 {
+		t.Fatalf("applied %d pairings, want all 5", len(ent.applied))
+	}
+	for id, req := range ent.applied {
+		if req.Summary.EventCount != 1 {
+			t.Errorf("%s: %d events, want 1 (no loss, no double counting)", id, req.Summary.EventCount)
+		}
+	}
+	if len(src.queries[0]) != 5 || len(src.queries) < 3 {
+		t.Errorf("queries = %v, want the full batch first and then smaller ones", src.queries)
+	}
+}
+
+func TestASingleOverflowingCompanyIsSkippedNotFailed(t *testing.T) {
+	items := []QueueItem{
+		{OrgPlatformID: "p-big", CompanyID: "big", RegisteredOn: now.Add(-6 * time.Hour)},
+		{OrgPlatformID: "p-ok", CompanyID: "ok", RegisteredOn: now.Add(-6 * time.Hour)},
+	}
+	src := &overflowMoesif{maxIDs: 10, always: map[string]bool{"big": true}, hits: []moesif.Hit{hit("ok", now.Add(-5*time.Hour), "created-agent")}}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	opts := Options{Products: []string{"AGENT_PLATFORM", "IAM"}, Window: 12 * time.Hour}
+	if err := Run(src, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v, want no failure for an overflowing company", err)
+	}
+	if _, ok := ent.applied["p-big"]; ok {
+		t.Error("p-big was written with no events; it must stay in the queue")
+	}
+	if ent.applied["p-ok"].Summary.EventCount != 1 {
+		t.Errorf("p-ok: %d events, want 1", ent.applied["p-ok"].Summary.EventCount)
+	}
+}
+
+func TestClassificationIsCappedPerRunAcrossProducts(t *testing.T) {
+	user := "u"
+	var items []QueueItem
+	for i := range 3 {
+		items = append(items, QueueItem{OrgPlatformID: fmt.Sprintf("p%d", i), CompanyID: fmt.Sprintf("c%d", i), OwnerUserID: &user, RegisteredOn: now})
+	}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	cls := &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}}
+	opts := Options{
+		Products: []string{"AGENT_PLATFORM", "IAM"}, Window: 12 * time.Hour, ClassifyMaxPerRun: 4,
+		Directory: fakeDirectory{"u": "a@acme.example"}, Classifier: cls,
+	}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	// 6 pairings across the two products, 4 attempts allowed; the rest are still written.
+	if len(cls.asked) != 4 {
+		t.Errorf("classifier asked %d times, want the cap of 4", len(cls.asked))
+	}
+	if len(ent.applied) != 3 {
+		t.Errorf("applied %d, want all pairings written", len(ent.applied))
+	}
+}
+
+func TestClassificationCapDefaults(t *testing.T) {
+	user := "u"
+	var items []QueueItem
+	for i := range DefaultClassifyMaxPerRun + 5 {
+		items = append(items, QueueItem{OrgPlatformID: fmt.Sprintf("p%d", i), CompanyID: "c", OwnerUserID: &user, RegisteredOn: now})
+	}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	cls := &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour, Directory: fakeDirectory{"u": "a@acme.example"}, Classifier: cls}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(cls.asked) != DefaultClassifyMaxPerRun {
+		t.Errorf("asked %d, want default cap %d", len(cls.asked), DefaultClassifyMaxPerRun)
+	}
+}

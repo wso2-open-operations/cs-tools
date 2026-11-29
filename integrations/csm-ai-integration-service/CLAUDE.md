@@ -81,11 +81,20 @@ of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
   `freeProviders`, so every regenerated list stays corrected.
 - **Logs never hold a gateway reply**: the SDK's error text includes the gateway's response body, which
   could echo the domain, so a failed call is logged as its status only (`modelErrorForLog`).
+- **A domain with no DNS records is DISPOSABLE, deliberately.** It applies only to a definitive not-found
+  answer for both the mail server and the address; the signup is then abandoned, since a domain that does not
+  resolve cannot receive mail. The accepted cost: a brand-new domain whose DNS records do not exist yet is
+  abandoned as disposable too. Do not soften this rule without that trade-off in mind.
 - **DNS never blocks a classification**: only a definite "not found" for both the mail server and the
   address makes a domain DISPOSABLE. Any other DNS failure (a timeout, a refused or blocked query) is logged
   as a warning, without the domain, and the model decides. Names are looked up with a trailing dot, so the
   cluster's search domains are not tried first.
 - **The cache** holds model answers only (not `UNKNOWN`), per instance, in memory, at most 10,000 domains.
+  When full it evicts the oldest entry (FIFO), never the whole cache, so a flood of distinct domains cannot flush it.
+- **Throttle**: at most 8 classifications in flight (`maxInFlightClassifications`, per instance); beyond that
+  429 `busy` with `Retry-After`, before any DNS lookup or model call. Each distinct valid domain costs a DNS
+  lookup (up to 3 s) and a model call. The caller treats any non-200 as a failed classification and retries on
+  its next run. `busy` is this service's own limit; `usage_limit` (also 429) is the gateway's.
 - **Errors**: 400 `invalid_request` (the body or the domain), 503 `not_configured` (only when the model is
   needed), and the model errors as for dashboards. The caller leaves the
   classification unset and tries again on its next run.

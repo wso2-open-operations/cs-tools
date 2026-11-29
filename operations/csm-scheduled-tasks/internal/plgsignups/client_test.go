@@ -16,12 +16,14 @@
 package plgsignups
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/apierror"
@@ -90,5 +92,14 @@ func TestARefusalIsAnAPIErrorWithoutTheBody(t *testing.T) {
 	var apiErr *apierror.Error
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != 400 || err.Error() != "upstream returned 400" {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestAnOversizedReplyIsRefused(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("x"), maxReplyBytes+10))
+	})
+	if _, err := c.Ingest(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "reply over") {
+		t.Fatalf("err = %v, want a reply-over-limit error", err)
 	}
 }

@@ -1074,12 +1074,23 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
   flag (`admin@`, `test+1@`). Only the domain goes to the CSM AI service's
   `POST /ai/email-domains/classify`; a PERSONAL domain with a role mailbox becomes DISPOSABLE. A Directory
   or AI failure leaves it unset for the next run. Off, with a warning at start, unless
-  `CSM_AI_SERVICE_BASE_URL` and `CLOUD_API_BASE_URL` are both set. Never log the email or the domain. Each run's "done" line counts the Directory reads it made (`classifyAttempts`).
+  `CSM_AI_SERVICE_BASE_URL` and `CLOUD_API_BASE_URL` are both set. Never log the email or the domain. Each run's "done" line counts the Directory reads it made (`classifyAttempts`) and the pairings left unclassified by the cap (`classifySkipped`).
+  **Capped per run**: `PLG_REGISTRATION_VALIDATION_CLASSIFY_MAX_PER_RUN` (default 200, at least 1) limits classification attempts (Directory read plus AI call) across all products in one run; once reached, the remaining pairings are still validated and written without a new classification, are retried next run, and one info line logs the count skipped.
 - **Queue order**: pairings never validated come first, then the least recently validated, so a
   queue over `QueueLimit` (1000) cannot starve the same pairings every run.
 - **Stale exclusions**: entity-service abandons only when the classification the run will hold still
   excludes (an engineer may have changed it since the queue was read). Otherwise it writes nothing and
   answers `stale`; the job counts it and the next run decides again. A zero `WINDOW_HOURS` fails the run.
+- **Overflow splits, never fails**: a batch of companies whose events exceed `MAX_PAGES` pages is split in
+  half by company and each half read (recursively) down to one company. A single company that still
+  overflows is logged as a warning with its company id only and skipped for the run: its pairings are not
+  written (that would record no activity), stay in the queue and are retried next run; the done line counts
+  them as `unread`. Raise `PLG_REGISTRATION_VALIDATION_MAX_PAGES` to read such a company.
+- **Startup checks** (`validatePLGConfig`, `cmd/server/plg_config.go`): the process refuses to start when
+  `WINDOW_HOURS`, `ELIGIBLE_ACTIONS`, `MODERATE_ACTIONS`, `CLASSIFY_MAX_PER_RUN`, `PLG_MOESIF_SYNC_MAX_PAGES`
+  or `PLG_MOESIF_SYNC_BATCH_SIZE` is set but not a whole number of at least 1 (unset keeps the default; no
+  silent fallback), when `MODERATE_ACTIONS` exceeds `ELIGIBLE_ACTIONS`, or when `PRODUCTS` is empty after
+  trimming or names an unknown product. Each task's settings are checked only when that task is on.
 - **Failures**: Moesif or the queue failing fails the run. A failed write is logged and the others go
   on; the run then fails naming at most 10 pairing ids. A product without an active registration
   playbook is skipped with a warning.
@@ -1252,7 +1263,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `USAGE_ROLLUP_ENABLED` | No (default `false`) | Registers the `usage_rollup_daily` and `usage_rollup_monthly` sub-crons — see "Usage rollups" above |
 | `USAGE_ROLLUP_DAILY_LOOKBACK_DAYS` | No (default `2`) | Plain integer number of days before today the daily rollup rebuilds each run |
 | `PLG_MOESIF_SYNC_ENABLED` / `MOESIF_API_KEY` / `MOESIF_BASE_URL` / `MOESIF_TIMEOUT` / `PLG_MOESIF_SYNC_*` | No (default `false`; the key is required, and a secret, once enabled) | Registers and tunes `plg_moesif_sync` — see "PLG signups from Moesif" above |
-| `PLG_REGISTRATION_VALIDATION_ENABLED` / `_DRY_RUN` / `_PRODUCTS` / `_WINDOW_HOURS` / `_GRACE_HOURS` / `_ELIGIBLE_ACTIONS` / `_MODERATE_ACTIONS` / `_MAX_PAGES` | No (defaults `false` / `true` / `WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM` / `12` / `24` / `10` / `5` / `100`) | Registers and tunes `plg_registration_validation` — see "PLG registration validation" above |
+| `PLG_REGISTRATION_VALIDATION_ENABLED` / `_DRY_RUN` / `_PRODUCTS` / `_WINDOW_HOURS` / `_GRACE_HOURS` / `_ELIGIBLE_ACTIONS` / `_MODERATE_ACTIONS` / `_MAX_PAGES` / `_CLASSIFY_MAX_PER_RUN` | No (defaults `false` / `true` / `WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM` / `12` / `24` / `10` / `5` / `100` / `200`) | Registers and tunes `plg_registration_validation` — see "PLG registration validation" above |
 | `CSM_AI_SERVICE_BASE_URL` / `CSM_AI_SERVICE_SCOPES` | No | The CSM AI service, called with the shared `OAUTH2_*` credentials, for the registration validation's email classification |
 | `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
 | `MIGRATION_CASE_REPORT_OLDER_THAN_DAYS` | No (default `180`) | Plain integer number of days a migration must have been open before the `migration_case_report` sub-cron lists it — see "Per-task report emails" below |

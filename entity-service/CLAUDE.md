@@ -12622,6 +12622,17 @@ Key conventions enforced at the DB level:
 - **Table names are always singular** (`case`, `user`, `comment`, `product_vulnerability`, `case_attachment`, ...), never plural (`cases`, `users`, `case_attachments`). A plural name (`case_attachments`) has been introduced by mistake before and had to be renamed later — check this before adding a new `CREATE TABLE`.
 - **Timestamp columns always use the `_on` suffix** (`created_on`, `updated_on`, `resolved_on`, `started_on`, `due_on`, ...), never `_at` (`created_at`, `updated_at`). This mirrors the JSON `On`-suffix convention under "Domain types" below — the DB column and the wire field should read the same way. Several migrations (`alert_incident_mapping`, `event_publish_failures`, the now-removed `sla_clocks`, `case_attachment`, `scheduled_task_run`, `sn_writeback_failures`, `announcement_requests`) used `_at` before being fixed — check this before adding a new `TIMESTAMPTZ` column.
 
+## PLG (`/plg/*`, Product-Led Growth)
+
+Spec: `docs/requirements/product-led-growth.md`. Routes are wired in `internal/server/plg_routes.go`.
+
+- **Access.** `POST /plg/registrations/ingest`, `POST /plg/ingest-failures`, `POST /plg/registrations/validation-queue` and `PUT /plg/pairings/{id}/registration-validation` are `serviceOnly` (a user token gets 403). `POST /plg/organizations/identities` is `internalOnly`, not `serviceOnly`: the portal backend forwards the user's id token on the reveal flow. A failed ingest registration returns a fixed message to the caller (validation errors stay readable); the detail is only in the server log, by company id.
+- **Cloud organisations store no name or email** (`plg_product.identity_source = 'CLOUD_PLATFORM'`). Searching organisations by name or email can only match non-Cloud rows; for a Cloud one the search matches its Cloud company id and owner user id.
+- **Validation values.** `value_source` is `MANUAL` (an engineer) or `VALIDATION` (the job). Apply never overwrites a `MANUAL` value and skips it with reason `MANUAL`; it abandons the pairing only when the job sent `abandon` with its own `EXCLUDED` eligibility outcome, the run is open and the close task is not engineer-set.
+- **Counting.** Each organisation is counted once, under its entry (earliest) registration (`entryRegistrationOnly`). The Overview registration trend is a daily "Choreo Cloud Registrations" total, zero-filled.
+- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it.
+- **Migration 0307** uses `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, which will not repair an INVALID index left by an interrupted run: `DROP INDEX CONCURRENTLY IF EXISTS idx_plg_org_platform_org_registered;` and re-run.
+
 ## OpenAPI spec
 
 `openapi.yaml` is the source of truth for the API contract.

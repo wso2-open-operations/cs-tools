@@ -45,6 +45,7 @@ export default function NewRegistrationsPage() {
   const { data: products } = useProducts();
   const acknowledge = useAcknowledge();
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  const [acknowledgeFailure, setAcknowledgeFailure] = useState<Error | null>(null);
 
   const [unacknowledgedOnly, setUnacknowledgedOnly] = useState(true);
   const [productCode, setProductCode] = useState("");
@@ -68,18 +69,26 @@ export default function NewRegistrationsPage() {
   const openOrganization = (item: RegistrationItem) =>
     navigate(`/plg/organizations/${encodeURIComponent(item.moesifCompanyId ?? item.organizationId)}`);
 
-  // One call per registration: the route claims a single pairing.
+  // One call per registration: the route claims a single pairing. Every platform
+  // is attempted even if an earlier one fails, so a failure leaves as few
+  // half-claimed rows as possible; the failures are named in one message. Each
+  // successful claim already refreshes the lists (useAcknowledge), so a
+  // half-claimed row shows its remaining platforms as still new.
   const acknowledgeAll = async (item: RegistrationItem) => {
     setAcknowledging(item.organizationId);
-    try {
-      for (const p of item.platforms.filter((p) => p.isNew)) {
+    setAcknowledgeFailure(null);
+    const failed: string[] = [];
+    for (const p of item.platforms.filter((p) => p.isNew)) {
+      try {
         await acknowledge.mutateAsync({ orgPlatformId: p.orgPlatformId });
+      } catch {
+        failed.push(p.product.name);
       }
-    } catch {
-      // acknowledge.error shows the failure.
-    } finally {
-      setAcknowledging(null);
     }
+    if (failed.length > 0) {
+      setAcknowledgeFailure(new Error(`Could not acknowledge: ${failed.join(", ")}. Try again.`));
+    }
+    setAcknowledging(null);
   };
 
   return (
@@ -146,7 +155,7 @@ export default function NewRegistrationsPage() {
       </Card>
 
       {error ? <ErrorBlock error={error} /> : null}
-      {acknowledge.error ? <ErrorBlock error={acknowledge.error} /> : null}
+      {acknowledgeFailure ? <ErrorBlock error={acknowledgeFailure} /> : null}
       {isPending && !data ? <LoadingBlock height={360} /> : null}
 
       {data ? (

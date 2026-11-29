@@ -20282,6 +20282,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden — the caller is not internal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "500":
           description: Internal server error.
           content:
@@ -42750,6 +42756,7 @@ components:
                 type: integer
         registrationsOverTime:
           type: object
+          description: One point per UTC day across the period, zeros included, in a single series labelled "Choreo Cloud Registrations"; each organisation counts once, on its entry registration.
           properties:
             buckets:
               type: array

@@ -33,14 +33,23 @@ type domainClassifier interface {
 	Classify(ctx context.Context, domain string) (emaildomains.Result, error)
 }
 
+// maxInFlightClassifications bounds concurrent classifications: each distinct
+// valid domain can cost a DNS lookup (up to 3 s) and a model call.
+const maxInFlightClassifications = 8
+
+// CodeBusy is the 429 code for a classification refused because
+// maxInFlightClassifications are already running.
+const CodeBusy = "busy"
+
 // EmailDomainHandler serves POST /ai/email-domains/classify.
 type EmailDomainHandler struct {
 	classifier domainClassifier
+	slots      chan struct{} // one token per in-flight classification
 }
 
 // NewEmailDomainHandler returns the handler.
 func NewEmailDomainHandler(classifier *emaildomains.Classifier) *EmailDomainHandler {
-	return &EmailDomainHandler{classifier: classifier}
+	return &EmailDomainHandler{classifier: classifier, slots: make(chan struct{}, maxInFlightClassifications)}
 }
 
 type classifyRequest struct {
@@ -59,6 +68,7 @@ type classifyResponse struct {
 //   - 200 {domain, classification, source, usage}
 //   - 400 invalid_request     the body or the domain
 //   - 503 not_configured      the model is needed and no API key is set
+//   - 429 busy                too many classifications in flight; no DNS or model call is made
 //   - 422, 429, 502, 504      the model call, as for dashboards
 func (h *EmailDomainHandler) Classify(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -66,6 +76,14 @@ func (h *EmailDomainHandler) Classify(w http.ResponseWriter, r *http.Request) {
 	var body classifyRequest
 	if msg := decodeOne(r.Body, &body); msg != "" {
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, msg)
+		return
+	}
+	select {
+	case h.slots <- struct{}{}:
+		defer func() { <-h.slots }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, CodeBusy, "too many classifications in progress, try again later")
 		return
 	}
 	res, err := h.classifier.Classify(ctx, body.Domain)

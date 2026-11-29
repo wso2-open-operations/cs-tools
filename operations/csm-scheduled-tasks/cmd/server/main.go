@@ -467,15 +467,10 @@ func main() {
 	} else if plgValidationEnabled {
 		slog.Warn("plg registration validation: email classification is off; set CSM_AI_SERVICE_BASE_URL and CLOUD_API_BASE_URL")
 	}
-	plgValidationProducts := splitComma(envString("PLG_REGISTRATION_VALIDATION_PRODUCTS", "WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM"))
-	if plgValidationEnabled {
-		for i, p := range plgValidationProducts {
-			plgValidationProducts[i] = strings.ToUpper(p)
-			if !plgvalidation.KnownProduct(plgValidationProducts[i]) {
-				slog.Error("PLG_REGISTRATION_VALIDATION_PRODUCTS names a product that cannot be validated", "product", p)
-				os.Exit(1)
-			}
-		}
+	plgCfg, err := validatePLGConfig(os.Getenv, plgMoesifSyncEnabled, plgValidationEnabled)
+	if err != nil {
+		slog.Error("invalid PLG configuration", "err", err)
+		os.Exit(1)
 	}
 
 	// Same entity-service deployment and credentials again — a fourth,
@@ -1461,8 +1456,8 @@ func main() {
 				ProductFields:  productFields,
 				MetadataPrefix: os.Getenv("PLG_MOESIF_SYNC_METADATA_PREFIX"),
 				Window:         window,
-				BatchSize:      envInt("PLG_MOESIF_SYNC_BATCH_SIZE", 100),
-				MaxPages:       envInt("PLG_MOESIF_SYNC_MAX_PAGES", 100),
+				BatchSize:      plgCfg.SyncBatchSize,
+				MaxPages:       plgCfg.SyncMaxPages,
 			}, time.Now),
 			To: plgMoesifSyncTo,
 			Cc: plgMoesifSyncCc,
@@ -1476,15 +1471,16 @@ func main() {
 			Name:     plgValidationTaskName,
 			Schedule: scheduleFor(scheduleOverrides, plgValidationTaskName, "20 * * * *"),
 			Handler: plgvalidation.Run(moesifClient, plgValidationClient, plgvalidation.Options{
-				Products: plgValidationProducts,
-				Window:   time.Duration(envInt("PLG_REGISTRATION_VALIDATION_WINDOW_HOURS", 12)) * time.Hour,
+				Products: plgCfg.Products,
+				Window:   time.Duration(plgCfg.WindowHours) * time.Hour,
 				Thresholds: plgvalidation.Thresholds{
-					Eligible: envInt("PLG_REGISTRATION_VALIDATION_ELIGIBLE_ACTIONS", 10),
-					Moderate: envInt("PLG_REGISTRATION_VALIDATION_MODERATE_ACTIONS", 5),
+					Eligible: plgCfg.Eligible,
+					Moderate: plgCfg.Moderate,
 				},
-				Grace:    time.Duration(envInt("PLG_REGISTRATION_VALIDATION_GRACE_HOURS", 24)) * time.Hour,
-				DryRun:   envBool("PLG_REGISTRATION_VALIDATION_DRY_RUN", true),
-				MaxPages: envInt("PLG_REGISTRATION_VALIDATION_MAX_PAGES", 100),
+				Grace:             time.Duration(envInt("PLG_REGISTRATION_VALIDATION_GRACE_HOURS", 24)) * time.Hour,
+				DryRun:            envBool("PLG_REGISTRATION_VALIDATION_DRY_RUN", true),
+				MaxPages:          envInt("PLG_REGISTRATION_VALIDATION_MAX_PAGES", 100),
+				ClassifyMaxPerRun: plgCfg.ClassifyMaxPerRun,
 				// Typed nils would make the interfaces non-nil.
 				Directory:  directoryOrNil(plgDirectory),
 				Classifier: classifierOrNil(plgClassifier),

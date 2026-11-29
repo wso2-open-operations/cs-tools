@@ -79,7 +79,9 @@ paths:
         Rules first (WSO2 domains, the disposable list, free providers, a
         domain that does not exist), then one model call for the rest. Model
         answers other than UNKNOWN are cached for 24 hours. Send the domain
-        only, never an email address.
+        only, never an email address. At most 8 classifications run at once;
+        beyond that the answer is 429 `busy` (with Retry-After), and no DNS
+        lookup or model call is made. A 429 `usage_limit` is the AI side's.
       operationId: classifyEmailDomain
       requestBody:
         required: true
@@ -113,7 +115,7 @@ components:
     Error:
       description: >
         The request could not be answered; code says why (invalid_request,
-        not_configured, refused, truncated, unusable, usage_limit, timeout,
+        not_configured, refused, truncated, unusable, usage_limit, busy, timeout,
         model_call_failed, internal). usage_limit (429) is the AI side's
         request, token or spend limit, not the caller's.
       content:

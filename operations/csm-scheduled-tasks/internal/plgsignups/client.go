@@ -135,6 +135,9 @@ func (c *Client) RecordFailure(ctx context.Context, f Failure) error {
 	return c.post(ctx, "/plg/ingest-failures", f, nil)
 }
 
+// maxReplyBytes caps an entity-service reply.
+const maxReplyBytes = 1 << 20
+
 func (c *Client) post(ctx context.Context, path string, payload, out any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -152,9 +155,12 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes+1))
 	if err != nil {
 		return fmt.Errorf("plgsignups: read response body: %w", err)
+	}
+	if len(respBody) > maxReplyBytes {
+		return fmt.Errorf("plgsignups: POST %s: reply over %d bytes", path, maxReplyBytes)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return &apierror.Error{StatusCode: resp.StatusCode, Body: string(respBody)}
