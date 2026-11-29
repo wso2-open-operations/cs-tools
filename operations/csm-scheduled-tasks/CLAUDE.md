@@ -1004,6 +1004,102 @@ next run. Both rollups are idempotent (a rerun over unchanged rows writes nothin
 costs nothing. One failing day or month does not stop the others; the handler returns every failure
 together and the engine retries the whole run. Days and months are UTC, so run with `TZ=UTC`.
 
+## PLG signups from Moesif
+
+**`plg_moesif_sync`** (default `*/15 * * * *`) lands WSO2 Cloud signups in the PLG portal. Moesif is the
+source of truth: a registration event (`metadata.initiating_product`, once per signup) becomes one
+registration, by company id, user id and product (the entry product),
+posted to entity-service's `POST /plg/registrations/ingest`. entity-service maps the product name to a
+portal product. The subscription events a signup also emits (one per product) are not read by default, so
+each organisation gets one registration; add `cloud-core.billing.select-subscription-plan` to
+`PLG_MOESIF_SYNC_EVENTS` to read them. The six Overview charts (trend, entry product, UTM, email,
+qualification, qualified by UTM) count each organisation once, by its earliest registration. The API's
+summary total, registrations by product, lifecycle stage and subscription mix count registrations
+(pairings), so they also include pairings earlier syncs stored from subscription events until those are cleared. **Off unless `PLG_MOESIF_SYNC_ENABLED=true`**; `MOESIF_API_KEY` is then required.
+
+- **Window, not a cursor.** Each run reads the last `PLG_MOESIF_SYNC_WINDOW_MINUTES` (default 2 ×
+  `DRIVER_INTERVAL`, at least 2 hours) of events, ending now. Ingest is idempotent, so the overlap only
+  refreshes what is stored, and a failed or superseded period is covered by the next run as long as the
+  outage is shorter than the window. The handler reads the wall clock, not the period start. Startup
+  refuses a window shorter than the schedule's longest gap between runs plus `DRIVER_INTERVAL`
+  (`schedule.LongestGap`), since events in between would never be read, and a schedule limited to
+  certain days of the month, months or years, whose gaps an eight-day sample cannot bound.
+- **Failures.** An event with no company id or product, or one entity-service rejects, is recorded in
+  `plg_ingest_failure` under its Moesif event id, by ids only; entity-service keeps one open row per
+  event id (a partial unique index, migration 0288), so later runs do not repeat it. Neither fails the
+  run, but a failure that cannot be recorded does, after every other failure was attempted. Moesif or entity-service unreachable,
+  or a window larger than `PLG_MOESIF_SYNC_MAX_PAGES` pages, fails it (retried and alerted as usual).
+- **Visit and UTM metadata.** Each registration also carries the event's `utm_source` / `utm_medium` /
+  `utm_campaign` (the landing URL of the visit that led to the signup), `initial_utm_*` (the first visit,
+  kept across visits only with Targeting cookie consent), `referring_domain`, `initial_referring_domain`,
+  `sign_in_method` and `preferred_language`, read from `metadata.<name>` (`PLG_MOESIF_SYNC_METADATA_PREFIX`,
+  `-` for top-level fields) and sent as `metadata`; entity-service stores them per pairing.
+- **Personal data.** Only time, action, user id, company id, the product fields and that marketing
+  metadata (no names or emails) are requested from Moesif; names and emails are never read. `internal/moesif` never logs or returns a response body.
+- **`internal/moesif`** is the shared Management API client (event search with `search_after` paging, sorted on `request.time` then `_id` so same-millisecond events are not skipped at a page edge).
+  Later Moesif sub-crons (activity data) reuse it and `MOESIF_API_KEY`; keep their runs bounded, since
+  sub-crons run one after another.
+
+## PLG registration validation
+
+**`plg_registration_validation`** (default `20 * * * *`) fills each product's registration playbook from
+its Moesif activity. **Off unless `PLG_REGISTRATION_VALIDATION_ENABLED=true`**, and a dry run (derive and
+log, write nothing) until `PLG_REGISTRATION_VALIDATION_DRY_RUN=false`. A registration
+is the entry product (`WSO2_CLOUD`, `AGENT_PLATFORM`, `IAM`, `API_PLATFORM` or `INTEGRATION_PLATFORM`, all five by
+default) and is checked against **every** platform, not only its own, so a Cloud signup, which has no platform of
+its own, is validated by its work on any of them. `plgvalidation.Platforms` lists the Moesif `metadata.platform`
+values read: `Agent Manager`, `Identity Platform`, `API Platform`, `Integration Platform`. Each product needs an
+active registration playbook in entity-service, or it is skipped with a warning. Every
+product's action is read from the event's `action_name` (`plgvalidation.ActionField`), the one property
+populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Manager),
+`identity-platform.organization.overview-view`, `apip.admin.landing-page-open`,
+`integration-platform.console.navigation.page-view`.
+
+- **Each run**: `POST /plg/registrations/validation-queue` lists the product's REGISTRATION pairings signed
+  up within `WINDOW_HOURS` (12) plus `GRACE_HOURS` (24); Moesif is read for 50 companies per query
+  (company id, time and `action_name` only); `internal/plgactivity` counts the user's actions in the first
+  `WINDOW_HOURS` after signup; one `PUT /plg/pairings/{id}/registration-validation` per pairing writes the
+  summary and values. entity-service attaches the playbook, never overwrites an engineer's value, and
+  closes and abandons the pairing when the outcome is EXCLUDED. This client's id must be in
+  entity-service's `M2M_CLIENT_IDS`.
+- **Rules**: the onboarding tasks are not derived, they are left to the engineer.
+  An action is any platform action, deletions and page views included (the dotted names above count; an
+  action starting `cloud-core.` is an account event and does not); `registered-gateway` and
+  `rotated-gateway-token` are not (the platform emits them minutes after signup), nor are account events
+  such as `Select Subscription Plan`. `ELIGIBLE_ACTIONS` (10) or more is ELIGIBLE and HIGH;
+  `MODERATE_ACTIONS` (5) or more is MODERATE, fewer LOW, none NONE, all MONITOR. A CORPORATE email is
+  ELIGIBLE; INTERNAL or DISPOSABLE is EXCLUDED.
+- **Email classification**, when the pairing has none (an UNKNOWN answer is final: the AI service does not cache it, so asking again every run would repeat the model call; an engineer can set it): the owner's email is read from the
+  Cloud Directory API (`CLOUD_API_*`), kept in memory only, and reduced to its domain and a role-mailbox
+  flag (`admin@`, `test+1@`). Only the domain goes to the CSM AI service's
+  `POST /ai/email-domains/classify`; a PERSONAL domain with a role mailbox becomes DISPOSABLE. A Directory
+  or AI failure leaves it unset for the next run; the AI reply must be one of CORPORATE, PERSONAL,
+  DISPOSABLE, INTERNAL, UNKNOWN (trimmed, upper-cased), anything else is an error and nothing is written.
+  A 429 (`ErrThrottled`) stops all classification for the rest of the run: one warning, no retry, the rest
+  count as `classifySkipped`. **A dry run does not classify** (no Directory read, no AI call, no cap spent). Off, with a warning at start, unless
+  `CSM_AI_SERVICE_BASE_URL` and `CLOUD_API_BASE_URL` are both set. Never log the email or the domain. Each run's "done" line counts the Directory reads it made (`classifyAttempts`) and the pairings left unclassified by the cap (`classifySkipped`).
+  **Capped per run**: `PLG_REGISTRATION_VALIDATION_CLASSIFY_MAX_PER_RUN` (default 200, at least 1) limits classification attempts (Directory read plus AI call) across all products in one run; once reached, the remaining pairings are still validated and written without a new classification, are retried next run, and one info line logs the count skipped.
+- **Queue order**: pairings never validated come first, then the least recently validated, so a
+  queue over `QueueLimit` (1000) cannot starve the same pairings every run.
+- **Stale exclusions**: entity-service abandons only when the classification the run will hold still
+  excludes (an engineer may have changed it since the queue was read). Otherwise it writes nothing and
+  answers `stale`; the job counts it and the next run decides again. A zero `WINDOW_HOURS` fails the run.
+- **Overflow splits, never fails**: a batch of companies whose events exceed `MAX_PAGES` pages is split in
+  half by company and each half read (recursively) down to one company. A single company that still
+  overflows is logged as a warning with its company id only and its pairings are written from the partial
+  read (oldest events first, so a lower bound for actions, events, first event and first session); the done
+  line counts them as `partial`. `more` is reported only if a probe after the last allowed page finds
+  another event, so exactly pages*size events is not an overflow. Raise `PLG_REGISTRATION_VALIDATION_MAX_PAGES`
+  for a complete read.
+- **Startup checks** (`validatePLGConfig`, `cmd/server/plg_config.go`): the process refuses to start when
+  `WINDOW_HOURS`, `ELIGIBLE_ACTIONS`, `MODERATE_ACTIONS`, `CLASSIFY_MAX_PER_RUN`, `MAX_PAGES`, `PLG_MOESIF_SYNC_MAX_PAGES`
+  or `PLG_MOESIF_SYNC_BATCH_SIZE` is set but not a whole number of at least 1, or `GRACE_HOURS` is not a whole
+  number of at least 0 (unset keeps the default; no silent fallback), when `MODERATE_ACTIONS` exceeds `ELIGIBLE_ACTIONS`, or when `PRODUCTS` is empty after
+  trimming or names an unknown product. Each task's settings are checked only when that task is on.
+- **Failures**: Moesif or the queue failing fails the run. A failed write is logged and the others go
+  on; the run then fails naming at most 10 pairing ids. A product without an active registration
+  playbook is skipped with a warning.
+
 ## Unresolved products digest
 
 `internal/unresolvedproducts.SendDigest`, registered as **`unresolved_products_digest`** (default
@@ -1171,6 +1267,10 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `AUDIT_LOG_MAINTENANCE_ENABLED` | No (default `false`) | Registers the `audit_log_maintenance` sub-cron — see "Audit log maintenance" above |
 | `USAGE_ROLLUP_ENABLED` | No (default `false`) | Registers the `usage_rollup_daily` and `usage_rollup_monthly` sub-crons — see "Usage rollups" above |
 | `USAGE_ROLLUP_DAILY_LOOKBACK_DAYS` | No (default `2`) | Plain integer number of days before today the daily rollup rebuilds each run |
+| `PLG_MOESIF_SYNC_ENABLED` / `MOESIF_API_KEY` / `MOESIF_BASE_URL` / `MOESIF_TIMEOUT` / `PLG_MOESIF_SYNC_*` | No (default `false`; the key is required, and a secret, once enabled) | Registers and tunes `plg_moesif_sync` — see "PLG signups from Moesif" above |
+| `PLG_REGISTRATION_VALIDATION_ENABLED` / `_DRY_RUN` / `_PRODUCTS` / `_WINDOW_HOURS` / `_GRACE_HOURS` / `_ELIGIBLE_ACTIONS` / `_MODERATE_ACTIONS` / `_MAX_PAGES` / `_CLASSIFY_MAX_PER_RUN` | No (defaults `false` / `true` / `WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM` / `12` / `24` / `10` / `5` / `100` / `200`) | Registers and tunes `plg_registration_validation` — see "PLG registration validation" above |
+| `CSM_AI_SERVICE_BASE_URL` / `CSM_AI_SERVICE_SCOPES` | No | The CSM AI service, called with the shared `OAUTH2_*` credentials, for the registration validation's email classification |
+| `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
 | `MIGRATION_CASE_REPORT_OLDER_THAN_DAYS` | No (default `180`) | Plain integer number of days a migration must have been open before the `migration_case_report` sub-cron lists it — see "Per-task report emails" below |
 | `TIME_CARD_REPORT_PROJECT_KEYS` | No (default empty) | Comma-separated project keys the `time_card_report` sub-cron mails each month (spaces trimmed, empties and duplicates dropped). Empty or unset: the task is registered but does nothing, with a log line, so a deployment sends nothing until it names its projects. Needs `EMAIL_BASE_URL` when set (checked at startup) — see "Monthly time card report" below |
 | `MIGRATION_CASE_REPORT_LINK_BASE_URL` | No | The support portal's case page prefix (https), for the links in the migration case scan (`<prefix>/<case UUID>`). Unset renders plain text |

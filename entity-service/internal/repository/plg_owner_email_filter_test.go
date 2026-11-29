@@ -74,7 +74,7 @@ func TestOwnerEmailFilter(t *testing.T) {
 	for _, c := range []struct {
 		name                 string
 		filters              domain.OrganizationSearchFilters
-		organizations, count int // count: registrations, and the trend's total
+		organizations, count int // count: the trend's total, one per platform registration; the registrations list has one row per organisation
 		owners               map[string]int
 	}{
 		{"an owner, ignoring case and spaces", domain.OrganizationSearchFilters{OwnerEmails: []string{" carol.emailowner@example.COM "}}, 1, 2, map[string]int{carol: 1}},
@@ -101,9 +101,9 @@ func TestOwnerEmailFilter(t *testing.T) {
 		for _, n := range days {
 			trendTotal += n
 		}
-		if orgTotal != c.organizations || regTotal != c.count || trendTotal != c.count {
+		if orgTotal != c.organizations || regTotal != c.organizations || trendTotal != c.count {
 			t.Errorf("%s: organisations %d, registrations %d, trend %d; want %d, %d, %d",
-				c.name, orgTotal, regTotal, trendTotal, c.organizations, c.count, c.count)
+				c.name, orgTotal, regTotal, trendTotal, c.organizations, c.organizations, c.count)
 		}
 
 		// The aggregates count what the searches list, each owner as one group.

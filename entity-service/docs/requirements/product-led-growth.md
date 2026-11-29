@@ -35,7 +35,7 @@ which is the only caller. Every PLG route starts with `/plg/`.
   be commercial on one platform and just registered on another.
 - **Life cycle stage**: Registration, PLG CS eligible, First value achieved, Activated, Commercial,
   or **Abandoned**.
-- **Health**: Healthy or At risk, set by an engineer, independent of the stage.
+- **Health**: None (the default until an engineer marks it), Healthy or At risk, set by an engineer, independent of the stage.
 - **Subscription tier**: Free, Trial, Trial extended, or Pay as you go.
 - **Playbook**: a template of tasks. A **run** is a copy of a playbook attached to a pairing.
 
@@ -201,6 +201,22 @@ with the whole record kept so it can be recovered; it is never lost.
 **CUS-783** The service shall let the feed record a failure on its own (a reason is required; the event id,
 type and time are optional) and the dashboard shall count the unresolved ones.
 
+**CUS-784** The Moesif registration sync shall send the **registration** event only. The service keeps
+one pairing per organisation under its **entry product**; a later registration for another platform
+adds a pairing, and an organisation is counted once, under its earliest one.
+
+**CUS-785** A pairing's registration shall be validated against all four platforms. The job posts an
+**eligibility outcome** and the supporting values; a value an engineer set is never overwritten, and
+the pairing is abandoned only when the job's own outcome is EXCLUDED (and the run is still open).
+
+**CUS-786** A Cloud signup's UTM parameters and referrer are stored with the registration. The
+dashboard counts entry registrations by utm_source (case-insensitive, NOT_RECORDED when none) and breaks
+eligibility outcomes down by source.
+
+**CUS-787** The Overview's registration trend shall be a **daily** "Choreo Cloud Registrations" total
+over the chosen period, zeros included, counting each organisation once; the period is the 7, 14 or 30
+days the portal asks for as the dashboard's from/to.
+
 **CUS-790** Every change in this feature shall be attributed to a **person** whose id (a valid user id) is
 sent with the request. A change with a missing or invalid person is refused, so nothing is written with
 nobody behind it. This applies to owner changes, acknowledging, pairing changes, attaching and detaching
@@ -211,10 +227,11 @@ done for, using ids and codes only: never names, emails or note text.
 
 ## 12. Open questions
 
-1. **No access control in this service.** The PLG routes check neither that the caller is the portal
-   backend nor that the person is internal. The person who a change is attributed to is taken from the
-   request, not verified against the caller. Everything depends on the gateway and the portal backend.
-   Is that intended, or should these routes trust only the portal backend, as portal banners do?
+1. **Little access control in this service.** Only the ingest, ingest-failure and registration-validation
+   routes are service-only, and `identities` is internal-only; the other PLG routes check neither that the
+   caller is the portal backend nor that the person is internal. The person who a change is attributed to
+   is taken from the request, not verified against the caller. Is that intended, or should these routes
+   trust only the portal backend, as portal banners do?
 2. **An organisation can be left without an owner.** The service stores an empty owner if asked. The
    portal backend is meant to refuse it. If another caller appears, the work queue would show orphans.
 3. **Page sizes are clamped silently** (to 100) here, while elsewhere in the service an oversized limit is

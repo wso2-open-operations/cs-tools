@@ -40,7 +40,6 @@ import {
 import {
   EmptyState,
   ErrorBlock,
-  Field,
   LabelledChip,
   LoadingSpinner,
   SectionCard,
@@ -201,22 +200,7 @@ export function ProductTab({
       <PlaybookRuns organizationId={organizationId} productCode={productCode} detail={detail} />
 
       <Grid container spacing={2}>
-        <Grid size={{ xs: 12, md: 5 }}>
-          <SectionCard fill title="Registration">
-            <Field label="Registered email" value={detail.registeredEmail} />
-            <Field label="Registered on" value={formatDate(detail.registeredOn)} />
-            <Field
-              label="Acknowledged"
-              value={
-                detail.acknowledgedOn
-                  ? `${formatDate(detail.acknowledgedOn)} by ${detail.acknowledgedBy?.name ?? "—"}`
-                  : "Not yet"
-              }
-            />
-          </SectionCard>
-        </Grid>
-
-        <Grid size={{ xs: 12, md: 7 }}>
+        <Grid size={{ xs: 12 }}>
           <SectionCard fill title="Progress">
             <Stack direction="row" spacing={3} mb={1.5}>
               <Box>
@@ -944,7 +928,7 @@ function HealthEditor({
           value={draft}
           sx={{ height: 40 }}
           /* next is null when the pressed button was already selected. Ignoring
-             that keeps a value always chosen: health has no "unset". */
+             that keeps a value always chosen; "None" is the unmarked one. */
           onChange={(_, next: HealthState | null) => {
             if (next) setDraft(next);
           }}
@@ -954,7 +938,7 @@ function HealthEditor({
               key={h}
               value={h}
               disabled={patch.isPending}
-              color={h === "AT_RISK" ? "error" : "success"}
+              color={h === "AT_RISK" ? "error" : h === "HEALTHY" ? "success" : "standard"}
             >
               {HEALTH_LABEL[h]}
             </ToggleButton>
@@ -965,6 +949,10 @@ function HealthEditor({
         updatedBy ? (
           <Typography variant="caption" color="text.secondary">
             {HEALTH_LABEL[current]} since {formatDate(enteredOn)}, set by {updatedBy.name}
+          </Typography>
+        ) : current === "NONE" ? (
+          <Typography variant="caption" color="text.secondary">
+            Not marked yet — shown as “—” until an engineer marks it healthy or at risk.
           </Typography>
         ) : (
           <Typography variant="caption" color="text.secondary">
