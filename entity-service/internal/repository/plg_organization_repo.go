@@ -414,10 +414,10 @@ func (r *organizationRepository) Get(ctx context.Context, id string) (*domain.Or
 		        JOIN   plg_playbook_run run ON run.org_platform_id = op.id
 		        JOIN   plg_playbook pb      ON pb.id = run.playbook_id
 		        JOIN   plg_playbook_run_task t ON t.playbook_run_id = run.id
-		        WHERE  op.organization_id = v.organization_id
-		          AND  pb.lifecycle_stage = 'REGISTRATION'
+		        WHERE  op.organization_id = v.organization_id AND run.detached_on IS NULL
+		          AND  pb.lifecycle_stage = 'REGISTRATION' AND pb.playbook_type = 'PROGRESSIVE'
 		          AND  t.code = 'REGISTERED_EMAIL_CLASSIFICATION' AND t.value_text IS NOT NULL
-		        ORDER  BY t.updated_at DESC
+		        ` + registrationRunOrder + `, op.registered_on, op.id
 		        LIMIT  1),
 		       v.fields_inherited
 		FROM   plg_organization_v v

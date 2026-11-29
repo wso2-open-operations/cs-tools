@@ -251,7 +251,7 @@ func applyEntityDefaults(c *Config, d EntityDefaults) {
 }
 
 func applyDefaults(c *Config) {
-	if c.Entity.TimeoutSeconds == 0 {
+	if c.Entity.TimeoutSeconds <= 0 {
 		c.Entity.TimeoutSeconds = 20
 	}
 	if c.Cloud.OrgPath == "" {
@@ -260,7 +260,7 @@ func applyDefaults(c *Config) {
 	if c.Cloud.UserEmailPath == "" {
 		c.Cloud.UserEmailPath = "/users/{userId}/email"
 	}
-	if c.Cloud.TimeoutSeconds == 0 {
+	if c.Cloud.TimeoutSeconds <= 0 {
 		c.Cloud.TimeoutSeconds = 10
 	}
 	if c.Reveal.PerMinute <= 0 {
@@ -274,7 +274,7 @@ func applyDefaults(c *Config) {
 	if c.Server.Port == 0 {
 		c.Server.Port = 8090
 	}
-	if c.Server.RequestTimeoutSeconds == 0 {
+	if c.Server.RequestTimeoutSeconds <= 0 {
 		c.Server.RequestTimeoutSeconds = 15
 	}
 	if c.Logging.Level == "" {
@@ -371,6 +371,11 @@ func (c *Config) Validate() error {
 		}
 		if err := c.Cloud.OAuth.validateNamed("cloud.oauth2"); err != nil {
 			return err
+		}
+		// Without the grant every reveal would fail 401 at request time.
+		if !isLoopback(u.Hostname()) && !c.Cloud.OAuth.Enabled() {
+			return errors.New("cloud.baseUrl is set without the OAuth grant: set " +
+				"CLOUD_API_TOKEN_URL, CLOUD_API_CLIENT_ID and CLOUD_API_CLIENT_SECRET")
 		}
 	}
 	if c.Server.Port < 1 || c.Server.Port > 65535 {

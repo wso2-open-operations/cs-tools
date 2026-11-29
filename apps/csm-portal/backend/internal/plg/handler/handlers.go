@@ -185,6 +185,11 @@ func (h *Handlers) RevealOrganization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("organizationId")
+	// A malformed id is refused before it is charged to the user's quota.
+	if err := service.ValidateUUID("organizationId", id); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
 	if h.revealLimit != nil {
 		if ok, retryAfter, daily := h.revealLimit.Allow(actor(r)); !ok {
 			auditWrite(r, "reveal identity", errRevealLimited, "organizationId", id)

@@ -278,7 +278,7 @@ func upsertOrganization(ctx context.Context, tx pgx.Tx, in domain.Registration,
 		if isUniqueViolation(err) {
 			// The only other unique key here is the company id: two organisation
 			// names claiming one company means the source contradicted itself.
-			return "", false, &apierror.ValidationError{Msg: "company id " + in.CompanyID + " is already registered under a different organisation name"}
+			return "", false, &apierror.ValidationError{Msg: "company id is already registered under a different organisation name"}
 		}
 		return "", false, fmt.Errorf("upsert organization: %w", err)
 	}
@@ -315,7 +315,7 @@ func adoptCloudOrganization(ctx context.Context, tx pgx.Tx, in domain.Registrati
 	}
 	if err != nil {
 		if isUniqueViolation(err) {
-			return "", false, &apierror.ValidationError{Msg: "organisation name " + name + " is already registered under a different company id"}
+			return "", false, &apierror.ValidationError{Msg: "organisation name is already registered under a different company id"}
 		}
 		return "", false, fmt.Errorf("adopt cloud organization: %w", err)
 	}

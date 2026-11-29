@@ -20249,7 +20249,7 @@ paths:
       summary: What is stored to identify each organisation.
       description: >-
         For the CSM portal's reveal: company id, name, email and owner per organisation.
-        Name and email are null for a cloud organisation. Unknown ids are absent.
+        Name and email are null for an id-only (cloud) organisation. Unknown ids are left out of the answer rather than refused (no 404). Internal callers only.
       operationId: plgOrganizationIdentities
       requestBody:
         required: true
@@ -20266,12 +20266,6 @@ paths:
                 $ref: "#/components/schemas/PlgOrganizationIdentitiesResponse"
         "400":
           description: Bad request — no ids, more than 50, or an id that is not a UUID.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Not found. Unknown ids are left out of the answer rather than refused.
           content:
             application/json:
               schema:
@@ -21378,8 +21372,10 @@ paths:
   /plg/registrations/ingest:
     post:
       summary: Land a batch of registrations.
-      description: "Service credential only: a client in M2M_CLIENT_IDS, never a user token (403). One coarse endpoint because the transaction cannot span HTTP: per registration it upserts the person, the organisation, the pairing and its attributes, and writes the genesis history row \u2014 all together. Each registration lands independently, so one bad record does not reject the rest. Idempotency is structural: `plg_organization.organization_name` is `UNIQUE`, which is what makes a redelivered event a no-op."
+      description: "Service credential only: a client in M2M_CLIENT_IDS, never a user token (403). One coarse endpoint because the transaction cannot span HTTP: per registration it upserts the person, the organisation, the pairing and its attributes, and writes the genesis history row \u2014 all together. Each registration lands independently, so one bad record does not reject the rest. Idempotency is structural, on two keys: a Moesif registration (name and email) is keyed on `plg_organization.organization_name`, which is `UNIQUE`; a Cloud or id-only registration upserts `ON CONFLICT ON CONSTRAINT uq_plg_organization_moesif_company`, i.e. on `moesif_company_id`. Either makes a redelivered event a no-op."
       operationId: plgIngestRegistrations
+      security:
+        - clientAssertion: []
       requestBody:
         required: true
         content:
@@ -21430,6 +21426,8 @@ paths:
         back to the ingest webhook. The response carries no identifier: rows are
         found by querying plg_ingest_failure, not by a reference handed back here.
       operationId: plgRecordIngestFailure
+      security:
+        - clientAssertion: []
       requestBody:
         required: true
         content:
@@ -21473,8 +21471,10 @@ paths:
       description: >
         Pairings of one product in REGISTRATION, registered at or after
         `registeredAfter`, oldest first. Ids only. Service credentials only: a
-        user token gets 403.
+        user token gets 403. An unknown product code answers an empty queue, never 404.
       operationId: plgValidationQueue
+      security:
+        - clientAssertion: []
       requestBody:
         required: true
         content:
@@ -21490,12 +21490,6 @@ paths:
                 $ref: "#/components/schemas/PlgValidationQueueResult"
         "400":
           description: Missing productCode or registeredAfter.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Not found — an unknown product code answers an empty queue rather than 404.
           content:
             application/json:
               schema:
@@ -21526,6 +21520,8 @@ paths:
         ABANDONED, with a history row. Service credentials only: a user token
         gets 403.
       operationId: plgApplyRegistrationValidation
+      security:
+        - clientAssertion: []
       parameters:
         - name: orgPlatformId
           in: path

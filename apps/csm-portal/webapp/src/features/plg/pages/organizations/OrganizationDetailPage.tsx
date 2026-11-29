@@ -28,7 +28,7 @@ import {
   StatusChip,
 } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
-import { formatDate } from "@features/plg/utils/format";
+import { formatDate, humanizeEnum } from "@features/plg/utils/format";
 import { ProductTab } from "./ProductTab";
 import { CSUserSelect } from "@features/plg/components/CSUserSelect";
 import { AXIS_BUTTON_SX } from "@features/plg/components/controls";
@@ -107,11 +107,6 @@ function OwnerEditor({
 /** The URL id of an organisation: its Cloud organisation id, else the record id. */
 function organizationPathId(org: Pick<OrganizationDetail, "id" | "moesifCompanyId">): string {
   return org.moesifCompanyId ?? org.id;
-}
-
-/** Title-cases a playbook option code: PERSONAL reads "Personal". */
-function optionLabel(code: string): string {
-  return code.charAt(0) + code.slice(1).toLowerCase().replaceAll("_", " ");
 }
 
 /** The page this one was opened from, when the caller says (a dashboard
@@ -205,7 +200,7 @@ export default function OrganizationDetailPage() {
       </Box>
 
       {selected === "overview" ? (
-        <OverviewTab organizationId={org.id} />
+        <OverviewTab org={org} />
       ) : (
         // Keyed on the product so switching tabs remounts the editors below it:
         // the stage picker, the use-case box and the note draft all hold local
@@ -223,13 +218,10 @@ export default function OrganizationDetailPage() {
  * on — the stage, the playbooks, the notes — belongs to a pairing, so it lives
  * on a product tab rather than here.
  */
-function OverviewTab({ organizationId }: { organizationId: string }) {
+function OverviewTab({ org }: { org: OrganizationDetail }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { data: org } = useOrganization(organizationId);
-  const setOwner = useSetOrganizationOwner(organizationId);
-
-  if (!org) return <LoadingSpinner />;
+  const setOwner = useSetOrganizationOwner(org.id);
 
   return (
     <Grid container spacing={2}>
@@ -251,7 +243,7 @@ function OverviewTab({ organizationId }: { organizationId: string }) {
           <Field label="Registered email" value={<MaskedEmail organizationId={org.id} />} />
           <Field
             label="Email classification"
-            value={org.emailClassification ? optionLabel(org.emailClassification) : "—"}
+            value={humanizeEnum(org.emailClassification)}
           />
           <Field label="Cloud organisation id" value={org.moesifCompanyId ?? "—"} />
           <Field label="Cloud user id" value={org.cloudUserId ?? "—"} />

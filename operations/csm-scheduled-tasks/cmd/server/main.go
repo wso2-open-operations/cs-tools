@@ -1477,9 +1477,9 @@ func main() {
 					Eligible: plgCfg.Eligible,
 					Moderate: plgCfg.Moderate,
 				},
-				Grace:             time.Duration(envInt("PLG_REGISTRATION_VALIDATION_GRACE_HOURS", 24)) * time.Hour,
+				Grace:             time.Duration(plgCfg.GraceHours) * time.Hour,
 				DryRun:            envBool("PLG_REGISTRATION_VALIDATION_DRY_RUN", true),
-				MaxPages:          envInt("PLG_REGISTRATION_VALIDATION_MAX_PAGES", 100),
+				MaxPages:          plgCfg.MaxPages,
 				ClassifyMaxPerRun: plgCfg.ClassifyMaxPerRun,
 				// Typed nils would make the interfaces non-nil.
 				Directory:  directoryOrNil(plgDirectory),

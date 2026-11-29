@@ -136,7 +136,9 @@ func TestCloudGrantIsNotInherited(t *testing.T) {
 	for _, k := range []string{"CLOUD_API_TOKEN_URL", "CLOUD_API_CLIENT_ID", "CLOUD_API_CLIENT_SECRET", "CLOUD_API_SCOPES"} {
 		t.Setenv(k, "")
 	}
-	t.Setenv("CLOUD_API_BASE_URL", "https://cloud.example/directory")
+	// A loopback base needs no grant, so the shared credentials show through
+	// only if they leak into it.
+	t.Setenv("CLOUD_API_BASE_URL", "http://localhost:9300")
 
 	cfg, err := LoadWith("does-not-exist.json", EntityDefaults{
 		BaseURL:      "https://entity.example",
@@ -154,6 +156,7 @@ func TestCloudGrantIsNotInherited(t *testing.T) {
 		t.Errorf("paths = %q, %q", cfg.Cloud.OrgPath, cfg.Cloud.UserEmailPath)
 	}
 
+	t.Setenv("CLOUD_API_BASE_URL", "https://cloud.example/directory")
 	t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.cloud.example/oauth2/token")
 	t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
 	t.Setenv("CLOUD_API_CLIENT_SECRET", "cloud-secret")
@@ -185,6 +188,9 @@ func TestCloudBaseURLMustBeHTTPSUnlessLoopback(t *testing.T) {
 	for _, k := range []string{"CLOUD_API_TOKEN_URL", "CLOUD_API_CLIENT_ID", "CLOUD_API_CLIENT_SECRET", "CLOUD_API_SCOPES"} {
 		t.Setenv(k, "")
 	}
+	t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
+	t.Setenv("CLOUD_API_CLIENT_SECRET", "cloud-secret")
 	for base, ok := range map[string]bool{
 		"https://cloud.example/directory":       true,
 		"http://localhost:9300":                 true,
@@ -200,6 +206,33 @@ func TestCloudBaseURLMustBeHTTPSUnlessLoopback(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "pass") {
 			t.Errorf("%s: the error quotes the URL: %v", base, err)
+		}
+	}
+}
+
+// A remote Cloud base URL with no OAuth grant would fail every reveal with a
+// 401, so it is refused at startup, without quoting any value.
+func TestCloudBaseURLWithoutTheGrantIsRefused(t *testing.T) {
+	clearPLGEnv(t)
+	for _, k := range []string{"CLOUD_API_TOKEN_URL", "CLOUD_API_CLIENT_ID", "CLOUD_API_CLIENT_SECRET", "CLOUD_API_SCOPES"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLOUD_API_BASE_URL", "https://cloud.example/directory")
+	_, err := LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+	if err == nil || !strings.Contains(err.Error(), "CLOUD_API_CLIENT_ID") {
+		t.Fatalf("err = %v, want a refusal naming the missing settings", err)
+	}
+}
+
+// A zero or negative timeout would mean no timeout in net/http: it is defaulted.
+func TestNonPositiveTimeoutsAreDefaulted(t *testing.T) {
+	clearPLGEnv(t)
+	t.Setenv("CLOUD_API_BASE_URL", "http://localhost:9300")
+	for _, v := range []string{"-1", "0"} {
+		t.Setenv("CLOUD_API_TIMEOUT_SECONDS", v)
+		cfg, err := LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+		if err != nil || cfg.Cloud.TimeoutSeconds != 10 {
+			t.Errorf("CLOUD_API_TIMEOUT_SECONDS=%s: %d, %v; want 10", v, cfg.Cloud.TimeoutSeconds, err)
 		}
 	}
 }

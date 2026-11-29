@@ -2,7 +2,7 @@
 //
 // ONE CALL IS ALL csm-portal's main.go NEEDS. Everything PLG requires — its
 // config, its entity-service client, its services, its handlers, its identity
-// middleware and its 25 routes — is assembled here. The merge adds files; it
+// middleware and its 28 routes — is assembled here. The merge adds files; it
 // does not edit csm-portal's own.
 //
 // WHAT CHANGED FROM THE STANDALONE BFF:

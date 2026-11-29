@@ -28,6 +28,13 @@ import (
 	"strings"
 )
 
+// ErrThrottled is a Directory or AI service answer of 429 (busy or over its usage
+// limit). Callers stop asking for the rest of the run rather than retry.
+var ErrThrottled = errors.New("throttled")
+
+// validClassifications are the codes the playbook's classification task accepts.
+var validClassifications = map[string]bool{"CORPORATE": true, "PERSONAL": true, "DISPOSABLE": true, "INTERNAL": true, classUnknown: true}
+
 // maxReplyBytes caps a Directory or AI service reply.
 const maxReplyBytes = 1 << 20
 
@@ -99,7 +106,11 @@ func (c *AIClient) Classify(ctx context.Context, domain string) (string, error) 
 	if err := call(ctx, c.http, http.MethodPost, c.baseURL+"/ai/email-domains/classify", map[string]string{"domain": domain}, &out); err != nil {
 		return "", fmt.Errorf("csm ai service: %w", err)
 	}
-	return out.Classification, nil
+	class := strings.ToUpper(strings.TrimSpace(out.Classification))
+	if !validClassifications[class] {
+		return "", errors.New("csm ai service: unexpected classification in reply")
+	}
+	return class, nil
 }
 
 // call makes one JSON call; errors carry the status, never the body.
@@ -128,6 +139,9 @@ func call(ctx context.Context, client *http.Client, method, target string, paylo
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes))
 	if err != nil {
 		return errors.New("read reply")
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("status %d: %w", resp.StatusCode, ErrThrottled)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return fmt.Errorf("status %d", resp.StatusCode)

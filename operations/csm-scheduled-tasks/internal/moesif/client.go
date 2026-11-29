@@ -108,7 +108,7 @@ func TermsFilter(field string, values []string) map[string]any {
 }
 
 // SearchEvents pages through the matching events. more is true when MaxPages
-// was reached before the window was exhausted.
+// was reached and a probe (size 1, after the last hit) finds another event.
 func (c *Client) SearchEvents(ctx context.Context, q Query) (hits []Hit, more bool, err error) {
 	size, pages := q.PageSize, q.MaxPages
 	if size <= 0 {
@@ -133,7 +133,12 @@ func (c *Client) SearchEvents(ctx context.Context, q Query) (hits []Hit, more bo
 			return hits, false, nil
 		}
 	}
-	return hits, true, nil
+	// The last allowed page was full: more only if one more event exists.
+	extra, err := c.searchPage(ctx, q, 1, after)
+	if err != nil {
+		return nil, false, err
+	}
+	return hits, len(extra) > 0, nil
 }
 
 type rawHit struct {

@@ -58,7 +58,7 @@ the backend maps the code to its own status and user-facing text:
 
 ### `POST /ai/email-domains/classify`
 
-Body `{domain}`, the domain alone: never an email or a local part. Called by csm-scheduled-tasks'
+Body `{domain}`, the domain alone: never an email or a local part. An internationalised domain is converted to punycode first (`golang.org/x/net/idna`); only a domain that cannot be converted is a 400. Called by csm-scheduled-tasks'
 `plg_registration_validation`, which reads the owner's email, keeps the domain and decides role mailboxes
 itself. The answer is `{domain, classification, source, usage}`, `classification` being a portal option code
 of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
@@ -66,7 +66,7 @@ of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
 | Rule | `classification` | `source` |
 |---|---|---|
 | `wso2.com` or a subdomain | `INTERNAL` | `rules` |
-| On the disposable list | `DISPOSABLE` | `rules` |
+| On the disposable list, or a subdomain of a listed domain | `DISPOSABLE` | `rules` |
 | A free provider (`gmail.com`, ...) | `PERSONAL` | `rules` |
 | Answered by the model in the last 24 hours | the cached answer | `cache` |
 | DNS finds no mail server and no address (the domain does not exist) | `DISPOSABLE` | `rules` |

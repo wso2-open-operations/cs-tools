@@ -28,7 +28,7 @@ func TestPLGConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.SyncBatchSize != 100 || s.SyncMaxPages != 100 || s.WindowHours != 12 || s.Eligible != 10 || s.Moderate != 5 || s.ClassifyMaxPerRun != 200 {
+	if s.SyncBatchSize != 100 || s.SyncMaxPages != 100 || s.WindowHours != 12 || s.Eligible != 10 || s.Moderate != 5 || s.ClassifyMaxPerRun != 200 || s.MaxPages != 100 || s.GraceHours != 24 {
 		t.Errorf("defaults = %+v", s)
 	}
 	if len(s.Products) != 5 || s.Products[0] != "WSO2_CLOUD" {
@@ -51,6 +51,13 @@ func TestPLGConfigAcceptsValidOverrides(t *testing.T) {
 	}
 }
 
+func TestPLGConfigGraceMayBeZero(t *testing.T) {
+	s, err := validatePLGConfig(envMap(map[string]string{"PLG_REGISTRATION_VALIDATION_GRACE_HOURS": "0", "PLG_REGISTRATION_VALIDATION_MAX_PAGES": "3"}), false, true)
+	if err != nil || s.GraceHours != 0 || s.MaxPages != 3 {
+		t.Errorf("settings = %+v, err = %v", s, err)
+	}
+}
+
 func TestPLGConfigRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -67,6 +74,10 @@ func TestPLGConfigRefusals(t *testing.T) {
 		{"moderate above eligible", map[string]string{"PLG_REGISTRATION_VALIDATION_MODERATE_ACTIONS": "20"}, false, true, "must not exceed"},
 		{"eligible below default moderate", map[string]string{"PLG_REGISTRATION_VALIDATION_ELIGIBLE_ACTIONS": "3"}, false, true, "must not exceed"},
 		{"classify cap zero", map[string]string{"PLG_REGISTRATION_VALIDATION_CLASSIFY_MAX_PER_RUN": "0"}, false, true, "CLASSIFY_MAX_PER_RUN"},
+		{"max pages zero", map[string]string{"PLG_REGISTRATION_VALIDATION_MAX_PAGES": "0"}, false, true, "VALIDATION_MAX_PAGES"},
+		{"max pages junk", map[string]string{"PLG_REGISTRATION_VALIDATION_MAX_PAGES": "x"}, false, true, "VALIDATION_MAX_PAGES"},
+		{"grace negative", map[string]string{"PLG_REGISTRATION_VALIDATION_GRACE_HOURS": "-1"}, false, true, "GRACE_HOURS"},
+		{"grace junk", map[string]string{"PLG_REGISTRATION_VALIDATION_GRACE_HOURS": "1h"}, false, true, "GRACE_HOURS"},
 		{"sync pages zero", map[string]string{"PLG_MOESIF_SYNC_MAX_PAGES": "0"}, true, false, "MAX_PAGES"},
 		{"sync batch zero", map[string]string{"PLG_MOESIF_SYNC_BATCH_SIZE": "0"}, true, false, "BATCH_SIZE"},
 	} {

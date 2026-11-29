@@ -106,3 +106,54 @@ func TestModelErrorForLogKeepsTheGatewayReplyOut(t *testing.T) {
 		}
 	}
 }
+
+type errClassifier struct{ err error }
+
+func (e errClassifier) Classify(context.Context, string) (emaildomains.Result, error) {
+	return emaildomains.Result{}, e.err
+}
+
+func TestClassifyMapsErrorsToStatusAndCode(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"invalid domain", emaildomains.ErrInvalidDomain, 400, CodeInvalidRequest},
+		{"not configured", emaildomains.ErrNotConfigured, 503, CodeNotConfigured},
+		{"refused", emaildomains.ErrRefused, 422, CodeRefused},
+		{"truncated", emaildomains.ErrTruncated, 502, CodeTruncated},
+		{"unusable", fmt.Errorf("%w: x", emaildomains.ErrUnusable), 502, CodeUnusable},
+		{"usage limit", fmt.Errorf("%w: %w", emaildomains.ErrCall, emaildomains.ErrUsageLimit), 429, CodeUsageLimit},
+		{"timeout", fmt.Errorf("%w: %w", emaildomains.ErrCall, context.DeadlineExceeded), 504, CodeTimeout},
+		{"call failed", fmt.Errorf("%w: boom", emaildomains.ErrCall), 502, CodeModelCallFailed},
+		{"other", errors.New("boom"), 500, CodeInternal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &EmailDomainHandler{classifier: errClassifier{tc.err}, slots: make(chan struct{}, 1)}
+			rec := httptest.NewRecorder()
+			h.Classify(rec, classifyReq())
+			if rec.Code != tc.status {
+				t.Fatalf("status %d, want %d (%s)", rec.Code, tc.status, rec.Body)
+			}
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if body.Code != tc.code {
+				t.Errorf("code %q, want %q", body.Code, tc.code)
+			}
+		})
+	}
+}
+
+func TestClassifyBusyAnswers429WithRetryAfter(t *testing.T) {
+	h := &EmailDomainHandler{classifier: errClassifier{}, slots: make(chan struct{}, 1)}
+	h.slots <- struct{}{}
+	rec := httptest.NewRecorder()
+	h.Classify(rec, classifyReq())
+	if rec.Code != 429 || rec.Header().Get("Retry-After") != "5" || !strings.Contains(rec.Body.String(), CodeBusy) {
+		t.Errorf("got %d, Retry-After %q, body %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+}

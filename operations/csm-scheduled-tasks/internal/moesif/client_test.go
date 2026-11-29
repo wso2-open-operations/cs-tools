@@ -135,9 +135,23 @@ func TestSearchEventsCursorCarriesTheTiebreaker(t *testing.T) {
 	}
 }
 
-func TestSearchEventsReportsMoreAtThePageLimit(t *testing.T) {
+// Pages*size events exactly: the last page is full, but the probe finds nothing.
+func TestSearchEventsExactlyAtThePageLimitIsNotMore(t *testing.T) {
 	full := hit("1", 1) + "," + hit("2", 2)
-	hits, more, err := serve(t, 200, []string{full, full}, nil).SearchEvents(context.Background(), query())
+	var queries []map[string]any
+	hits, more, err := serve(t, 200, []string{full, full}, &queries).SearchEvents(context.Background(), query())
+	if err != nil || more || len(hits) != 4 {
+		t.Fatalf("hits = %d, more = %v, err = %v", len(hits), more, err)
+	}
+	if len(queries) != 3 || queries[2]["size"] != float64(1) || queries[2]["search_after"] == nil {
+		t.Fatalf("want one size-1 probe with search_after, got %d queries", len(queries))
+	}
+}
+
+// One event past pages*size: the probe finds it, but it is not returned.
+func TestSearchEventsOneOverThePageLimitIsMore(t *testing.T) {
+	full := hit("1", 1) + "," + hit("2", 2)
+	hits, more, err := serve(t, 200, []string{full, full, hit("3", 3)}, nil).SearchEvents(context.Background(), query())
 	if err != nil || !more || len(hits) != 4 {
 		t.Fatalf("hits = %d, more = %v, err = %v", len(hits), more, err)
 	}

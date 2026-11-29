@@ -153,7 +153,7 @@ func (r *CompanyResolver) lookup(ctx context.Context, companyID, ownerUserID str
 	case errors.Is(err, cloudclient.ErrNotFound):
 		return nil, nil, domain.IdentityUnresolved
 	case err != nil:
-		slog.ErrorContext(ctx, "plg reveal: cloud org lookup failed", "companyId", companyID, "err", err)
+		logLookupFailure(ctx, "plg reveal: cloud org lookup failed", companyID, err)
 		return nil, nil, domain.IdentityFailed
 	}
 	name = nonEmpty(org.FriendlyName)
@@ -167,17 +167,28 @@ func (r *CompanyResolver) lookup(ctx context.Context, companyID, ownerUserID str
 	case errors.Is(err, cloudclient.ErrNotFound):
 		return name, nil, domain.IdentityFromCloud
 	case err != nil:
-		slog.ErrorContext(ctx, "plg reveal: cloud user email lookup failed", "companyId", companyID, "err", err)
+		logLookupFailure(ctx, "plg reveal: cloud user email lookup failed", companyID, err)
 		return name, nil, domain.IdentityFromCloud
 	}
 	// No email unless the Directory says the owner belongs to this company: an
 	// owner of another organisation, or one with no organisation id, gets none.
 	if !strings.EqualFold(user.OrgUUID, companyID) {
-		slog.ErrorContext(ctx, "plg reveal: owner is not confirmed in this org", "companyId", companyID,
+		// A data condition, not a fault of ours.
+		slog.WarnContext(ctx, "plg reveal: owner is not confirmed in this org", "companyId", companyID,
 			"orgIdReturned", user.OrgUUID != "")
 		return name, nil, domain.IdentityFromCloud
 	}
 	return name, nonEmpty(user.Email), domain.IdentityFromCloud
+}
+
+// logLookupFailure logs a failed cloud lookup at Error only when it is a real
+// fault; the caller giving up (its context ended) is a Warn.
+func logLookupFailure(ctx context.Context, msg, companyID string, err error) {
+	level := slog.LevelError
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, msg, "companyId", companyID, "err", err)
 }
 
 func trimmed(s *string) string {

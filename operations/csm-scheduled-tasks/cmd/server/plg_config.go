@@ -36,6 +36,8 @@ type plgSettings struct {
 	WindowHours        int
 	Eligible, Moderate int
 	ClassifyMaxPerRun  int
+	MaxPages           int // Moesif pages per query
+	GraceHours         int // how long a closed window stays in the queue
 }
 
 // positiveEnv reads an integer setting that must be at least 1 when set; unset
@@ -49,6 +51,19 @@ func positiveEnv(getenv func(string) string, key string, def int) (int, error) {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 {
 		return 0, fmt.Errorf("%s must be a whole number of at least 1", key)
+	}
+	return n, nil
+}
+
+// nonNegativeEnv is positiveEnv for a setting where 0 is meaningful.
+func nonNegativeEnv(getenv func(string) string, key string, def int) (int, error) {
+	v := strings.TrimSpace(getenv(key))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s must be a whole number of at least 0", key)
 	}
 	return n, nil
 }
@@ -83,6 +98,12 @@ func validatePLGConfig(getenv func(string) string, syncEnabled, validationEnable
 		return s, fmt.Errorf("PLG_REGISTRATION_VALIDATION_MODERATE_ACTIONS (%d) must not exceed PLG_REGISTRATION_VALIDATION_ELIGIBLE_ACTIONS (%d)", s.Moderate, s.Eligible)
 	}
 	if s.ClassifyMaxPerRun, err = positiveEnv(getenv, "PLG_REGISTRATION_VALIDATION_CLASSIFY_MAX_PER_RUN", plgvalidation.DefaultClassifyMaxPerRun); err != nil {
+		return s, err
+	}
+	if s.MaxPages, err = positiveEnv(getenv, "PLG_REGISTRATION_VALIDATION_MAX_PAGES", 100); err != nil {
+		return s, err
+	}
+	if s.GraceHours, err = nonNegativeEnv(getenv, "PLG_REGISTRATION_VALIDATION_GRACE_HOURS", 24); err != nil {
 		return s, err
 	}
 	raw := getenv("PLG_REGISTRATION_VALIDATION_PRODUCTS")

@@ -142,10 +142,21 @@ export function useOrganizations(
 
 export function useOrganization(id: string | undefined): UseQueryResult<OrganizationDetail> {
   const api = usePlgApi();
+  const client = useQueryClient();
   return useQuery({
     queryKey: queryKeys.organization(id ?? ""),
-    queryFn: () => api.get<OrganizationDetail>(`/organizations/${id}`),
+    queryFn: async () => {
+      const org = await api.get<OrganizationDetail>(`/organizations/${id}`);
+      // The detail is keyed by the id it was opened with, and a link by record id
+      // settles on the Cloud id: seed both so that navigation does not blank the
+      // page or fetch the same organisation again.
+      client.setQueryData(queryKeys.organization(org.id), org);
+      if (org.moesifCompanyId) client.setQueryData(queryKeys.organization(org.moesifCompanyId), org);
+      return org;
+    },
     enabled: Boolean(id),
+    // Fresh long enough for that redirect; every mutation invalidates it.
+    staleTime: 30_000,
   });
 }
 

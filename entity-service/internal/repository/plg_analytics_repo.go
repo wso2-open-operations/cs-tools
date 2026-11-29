@@ -187,7 +187,7 @@ const entryRegistrationOnly = `AND  op.id IN (SELECT DISTINCT ON (e.organization
 
 // registrationTaskValue joins, as x, the value of the pairing's registration task
 // with code $3; NULL when there is no run or no answer. A pairing has one attached
-// run; should it ever have more, the latest one answers, as on the organisation page.
+// run; should it ever have more, the oldest answers (registrationRunOrder).
 const registrationTaskValue = `LEFT JOIN LATERAL (
 		    SELECT t.value_text
 		    FROM   plg_playbook_run run
@@ -196,7 +196,7 @@ const registrationTaskValue = `LEFT JOIN LATERAL (
 		    WHERE  run.org_platform_id = op.id AND run.detached_on IS NULL
 		      AND  pb.lifecycle_stage = 'REGISTRATION' AND pb.playbook_type = 'PROGRESSIVE'
 		      AND  t.code = $3
-		    ORDER  BY run.created_at DESC, run.id DESC
+		    ` + registrationRunOrder + `
 		    LIMIT  1) x ON TRUE`
 
 // maxUTMSources bounds the UTM charts: both keep the busiest sources and fold the

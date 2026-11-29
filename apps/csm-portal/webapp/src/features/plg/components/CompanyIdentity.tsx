@@ -4,7 +4,7 @@
  */
 import { CircularProgress, IconButton, Tooltip, Typography } from "@wso2/oxygen-ui";
 import { Eye, EyeOff } from "@wso2/oxygen-ui-icons-react";
-import type { MouseEvent } from "react";
+import { useId, type MouseEvent } from "react";
 
 import { useCompanyReveal } from "@features/plg/api/hooks";
 import type { CompanyIdentity } from "@features/plg/api/types";
@@ -74,9 +74,26 @@ export function MaskedEmail({ organizationId }: { organizationId: string }) {
   );
 }
 
-function revealTooltip(identity: CompanyIdentity | undefined, notFound: boolean, failed: boolean): string {
+const UNREACHABLE = "Couldn't reach the cloud just now. Click to try again";
+
+/** What a failed reveal says: the backend's refusals by status, anything else as unreachable. */
+function errorMessage(error: unknown): string {
+  switch ((error as { status?: number } | null)?.status) {
+    case 429:
+      return "Too many reveals; wait a moment";
+    case 503:
+      return "Reveal is not set up";
+    case 403:
+      return "You can't reveal identities";
+    default:
+      return UNREACHABLE;
+  }
+}
+
+function revealTooltip(identity: CompanyIdentity | undefined, notFound: boolean, error: unknown): string {
   if (notFound) return "This organisation no longer exists";
-  if (failed || identity?.source === "FAILED") return "Couldn't reach the cloud just now. Click to try again";
+  if (error) return errorMessage(error);
+  if (identity?.source === "FAILED") return UNREACHABLE;
   if (identity?.source === "UNRESOLVED") return "No name or email is known for this organisation";
   if (identity?.source === "CLOUD") return "Shown from the cloud. Click to hide";
   if (identity?.source === "DATABASE") return "Click to hide";
@@ -87,7 +104,9 @@ function revealTooltip(identity: CompanyIdentity | undefined, notFound: boolean,
 export function RevealButton({ organizationId }: { organizationId: string }) {
   const { identity, notFound, isFetching, error, reveal, hide } = useCompanyReveal(organizationId);
   const isShown = shown(identity);
-  const label = revealTooltip(identity, notFound, !!error);
+  const label = revealTooltip(identity, notFound, error);
+  const descriptionId = useId();
+  const disabled = isFetching || notFound;
 
   const onClick = (e: MouseEvent) => {
     // Rows navigate on click; the eye must not open the organisation.
@@ -97,15 +116,27 @@ export function RevealButton({ organizationId }: { organizationId: string }) {
   };
 
   return (
-    <Tooltip title={label}>
-      {/* A disabled button lets the click through to this wrapper, so it stops here too. */}
-      <span onClick={(e) => e.stopPropagation()}>
+    // One convention for the state: a constant name with aria-pressed. The status
+    // text is the description, and describeChild keeps the tooltip from also
+    // becoming the name.
+    <Tooltip title={label} describeChild>
+      {/* A disabled button lets the click through to this wrapper, so it stops here too.
+          A disabled button cannot take focus, so the wrapper does, carrying the description. */}
+      <span
+        onClick={(e) => e.stopPropagation()}
+        tabIndex={disabled ? 0 : undefined}
+        aria-describedby={disabled ? descriptionId : undefined}
+      >
+        <span id={descriptionId} hidden>
+          {label}
+        </span>
         <IconButton
           size="small"
           onClick={onClick}
-          disabled={isFetching || notFound}
-          aria-label={isShown ? "Hide name and email" : "Reveal name and email"}
+          disabled={disabled}
+          aria-label="Reveal name and email"
           aria-pressed={isShown}
+          aria-describedby={disabled ? undefined : descriptionId}
         >
           {isFetching ? <CircularProgress size={16} /> : isShown ? <EyeOff size={16} /> : <Eye size={16} />}
         </IconButton>

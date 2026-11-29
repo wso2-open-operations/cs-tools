@@ -102,6 +102,12 @@ func ResolveIdentity(resolver UserResolver) func(http.Handler) http.Handler {
 	}
 }
 
+// WithUserID returns ctx carrying the PLG user id, as ResolveIdentity sets it.
+// For tests that drive a handler without the whole middleware chain.
+func WithUserID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, userIDKey{}, id)
+}
+
 // UserIDFromContext returns the resolved PLG user id, or "" if absent.
 func UserIDFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(userIDKey{}).(string)

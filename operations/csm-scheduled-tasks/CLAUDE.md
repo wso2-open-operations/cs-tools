@@ -1073,7 +1073,10 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
   Cloud Directory API (`CLOUD_API_*`), kept in memory only, and reduced to its domain and a role-mailbox
   flag (`admin@`, `test+1@`). Only the domain goes to the CSM AI service's
   `POST /ai/email-domains/classify`; a PERSONAL domain with a role mailbox becomes DISPOSABLE. A Directory
-  or AI failure leaves it unset for the next run. Off, with a warning at start, unless
+  or AI failure leaves it unset for the next run; the AI reply must be one of CORPORATE, PERSONAL,
+  DISPOSABLE, INTERNAL, UNKNOWN (trimmed, upper-cased), anything else is an error and nothing is written.
+  A 429 (`ErrThrottled`) stops all classification for the rest of the run: one warning, no retry, the rest
+  count as `classifySkipped`. **A dry run does not classify** (no Directory read, no AI call, no cap spent). Off, with a warning at start, unless
   `CSM_AI_SERVICE_BASE_URL` and `CLOUD_API_BASE_URL` are both set. Never log the email or the domain. Each run's "done" line counts the Directory reads it made (`classifyAttempts`) and the pairings left unclassified by the cap (`classifySkipped`).
   **Capped per run**: `PLG_REGISTRATION_VALIDATION_CLASSIFY_MAX_PER_RUN` (default 200, at least 1) limits classification attempts (Directory read plus AI call) across all products in one run; once reached, the remaining pairings are still validated and written without a new classification, are retried next run, and one info line logs the count skipped.
 - **Queue order**: pairings never validated come first, then the least recently validated, so a
@@ -1083,13 +1086,15 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
   answers `stale`; the job counts it and the next run decides again. A zero `WINDOW_HOURS` fails the run.
 - **Overflow splits, never fails**: a batch of companies whose events exceed `MAX_PAGES` pages is split in
   half by company and each half read (recursively) down to one company. A single company that still
-  overflows is logged as a warning with its company id only and skipped for the run: its pairings are not
-  written (that would record no activity), stay in the queue and are retried next run; the done line counts
-  them as `unread`. Raise `PLG_REGISTRATION_VALIDATION_MAX_PAGES` to read such a company.
+  overflows is logged as a warning with its company id only and its pairings are written from the partial
+  read (oldest events first, so a lower bound for actions, events, first event and first session); the done
+  line counts them as `partial`. `more` is reported only if a probe after the last allowed page finds
+  another event, so exactly pages*size events is not an overflow. Raise `PLG_REGISTRATION_VALIDATION_MAX_PAGES`
+  for a complete read.
 - **Startup checks** (`validatePLGConfig`, `cmd/server/plg_config.go`): the process refuses to start when
-  `WINDOW_HOURS`, `ELIGIBLE_ACTIONS`, `MODERATE_ACTIONS`, `CLASSIFY_MAX_PER_RUN`, `PLG_MOESIF_SYNC_MAX_PAGES`
-  or `PLG_MOESIF_SYNC_BATCH_SIZE` is set but not a whole number of at least 1 (unset keeps the default; no
-  silent fallback), when `MODERATE_ACTIONS` exceeds `ELIGIBLE_ACTIONS`, or when `PRODUCTS` is empty after
+  `WINDOW_HOURS`, `ELIGIBLE_ACTIONS`, `MODERATE_ACTIONS`, `CLASSIFY_MAX_PER_RUN`, `MAX_PAGES`, `PLG_MOESIF_SYNC_MAX_PAGES`
+  or `PLG_MOESIF_SYNC_BATCH_SIZE` is set but not a whole number of at least 1, or `GRACE_HOURS` is not a whole
+  number of at least 0 (unset keeps the default; no silent fallback), when `MODERATE_ACTIONS` exceeds `ELIGIBLE_ACTIONS`, or when `PRODUCTS` is empty after
   trimming or names an unknown product. Each task's settings are checked only when that task is on.
 - **Failures**: Moesif or the queue failing fails the run. A failed write is logged and the others go
   on; the run then fails naming at most 10 pairing ids. A product without an active registration

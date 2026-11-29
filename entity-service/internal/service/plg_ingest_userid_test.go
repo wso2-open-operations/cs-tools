@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
@@ -94,5 +95,33 @@ func TestIngestFailureMessageIsSanitised(t *testing.T) {
 	}
 	if !strings.Contains(res.Results[1].Message, "userId") {
 		t.Errorf("validation message not readable: %q", res.Results[1].Message)
+	}
+}
+
+// The two conflict refusals come from the repository as validation errors; they
+// are returned verbatim, so they must carry no company id and no name.
+func TestIngestConflictMessagesCarryNoIdentifiers(t *testing.T) {
+	for _, msg := range []string{
+		"company id is already registered under a different organisation name",
+		"organisation name is already registered under a different company id",
+	} {
+		svc := &ingestService{repo: failingIngestRepo{err: &apierror.ValidationError{Msg: msg}}}
+		res, err := svc.Register(context.Background(), domain.IngestRegistrationsRequest{
+			Registrations: []domain.IngestRegistration{
+				{Registration: domain.Registration{CompanyID: "company-xyz-123", OrganizationName: "Acme Corp"}},
+			},
+		})
+		if err != nil || res.Failed != 1 {
+			t.Fatalf("err %v, failed %d; want nil and 1", err, res.Failed)
+		}
+		got := res.Results[0].Message
+		if got != msg {
+			t.Errorf("message %q, want %q", got, msg)
+		}
+		for _, leak := range []string{"company-xyz-123", "Acme"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("message leaks %q: %q", leak, got)
+			}
+		}
 	}
 }

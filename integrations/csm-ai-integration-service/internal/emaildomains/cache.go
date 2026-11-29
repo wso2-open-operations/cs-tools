@@ -58,12 +58,20 @@ func (c *cache) set(domain string, class Classification) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
-	if _, exists := c.m[domain]; !exists {
+	if _, exists := c.m[domain]; exists {
+		// A refreshed entry counts as new: move it to the back of the queue.
+		for i, d := range c.order {
+			if d == domain {
+				c.order = append(c.order[:i], c.order[i+1:]...)
+				break
+			}
+		}
+	} else {
 		for len(c.m) >= maxCached && len(c.order) > 0 {
 			delete(c.m, c.order[0])
 			c.order = c.order[1:]
 		}
-		c.order = append(c.order, domain)
 	}
+	c.order = append(c.order, domain)
 	c.m[domain] = cacheEntry{class: class, expires: now.Add(c.ttl)}
 }

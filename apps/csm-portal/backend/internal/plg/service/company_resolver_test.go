@@ -1,8 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
@@ -230,5 +234,38 @@ func TestCompanyResolver_RevealAnswersOneOrganisation(t *testing.T) {
 	var ve *apierror.ValidationError
 	if _, err := r.Reveal(context.Background(), "not-a-uuid"); !errors.As(err, &ve) {
 		t.Errorf("bad id: err = %v, want a validation error", err)
+	}
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
+
+// A real fault is an Error; the caller's own context ending, or a data
+// condition (an owner not in this org), is a Warn.
+func TestCompanyResolver_LogLevels(t *testing.T) {
+	buf := captureLogs(t)
+	resolveOne(t, NewCompanyResolver(identities(), &fakeCloud{orgErr: errors.New("status 503")}), orgCloud)
+	if !strings.Contains(buf.String(), "level=ERROR") {
+		t.Errorf("a real fault should be logged at Error: %s", buf)
+	}
+
+	buf.Reset()
+	resolveOne(t, NewCompanyResolver(identities(), &fakeCloud{orgErr: fmt.Errorf("get: %w", context.Canceled)}), orgCloud)
+	if strings.Contains(buf.String(), "level=ERROR") || !strings.Contains(buf.String(), "level=WARN") {
+		t.Errorf("a cancelled caller should be a Warn: %s", buf)
+	}
+
+	buf.Reset()
+	cloud := goodCloud()
+	cloud.user.OrgUUID = "someone-else"
+	resolveOne(t, NewCompanyResolver(identities(), cloud), orgCloud)
+	if strings.Contains(buf.String(), "level=ERROR") || !strings.Contains(buf.String(), "level=WARN") {
+		t.Errorf("an unconfirmed owner should be a Warn: %s", buf)
 	}
 }

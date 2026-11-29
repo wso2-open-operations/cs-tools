@@ -138,7 +138,7 @@ components:
       properties:
         domain:
           type: string
-          description: The domain, lower-cased.
+          description: The domain, lower-cased and in punycode if it was internationalised.
         classification:
           type: string
           enum: [CORPORATE, PERSONAL, DISPOSABLE, INTERNAL, UNKNOWN]

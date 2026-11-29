@@ -31,14 +31,22 @@ func NewValidationRepository(db *pgxpool.Pool) ValidationRepository {
 	return &validationRepository{db: db}
 }
 
+// registrationRunOrder is the one rule for which attached registration run
+// answers when a pairing has more than one: the OLDEST, the run the validation
+// job writes to. Every reader of the registration run uses it (the validation
+// queue, registrationRunSQL, the analytics registrationTaskValue and the
+// organisation page's classification), so they never disagree. It needs the run
+// aliased as run.
+const registrationRunOrder = `ORDER  BY run.created_at, run.id`
+
 // registrationRunSQL finds the attached registration run of a pairing.
 const registrationRunSQL = `
-	SELECT r.id::TEXT
-	FROM   plg_playbook_run r
-	JOIN   plg_playbook pb ON pb.id = r.playbook_id
-	WHERE  r.org_platform_id = $1::UUID AND r.detached_on IS NULL
+	SELECT run.id::TEXT
+	FROM   plg_playbook_run run
+	JOIN   plg_playbook pb ON pb.id = run.playbook_id
+	WHERE  run.org_platform_id = $1::UUID AND run.detached_on IS NULL
 	  AND  pb.lifecycle_stage = 'REGISTRATION' AND pb.playbook_type = 'PROGRESSIVE'
-	ORDER  BY r.created_at
+	` + registrationRunOrder + `
 	LIMIT  1`
 
 func (r *validationRepository) Queue(ctx context.Context, productCode string, registeredAfter time.Time, limit int) ([]domain.ValidationQueueItem, error) {
@@ -51,7 +59,7 @@ func (r *validationRepository) Queue(ctx context.Context, productCode string, re
 		        WHERE  run.org_platform_id = op.id AND run.detached_on IS NULL
 		          AND  pb.lifecycle_stage = 'REGISTRATION' AND pb.playbook_type = 'PROGRESSIVE'
 		          AND  t.code = $4
-		        ORDER  BY run.created_at
+		        `+registrationRunOrder+`
 		        LIMIT  1),
 		       s.computed_on
 		FROM   plg_org_platform op
@@ -447,7 +455,7 @@ func writeValidationValue(ctx context.Context, tx pgx.Tx, taskID string, v domai
 		return fmt.Errorf("write %s: %w", v.Code, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("write %s: task changed mid-transaction", v.Code)
+		return &apierror.ConflictError{Msg: "task changed mid-transaction"}
 	}
 	// Completion follows the value; the job is no user, so completed_by stays NULL.
 	if _, err := tx.Exec(ctx, `

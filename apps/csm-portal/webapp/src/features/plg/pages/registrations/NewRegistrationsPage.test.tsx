@@ -116,6 +116,25 @@ describe("NewRegistrationsPage", () => {
     expect(page.acknowledge).toHaveBeenCalledTimes(3);
     expect(alert).toHaveTextContent("Agent Platform, Identity & Access Management");
     expect(alert).not.toHaveTextContent("API Platform");
+    expect(alert).toHaveTextContent("boom");
+  });
+
+  it("shows the backend's reason for the refusal", async () => {
+    page.registrations = [item("o1", "cloud-1", [platform("p1", "AGENT_PLATFORM", "Agent Platform")])];
+    page.acknowledge.mockRejectedValue(new Error("Already acknowledged by someone else"));
+    render(<NewRegistrationsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not acknowledge Agent Platform: Already acknowledged by someone else",
+    );
+  });
+
+  it("falls back to 'unknown error' when the failure carries no message", async () => {
+    page.registrations = [item("o1", "cloud-1", [platform("p1", "AGENT_PLATFORM", "Agent Platform")])];
+    page.acknowledge.mockRejectedValue("nope");
+    render(<NewRegistrationsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not acknowledge Agent Platform: unknown error");
   });
 
   it("disables Acknowledge when nothing is left to acknowledge", () => {

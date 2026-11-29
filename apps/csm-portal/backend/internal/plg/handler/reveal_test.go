@@ -26,6 +26,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/cloudclient"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/domain"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/middleware"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/service"
 )
 
@@ -99,5 +100,40 @@ func TestReveal_OverTheLimitIsRefusedWithRetryAfter(t *testing.T) {
 	}
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Error("a refusal must not be cacheable either")
+	}
+}
+
+type recordingLimiter struct{ keys []string }
+
+func (l *recordingLimiter) Allow(key string) (bool, time.Duration, bool) {
+	l.keys = append(l.keys, key)
+	return true, 0, false
+}
+
+func TestReveal_NotConfiguredIs503(t *testing.T) {
+	if rec := reveal(&Handlers{}, revealOrg); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", rec.Code)
+	}
+}
+
+// The quota is keyed by the resolved user id, and a malformed id is refused
+// without being charged.
+func TestReveal_LimiterIsKeyedByUserAndNotChargedForABadID(t *testing.T) {
+	lim := &recordingLimiter{}
+	h := revealHandlers().WithRevealLimit(lim)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /plg/organizations/{organizationId}/reveal", h.RevealOrganization)
+	do := func(id string) int {
+		req := httptest.NewRequest(http.MethodPost, "/plg/organizations/"+id+"/reveal", nil)
+		req = req.WithContext(middleware.WithUserID(req.Context(), "user-7"))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := do("not-a-uuid"); code != http.StatusBadRequest || len(lim.keys) != 0 {
+		t.Errorf("bad id: status %d, charged %v", code, lim.keys)
+	}
+	if code := do(revealOrg); code != http.StatusOK || len(lim.keys) != 1 || lim.keys[0] != "user-7" {
+		t.Errorf("good id: status %d, keys %v", code, lim.keys)
 	}
 }

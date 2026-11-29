@@ -419,9 +419,13 @@ func (f *overflowMoesif) SearchEvents(_ context.Context, q moesif.Query) ([]moes
 		return nil, true, nil
 	}
 	var out []moesif.Hit
+	more := false
 	for _, id := range ids {
 		if f.always[id] {
-			return nil, true, nil
+			if len(ids) > 1 {
+				return nil, true, nil
+			}
+			more = true // a single company: the partial hits come with more
 		}
 		for _, h := range f.hits {
 			if moesif.Text(h.Source, "company_id") == id {
@@ -429,7 +433,7 @@ func (f *overflowMoesif) SearchEvents(_ context.Context, q moesif.Query) ([]moes
 			}
 		}
 	}
-	return out, false, nil
+	return out, more, nil
 }
 
 func TestAnOverflowingBatchIsSplitAndRead(t *testing.T) {
@@ -459,22 +463,80 @@ func TestAnOverflowingBatchIsSplitAndRead(t *testing.T) {
 	}
 }
 
-func TestASingleOverflowingCompanyIsSkippedNotFailed(t *testing.T) {
+func TestASingleOverflowingCompanyIsWrittenFromThePartialRead(t *testing.T) {
 	items := []QueueItem{
 		{OrgPlatformID: "p-big", CompanyID: "big", RegisteredOn: now.Add(-6 * time.Hour)},
 		{OrgPlatformID: "p-ok", CompanyID: "ok", RegisteredOn: now.Add(-6 * time.Hour)},
 	}
-	src := &overflowMoesif{maxIDs: 10, always: map[string]bool{"big": true}, hits: []moesif.Hit{hit("ok", now.Add(-5*time.Hour), "created-agent")}}
+	src := &overflowMoesif{maxIDs: 10, always: map[string]bool{"big": true}, hits: []moesif.Hit{
+		hit("ok", now.Add(-5*time.Hour), "created-agent"),
+		hit("big", now.Add(-5*time.Hour), "created-agent"),
+		hit("big", now.Add(-4*time.Hour), "created-agent"),
+	}}
 	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
-	opts := Options{Products: []string{"AGENT_PLATFORM", "IAM"}, Window: 12 * time.Hour}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour}
 	if err := Run(src, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
 		t.Fatalf("run: %v, want no failure for an overflowing company", err)
 	}
-	if _, ok := ent.applied["p-big"]; ok {
-		t.Error("p-big was written with no events; it must stay in the queue")
+	if got := ent.applied["p-big"].Summary.EventCount; got != 2 {
+		t.Errorf("p-big: %d events, want the 2 of the partial read written", got)
 	}
 	if ent.applied["p-ok"].Summary.EventCount != 1 {
 		t.Errorf("p-ok: %d events, want 1", ent.applied["p-ok"].Summary.EventCount)
+	}
+}
+
+// Dry run reads no Directory, makes no AI call and spends none of the cap.
+func TestRunDryRunDoesNotClassify(t *testing.T) {
+	user := "u"
+	ent := &fakeEntity{items: []QueueItem{{OrgPlatformID: "p", CompanyID: "c", OwnerUserID: &user, RegisteredOn: now}}, applied: map[string]ApplyRequest{}}
+	dir := &countingDirectory{}
+	cls := &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour, DryRun: true, Directory: dir, Classifier: cls}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if dir.calls != 0 || len(cls.asked) != 0 || len(ent.applied) != 0 {
+		t.Errorf("directory %d, classifier %d, applied %d; want none in dry run", dir.calls, len(cls.asked), len(ent.applied))
+	}
+}
+
+type countingDirectory struct{ calls int }
+
+func (d *countingDirectory) UserEmail(context.Context, string) (string, error) {
+	d.calls++
+	return "a@acme.example", nil
+}
+
+// throttleClassifier answers 429 from its nth call on.
+type throttleClassifier struct{ calls, from int }
+
+func (c *throttleClassifier) Classify(context.Context, string) (string, error) {
+	c.calls++
+	if c.calls >= c.from {
+		return "", fmt.Errorf("csm ai service: status 429: %w", ErrThrottled)
+	}
+	return "CORPORATE", nil
+}
+
+func TestThrottledClassificationStopsForTheRun(t *testing.T) {
+	user := "u"
+	var items []QueueItem
+	for i := range 5 {
+		items = append(items, QueueItem{OrgPlatformID: fmt.Sprintf("p%d", i), CompanyID: fmt.Sprintf("c%d", i), OwnerUserID: &user, RegisteredOn: now})
+	}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	cls := &throttleClassifier{from: 2}
+	dir := &countingDirectory{}
+	opts := Options{Products: []string{"AGENT_PLATFORM", "IAM"}, Window: 12 * time.Hour, Directory: dir, Classifier: cls}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v, want a throttled classification not to fail the run", err)
+	}
+	if cls.calls != 2 || dir.calls != 2 {
+		t.Errorf("classifier %d, directory %d calls, want 2 each (none after the 429, across products)", cls.calls, dir.calls)
+	}
+	if len(ent.applied) != 5 {
+		t.Errorf("applied %d, want every validation still written", len(ent.applied))
 	}
 }
 

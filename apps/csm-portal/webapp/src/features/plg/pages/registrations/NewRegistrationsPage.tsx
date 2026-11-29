@@ -77,16 +77,20 @@ export default function NewRegistrationsPage() {
   const acknowledgeAll = async (item: RegistrationItem) => {
     setAcknowledging(item.organizationId);
     setAcknowledgeFailure(null);
-    const failed: string[] = [];
+    const failed: { name: string; error: unknown }[] = [];
     for (const p of item.platforms.filter((p) => p.isNew)) {
       try {
         await acknowledge.mutateAsync({ orgPlatformId: p.orgPlatformId });
-      } catch {
-        failed.push(p.product.name);
+      } catch (e) {
+        failed.push({ name: p.product.name, error: e });
       }
     }
     if (failed.length > 0) {
-      setAcknowledgeFailure(new Error(`Could not acknowledge: ${failed.join(", ")}. Try again.`));
+      // The first failure's own message says why (a refusal, a conflict, a rate limit).
+      const reason = failed.map((f) => f.error).find((e): e is Error => e instanceof Error && !!e.message)?.message;
+      setAcknowledgeFailure(
+        new Error(`Could not acknowledge ${failed.map((f) => f.name).join(", ")}: ${reason ?? "unknown error"}`),
+      );
     }
     setAcknowledging(null);
   };

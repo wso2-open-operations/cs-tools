@@ -21,6 +21,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
 
 // The registration trend is a PLG route: POST only, and a bad request is
@@ -28,7 +30,7 @@ import (
 // database is needed here).
 func TestPLGRegistrationVolumeTrendRoute(t *testing.T) {
 	mux := http.NewServeMux()
-	registerPLGRoutes(mux, nil, nil)
+	registerPLGRoutes(mux, nil, fakeAccess{scope: service.AccessScope{Unrestricted: true}})
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/plg/registrations/volume-trend",
@@ -48,7 +50,7 @@ func TestPLGRegistrationVolumeTrendRoute(t *testing.T) {
 // refused by the service before any query.
 func TestPLGOrganizationAggregateRoute(t *testing.T) {
 	mux := http.NewServeMux()
-	registerPLGRoutes(mux, nil, nil)
+	registerPLGRoutes(mux, nil, fakeAccess{scope: service.AccessScope{Unrestricted: true}})
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/plg/organizations/aggregate",
@@ -62,7 +64,7 @@ func TestPLGOrganizationAggregateRoute(t *testing.T) {
 // than "country" is refused by the service before any query.
 func TestPLGRegistrationAggregateRoute(t *testing.T) {
 	mux := http.NewServeMux()
-	registerPLGRoutes(mux, nil, nil)
+	registerPLGRoutes(mux, nil, fakeAccess{scope: service.AccessScope{Unrestricted: true}})
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/plg/registrations/aggregate",

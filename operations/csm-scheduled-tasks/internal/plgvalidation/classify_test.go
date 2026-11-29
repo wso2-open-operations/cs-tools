@@ -18,6 +18,7 @@ package plgvalidation
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,5 +76,40 @@ func TestClients(t *testing.T) {
 	}
 	if class, err := ai.Classify(ctx, "acme.example"); err != nil || class != "CORPORATE" {
 		t.Errorf("Classify = %q, %v", class, err)
+	}
+}
+
+func TestClassifyValidatesTheReply(t *testing.T) {
+	reply, status := "", http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/token" {
+			_, _ = io.WriteString(w, `{"access_token":"t","token_type":"Bearer","expires_in":3600}`)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	}))
+	t.Cleanup(srv.Close)
+	ai, err := NewAIClient(Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "id", ClientSecret: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ reply, want string }{
+		{`{"classification":"corporate"}`, "CORPORATE"},
+		{` {"classification":" Unknown "}`, "UNKNOWN"},
+		{`{"classification":""}`, ""},
+		{`{}`, ""},
+		{`{"classification":"WEIRD"}`, ""},
+	} {
+		reply = c.reply
+		got, err := ai.Classify(context.Background(), "acme.example")
+		if (c.want == "") != (err != nil) || got != c.want {
+			t.Errorf("reply %s: got %q, err %v, want %q", c.reply, got, err, c.want)
+		}
+	}
+	status = http.StatusTooManyRequests
+	if _, err := ai.Classify(context.Background(), "acme.example"); !errors.Is(err, ErrThrottled) {
+		t.Errorf("429: err = %v, want ErrThrottled", err)
 	}
 }
