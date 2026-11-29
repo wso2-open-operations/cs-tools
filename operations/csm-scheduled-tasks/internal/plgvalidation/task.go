@@ -205,7 +205,9 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, st 
 				"classification", deref(class), "classificationAttempted", false, "outcome", outcome, "abandon", abandon)
 			continue
 		}
-		if deref(class) == "" || deref(class) == classUnknown {
+		// UNKNOWN is the model's own answer (a failed call is an error, not UNKNOWN) and the AI service
+		// does not cache it, so asking again every run only repeats the call; an engineer can set it.
+		if deref(class) == "" {
 			switch {
 			case !canClassify(opts, it):
 			case st.classifyLeft <= 0:

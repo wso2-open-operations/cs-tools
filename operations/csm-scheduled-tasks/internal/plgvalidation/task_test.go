@@ -214,7 +214,7 @@ func TestRunClassifiesTheOwnersDomain(t *testing.T) {
 			{OrgPlatformID: "p-corp", CompanyID: "c1", OwnerUserID: user("u-corp"), RegisteredOn: now},
 			{OrgPlatformID: "p-role", CompanyID: "c2", OwnerUserID: user("u-role"), RegisteredOn: now},
 			{OrgPlatformID: "p-known", CompanyID: "c3", OwnerUserID: user("u-corp"), RegisteredOn: now, EmailClassification: &personal},
-			{OrgPlatformID: "p-retry", CompanyID: "c4", OwnerUserID: user("u-corp"), RegisteredOn: now, EmailClassification: &unknown},
+			{OrgPlatformID: "p-unknown", CompanyID: "c4", OwnerUserID: user("u-corp"), RegisteredOn: now, EmailClassification: &unknown},
 			{OrgPlatformID: "p-lost", CompanyID: "c5", OwnerUserID: user("u-missing"), RegisteredOn: now},
 		},
 		applied: map[string]ApplyRequest{},
@@ -230,11 +230,11 @@ func TestRunClassifiesTheOwnersDomain(t *testing.T) {
 	}
 
 	for id, want := range map[string]struct{ class, outcome string }{
-		"p-corp":  {"CORPORATE", OutcomeEligible},
-		"p-role":  {"DISPOSABLE", OutcomeExcluded},
-		"p-known": {"", OutcomeMonitor}, // already classified: not asked, not rewritten
-		"p-retry": {"CORPORATE", OutcomeEligible},
-		"p-lost":  {"", OutcomeMonitor}, // lookup failed: left for the next run
+		"p-corp":    {"CORPORATE", OutcomeEligible},
+		"p-role":    {"DISPOSABLE", OutcomeExcluded},
+		"p-known":   {"", OutcomeMonitor}, // already classified: not asked, not rewritten
+		"p-unknown": {"", OutcomeMonitor}, // UNKNOWN is final: not asked again, not rewritten
+		"p-lost":    {"", OutcomeMonitor}, // lookup failed: left for the next run
 	} {
 		req := ent.applied[id]
 		if got := value(req, codeClass); got != want.class || value(req, codeOutcome) != want.outcome {
@@ -249,8 +249,8 @@ func TestRunClassifiesTheOwnersDomain(t *testing.T) {
 			t.Errorf("classifier asked %q: only the lower-cased domain may be sent", d)
 		}
 	}
-	if len(cls.asked) != 3 {
-		t.Errorf("classifier asked %d times, want 3", len(cls.asked))
+	if len(cls.asked) != 2 {
+		t.Errorf("classifier asked %d times, want 2 (corporate and role mailbox; UNKNOWN is not asked again)", len(cls.asked))
 	}
 }
 

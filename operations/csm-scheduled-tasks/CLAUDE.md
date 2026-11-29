@@ -1069,7 +1069,7 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
   such as `Select Subscription Plan`. `ELIGIBLE_ACTIONS` (10) or more is ELIGIBLE and HIGH;
   `MODERATE_ACTIONS` (5) or more is MODERATE, fewer LOW, none NONE, all MONITOR. A CORPORATE email is
   ELIGIBLE; INTERNAL or DISPOSABLE is EXCLUDED.
-- **Email classification**, when the pairing has none or UNKNOWN: the owner's email is read from the
+- **Email classification**, when the pairing has none (an UNKNOWN answer is final: the AI service does not cache it, so asking again every run would repeat the model call; an engineer can set it): the owner's email is read from the
   Cloud Directory API (`CLOUD_API_*`), kept in memory only, and reduced to its domain and a role-mailbox
   flag (`admin@`, `test+1@`). Only the domain goes to the CSM AI service's
   `POST /ai/email-domains/classify`; a PERSONAL domain with a role mailbox becomes DISPOSABLE. A Directory
