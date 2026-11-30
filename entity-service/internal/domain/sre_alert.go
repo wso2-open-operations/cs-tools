@@ -18,6 +18,14 @@ package domain
 
 import "time"
 
+// SreAlertTier is the tier the portal shows: priority for an alert from a priority queue (the pipeline's high), standard for one from a standard queue (its default).
+type SreAlertTier string
+
+const (
+	SreAlertTierPriority SreAlertTier = "priority"
+	SreAlertTierStandard SreAlertTier = "standard"
+)
+
 // SreAlertIncidentFilter narrows a search to alerts with or without an incident.
 type SreAlertIncidentFilter string
 
@@ -34,7 +42,7 @@ type SreAlertSearchFilters struct {
 	Services     []string               `json:"services,omitempty"`
 	Severities   []string               `json:"severities,omitempty"`
 	Sources      []string               `json:"sources,omitempty"`
-	Tiers        []AlertTier            `json:"tiers,omitempty"`
+	Tiers        []SreAlertTier         `json:"tiers,omitempty"`
 	Incident     SreAlertIncidentFilter `json:"incident,omitempty"`
 	// IncidentID narrows to the alerts of one incident, for the incident page's Alerts tab.
 	IncidentID string `json:"incidentId,omitempty"`
@@ -71,7 +79,7 @@ type SreAlertIncidentRef struct {
 	OpenedOn *time.Time `json:"openedOn"`
 }
 
-// SreAlertListItem is one alert in a search result: its UUID, ALT number and the fields a list shows; Severity and Category are null when the source sent none.
+// SreAlertListItem is one alert in a search result: its id and ALT number (the same value) and the fields a list shows; Severity and Category are null when the source sent none.
 type SreAlertListItem struct {
 	ID          string               `json:"id"`
 	Number      string               `json:"number"`
@@ -81,7 +89,7 @@ type SreAlertListItem struct {
 	MetricName  string               `json:"metricName"`
 	Severity    *string              `json:"severity"`
 	Category    *string              `json:"category"`
-	Tier        AlertTier            `json:"tier"`
+	Tier        SreAlertTier         `json:"tier"`
 	ReceivedOn  time.Time            `json:"receivedOn"`
 	CreatedOn   time.Time            `json:"createdOn"`
 	Incident    *SreAlertIncidentRef `json:"incident"`

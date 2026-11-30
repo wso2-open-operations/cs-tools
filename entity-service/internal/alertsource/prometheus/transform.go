@@ -18,13 +18,14 @@
 package prometheus
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter when the sender isn't detected as Grafana.
@@ -39,14 +40,14 @@ const grafanaReceiver = "grafana-default-email"
 // grafanaAlertPrefix prefixes a Grafana alert's metric name.
 const grafanaAlertPrefix = "Grafana Alert: "
 
-// Built-in defaults for a field the payload does not carry.
-const (
-	defaultMetricName  = "Metric Name Not Available"
-	defaultService     = "Managed Services"
-	defaultCategory    = "Service Interruption"
-	defaultEnvironment = "Unknown"
-	defaultSeverity    = "Critical"
-)
+// defaults are used when a field is absent from both the payload and the operator config, keyed by canonical field name.
+var defaults = map[string]string{
+	"METRIC_NAME": "PrometheusAlert",
+	"SERVICE":     "Managed Services",
+	"CATEGORY":    "Software",
+	"ENVIRONMENT": "Production",
+	"SEVERITY":    "Critical",
+}
 
 // severityMap maps Prometheus/Grafana's lowercase severity label to the canonical severity labels; an unmapped value passes through as-is.
 var severityMap = map[string]string{
@@ -63,8 +64,24 @@ var ErrInvalidStructure = errors.New("invalid prometheus alert payload structure
 // Alert is the canonical alert model handed to the core component.
 type Alert = model.Alert
 
-// Transform parses a raw inbound Alertmanager-shaped webhook and produces one canonical Alert per entry in its "alerts" array, each with its own defaults.
-func Transform(raw []byte) ([]Alert, error) {
+// Config holds operator overrides mirroring "edge.api.prometheus.alert.config"; unlike other fields, "severity" and "source" are looked up lowercase.
+type Config map[string]string
+
+// LoadConfig reads operator overrides from the PROMETHEUS_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("PROMETHEUS_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid PROMETHEUS_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
+// Transform parses a raw inbound Alertmanager-shaped webhook and produces one canonical Alert per entry in its "alerts" array.
+func Transform(raw []byte, cfg Config) ([]Alert, error) {
 	var payload map[string]any
 	if err := jsonnum.Unmarshal(raw, &payload); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidStructure, err)
@@ -75,8 +92,8 @@ func Transform(raw []byte) ([]Alert, error) {
 		return nil, ErrInvalidStructure
 	}
 
-	receiver := fieldvalue.Str(payload, "receiver")
-	batchStatus := fieldvalue.Str(payload, "status") // fallback for alerts without their own status
+	receiver := utils.Str(payload, "receiver")
+	batchStatus := utils.Str(payload, "status") // fallback for alerts without their own status
 
 	alerts := make([]Alert, 0, len(rawAlerts))
 	for _, rawAlert := range rawAlerts {
@@ -84,64 +101,64 @@ func Transform(raw []byte) ([]Alert, error) {
 		if !ok {
 			continue
 		}
-		alerts = append(alerts, transformOne(alertMap, receiver, batchStatus))
+		alerts = append(alerts, transformOne(alertMap, cfg, receiver, batchStatus))
 	}
 	return alerts, nil
 }
 
-func transformOne(alert map[string]any, receiver, batchStatus string) Alert {
+func transformOne(alert map[string]any, cfg Config, receiver, batchStatus string) Alert {
 	labels, _ := alert["labels"].(map[string]any)
 	annotations, _ := alert["annotations"].(map[string]any)
 
-	isGrafana := fieldvalue.Str(labels, "grafana_folder") != "" || receiver == grafanaReceiver
-	alertSource := source
+	isGrafana := utils.Str(labels, "grafana_folder") != "" || receiver == grafanaReceiver
+	alertSource := utils.FirstNonEmpty(cfg["source"], source)
 	if isGrafana {
 		alertSource = grafanaSource
 	}
 
 	// Alertmanager sends each alert's status as a string; the object form ({"state": ...}) is the legacy shape.
-	alertStatus := fieldvalue.Str(alert, "status")
+	alertStatus := utils.Str(alert, "status")
 	if statusObj, ok := alert["status"].(map[string]any); ok {
-		alertStatus = fieldvalue.Str(statusObj, "state")
+		alertStatus = utils.Str(statusObj, "state")
 	}
-	alertStatus = fieldvalue.FirstNonEmpty(alertStatus, batchStatus)
+	alertStatus = utils.FirstNonEmpty(alertStatus, batchStatus)
 
-	rawSeverity := fieldvalue.Str(labels, "severity")
-
-	var d model.Defaults
-	service := d.Or("service", fieldvalue.FirstNonEmpty(fieldvalue.Str(labels, "service"), fieldvalue.Str(labels, "component"), fieldvalue.Str(labels, "job")), defaultService)
-	metricName := d.Or("metric_name", buildMetricName(isGrafana, labels, annotations), defaultMetricName)
+	rawSeverity := utils.FirstNonEmpty(utils.Str(labels, "severity"), cfg["severity"], defaults["SEVERITY"])
 
 	var severity string
 	if alertStatus == "resolved" {
 		severity = "OK"
 	} else {
-		// An unmapped label passes through as-is; no label at all takes the default.
-		severity = d.Or("severity", fieldvalue.FirstNonEmpty(severityMap[strings.ToLower(rawSeverity)], rawSeverity), defaultSeverity)
+		severity = severityMap[strings.ToLower(rawSeverity)]
+		if severity == "" {
+			severity = rawSeverity
+		}
 	}
 
-	a := Alert{
-		Service:          service,
-		MetricName:       metricName,
+	return Alert{
+		Service:          configValue(cfg, "SERVICE", utils.FirstNonEmpty(utils.Str(labels, "service"), utils.Str(labels, "component"), utils.Str(labels, "job"))),
+		MetricName:       configValue(cfg, "METRIC_NAME", buildMetricName(isGrafana, labels, annotations)),
 		Severity:         severity,
-		Category:         d.Or("category", fieldvalue.Str(labels, "category"), defaultCategory),
-		Environment:      d.Or("environment", fieldvalue.FirstNonEmpty(fieldvalue.Str(labels, "environment"), fieldvalue.Str(labels, "cluster")), defaultEnvironment),
+		Category:         configValue(cfg, "CATEGORY", utils.Str(labels, "category")),
+		Environment:      configValue(cfg, "ENVIRONMENT", utils.FirstNonEmpty(utils.Str(labels, "environment"), utils.Str(labels, "cluster"))),
 		Source:           alertSource,
-		UniqueIdentifier: fieldvalue.Str(alert, "fingerprint"),
+		UniqueIdentifier: utils.Str(alert, "fingerprint"),
 		// The alert's own annotation text, never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.FirstNonEmpty(fieldvalue.Str(annotations, "description"), fieldvalue.Str(annotations, "summary")),
+		Description: utils.FirstNonEmpty(utils.Str(annotations, "description"), utils.Str(annotations, "summary")),
 	}
-	a.Defaulted = d.List()
-	return a
 }
 
 // buildMetricName mirrors the reference script: a Grafana alert with an annotations.title uses that, prefixed; otherwise labels.alertname.
-// It checks grafana_folder rather than isGrafana, exactly as alert-ingestion does, because the metric name is part of the fingerprint.
-func buildMetricName(_ bool, labels, annotations map[string]any) string {
-	if fieldvalue.Str(labels, "grafana_folder") != "" {
-		if title := fieldvalue.Str(annotations, "title"); title != "" {
+func buildMetricName(isGrafana bool, labels, annotations map[string]any) string {
+	if utils.Str(labels, "grafana_folder") != "" {
+		if title := utils.Str(annotations, "title"); title != "" {
 			return grafanaAlertPrefix + title
 		}
 	}
-	return fieldvalue.Str(labels, "alertname")
+	return utils.Str(labels, "alertname")
+}
+
+// configValue applies the 3-tier resolution: payload value, then operator config, then the default.
+func configValue(cfg Config, field, payloadValue string) string {
+	return utils.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
 }

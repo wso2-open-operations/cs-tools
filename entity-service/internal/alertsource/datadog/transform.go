@@ -18,13 +18,14 @@
 package datadog
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter.
@@ -37,14 +38,14 @@ const (
 	stateError     = "ERROR"
 )
 
-// Built-in defaults for a field absent from the payload and every tag alias; an empty default leaves the field empty.
-const (
-	defaultMetricName  = "Datadog Alert"
-	defaultService     = ""
-	defaultCategory    = "Service Interruption"
-	defaultEnvironment = "Production"
-	defaultSeverity    = "Critical"
-)
+// defaults are used when a field is absent from the payload, every tag alias, and the operator config, keyed by canonical field name.
+var defaults = map[string]string{
+	"METRIC_NAME": "DatadogAlert",
+	"SERVICE":     "managed_services",
+	"CATEGORY":    "service_interruption",
+	"ENVIRONMENT": "production",
+	"SEVERITY":    "1",
+}
 
 // numericSeverityMap maps Datadog's numeric monitor tag severity to the canonical severity labels.
 var numericSeverityMap = map[string]string{
@@ -72,58 +73,72 @@ var ErrInvalidStructure = errors.New("invalid datadog alert payload structure")
 // Alert is the canonical alert model handed to the core component.
 type Alert = model.Alert
 
-// Transform parses a raw inbound Datadog webhook and produces the canonical Alert, filling gaps with the built-in defaults.
-func Transform(raw []byte) (Alert, error) {
+// Config holds operator overrides mirroring "edge.api.datadog.alert.config"; any field left empty falls back to the default.
+type Config map[string]string
+
+// LoadConfig reads operator overrides from the DATADOG_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("DATADOG_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid DATADOG_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
+// Transform parses a raw inbound Datadog webhook and produces the canonical Alert, cfg supplying operator overrides.
+func Transform(raw []byte, cfg Config) (Alert, error) {
 	var payload map[string]any
 	if err := jsonnum.Unmarshal(raw, &payload); err != nil {
 		return Alert{}, fmt.Errorf("%w: %v", ErrInvalidStructure, err)
 	}
 
 	// monitor_id/monitor_name are the legacy webhook fields; event_id/event_name are the current ones.
-	eventID := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "monitor_id"), fieldvalue.Str(payload, "event_id"))
-	eventName := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "monitor_name"), fieldvalue.Str(payload, "event_name"))
+	eventID := utils.FirstNonEmpty(utils.Str(payload, "monitor_id"), utils.Str(payload, "event_id"))
+	eventName := utils.FirstNonEmpty(utils.Str(payload, "monitor_name"), utils.Str(payload, "event_name"))
 	if eventID == "" && eventName == "" {
 		return Alert{}, ErrInvalidStructure
 	}
 
-	triggerName := fieldvalue.Str(payload, "trigger_name")
-	alertID := fieldvalue.Str(payload, "alert_id")
-	tags := parseTags(fieldvalue.Str(payload, "tags"))
+	triggerName := utils.Str(payload, "trigger_name")
+	alertID := utils.Str(payload, "alert_id")
+	tags := parseTags(utils.Str(payload, "tags"))
 	state := resolveState(payload)
 
-	metricNameValue := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "metric_name"), buildMetricName(eventName, triggerName))
-	uniqueIdentifier := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "unique_identifier"), alertID)
+	metricNameValue := utils.FirstNonEmpty(utils.Str(payload, "metric_name"), buildMetricName(eventName, triggerName))
+	uniqueIdentifier := utils.FirstNonEmpty(utils.Str(payload, "unique_identifier"), alertID)
 
-	var d model.Defaults
 	alert := Alert{
-		Service:          d.Or("service", payloadValue(tags, "SERVICE", fieldvalue.Str(payload, "service")), defaultService),
-		MetricName:       d.Or("metric_name", payloadValue(tags, "METRIC_NAME", metricNameValue), defaultMetricName),
-		Severity:         resolveSeverity(&d, state, payloadValue(tags, "SEVERITY", fieldvalue.Str(payload, "severity"))),
-		Category:         d.Or("category", payloadValue(tags, "CATEGORY", fieldvalue.Str(payload, "category")), defaultCategory),
-		Environment:      d.Or("environment", payloadValue(tags, "ENVIRONMENT", fieldvalue.Str(payload, "environment")), defaultEnvironment),
+		Service:          configValue(cfg, tags, "SERVICE", utils.Str(payload, "service")),
+		MetricName:       configValue(cfg, tags, "METRIC_NAME", metricNameValue),
+		Severity:         resolveSeverity(state, configValue(cfg, tags, "SEVERITY", utils.Str(payload, "severity"))),
+		Category:         configValue(cfg, tags, "CATEGORY", utils.Str(payload, "category")),
+		Environment:      configValue(cfg, tags, "ENVIRONMENT", utils.Str(payload, "environment")),
 		Source:           source,
 		UniqueIdentifier: uniqueIdentifier,
 		// Datadog's message text ($EVENT_MSG), never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "body"), fieldvalue.Str(payload, "text_only_msg"), fieldvalue.Str(payload, "event_msg")),
+		Description: utils.FirstNonEmpty(utils.Str(payload, "body"), utils.Str(payload, "text_only_msg"), utils.Str(payload, "event_msg")),
 	}
-	alert.Defaulted = d.List()
 	return alert, nil
 }
 
 // resolveState derives the alert's internal lifecycle state: an explicit "state" field wins, else $ALERT_TRANSITION, else ACTIVE.
 func resolveState(payload map[string]any) string {
-	if s := fieldvalue.Str(payload, "state"); s != "" {
+	if s := utils.Str(payload, "state"); s != "" {
 		return s
 	}
-	transition := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "transition"), fieldvalue.Str(payload, "alert_transition"))
+	transition := utils.FirstNonEmpty(utils.Str(payload, "transition"), utils.Str(payload, "alert_transition"))
 	if state, ok := transitionStateMap[transition]; ok {
 		return state
 	}
 	return stateActive
 }
 
-// resolveSeverity maps the lifecycle state and payload severity to a canonical label: COMPLETED is always OK, ERROR is always Critical, no severity takes the default.
-func resolveSeverity(d *model.Defaults, state, rawSeverity string) string {
+// resolveSeverity maps the lifecycle state and resolved severity to a canonical label: COMPLETED is always OK, ERROR is always Critical.
+func resolveSeverity(state, rawSeverity string) string {
 	switch state {
 	case stateCompleted:
 		return "OK"
@@ -131,7 +146,7 @@ func resolveSeverity(d *model.Defaults, state, rawSeverity string) string {
 		return "Critical"
 	}
 	if rawSeverity == "" {
-		return d.Or("severity", "", defaultSeverity)
+		rawSeverity = defaults["SEVERITY"]
 	}
 	if mapped, ok := numericSeverityMap[rawSeverity]; ok {
 		return mapped
@@ -189,7 +204,7 @@ func buildMetricName(eventName, triggerName string) string {
 	return "Datadog Alert: " + strings.Join(parts, " / ")
 }
 
-// payloadValue returns the payload's own value, else the first tag alias, or "" when the payload carries neither.
-func payloadValue(tags map[string]string, field, value string) string {
-	return fieldvalue.FirstNonEmpty(value, tagValue(tags, field))
+// configValue applies the 4-tier resolution: payload value, then tag alias, then operator config, then the default.
+func configValue(cfg Config, tags map[string]string, field, payloadValue string) string {
+	return utils.FirstNonEmpty(payloadValue, tagValue(tags, field), cfg[field], defaults[field])
 }

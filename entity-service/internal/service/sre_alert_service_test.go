@@ -67,7 +67,7 @@ func TestSreAlertSearch_RejectsBadFilters(t *testing.T) {
 	from := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
 	for name, req := range map[string]domain.SearchSreAlertsRequest{
 		"incident":    {Filters: domain.SreAlertSearchFilters{Incident: "maybe"}},
-		"tier":        {Filters: domain.SreAlertSearchFilters{Tiers: []domain.AlertTier{"high"}}},
+		"tier":        {Filters: domain.SreAlertSearchFilters{Tiers: []domain.SreAlertTier{"high"}}},
 		"date range":  {Filters: domain.SreAlertSearchFilters{ReceivedFrom: &from, ReceivedTo: &from}},
 		"sort field":  {SortBy: &domain.SreAlertSort{Field: "raw_body"}},
 		"sort order":  {SortBy: &domain.SreAlertSort{Order: "sideways"}},

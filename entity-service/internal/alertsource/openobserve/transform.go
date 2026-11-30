@@ -18,25 +18,27 @@
 package openobserve
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter.
 const source = "OpenObserve"
 
-// Built-in defaults for a field the payload does not carry; severity takes its default only when neither urgency nor impact maps to one.
-const (
-	defaultMetricName  = "OpenObserve Alert"
-	defaultService     = "Managed Services"
-	defaultCategory    = "Service Interruption"
-	defaultEnvironment = "Production"
-	defaultSeverity    = "Critical"
-)
+// defaults are used when a field is absent from both the payload and the operator config; SHORT_DESCRIPTION and DESCRIPTION have no fallback.
+var defaults = map[string]string{
+	"URGENCY":     "3",
+	"IMPACT":      "3",
+	"CALLER_ID":   "openobserve",
+	"CATEGORY":    "service_interruption",
+	"SERVICE":     "managed_services",
+	"ENVIRONMENT": "production",
+}
 
 // prioritySeverityMap maps ServiceNow's native urgency/impact scale (1=High...3=Low) to the canonical severity labels; unmapped resolves to "".
 var prioritySeverityMap = map[string]string{
@@ -63,53 +65,69 @@ type Alert struct {
 	Impact           string `json:"impact"`
 	CorrelationID    string `json:"correlation_id"`
 	CallerID         string `json:"caller_id"`
-	// Defaulted lists the fields filled with the built-in default, as on model.Alert.
-	Defaulted []model.Defaulted `json:"defaulted,omitempty"`
 }
 
-// Transform parses a raw inbound OpenObserve webhook and produces the canonical Alert, filling gaps with the built-in defaults.
-func Transform(raw []byte) (Alert, error) {
+// Config holds operator overrides mirroring "edge.api.openobserve.alert.config"; any field left empty falls back to the default.
+type Config map[string]string
+
+// LoadConfig reads operator overrides from the OPENOBSERVE_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("OPENOBSERVE_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid OPENOBSERVE_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
+// Transform parses a raw inbound OpenObserve webhook and produces the canonical Alert, cfg supplying operator overrides.
+func Transform(raw []byte, cfg Config) (Alert, error) {
 	var payload map[string]any
 	if err := jsonnum.Unmarshal(raw, &payload); err != nil {
 		return Alert{}, fmt.Errorf("%w: %v", ErrInvalidStructure, err)
 	}
 
 	// A genuine OpenObserve alert carries either its resolved short_description or a correlation_id.
-	if fieldvalue.Str(payload, "short_description") == "" && fieldvalue.Str(payload, "correlation_id") == "" {
+	if utils.Str(payload, "short_description") == "" && utils.Str(payload, "correlation_id") == "" {
 		return Alert{}, ErrInvalidStructure
 	}
 
-	shortDescription := fieldvalue.Str(payload, "short_description")
-	description := fieldvalue.Str(payload, "description")
-	correlationID := fieldvalue.Str(payload, "correlation_id")
+	shortDescription := utils.Str(payload, "short_description")
+	description := utils.Str(payload, "description")
+	correlationID := utils.Str(payload, "correlation_id")
 
-	rawUrgency := fieldvalue.Str(payload, "urgency")
-	rawImpact := fieldvalue.Str(payload, "impact")
+	rawUrgency := configValue(cfg, "URGENCY", utils.Str(payload, "urgency"))
+	rawImpact := configValue(cfg, "IMPACT", utils.Str(payload, "impact"))
+	callerID := configValue(cfg, "CALLER_ID", utils.Str(payload, "caller_id"))
 
-	var d model.Defaults
-	service := d.Or("service", fieldvalue.Str(payload, "service"), defaultService)
-	metricName := d.Or("metric_name", buildMetricName(shortDescription, correlationID), defaultMetricName)
+	// metric_name has no config/default fallback; it's built directly from the payload, or left empty.
+	metricName := buildMetricName(shortDescription, correlationID)
 
-	// Severity maps off urgency first, falling back to impact; when neither maps it takes the default.
-	severity := d.Or("severity", fieldvalue.FirstNonEmpty(mapSeverity(rawUrgency), mapSeverity(rawImpact)), defaultSeverity)
+	// Severity maps off urgency first, falling back to impact; an unmapped pair resolves to an empty severity.
+	severity := mapSeverity(rawUrgency)
+	if severity == "" {
+		severity = mapSeverity(rawImpact)
+	}
 
 	alert := Alert{
-		Service:          service,
+		Service:          configValue(cfg, "SERVICE", utils.Str(payload, "service")),
 		MetricName:       metricName,
 		Severity:         severity,
-		Category:         d.Or("category", fieldvalue.Str(payload, "category"), defaultCategory),
-		Environment:      d.Or("environment", fieldvalue.Str(payload, "environment"), defaultEnvironment),
+		Category:         configValue(cfg, "CATEGORY", utils.Str(payload, "category")),
+		Environment:      configValue(cfg, "ENVIRONMENT", utils.Str(payload, "environment")),
 		Source:           source,
 		UniqueIdentifier: correlationID,
-		ShortDescription: fieldvalue.FirstNonEmpty(shortDescription, metricName),
+		ShortDescription: utils.FirstNonEmpty(shortDescription, metricName),
 		// The alert's own text, never the payload; the raw body is kept in raw_alerts.
 		Description:   description,
 		Urgency:       rawUrgency,
 		Impact:        rawImpact,
 		CorrelationID: correlationID,
-		CallerID:      fieldvalue.Str(payload, "caller_id"),
+		CallerID:      callerID,
 	}
-	alert.Defaulted = d.List()
 	return alert, nil
 }
 
@@ -130,4 +148,9 @@ func mapSeverity(rawValue string) string {
 		return ""
 	}
 	return prioritySeverityMap[rawValue]
+}
+
+// configValue applies the 3-tier resolution: payload value, then operator config, then the default.
+func configValue(cfg Config, field, payloadValue string) string {
+	return utils.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
 }

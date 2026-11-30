@@ -48,7 +48,7 @@ func (h *SreAlertHandler) SearchSreAlerts(w http.ResponseWriter, r *http.Request
 	writeSreAlertJSON(w, resp)
 }
 
-// GetSreAlert handles GET /sre-alerts/{id}, where id is the alert's UUID or its ALT number.
+// GetSreAlert handles GET /sre-alerts/{id}, where id is the alert's ALT number.
 func (h *SreAlertHandler) GetSreAlert(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.Get(r.Context(), r.PathValue("id"))
 	if err != nil {

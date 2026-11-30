@@ -292,8 +292,8 @@ function RawPayload({ rawBody }: { rawBody: string | null }): JSX.Element {
 }
 
 /**
- * One SRE alert (`/operations/alerts/:id`, by UUID or ALT number; an ALT
- * number in the address is replaced by the UUID), laid out
+ * One SRE alert (`/operations/alerts/:id`, by its id, which is its ALT
+ * number; an address with another id form is replaced by it), laid out
  * like an incident's page: its number, what fired as the heading, which
  * fields were filled with defaults, an Overview of its fields with the
  * incident it is linked to, and the source's raw payload. Back returns to `state.from` (the
@@ -308,7 +308,7 @@ export default function SreAlertDetailPage(): JSX.Element {
   const backState = nav?.parentState ?? undefined;
   const { data: alert, isLoading, isError, error } = useGetSreAlert(id);
 
-  // The address always shows the alert's UUID: one opened by its ALT number is swapped in place, keeping its Back state.
+  // The address always shows the alert's id: one opened by another id form is swapped in place, keeping its Back state.
   const replaceRoute = useNavigate();
   useEffect(() => {
     if (alert && id && id !== alert.id) {

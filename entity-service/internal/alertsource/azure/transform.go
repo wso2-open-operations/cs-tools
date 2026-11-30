@@ -18,26 +18,27 @@
 package azure
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter.
 const source = "Azure"
 
-// Built-in defaults for a field the payload does not carry.
-const (
-	defaultMetricName  = "Metric Name Not Available"
-	defaultService     = "Managed Services"
-	defaultCategory    = "Service Interruption"
-	defaultEnvironment = "Unknown"
-	defaultSeverity    = "Critical"
-)
+// defaults mirror "edge.api.azure.alert.config" so its JSON can be pasted into AZURE_ALERT_CONFIG unchanged.
+var defaults = map[string]string{
+	"metric_name": "AzureCloudAlert",
+	"service":     "Managed Services",
+	"category":    "Service Interruption",
+	"environment": "Unknown",
+	"severity":    "Critical",
+}
 
 // severityMap maps Azure Monitor's Sev0-Sev4 severity to the canonical severity labels.
 var severityMap = map[string]string{
@@ -54,8 +55,24 @@ var ErrMissingBody = errors.New("missing or invalid request body")
 // Alert is the canonical alert model handed to the core component.
 type Alert = model.Alert
 
-// Transform parses a raw inbound Azure Monitor Common Alert Schema webhook and produces the canonical Alert, filling gaps with the built-in defaults.
-func Transform(raw []byte) (Alert, error) {
+// Config holds operator overrides, keyed the same way as defaults; any field left empty falls back to the default.
+type Config map[string]string
+
+// LoadConfig reads operator overrides from the AZURE_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("AZURE_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid AZURE_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
+// Transform parses a raw inbound Azure Monitor Common Alert Schema webhook and produces the canonical Alert, cfg supplying operator overrides.
+func Transform(raw []byte, cfg Config) (Alert, error) {
 	if strings.TrimSpace(string(raw)) == "" {
 		return Alert{}, ErrMissingBody
 	}
@@ -71,48 +88,47 @@ func Transform(raw []byte) (Alert, error) {
 	// Cost alerts don't include a customProperties field, so default to an empty object.
 	props, _ := data["customProperties"].(map[string]any)
 
-	rawSeverity := fieldvalue.Str(essentials, "severity")
-	monitorCondition := fieldvalue.Str(essentials, "monitorCondition")
+	rawSeverity := utils.FirstNonEmpty(utils.Str(essentials, "severity"), cfg["severity"], defaults["severity"])
+	monitorCondition := utils.Str(essentials, "monitorCondition")
 
-	var d model.Defaults
-	service := d.Or("service", payloadValue(props, "service", ""), defaultService)
-	metricName := d.Or("metric_name", payloadValue(props, "metric_name", resolveMetricName(essentials, alertContext)), defaultMetricName)
-
-	var severity string
+	var mappedSeverity string
 	if monitorCondition == "Resolved" {
-		severity = severityMap["Sev4"] // "OK"
+		mappedSeverity = severityMap["Sev4"] // "OK"
 	} else {
-		// A value outside Sev0-Sev4 passes through unchanged; no severity at all takes the default.
-		severity = d.Or("severity", fieldvalue.FirstNonEmpty(severityMap[rawSeverity], rawSeverity), defaultSeverity)
+		// A value outside Sev0-Sev4, such as the "Critical" default, passes through unchanged.
+		mappedSeverity = utils.FirstNonEmpty(severityMap[rawSeverity], rawSeverity)
 	}
 
 	alert := Alert{
-		Service:          service,
-		MetricName:       metricName,
-		Severity:         severity,
-		Category:         d.Or("category", payloadValue(props, "category", ""), defaultCategory),
-		Environment:      d.Or("environment", payloadValue(props, "environment", ""), defaultEnvironment),
-		Source:           source,
-		UniqueIdentifier: fieldvalue.Str(essentials, "alertId"),
+		Service:          configValue(cfg, props, "service", ""),
+		MetricName:       configValue(cfg, props, "metric_name", resolveMetricName(essentials, alertContext)),
+		Severity:         mappedSeverity,
+		Category:         configValue(cfg, props, "category", ""),
+		Environment:      configValue(cfg, props, "environment", ""),
+		Source:           utils.FirstNonEmpty(cfg["source"], source),
+		UniqueIdentifier: utils.Str(essentials, "alertId"),
 		// The rule's own text, never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.Str(essentials, "description"),
+		Description: utils.Str(essentials, "description"),
 	}
-	alert.Defaulted = d.List()
 	return alert, nil
 }
 
 // resolveMetricName mirrors the reference script's cost-alert special case: a Cost Management alert uses its budget name instead of alertRule.
 func resolveMetricName(essentials, alertContext map[string]any) string {
-	if fieldvalue.Str(essentials, "monitoringService") == "CostAlerts" {
+	if utils.Str(essentials, "monitoringService") == "CostAlerts" {
 		alertData, _ := alertContext["AlertData"].(map[string]any)
-		if budgetName := fieldvalue.Str(alertData, "BudgetName"); budgetName != "" {
+		if budgetName := utils.Str(alertData, "BudgetName"); budgetName != "" {
 			return "Cost Alert: " + budgetName
 		}
 	}
-	return fieldvalue.Str(essentials, "alertRule")
+	return utils.Str(essentials, "alertRule")
 }
 
-// payloadValue returns a direct value, else the field from customProperties, or "" when the payload carries neither.
-func payloadValue(props map[string]any, field, directValue string) string {
-	return fieldvalue.FirstNonEmpty(directValue, fieldvalue.Str(props, field))
+// configValue applies the 3-tier resolution: a direct value, else customProperties, then operator config, then the default.
+func configValue(cfg Config, props map[string]any, field, directValue string) string {
+	payloadValue := directValue
+	if payloadValue == "" {
+		payloadValue = utils.Str(props, field)
+	}
+	return utils.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
 }

@@ -15386,7 +15386,7 @@ paths:
     post:
       summary: Search the SRE alerts the alert consumer stored.
       description: >
-        Alerts from the alert table, newest received first by default. Every filter list is any-of;
+        Alerts from the alert pipeline's sre_alert table (messages that could not be read are left out), newest received first by default. Every filter list is any-of;
         filters.searchQuery matches, ignoring case, the number, service, metric name, description and
         unique identifier. filters.incident is all, linked or unlinked. Internal callers only.
       operationId: searchSreAlerts
@@ -15460,13 +15460,13 @@ paths:
   /sre-alerts/{id}:
     get:
       summary: One SRE alert.
-      description: The alert with every stored field and its raw payload. id is the alert's UUID or its ALT number. Internal callers only.
+      description: The alert with every stored field and its raw payload. id is the alert's ALT number. Internal callers only.
       operationId: getSreAlert
       parameters:
         - name: id
           in: path
           required: true
-          description: The alert's UUID or its number, such as ALT000000042.
+          description: The alert's number, such as ALT000000042.
           schema:
             type: string
       responses:
@@ -38067,7 +38067,8 @@ components:
       properties:
         id:
           type: string
-          format: uuid
+          description: The alert's ALT number, the same as number.
+          example: ALT000000042
         number:
           type: string
           example: ALT000000042
@@ -38152,7 +38153,7 @@ components:
               description: Null when the source sent none.
             defaultedFields:
               type: array
-              description: The fields the payload did not carry and the default the source's transform used for each, in the order filled; empty when the payload carried them all.
+              description: Always empty for now, since the alert pipeline does not record which fields took a default; kept so the portal's contract does not change.
               items:
                 type: object
                 required: [field, value]

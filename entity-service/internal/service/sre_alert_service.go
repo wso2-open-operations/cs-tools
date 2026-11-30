@@ -68,7 +68,7 @@ func (s *sreAlertService) Search(ctx context.Context, req domain.SearchSreAlerts
 		return domain.SearchSreAlertsResponse{}, &apierror.ValidationError{Msg: "filters.incidentId must be a UUID"}
 	}
 	for _, t := range f.Tiers {
-		if t != domain.AlertTierPriority && t != domain.AlertTierStandard {
+		if t != domain.SreAlertTierPriority && t != domain.SreAlertTierStandard {
 			return domain.SearchSreAlertsResponse{}, &apierror.ValidationError{Msg: "filters.tiers must be priority or standard"}
 		}
 	}

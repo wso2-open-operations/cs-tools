@@ -29,10 +29,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// SreAlertRepository reads the alert table for the portal; alert is internal only, so a caller that is not internal sees nothing.
+// SreAlertRepository reads the alert pipeline's sre_alert table for the portal; sre_alert is internal only, so a caller that is not internal sees nothing.
 type SreAlertRepository interface {
 	Search(ctx context.Context, filters domain.SreAlertSearchFilters, sort domain.SreAlertSort, offset, limit int) ([]domain.SreAlertListItem, int, error)
-	// Get finds an alert by its UUID or its ALT number; nil when there is none.
+	// Get finds an alert by its ALT number, which is also its id; nil when there is none.
 	Get(ctx context.Context, idOrNumber string) (*domain.SreAlertDetail, error)
 	// Facets lists the distinct values received since, at most limit of each.
 	Facets(ctx context.Context, since time.Time, limit int) (domain.SreAlertFacets, error)
@@ -51,7 +51,7 @@ type sreAlertRepository struct {
 	db *Scoped
 }
 
-// NewSreAlertRepository returns the portal's read-only view of the alert table.
+// NewSreAlertRepository returns the portal's read-only view of the sre_alert table.
 func NewSreAlertRepository(db *Scoped) SreAlertRepository {
 	return &sreAlertRepository{db: db}
 }
@@ -61,8 +61,17 @@ const sreAlertListColumns = `a.id::text, a.number, coalesce(a.source, ''), coale
 coalesce(a.metric_name, ''), a.severity, a.category, a.tier, a.received_on, a.created_on,
 i.id::text, w.number, w.subject, i.state::text, i.priority::text, i.impact::text, i.urgency::text, i.opened_on`
 
-// sreAlertFrom joins each alert to its incident (alert.incident_id) and the incident's work item, which holds its number and subject.
-const sreAlertFrom = ` FROM alert a LEFT JOIN incident i ON i.id = a.incident_id LEFT JOIN work_item w ON w.id = a.incident_id`
+// sreAlertRows presents sre_alert's readable rows in the columns the queries below use: the ALT id is both id and number, the fields come from the alert JSON (the monitoring source, not the gateway route), the tier takes the portal's names, and raw_body is the message's body, kept on its first row only. Error rows, messages that could not be read, are left out.
+const sreAlertRows = `(SELECT s.id, s.id AS number, s.alert->>'source' AS source, s.alert->>'service' AS service,
+s.alert->>'environment' AS environment, s.alert->>'metric_name' AS metric_name, nullif(s.alert->>'severity', '') AS severity,
+nullif(s.alert->>'category', '') AS category, s.alert->>'unique_identifier' AS unique_identifier,
+nullif(s.alert->>'description', '') AS description, nullif(s.alert->>'assignment_group', '') AS assignment_group,
+CASE s.tier WHEN 'high' THEN 'priority' ELSE 'standard' END AS tier, s.received_on, s.created_on, s.incident_id,
+(SELECT f.raw_body FROM sre_alert f WHERE f.message_id = s.message_id AND f.message_index = 0) AS raw_body
+FROM sre_alert s WHERE s.status <> 'ERROR')`
+
+// sreAlertFrom joins each alert to its incident (sre_alert.incident_id) and the incident's work item, which holds its number and subject.
+const sreAlertFrom = ` FROM ` + sreAlertRows + ` a LEFT JOIN incident i ON i.id = a.incident_id LEFT JOIN work_item w ON w.id = a.incident_id`
 
 // sreAlertIncidentCols receives the incident columns, every one nullable.
 type sreAlertIncidentCols struct {
@@ -181,25 +190,13 @@ func sreAlertWhere(f domain.SreAlertSearchFilters) (string, []any) {
 	return " WHERE " + strings.Join(conds, " AND "), args
 }
 
-// escapeLike makes % and _ in a search match themselves.
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
-}
-
 func (r *sreAlertRepository) Get(ctx context.Context, idOrNumber string) (*domain.SreAlertDetail, error) {
-	// A UUID is matched on id and anything else on number, so a malformed UUID never reaches a uuid cast.
-	match := "a.number = $1"
-	if isUUID(idOrNumber) {
-		match = "a.id = $1::uuid"
-	}
 	var d domain.SreAlertDetail
 	var inc sreAlertIncidentCols
 	var raw []byte
-	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.Description, &d.AssignmentGroup,
-		&d.DefaultedFields, &raw)
+	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.Description, &d.AssignmentGroup, &raw)
 	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.unique_identifier, ''), a.description,
-a.assignment_group, a.defaulted_fields, a.raw_body`+
-		sreAlertFrom+` WHERE `+match, idOrNumber).Scan(dests...)
+a.assignment_group, a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -207,35 +204,14 @@ a.assignment_group, a.defaulted_fields, a.raw_body`+
 		return nil, fmt.Errorf("get alert %s: %w", idOrNumber, err)
 	}
 	d.Incident = inc.ref()
-	if d.DefaultedFields == nil {
-		d.DefaultedFields = []domain.SreAlertDefaultedField{}
-	}
+	// The pipeline's alert model does not record which fields took a default.
+	d.DefaultedFields = []domain.SreAlertDefaultedField{}
 	if raw != nil {
 		// raw_body is bytea; invalid UTF-8 is replaced so the body always travels as JSON text.
 		text := strings.ToValidUTF8(string(raw), "�")
 		d.RawBody = &text
 	}
 	return &d, nil
-}
-
-// isUUID reports whether s has the 8-4-4-4-12 hex shape of a UUID.
-func isUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i, c := range s {
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (r *sreAlertRepository) Facets(ctx context.Context, since time.Time, limit int) (domain.SreAlertFacets, error) {
@@ -250,7 +226,7 @@ func (r *sreAlertRepository) Facets(ctx context.Context, since time.Time, limit 
 		{"source", &facets.Sources},
 	} {
 		// The column names are fixed above, never from the request.
-		rows, err := r.db.Query(ctx, `SELECT DISTINCT `+f.column+` FROM alert
+		rows, err := r.db.Query(ctx, `SELECT DISTINCT `+f.column+` FROM `+sreAlertRows+` a
 WHERE received_on >= $1 AND coalesce(`+f.column+`, '') <> '' ORDER BY 1 LIMIT $2`, since, limit)
 		if err != nil {
 			return domain.SreAlertFacets{}, fmt.Errorf("alert %s values: %w", f.column, err)

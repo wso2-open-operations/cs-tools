@@ -1,0 +1,24 @@
+{
+  "schemaId": "azureMonitorCommonAlertSchema",
+  "data": {
+    "essentials": {
+      "alertId": "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.AlertsManagement/alerts/00000000-0000-0000-0000-000000000001",
+      "alertRule": "vm-e2e-1-high-cpu",
+      "severity": "Sev1",
+      "signalType": "Metric",
+      "monitorCondition": "Fired",
+      "monitoringService": "Platform",
+      "alertTargetIDs": [
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-e2e/providers/microsoft.compute/virtualmachines/vm-e2e-1"
+      ],
+      "firedDateTime": "2026-01-01T00:00:00.000Z",
+      "description": "CPU above 90% for 5 minutes on vm-e2e-1"
+    },
+    "alertContext": {},
+    "customProperties": {
+      "service": "e2e-svc",
+      "environment": "e2e",
+      "category": "service_interruption"
+    }
+  }
+}

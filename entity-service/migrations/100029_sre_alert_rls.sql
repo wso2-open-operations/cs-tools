@@ -14,6 +14,14 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- defaulted_fields lists the fields an alert's payload did not carry and the default the transform gave each, as [{"field": "severity", "value": "Critical"}]; [] when the payload carried them all.
--- A constant default makes this a catalog-only change, so it does not rewrite the table. Safe to run again.
-ALTER TABLE alert ADD COLUMN IF NOT EXISTS defaulted_fields JSONB NOT NULL DEFAULT '[]'::jsonb;
+-- Row-level security on the SRE alert table, sre_alert (migration 0308): internal only. The alert consumer, sweep and processor
+-- run under the system identity; nobody else reads or writes alert rows. Safe to run again.
+SET lock_timeout = '5s';
+BEGIN;
+ALTER TABLE sre_alert ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sre_alert FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS sre_alert_internal_only ON sre_alert;
+CREATE POLICY sre_alert_internal_only ON sre_alert FOR ALL
+  USING ((SELECT current_setting('app.is_internal', true) = 'true'))
+  WITH CHECK ((SELECT current_setting('app.is_internal', true) = 'true'));
+COMMIT;

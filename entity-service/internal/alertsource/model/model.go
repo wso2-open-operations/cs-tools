@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package model is the canonical alert stored in the alert table's alert column.
+// Package model is the canonical alert written to the alerts.alert column, field for field with sre-alert-core-service's model.Alert.
 package model
 
 import (
@@ -23,7 +23,7 @@ import (
 	"strings"
 )
 
-// Alert's field names and JSON keys are the stored contract; do not rename them.
+// Alert's field names and JSON keys are fixed by the contract with alerts-core; do not add fields.
 type Alert struct {
 	Service          string `json:"service"`
 	MetricName       string `json:"metric_name"`
@@ -33,44 +33,17 @@ type Alert struct {
 	Source           string `json:"source"`
 	UniqueIdentifier string `json:"unique_identifier"`
 	Description      string `json:"description"`
-	// AssignmentGroup is the optional CSM assignment group the alert names for itself, such as an AWS alarm's "assignment_group".
+	// AssignmentGroup is a CSM assignment group the alert names for itself (an AWS alarm's
+	// AlarmDescription "assignment_group"); the core resolves it to a group id. Optional.
 	AssignmentGroup string `json:"assignment_group,omitempty"`
-	// SourceTopic and SourceAccount optionally say where the alert came from, such as the AWS SNS TopicArn and account id.
+	// SourceTopic and SourceAccount say where the alert was sent from -- for AWS, the SNS
+	// TopicArn and the AWS account id. The core maps them to an assignment group when the
+	// alert names none and its service has no support group. Optional.
 	SourceTopic   string `json:"source_topic,omitempty"`
 	SourceAccount string `json:"source_account,omitempty"`
-	// Defaulted lists the fields the payload did not carry, which the transform filled with the source's default; it is not part of the fingerprint.
-	Defaulted []Defaulted `json:"defaulted,omitempty"`
 }
 
-// Defaulted is one field the payload did not carry and the value the transform used instead.
-type Defaulted struct {
-	// Field is the canonical field name: service, metric_name, severity, category or environment.
-	Field string `json:"field"`
-	Value string `json:"value"`
-}
-
-// Defaults collects the fields a transform fills with a default; the zero value is ready to use.
-type Defaults struct {
-	used []Defaulted
-}
-
-// Or returns value when it is not empty; otherwise it returns def and, when def is not empty, notes field as defaulted to it.
-func (d *Defaults) Or(field, value, def string) string {
-	if value != "" {
-		return value
-	}
-	if def != "" {
-		d.used = append(d.used, Defaulted{Field: field, Value: def})
-	}
-	return def
-}
-
-// List returns the defaulted fields in the order they were filled, or nil when there are none.
-func (d *Defaults) List() []Defaulted {
-	return d.used
-}
-
-// Fingerprint identifies the alerts of one source, service, metric, environment and identifier; alerts with the same fingerprint fold into one incident.
+// Fingerprint must match sre-alert-core-service's model.Fingerprint; alerts-core uses it to claim one incident's alerts together.
 func Fingerprint(a Alert) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{a.Source, a.Service, a.MetricName, a.Environment, a.UniqueIdentifier}, "|")))
 	return hex.EncodeToString(sum[:])
