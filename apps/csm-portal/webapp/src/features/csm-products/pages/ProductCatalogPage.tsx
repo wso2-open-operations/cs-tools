@@ -20,6 +20,7 @@ import {
   Button,
   IconButton,
   InputAdornment,
+  Link,
   MenuItem,
   Skeleton,
   Table,
@@ -303,18 +304,26 @@ export default function ProductCatalogPage(): JSX.Element {
                     const { product, version } = listing;
                     const label = `${product.name} ${version.version}${listing.named && version.publicName ? ` ${version.publicName}` : ""}`;
                     return (
-                      <TableRow
-                        key={listing.key}
-                        hover
-                        onClick={() => setViewing(listing)}
-                        sx={{ cursor: "pointer" }}
-                        aria-label={`View ${label}`}
-                      >
+                      <TableRow key={listing.key} hover onClick={() => setViewing(listing)} sx={{ cursor: "pointer" }}>
                         <TableCell sx={{ maxWidth: 280 }}>
+                          {/* A real button, so the read-only view also opens from the keyboard (Tab, then
+                              Enter or Space); the row's own click is the mouse shortcut. */}
                           <Tooltip title={product.code ? `Product code: ${product.code}` : ""}>
-                            <Typography variant="body2" component="span" sx={{ fontWeight: 600 }}>
+                            <Link
+                              component="button"
+                              type="button"
+                              variant="body2"
+                              underline="hover"
+                              color="inherit"
+                              aria-label={`View ${label}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setViewing(listing);
+                              }}
+                              sx={{ fontWeight: 600, textAlign: "left" }}
+                            >
                               {product.name}
-                            </Typography>
+                            </Link>
                           </Tooltip>
                         </TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>{formatCatalogDate(version.releaseDate)}</TableCell>
