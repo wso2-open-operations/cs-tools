@@ -137,6 +137,15 @@ func (p *AlertProcessor) HandleEvent(ctx context.Context, value []byte) error {
 		slog.WarnContext(ctx, "alert processor: skipping an event that is not alert.created", "type", env.Type)
 		return nil
 	}
+	// The payload is the transformed alert, which always has its raw payload. An event from a build that only named
+	// the alert has none: the alert stays published and undecided, so the sweep sends it again in this shape once stale.
+	var alert struct {
+		RawPayload string `json:"raw_payload"`
+	}
+	if err := json.Unmarshal(env.Payload, &alert); err != nil || alert.RawPayload == "" {
+		slog.InfoContext(ctx, "alert processor: skipping an alert event without the alert; the sweep publishes it again", "alertId", env.EntityID)
+		return nil
+	}
 	claimed, ok, err := p.repo.ClaimAlert(ctx, env.EntityID, p.cfg.Owner, alertClaimLease)
 	if err != nil {
 		return err
@@ -145,6 +154,7 @@ func (p *AlertProcessor) HandleEvent(ctx context.Context, value []byte) error {
 		slog.DebugContext(ctx, "alert processor: nothing left to decide for this event", "alertId", env.EntityID)
 		return nil
 	}
+	claimed.Alert = env.Payload
 	p.handle(ctx, claimed)
 	return nil
 }

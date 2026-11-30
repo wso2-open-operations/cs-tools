@@ -127,6 +127,9 @@ func alertCorrelationTag(fingerprint string, firstSeen time.Time) string {
 	return fmt.Sprintf("%s%d]", alertTagPrefix(fingerprint), firstSeen.UnixMilli())
 }
 
+// alertNoteRawPayloadLimit caps the raw payload in the creation note; the full body stays on the alert's page.
+const alertNoteRawPayloadLimit = 4000
+
 // alertCreationNote is the work note an incident is created with: the alert id and its fields as an HTML table. An
 // incident linked to a recently resolved one (parentID) says so first.
 func alertCreationNote(alertID string, a model.Alert, parentID string) string {
@@ -138,7 +141,7 @@ func alertCreationNote(alertID string, a model.Alert, parentID string) string {
 		{"environment", a.Environment},
 		{"source", a.Source},
 		{"unique_identifier", a.UniqueIdentifier},
-		{"description", a.Description},
+		{"raw_payload", truncateRunes(a.RawPayload, alertNoteRawPayloadLimit)},
 	}
 	var b strings.Builder
 	b.WriteString(`<table style='border:1px solid #dcdcdc; border-collapse:collapse; width:100%; font-family:Arial, sans-serif; font-size:13px;'>`)

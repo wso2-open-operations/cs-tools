@@ -23,9 +23,9 @@ import (
 	"testing"
 )
 
-// TestAlert_JSONKeysMatchAlertsCore guards the contract: alerts-core parses exactly these keys.
+// TestAlert_JSONKeysMatchAlertsCore guards the contract: these are the keys an alert travels with, raw_payload in place of description.
 func TestAlert_JSONKeysMatchAlertsCore(t *testing.T) {
-	raw, err := json.Marshal(Alert{})
+	raw, err := json.Marshal(Alert{RawPayload: `{"a":1}`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +38,11 @@ func TestAlert_JSONKeysMatchAlertsCore(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	want := "category,description,environment,metric_name,service,severity,source,unique_identifier"
+	want := "category,environment,metric_name,raw_payload,service,severity,source,unique_identifier"
 	if got := strings.Join(keys, ","); got != want {
 		t.Errorf("keys = %s, want %s", got, want)
+	}
+	if m["raw_payload"] != `{"a":1}` {
+		t.Errorf("raw_payload = %v, want the body as a string", m["raw_payload"])
 	}
 }

@@ -621,13 +621,21 @@ func TestStorableAlert_CleansEveryTextField(t *testing.T) {
 			v.Field(i).SetString("a\x00b\xffc")
 		}
 	}
-	got := reflect.ValueOf(storableAlert(a))
+	stored := storableAlert(a)
+	// The raw payload is kept once per message in raw_body, never in the alert's JSON.
+	if stored.RawPayload != "" {
+		t.Errorf("RawPayload = %q, want it left out of the stored alert", stored.RawPayload)
+	}
+	got := reflect.ValueOf(stored)
 	for i := range got.NumField() {
+		if got.Type().Field(i).Name == "RawPayload" {
+			continue
+		}
 		if f := got.Field(i); f.Kind() == reflect.String && f.String() != "ab\uFFFDc" {
 			t.Errorf("%s = %q, want NUL dropped and invalid UTF-8 replaced", got.Type().Field(i).Name, f.String())
 		}
 	}
-	body, err := json.Marshal(storableAlert(model.Alert{Description: "cpu\x00 high"}))
+	body, err := json.Marshal(storableAlert(model.Alert{MetricName: "cpu\x00 high"}))
 	if err != nil || strings.Contains(string(body), `\u0000`) {
 		t.Fatalf("stored alert %s (%v) still carries a NUL, which jsonb refuses", body, err)
 	}

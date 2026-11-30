@@ -23,7 +23,7 @@ import (
 	"strings"
 )
 
-// Alert's field names and JSON keys are fixed by the contract with alerts-core; do not add fields.
+// Alert's field names and JSON keys are fixed by the contract with alerts-core; raw_payload replaced its description, so the alert carries the body it came from.
 type Alert struct {
 	Service          string `json:"service"`
 	MetricName       string `json:"metric_name"`
@@ -32,7 +32,8 @@ type Alert struct {
 	Environment      string `json:"environment"`
 	Source           string `json:"source"`
 	UniqueIdentifier string `json:"unique_identifier"`
-	Description      string `json:"description"`
+	// RawPayload is the request body exactly as the source sent it; the registry fills it for every alert a transform returns.
+	RawPayload string `json:"raw_payload,omitempty"`
 	// AssignmentGroup is a CSM assignment group the alert names for itself (an AWS alarm's
 	// AlarmDescription "assignment_group"); the core resolves it to a group id. Optional.
 	AssignmentGroup string `json:"assignment_group,omitempty"`

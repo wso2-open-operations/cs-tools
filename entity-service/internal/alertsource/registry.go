@@ -88,7 +88,7 @@ func New() (*Registry, error) {
 		return nil, fmt.Errorf("site24x7: %w", err)
 	}
 
-	return &Registry{transforms: map[string]Transform{
+	transforms := map[string]Transform{
 		"aws": func(raw []byte) ([]model.Alert, error) {
 			a, err := aws.Transform(raw, awsCfg, awsTagger)
 			return one(err, model.Alert(a))
@@ -138,7 +138,25 @@ func New() (*Registry, error) {
 			a, err := site24x7.Transform(raw, s247Cfg)
 			return one(err, model.Alert(a))
 		},
-	}}, nil
+	}
+	for name, transform := range transforms {
+		transforms[name] = withRawPayload(transform)
+	}
+	return &Registry{transforms: transforms}, nil
+}
+
+// withRawPayload gives every alert a transform returns the request body it came from, so the alert carries its own raw payload.
+func withRawPayload(transform Transform) Transform {
+	return func(raw []byte) ([]model.Alert, error) {
+		alerts, err := transform(raw)
+		if err != nil {
+			return nil, err
+		}
+		for i := range alerts {
+			alerts[i].RawPayload = string(raw)
+		}
+		return alerts, nil
+	}
 }
 
 // Lookup returns the transform for a route name.
@@ -174,6 +192,5 @@ func fromOpenObserve(a openobserve.Alert) model.Alert {
 		Environment:      a.Environment,
 		Source:           a.Source,
 		UniqueIdentifier: a.UniqueIdentifier,
-		Description:      a.Description,
 	}
 }

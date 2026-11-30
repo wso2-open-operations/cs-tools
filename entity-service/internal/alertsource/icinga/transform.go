@@ -122,7 +122,6 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		Source:           source,
 		UniqueIdentifier: uniqueIdentifier,
 		// The check's plugin output, never the payload; the raw body is kept in raw_alerts.
-		Description: utils.FirstNonEmpty(utils.Str(payload, "service_output"), utils.Str(payload, "host_output")),
 	}
 	return alert, nil
 }

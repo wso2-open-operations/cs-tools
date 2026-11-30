@@ -98,7 +98,6 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		Source:           source,
 		UniqueIdentifier: utils.Str(payload, "MONITOR_ID"),
 		// Site24x7's reason text, never the payload; the raw body is kept in raw_alerts.
-		Description: utils.Str(payload, "INCIDENT_REASON"),
 	}
 	return alert, nil
 }

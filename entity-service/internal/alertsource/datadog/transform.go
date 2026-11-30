@@ -120,7 +120,6 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		Source:           source,
 		UniqueIdentifier: uniqueIdentifier,
 		// Datadog's message text ($EVENT_MSG), never the payload; the raw body is kept in raw_alerts.
-		Description: utils.FirstNonEmpty(utils.Str(payload, "body"), utils.Str(payload, "text_only_msg"), utils.Str(payload, "event_msg")),
 	}
 	return alert, nil
 }

@@ -70,7 +70,6 @@ func TestTransform_BudgetAlert(t *testing.T) {
 	want := Alert{
 		Service: "", MetricName: "AWS Budgets: monthly-cost", Severity: "critical", Category: "service_interruption", Environment: "Unknown", Source: "AWS",
 		UniqueIdentifier: "123456789012/monthly-cost",
-		Description:      "You requested that we alert you when the ACTUAL Cost associated with your monthly-cost budget is greater than $80.00 for the current month. The ACTUAL Cost associated with this budget is $85.12. You can find additional details below and by accessing the AWS Budgets dashboard [1].",
 		SourceTopic:      "arn:aws:sns:us-east-1:999988887777:budgets", SourceAccount: "123456789012",
 	}
 	if a != want {
@@ -94,7 +93,7 @@ func TestTransform_BudgetNameFromSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.MetricName != "AWS Budgets: team-ec2" || a.UniqueIdentifier != "999988887777/team-ec2" || a.SourceAccount != "999988887777" || a.Description != "Your budget is forecasted to exceed." {
+	if a.MetricName != "AWS Budgets: team-ec2" || a.UniqueIdentifier != "999988887777/team-ec2" || a.SourceAccount != "999988887777" {
 		t.Errorf("alert = %+v", a)
 	}
 }
@@ -105,7 +104,7 @@ func TestTransform_NonBudgetTextUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.MetricName != "SNS Message Parse Error" || a.Description != "disk almost full" || a.UniqueIdentifier != "" {
+	if a.MetricName != "SNS Message Parse Error" || a.UniqueIdentifier != "" {
 		t.Errorf("alert = %+v", a)
 	}
 }

@@ -66,7 +66,6 @@ func fromBudget(subject, message string, base Alert, tagger BudgetTagFetcher) Al
 		base.MetricName = budgetSubjectPrefix + " " + name
 		base.UniqueIdentifier = strings.Trim(base.SourceAccount+"/"+name, "/")
 	}
-	base.Description = budgetSummary(message)
 	base.Severity = "critical"
 	base.Category = "service_interruption"
 
@@ -97,14 +96,4 @@ func tagValue(tags map[string]string, key string) string {
 		}
 	}
 	return strings.TrimSpace(tags[match])
-}
-
-// budgetSummary is the "You requested that we alert you ..." sentence, or the whole message when it has none.
-func budgetSummary(message string) string {
-	for _, line := range strings.Split(message, "\n") {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "You requested that we alert you") {
-			return line
-		}
-	}
-	return strings.TrimSpace(message)
 }
