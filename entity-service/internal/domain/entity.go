@@ -876,6 +876,8 @@ type SalesforceAccountUpsert struct {
 	AccountVertical             *string
 	LostReasonCategory          *string
 	DeactivationDate            *time.Time
+	// ArrNow is the account's current ARR (Account.ARR_Now__c); nil clears it.
+	ArrNow *float64
 }
 
 // Salesforce Project_Contact__c states, as stored in Salesforce State__c and
@@ -1599,6 +1601,10 @@ type ProjectDetailsView struct {
 	// with no priced onboarding line. It is a bare number because the stored
 	// line has no currency. Postgres data sources only; nil on ServiceNow.
 	OnboardingPackagePrice *float64 `json:"onboardingPackagePrice"`
+	// AccountArr is the project's account's current ARR (Salesforce
+	// Account.ARR_Now__c). Internal callers only, like OnboardingPackagePrice;
+	// nil when not synced. Bare number: its currency is not yet confirmed.
+	AccountArr *float64 `json:"accountArr"`
 	// VerificationEnabled gates the Pending Verification feature for this
 	// project -- see domain.Project.VerificationEnabled's own doc comment.
 	VerificationEnabled bool `json:"verificationEnabled"`

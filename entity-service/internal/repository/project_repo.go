@@ -700,6 +700,11 @@ func (r *projectRepo) GetProjectByID(ctx context.Context, id string, scope Searc
 			slog.WarnContext(ctx, "get project by id: onboarding package price unavailable", "projectId", id, "error", priceErr)
 		}
 		v.OnboardingPackagePrice = price
+		arr, arrErr := readAccountArr(ctx, r.db, id)
+		if arrErr != nil {
+			slog.WarnContext(ctx, "get project by id: account arr unavailable", "projectId", id, "error", arrErr)
+		}
+		v.AccountArr = arr
 	}
 	// The backing data source stores a sign-inverted consumed balance for some
 	// projects; normalise at read, leaving the stored value untouched.

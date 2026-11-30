@@ -726,7 +726,15 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. A NULL cleared in Salesforce clears the column. For the
+  `deactivation_date`. Also `arr` / `arr_synced_at` (`arrNow`, Account.ARR_Now__c,
+  migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
+  (`writeAccountArrQuery`), so the shared column lists stay as they are. `arrNow`
+  is unconverted and its currency is unconfirmed, so it is read as a bare number
+  (`accountArr` on `GET /projects/{id}`, internal callers only). It is realtime-only
+  in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
+  roll-up it fires no event and the duplicate guard skips an unmoved
+  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.
+  A NULL cleared in Salesforce clears the column. For the
   three person columns only, an empty email clears but an email CSM cannot resolve
   to a user (no match, provisioning off or failed) keeps the stored value
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.

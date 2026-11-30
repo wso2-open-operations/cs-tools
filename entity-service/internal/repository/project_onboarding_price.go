@@ -70,3 +70,24 @@ func readOnboardingPackagePrice(ctx context.Context, q querier, projectID string
 	}
 	return price, nil
 }
+
+// accountArrQuery reads the current ARR synced onto a project's account.
+const accountArrQuery = `
+	SELECT a.arr::float8
+	FROM project p
+	LEFT JOIN account a ON a.id = p.account_id
+	WHERE p.id = $1::uuid`
+
+// readAccountArr returns the project's account ARR, nil when the project has
+// no account or the account has not been synced.
+func readAccountArr(ctx context.Context, q querier, projectID string) (*float64, error) {
+	var arr *float64
+	err := q.QueryRow(ctx, accountArrQuery, projectID).Scan(&arr)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read account arr: %w", err)
+	}
+	return arr, nil
+}

@@ -26992,6 +26992,14 @@ components:
             onboarding-enabled projects have one.
           allOf:
             - $ref: '#/components/schemas/PersonRef'
+        accountArr:
+          type: number
+          nullable: true
+          description: >
+            The project's account's current annual recurring revenue (Salesforce
+            Account.ARR_Now__c), as last synced. Internal callers only (null for a
+            customer, including WSO2 staff reading through the customer portal).
+            Null when not synced. A bare number: its currency is not yet confirmed.
         onboardingPackagePrice:
           type: number
           nullable: true
