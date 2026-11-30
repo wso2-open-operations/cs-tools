@@ -183,6 +183,7 @@ describe("OrganizationDetailPage: registration metadata", () => {
       initialReferringDomain: null,
       signInMethod: "github",
       preferredLanguage: "en-GB",
+      region: "Sri Lanka",
     },
   };
 
@@ -195,11 +196,21 @@ describe("OrganizationDetailPage: registration metadata", () => {
     expect(screen.getByText("cpc")).toBeInTheDocument();
     expect(screen.getByText("example.com")).toBeInTheDocument();
     expect(screen.getByText("en-GB")).toBeInTheDocument();
+    expect(screen.getByText("Region").parentElement).toHaveTextContent("Sri Lanka");
   });
 
   it("shows dashes when the signup carried no metadata", () => {
     renderAt("/plg/organizations/org-1", null);
     expect(screen.getByText("UTM campaign")).toBeInTheDocument();
     expect(screen.queryByText("spring-launch")).not.toBeInTheDocument();
+    expect(screen.getByText("Region").parentElement).toHaveTextContent("—");
+    expect(screen.queryByText("Sri Lanka")).not.toBeInTheDocument();
+  });
+
+  it("shows a dash for the region when the metadata has none", () => {
+    page.current = { ...withMeta, registrationMetadata: { ...withMeta.registrationMetadata, region: null } };
+    renderAt("/plg/organizations/org-1", null);
+    expect(screen.getByText("Region").parentElement).toHaveTextContent("—");
+    expect(screen.queryByText("Sri Lanka")).not.toBeInTheDocument();
   });
 });

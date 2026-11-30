@@ -44,6 +44,7 @@ const page = vi.hoisted(() => ({
   navigate: vi.fn(),
   acknowledge: vi.fn(),
   registrations: [] as RegistrationItem[],
+  requests: [] as unknown[],
 }));
 
 vi.mock("react-router", async (importOriginal) => ({
@@ -53,11 +54,14 @@ vi.mock("react-router", async (importOriginal) => ({
 
 vi.mock("@features/plg/api/hooks", () => ({
   useProducts: () => ({ data: [] }),
-  useRegistrations: () => ({
+  useRegistrations: (request: unknown) => {
+    page.requests.push(request);
+    return {
     data: { registrations: page.registrations, total: page.registrations.length, limit: 25, offset: 0 },
     isPending: false,
     error: null,
-  }),
+    };
+  },
   useAcknowledge: () => ({ mutateAsync: page.acknowledge, isPending: false, error: null }),
   useCompanyReveal: () => ({
     identity: undefined,
@@ -83,6 +87,16 @@ beforeEach(() => {
 });
 
 describe("NewRegistrationsPage", () => {
+  it("searches by organisation id, has no Platform filter and labels the column Entry Vector", () => {
+    render(<NewRegistrationsPage />);
+    expect(screen.getByLabelText("Search by organisation id")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Platform")).not.toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Entry Vector" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Platforms" })).not.toBeInTheDocument();
+    const last = page.requests[page.requests.length - 1] as { filters: Record<string, unknown> };
+    expect(last.filters.productCodes).toBeUndefined();
+  });
+
   it("shows each organisation once, with a chip per platform", () => {
     render(<NewRegistrationsPage />);
     expect(screen.getAllByText("cloud-1")).toHaveLength(1);

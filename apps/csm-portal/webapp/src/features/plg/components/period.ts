@@ -13,7 +13,7 @@ export const RANGE_OPTIONS = [
   { label: "Last 30 days", days: 30 },
 ];
 
-export const DEFAULT_RANGE_DAYS = 30;
+export const DEFAULT_RANGE_DAYS = 7;
 
 /** ISO (UTC) date that starts a window of `days` days ending today, for the `from` query parameter. */
 export function isoDaysAgo(days: number): string {

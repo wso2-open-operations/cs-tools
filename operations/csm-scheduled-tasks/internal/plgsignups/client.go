@@ -98,6 +98,7 @@ type Metadata struct {
 	InitialReferringDomain string `json:"initialReferringDomain,omitempty"`
 	SignInMethod           string `json:"signInMethod,omitempty"`
 	PreferredLanguage      string `json:"preferredLanguage,omitempty"`
+	Region                 string `json:"region,omitempty"`
 }
 
 // empty reports whether no field is set.

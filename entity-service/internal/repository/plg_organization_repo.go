@@ -42,13 +42,9 @@ func buildConditions(f *domain.OrganizationSearchFilters, b *argBuilder) []strin
 
 	if q := strings.TrimSpace(f.Query); q != "" {
 		p := b.add("%" + strings.ToLower(q) + "%")
-		// The Cloud organisation and user ids too: a Cloud organisation has no
-		// stored name to search by.
-		conds = append(conds, `(LOWER(v.organization_name) LIKE `+p+
-			` OR LOWER(v.registered_email) LIKE `+p+
-			` OR LOWER(v.moesif_company_id) LIKE `+p+
-			` OR EXISTS (SELECT 1 FROM plg_organization o WHERE o.id = v.organization_id
-			             AND o.owner_user_id::TEXT LIKE `+p+`))`)
+		// The free-text search matches the Cloud organisation id only; name and
+		// email have their own filters.
+		conds = append(conds, `LOWER(v.moesif_company_id) LIKE `+p)
 	}
 	if v := strings.TrimSpace(f.OrganizationName); v != "" {
 		conds = append(conds, `LOWER(v.organization_name) LIKE `+b.add("%"+strings.ToLower(v)+"%"))
@@ -457,7 +453,7 @@ func (r *organizationRepository) loadRegistrationMetadata(ctx context.Context, o
 	const q = `
 		SELECT m.utm_source, m.utm_medium, m.utm_campaign,
 		       m.initial_utm_source, m.initial_utm_medium, m.initial_utm_campaign,
-		       m.referring_domain, m.initial_referring_domain, m.sign_in_method, m.preferred_language
+		       m.referring_domain, m.initial_referring_domain, m.sign_in_method, m.preferred_language, m.region
 		FROM  (SELECT e.id FROM plg_org_platform e
 		       WHERE  e.organization_id::TEXT = $1
 		       ORDER  BY e.registered_on, e.id
@@ -466,7 +462,7 @@ func (r *organizationRepository) loadRegistrationMetadata(ctx context.Context, o
 	var m domain.OrganizationRegistrationMetadata
 	err := r.db.QueryRow(ctx, q, orgID).Scan(&m.UTMSource, &m.UTMMedium, &m.UTMCampaign,
 		&m.InitialUTMSource, &m.InitialUTMMedium, &m.InitialUTMCampaign,
-		&m.ReferringDomain, &m.InitialReferringDomain, &m.SignInMethod, &m.PreferredLanguage)
+		&m.ReferringDomain, &m.InitialReferringDomain, &m.SignInMethod, &m.PreferredLanguage, &m.Region)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

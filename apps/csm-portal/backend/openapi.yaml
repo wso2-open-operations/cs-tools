@@ -30984,6 +30984,9 @@ components:
             preferredLanguage:
               type: string
               nullable: true
+            region:
+              type: string
+              nullable: true
         fieldsInherited:
           type: boolean
         platformCards:
@@ -31488,6 +31491,16 @@ components:
                 type: string
               count:
                 type: integer
+        registrationsByRegion:
+          type: array
+          description: Entry registrations by the region they were registered in.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              count:
+                type: integer
         emailClassification:
           type: array
           description: Entry registrations by the owner's email classification; NOT_CLASSIFIED until the validation has answered.
@@ -31903,7 +31916,7 @@ components:
       properties:
         query:
           type: string
-          description: Matches the organisation name or registered email, ignoring case.
+          description: Cloud organisation id.
         organizationName:
           type: string
         registeredEmail:

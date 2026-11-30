@@ -255,6 +255,7 @@ function OverviewTab({ org }: { org: OrganizationDetail }) {
           <Field label="UTM medium" value={org.registrationMetadata?.utmMedium ?? "—"} />
           <Field label="Referring domain" value={org.registrationMetadata?.referringDomain ?? "—"} />
           <Field label="Language" value={org.registrationMetadata?.preferredLanguage ?? "—"} />
+          <Field label="Region" value={org.registrationMetadata?.region ?? "—"} />
 
           {org.fieldsInherited ? (
             <Tooltip title="The source sent only the mandatory fields for this organisation. The rest are shown from the same person's earlier registration and are not stored here.">

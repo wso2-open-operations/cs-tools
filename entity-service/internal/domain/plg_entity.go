@@ -1232,6 +1232,9 @@ type DashboardAnalytics struct {
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
 	// UTMSources counts entry registrations by utm_source; NOT_RECORDED when none.
 	UTMSources []CountByLabel `json:"utmSources"`
+	// RegistrationsByRegion counts entry registrations by signup region, lower-cased; one with
+	// no region is left out; regions past the 10th are added together as OTHER.
+	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
 	// EmailClassification counts entry registrations by email class; NOT_CLASSIFIED until set.
 	EmailClassification []CountByLabel `json:"emailClassification"`
 	// QualificationOverview counts entry registrations by eligibility outcome; NOT_ASSESSED until set.
@@ -1302,6 +1305,7 @@ type RegistrationMetadata struct {
 	InitialReferringDomain string `json:"initialReferringDomain,omitempty"`
 	SignInMethod           string `json:"signInMethod,omitempty"`
 	PreferredLanguage      string `json:"preferredLanguage,omitempty"`
+	Region                 string `json:"region,omitempty"`
 }
 
 // OrganizationRegistrationMetadata is RegistrationMetadata with null for unsent fields.
@@ -1316,6 +1320,7 @@ type OrganizationRegistrationMetadata struct {
 	InitialReferringDomain *string `json:"initialReferringDomain"`
 	SignInMethod           *string `json:"signInMethod"`
 	PreferredLanguage      *string `json:"preferredLanguage"`
+	Region                 *string `json:"region"`
 }
 
 // SourceTime is a timestamp as a source actually sends it.
