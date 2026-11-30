@@ -51,6 +51,10 @@ const data: DashboardAnalytics = {
     { label: "NOT_RECORDED", count: 1 },
     { label: "OTHER", count: 4 },
   ],
+  registrationsByRegion: [
+    { label: "Sri Lanka", count: 3 },
+    { label: "NOT_RECORDED", count: 1 },
+  ],
   emailClassification: [
     { label: "CORPORATE", count: 3 },
     { label: "UNKNOWN", count: 2 },
@@ -60,10 +64,11 @@ const data: DashboardAnalytics = {
 };
 
 describe("DashboardCharts", () => {
-  it("draws the six overview cards", () => {
+  it("draws the seven overview cards", () => {
     render(<DashboardCharts data={data} />);
     for (const title of [
       "Registration Trends",
+      "Registrations by Region",
       "Registrations by Entry Product",
       "UTM Sources of the Registrations",
       "Email Classification by Registration",
@@ -84,5 +89,23 @@ describe("DashboardCharts", () => {
     expect(screen.getByText("bars:API Platform")).toBeInTheDocument();
     expect(screen.queryByText(/Choreo Cloud/)).not.toBeInTheDocument();
     expect(screen.getByText("stack:google")).toBeInTheDocument();
+    // The region bars read NOT_RECORDED as words.
+    expect(screen.getByText("bars:Sri Lanka,Not recorded")).toBeInTheDocument();
+  });
+
+  it("orders the cards: region after the trends, UTM sources after the entry product, qualification after email classification", () => {
+    render(<DashboardCharts data={data} />);
+    const order = [
+      "Registration Trends",
+      "Registrations by Region",
+      "Registrations by Entry Product",
+      "UTM Sources of the Registrations",
+      "Email Classification by Registration",
+      "Registration Qualification Overview",
+      "Qualified Registrations with UTM",
+    ].map((t) => screen.getByText(t));
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 });

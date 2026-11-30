@@ -1032,7 +1032,7 @@ summary total, registrations by product, lifecycle stage and subscription mix co
 - **Visit and UTM metadata.** Each registration also carries the event's `utm_source` / `utm_medium` /
   `utm_campaign` (the landing URL of the visit that led to the signup), `initial_utm_*` (the first visit,
   kept across visits only with Targeting cookie consent), `referring_domain`, `initial_referring_domain`,
-  `sign_in_method` and `preferred_language`, read from `metadata.<name>` (`PLG_MOESIF_SYNC_METADATA_PREFIX`,
+  `sign_in_method`, `preferred_language` and `region`, read from `metadata.<name>` (`PLG_MOESIF_SYNC_METADATA_PREFIX`,
   `-` for top-level fields) and sent as `metadata`; entity-service stores them per pairing.
 - **Personal data.** Only time, action, user id, company id, the product fields and that marketing
   metadata (no names or emails) are requested from Moesif; names and emails are never read. `internal/moesif` never logs or returns a response body.

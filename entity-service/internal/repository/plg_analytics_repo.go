@@ -151,6 +151,18 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 	}
 	out.UTMSources = foldRemainder(out.UTMSources, maxUTMSources)
 
+	// region is free text from the feed too, so it is capped the same way.
+	if out.RegistrationsByRegion, err = r.countBy(ctx, `
+		SELECT COALESCE(NULLIF(LOWER(TRIM(m.region)), ''), 'NOT_RECORDED'), COUNT(*)::INT
+		FROM   plg_org_platform op
+		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
+		WHERE  op.registered_on BETWEEN $1 AND $2
+		  `+entryRegistrationOnly+`
+		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to); err != nil {
+		return nil, err
+	}
+	out.RegistrationsByRegion = foldRemainder(out.RegistrationsByRegion, maxRegions)
+
 	if out.EmailClassification, err = r.countBy(ctx, `
 		SELECT COALESCE(x.value_text, 'NOT_CLASSIFIED'), COUNT(*)::INT
 		FROM   plg_org_platform op
@@ -203,6 +215,9 @@ const registrationTaskValue = `LEFT JOIN LATERAL (
 // rest into OTHER, so they stay readable and add up to the same cohort. Sources are
 // compared lower-cased ("Google" and "google" are one).
 const maxUTMSources = 10
+
+// maxRegions bounds the registrations-by-region chart the same way.
+const maxRegions = 10
 
 // otherLabel is the label of the folded remainder of a capped breakdown. A real
 // source that a visitor named the same is kept apart as realOtherLabel, so the

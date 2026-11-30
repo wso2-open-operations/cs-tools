@@ -20,7 +20,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 
-import { useOrganizations, useProducts } from "@features/plg/api/hooks";
+import { useOrganizations } from "@features/plg/api/hooks";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
 import { SUBSCRIPTION_TIERS, type SubscriptionTier, type UserRef } from "@features/plg/api/types";
@@ -49,10 +49,8 @@ const OWNER_FILTER_OPTIONS: UserRef[] = [
 
 export default function OrganizationsPage() {
   const navigate = useNavigate();
-  const { data: products } = useProducts();
 
   const [query, setQuery] = useState("");
-  const [productCode, setProductCode] = useState("");
   const [tier, setTier] = useState("");
   const [ownerId, setOwnerId] = useState("");
   const [ownerRef, setOwnerRef] = useState<UserRef | null>(null);
@@ -71,7 +69,6 @@ export default function OrganizationsPage() {
     () => ({
       filters: {
         query: query.trim() || undefined,
-        productCodes: productCode ? [productCode] : undefined,
         subscriptionTiers: tier ? [tier as SubscriptionTier] : undefined,
         ownerIds: ownerId && ownerId !== "UNASSIGNED" ? [ownerId] : undefined,
         unowned: ownerId === "UNASSIGNED" ? true : undefined,
@@ -80,7 +77,7 @@ export default function OrganizationsPage() {
       sortBy: "registered" as const,
       sortOrder: "desc" as const,
     }),
-    [query, productCode, tier, ownerId, page],
+    [query, tier, ownerId, page],
   );
 
   const { data, isPending, error } = useOrganizations(request);
@@ -107,28 +104,10 @@ export default function OrganizationsPage() {
             <TextField
               fullWidth
               size="small"
-              label="Search by Cloud organisation id, Cloud user id, organisation or email"
+              label="Search by organisation id"
               value={query}
               onChange={(e) => resetTo(setQuery)(e.target.value)}
             />
-          </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-            <TextField
-              select
-              {...selectLabelProps(productCode)}
-              fullWidth
-              size="small"
-              label="Platform"
-              value={productCode}
-              onChange={(e) => resetTo(setProductCode)(e.target.value)}
-            >
-              <MenuItem value="">All platforms</MenuItem>
-              {(products ?? []).map((p) => (
-                <MenuItem key={p.code} value={p.code}>
-                  {p.name}
-                </MenuItem>
-              ))}
-            </TextField>
           </Grid>
           <Grid size={{ xs: 12, sm: 6, md: 2 }}>
             <TextField
@@ -170,7 +149,6 @@ export default function OrganizationsPage() {
             <Button
               onClick={() => {
                 setQuery("");
-                setProductCode("");
                 setTier("");
                 setOwnerId("");
                 // Without this the picker would keep offering the engineer it
@@ -196,7 +174,7 @@ export default function OrganizationsPage() {
               <TableHead>
                 <TableRow>
                   <TableCell>Organisation</TableCell>
-                  <TableCell>Platforms</TableCell>
+                  <TableCell>Entry Vector</TableCell>
                   <TableCell>Registered</TableCell>
                   <TableCell>PLG CS owner</TableCell>
                   <TableCell>Registered email</TableCell>

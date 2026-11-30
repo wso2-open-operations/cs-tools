@@ -5,7 +5,6 @@ import {
   Chip,
   FormControlLabel,
   Grid,
-  MenuItem,
   Stack,
   Switch,
   Table,
@@ -22,12 +21,11 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 
-import { useAcknowledge, useProducts, useRegistrations } from "@features/plg/api/hooks";
+import { useAcknowledge, useRegistrations } from "@features/plg/api/hooks";
 import type { RegistrationItem } from "@features/plg/api/types";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
 import { formatDate, formatRelative } from "@features/plg/utils/format";
-import { selectLabelProps } from "@features/plg/components/selectLabelProps";
 
 const PAGE_SIZE = 25;
 
@@ -42,13 +40,11 @@ const PAGE_SIZE = 25;
  */
 export default function NewRegistrationsPage() {
   const navigate = useNavigate();
-  const { data: products } = useProducts();
   const acknowledge = useAcknowledge();
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
   const [acknowledgeFailure, setAcknowledgeFailure] = useState<Error | null>(null);
 
   const [unacknowledgedOnly, setUnacknowledgedOnly] = useState(true);
-  const [productCode, setProductCode] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
 
@@ -57,11 +53,10 @@ export default function NewRegistrationsPage() {
       unacknowledgedOnly,
       filters: {
         query: query.trim() || undefined,
-        productCodes: productCode ? [productCode] : undefined,
       },
       pagination: { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
     }),
-    [unacknowledgedOnly, query, productCode, page],
+    [unacknowledgedOnly, query, page],
   );
 
   const { data, isPending, error } = useRegistrations(request);
@@ -112,34 +107,13 @@ export default function NewRegistrationsPage() {
             <TextField
               fullWidth
               size="small"
-              label="Search by organisation or email"
+              label="Search by organisation id"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setPage(0);
               }}
             />
-          </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-            <TextField
-              select
-              {...selectLabelProps(productCode)}
-              fullWidth
-              size="small"
-              label="Platform"
-              value={productCode}
-              onChange={(e) => {
-                setProductCode(e.target.value);
-                setPage(0);
-              }}
-            >
-              <MenuItem value="">All platforms</MenuItem>
-              {(products ?? []).map((p) => (
-                <MenuItem key={p.code} value={p.code}>
-                  {p.name}
-                </MenuItem>
-              ))}
-            </TextField>
           </Grid>
           <Grid size={{ xs: 12, sm: 6, md: 5 }}>
             <FormControlLabel
@@ -169,7 +143,7 @@ export default function NewRegistrationsPage() {
               <TableHead>
                 <TableRow>
                   <TableCell>Organisation</TableCell>
-                  <TableCell>Platforms</TableCell>
+                  <TableCell>Entry Vector</TableCell>
                   <TableCell>Registered</TableCell>
                   <TableCell align="right">Action</TableCell>
                   <TableCell padding="checkbox" aria-label="Reveal" />
