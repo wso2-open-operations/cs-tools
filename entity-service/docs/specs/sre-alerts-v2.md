@@ -106,6 +106,9 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - Nothing pages on a FAILED alert or a dead-lettered message beyond the ERROR log.
 - Alerts of one fingerprint are serialized, not strictly ordered: under retries a later alert can be decided first.
 - One AWS region and one Service Bus namespace.
+- An AWS Budgets alert whose text names no account takes the topic's account into its identifier, so two accounts'
+  budgets of one name never share an incident. v1's alert-ingestion leaves the account out there, so for that case
+  the shadow run's fingerprints differ from v1's.
 - A priority alert can sit behind standard alerts already on the topic: there is one topic and no backpressure.
 - The breaker is per replica; each replica finds the outage on its own.
 - A redelivered message whose alerts were already published (a lost ACK) publishes them again; the processor skips

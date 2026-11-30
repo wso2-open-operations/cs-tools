@@ -21,7 +21,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,13 +38,15 @@ import (
 type fakeQueueMessage struct {
 	id, source, contentType string
 	body                    []byte
+	receivedAt, enqueuedOn  time.Time
 }
 
 func (m fakeQueueMessage) ID() string            { return m.id }
 func (m fakeQueueMessage) Body() []byte          { return m.body }
 func (m fakeQueueMessage) ContentType() string   { return m.contentType }
 func (m fakeQueueMessage) Source() string        { return m.source }
-func (m fakeQueueMessage) EnqueuedOn() time.Time { return time.Time{} }
+func (m fakeQueueMessage) EnqueuedOn() time.Time { return m.enqueuedOn }
+func (m fakeQueueMessage) ReceivedAt() time.Time { return m.receivedAt }
 
 // fakeAlertQueue hands out its pending messages, then waits like a long poll until ctx ends.
 type fakeAlertQueue struct {
@@ -252,10 +256,26 @@ func TestAlertConsumer_KeepsUnreadableMessagesAsErrorRows(t *testing.T) {
 	}
 }
 
+// noSleep records the waits a test consumer asks for and returns at once.
+func noSleep(c *AlertConsumer) *[]time.Duration {
+	var slept []time.Duration
+	c.sleep = func(ctx context.Context, d time.Duration) bool {
+		slept = append(slept, d)
+		return ctx.Err() == nil
+	}
+	return &slept
+}
+
 func TestAlertConsumer_GivesTheMessageBackWhenTheDatabaseIsDown(t *testing.T) {
-	store, q := &fakeAlertStore{insertErrs: []error{errors.New("connection refused")}}, newFakeAlertQueue("priority-queue")
+	down := errors.New("connection refused")
+	store, q := &fakeAlertStore{insertErrs: []error{down, down, down, down}}, newFakeAlertQueue("priority-queue")
 	c := newTestConsumer(store, nil, nil, 1)
+	slept := noSleep(c)
 	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m3", source: "prometheus"})
+
+	if len(store.inserts) != 4 || !slices.Equal(*slept, alertStoreRetryDelays) {
+		t.Fatalf("%d store attempts after waits %v; want 4, after %v", len(store.inserts), *slept, alertStoreRetryDelays)
+	}
 
 	completed, abandoned, deadLetters := q.snapshot()
 	if len(completed) != 0 || !slices.Equal(abandoned, []string{"m3"}) || len(deadLetters) != 0 {
@@ -307,7 +327,7 @@ func TestAlertConsumer_AFreeWorkerTakesPriorityFirst(t *testing.T) {
 		priority <- c.hold(ctx, q, domain.AlertTierHigh, fakeQueueMessage{id: id, source: "prometheus"})
 	}
 
-	c.work(ctx, priority, standard, make(chan struct{}, 4))
+	c.work(ctx, priority, standard, alertIntakeTokens{high: make(chan struct{}, 4), standard: make(chan struct{}, 4)})
 
 	var order []domain.AlertTier
 	for _, rows := range store.inserts {
@@ -523,5 +543,80 @@ func TestAlertConsumer_ReceiversWaitWhileTheBreakerIsOpen(t *testing.T) {
 	q.mu.Unlock()
 	if len(slept) != 1 || slept[0] <= 0 || left != 1 {
 		t.Fatalf("slept %v with %d message(s) left; want one pause and nothing received while the breaker is open", slept, left)
+	}
+}
+
+func TestAlertConsumer_RetriesABriefDatabaseFailureWhileHoldingTheMessage(t *testing.T) {
+	store, q := &fakeAlertStore{insertErrs: []error{errors.New("connection reset")}}, newFakeAlertQueue("priority-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	slept := noSleep(c)
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m6", source: "prometheus"})
+
+	completed, abandoned, _ := q.snapshot()
+	if !slices.Equal(completed, []string{"m6"}) || len(abandoned) != 0 || len(store.inserts) != 2 || !slices.Equal(*slept, alertStoreRetryDelays[:1]) {
+		t.Fatalf("completed %v, abandoned %v, %d attempts after %v; want m6 stored on the retry and completed", completed, abandoned, len(store.inserts), *slept)
+	}
+}
+
+func TestAlertConsumer_DoesNotRetryARefusal(t *testing.T) {
+	refused := &pgconn.PgError{Code: "23514", Message: "check constraint"}
+	store, q := &fakeAlertStore{insertErrs: []error{refused}}, newFakeAlertQueue("priority-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	slept := noSleep(c)
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m7", source: "prometheus"})
+
+	if len(*slept) != 0 {
+		t.Fatalf("waited %v before the error row; a refusal fails the same way every time and is not retried", *slept)
+	}
+}
+
+func TestAlertConsumer_ReceivedOnPrefersTheGatewayTimeThenTheQueueTime(t *testing.T) {
+	c := newTestConsumer(&fakeAlertStore{}, nil, nil, 1)
+	gateway := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	queue := gateway.Add(90 * time.Second)
+	cases := map[string]struct {
+		msg  fakeQueueMessage
+		want time.Time
+	}{
+		"gateway time":         {fakeQueueMessage{receivedAt: gateway, enqueuedOn: queue}, gateway},
+		"queue time":           {fakeQueueMessage{enqueuedOn: queue}, queue},
+		"neither: local clock": {fakeQueueMessage{}, testAlertReceivedOn.UTC()},
+	}
+	for name, tc := range cases {
+		if got := c.receivedOn(tc.msg); !got.Equal(tc.want) {
+			t.Errorf("%s: receivedOn = %s, want %s", name, got, tc.want)
+		}
+	}
+}
+
+func TestStorableAlert_CleansEveryTextField(t *testing.T) {
+	var a model.Alert
+	v := reflect.ValueOf(&a).Elem()
+	for i := range v.NumField() {
+		if v.Field(i).Kind() == reflect.String {
+			v.Field(i).SetString("a\x00b\xffc")
+		}
+	}
+	got := reflect.ValueOf(storableAlert(a))
+	for i := range got.NumField() {
+		if f := got.Field(i); f.Kind() == reflect.String && f.String() != "ab\uFFFDc" {
+			t.Errorf("%s = %q, want NUL dropped and invalid UTF-8 replaced", got.Type().Field(i).Name, f.String())
+		}
+	}
+	body, err := json.Marshal(storableAlert(model.Alert{Description: "cpu\x00 high"}))
+	if err != nil || strings.Contains(string(body), `\u0000`) {
+		t.Fatalf("stored alert %s (%v) still carries a NUL, which jsonb refuses", body, err)
+	}
+}
+
+func TestAlertConsumer_EachTierHasItsOwnIntakeTokensWhenBothAreConfigured(t *testing.T) {
+	p, s := newFakeAlertQueue("priority-queue"), newFakeAlertQueue("standard-queue")
+	both := newTestConsumer(&fakeAlertStore{}, []AlertQueue{p}, []AlertQueue{s}, 3).intakeTokens()
+	if both.high == both.standard || len(both.high) != 3 || len(both.standard) != 3 {
+		t.Fatalf("both tiers: high %d, standard %d, shared %v; want 3 each, separate", len(both.high), len(both.standard), both.high == both.standard)
+	}
+	one := newTestConsumer(&fakeAlertStore{}, nil, []AlertQueue{s}, 3).intakeTokens()
+	if one.high != one.standard || len(one.standard) != 6 {
+		t.Fatalf("standard only: %d tokens, shared %v; want all 6 for the one tier", len(one.standard), one.high == one.standard)
 	}
 }

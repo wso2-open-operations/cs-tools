@@ -445,8 +445,13 @@ Design, decisions, limits and phase 2: `docs/specs/sre-alerts-v2.md`. Wired in `
 from `routes.go` after the incident service is fully built, and stopped first in `closePublishers`.
 
 - **Consumer** (`service/alert_consumer.go`; adapters `internal/alertqueue/servicebus`, `internal/alertqueue/sqs`).
-  Receivers long-poll every configured queue; a free worker takes a priority message before a standard one. A held
-  message's lock (Service Bus) or visibility (SQS) is renewed every 20 s until it is settled. The `source` message
+  Receivers long-poll every configured queue; a free worker takes a priority message before a standard one. Intake
+  is bounded by 2 × `ALERT_CONSUMER_CONCURRENCY` tokens; with queues in both tiers each tier has its own half
+  (`alertIntakeTokens`), so a standard long poll on an empty queue never holds the capacity a priority message needs.
+  An SQS receive has a deadline (`receiveTimeout`, the 20 s poll plus 20 s), so a stalled connection gives its tokens
+  back. A held message's lock (Service Bus) or visibility (SQS) is renewed every 20 s until it is settled. An alert's
+  `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
+  survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
   retired). Each alert becomes a row with its fingerprint; the message's raw body is kept on its first row. A message
   with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The
@@ -455,8 +460,11 @@ from `routes.go` after the incident service is fully built, and stopped first in
   a failed publish gives it back for redelivery, which stores nothing new and publishes again. After 3 failed
   publishes in a row the breaker (`alertPublishBreaker`) pauses every receiver, 1 s doubling to 30 s, so an Event Hub
   outage keeps messages in the queues instead of using up their delivery count; a success closes it. An error row
-  needs no publish and is completed at once. Rows the database refuses become one `StoreRefused` error row, and only
-  if even that is refused is the message dead-lettered.
+  needs no publish and is completed at once. A failed store is retried while the message is held (0.5 s, 1 s, 2 s,
+  `alertStoreRetryDelays`), so a database blip costs no delivery; a refusal is not retried. Stored text is cleaned of
+  NUL characters and invalid UTF-8 (`storableAlert`; the fingerprint and raw body are taken as received), so one bad
+  field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
+  and only if even that is refused is the message dead-lettered.
 - **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
   writer uses the system identity. The stored message id is `<queue>/<message id>`, unique with the alert's index, so a
   redelivery stores nothing.

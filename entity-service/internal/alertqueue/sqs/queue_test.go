@@ -19,6 +19,7 @@ package sqs
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -26,15 +27,20 @@ import (
 )
 
 type fakeAPI struct {
-	receive    *awssqs.ReceiveMessageInput
-	messages   []types.Message
-	deleted    []string
-	visibility map[string]int32
-	sent       []*awssqs.SendMessageInput
+	receive *awssqs.ReceiveMessageInput
+	// receiveDeadline is how long the Receive's context had left when ReceiveMessage was called; zero means none.
+	receiveDeadline time.Duration
+	messages        []types.Message
+	deleted         []string
+	visibility      map[string]int32
+	sent            []*awssqs.SendMessageInput
 }
 
-func (f *fakeAPI) ReceiveMessage(_ context.Context, in *awssqs.ReceiveMessageInput, _ ...func(*awssqs.Options)) (*awssqs.ReceiveMessageOutput, error) {
+func (f *fakeAPI) ReceiveMessage(ctx context.Context, in *awssqs.ReceiveMessageInput, _ ...func(*awssqs.Options)) (*awssqs.ReceiveMessageOutput, error) {
 	f.receive = in
+	if d, ok := ctx.Deadline(); ok {
+		f.receiveDeadline = time.Until(d)
+	}
 	return &awssqs.ReceiveMessageOutput{Messages: f.messages}, nil
 }
 
@@ -126,5 +132,31 @@ func TestQueue_DeadLetterWithoutADeadLetterQueueGivesTheMessageBack(t *testing.T
 	}
 	if len(api.sent) != 0 || len(api.deleted) != 0 || api.visibility["r1"] != 0 {
 		t.Fatalf("sent %d, deleted %v, visibility %d; want it given back for the redrive policy", len(api.sent), api.deleted, api.visibility["r1"])
+	}
+}
+
+func TestQueue_ReceiveHasADeadlineBeyondTheLongPoll(t *testing.T) {
+	api := &fakeAPI{visibility: map[string]int32{}}
+	q := NewQueue(api, "https://sqs.us-east-1.amazonaws.com/000000000000/q", "")
+	if _, err := q.Receive(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if api.receiveDeadline <= waitSeconds*time.Second || api.receiveDeadline > receiveTimeout {
+		t.Fatalf("receive deadline in %s, want one past the %ds long poll and at most %s", api.receiveDeadline, waitSeconds, receiveTimeout)
+	}
+}
+
+func TestMessage_ReceivedAtIsTheGatewaysTime(t *testing.T) {
+	attr := func(v string) map[string]types.MessageAttributeValue {
+		return map[string]types.MessageAttributeValue{"received_at": {DataType: aws.String("String"), StringValue: aws.String(v)}}
+	}
+	want := time.Date(2026, 11, 30, 6, 30, 0, 123_000_000, time.UTC)
+	if got := (message{types.Message{MessageAttributes: attr("2026-11-30T12:00:00.123+05:30")}}).ReceivedAt(); !got.Equal(want) {
+		t.Errorf("ReceivedAt = %s, want %s", got, want)
+	}
+	for _, m := range []message{{types.Message{MessageAttributes: attr("yesterday")}}, {types.Message{}}} {
+		if got := m.ReceivedAt(); !got.IsZero() {
+			t.Errorf("ReceivedAt = %s, want zero for a missing or unreadable received_at", got)
+		}
 	}
 }

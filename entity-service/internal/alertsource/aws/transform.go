@@ -108,7 +108,8 @@ func Transform(raw []byte, cfg Config, tagger BudgetTagFetcher) (Alert, error) {
 	alarmDesc := map[string]any{}
 	if adRaw := strings.TrimSpace(utils.Str(messageObj, "AlarmDescription")); adRaw != "" {
 		var parsed map[string]any
-		if err := jsonnum.Unmarshal([]byte(adRaw), &parsed); err == nil {
+		// "null" decodes without error into a nil map; keep the empty one, so the recovery below can still set severity.
+		if err := jsonnum.Unmarshal([]byte(adRaw), &parsed); err == nil && parsed != nil {
 			alarmDesc = parsed
 		}
 	}

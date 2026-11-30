@@ -40,6 +40,9 @@ import (
 const (
 	waitSeconds       = 20
 	visibilitySeconds = 60
+	// receiveTimeout bounds one whole Receive: the long poll plus room for the reply and the SDK's own retries, so a
+	// connection that stalls cannot keep the receiver (and the intake tokens it holds) waiting forever.
+	receiveTimeout    = (waitSeconds + 20) * time.Second
 	lockRenewInterval = 20 * time.Second
 )
 
@@ -119,6 +122,8 @@ func (q *Queue) Name() string { return q.name }
 
 // Receive long-polls up to waitSeconds and returns up to max messages (SQS gives at most 10).
 func (q *Queue) Receive(ctx context.Context, limit int) ([]alertqueue.Message, error) {
+	ctx, cancel := context.WithTimeout(ctx, receiveTimeout)
+	defer cancel()
 	out, err := q.api.ReceiveMessage(ctx, &awssqs.ReceiveMessageInput{
 		QueueUrl:                    aws.String(q.url),
 		MaxNumberOfMessages:         int32(min(max(limit, 1), 10)), // #nosec G115 -- between 1 and 10
@@ -219,6 +224,13 @@ func (m message) Source() string {
 		return aws.ToString(v.StringValue)
 	}
 	return ""
+}
+
+func (m message) ReceivedAt() time.Time {
+	if v, ok := m.m.MessageAttributes[alertqueue.ReceivedAtProperty]; ok {
+		return alertqueue.ParseReceivedAt(aws.ToString(v.StringValue))
+	}
+	return time.Time{}
 }
 
 func (m message) EnqueuedOn() time.Time {

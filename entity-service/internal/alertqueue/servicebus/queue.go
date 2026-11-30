@@ -148,6 +148,17 @@ func (m message) Source() string {
 	return fmt.Sprint(v)
 }
 
+func (m message) ReceivedAt() time.Time {
+	switch v := m.m.ApplicationProperties[alertqueue.ReceivedAtProperty].(type) {
+	case time.Time:
+		return v.UTC()
+	case string:
+		return alertqueue.ParseReceivedAt(v)
+	default:
+		return time.Time{}
+	}
+}
+
 func (m message) EnqueuedOn() time.Time {
 	if m.m.EnqueuedTime == nil {
 		return time.Time{}

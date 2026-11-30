@@ -20,6 +20,7 @@ package alertqueue
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -34,6 +35,9 @@ type Message interface {
 	Source() string
 	// EnqueuedOn is when the queue accepted the message; zero when the queue does not say.
 	EnqueuedOn() time.Time
+	// ReceivedAt is when the gateway accepted the request (its ReceivedAtProperty); zero when the gateway did not say
+	// or the value is not an RFC 3339 time. Unlike EnqueuedOn it survives a redelivery and a re-send.
+	ReceivedAt() time.Time
 }
 
 // Queue is one cloud queue of one tier.
@@ -59,3 +63,15 @@ type Queue interface {
 // SourceProperty is the message property (Service Bus application property, SQS message attribute) the gateways set
 // to the alert's source route.
 const SourceProperty = "source"
+
+// ReceivedAtProperty is the message property the gateways set to when they accepted the request, in RFC 3339.
+const ReceivedAtProperty = "received_at"
+
+// ParseReceivedAt reads a ReceivedAtProperty value; zero when it is empty or not an RFC 3339 time.
+func ParseReceivedAt(raw string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw))
+	if err != nil {
+		return time.Time{}
+	}
+	return t.UTC()
+}
