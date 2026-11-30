@@ -31,6 +31,9 @@ const TAB = {
   tz3:     'Shared TZ3 - ',
 };
 
+// Suffix of a tab still being written; it takes its real name only when complete.
+const STAGING = ' (generating)';
+
 const ELIG_ROT = 'Rotation-eligible';
 const ELIG_CE  = 'Customer-Engagement-only';
 const LEAVE_TYPES = ['Annual', 'Lieu Leave', 'Leave'];
@@ -74,6 +77,8 @@ function onOpen() {
     .addItem('Generate next Shared TZ3 month', 'generateSharedTZ3')
     .addSeparator()
     .addItem('Generate next month for ALL', 'generateAll')
+    .addSeparator()
+    .addItem('Extend Leaves tab (keeps every mark)', 'buildLeavesTab')
     .addToUi();
 }
 
@@ -178,10 +183,15 @@ function rosterTable_(R, team, c0) {
 // ===========================================================================
 function buildLeavesTab() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName(TAB.leaves);
-  const existing = sh ? snapshotLeaves_(sh) : {};
-  if (sh) ss.deleteSheet(sh);
-  sh = ss.insertSheet(TAB.leaves, 1);
+  const old = ss.getSheetByName(TAB.leaves);
+  // A snapshot that fails throws, so the old tab and its marks are never lost.
+  const existing = old ? snapshotLeaves_(old) : {};
+  // Build the new tab under a staging name; the old one is replaced only once
+  // every write has succeeded. A staging tab left by a failed run is discarded.
+  const stagingName = TAB.leaves + STAGING;
+  const stale = ss.getSheetByName(stagingName);
+  if (stale) ss.deleteSheet(stale);
+  const sh = ss.insertSheet(stagingName);
 
   const months = leavesRange_(ss);
   const cols = daysOf_(months);
@@ -251,6 +261,12 @@ function buildLeavesTab() {
   sh.setRowHeights(1, lastRow, SIZE.lvRow);
   if (sepRow) sh.setRowHeight(sepRow, 10);              // thin strip
   sh.setFrozenRows(3); sh.setFrozenColumns(1);
+
+  SpreadsheetApp.flush();
+  if (old) ss.deleteSheet(old);
+  sh.setName(TAB.leaves);
+  ss.setActiveSheet(sh);
+  ss.moveActiveSheet(2);
 }
 
 // ===========================================================================
@@ -279,6 +295,8 @@ function genTeam_(team, prefix, silent) {
     return '(no eligible ' + team + ' day pool)';
   }
   const t = nextMonthFor_(ss, prefix);
+  const gap = leavesGap_(ss, t.year, t.month);
+  if (gap) { if (!silent) SpreadsheetApp.getUi().alert(gap); return '(not generated: ' + gap + ')'; }
   writeTeamMonth_(ss, team, prefix, t.year, t.month, roster, leaves);
   const label = monthName_(t.month) + ' ' + t.year;
   if (!silent) SpreadsheetApp.getUi().alert('Generated ' + team + ' rotation for ' + label + '.');
@@ -293,11 +311,32 @@ function genNight_(silent) {
     return '(no NLK engineers)';
   }
   const t = nextMonthFor_(ss, TAB.tz3);
+  const gap = leavesGap_(ss, t.year, t.month);
+  if (gap) { if (!silent) SpreadsheetApp.getUi().alert(gap); return '(not generated: ' + gap + ')'; }
   writeNightMonth_(ss, t.year, t.month, night, leaves);
   const label = monthName_(t.month) + ' ' + t.year;
   if (!silent) SpreadsheetApp.getUi().alert('Generated Shared TZ3 rotation for ' + label + '.');
   return label;
 }
+// A month is generated only once the Leaves tab has every one of its days and
+// the first three of the next (the Mon+Tue lieu leave a month-end weekend earns
+// can fall there), so leave for it can be marked first and earned leave always
+// has a cell. Returns why not, or '' when it is covered.
+function leavesGap_(ss, year, month) {
+  const sh = ss.getSheetByName(TAB.leaves);
+  const label = monthName_(month) + ' ' + year;
+  if (!sh) return 'There is no "' + TAB.leaves + '" tab, so leave for ' + label + ' cannot be checked.';
+  const cols = leaveColumns_(sh.getDataRange().getValues());
+  const nd = daysInMonth_(year, month);
+  for (let d = 1; d <= nd + 3; d++) {
+    if (!cols[isoStr_(new Date(year, month - 1, d))]) {
+      return 'The "' + TAB.leaves + '" tab does not cover ' + label + ' yet. Run "ABT Rotation > Extend Leaves tab", ' +
+             'mark the leave for ' + label + ', then generate again.';
+    }
+  }
+  return '';
+}
+
 function nextMonthFor_(ss, prefix) {
   const now = new Date(); let y = now.getFullYear(), m = now.getMonth() + 1;
   for (let i = 0; i < 120; i++) {
@@ -397,9 +436,11 @@ function buildTeamSchedule_(year, month, roster, leaves) {
     ['TZ1','TZ2'].forEach(tz => {
       const pool = wp[tz].pool, cr = wp[tz].cr;
 
-      // CR pair — fixed for the entire week (chosen from engineers free that week)
-      s[tz].CR1[d] = cr[0];
-      s[tz].CR2[d] = cr[1];
+      // CR pair — fixed for the entire week (chosen from engineers free that week).
+      // When nobody is free all week the pair falls back to the pool, so a CR on
+      // leave that day is left out of the day rather than shown on their leave.
+      s[tz].CR1[d] = cr[0] && !onLeave(cr[0], iso) ? cr[0] : '';
+      s[tz].CR2[d] = cr[1] && !onLeave(cr[1], iso) ? cr[1] : '';
 
       // L2 — one of the CR pair, rotated daily (fall back to the other if on leave)
       let li = (wi + dow) % 2, l2 = cr[li];
@@ -471,10 +512,10 @@ function weekendPick_(pool, leaves, year, month, d, dow) {
 function writeTeamMonth_(ss, team, prefix, year, month, roster, leaves) {
   const name = prefix + monthName_(month) + ' ' + year;
   if (ss.getSheetByName(name)) return;
-  const sh = ss.insertSheet(name);
   const nd = daysInMonth_(year, month), C0 = 3;
   const s = buildTeamSchedule_(year, month, roster, leaves);
-  applyLieuToLeavesTab_(ss, s.lieu);                      // mark earned Lieu Leave on the Leaves tab
+  const lieuCells = planLieu_(ss, s.lieu);                // checks every earned mark has a cell, before any write
+  const sh = stagingSheet_(ss, name);
   const R = new Renderer();
   header_(R, year, month, nd, team + ' — ' + monthName_(month) + ' ' + year);
 
@@ -523,15 +564,16 @@ function writeTeamMonth_(ss, team, prefix, year, month, roster, leaves) {
 
   R.flush(sh, C0, nd);
   finishGrid_(sh, R.maxR, nd, C0);
+  publish_(ss, sh, name, lieuCells);
 }
 
 function writeNightMonth_(ss, year, month, night, leaves) {
   const name = TAB.tz3 + monthName_(month) + ' ' + year;
   if (ss.getSheetByName(name)) return;
-  const sh = ss.insertSheet(name);
   const nd = daysInMonth_(year, month), C0 = 3;
   const s = buildNightSchedule_(year, month, night, leaves);
-  applyLieuToLeavesTab_(ss, s.lieu);                      // mark earned Lieu Leave on the Leaves tab
+  const lieuCells = planLieu_(ss, s.lieu);                // checks every earned mark has a cell, before any write
+  const sh = stagingSheet_(ss, name);
   const R = new Renderer();
   header_(R, year, month, nd, 'Shared TZ3 (NLK) — ' + monthName_(month) + ' ' + year);
 
@@ -569,6 +611,23 @@ function writeNightMonth_(ss, year, month, night, leaves) {
 
   R.flush(sh, C0, nd);
   finishGrid_(sh, R.maxR, nd, C0);
+  publish_(ss, sh, name, lieuCells);
+}
+
+// A month is rendered under a staging name and takes its real name only once
+// complete, so a failed run never leaves a tab that makes nextMonthFor_() skip
+// the month. A staging tab left by an earlier failed run is discarded.
+function stagingSheet_(ss, name) {
+  const stale = ss.getSheetByName(name + STAGING);
+  if (stale) ss.deleteSheet(stale);
+  return ss.insertSheet(name + STAGING);
+}
+// Marks the earned Lieu Leave, then gives the tab its real name. A retry after a
+// failure here is safe: a mark already written reads as leave and is not added again.
+function publish_(ss, sh, name, lieuCells) {
+  applyLieuToLeavesTab_(ss, lieuCells);
+  SpreadsheetApp.flush();
+  sh.setName(name);
 }
 
 function header_(R, year, month, nd, title) {
@@ -652,31 +711,52 @@ function fontFor_(hex) {
 function readRoster_(ss, team) {
   return rosterFromSheet_(ss)[team] || [];
 }
-// Writes 'Lieu Leave' marks (earned by weekend on-call) onto the Leaves tab so
-// they are visible, coloured by the existing conditional formatting, and picked
-// up by readLeaves_() when later months are generated. Existing cell values
-// (e.g. Annual) are never overwritten. Dates whose column does not exist on the
-// Leaves tab (beyond its last month) are skipped.
-function applyLieuToLeavesTab_(ss, lieu) {
-  if (!lieu || !lieu.length) return;
-  const sh = ss.getSheetByName(TAB.leaves);
-  if (!sh) return;
-  const v = sh.getDataRange().getValues(), bands = v[0], dayRow = v[2];
-  const colByIso = {}; let cm = null, cy = null;
+// The Leaves tab's column (1-based) for each ISO date, read from its month band
+// (row 1) and day numbers (row 3).
+function leaveColumns_(v) {
+  const bands = v[0] || [], dayRow = v[2] || [], colByIso = {};
+  let cm = null, cy = null;
   for (let c = 1; c < bands.length; c++) {
     const b = bands[c];
     if (b) {
-      if (b instanceof Date) { cm = b.getMonth() + 1; cy = b.getFullYear(); }
+      if (b instanceof Date) { cm = b.getMonth() + 1; cy = b.getFullYear(); }   // Sheets coerced "June 2026" → a date
       else { const p = String(b).trim().split(/\s+/); cm = monthIdx_(p[0]); cy = parseInt(p[1], 10); }
     }
     if (cm && dayRow[c]) colByIso[isoStr_(new Date(cy, cm - 1, dayRow[c]))] = c + 1;
   }
+  return colByIso;
+}
+
+// Where each 'Lieu Leave' mark (earned by weekend on-call) goes on the Leaves
+// tab. Throws, before anything is written, if a mark has no cell (an engineer
+// not on the tab, or a date beyond it), so earned leave is never dropped; a
+// cell already holding a value (e.g. Annual) is left as it is.
+function planLieu_(ss, lieu) {
+  if (!lieu || !lieu.length) return [];
+  const sh = ss.getSheetByName(TAB.leaves);
+  if (!sh) throw new Error('There is no "' + TAB.leaves + '" tab to mark the earned Lieu Leave on.');
+  const v = sh.getDataRange().getValues(), colByIso = leaveColumns_(v);
   const rowByName = {};
   for (let r = 3; r < v.length; r++) { const nm = String(v[r][0] || '').trim(); if (nm && !(nm in rowByName)) rowByName[nm] = r + 1; }
+  const missing = [], cells = [];
   lieu.forEach(function (x) {
     const rr = rowByName[x.name], cc = colByIso[x.iso];
-    if (rr && cc && !v[rr - 1][cc - 1]) sh.getRange(rr, cc).setValue('Lieu Leave');
+    if (!rr || !cc) { missing.push(x.name + ' on ' + x.iso); return; }
+    if (!v[rr - 1][cc - 1]) cells.push({ r: rr, c: cc });
   });
+  if (missing.length) {
+    throw new Error('Earned Lieu Leave has no cell on the "' + TAB.leaves + '" tab: ' + missing.join(', ') +
+                    '. Run "ABT Rotation > Extend Leaves tab", then generate again.');
+  }
+  return cells;
+}
+
+// Writes the planned 'Lieu Leave' marks, so they are visible, coloured by the
+// existing conditional formatting, and picked up by readLeaves_() later.
+function applyLieuToLeavesTab_(ss, cells) {
+  if (!cells || !cells.length) return;
+  const sh = ss.getSheetByName(TAB.leaves);
+  cells.forEach(function (x) { sh.getRange(x.r, x.c).setValue('Lieu Leave'); });
 }
 
 function readLeaves_(ss) {
@@ -686,25 +766,18 @@ function readLeaves_(ss) {
   Object.keys(snap).forEach(n => Object.keys(snap[n]).forEach(iso => set.add(n + '|' + iso)));
   return set;
 }
+// Every leave mark on the Leaves tab, by name then ISO date. A failed read is
+// not caught: an empty result would let a rebuild drop every mark and let
+// generation schedule people who are on leave.
 function snapshotLeaves_(sh) {
-  const out = {};
-  try {
-    const v = sh.getDataRange().getValues(), dayRow = v[2], bands = v[0], colIso = [];
-    let cm = null, cy = null;
-    for (let c = 1; c < bands.length; c++) {
-      const b = bands[c];
-      if (b) {
-        if (b instanceof Date) { cm = b.getMonth() + 1; cy = b.getFullYear(); }   // Sheets coerced "June 2026" → a date
-        else { const p = String(b).trim().split(/\s+/); cm = monthIdx_(p[0]); cy = parseInt(p[1], 10); }
-      }
-      if (cm && dayRow[c]) colIso[c] = isoStr_(new Date(cy, cm - 1, dayRow[c]));
-    }
-    for (let r = 3; r < v.length; r++) {
-      const nm = String(v[r][0] || '').trim(); if (!nm) continue;
-      out[nm] = {};
-      for (let c = 1; c < v[r].length; c++) if (v[r][c] && colIso[c]) out[nm][colIso[c]] = v[r][c];
-    }
-  } catch (e) {}
+  const out = {}, v = sh.getDataRange().getValues(), colIso = [];
+  const colByIso = leaveColumns_(v);
+  Object.keys(colByIso).forEach(iso => { colIso[colByIso[iso] - 1] = iso; });
+  for (let r = 3; r < v.length; r++) {
+    const nm = String(v[r][0] || '').trim(); if (!nm) continue;
+    out[nm] = out[nm] || {};
+    for (let c = 1; c < v[r].length; c++) if (v[r][c] && colIso[c]) out[nm][colIso[c]] = v[r][c];
+  }
   return out;
 }
 function allEngineers_(ss) {
@@ -716,6 +789,12 @@ function leavesRange_(ss) {
   let endY = startY, endM = 12;
   const latest = latestRotationMonth_(ss);
   if (latest && (latest.year * 12 + latest.month) > (endY * 12 + endM)) { endY = latest.year; endM = latest.month; }
+  // Reach the month after the next one any rotation will generate, so its leave
+  // can be marked before it is generated (and its month-end lieu has a cell).
+  [TAB.artemis, TAB.apollo, TAB.tz3].forEach(p => {
+    const n = nextMonthFor_(ss, p), k = n.year * 12 + n.month + 1;
+    if (k > endY * 12 + endM) { endY = Math.floor((k - 1) / 12); endM = ((k - 1) % 12) + 1; }
+  });
   const out = []; let y = startY, m = startM;
   while (y * 12 + m <= endY * 12 + endM) { out.push({ year:y, month:m }); m++; if (m > 12) { m = 1; y++; } }
   return out;
@@ -724,6 +803,7 @@ function latestRotationMonth_(ss) {
   let best = null;
   ss.getSheets().forEach(sh => {
     const n = sh.getName();
+    if (n.slice(-STAGING.length) === STAGING) return;     // a month still being written
     [TAB.artemis, TAB.apollo, TAB.tz3].forEach(p => {
       if (n.indexOf(p) === 0) {
         const rest = n.substring(p.length).trim().split(' ');
