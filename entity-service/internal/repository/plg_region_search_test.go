@@ -156,6 +156,27 @@ func TestDashboardRegistrationsByRegion(t *testing.T) {
 		t.Errorf("rows add up to %d, want the 14 entry registrations", sum)
 	}
 
+	// The trend draws the day's total, then the 5 busiest regions and one OTHER line for the rest.
+	tr := got.RegistrationsOverTime
+	if len(tr.Series) != 1+maxTrendRegions+1 {
+		t.Fatalf("trend series = %d (%+v), want the total, %d regions and OTHER", len(tr.Series), tr.Series, maxTrendRegions)
+	}
+	if tr.Series[0].Label != "Choreo Cloud Registrations" || tr.Series[1].Label != "r01" || tr.Series[len(tr.Series)-1].Label != realOtherRegionLabel {
+		t.Errorf("trend series order = %v", []string{tr.Series[0].Label, tr.Series[1].Label, tr.Series[len(tr.Series)-1].Label})
+	}
+	for i := range tr.Buckets {
+		parts := 0
+		for _, s := range tr.Series[1:] {
+			parts += s.Counts[i]
+		}
+		if parts != tr.Series[0].Counts[i] {
+			t.Errorf("%s: region lines add up to %d, total is %d", tr.Buckets[i], parts, tr.Series[0].Counts[i])
+		}
+	}
+	if day := base.Format("2006-01-02"); tr.Series[0].Counts[1] != 14 || tr.Buckets[1] != day {
+		t.Errorf("trend on %s = %v, want 14 entry registrations", day, tr.Series[0].Counts)
+	}
+
 	// NOT_RECORDED is a row of its own when there is room for it: narrow the window to the unrecorded signup.
 	nf, nt := base.Add(13*time.Hour-time.Minute), base.Add(13*time.Hour+time.Minute)
 	only, err := NewAnalyticsRepository(pool).Dashboard(ctx, domain.AnalyticsRange{From: &nf, To: &nt})

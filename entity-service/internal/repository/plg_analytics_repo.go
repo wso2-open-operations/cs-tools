@@ -110,18 +110,47 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 	}
 
 	// One point per UTC day across the period, zeros included, counting each
-	// organisation once (its entry registration) so the line is the day's signups.
+	// organisation once (its entry registration). The first series is the day's
+	// total; then one per region (the busiest maxTrendRegions, the rest as one OTHER line).
 	if out.RegistrationsOverTime, err = r.timeSeries(ctx, `
-		SELECT TO_CHAR(d.day, 'YYYY-MM-DD'), 'Choreo Cloud Registrations', COALESCE(c.n, 0)::INT
-		FROM   generate_series(($1::timestamptz AT TIME ZONE 'UTC')::date,
-		                       ($2::timestamptz AT TIME ZONE 'UTC')::date,
-		                       INTERVAL '1 day') AS d (day)
-		LEFT   JOIN (SELECT (op.registered_on AT TIME ZONE 'UTC')::date AS day, COUNT(*) AS n
-		             FROM   plg_org_platform op
-		             WHERE  op.registered_on BETWEEN $1 AND $2
-		               `+entryRegistrationOnly+`
-		             GROUP  BY 1) c ON c.day = d.day::date
-		ORDER  BY d.day`, from, to); err != nil {
+		WITH days AS (
+		    SELECT d.day::date AS day
+		    FROM   generate_series(($1::timestamptz AT TIME ZONE 'UTC')::date,
+		                           ($2::timestamptz AT TIME ZONE 'UTC')::date,
+		                           INTERVAL '1 day') AS d (day)
+		), reg AS (
+		    SELECT (op.registered_on AT TIME ZONE 'UTC')::date AS day,
+		           COALESCE(NULLIF(LOWER(TRIM(m.region)), ''), 'NOT_RECORDED') AS region
+		    FROM   plg_org_platform op
+		    LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
+		    WHERE  op.registered_on BETWEEN $1 AND $2
+		           `+entryRegistrationOnly+`
+		), top AS (
+		    SELECT region, ROW_NUMBER() OVER (ORDER BY COUNT(*) DESC, region)::INT AS rank
+		    FROM   reg GROUP BY region ORDER BY 2 LIMIT $3::INT
+		), lines AS (
+		    SELECT region AS label, rank FROM top
+		    UNION ALL
+		    SELECT $4::TEXT, $3::INT + 1
+		    WHERE  EXISTS (SELECT 1 FROM reg WHERE region NOT IN (SELECT region FROM top))
+		), tagged AS (
+		    SELECT day, COALESCE((SELECT t.region FROM top t WHERE t.region = reg.region),
+		                         $4::TEXT) AS label
+		    FROM   reg
+		), per_line AS (
+		    SELECT day, label, COUNT(*)::INT AS n FROM tagged GROUP BY day, label
+		), per_day AS (
+		    SELECT day, COUNT(*)::INT AS n FROM reg GROUP BY day
+		)
+		SELECT bucket, label, n FROM (
+		    SELECT d.day, TO_CHAR(d.day, 'YYYY-MM-DD') AS bucket, 'Choreo Cloud Registrations' AS label,
+		           COALESCE(p.n, 0) AS n, 0 AS rank
+		    FROM   days d LEFT JOIN per_day p ON p.day = d.day
+		    UNION ALL
+		    SELECT d.day, TO_CHAR(d.day, 'YYYY-MM-DD'), l.label, COALESCE(p.n, 0), l.rank
+		    FROM   days d CROSS JOIN lines l
+		    LEFT   JOIN per_line p ON p.day = d.day AND p.label = l.label
+		) x ORDER BY rank, day`, from, to, maxTrendRegions, realOtherRegionLabel); err != nil {
 		return nil, err
 	}
 
@@ -218,6 +247,9 @@ const maxUTMSources = 10
 
 // maxRegions bounds the registrations-by-region chart the same way.
 const maxRegions = 10
+
+// maxTrendRegions is how many regions the registration trend draws as their own lines.
+const maxTrendRegions = 5
 
 // otherLabel is the label of the folded remainder of a capped breakdown. A real
 // value that a visitor named the same is kept apart under its breakdown's own
@@ -331,8 +363,8 @@ func (r *analyticsRepository) countBy(ctx context.Context, q string, from, to ti
 
 // timeSeries runs a (bucket, series, count) query and pivots it onto the shared
 // bucket axis the charts expect.
-func (r *analyticsRepository) timeSeries(ctx context.Context, q string, from, to time.Time) (domain.TimeSeries, error) {
-	rows, err := r.db.Query(ctx, q, from, to)
+func (r *analyticsRepository) timeSeries(ctx context.Context, q string, from, to time.Time, extra ...any) (domain.TimeSeries, error) {
+	rows, err := r.db.Query(ctx, q, append([]any{from, to}, extra...)...)
 	if err != nil {
 		return domain.TimeSeries{}, fmt.Errorf("analytics time series: %w", err)
 	}

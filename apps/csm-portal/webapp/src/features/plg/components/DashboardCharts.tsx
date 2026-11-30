@@ -1,7 +1,7 @@
 import { Grid, Stack, useTheme } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
 
-import type { CountByLabel, DashboardAnalytics } from "@features/plg/api/types";
+import type { CountByLabel, DashboardAnalytics, TimeSeries } from "@features/plg/api/types";
 import {
   CountBarChart,
   DonutChart,
@@ -30,6 +30,12 @@ function readable<T extends { label: string }>(rows: T[]): T[] {
   return rows.map((r) => (PLACEHOLDERS.has(r.label) ? { ...r, label: humanizeEnum(r.label) } : r));
 }
 
+/** The trend's first line is the total; each other line is a region, read as words. */
+function trendSeries(data: TimeSeries): TimeSeries {
+  const [total, ...regions] = data.series;
+  return { ...data, series: total ? [total, ...readable(regions)] : [] };
+}
+
 /**
  * The PLG overview's charts. `data` is optional so each card shows its own
  * loading block. Qualified means the validation's eligibility outcome; a
@@ -49,7 +55,7 @@ export function DashboardCharts({ data }: { data?: DashboardAnalytics }): JSX.El
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 8 }}>
           <SectionCard fill title="Registration Trends">
-            {data ? <MultiLineChart data={data.registrationsOverTime} /> : <LoadingBlock height={280} />}
+            {data ? <MultiLineChart data={trendSeries(data.registrationsOverTime)} /> : <LoadingBlock height={280} />}
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>

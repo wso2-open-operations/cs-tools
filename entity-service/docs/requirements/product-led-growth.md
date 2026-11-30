@@ -214,7 +214,8 @@ dashboard counts entry registrations by utm_source (case-insensitive, NOT_RECORD
 eligibility outcomes down by source.
 
 **CUS-787** The Overview's registration trend shall be a **daily** "Choreo Cloud Registrations" total
-over the chosen period, zeros included, counting each organisation once; the period is the 7, 14 or 30
+over the chosen period, zeros included, counting each organisation once, with a line for each of the
+5 busiest signup regions (the rest as one "OTHER (region)" line); the period is the 7, 14 or 30
 days the portal asks for as the dashboard's from/to.
 
 **CUS-790** Every change in this feature shall be attributed to a **person** whose id (a valid user id) is

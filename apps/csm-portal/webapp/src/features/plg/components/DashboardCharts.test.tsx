@@ -25,7 +25,9 @@ vi.mock("@features/plg/components/charts", () => ({
   DonutChart: ({ data, solid }: { data: { label: string; count: number }[]; solid?: boolean }) => (
     <div>{solid ? "pie" : "donut"}:{data.map((d) => `${d.label}=${d.count}`).join(",")}</div>
   ),
-  MultiLineChart: () => <div>lines</div>,
+  MultiLineChart: ({ data }: { data: { series: { label: string }[] } }) => (
+    <div>lines:{data.series.map((s) => s.label).join(",")}</div>
+  ),
   CountBarChart: ({ data }: { data: { label: string }[] }) => <div>bars:{data.map((d) => d.label).join(",")}</div>,
   StackedBarChart: ({ rows }: { rows: { label: string }[] }) => <div>stack:{rows.map((r) => r.label).join(",")}</div>,
 }));
@@ -45,7 +47,14 @@ const data: DashboardAnalytics = {
   registrationsByEntryProduct: [{ label: "API Platform", count: 2 }],
   registrationsByLifecycleStage: [],
   subscriptionMix: [],
-  registrationsOverTime: { buckets: [], series: [] },
+  registrationsOverTime: {
+    buckets: ["2026-01-01"],
+    series: [
+      { label: "Choreo Cloud Registrations", counts: [4] },
+      { label: "sri lanka", counts: [3] },
+      { label: "NOT_RECORDED", counts: [1] },
+    ],
+  },
   utmSources: [
     { label: "google", count: 2 },
     { label: "NOT_RECORDED", count: 1 },
@@ -87,8 +96,10 @@ describe("DashboardCharts", () => {
     expect(screen.queryByText(/UNKNOWN/)).not.toBeInTheDocument();
     // The entry product is a bar chart too, not a ring.
     expect(screen.getByText("bars:API Platform")).toBeInTheDocument();
-    expect(screen.queryByText(/Choreo Cloud/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Choreo Cloud(?! Registrations)/)).not.toBeInTheDocument();
     expect(screen.getByText("stack:google")).toBeInTheDocument();
+    // The trend is the total first, then a line per region; NOT_RECORDED reads as words.
+    expect(screen.getByText("lines:Choreo Cloud Registrations,sri lanka,Not recorded")).toBeInTheDocument();
     // The region bars read NOT_RECORDED as words.
     expect(screen.getByText("bars:Sri Lanka,Not recorded")).toBeInTheDocument();
   });
