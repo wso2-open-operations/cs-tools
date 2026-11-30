@@ -59,7 +59,8 @@ export default function IncidentSreAlertsWidget({ incidentId }: IncidentSreAlert
   const [rowsPerPage, setRowsPerPage] = useState(10);
   // Another incident starts from its first page.
   const [pageIncidentId, setPageIncidentId] = useState(incidentId);
-  if (pageIncidentId !== incidentId) {
+  const incidentChanged = pageIncidentId !== incidentId;
+  if (incidentChanged) {
     setPageIncidentId(incidentId);
     setPage(0);
   }
@@ -74,9 +75,9 @@ export default function IncidentSreAlertsWidget({ incidentId }: IncidentSreAlert
   const { data, isLoading, isError, isFetching, refetch, dataUpdatedAt } = useSearchSreAlerts(payload);
   const alerts = data?.alerts ?? [];
   const total = data?.total ?? 0;
-  // A refresh that leaves fewer alerts than the page starts at moves back to the last page that has some.
+  // A refresh that leaves fewer alerts than the page starts at moves back to the last page that has some; skipped while another incident is being reset to its first page, so the reset is not overridden.
   const lastPage = data ? Math.max(0, Math.ceil(data.total / rowsPerPage) - 1) : page;
-  if (page > lastPage) {
+  if (!incidentChanged && page > lastPage) {
     setPage(lastPage);
   }
   // Back from the alert returns to this tab, with whatever state brought us to the incident.
