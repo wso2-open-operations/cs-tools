@@ -16,6 +16,7 @@
 
 import {
   Box,
+  Link,
   Skeleton,
   Table,
   TableBody,
@@ -26,7 +27,7 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { Link as RouterLink, useLocation, useSearchParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchCloudUsers } from "@features/csm-wso2-cloud/api/useSearchCloudUsers";
@@ -115,9 +116,19 @@ export default function CloudUsersPage(): JSX.Element {
                     sx={{ cursor: "pointer" }}
                   >
                     <TableCell sx={{ maxWidth: 320 }}>
-                      <Typography variant="body2" noWrap title={u.email}>
+                      {/* A real link, so the user can also be opened from the keyboard. */}
+                      <Link
+                        component={RouterLink}
+                        to={`${WSO2_CLOUD_BASE}/users/${u.id}`}
+                        state={{ from: listPath }}
+                        onClick={(e) => e.stopPropagation()}
+                        variant="body2"
+                        noWrap
+                        title={u.email}
+                        sx={{ display: "block" }}
+                      >
                         {u.email}
-                      </Typography>
+                      </Link>
                     </TableCell>
                     <TableCell sx={{ maxWidth: 280 }}>
                       <Typography

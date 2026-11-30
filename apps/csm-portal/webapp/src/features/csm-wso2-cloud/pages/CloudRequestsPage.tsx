@@ -58,6 +58,11 @@ const TABS: { key: RequestsTab; label: string; empty: string }[] = [
   { key: "resolved", label: "Resolved", empty: "No requests have been resolved yet." },
 ];
 
+/** Whether two email addresses name the same person: trimmed, any letter case. */
+function sameEmail(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 function isRequestsTab(value: string | null): value is RequestsTab {
   return TABS.some((t) => t.key === value);
 }
@@ -78,14 +83,17 @@ export default function CloudRequestsPage(): JSX.Element {
   const [cancelling, setCancelling] = useState<CloudRequest | null>(null);
   const [rejecting, setRejecting] = useState<CloudRequest | null>(null);
 
-  const all = data ?? [];
+  const all = data?.requests ?? [];
+  // Emails are compared as the backend compares owners: trimmed, any letter
+  // case (the token's casing can change between sign-ins).
+  const mine = (r: CloudRequest) => sameEmail(r.requestedBy, me);
   const rows = all.filter((r) =>
-    tab === "mine" ? r.requestedBy === me : tab === "pending" ? r.status === "pending" : r.status !== "pending",
+    tab === "mine" ? mine(r) : tab === "pending" ? r.status === "pending" : r.status !== "pending",
   );
   // The number beside a tab: what is still waiting. "My requests" counts the
   // caller's own requests that are pending, not everything they ever raised.
   const tabCounts: Partial<Record<RequestsTab, number>> = {
-    mine: all.filter((r) => r.requestedBy === me && r.status === "pending").length,
+    mine: all.filter((r) => mine(r) && r.status === "pending").length,
     pending: all.filter((r) => r.status === "pending").length,
   };
   const columns = [
@@ -129,6 +137,12 @@ export default function CloudRequestsPage(): JSX.Element {
           );
         })}
       </Tabs>
+
+      {data && !data.complete && (
+        <Alert severity="info" variant="outlined">
+          Showing the newest {all.length.toLocaleString()} requests. Older requests are not listed here.
+        </Alert>
+      )}
 
       {resolve.isError && (
         <Alert severity="error" onClose={() => resolve.reset()}>

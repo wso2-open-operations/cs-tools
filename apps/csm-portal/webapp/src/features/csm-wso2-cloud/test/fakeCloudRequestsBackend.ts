@@ -282,11 +282,18 @@ class FakeCloudBackend {
     if (body.status === "rejected" && !body.remark?.trim()) {
       throw new FakeBackendError(400, "remark is required to reject a request");
     }
+    // Nobody decides their own request; the one exception is approving a
+    // customer upgrade, which needs no approval (rejecting it is a cancel).
+    const own = request.requestedBy.toLowerCase() === this.me.toLowerCase();
+    if (own && !(body.status === "approved" && request.upgradeKind === "customer")) {
+      throw new FakeBackendError(
+        403,
+        body.status === "approved"
+          ? "You cannot approve a request you raised."
+          : "a requester cannot approve or reject their own request",
+      );
+    }
     if (body.status === "approved") {
-      // A customer upgrade needs no approval, so its requester may apply it.
-      if (request.upgradeKind !== "customer" && request.requestedBy.toLowerCase() === this.me.toLowerCase()) {
-        throw new FakeBackendError(403, "You cannot approve a request you raised.");
-      }
       if (request.upgradeKind === "customer" && !this.salesforceAccount(request.salesforceAccountId ?? "")?.hasActiveSubscription) {
         throw new FakeBackendError(
           409,
@@ -331,8 +338,8 @@ class FakeCloudBackend {
     this.requests = this.requests.filter((r) => r.id !== id);
   }
 
-  readonly api = {
-    get: async <T>(path: string): Promise<T | null> => {
+  /** Answers a GET; a refusal (404 included) throws, as the real backend answers it. */
+  private read = async <T>(path: string): Promise<T | null> => {
       if (path === "/wso2-cloud/plans") return { plans: this.plans } as T;
       if (path === "/wso2-cloud/regions") return { regions: this.subscriptions === null ? [] : this.regions } as T;
       const subs = path.match(/^\/wso2-cloud\/organizations\/([^/?]+)\/subscriptions(?:\?region=([a-z]+))?$/);
@@ -365,7 +372,23 @@ class FakeCloudBackend {
       }
       const id = path.slice(BASE.length + 1);
       return (this.requests.find((r) => r.id === id) ?? null) as T | null;
+  };
+
+  readonly api = {
+    // Like the real client: `get` turns a 404 into null, `getResponse` throws on every non-2xx.
+    get: async <T>(path: string): Promise<T | null> => {
+      try {
+        return await this.read<T>(path);
+      } catch (e) {
+        if (e instanceof FakeBackendError && e.status === 404) return null;
+        throw e;
+      }
     },
+    getResponse: async (path: string): Promise<Response> =>
+      new Response(JSON.stringify(await this.read(path)), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
     post: async <TReq, TRes>(path: string, body: TReq): Promise<TRes> => {
       if (path === BASE) {
         // The portal backend's own check: an upgrade's region must be one this environment reaches.

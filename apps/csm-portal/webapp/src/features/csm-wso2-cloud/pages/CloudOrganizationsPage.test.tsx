@@ -74,4 +74,13 @@ describe("CloudOrganizationsPage", () => {
     expect(await screen.findByText("Globex")).toBeInTheDocument();
     expect(screen.queryByText("detail page")).not.toBeInTheDocument();
   });
+
+  it("opens the exact match when the same query is submitted again", async () => {
+    renderPage("/wso2-cloud/organizations?q=globex");
+    expect(await screen.findByText("Globex")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("detail page")).toBeInTheDocument();
+  });
 });

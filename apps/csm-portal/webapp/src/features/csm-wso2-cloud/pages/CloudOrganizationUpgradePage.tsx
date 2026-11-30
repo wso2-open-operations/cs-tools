@@ -172,11 +172,13 @@ function UpgradeForm({
   const productPlans = subscription
     ? (plans.data?.[subscription.product] ?? []).filter((p) => p.code !== subscription.planCode)
     : [];
+  // The chosen plan must still be offered: the plans are read again while the
+  // form is open, and one taken off the list would only be refused on submit.
   const canSubmit =
     !!region &&
     !!subscription &&
     !subscriptionBlockedReason(subscription) &&
-    !!planCode &&
+    productPlans.some((p) => p.code === planCode) &&
     salesforceReady &&
     !post.isPending;
 
@@ -381,7 +383,12 @@ function UpgradeForm({
             setAccountInput(value);
             setCheckedId(undefined);
           }}
-          onCheck={() => setCheckedId(accountValue.trim())}
+          onCheck={() => {
+            // Checking the same id again reads it again (after a failed lookup, say).
+            const id = accountValue.trim();
+            if (id === checkedId) void accountCheck.refetch();
+            else setCheckedId(id);
+          }}
           checked={checkedAccount}
           checking={accountCheck.isFetching}
           checkFailed={accountCheck.isError}

@@ -27,6 +27,7 @@ import {
   DangerZone,
   MetaCell,
   MetaGrid,
+  NOT_CARRIED_OUT_PENDING,
   SampleDataNotice,
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
@@ -111,7 +112,7 @@ export default function CloudUserDetailPage(): JSX.Element {
     );
   }
 
-  const pending = (requests ?? []).filter(
+  const pending = (requests?.requests ?? []).filter(
     (r) => r.status === "pending" && r.target.kind === "user" && r.target.id === user.id,
   );
 
@@ -199,7 +200,7 @@ export default function CloudUserDetailPage(): JSX.Element {
                 buttonLabel: "Unlock",
                 onClick: () =>
                   setAction(
-                    userAction(user, "unlock_user", `Unlock ${user.email}?`, "Once approved, the user can sign in again.", "Request unlock"),
+                    userAction(user, "unlock_user", `Unlock ${user.email}?`, `This saves a request to let the user sign in again. ${NOT_CARRIED_OUT_PENDING}`, "Request unlock"),
                   ),
               }
             : {
@@ -208,7 +209,7 @@ export default function CloudUserDetailPage(): JSX.Element {
                 buttonLabel: "Lock",
                 onClick: () =>
                   setAction(
-                    userAction(user, "lock_user", `Lock ${user.email}?`, "Once approved, the user can no longer sign in.", "Request lock"),
+                    userAction(user, "lock_user", `Lock ${user.email}?`, `This saves a request to stop the user signing in. ${NOT_CARRIED_OUT_PENDING}`, "Request lock"),
                   ),
               },
           user.disabled
@@ -218,7 +219,7 @@ export default function CloudUserDetailPage(): JSX.Element {
                 buttonLabel: "Enable",
                 onClick: () =>
                   setAction(
-                    userAction(user, "enable_user", `Enable ${user.email}?`, "Once approved, the user can access the system again.", "Request enable"),
+                    userAction(user, "enable_user", `Enable ${user.email}?`, `This saves a request to give the user access again. ${NOT_CARRIED_OUT_PENDING}`, "Request enable"),
                   ),
               }
             : {
@@ -227,7 +228,7 @@ export default function CloudUserDetailPage(): JSX.Element {
                 buttonLabel: "Disable",
                 onClick: () =>
                   setAction(
-                    userAction(user, "disable_user", `Disable ${user.email}?`, "Once approved, the user cannot access the system.", "Request disable"),
+                    userAction(user, "disable_user", `Disable ${user.email}?`, `This saves a request to take the user's access away. ${NOT_CARRIED_OUT_PENDING}`, "Request disable"),
                   ),
               },
           {
@@ -236,7 +237,7 @@ export default function CloudUserDetailPage(): JSX.Element {
             buttonLabel: "Delete",
             onClick: () =>
               setAction(
-                userAction(user, "delete_user", `Delete ${user.email}?`, "Once approved, the user is removed from every organization they belong to.", "Request deletion"),
+                userAction(user, "delete_user", `Delete ${user.email}?`, `This saves a request to remove the user from every organization they belong to. ${NOT_CARRIED_OUT_PENDING}`, "Request deletion"),
               ),
           },
         ]}

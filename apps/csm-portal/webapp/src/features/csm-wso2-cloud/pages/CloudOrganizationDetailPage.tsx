@@ -27,6 +27,7 @@ import {
   DangerZone,
   MetaCell,
   MetaGrid,
+  NOT_CARRIED_OUT_PENDING,
   SampleDataNotice,
   SectionCard,
   TierChip,
@@ -84,7 +85,7 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
     );
   }
 
-  const pending = (requests ?? []).filter(
+  const pending = (requests?.requests ?? []).filter(
     (r) => r.status === "pending" && r.target.kind === "organization" && r.target.id === org.id,
   );
 
@@ -190,7 +191,7 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
       <ConfirmRequestDialog
         request={deleteRequest}
         title={`Delete ${org.handle}?`}
-        body="Once approved, the organization and everything in it is permanently deleted."
+        body={`This saves a request to delete the organization and everything in it. ${NOT_CARRIED_OUT_PENDING}`}
         confirmLabel="Request deletion"
         onClose={() => setDeleteRequest(null)}
         onRaised={() => {

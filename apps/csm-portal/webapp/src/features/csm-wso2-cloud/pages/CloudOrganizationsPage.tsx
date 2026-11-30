@@ -25,7 +25,7 @@ import {
   TableRow,
   Typography,
 } from "@wso2/oxygen-ui";
-import { useEffect, useRef, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
@@ -57,26 +57,31 @@ export default function CloudOrganizationsPage(): JSX.Element {
   const { data, isLoading, isFetching, isError, error } = useSearchCloudOrganizations(query);
   const organizations = data ?? [];
 
-  // Set by a submitted search, so reaching this page through Back with an
-  // exact query in the URL lists it instead of bouncing straight back into
-  // the organisation.
-  const openExactMatch = useRef(false);
+  // The search a submission asked to open on an exact match. Only a submitted
+  // search sets it, so reaching this page through Back with an exact query in
+  // the URL lists it instead of bouncing straight back into the organisation.
+  // It is state, not a ref, so submitting the same query again runs the effect
+  // below; `n` makes every submission a new value. `handled` remembers the last
+  // submission acted on, so a later refetch (on window focus, say) never opens
+  // anything on its own.
+  const [exactFor, setExactFor] = useState<{ query: string; n: number } | null>(null);
+  const handled = useRef(0);
   const listPath = `${location.pathname}${location.search}`;
 
   const openOrganization = (id: string) =>
     navigate(`${WSO2_CLOUD_BASE}/organizations/${id}`, { state: { from: listPath } });
 
   useEffect(() => {
-    if (!openExactMatch.current || isFetching || !data) return;
-    openExactMatch.current = false;
+    if (!exactFor || handled.current === exactFor.n || exactFor.query !== query || isFetching || !data) return;
+    handled.current = exactFor.n;
     const q = query.toLowerCase();
     if (data.length === 1 && (data[0].handle === q || data[0].id === q)) {
       navigate(`${WSO2_CLOUD_BASE}/organizations/${data[0].id}`, { state: { from: listPath } });
     }
-  }, [data, isFetching, query, navigate, listPath]);
+  }, [exactFor, data, isFetching, query, navigate, listPath]);
 
   const handleSearch = (q: string) => {
-    openExactMatch.current = q.length > 0;
+    setExactFor(q.length > 0 ? (prev) => ({ query: q, n: (prev?.n ?? 0) + 1 }) : null);
     setSearchParams(q ? { q } : {});
   };
 

@@ -64,6 +64,17 @@ describe("CloudRequestsPage", () => {
     expect(tabCount("Resolved")).toBeNull();
   });
 
+  it("counts your requests whatever the letter case of the email they were raised with", async () => {
+    fakeCloudBackend.raise(
+      { type: "disable_user", targetId: "u-1003", targetLabel: "alex.lee@example.org", reason: "Customer asked us to." },
+      " Engineer@Example.com ",
+    );
+    renderPage("mine");
+
+    await waitFor(() => expect(tabCount("My requests")).toBe("1"));
+    expect(screen.getByText("alex.lee@example.org")).toBeInTheDocument();
+  });
+
   it("shows no number on a tab with nothing pending", async () => {
     renderPage("mine");
 

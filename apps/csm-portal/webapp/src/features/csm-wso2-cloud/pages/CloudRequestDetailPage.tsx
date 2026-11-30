@@ -215,7 +215,11 @@ export default function CloudRequestDetailPage(): JSX.Element {
         )}
       </SectionCard>
 
-      <SectionCard title={pending ? "What changes when approved" : "What it changed"}>
+      <SectionCard
+        title={
+          pending ? "What changes when approved" : request.status === "rejected" ? "Requested changes" : "What it changed"
+        }
+      >
         {request.type === "upgrade_organization" ? (
           <UpgradeDetails request={request} />
         ) : (
@@ -349,12 +353,13 @@ function UpgradeDetails({ request }: { request: CloudRequest }): JSX.Element {
             {rows.map((row) => (
               <TableRow key={row.label}>
                 <TableCell>{row.label}</TableCell>
-                <TableCell>{row.before ?? ""}</TableCell>
-                <TableCell sx={{ fontWeight: row.changed ? 600 : undefined, overflowWrap: "anywhere" }}>
+                <TableCell sx={{ maxWidth: 240, overflowWrap: "anywhere" }}>{row.before ?? ""}</TableCell>
+                <TableCell sx={{ maxWidth: 320, fontWeight: row.changed ? 600 : undefined, overflowWrap: "anywhere" }}>
                   {row.value}
                   {row.changed && (
                     <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                      changed
+                      {/* A rejected upgrade changed nothing: the difference was only asked for. */}
+                      {request.status === "rejected" ? "requested" : "changed"}
                     </Typography>
                   )}
                 </TableCell>

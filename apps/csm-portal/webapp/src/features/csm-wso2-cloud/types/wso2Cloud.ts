@@ -96,8 +96,10 @@ export interface CloudUser {
 }
 
 /**
- * Every change made from this section is a request that someone else
- * approves, as in the Ops portal.
+ * Every change made from this section is a request, as in the Ops portal.
+ * Someone other than the requester approves it, except a customer upgrade:
+ * its active Salesforce subscription is the proof, so it is applied as soon as
+ * it is raised and then linked in Salesforce.
  */
 export type CloudRequestType =
   | "upgrade_organization"
@@ -137,7 +139,7 @@ export interface CloudRequest {
   summary: string;
   /**
    * Why the requester raised it. Lock and disable ask for one, as in the Ops
-   * portal; an approved lock shows it as the user's locked reason.
+   * portal. It stays on the request: no user action is carried out yet.
    */
   reason?: string;
   /** The subject of the customer's consent email, when one was given (deletions). */
@@ -155,6 +157,12 @@ export interface CloudRequest {
   resolvedOn?: string;
   /** Why it was rejected. The Ops portal keeps one remark per decision. */
   remark?: string;
+}
+
+/** Every request, and whether the list reached the end (false: older requests were left out). */
+export interface CloudRequestList {
+  requests: CloudRequest[];
+  complete: boolean;
 }
 
 export interface NewCloudRequest {
@@ -175,9 +183,10 @@ export const CLOUD_BILLING_PERIOD_LABELS: Record<CloudBillingPeriod, string> = {
 /**
  * Whether an upgrade is for a paying customer or internal. A customer upgrade
  * names the customer's Salesforce account, which must have an active
- * subscription (an active opportunity), and the organisation is linked to that
- * account in Salesforce once approved. An internal upgrade never touches
- * Salesforce.
+ * subscription (an active opportunity); it needs no second person: it is
+ * applied as soon as it is raised, and then the organisation is linked to that
+ * account in Salesforce. An internal upgrade waits for someone else's approval
+ * and never touches Salesforce.
  */
 export type CloudUpgradeKind = "customer" | "internal";
 

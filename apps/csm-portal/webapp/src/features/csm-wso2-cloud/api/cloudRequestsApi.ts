@@ -37,6 +37,7 @@ import {
   type CloudUpgradeKind,
   type CloudRequest,
   type CloudRequestStatus,
+  type CloudRequestList,
   type CloudRequestType,
   type CloudSubscription,
   type NewCloudRequest,
@@ -176,9 +177,15 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
   };
 }
 
-/** Every request, newest first (the backend's order), paged through to the end. */
-export async function listCloudRequests(api: BackendApi): Promise<CloudRequest[]> {
+/**
+ * Every request, newest first (the backend's order), paged through to the end.
+ * The loop stops after MAX_PAGES; `complete` is false when it stopped before
+ * reaching the backend's total, so the page can say older requests are not
+ * listed instead of showing a part as the whole.
+ */
+export async function listCloudRequests(api: BackendApi): Promise<CloudRequestList> {
   const all: BeCloudRequest[] = [];
+  let complete = false;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await api.post<BeSearchCloudRequestsBody, BeSearchCloudRequestsResponse>(`${BASE}/search`, {
       filters: {},
@@ -186,9 +193,12 @@ export async function listCloudRequests(api: BackendApi): Promise<CloudRequest[]
     });
     const rows = res.requests ?? [];
     all.push(...rows);
-    if (rows.length < PAGE_LIMIT || all.length >= res.total) break;
+    if (rows.length < PAGE_LIMIT || all.length >= res.total) {
+      complete = true;
+      break;
+    }
   }
-  return all.map(toCloudRequest);
+  return { requests: all.map(toCloudRequest), complete };
 }
 
 /** One request, or `null` when there is none with that id (it may have been cancelled). */
@@ -227,9 +237,12 @@ export async function createCloudRequest(api: BackendApi, input: NewCloudRequest
 }
 
 /**
- * Approves or rejects a pending request. An approval is applied in WSO2 Cloud
- * by the backend before it is recorded; if it cannot be, the request stays
- * pending and the error says why.
+ * Approves or rejects a pending request. Only an Enterprise upgrade is applied
+ * in WSO2 Cloud, by the backend, before its approval is recorded; if it cannot
+ * be, the request stays pending and the error says why. Approving any other
+ * type is refused while WSO2 Cloud offers no API for it (it stays pending),
+ * and in dry-run mode an approval is recorded without changing WSO2 Cloud, so
+ * a recorded approval is not proof that anything changed there.
  */
 export async function resolveCloudRequest(
   api: BackendApi,
@@ -252,7 +265,10 @@ export async function cancelCloudRequest(api: BackendApi, id: string): Promise<v
 
 /**
  * An organisation's product subscriptions in WSO2 Cloud, so an upgrade can name
- * the one it moves. The backend answers 503 when WSO2 Cloud is not connected.
+ * the one it moves. The backend answers 503 when WSO2 Cloud is not connected,
+ * and 404 when the organisation is not in the chosen region. Read with
+ * getResponse, which throws on every non-2xx: `get` turns a 404 into null,
+ * which would read as "no subscriptions" and hide the region message.
  */
 export async function listCloudSubscriptions(
   api: BackendApi,
@@ -260,9 +276,10 @@ export async function listCloudSubscriptions(
   region?: CloudRegion,
 ): Promise<CloudSubscription[]> {
   const query = region ? `?region=${encodeURIComponent(region)}` : "";
-  const res = await api.get<{ subscriptions: CloudSubscription[] | null }>(
+  const response = await api.getResponse(
     `/wso2-cloud/organizations/${encodeURIComponent(organizationId)}/subscriptions${query}`,
   );
+  const res = (await response.json()) as { subscriptions: CloudSubscription[] | null } | null;
   return res?.subscriptions ?? [];
 }
 

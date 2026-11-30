@@ -59,7 +59,7 @@ function be(overrides: Partial<BeCloudRequest> = {}): BeCloudRequest {
   };
 }
 
-function api(overrides: Partial<Record<"get" | "post" | "put" | "delete", ReturnType<typeof vi.fn>>>): BackendApi {
+function api(overrides: Partial<Record<"get" | "getResponse" | "post" | "put" | "delete", ReturnType<typeof vi.fn>>>): BackendApi {
   return { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), ...overrides } as unknown as BackendApi;
 }
 
@@ -128,15 +128,30 @@ describe("listCloudRequests", () => {
       .mockResolvedValueOnce({ requests: first, total: 51 })
       .mockResolvedValueOnce({ requests: [be({ id: "last" })], total: 51 });
     const all = await listCloudRequests(api({ post }));
-    expect(all).toHaveLength(51);
+    expect(all.requests).toHaveLength(51);
+    expect(all.complete).toBe(true);
     expect(post).toHaveBeenNthCalledWith(1, "/wso2-cloud-requests/search", { filters: {}, pagination: { limit: 50, offset: 0 } });
     expect(post).toHaveBeenNthCalledWith(2, "/wso2-cloud-requests/search", { filters: {}, pagination: { limit: 50, offset: 50 } });
   });
 
   it("stops on a short page and treats a null list as empty", async () => {
     const post = vi.fn().mockResolvedValue({ requests: null, total: 0 });
-    expect(await listCloudRequests(api({ post }))).toEqual([]);
+    expect(await listCloudRequests(api({ post }))).toEqual({ requests: [], complete: true });
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when it stopped before the end, and not when the last page ends it exactly", async () => {
+    const full = Array.from({ length: 50 }, (_, i) => be({ id: `r-${i}` }));
+    const more = vi.fn().mockResolvedValue({ requests: full, total: 2001 });
+    const cut = await listCloudRequests(api({ post: more }));
+    expect(cut.requests).toHaveLength(2000);
+    expect(cut.complete).toBe(false);
+    expect(more).toHaveBeenCalledTimes(40);
+
+    const exact = vi.fn().mockResolvedValue({ requests: full, total: 2000 });
+    const all = await listCloudRequests(api({ post: exact }));
+    expect(all.complete).toBe(true);
+    expect(exact).toHaveBeenCalledTimes(40);
   });
 });
 
@@ -252,18 +267,29 @@ describe("the single-request calls", () => {
 });
 
 describe("the upgrade form's reads", () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
   it("lists an organisation's subscriptions, empty when there are none", async () => {
     const subs = [{ id: "sub-1", product: "identity", planCode: "identity-payg", status: "active" }];
-    const get = vi.fn().mockResolvedValueOnce({ subscriptions: subs }).mockResolvedValueOnce({ subscriptions: null });
-    expect(await listCloudSubscriptions(api({ get }), "org 1")).toEqual(subs);
-    expect(get).toHaveBeenCalledWith("/wso2-cloud/organizations/org%201/subscriptions");
-    expect(await listCloudSubscriptions(api({ get }), "org-1")).toEqual([]);
+    const getResponse = vi
+      .fn()
+      .mockResolvedValueOnce(json({ subscriptions: subs }))
+      .mockResolvedValueOnce(json({ subscriptions: null }));
+    expect(await listCloudSubscriptions(api({ getResponse }), "org 1")).toEqual(subs);
+    expect(getResponse).toHaveBeenCalledWith("/wso2-cloud/organizations/org%201/subscriptions");
+    expect(await listCloudSubscriptions(api({ getResponse }), "org-1")).toEqual([]);
   });
 
   it("lists them in a region when one is named", async () => {
-    const get = vi.fn().mockResolvedValue({ subscriptions: [] });
-    await listCloudSubscriptions(api({ get }), "org-1", "eu");
-    expect(get).toHaveBeenCalledWith("/wso2-cloud/organizations/org-1/subscriptions?region=eu");
+    const getResponse = vi.fn().mockResolvedValue(json({ subscriptions: [] }));
+    await listCloudSubscriptions(api({ getResponse }), "org-1", "eu");
+    expect(getResponse).toHaveBeenCalledWith("/wso2-cloud/organizations/org-1/subscriptions?region=eu");
+  });
+
+  it("lets a 404 (not in this region) through as an error, not as no subscriptions", async () => {
+    const notFound = Object.assign(new Error("This organization was not found in the EU region."), { status: 404 });
+    const getResponse = vi.fn().mockRejectedValue(notFound);
+    await expect(listCloudSubscriptions(api({ getResponse }), "org-1", "eu")).rejects.toMatchObject({ status: 404 });
   });
 
   it("lists this environment's regions, leaving out codes it does not know", async () => {

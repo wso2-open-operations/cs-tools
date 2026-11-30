@@ -18,7 +18,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
 import { listCloudRequests } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY, WSO2_CLOUD_REQUESTS_REFRESH_MS } from "@features/csm-wso2-cloud/api/queryKeys";
-import type { CloudRequest } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import type { CloudRequestList } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /**
  * Every request, newest first. The Requests page splits them into its three
@@ -27,7 +27,7 @@ import type { CloudRequest } from "@features/csm-wso2-cloud/types/wso2Cloud";
  */
 export function useGetCloudRequests() {
   const api = useBackendApi();
-  return useQuery<CloudRequest[], Error>({
+  return useQuery<CloudRequestList, Error>({
     queryKey: [WSO2_CLOUD_QUERY_KEY, "requests"],
     queryFn: () => listCloudRequests(api),
     refetchInterval: WSO2_CLOUD_REQUESTS_REFRESH_MS,
