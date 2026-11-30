@@ -295,6 +295,68 @@ describe("ImportRotaDialog", () => {
     expect(postMock.mock.calls.every(([url]) => String(url).endsWith("dryRun=true"))).toBe(true);
   });
 
+  it("drops a slow read of an earlier file once another file is chosen", async () => {
+    const texts: Record<string, string> = {
+      "first.json": fileText({ mode: "replace" }),
+      "second.json": fileText({ mode: "merge" }),
+    };
+    const reads: { reader: { result: unknown; onload: null | (() => void) }; text: string }[] = [];
+    class SlowReader {
+      result: unknown = null;
+      onload: null | (() => void) = null;
+      onerror: null | (() => void) = null;
+      readAsText(f: File) {
+        reads.push({ reader: this, text: texts[f.name] });
+      }
+    }
+    vi.stubGlobal("FileReader", SlowReader);
+    try {
+      postMock.mockResolvedValue(result({ applied: 9 }));
+      renderDialog();
+      chooseFile(texts["first.json"], "first.json");
+      chooseFile(texts["second.json"], "second.json");
+      await waitFor(() => expect(reads).toHaveLength(2));
+      const finish = (i: number) => {
+        reads[i].reader.result = reads[i].text;
+        reads[i].reader.onload?.();
+      };
+      finish(1);
+      expect(await screen.findByText(/Preview: 9 days/)).toBeInTheDocument();
+      finish(0); // the first file's read lands last
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(screen.getByText("second.json")).toBeInTheDocument();
+      expect(screen.queryByText(/Replace removes every assignment/)).not.toBeInTheDocument();
+      expect(postMock).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+      expect(postMock).toHaveBeenLastCalledWith(
+        "/team-schedule/rotas/SRE_SAAS/import?dryRun=false",
+        expect.objectContaining({ mode: "merge" }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      postMock.mockReset();
+    }
+  });
+
+  it("shows an IaaS rota's Day and Night turns too", async () => {
+    postMock.mockResolvedValueOnce(result({ rotaCode: "SRE_IAAS", skippedDays: [] }));
+    renderDialog("SRE_IAAS");
+    chooseFile(
+      fileText({
+        rotaCode: "SRE_IAAS",
+        assignments: [
+          { email: "dee@example.com", teamKey: "iaas", shiftCode: "SRE_IAAS_DAY", tier: "L1", from: "2026-11-03", to: "2026-11-03" },
+          { email: "eve@example.com", teamKey: "iaas", shiftCode: "SRE_IAAS_NIGHT", tier: "L1", from: "2026-11-03", to: "2026-11-03" },
+        ],
+      }),
+    );
+    const table = await screen.findByRole("table", { name: "Who works when" });
+    expect(table).toHaveTextContent("Day: L1 dee@example.com");
+    expect(table).toHaveTextContent("Night: L1 eve@example.com");
+  });
+
   it("shows who works each day before Save, a Day/Night weekend by its windows", async () => {
     const catalogue = {
       zones: [],

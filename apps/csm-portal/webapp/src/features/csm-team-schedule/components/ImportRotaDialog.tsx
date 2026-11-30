@@ -109,6 +109,9 @@ export interface ImportRotaDialogProps {
  */
 export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }: ImportRotaDialogProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
+  // Advances on every file chosen and on reset: a read that finishes under an older number is stale and is dropped,
+  // so a slow read of an earlier file can never take the place of the file on screen, nor be saved.
+  const selectionRef = useRef(0);
   const [fileName, setFileName] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParsedRotaImport | null>(null);
   const [preview, setPreview] = useState<ImportRotaResult | null>(null);
@@ -120,6 +123,7 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
   const previewing = importRota.isPending && importRota.variables?.dryRun === true;
 
   const reset = (): void => {
+    selectionRef.current += 1;
     setFileName(null);
     setParsed(null);
     setPreview(null);
@@ -139,6 +143,8 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
   };
   const onFile = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const chosen = e.target.files?.[0];
+    const selection = ++selectionRef.current;
+    setParsed(null);
     setPreview(null);
     setWritten(null);
     importRota.reset();
@@ -154,6 +160,7 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
     } catch {
       next = { error: "The file could not be read." };
     }
+    if (selection !== selectionRef.current) return;
     setParsed(next);
     // A file that reads well is previewed straight away; it is written only on Save.
     if (next.file) runPreview(next.file);

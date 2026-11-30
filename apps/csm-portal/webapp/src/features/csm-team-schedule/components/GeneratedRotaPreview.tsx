@@ -29,9 +29,10 @@ import {
 import { useMemo, type JSX } from "react";
 import type { GeneratedRotaTurn, GenerateRotaResult } from "../api/useGenerateRota";
 
-/** The zone a generated turn is on. The weekend day window covers TZ1 and
- *  TZ2: SRE_WE_TZ1 (06:00-21:00), or SRE_WE_DAY (06:00-18:00) once the weekend
- *  is Day/Night, when SRE_WE_NIGHT (18:00-06:00) takes TZ3's place. */
+/** The zone a turn is on. The weekend day window covers TZ1 and TZ2:
+ *  SRE_WE_TZ1 (06:00-21:00), or SRE_WE_DAY (06:00-18:00) once the weekend is
+ *  Day/Night, when SRE_WE_NIGHT (18:00-06:00) takes TZ3's place. An imported
+ *  IaaS rota's Day and Night windows sit in the same two cells. */
 const ZONE_OF: Record<string, "TZ1" | "TZ2" | "TZ3" | "WE"> = {
   SRE_TZ1_L1: "TZ1",
   SRE_TZ1: "TZ1",
@@ -41,10 +42,17 @@ const ZONE_OF: Record<string, "TZ1" | "TZ2" | "TZ3" | "WE"> = {
   SRE_WE_TZ1: "WE",
   SRE_WE_DAY: "WE",
   SRE_WE_NIGHT: "TZ3",
+  SRE_IAAS_DAY: "WE",
+  SRE_IAAS_NIGHT: "TZ3",
 };
 
-/** The weekend Day/Night windows, whose cells are named Day and Night. */
-const DAY_NIGHT = new Set(["SRE_WE_DAY", "SRE_WE_NIGHT"]);
+/** The Day/Night windows, whose cells are named Day and Night. */
+const DAY_NIGHT = new Set(["SRE_WE_DAY", "SRE_WE_NIGHT", "SRE_IAAS_DAY", "SRE_IAAS_NIGHT"]);
+
+/** Caps on the free-text cells, so one long name or email cannot widen its column. */
+const TEAM_MAX_WIDTH = 160;
+const CELL_MAX_WIDTH = 260;
+const capped = (maxWidth: number) => ({ maxWidth, overflowWrap: "anywhere" as const });
 
 const TIERS = ["L1", "L2", "L3"] as const;
 
@@ -113,18 +121,18 @@ export function RotaTurnsTable({ turns, teamNames = {} }: RotaTurnsTableProps): 
             {rows.map((r) => (
               <TableRow key={`${r.date}|${r.teamKey}`}>
                 <TableCell sx={{ whiteSpace: "nowrap" }}>{dayLabel(r.date)}</TableCell>
-                <TableCell>{team(r.teamKey)}</TableCell>
+                <TableCell sx={capped(TEAM_MAX_WIDTH)}>{team(r.teamKey)}</TableCell>
                 {r.zones.WE ? (
-                  <TableCell colSpan={2}>
+                  <TableCell colSpan={2} sx={capped(CELL_MAX_WIDTH * 2)}>
                     {r.dayNight ? "Day" : "Weekend day"}: {cellText(r.zones.WE)}
                   </TableCell>
                 ) : (
                   <>
-                    <TableCell>{cellText(r.zones.TZ1)}</TableCell>
-                    <TableCell>{cellText(r.zones.TZ2)}</TableCell>
+                    <TableCell sx={capped(CELL_MAX_WIDTH)}>{cellText(r.zones.TZ1)}</TableCell>
+                    <TableCell sx={capped(CELL_MAX_WIDTH)}>{cellText(r.zones.TZ2)}</TableCell>
                   </>
                 )}
-                <TableCell>
+                <TableCell sx={capped(CELL_MAX_WIDTH)}>
                   {r.dayNight && r.zones.TZ3 ? "Night: " : ""}
                   {cellText(r.zones.TZ3)}
                 </TableCell>
