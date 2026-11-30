@@ -54,7 +54,7 @@ func TestTransform_CarriesRoutingSignals(t *testing.T) {
 		"AlarmDescription": `{"service":"choreo","assignment_group":" SRE - Apollo "}`,
 		"AWSAccountId":     "111122223333",
 	})
-	a, err := Transform(snsEnvelope(alarm), Config{}, nil)
+	a, err := Transform(snsEnvelope(alarm), Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestTransform_CarriesRoutingSignals(t *testing.T) {
 
 // Without AWSAccountId the account comes from the AlarmArn; without a usable Message, from the TopicArn.
 func TestTransform_SourceAccountFallsBack(t *testing.T) {
-	a, err := Transform(snsEnvelope(sampleAlarm(nil)), Config{}, nil)
+	a, err := Transform(snsEnvelope(sampleAlarm(nil)), Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestTransform_SourceAccountFallsBack(t *testing.T) {
 	}
 
 	raw := []byte(`{"Type":"Notification","TopicArn":"arn:aws:sns:eu-west-1:444455556666:sre-artemis","Message":"not json"}`)
-	a, err = Transform(raw, Config{}, nil)
+	a, err = Transform(raw, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestArnAccount(t *testing.T) {
 func TestTransform_RejectsNonNotificationTypes(t *testing.T) {
 	for _, typ := range []string{"UnsubscribeConfirmation", "SomethingNew"} {
 		raw := []byte(`{"Type":"` + typ + `","TopicArn":"arn:aws:sns:us-east-1:123456789012:alerts","Message":"You have chosen to deactivate subscription."}`)
-		if _, err := Transform(raw, Config{}, nil); !errors.Is(err, ErrUnsupportedType) {
+		if _, err := Transform(raw, Config{}); !errors.Is(err, ErrUnsupportedType) {
 			t.Errorf("%s: err = %v, want ErrUnsupportedType", typ, err)
 		}
 	}
@@ -113,18 +113,30 @@ func TestTransform_RejectsNonNotificationTypes(t *testing.T) {
 
 func TestTransform_NoTypeStillTransforms(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"Message": `{"AlarmName":"HighCPUAlarm","NewStateValue":"ALARM"}`})
-	if a, err := Transform(raw, Config{}, nil); err != nil || a.MetricName != "HighCPUAlarm" {
+	if a, err := Transform(raw, Config{}); err != nil || a.MetricName != "HighCPUAlarm" {
 		t.Errorf("alert = %+v, err = %v", a, err)
 	}
 }
 
 // A recovered alarm whose AlarmDescription is the JSON literal null still recovers, instead of panicking on a nil map.
 func TestTransform_NullAlarmDescriptionOnRecovery(t *testing.T) {
-	a, err := Transform(snsEnvelope(sampleAlarm(map[string]any{"AlarmDescription": "null", "NewStateValue": "OK"})), Config{}, nil)
+	a, err := Transform(snsEnvelope(sampleAlarm(map[string]any{"AlarmDescription": "null", "NewStateValue": "OK"})), Config{})
 	if err != nil {
 		t.Fatalf("Transform: %v", err)
 	}
 	if a.Severity != "ok" {
 		t.Errorf("severity = %q, want ok for a recovered alarm", a.Severity)
+	}
+}
+
+// AWS Budgets alerts are not supported: a budget notification is plain-text SNS and takes the parse-error fallback.
+func TestTransform_BudgetNotificationIsPlainText(t *testing.T) {
+	raw := []byte(`{"Type":"Notification","TopicArn":"arn:aws:sns:us-east-1:999988887777:budgets","Subject":"AWS Budgets: monthly-cost has exceeded your alert threshold","Message":"AWS Budget Notification November 30, 2026\nAWS Account 123456789012\n\nDear AWS Customer,\n\nYou requested that we alert you when the ACTUAL Cost associated with your monthly-cost budget is greater than $80.00 for the current month."}`)
+	a, err := Transform(raw, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.MetricName != "SNS Message Parse Error" || a.UniqueIdentifier != "" || a.SourceAccount != "999988887777" || a.SourceTopic != "arn:aws:sns:us-east-1:999988887777:budgets" {
+		t.Errorf("alert = %+v, want the plain-text fallback with the topic's account", a)
 	}
 }
