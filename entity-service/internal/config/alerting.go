@@ -174,6 +174,11 @@ func (c *AlertingConfig) AlertConsumerEnabled() bool {
 	return c.AlertingVersion == AlertingVersionHybrid || c.AlertingVersion == AlertingVersionV2
 }
 
+// AlertQueuesWithoutPipeline reports whether alert queues are configured while ALERTING_VERSION leaves the pipeline off, so they are never read and nothing reaches ALERT_EVENT_HUB_TOPIC.
+func (c *AlertingConfig) AlertQueuesWithoutPipeline() bool {
+	return !c.AlertConsumerEnabled() && (c.HasAlertServiceBus() || c.HasAlertSQS())
+}
+
 // AlertProcessorLive reports whether the processor raises incidents (v2); in hybrid it only records what it would do.
 func (c *AlertingConfig) AlertProcessorLive() bool {
 	return c.AlertingVersion == AlertingVersionV2

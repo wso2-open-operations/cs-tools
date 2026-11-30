@@ -321,6 +321,11 @@ func (c *AlertConsumer) work(ctx context.Context, priority, standard <-chan *hel
 // handle stores one message's alerts and settles it. A message in flight is finished even during shutdown.
 func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 	rows := c.rowsFor(h)
+	if len(rows) == 1 && rows[0].ErrorReason != "" {
+		// An unreadable message is stored but never published, so without this nothing shows why alert.created did not appear. The detail stays in the row: it can quote the payload.
+		slog.WarnContext(ctx, "alert consumer: message could not be read; storing it as an error row, no alert.created is published",
+			"queue", h.queue.Name(), "messageId", h.msg.ID(), "source", rows[0].Source, "reason", rows[0].ErrorReason)
+	}
 	storeCtx, cancel := context.WithTimeout(repository.WithSystemIdentity(context.WithoutCancel(ctx)), alertStoreTimeout)
 	defer cancel()
 	err := c.storeWithRetry(storeCtx, h, rows)

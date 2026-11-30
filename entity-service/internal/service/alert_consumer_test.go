@@ -17,10 +17,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -253,6 +255,28 @@ func TestAlertConsumer_KeepsUnreadableMessagesAsErrorRows(t *testing.T) {
 				t.Errorf("completed %v, want the message completed: it is kept, never retried", completed)
 			}
 		})
+	}
+}
+
+// An unreadable message publishes nothing, so it must be logged with its reason, and never with the payload.
+func TestAlertConsumer_LogsUnreadableMessages(t *testing.T) {
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	store, q := &fakeAlertStore{}, newFakeAlertQueue("standard-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	handleOne(t, c, q, domain.AlertTierDefault, fakeQueueMessage{id: "m9", source: "nagios", body: []byte("secret-payload")})
+
+	logged := buf.String()
+	for _, want := range []string{"could not be read", "messageId=m9", "source=nagios", "reason=" + domain.AlertErrorUnknownSource} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log %q does not contain %q", logged, want)
+		}
+	}
+	if strings.Contains(logged, "secret-payload") {
+		t.Errorf("log %q quotes the payload", logged)
 	}
 }
 
