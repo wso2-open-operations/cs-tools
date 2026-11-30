@@ -126,17 +126,16 @@ func (c *AlertConsumer) Run(ctx context.Context) {
 	standardCh := make(chan *heldAlertMessage, c.cfg.Concurrency)
 	// One token per message held anywhere: a receiver takes tokens before it receives, a worker gives one back when it
 	// settles a message. So no more is received than can be stored before the locks need renewing many times.
-	tokens := make(chan struct{}, 2*c.cfg.Concurrency)
-	for range cap(tokens) {
-		tokens <- struct{}{}
-	}
+	tokens := c.intakeTokens()
 
 	var receivers sync.WaitGroup
 	for _, q := range c.priority {
-		receivers.Go(func() { c.receive(ctx, q, domain.AlertTierHigh, priorityCh, tokens) })
+		receivers.Go(func() { c.receive(ctx, q, domain.AlertTierHigh, priorityCh, tokens.forTier(domain.AlertTierHigh)) })
 	}
 	for _, q := range c.standard {
-		receivers.Go(func() { c.receive(ctx, q, domain.AlertTierDefault, standardCh, tokens) })
+		receivers.Go(func() {
+			c.receive(ctx, q, domain.AlertTierDefault, standardCh, tokens.forTier(domain.AlertTierDefault))
+		})
 	}
 	var workers sync.WaitGroup
 	for range c.cfg.Concurrency {
@@ -153,6 +152,37 @@ func (c *AlertConsumer) Run(ctx context.Context) {
 			c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Abandon(sctx, h.msg) }, "abandon")
 		}
 	}
+}
+
+// alertIntakeTokens are the intake tokens, 2 × Concurrency in all. With queues in both tiers each tier has its own half,
+// so a standard receiver long-polling an empty queue never holds the capacity a priority message needs; with one tier
+// configured, that tier has them all.
+type alertIntakeTokens struct {
+	high, standard chan struct{}
+}
+
+func (c *AlertConsumer) intakeTokens() alertIntakeTokens {
+	fill := func(n int) chan struct{} {
+		ch := make(chan struct{}, n)
+		for range n {
+			ch <- struct{}{}
+		}
+		return ch
+	}
+	total := 2 * c.cfg.Concurrency
+	if len(c.priority) == 0 || len(c.standard) == 0 {
+		shared := fill(total)
+		return alertIntakeTokens{high: shared, standard: shared}
+	}
+	return alertIntakeTokens{high: fill(c.cfg.Concurrency), standard: fill(total - c.cfg.Concurrency)}
+}
+
+// forTier is the token pool of a tier's receivers, and where a settled message of that tier returns its token.
+func (t alertIntakeTokens) forTier(tier domain.AlertTier) chan struct{} {
+	if tier == domain.AlertTierHigh {
+		return t.high
+	}
+	return t.standard
 }
 
 // receive long-polls one queue and hands every message to its tier's channel, holding its lock meanwhile.
@@ -212,10 +242,38 @@ func (c *AlertConsumer) receive(ctx context.Context, q AlertQueue, tier domain.A
 	}
 }
 
+// storableText drops what PostgreSQL text and jsonb refuse: NUL characters and invalid UTF-8. Without it, one alert of
+// a batch with a NUL in its description makes the database refuse the whole message, and its other alerts with it.
+func storableText(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+}
+
+// storableAlert is a with every field cleaned by storableText. The raw body is stored as received, as bytes.
+func storableAlert(a model.Alert) model.Alert {
+	for _, f := range []*string{&a.Service, &a.MetricName, &a.Severity, &a.Category, &a.Environment, &a.Source,
+		&a.UniqueIdentifier, &a.Description, &a.AssignmentGroup, &a.SourceTopic, &a.SourceAccount} {
+		*f = storableText(*f)
+	}
+	return a
+}
+
+// receivedOn is when the alert arrived: when the gateway accepted the request, else when the queue accepted the
+// message, else now. The gateway's time survives a redelivery, so a fire whose first store failed keeps its place
+// before a resolve that was stored in the meantime, and the processor sees that it was already cleared.
+func (c *AlertConsumer) receivedOn(m AlertQueueMessage) time.Time {
+	if t := m.ReceivedAt(); !t.IsZero() {
+		return t.UTC()
+	}
+	if t := m.EnqueuedOn(); !t.IsZero() {
+		return t.UTC()
+	}
+	return c.now().UTC()
+}
+
 // hold starts renewing a received message's lock until it is settled.
 func (c *AlertConsumer) hold(ctx context.Context, q AlertQueue, tier domain.AlertTier, m AlertQueueMessage) *heldAlertMessage {
 	renewCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	h := &heldAlertMessage{queue: q, tier: tier, msg: m, receivedOn: c.now(), stopRenewal: stop, renewalDone: make(chan struct{})}
+	h := &heldAlertMessage{queue: q, tier: tier, msg: m, receivedOn: c.receivedOn(m), stopRenewal: stop, renewalDone: make(chan struct{})}
 	go func() {
 		defer close(h.renewalDone)
 		interval := q.LockRenewInterval()
@@ -242,7 +300,7 @@ func (c *AlertConsumer) hold(ctx context.Context, q AlertQueue, tier domain.Aler
 }
 
 // work stores messages, priority first, until ctx is done.
-func (c *AlertConsumer) work(ctx context.Context, priority, standard <-chan *heldAlertMessage, tokens chan<- struct{}) {
+func (c *AlertConsumer) work(ctx context.Context, priority, standard <-chan *heldAlertMessage, tokens alertIntakeTokens) {
 	for ctx.Err() == nil {
 		var h *heldAlertMessage
 		select {
@@ -256,7 +314,7 @@ func (c *AlertConsumer) work(ctx context.Context, priority, standard <-chan *hel
 			}
 		}
 		c.handle(ctx, h)
-		tokens <- struct{}{}
+		tokens.forTier(h.tier) <- struct{}{}
 	}
 }
 
@@ -265,7 +323,7 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 	rows := c.rowsFor(h)
 	storeCtx, cancel := context.WithTimeout(repository.WithSystemIdentity(context.WithoutCancel(ctx)), alertStoreTimeout)
 	defer cancel()
-	err := c.store1(storeCtx, h, rows)
+	err := c.storeWithRetry(storeCtx, h, rows)
 	if err == nil {
 		c.publishThenComplete(ctx, storeCtx, h)
 		return
@@ -279,7 +337,7 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 	// The database refused the rows themselves. Keep the message as one error row with its raw body instead.
 	slog.ErrorContext(ctx, "alert consumer: the database refused a message's alerts; storing it as an error row", "queue", h.queue.Name(), "messageId", h.msg.ID(), "err", err)
 	errRow := c.errorRow(h, domain.AlertErrorStoreRefused, err.Error())
-	if err2 := c.store1(storeCtx, h, []domain.NewAlert{errRow}); err2 == nil {
+	if err2 := c.storeWithRetry(storeCtx, h, []domain.NewAlert{errRow}); err2 == nil {
 		// An error row is never published; completing it needs nothing more.
 		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Complete(sctx, h.msg) }, "complete")
 		return
@@ -318,6 +376,25 @@ func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *he
 
 // store1 reserves ids for rows and stores them. Ids are reserved per attempt, so a retried message gets new ones; the
 // unique message key makes the second store a no-op.
+// alertStoreRetryDelays are the waits before each retry of a failed store, while the message is still held: a short
+// database blip then costs no delivery, which matters once a message is near its queue's delivery limit. They fit well
+// inside alertStoreTimeout.
+var alertStoreRetryDelays = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
+
+// storeWithRetry stores rows, retrying after each of alertStoreRetryDelays. An error that fails the same way every time
+// (the database refused the rows) is not retried: it goes to the error-row path at once.
+func (c *AlertConsumer) storeWithRetry(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) error {
+	err := c.store1(ctx, h, rows)
+	for _, delay := range alertStoreRetryDelays {
+		if err == nil || isPermanentStoreError(err) || !c.sleep(ctx, delay) {
+			return err
+		}
+		slog.WarnContext(ctx, "alert consumer: storing a message failed, retrying", "queue", h.queue.Name(), "messageId", h.msg.ID(), "in", delay, "err", err)
+		err = c.store1(ctx, h, rows)
+	}
+	return err
+}
+
 func (c *AlertConsumer) store1(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) error {
 	ids, err := c.store.ReserveAlertIDs(ctx, len(rows))
 	if err != nil {
@@ -365,7 +442,8 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) []domain.NewAlert {
 	}
 	rows := make([]domain.NewAlert, 0, len(alerts))
 	for i, a := range alerts {
-		body, err := json.Marshal(a)
+		// The fingerprint is taken from the alert as transformed, as v1 takes it; only what is stored is cleaned.
+		body, err := json.Marshal(storableAlert(a))
 		if err != nil {
 			row := c.errorRow(h, domain.AlertErrorTransformFailed, err.Error())
 			row.Source = source

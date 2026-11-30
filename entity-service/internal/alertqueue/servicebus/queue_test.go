@@ -51,3 +51,18 @@ func TestNewClient_NeverQuotesTheConnectionString(t *testing.T) {
 		t.Fatalf("error = %q, want the generic message only", got)
 	}
 }
+
+func TestMessage_ReceivedAtIsTheGatewaysTime(t *testing.T) {
+	at := time.Date(2026, 11, 30, 6, 30, 0, 0, time.UTC)
+	for name, v := range map[string]any{"text": "2026-11-30T12:00:00+05:30", "time": at} {
+		m := message{&azservicebus.ReceivedMessage{ApplicationProperties: map[string]any{"received_at": v}}}
+		if got := m.ReceivedAt(); !got.Equal(at) {
+			t.Errorf("%s: ReceivedAt = %s, want %s", name, got, at)
+		}
+	}
+	for _, props := range []map[string]any{{"received_at": "soon"}, {"received_at": 7}, nil} {
+		if got := (message{&azservicebus.ReceivedMessage{ApplicationProperties: props}}).ReceivedAt(); !got.IsZero() {
+			t.Errorf("props %v: ReceivedAt = %s, want zero", props, got)
+		}
+	}
+}

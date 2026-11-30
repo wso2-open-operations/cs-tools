@@ -117,3 +117,14 @@ func TestTransform_NoTypeStillTransforms(t *testing.T) {
 		t.Errorf("alert = %+v, err = %v", a, err)
 	}
 }
+
+// A recovered alarm whose AlarmDescription is the JSON literal null still recovers, instead of panicking on a nil map.
+func TestTransform_NullAlarmDescriptionOnRecovery(t *testing.T) {
+	a, err := Transform(snsEnvelope(sampleAlarm(map[string]any{"AlarmDescription": "null", "NewStateValue": "OK"})), Config{}, nil)
+	if err != nil {
+		t.Fatalf("Transform: %v", err)
+	}
+	if a.Severity != "ok" {
+		t.Errorf("severity = %q, want ok for a recovered alarm", a.Severity)
+	}
+}

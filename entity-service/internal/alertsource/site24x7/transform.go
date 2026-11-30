@@ -39,7 +39,8 @@ var severityMap = map[string]string{
 	"UP":       "OK",
 }
 
-// ErrMissingBody is returned when the webhook is called with no body, or a body that isn't valid JSON at all.
+// ErrMissingBody is returned when the webhook is called with no body, a body that isn't valid JSON at all, or a JSON
+// null body. The consumer stores such a message as a TransformFailed error row with its raw body.
 var ErrMissingBody = errors.New("missing or invalid request body")
 
 // ErrMissingStatus is returned when neither the payload's STATUS field nor a configured Defaults.Severity is present.
@@ -76,6 +77,9 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	var payload map[string]any
 	if err := jsonnum.Unmarshal(raw, &payload); err != nil {
 		return Alert{}, fmt.Errorf("%w: %v", ErrMissingBody, err)
+	}
+	if payload == nil {
+		return Alert{}, fmt.Errorf("%w: the body is JSON null", ErrMissingBody)
 	}
 
 	status := utils.FirstNonEmpty(utils.Str(payload, "STATUS"), cfg.Defaults["Severity"])

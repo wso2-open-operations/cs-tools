@@ -149,3 +149,11 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A kafka-go producer on a latency path sets `eventbus.Config.BatchTimeout` to a few ms: the default holds a lone
       record for a second (seen in the first alert.created publisher, and in every `incident.created` until it got
       `eventbus.PromptBatchTimeout`).
+- [ ] A long poll or other network call made while holding shared capacity (intake tokens, a lock) has its own deadline:
+      SQS `WaitTimeSeconds` bounds only the broker's wait, not a stalled connection or the SDK's retries.
+- [ ] Receivers of different priorities do not draw from one shared capacity pool: a standard long poll on an empty
+      queue held the tokens a priority message needed (the alert consumer now gives each tier its own half).
+- [ ] An event's time comes from its source (the gateway's `received_at`, then the queue's enqueue time), never from when
+      it was processed: a redelivered fire stamped late sorts after the resolve that cleared it.
+- [ ] Text from an outside payload is cleaned of NUL characters and invalid UTF-8 before it reaches a `text` or `jsonb`
+      column; otherwise one bad field makes the database refuse the whole batch, and the good alerts with it.

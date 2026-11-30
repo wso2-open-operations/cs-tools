@@ -57,12 +57,15 @@ func fromBudget(subject, message string, base Alert, tagger BudgetTagFetcher) Al
 		account = m[1]
 	}
 
+	// The account named in the message, else the one the topic belongs to. The identifier uses the same, so a budget
+	// alert with no account line in its text still gets its own fingerprint per account. v1's alert-ingestion leaves the
+	// account out in that case (a known shadow-run difference, docs/specs/sre-alerts-v2.md).
+	base.SourceAccount = utils.FirstNonEmpty(account, base.SourceAccount)
 	base.MetricName = utils.FirstNonEmpty(subject, "AWS Budgets alert")
 	if name != "" {
 		base.MetricName = budgetSubjectPrefix + " " + name
-		base.UniqueIdentifier = strings.Trim(account+"/"+name, "/")
+		base.UniqueIdentifier = strings.Trim(base.SourceAccount+"/"+name, "/")
 	}
-	base.SourceAccount = utils.FirstNonEmpty(account, base.SourceAccount)
 	base.Description = budgetSummary(message)
 	base.Severity = "critical"
 	base.Category = "service_interruption"

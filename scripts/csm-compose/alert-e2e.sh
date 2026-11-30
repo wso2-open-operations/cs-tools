@@ -109,8 +109,10 @@ up() {
   fi
   printf 'ALERT_E2E_RUN=%s\nALERT_E2E_SERVICE_ID=%s\nALERT_E2E_CALLER_ID=%s\n' "$ALERT_E2E_RUN" "$ALERT_E2E_SERVICE_ID" "$ALERT_E2E_CALLER_ID" > "$WORK/ids.env"
 
-  log "starting LocalStack SQS and the Service Bus emulator"
-  "${COMPOSE[@]}" up -d alert-localstack alert-sqledge alert-servicebus >/dev/null
+  log "starting mock-oidc, LocalStack SQS and the Service Bus emulator"
+  # The service under test loads mock-oidc's JWKS at start and is started with --no-deps, so start it here.
+  "${COMPOSE[@]}" up -d mock-oidc alert-localstack alert-sqledge alert-servicebus >/dev/null
+  wait_for 60 "mock-oidc" sh -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' \$(${COMPOSE[*]} ps -q mock-oidc))\" = healthy ]"
   wait_for 90 "LocalStack" curl -sf http://127.0.0.1:4566/_localstack/health
   local q
   "${COMPOSE[@]}" exec -T alert-localstack awslocal sqs create-queue --queue-name alert-dlq-e2e >/dev/null
