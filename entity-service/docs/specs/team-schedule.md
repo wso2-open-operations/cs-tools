@@ -664,8 +664,10 @@ cores of `ApplyRange` / `ApplyAbsence`), all inside one transaction, so the file
 lands whole or not at all.
 
 In the CSM portal, the roster of an SRE rota offers **Import rota** (next to
-Generate month) to anyone who may edit one of its teams: choose the file, Preview
-(a dry run), then Import. The dialog checks the file is for the rota on screen and
+Generate month) to anyone who may edit one of its teams: choosing the file runs
+the preview (a dry run) at once and shows who works each day (a Day/Night weekend
+by those windows); nothing is written until Save, which is enabled only once that
+preview is on screen. The dialog checks the file is for the rota on screen and
 offers a template as a download, built from the catalogue for that rota: next month
 in `merge`, every window of the rota's zones (each tier separately where the window
 leaves it open) on the rota's own teams (never a team a move sends people to), no two

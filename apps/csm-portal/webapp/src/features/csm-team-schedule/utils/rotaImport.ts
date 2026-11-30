@@ -16,6 +16,7 @@
  * under the License.
  */
 
+import type { GeneratedRotaTurn } from "../api/useGenerateRota";
 import type { RotaImportFile } from "../api/useImportRota";
 import type { ScheduleCatalogue, ScheduleTier } from "../types";
 
@@ -167,6 +168,38 @@ export function parseRotaImportFile(text: string, rotaCode: string): ParsedRotaI
   const entries = ((f.assignments as unknown[]) ?? []).length + ((f.absences as unknown[]) ?? []).length;
   if (entries === 0) return { error: "The file has no assignments and no absences." };
   return { file: data as RotaImportFile };
+}
+
+/**
+ * The file's assignments as one turn per day, for showing who works when before anything is written: each entry's days
+ * inside the period, less the days the server's preview skipped for it (the window is not worked then). The tier is the
+ * entry's, or the window's own; people are named from the catalogue's team members, by email, else by the email.
+ */
+export function rotaImportTurns(
+  file: RotaImportFile,
+  catalogue: ScheduleCatalogue | undefined,
+  skippedDays: readonly { index: number; dates: string[] }[] = [],
+): GeneratedRotaTurn[] {
+  const tierOf = new Map((catalogue?.shifts ?? []).map((s) => [s.code, s.tier]));
+  const nameOf = new Map<string, string>();
+  for (const t of catalogue?.teams ?? []) for (const m of t.members ?? []) nameOf.set(m.email.toLowerCase(), m.name);
+  const skipped = new Map(skippedDays.map((s) => [s.index, new Set(s.dates)]));
+  const turns: GeneratedRotaTurn[] = [];
+  (file.assignments ?? []).forEach((raw, index) => {
+    const a = (raw ?? {}) as Record<string, unknown>;
+    const { email, teamKey, shiftCode, from, to } = a;
+    if (typeof email !== "string" || typeof teamKey !== "string" || typeof shiftCode !== "string") return;
+    if (typeof from !== "string" || typeof to !== "string") return;
+    const tier = typeof a.tier === "string" && a.tier ? a.tier : (tierOf.get(shiftCode) ?? "");
+    const start = from < file.period.from ? file.period.from : from;
+    const end = to > file.period.to ? file.period.to : to;
+    for (let d = new Date(`${start}T00:00:00Z`); !Number.isNaN(d.getTime()) && isoDay(d) <= end; d = new Date(d.getTime() + 86_400_000)) {
+      const rotaDate = isoDay(d);
+      if (skipped.get(index)?.has(rotaDate)) continue;
+      turns.push({ userId: email, name: nameOf.get(email.toLowerCase()) ?? email, teamKey, shiftCode, tier, rotaDate });
+    }
+  });
+  return turns;
 }
 
 /** Whether a reader may be offered "Import rota" for a rota: an SRE rota with one of its teams in the teams they may edit; the server checks every entry again. */

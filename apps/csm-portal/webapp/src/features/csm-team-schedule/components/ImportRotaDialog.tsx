@@ -27,9 +27,11 @@ import {
   Link,
   Typography,
 } from "@wso2/oxygen-ui";
-import { useRef, useState, type ChangeEvent, type JSX } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type JSX } from "react";
 import { useImportRota, type ImportRotaResult, type RotaImportLeaveCut } from "../api/useImportRota";
-import { buildRotaImportTemplate, parseRotaImportFile, type ParsedRotaImport } from "../utils/rotaImport";
+import { RotaTurnsTable } from "./GeneratedRotaPreview";
+import { buildRotaImportTemplate, parseRotaImportFile, rotaImportTurns, type ParsedRotaImport } from "../utils/rotaImport";
+import type { RotaImportFile } from "../api/useImportRota";
 import type { ScheduleCatalogue } from "../types";
 
 /** The largest file read; the server takes at most 1 MiB. */
@@ -100,7 +102,11 @@ export interface ImportRotaDialogProps {
   catalogue?: ScheduleCatalogue;
 }
 
-/** Imports a whole rota for a period from one JSON file: choose it, preview what it would do, then write it, all or nothing. */
+/**
+ * Imports a whole rota for a period from one JSON file, all or nothing. Choosing the file previews it (a dry run): who
+ * works each day and what it would replace. Nothing is written until Save, which is offered only once that preview is
+ * on screen.
+ */
 export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }: ImportRotaDialogProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -111,6 +117,7 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
   const importRota = useImportRota();
   // A real write cannot be called back, so the dialog stays open until it lands; a preview writes nothing.
   const writing = importRota.isPending && importRota.variables?.dryRun !== true;
+  const previewing = importRota.isPending && importRota.variables?.dryRun === true;
 
   const reset = (): void => {
     setFileName(null);
@@ -127,6 +134,9 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
     onClose();
   };
 
+  const runPreview = (f: RotaImportFile): void => {
+    importRota.mutate({ rotaCode, file: f, dryRun: true }, { onSuccess: (res) => setPreview(res) });
+  };
   const onFile = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const chosen = e.target.files?.[0];
     setPreview(null);
@@ -138,24 +148,32 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
       setParsed({ error: "The file is larger than 1 MB." });
       return;
     }
+    let next: ParsedRotaImport;
     try {
-      setParsed(parseRotaImportFile(await readText(chosen), rotaCode));
+      next = parseRotaImportFile(await readText(chosen), rotaCode);
     } catch {
-      setParsed({ error: "The file could not be read." });
+      next = { error: "The file could not be read." };
     }
+    setParsed(next);
+    // A file that reads well is previewed straight away; it is written only on Save.
+    if (next.file) runPreview(next.file);
   };
 
   const file = parsed?.file;
-  const runPreview = (): void => {
-    if (!file) return;
-    importRota.mutate({ rotaCode, file, dryRun: true }, { onSuccess: (res) => setPreview(res) });
-  };
-  const runImport = (): void => {
-    if (!file) return;
+  const save = (): void => {
+    if (!file || !preview) return;
     importRota.mutate({ rotaCode, file, dryRun: false }, { onSuccess: (res) => setWritten(res) });
   };
 
   const shown = written ?? preview;
+  const turns = useMemo(
+    () => (file && shown ? rotaImportTurns(file, catalogue, shown.skippedDays) : []),
+    [file, shown, catalogue],
+  );
+  const teamNames = useMemo(
+    () => Object.fromEntries((catalogue?.teams ?? []).map((t) => [t.key, t.name])),
+    [catalogue],
+  );
 
   return (
     <Dialog
@@ -170,8 +188,8 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
       <DialogContent>
         <Typography variant="body2" sx={{ mb: 1.5 }}>
           Writes a whole {rotaCode} rota for a period from one JSON file: turns and time away, people by email. The
-          file lands whole or not at all, through the same rules as editing the roster. Preview first to see what it
-          would do.
+          file lands whole or not at all, through the same rules as editing the roster. Choosing a file previews it;
+          nothing is written until you Save.
         </Typography>
         <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 2 }}>
           Not sure of the format?{" "}
@@ -209,7 +227,7 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
           </Alert>
         ) : null}
 
-        {file && !shown ? (
+        {file && !written ? (
           <Box sx={{ mt: 2 }}>
             <Typography variant="body2">
               {file.rotaCode}, {file.period.from} to {file.period.to}:{" "}
@@ -236,6 +254,12 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
           </Alert>
         ) : null}
 
+        {previewing ? (
+          <Typography variant="body2" color="text.secondary" role="status" sx={{ mt: 2 }}>
+            Previewing the file&hellip;
+          </Typography>
+        ) : null}
+
         {shown ? (
           <Box sx={{ mt: 2 }} role="status">
             {written ? (
@@ -246,10 +270,15 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
               <>
                 <Typography variant="body2">Preview: {summary(shown)}</Typography>
                 <Typography variant="caption" color="text.secondary" component="p">
-                  Nothing has been written yet.
+                  Nothing has been written yet. Save writes it to the roster.
                 </Typography>
               </>
             )}
+            {turns.length > 0 ? (
+              <Box sx={{ mt: 1 }}>
+                <RotaTurnsTable turns={turns} teamNames={teamNames} />
+              </Box>
+            ) : null}
             {(shown.leaveCuts?.length ?? 0) > 0 ? (
               <Alert severity="warning" sx={{ mt: 1 }}>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
@@ -296,13 +325,12 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
         <Button onClick={close} disabled={writing}>
           {written ? "Done" : "Cancel"}
         </Button>
-        {written ? null : preview ? (
-          <Button variant="contained" onClick={runImport} disabled={importRota.isPending}>
-            Import
-          </Button>
-        ) : (
-          <Button variant="contained" onClick={runPreview} disabled={!file || importRota.isPending}>
-            Preview
+        {file && !preview && importRota.isError ? (
+          <Button onClick={() => runPreview(file)}>Preview again</Button>
+        ) : null}
+        {written ? null : (
+          <Button variant="contained" onClick={save} disabled={!preview || importRota.isPending}>
+            Save
           </Button>
         )}
       </DialogActions>

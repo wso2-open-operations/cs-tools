@@ -26,7 +26,13 @@ vi.mock("@api/backend/client", () => ({ useBackendApi: () => ({ post: postMock }
 vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
 
 import ImportRotaDialog from "./ImportRotaDialog";
-import { buildRotaImportTemplate, parseRotaImportFile, rotaImportOffered, ROTA_IMPORT_TEMPLATE } from "../utils/rotaImport";
+import {
+  buildRotaImportTemplate,
+  parseRotaImportFile,
+  rotaImportOffered,
+  rotaImportTurns,
+  ROTA_IMPORT_TEMPLATE,
+} from "../utils/rotaImport";
 import type { ScheduleCatalogue } from "../types";
 import type { ImportRotaResult } from "../api/useImportRota";
 
@@ -52,11 +58,11 @@ function result(over: Partial<ImportRotaResult> = {}): ImportRotaResult {
   };
 }
 
-function renderDialog(rotaCode = "SRE_SAAS", onClose = vi.fn()) {
+function renderDialog(rotaCode = "SRE_SAAS", onClose = vi.fn(), catalogue?: ScheduleCatalogue) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <ImportRotaDialog open onClose={onClose} rotaCode={rotaCode} />
+      <ImportRotaDialog open onClose={onClose} rotaCode={rotaCode} catalogue={catalogue} />
     </QueryClientProvider>,
   );
   return { onClose };
@@ -90,6 +96,43 @@ describe("parseRotaImportFile", () => {
   });
 });
 
+describe("rotaImportTurns", () => {
+  const file = (assignments: unknown[]) =>
+    JSON.parse(fileText({ period: { from: "2026-11-01", to: "2026-11-30" }, assignments })) as Parameters<typeof rotaImportTurns>[0];
+
+  it("gives a turn per day of each entry, inside the period, less the days the preview skipped", () => {
+    const turns = rotaImportTurns(
+      file([
+        { email: "a@x.com", teamKey: "apollo", shiftCode: "SRE_TZ3", tier: "L1", from: "2026-10-30", to: "2026-11-03" },
+        { email: "b@x.com", teamKey: "apollo", shiftCode: "SRE_WE_DAY", tier: "L2", from: "2026-11-29", to: "2026-12-02" },
+      ]),
+      undefined,
+      [{ index: 0, dates: ["2026-11-01"] }],
+    );
+    expect(turns.map((t) => `${t.userId} ${t.rotaDate} ${t.tier}`)).toEqual([
+      "a@x.com 2026-11-02 L1",
+      "a@x.com 2026-11-03 L1",
+      "b@x.com 2026-11-29 L2",
+      "b@x.com 2026-11-30 L2",
+    ]);
+  });
+
+  it("takes the tier from the window when the entry names none, and skips an entry it cannot read", () => {
+    const catalogue = { shifts: [{ code: "SRE_TZ1_L1", tier: "L1" }], teams: [] } as unknown as ScheduleCatalogue;
+    const turns = rotaImportTurns(
+      file([
+        { email: "a@x.com", teamKey: "apollo", shiftCode: "SRE_TZ1_L1", from: "2026-11-02", to: "2026-11-02" },
+        { email: "b@x.com", teamKey: "apollo", from: "2026-11-02", to: "2026-11-02" },
+        null,
+      ]),
+      catalogue,
+    );
+    expect(turns).toEqual([
+      { userId: "a@x.com", name: "a@x.com", teamKey: "apollo", shiftCode: "SRE_TZ1_L1", tier: "L1", rotaDate: "2026-11-02" },
+    ]);
+  });
+});
+
 describe("rotaImportOffered", () => {
   const rotas = [
     { code: "SRE_SAAS", family: "SRE" },
@@ -120,17 +163,27 @@ describe("ImportRotaDialog", () => {
     postMock.mockReset();
   });
 
-  it("previews the chosen file, then imports it", async () => {
-    postMock.mockResolvedValueOnce(result()).mockResolvedValueOnce(result({ dryRun: false }));
+  it("previews the chosen file straight away, and writes it only on Save", async () => {
+    let answerPreview: (r: ImportRotaResult) => void = () => {};
+    postMock
+      .mockReturnValueOnce(new Promise<ImportRotaResult>((res) => (answerPreview = res)))
+      .mockResolvedValueOnce(result({ dryRun: false }));
     renderDialog();
-    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
 
     chooseFile(fileText({ mode: "replace" }));
     expect(await screen.findByText(/4 assignments and 1 absence/)).toBeInTheDocument();
     expect(screen.getByText(/Replace removes every assignment/)).toBeInTheDocument();
+    // The dry run went out on its own; Save waits for its answer.
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    expect(postMock).toHaveBeenLastCalledWith("/team-schedule/rotas/SRE_SAAS/import?dryRun=true", expect.anything());
+    expect(screen.getByText(/Previewing the file/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    answerPreview(result());
     expect(await screen.findByText(/Preview: 17 days on the rota/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing has been written yet/)).toBeInTheDocument();
     expect(screen.getByText(/3 earlier assignments replaced, 1 absence/)).toBeInTheDocument();
     expect(screen.getByText("assignments[0]: 2026-11-07, 2026-11-08")).toBeInTheDocument();
     expect(postMock).toHaveBeenLastCalledWith(
@@ -138,7 +191,9 @@ describe("ImportRotaDialog", () => {
       expect.objectContaining({ rotaCode: "SRE_SAAS", mode: "replace" }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    expect(postMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/SRE_SAAS imported: 17 days on the rota/)).toBeInTheDocument();
     expect(postMock).toHaveBeenLastCalledWith("/team-schedule/rotas/SRE_SAAS/import?dryRun=false", expect.anything());
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
@@ -156,7 +211,6 @@ describe("ImportRotaDialog", () => {
     renderDialog();
     chooseFile(fileText({ mode: "replace" }));
     await screen.findByText(/4 assignments/);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText(/2 earlier leave spans cut/)).toBeInTheDocument();
   });
 
@@ -177,7 +231,6 @@ describe("ImportRotaDialog", () => {
     renderDialog();
     chooseFile(fileText({ mode: "replace" }));
     await screen.findByText(/4 assignments/);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText(/Time away this would cut: these people are on the rota on those days/)).toBeInTheDocument();
     expect(screen.queryByText(/paged/)).not.toBeInTheDocument();
     expect(
@@ -197,7 +250,6 @@ describe("ImportRotaDialog", () => {
     renderDialog();
     chooseFile(fileText({ mode: "replace" }));
     await screen.findByText(/4 assignments/);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await screen.findByText(/Person 0 \(apollo\)/);
     expect(screen.queryByText(/Person 24 \(apollo\)/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show all 25" }));
@@ -211,31 +263,62 @@ describe("ImportRotaDialog", () => {
     renderDialog();
     chooseFile(fileText());
     await screen.findByText(/4 assignments/);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText(/assignments\[0\]: nobody on the team schedule/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Import" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    postMock.mockResolvedValueOnce(result());
+    fireEvent.click(screen.getByRole("button", { name: "Preview again" }));
+    expect(await screen.findByText(/Preview: 17 days/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(postMock).toHaveBeenLastCalledWith("/team-schedule/rotas/SRE_SAAS/import?dryRun=true", expect.anything());
   });
 
   it("refuses a file for another rota before anything is sent", async () => {
     renderDialog("SRE_IAAS");
     chooseFile(fileText());
     expect(await screen.findByText(/This file is for SRE_SAAS, but the roster shows SRE_IAAS/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(postMock).not.toHaveBeenCalled();
   });
 
-  it("starts over when another file is chosen", async () => {
-    postMock.mockResolvedValueOnce(result());
+  it("starts over when another file is chosen, and previews that one", async () => {
+    postMock.mockResolvedValueOnce(result()).mockResolvedValueOnce(result({ applied: 9 }));
     renderDialog();
     chooseFile(fileText());
-    await screen.findByText(/4 assignments/);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await screen.findByText(/Preview: 17 days/);
 
     chooseFile(fileText({ period: { from: "2026-11-01", to: "2026-11-15" } }), "other.json");
-    await waitFor(() => expect(screen.queryByText(/Preview: 17 days/)).not.toBeInTheDocument());
+    expect(await screen.findByText(/Preview: 9 days/)).toBeInTheDocument();
+    expect(screen.queryByText(/Preview: 17 days/)).not.toBeInTheDocument();
     expect(screen.getByText("other.json")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
+    expect(postMock).toHaveBeenCalledTimes(2);
+    expect(postMock.mock.calls.every(([url]) => String(url).endsWith("dryRun=true"))).toBe(true);
+  });
+
+  it("shows who works each day before Save, a Day/Night weekend by its windows", async () => {
+    const catalogue = {
+      zones: [],
+      shifts: [{ code: "SRE_TZ1_L1", tier: "L1" }],
+      absenceKinds: [],
+      teams: [{ key: "apollo", name: "Apollo", members: [{ email: "Ann@example.com", name: "Ann Perera" }] }],
+    } as unknown as ScheduleCatalogue;
+    postMock.mockResolvedValueOnce(result({ skippedDays: [] }));
+    renderDialog("SRE_SAAS", vi.fn(), catalogue);
+    chooseFile(
+      fileText({
+        assignments: [
+          { email: "ann@example.com", teamKey: "apollo", shiftCode: "SRE_TZ1_L1", from: "2026-11-02", to: "2026-11-02" },
+          { email: "ben@example.com", teamKey: "apollo", shiftCode: "SRE_WE_DAY", tier: "L1", from: "2026-11-07", to: "2026-11-07" },
+          { email: "cal@example.com", teamKey: "apollo", shiftCode: "SRE_WE_NIGHT", tier: "L1", from: "2026-11-07", to: "2026-11-07" },
+        ],
+      }),
+    );
+    const table = await screen.findByRole("table", { name: "Who works when" });
+    expect(table).toHaveTextContent("Apollo");
+    expect(table).toHaveTextContent("L1 Ann Perera");
+    expect(table).toHaveTextContent("Day: L1 ben@example.com");
+    expect(table).toHaveTextContent("Night: L1 cal@example.com");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("closes on Cancel", () => {

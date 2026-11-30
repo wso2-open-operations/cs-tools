@@ -67,23 +67,21 @@ function cellText(tiers: DayRow["zones"]["TZ1"]): string {
   return parts.length > 0 ? parts.join(" · ") : "—";
 }
 
-export interface GeneratedRotaPreviewProps {
-  result: GenerateRotaResult;
+export interface RotaTurnsTableProps {
+  turns: readonly GeneratedRotaTurn[];
   /** Team key -> display name. */
   teamNames?: Readonly<Record<string, string>>;
 }
 
 /**
- * Who the generator would put on each day: a row per date and team, with
- * L1, L2 and L3 per zone, then the lieu leave it would add. Regular hours
- * (SUP) are left out -- they follow the zone each person works -- and so are
- * slots set by hand, which stay as they are.
+ * Who works each day: a row per date and team, with L1, L2 and L3 per zone,
+ * and a weekend's day and night cells named for its windows. Turns on a
+ * window that is not a tiered turn (regular hours) are left out.
  */
-export default function GeneratedRotaPreview({ result, teamNames = {} }: GeneratedRotaPreviewProps): JSX.Element {
+export function RotaTurnsTable({ turns, teamNames = {} }: RotaTurnsTableProps): JSX.Element {
   const rows = useMemo(() => {
     const byKey = new Map<string, DayRow>();
-    const turns: GeneratedRotaTurn[] = result.turns.filter((t) => t.tier && ZONE_OF[t.shiftCode]);
-    for (const t of turns) {
+    for (const t of turns.filter((t) => t.tier && ZONE_OF[t.shiftCode])) {
       const key = `${t.rotaDate}|${t.teamKey}`;
       let row = byKey.get(key);
       if (!row) {
@@ -95,50 +93,68 @@ export default function GeneratedRotaPreview({ result, teamNames = {} }: Generat
       if (DAY_NIGHT.has(t.shiftCode)) row.dayNight = true;
     }
     return [...byKey.values()].sort((a, b) => a.date.localeCompare(b.date) || a.teamKey.localeCompare(b.teamKey));
-  }, [result.turns]);
+  }, [turns]);
+  const team = (key: string): string => teamNames[key] ?? key;
 
+  return (
+    <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+      <TableContainer sx={{ maxHeight: 320 }}>
+        <Table size="small" stickyHeader aria-label="Who works when" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
+          <TableHead>
+            <TableRow sx={{ "& th": { bgcolor: "action.hover" } }}>
+              <TableCell>Date</TableCell>
+              <TableCell>Team</TableCell>
+              <TableCell>TZ1</TableCell>
+              <TableCell>TZ2</TableCell>
+              <TableCell>TZ3</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={`${r.date}|${r.teamKey}`}>
+                <TableCell sx={{ whiteSpace: "nowrap" }}>{dayLabel(r.date)}</TableCell>
+                <TableCell>{team(r.teamKey)}</TableCell>
+                {r.zones.WE ? (
+                  <TableCell colSpan={2}>
+                    {r.dayNight ? "Day" : "Weekend day"}: {cellText(r.zones.WE)}
+                  </TableCell>
+                ) : (
+                  <>
+                    <TableCell>{cellText(r.zones.TZ1)}</TableCell>
+                    <TableCell>{cellText(r.zones.TZ2)}</TableCell>
+                  </>
+                )}
+                <TableCell>
+                  {r.dayNight && r.zones.TZ3 ? "Night: " : ""}
+                  {cellText(r.zones.TZ3)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </Box>
+  );
+}
+
+export interface GeneratedRotaPreviewProps {
+  result: GenerateRotaResult;
+  /** Team key -> display name. */
+  teamNames?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Who the generator would put on each day, then the lieu leave it would add.
+ * Regular hours (SUP) are left out -- they follow the zone each person works
+ * -- and so are slots set by hand, which stay as they are.
+ */
+export default function GeneratedRotaPreview({ result, teamNames = {} }: GeneratedRotaPreviewProps): JSX.Element {
   const lieu = [...result.lieuLeave].sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.name.localeCompare(b.name));
   const team = (key: string): string => teamNames[key] ?? key;
 
   return (
     <Box sx={{ mt: 1 }}>
-      <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
-        <TableContainer sx={{ maxHeight: 320 }}>
-          <Table size="small" stickyHeader aria-label="Who works when" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
-            <TableHead>
-              <TableRow sx={{ "& th": { bgcolor: "action.hover" } }}>
-                <TableCell>Date</TableCell>
-                <TableCell>Team</TableCell>
-                <TableCell>TZ1</TableCell>
-                <TableCell>TZ2</TableCell>
-                <TableCell>TZ3</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.map((r) => (
-                <TableRow key={`${r.date}|${r.teamKey}`}>
-                  <TableCell sx={{ whiteSpace: "nowrap" }}>{dayLabel(r.date)}</TableCell>
-                  <TableCell>{team(r.teamKey)}</TableCell>
-                  {r.zones.WE ? (
-                    <TableCell colSpan={2}>
-                      {r.dayNight ? "Day" : "Weekend day"}: {cellText(r.zones.WE)}
-                    </TableCell>
-                  ) : (
-                    <>
-                      <TableCell>{cellText(r.zones.TZ1)}</TableCell>
-                      <TableCell>{cellText(r.zones.TZ2)}</TableCell>
-                    </>
-                  )}
-                  <TableCell>
-                    {r.dayNight && r.zones.TZ3 ? "Night: " : ""}
-                    {cellText(r.zones.TZ3)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </Box>
+      <RotaTurnsTable turns={result.turns} teamNames={teamNames} />
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>
         Regular hours (SUP) follow the zone each person works and are not listed. Slots set by hand are not
         listed either; they stay as they are.
