@@ -66,6 +66,9 @@ export default function CloudOrganizationsPage(): JSX.Element {
   // anything on its own.
   const [exactFor, setExactFor] = useState<{ query: string; n: number } | null>(null);
   const handled = useRef(0);
+  // Counts every submission and is never reset, so an empty search in
+  // between cannot make a later submission reuse a number already handled.
+  const submissions = useRef(0);
   const listPath = `${location.pathname}${location.search}`;
 
   const openOrganization = (id: string) =>
@@ -81,7 +84,8 @@ export default function CloudOrganizationsPage(): JSX.Element {
   }, [exactFor, data, isFetching, query, navigate, listPath]);
 
   const handleSearch = (q: string) => {
-    setExactFor(q.length > 0 ? (prev) => ({ query: q, n: (prev?.n ?? 0) + 1 }) : null);
+    submissions.current += 1;
+    setExactFor(q.length > 0 ? { query: q, n: submissions.current } : null);
     setSearchParams(q ? { q } : {});
   };
 

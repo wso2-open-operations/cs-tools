@@ -284,7 +284,7 @@ class FakeCloudBackend {
     }
     // Nobody decides their own request; the one exception is approving a
     // customer upgrade, which needs no approval (rejecting it is a cancel).
-    const own = request.requestedBy.toLowerCase() === this.me.toLowerCase();
+    const own = request.requestedBy.trim().toLowerCase() === this.me.trim().toLowerCase();
     if (own && !(body.status === "approved" && request.upgradeKind === "customer")) {
       throw new FakeBackendError(
         403,

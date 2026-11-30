@@ -75,6 +75,21 @@ describe("CloudOrganizationsPage", () => {
     expect(screen.queryByText("detail page")).not.toBeInTheDocument();
   });
 
+  it("still opens an exact match submitted after an empty search", async () => {
+    renderPage();
+    const box = () => screen.getByLabelText("Search organizations");
+    fireEvent.change(box(), { target: { value: "jane.doe@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("acme-dev")).toBeInTheDocument();
+
+    fireEvent.change(box(), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(box(), { target: { value: "globex" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("detail page")).toBeInTheDocument();
+  });
+
   it("opens the exact match when the same query is submitted again", async () => {
     renderPage("/wso2-cloud/organizations?q=globex");
     expect(await screen.findByText("Globex")).toBeInTheDocument();
