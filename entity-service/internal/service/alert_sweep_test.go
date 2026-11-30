@@ -112,10 +112,11 @@ func (p *fakeAlertProducer) ids() []string {
 }
 
 func toPublish(id, fingerprint string, tier domain.AlertTier) domain.AlertToPublish {
-	return domain.AlertToPublish{ID: id, Fingerprint: fingerprint, Tier: tier, ReceivedOn: testAlertReceivedOn}
+	return domain.AlertToPublish{ID: id, Source: "azure", Alert: json.RawMessage(`{"service":"svc","metric_name":"cpu","source":"Azure"}`),
+		RawBody: []byte(`{"raw":"` + id + `"}`), Fingerprint: fingerprint, Tier: tier, ReceivedOn: testAlertReceivedOn}
 }
 
-func TestPublishAlertEvents_InOrderKeyedByFingerprintWithoutTheBody(t *testing.T) {
+func TestPublishAlertEvents_InOrderKeyedByFingerprintWithTheAlert(t *testing.T) {
 	producer, outbox := &fakeAlertProducer{}, &fakeOutbox{}
 	n, err := publishAlertEvents(context.Background(), producer, outbox,
 		[]domain.AlertToPublish{toPublish("ALT000000001", "fp-a", domain.AlertTierHigh), toPublish("ALT000000002", "", domain.AlertTierDefault)})
@@ -136,11 +137,25 @@ func TestPublishAlertEvents_InOrderKeyedByFingerprintWithoutTheBody(t *testing.T
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload["alertId"] != "ALT000000001" || payload["tier"] != "high" || payload["fingerprint"] != "fp-a" {
-		t.Errorf("payload = %v, want the alert id, tier and fingerprint", payload)
+	if payload["alertId"] != "ALT000000001" || payload["tier"] != "high" || payload["fingerprint"] != "fp-a" || payload["source"] != "azure" {
+		t.Errorf("payload = %v, want the alert id, tier, fingerprint and source", payload)
 	}
-	if _, ok := payload["alert"]; ok {
-		t.Errorf("payload carries the alert body %v; it must name the alert only", payload["alert"])
+	// The whole transformed alert travels, with its message's raw body as raw_payload, so the processor needs no read.
+	alert, _ := payload["alert"].(map[string]any)
+	if alert["service"] != "svc" || alert["metric_name"] != "cpu" || alert["raw_payload"] != `{"raw":"ALT000000001"}` {
+		t.Errorf("payload alert = %v, want the stored alert with its raw payload", payload["alert"])
+	}
+}
+
+func TestPublishAlertEvents_RefusesAnAlertThatCannotBeRead(t *testing.T) {
+	producer, outbox := &fakeAlertProducer{}, &fakeOutbox{}
+	bad := toPublish("ALT000000001", "fp-a", domain.AlertTierHigh)
+	bad.Alert = json.RawMessage(`not json`)
+	if n, err := publishAlertEvents(context.Background(), producer, outbox, []domain.AlertToPublish{bad}); err == nil || n != 0 {
+		t.Fatalf("publishAlertEvents = %d, %v; want 0 and an error, with nothing published", n, err)
+	}
+	if len(producer.published) != 0 || !slices.Equal(outbox.unmarked, []string{"ALT000000001"}) {
+		t.Errorf("published %d, unmarked %v; want nothing published and the alert given back", len(producer.published), outbox.unmarked)
 	}
 }
 

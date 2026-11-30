@@ -119,6 +119,12 @@ func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *tes
 	if err != nil || !slices.Equal(alertIDs(marked), []string{"ALT900000040", "ALT900000041"}) || marked[0].Fingerprint != "fp-it" {
 		t.Fatalf("marked = %v (%v), want the message's two alerts in message order, and not the other message's", alertIDs(marked), err)
 	}
+	// Each comes with what alert.created carries: its source, its alert JSON and its message's raw body, which only the first row stores.
+	for _, m := range marked {
+		if m.Source == "" || len(m.Alert) == 0 || len(m.RawBody) == 0 || string(m.RawBody) != string(marked[0].RawBody) {
+			t.Fatalf("marked %s = source %q, alert %s, raw body %q; want them all, the raw body being the message's", m.ID, m.Source, m.Alert, m.RawBody)
+		}
+	}
 	// A redelivery of a message whose alerts were already published (a lost ACK) publishes them again.
 	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || len(again) != 2 {
 		t.Fatalf("marked again = %v (%v), want both again: the processor skips an event for an alert it already decided", alertIDs(again), err)
@@ -131,6 +137,20 @@ func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *tes
 	}
 	if none, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-unknown"); err != nil || len(none) != 0 {
 		t.Fatalf("unknown message = %v (%v), want nothing", alertIDs(none), err)
+	}
+	// The sweep's batch carries the same: the second row gets its message's raw body too.
+	if err := outbox.UnmarkPublished(ctx, []string{"ALT900000041"}); err != nil {
+		t.Fatal(err)
+	}
+	swept, err := outbox.MarkAlertsToPublish(ctx, 0, 1000)
+	var found bool
+	for _, a := range swept {
+		if a.ID == "ALT900000041" {
+			found = len(a.Alert) > 0 && string(a.RawBody) == string(marked[0].RawBody) && a.Source != ""
+		}
+	}
+	if err != nil || !found {
+		t.Fatalf("swept = %v (%v), want ALT900000041 with its alert and its message's raw body", alertIDs(swept), err)
 	}
 }
 
@@ -185,9 +205,9 @@ func TestAlertProcessorRepositoryIntegration_ClaimsOnlyAPublishedWaitingAlertOnc
 		t.Fatalf("claim before it is published = %v, %v; want nothing", ok, err)
 	}
 	publishAll(t, pool)
-	claimed, ok, err := repo.ClaimAlert(ctx, "ALT900000005", "worker-a", time.Minute)
-	if err != nil || !ok || claimed.ID != "ALT900000005" || claimed.Fingerprint != "fp-it" || string(claimed.Alert) == "" || claimed.Tier != domain.AlertTierHigh {
-		t.Fatalf("claim = %+v, %v, %v; want the alert with its body", claimed, ok, err)
+	attempts, ok, err := repo.ClaimAlert(ctx, "ALT900000005", "worker-a", time.Minute)
+	if err != nil || !ok || attempts != 0 {
+		t.Fatalf("claim = %d, %v, %v; want the alert claimed with no attempts yet", attempts, ok, err)
 	}
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000005", "worker-b", time.Minute); err != nil || ok {
 		t.Fatalf("second claim while the first holds = %v, %v; want nothing (a redelivered event)", ok, err)
@@ -258,15 +278,14 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	if due, err := outbox.MarkAlertsToPublish(ctx, time.Hour, 10); err != nil || !slices.Equal(alertIDs(due), []string{"ALT900000020"}) {
 		t.Fatalf("publish once due = %v (%v), want the alert again, whatever the grace", alertIDs(due), err)
 	}
-	claimed, ok, err := repo.ClaimAlert(ctx, "ALT900000020", "worker-a", time.Minute)
-	if err != nil || !ok || claimed.Attempts != 1 {
-		t.Fatalf("claim once republished = %+v, %v, %v; want the alert with one attempt counted", claimed, ok, err)
+	attempts, ok, err := repo.ClaimAlert(ctx, "ALT900000020", "worker-a", time.Minute)
+	if err != nil || !ok || attempts != 1 {
+		t.Fatalf("claim once republished = %d, %v, %v; want the alert with one attempt counted", attempts, ok, err)
 	}
 	if err := repo.RecordFailure(ctx, "ALT900000020", "worker-a", "invalid serviceId", time.Now(), true); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
 	var status, lastError string
-	var attempts int
 	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, attempts, last_error FROM sre_alert WHERE id = 'ALT900000020' AND processed_on IS NOT NULL`).
 		Scan(&status, &attempts, &lastError); err != nil {
 		t.Fatalf("read: %v", err)

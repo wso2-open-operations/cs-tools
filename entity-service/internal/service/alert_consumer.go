@@ -248,12 +248,14 @@ func storableText(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 }
 
-// storableAlert is a with every field cleaned by storableText. The raw body is stored as received, as bytes.
+// storableAlert is a with every field cleaned by storableText and without its raw payload, which is stored once per
+// message as bytes in raw_body rather than in every alert's JSON.
 func storableAlert(a model.Alert) model.Alert {
 	for _, f := range []*string{&a.Service, &a.MetricName, &a.Severity, &a.Category, &a.Environment, &a.Source,
-		&a.UniqueIdentifier, &a.Description, &a.AssignmentGroup, &a.SourceTopic, &a.SourceAccount} {
+		&a.UniqueIdentifier, &a.AssignmentGroup, &a.SourceTopic, &a.SourceAccount} {
 		*f = storableText(*f)
 	}
+	a.RawPayload = ""
 	return a
 }
 
@@ -446,6 +448,12 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) []domain.NewAlert {
 		return []domain.NewAlert{row}
 	}
 	rows := make([]domain.NewAlert, 0, len(alerts))
+	for i := range alerts {
+		// The registry fills the raw payload; a transform that did not still gets the message body, so every alert carries it.
+		if alerts[i].RawPayload == "" {
+			alerts[i].RawPayload = string(h.msg.Body())
+		}
+	}
 	for i, a := range alerts {
 		// The fingerprint is taken from the alert as transformed, as v1 takes it; only what is stored is cleaned.
 		body, err := json.Marshal(storableAlert(a))
@@ -464,7 +472,8 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) []domain.NewAlert {
 			ReceivedOn:   h.receivedOn,
 		})
 	}
-	rows[0].RawBody, rows[0].ContentType = c.rawBody(h), h.msg.ContentType()
+	// raw_body is written from the alert's own raw payload, byte for byte, on the message's first row only.
+	rows[0].RawBody, rows[0].ContentType = []byte(alerts[0].RawPayload), h.msg.ContentType()
 	return rows
 }
 

@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -166,14 +167,20 @@ func publishAlertEvents(ctx context.Context, producer AlertEventProducer, outbox
 	return len(alerts), nil
 }
 
-// publishAlertCreated sends one alert.created, keyed by fingerprint. The payload names the alert and carries no alert
-// body: the processor decides from the row, and an alert can hold customer details the topic would keep.
+// publishAlertCreated sends one alert.created, keyed by fingerprint. The payload carries the whole transformed alert
+// with its message's raw payload, so the processor decides from the event without reading the alert back.
 func publishAlertCreated(ctx context.Context, producer AlertEventProducer, alert domain.AlertToPublish) error {
+	body, err := alertEventBody(alert)
+	if err != nil {
+		return err
+	}
 	payload, err := json.Marshal(events.AlertCreatedPayload{
 		AlertID:     alert.ID,
 		Fingerprint: alert.Fingerprint,
 		Tier:        string(alert.Tier),
 		ReceivedOn:  alert.ReceivedOn.UTC().Format(time.RFC3339Nano),
+		Source:      alert.Source,
+		Alert:       body,
 	})
 	if err != nil {
 		return err
@@ -190,4 +197,15 @@ func publishAlertCreated(ctx context.Context, producer AlertEventProducer, alert
 	publishCtx, cancel := context.WithTimeout(ctx, alertPublishTimeout)
 	defer cancel()
 	return producer.Publish(publishCtx, []byte(key), value)
+}
+
+// alertEventBody is the stored alert with its message's raw body put back as raw_payload: the row keeps the body once
+// per message in raw_body, and each event carries it whole.
+func alertEventBody(alert domain.AlertToPublish) (json.RawMessage, error) {
+	var a model.Alert
+	if err := json.Unmarshal(alert.Alert, &a); err != nil {
+		return nil, fmt.Errorf("read alert %s: %w", alert.ID, err)
+	}
+	a.RawPayload = string(alert.RawBody)
+	return json.Marshal(a)
 }

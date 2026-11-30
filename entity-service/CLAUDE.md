@@ -453,7 +453,9 @@ from `routes.go` after the incident service is fully built, and stopped first in
   `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
   survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
-  retired). Each alert becomes a row with its fingerprint; the message's raw body is kept on its first row. A message
+  retired). Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
+  the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
+  first row is written from that raw payload, which the stored `alert` JSON leaves out. A message
   with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The
   message is completed only after its rows commit **and** their `alert.created` is published (`publishThenComplete`:
   mark the message's undecided alerts published, publish them in message order, then complete); a database outage or
@@ -471,7 +473,9 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
   (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
-  5 ms batch wait (`eventbus.PromptBatchTimeout`), and carries ids only, never the body. The sweep is the safety net
+  5 ms batch wait (`eventbus.PromptBatchTimeout`), and carries the alert id, fingerprint, tier, receive time, source and
+  the whole transformed alert with its message's raw body as `raw_payload` (the topic keeps these payloads for its
+  retention). A message of N alerts sends its raw body N times. The sweep is the safety net
   behind the consumer: at start and every `ALERT_SWEEP_INTERVAL` it returns to the outbox alerts published over 5
   minutes ago that are undecided and unclaimed, then publishes, 50 at a time and priority first, alerts never
   published and older than a minute (a crash between the commit and the publish) and alerts whose retry is due. No
@@ -479,7 +483,9 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
   migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the
   alert it names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and
-  skipped. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
+  skipped. The claim returns only the attempt count: the alert is decided from the event's own copy, not read back. An
+  event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
+  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
      the alert (ATTACHED);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
