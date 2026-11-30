@@ -28471,6 +28471,14 @@ components:
                 The WSO2 staff member assigned to lead this project's onboarding. Null
                 when no owner is assigned (most projects, since it is only set for
                 onboarding-enabled projects).
+            accountArr:
+              type: number
+              nullable: true
+              description: >
+                The project's account's current annual recurring revenue (Salesforce
+                Account.ARR_Now__c), as last synced. Internal callers only (null for a
+                customer, including WSO2 staff reading through the customer portal).
+                Null when not synced. A bare number: its currency is not yet confirmed.
             onboardingPackagePrice:
               type: number
               nullable: true
