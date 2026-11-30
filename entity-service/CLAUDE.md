@@ -13574,7 +13574,8 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   it locally too.
 - **A claim holds a request while its approval is applied** (`apply_claimed_by` / `apply_claimed_until`, migration
   0287): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
-  included, holds one that has not lapsed), `Resolve` drops it and is refused for anyone else while it holds,
+  included, holds one that has not lapsed), `Resolve` drops it, and while it holds only the holder approving is
+  let through (a rejection is refused for everyone, the holder too),
   `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
   in WSO2 Cloud cannot be rejected or cancelled half-way.
 - **The link call** gets at most 20s and always leaves 5s of the request's deadline; its outcome is stored on a

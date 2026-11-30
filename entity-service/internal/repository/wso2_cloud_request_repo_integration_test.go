@@ -361,8 +361,10 @@ func TestWSO2CloudRequestIntegration_Claim(t *testing.T) {
 		}
 	}
 	no := "no"
-	if got, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestRejected, "other@wso2.com", &no); err != nil || got != nil {
-		t.Fatalf("reject while claimed: %+v / %v", got, err)
+	for _, by := range []string{"other@wso2.com", "approver@wso2.com"} {
+		if got, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestRejected, by, &no); err != nil || got != nil {
+			t.Fatalf("reject while claimed, by %s: %+v / %v", by, got, err)
+		}
 	}
 	if ok, err := repo.Delete(ctx, lock.ID); err != nil || ok {
 		t.Fatalf("cancel while claimed: %v / %v", ok, err)

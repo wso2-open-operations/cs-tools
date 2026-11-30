@@ -42,8 +42,9 @@ type WSO2CloudRequestRepository interface {
 	// Search returns a page of requests, newest first, and how many match.
 	Search(ctx context.Context, req domain.SearchWSO2CloudRequestsRequest) ([]domain.WSO2CloudRequest, int, error)
 	// Resolve moves a pending request to approved or rejected and drops its claim; nil when the request is no
-	// longer pending (or gone), so a request is never resolved twice, or when someone other than resolvedBy holds a
-	// claim that has not lapsed.
+	// longer pending (or gone), so a request is never resolved twice, or when a claim that has not lapsed stands in
+	// the way. Only the claim's holder approving gets past their own claim; nobody, the holder included, rejects a
+	// claimed request.
 	Resolve(ctx context.Context, id string, status domain.WSO2CloudRequestStatus, resolvedBy string, remark *string) (*domain.WSO2CloudRequest, error)
 	// SetBillingAccount records the billing account of a pending upgrade that has none yet; nil when nothing was
 	// written (no such request, not an upgrade, not pending, or it already has one).
@@ -223,10 +224,10 @@ func (r *wso2CloudRequestRepo) Search(ctx context.Context, req domain.SearchWSO2
 func (r *wso2CloudRequestRepo) Resolve(ctx context.Context, id string, status domain.WSO2CloudRequestStatus, resolvedBy string, remark *string) (*domain.WSO2CloudRequest, error) {
 	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
 		`UPDATE wso2_cloud_request
-		    SET status = $2, resolved_by = $3, resolved_on = NOW(), remark = $4,
+		    SET status = $2::text, resolved_by = $3, resolved_on = NOW(), remark = $4,
 		        apply_claimed_by = NULL, apply_claimed_until = NULL
 		  WHERE id = $1::uuid AND status = 'pending'
-		    AND (`+wso2CloudClaimFree+` OR LOWER(apply_claimed_by) = LOWER($3))
+		    AND (`+wso2CloudClaimFree+` OR ($2::text = 'approved' AND LOWER(apply_claimed_by) = LOWER($3)))
 		  RETURNING `+wso2CloudRequestColumns,
 		id, string(status), resolvedBy, remark))
 	if errors.Is(err, pgx.ErrNoRows) {
