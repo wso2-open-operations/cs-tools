@@ -18,7 +18,8 @@ package datadog
 
 import "testing"
 
-// TestTransform_ConflictingTagAliasesAreStable checks the first alias in tagAliases always wins, so repeat deliveries keep one fingerprint.
+// TestTransform_ConflictingTagAliasesAreStable: with two aliases for one field, the first in tagAliases always wins,
+// so repeat deliveries keep one fingerprint.
 func TestTransform_ConflictingTagAliasesAreStable(t *testing.T) {
 	raw := []byte(`{"event_name":"high memory","transition":"Triggered","alert_id":"148502937",
 		"tags":"environment:staging,env:production,svc:b,service:a"}`)

@@ -19,64 +19,45 @@ package repository
 import (
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// AlertRepository stores the SRE alert messages the alert consumer receives.
+// AlertRepository is the alert consumer's storage. Callers run it under the system identity: alert is internal only.
 type AlertRepository interface {
-	// ReserveAlertIDs returns n new ALT numbers, in ascending order.
+	// ReserveAlertIDs returns n new alert ids (ALT followed by nine digits), in ascending order.
 	ReserveAlertIDs(ctx context.Context, n int) ([]string, error)
-	// InsertAlerts stores a message's alerts in one statement and returns them as stored, with the UUID each was given.
-	InsertAlerts(ctx context.Context, alerts []domain.NewAlert) ([]domain.NewAlert, error)
+	// InsertAlerts stores alert and error rows in one statement and returns how many were new. A row whose message was
+	// already stored is skipped, so a redelivered message stores nothing.
+	InsertAlerts(ctx context.Context, alerts []domain.NewAlert) (int64, error)
 }
 
-// Alert numbers are ALT plus nine digits, the format alert-ingestion writes, so they sort in arrival order.
-const (
-	alertIDPrefix = "ALT"
-	alertIDWidth  = 9
-)
+// alertIDFormat turns a sequence value into an alert id.
+const alertIDFormat = "ALT%09d"
 
-const reserveAlertIDsQuery = `SELECT nextval('alert_seq') FROM generate_series(1, $1)`
+const reserveAlertIDsQuery = `SELECT nextval('sre_alert_seq') FROM generate_series(1, $1)`
 
-// alertFieldColumns are the normalised alert's columns, the fingerprint's five first; alertFieldDests gives their scan targets in the same order.
-const alertFieldColumns = `coalesce(source, ''), coalesce(service, ''), coalesce(metric_name, ''), coalesce(environment, ''), coalesce(unique_identifier, ''),
-coalesce(severity, ''), coalesce(category, ''), coalesce(description, ''), coalesce(assignment_group, '')`
-
-// fingerprintFields is how many of alertFieldColumns make up the fingerprint: source, service, metric_name, environment and unique_identifier.
-const fingerprintFields = 5
-
-// alertFieldDests are the scan targets for alertFieldColumns.
-func alertFieldDests(a *model.Alert) []any {
-	return []any{&a.Source, &a.Service, &a.MetricName, &a.Environment, &a.UniqueIdentifier,
-		&a.Severity, &a.Category, &a.Description, &a.AssignmentGroup}
-}
-
-// insertAlertsQuery stores a message's alerts and returns them as stored, in the order given.
-const insertAlertsQuery = `INSERT INTO alert (number, tier, raw_body, received_on,
-	source, service, metric_name, environment, unique_identifier, severity, category, description, assignment_group)
-SELECT * FROM unnest($1::varchar[], $2::varchar[], $3::bytea[], $4::timestamptz[],
-	$5::varchar[], $6::varchar[], $7::varchar[], $8::varchar[], $9::varchar[], $10::varchar[], $11::varchar[], $12::varchar[], $13::varchar[])
-RETURNING id::text, number, tier, received_on, ` + alertFieldColumns
+// insertAlertsQuery stores the rows in one statement. An error row is stored as ERROR, so NEW counts only alerts the
+// processor will take.
+const insertAlertsQuery = `INSERT INTO sre_alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
+                   error_reason, error, received_on, status)
+SELECT a.*, CASE WHEN a.error_reason IS NULL THEN 'NEW' ELSE 'ERROR' END
+FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bytea[],
+            $9::text[], $10::text[], $11::text[], $12::timestamptz[])
+    AS a(id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type, error_reason,
+         error, received_on)
+ON CONFLICT (message_id, message_index) DO NOTHING`
 
 type alertRepository struct {
 	db *Scoped
 }
 
-// NewAlertRepository returns an AlertRepository; callers run it under the system identity because alert is internal only.
+// NewAlertRepository returns an AlertRepository.
 func NewAlertRepository(db *Scoped) AlertRepository {
 	return &alertRepository{db: db}
-}
-
-// FormatAlertID renders a sequence value as an alert id, such as ALT000000042.
-func FormatAlertID(seq int64) string {
-	return fmt.Sprintf("%s%0*d", alertIDPrefix, alertIDWidth, seq)
 }
 
 func (r *alertRepository) ReserveAlertIDs(ctx context.Context, n int) ([]string, error) {
@@ -91,66 +72,47 @@ func (r *alertRepository) ReserveAlertIDs(ctx context.Context, n int) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("reserve alert ids: %w", err)
 	}
-	if len(seqs) != n {
-		return nil, fmt.Errorf("reserve alert ids: got %d ids, want %d", len(seqs), n)
-	}
 	ids := make([]string, len(seqs))
-	for i, seq := range seqs {
-		ids[i] = FormatAlertID(seq)
+	for i, v := range seqs {
+		ids[i] = fmt.Sprintf(alertIDFormat, v)
 	}
 	return ids, nil
 }
 
-func (r *alertRepository) InsertAlerts(ctx context.Context, alerts []domain.NewAlert) ([]domain.NewAlert, error) {
+func (r *alertRepository) InsertAlerts(ctx context.Context, alerts []domain.NewAlert) (int64, error) {
 	if len(alerts) == 0 {
-		return nil, nil
+		return 0, nil
 	}
 	n := len(alerts)
-	numbers, tiers := make([]string, n), make([]string, n)
-	rawBodies := make([][]byte, n)
-	receivedOn := make([]time.Time, n)
-	// One array per alert field, in alertFieldColumns order.
-	fields := make([][]*string, len(alertFieldDests(&model.Alert{})))
-	for f := range fields {
-		fields[f] = make([]*string, n)
-	}
+	var (
+		ids, sources, fingerprints, tiers, messageIDs = make([]string, n), make([]*string, n), make([]*string, n), make([]string, n), make([]string, n)
+		bodies                                        = make([]*string, n)
+		indexes                                       = make([]int32, n)
+		rawBodies                                     = make([][]byte, n)
+		contentTypes, errorReasons, errorTexts        = make([]*string, n), make([]*string, n), make([]*string, n)
+		receivedOn                                    = make([]time.Time, n)
+	)
 	for i, a := range alerts {
-		numbers[i], tiers[i], rawBodies[i], receivedOn[i] = a.Number, string(a.Tier), a.RawBody, a.ReceivedOn
-		alert := a.Alert
-		for f, dest := range alertFieldDests(&alert) {
-			value := *dest.(*string)
-			if f < fingerprintFields {
-				// The fingerprint's fields are matched with =, so an empty one is stored as '' and never NULL.
-				fields[f][i] = &value
-				continue
-			}
-			fields[f][i] = nullIfEmpty(value)
+		ids[i] = a.ID
+		sources[i] = nullIfEmpty(a.Source)
+		if len(a.Alert) > 0 {
+			body := string(a.Alert)
+			bodies[i] = &body
 		}
+		fingerprints[i] = nullIfEmpty(a.Fingerprint)
+		tiers[i] = string(a.Tier)
+		messageIDs[i] = a.MessageID
+		indexes[i] = int32(a.MessageIndex) // #nosec G115 -- a message carries a handful of alerts
+		rawBodies[i] = a.RawBody
+		contentTypes[i] = nullIfEmpty(a.ContentType)
+		errorReasons[i] = nullIfEmpty(a.ErrorReason)
+		errorTexts[i] = nullIfEmpty(a.Error)
+		receivedOn[i] = a.ReceivedOn
 	}
-	args := []any{numbers, tiers, rawBodies, receivedOn}
-	for _, f := range fields {
-		args = append(args, f)
-	}
-	// The rows are returned only after the commit succeeds, so a failed commit is never reported as stored alerts.
-	stored, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) ([]domain.NewAlert, error) {
-		rows, err := tx.Query(ctx, insertAlertsQuery, args...)
-		if err != nil {
-			return nil, err
-		}
-		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.NewAlert, error) {
-			var a domain.NewAlert
-			var tier string
-			if err := row.Scan(append([]any{&a.ID, &a.Number, &tier, &a.ReceivedOn}, alertFieldDests(&a.Alert)...)...); err != nil {
-				return domain.NewAlert{}, err
-			}
-			a.Tier = domain.AlertTier(tier)
-			return a, nil
-		})
-	})
+	tag, err := r.db.Exec(ctx, insertAlertsQuery, ids, sources, bodies, fingerprints, tiers, messageIDs, indexes,
+		rawBodies, contentTypes, errorReasons, errorTexts, receivedOn)
 	if err != nil {
-		return nil, fmt.Errorf("insert alerts: %w", err)
+		return 0, fmt.Errorf("insert alerts: %w", err)
 	}
-	// Numbers are reserved in ascending order, so sorting by number restores the message's order.
-	slices.SortFunc(stored, func(a, b domain.NewAlert) int { return strings.Compare(a.Number, b.Number) })
-	return stored, nil
+	return tag.RowsAffected(), nil
 }

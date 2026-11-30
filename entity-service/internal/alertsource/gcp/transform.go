@@ -18,13 +18,14 @@
 package gcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter.
@@ -56,6 +57,19 @@ type Alert = model.Alert
 // Config holds operator overrides mirroring "edge.api.gcp.alert.config"; unlike other fields, "severity" is looked up lowercase.
 type Config map[string]string
 
+// LoadConfig reads operator overrides from the GCP_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("GCP_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid GCP_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
 // Transform parses a raw inbound GCP Monitoring notification and produces the canonical Alert, cfg supplying operator overrides.
 func Transform(raw []byte, cfg Config) (Alert, error) {
 	if strings.TrimSpace(string(raw)) == "" {
@@ -74,31 +88,31 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	labels, _ := resource["labels"].(map[string]any)
 	userLabels, _ := incident["policy_user_labels"].(map[string]any)
 
-	state := fieldvalue.FirstNonEmpty(fieldvalue.Str(incident, "state"), "open")
-	rawSeverity := fieldvalue.FirstNonEmpty(fieldvalue.Str(incident, "severity"), cfg["severity"], defaults["SEVERITY"])
+	state := utils.FirstNonEmpty(utils.Str(incident, "state"), "open")
+	rawSeverity := utils.FirstNonEmpty(utils.Str(incident, "severity"), cfg["severity"], defaults["SEVERITY"])
 
 	var severity string
 	if state == "closed" {
 		severity = "OK"
 	} else {
-		severity = fieldvalue.FirstNonEmpty(severityMap[strings.ToLower(rawSeverity)], rawSeverity)
+		severity = utils.FirstNonEmpty(severityMap[strings.ToLower(rawSeverity)], rawSeverity)
 	}
 
 	alert := Alert{
-		Service:          configValue(cfg, "SERVICE", fieldvalue.FirstNonEmpty(fieldvalue.Str(labels, "service"), fieldvalue.Str(userLabels, "service"))),
-		MetricName:       fieldvalue.FirstNonEmpty(fieldvalue.Str(incident, "policy_name"), fieldvalue.Str(incident, "condition_name"), defaults["METRIC_NAME"]),
+		Service:          configValue(cfg, "SERVICE", utils.FirstNonEmpty(utils.Str(labels, "service"), utils.Str(userLabels, "service"))),
+		MetricName:       utils.FirstNonEmpty(utils.Str(incident, "policy_name"), utils.Str(incident, "condition_name"), defaults["METRIC_NAME"]),
 		Severity:         severity,
-		Category:         configValue(cfg, "CATEGORY", fieldvalue.FirstNonEmpty(fieldvalue.Str(labels, "category"), fieldvalue.Str(userLabels, "category"))),
-		Environment:      configValue(cfg, "ENVIRONMENT", fieldvalue.FirstNonEmpty(fieldvalue.Str(labels, "environment"), fieldvalue.Str(userLabels, "environment"))),
+		Category:         configValue(cfg, "CATEGORY", utils.FirstNonEmpty(utils.Str(labels, "category"), utils.Str(userLabels, "category"))),
+		Environment:      configValue(cfg, "ENVIRONMENT", utils.FirstNonEmpty(utils.Str(labels, "environment"), utils.Str(userLabels, "environment"))),
 		Source:           source,
-		UniqueIdentifier: fieldvalue.Str(incident, "incident_id"),
+		UniqueIdentifier: utils.Str(incident, "incident_id"),
 		// The incident summary or the policy's documentation, never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.FirstNonEmpty(fieldvalue.Str(incident, "summary"), fieldvalue.Str(documentation, "content")),
+		Description: utils.FirstNonEmpty(utils.Str(incident, "summary"), utils.Str(documentation, "content")),
 	}
 	return alert, nil
 }
 
 // configValue applies the 3-tier resolution: payload value, then operator config, then the default.
 func configValue(cfg Config, field, payloadValue string) string {
-	return fieldvalue.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
+	return utils.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
 }

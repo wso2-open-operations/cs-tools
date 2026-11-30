@@ -18,13 +18,14 @@
 package opensearch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter.
@@ -63,6 +64,19 @@ type Alert = model.Alert
 // Config holds operator overrides mirroring "edge.api.opensearch.alert.config"; any field left empty falls back to the default.
 type Config map[string]string
 
+// LoadConfig reads operator overrides from the OPENSEARCH_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("OPENSEARCH_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid OPENSEARCH_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
 // Transform parses a raw inbound OpenSearch alert and produces the canonical Alert, cfg supplying operator overrides.
 func Transform(raw []byte, cfg Config) (Alert, error) {
 	var payload map[string]any
@@ -71,24 +85,24 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	}
 
 	// A genuine OpenSearch alert carries a monitor identity.
-	if fieldvalue.Str(payload, "monitor_id") == "" && fieldvalue.Str(payload, "monitor_name") == "" {
+	if utils.Str(payload, "monitor_id") == "" && utils.Str(payload, "monitor_name") == "" {
 		return Alert{}, ErrInvalidStructure
 	}
 
-	monitorName := fieldvalue.Str(payload, "monitor_name")
-	triggerName := fieldvalue.Str(payload, "trigger_name")
-	state := fieldvalue.Str(payload, "state")
+	monitorName := utils.Str(payload, "monitor_name")
+	triggerName := utils.Str(payload, "trigger_name")
+	state := utils.Str(payload, "state")
 
 	alert := Alert{
-		Service:          configValue(cfg, "SERVICE", fieldvalue.Str(payload, "service")),
+		Service:          configValue(cfg, "SERVICE", utils.Str(payload, "service")),
 		MetricName:       configValue(cfg, "METRIC_NAME", buildMetricName(monitorName, triggerName)),
-		Severity:         resolveSeverity(state, fieldvalue.Str(payload, "severity"), cfg),
-		Category:         configValue(cfg, "CATEGORY", fieldvalue.Str(payload, "category")),
+		Severity:         resolveSeverity(state, utils.Str(payload, "severity"), cfg),
+		Category:         configValue(cfg, "CATEGORY", utils.Str(payload, "category")),
 		Environment:      configValue(cfg, "ENVIRONMENT", ""), // never taken from payload
 		Source:           source,
-		UniqueIdentifier: fieldvalue.Str(payload, "alert_id"),
+		UniqueIdentifier: utils.Str(payload, "alert_id"),
 		// The trigger's message text, never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "message"), fieldvalue.Str(payload, "description")),
+		Description: utils.FirstNonEmpty(utils.Str(payload, "message"), utils.Str(payload, "description")),
 	}
 	return alert, nil
 }
@@ -102,7 +116,7 @@ func resolveSeverity(state, rawSeverity string, cfg Config) string {
 		return "Critical"
 	}
 	if rawSeverity == "" {
-		rawSeverity = fieldvalue.FirstNonEmpty(cfg["SEVERITY"], defaults["SEVERITY"])
+		rawSeverity = utils.FirstNonEmpty(cfg["SEVERITY"], defaults["SEVERITY"])
 	}
 	if mapped, ok := numericSeverityMap[rawSeverity]; ok {
 		return mapped
@@ -126,5 +140,5 @@ func buildMetricName(monitorName, triggerName string) string {
 
 // configValue applies the 3-tier resolution: payload value, then operator config, then the default.
 func configValue(cfg Config, field, payloadValue string) string {
-	return fieldvalue.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
+	return utils.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
 }

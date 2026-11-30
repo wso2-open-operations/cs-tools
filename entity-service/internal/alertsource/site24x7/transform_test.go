@@ -1,4 +1,4 @@
-// Copyright (c) 2026, WSO2 LLC. (https://www.wso2.com).
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
 //
 // WSO2 LLC. licenses this file to you under the Apache License,
 // Version 2.0 (the "License"); you may not use this file except
@@ -21,9 +21,10 @@ import (
 	"testing"
 )
 
-func TestTransform_RejectsNullBody(t *testing.T) {
-	_, err := Transform([]byte("null"), Config{Defaults: map[string]string{"Severity": "critical"}})
-	if !errors.Is(err, ErrMissingBody) {
-		t.Fatalf("Transform(null) error = %v, want ErrMissingBody", err)
+func TestTransform_EmptyOrNullBodyIsAMissingBody(t *testing.T) {
+	for _, body := range []string{"", "  ", "null", "not json"} {
+		if _, err := Transform([]byte(body), Config{Defaults: map[string]string{"Severity": "critical"}}); !errors.Is(err, ErrMissingBody) {
+			t.Errorf("body %q: err = %v, want ErrMissingBody", body, err)
+		}
 	}
 }

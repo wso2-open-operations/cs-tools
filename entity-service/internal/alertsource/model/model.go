@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package model is the canonical alert stored in the alert table's alert column.
+// Package model is the canonical alert written to the alerts.alert column, field for field with sre-alert-core-service's model.Alert.
 package model
 
 import (
@@ -23,7 +23,7 @@ import (
 	"strings"
 )
 
-// Alert's field names and JSON keys are the stored contract; do not rename them.
+// Alert's field names and JSON keys are fixed by the contract with alerts-core; do not add fields.
 type Alert struct {
 	Service          string `json:"service"`
 	MetricName       string `json:"metric_name"`
@@ -33,14 +33,17 @@ type Alert struct {
 	Source           string `json:"source"`
 	UniqueIdentifier string `json:"unique_identifier"`
 	Description      string `json:"description"`
-	// AssignmentGroup is the optional CSM assignment group the alert names for itself, such as an AWS alarm's "assignment_group".
+	// AssignmentGroup is a CSM assignment group the alert names for itself (an AWS alarm's
+	// AlarmDescription "assignment_group"); the core resolves it to a group id. Optional.
 	AssignmentGroup string `json:"assignment_group,omitempty"`
-	// SourceTopic and SourceAccount optionally say where the alert came from, such as the AWS SNS TopicArn and account id.
+	// SourceTopic and SourceAccount say where the alert was sent from -- for AWS, the SNS
+	// TopicArn and the AWS account id. The core maps them to an assignment group when the
+	// alert names none and its service has no support group. Optional.
 	SourceTopic   string `json:"source_topic,omitempty"`
 	SourceAccount string `json:"source_account,omitempty"`
 }
 
-// Fingerprint identifies the alerts of one source, service, metric, environment and identifier; alerts with the same fingerprint fold into one incident.
+// Fingerprint must match sre-alert-core-service's model.Fingerprint; alerts-core uses it to claim one incident's alerts together.
 func Fingerprint(a Alert) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{a.Source, a.Service, a.MetricName, a.Environment, a.UniqueIdentifier}, "|")))
 	return hex.EncodeToString(sum[:])

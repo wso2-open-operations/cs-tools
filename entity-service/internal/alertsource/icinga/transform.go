@@ -18,13 +18,14 @@
 package icinga
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter.
@@ -62,6 +63,19 @@ type Alert = model.Alert
 // Config holds operator overrides mirroring "edge.api.icinga.alert.config"; any field left empty falls back to the default.
 type Config map[string]string
 
+// LoadConfig reads operator overrides from the ICINGA_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("ICINGA_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid ICINGA_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
 // Transform parses a raw inbound Icinga notification and produces the canonical Alert, cfg supplying operator overrides.
 func Transform(raw []byte, cfg Config) (Alert, error) {
 	var payload map[string]any
@@ -70,18 +84,18 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	}
 
 	// A genuine Icinga notification carries its type and the host it's about.
-	notificationType := fieldvalue.Str(payload, "notification_type")
-	hostName := fieldvalue.Str(payload, "host_name")
+	notificationType := utils.Str(payload, "notification_type")
+	hostName := utils.Str(payload, "host_name")
 	if notificationType == "" || hostName == "" {
 		return Alert{}, ErrInvalidStructure
 	}
 	notificationType = strings.ToUpper(notificationType)
 
 	// Icinga sends either a host check (no service_name) or a service check (service_name present).
-	hostDisplayName := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "host_display_name"), hostName)
-	hostState := fieldvalue.Str(payload, "host_state")
-	serviceName := fieldvalue.Str(payload, "service_name")
-	serviceState := fieldvalue.Str(payload, "service_state")
+	hostDisplayName := utils.FirstNonEmpty(utils.Str(payload, "host_display_name"), hostName)
+	hostState := utils.Str(payload, "host_state")
+	serviceName := utils.Str(payload, "service_name")
+	serviceState := utils.Str(payload, "service_state")
 
 	// Custom vars, passed from Icinga host/service vars.
 	vars, _ := payload["vars"].(map[string]any)
@@ -100,15 +114,15 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	}
 
 	alert := Alert{
-		Service:          configValue(cfg, "SERVICE", fieldvalue.FirstNonEmpty(fieldvalue.Str(vars, "service"), fieldvalue.Str(payload, "service"))),
+		Service:          configValue(cfg, "SERVICE", utils.FirstNonEmpty(utils.Str(vars, "service"), utils.Str(payload, "service"))),
 		MetricName:       configValue(cfg, "METRIC_NAME", buildMetricName(hostDisplayName, serviceName)),
 		Severity:         severity,
-		Category:         configValue(cfg, "CATEGORY", fieldvalue.FirstNonEmpty(fieldvalue.Str(vars, "category"), fieldvalue.Str(payload, "category"))),
-		Environment:      configValue(cfg, "ENVIRONMENT", fieldvalue.FirstNonEmpty(fieldvalue.Str(vars, "environment"), fieldvalue.Str(payload, "environment"))),
+		Category:         configValue(cfg, "CATEGORY", utils.FirstNonEmpty(utils.Str(vars, "category"), utils.Str(payload, "category"))),
+		Environment:      configValue(cfg, "ENVIRONMENT", utils.FirstNonEmpty(utils.Str(vars, "environment"), utils.Str(payload, "environment"))),
 		Source:           source,
 		UniqueIdentifier: uniqueIdentifier,
 		// The check's plugin output, never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "service_output"), fieldvalue.Str(payload, "host_output")),
+		Description: utils.FirstNonEmpty(utils.Str(payload, "service_output"), utils.Str(payload, "host_output")),
 	}
 	return alert, nil
 }
@@ -116,9 +130,9 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 // mapSeverity routes to serviceStateMap or hostStateMap, falling back to the raw state value when it isn't recognized.
 func mapSeverity(serviceState, hostState, serviceName string) string {
 	if serviceName != "" {
-		return fieldvalue.FirstNonEmpty(serviceStateMap[strings.ToLower(serviceState)], serviceState)
+		return utils.FirstNonEmpty(serviceStateMap[strings.ToLower(serviceState)], serviceState)
 	}
-	return fieldvalue.FirstNonEmpty(hostStateMap[strings.ToLower(hostState)], hostState)
+	return utils.FirstNonEmpty(hostStateMap[strings.ToLower(hostState)], hostState)
 }
 
 // buildMetricName builds "Icinga Alert: <host> / <service>", or "" when both are absent.
@@ -137,5 +151,5 @@ func buildMetricName(hostDisplayName, serviceName string) string {
 
 // configValue applies the 3-tier resolution: payload value, then operator config, then the default.
 func configValue(cfg Config, field, payloadValue string) string {
-	return fieldvalue.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
+	return utils.FirstNonEmpty(payloadValue, cfg[field], defaults[field])
 }

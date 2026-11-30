@@ -46,13 +46,15 @@ func sampleAlarm(overrides map[string]any) map[string]any {
 	return alarm
 }
 
-// Every routing signal except the service's support group must come out of the AWS payload: the named group, the SNS topic and the account.
+// The core routes an alert-born incident to an assignment group by, in order: the group the alarm
+// names, its service's support group, then the SNS topic and AWS account it came from. Everything
+// but the service's group has to come out of the AWS payload here.
 func TestTransform_CarriesRoutingSignals(t *testing.T) {
 	alarm := sampleAlarm(map[string]any{
 		"AlarmDescription": `{"service":"choreo","assignment_group":" SRE - Apollo "}`,
 		"AWSAccountId":     "111122223333",
 	})
-	a, err := Transform(snsEnvelope(alarm), Config{})
+	a, err := Transform(snsEnvelope(alarm), Config{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +71,7 @@ func TestTransform_CarriesRoutingSignals(t *testing.T) {
 
 // Without AWSAccountId the account comes from the AlarmArn; without a usable Message, from the TopicArn.
 func TestTransform_SourceAccountFallsBack(t *testing.T) {
-	a, err := Transform(snsEnvelope(sampleAlarm(nil)), Config{})
+	a, err := Transform(snsEnvelope(sampleAlarm(nil)), Config{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +80,7 @@ func TestTransform_SourceAccountFallsBack(t *testing.T) {
 	}
 
 	raw := []byte(`{"Type":"Notification","TopicArn":"arn:aws:sns:eu-west-1:444455556666:sre-artemis","Message":"not json"}`)
-	a, err = Transform(raw, Config{})
+	a, err = Transform(raw, Config{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +105,7 @@ func TestArnAccount(t *testing.T) {
 func TestTransform_RejectsNonNotificationTypes(t *testing.T) {
 	for _, typ := range []string{"UnsubscribeConfirmation", "SomethingNew"} {
 		raw := []byte(`{"Type":"` + typ + `","TopicArn":"arn:aws:sns:us-east-1:123456789012:alerts","Message":"You have chosen to deactivate subscription."}`)
-		if _, err := Transform(raw, Config{}); !errors.Is(err, ErrUnsupportedType) {
+		if _, err := Transform(raw, Config{}, nil); !errors.Is(err, ErrUnsupportedType) {
 			t.Errorf("%s: err = %v, want ErrUnsupportedType", typ, err)
 		}
 	}
@@ -111,13 +113,14 @@ func TestTransform_RejectsNonNotificationTypes(t *testing.T) {
 
 func TestTransform_NoTypeStillTransforms(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"Message": `{"AlarmName":"HighCPUAlarm","NewStateValue":"ALARM"}`})
-	if a, err := Transform(raw, Config{}); err != nil || a.MetricName != "HighCPUAlarm" {
+	if a, err := Transform(raw, Config{}, nil); err != nil || a.MetricName != "HighCPUAlarm" {
 		t.Errorf("alert = %+v, err = %v", a, err)
 	}
 }
 
+// A recovered alarm whose AlarmDescription is the JSON literal null still recovers, instead of panicking on a nil map.
 func TestTransform_NullAlarmDescriptionOnRecovery(t *testing.T) {
-	a, err := Transform(snsEnvelope(sampleAlarm(map[string]any{"AlarmDescription": "null", "NewStateValue": "OK"})), Config{})
+	a, err := Transform(snsEnvelope(sampleAlarm(map[string]any{"AlarmDescription": "null", "NewStateValue": "OK"})), Config{}, nil)
 	if err != nil {
 		t.Fatalf("Transform: %v", err)
 	}
