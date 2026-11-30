@@ -42,9 +42,11 @@ func NewAccountService(repo repository.AccountRepository, access AccessService) 
 }
 
 // callerMaySeeCommercialData is true for internal staff on an internal portal.
-// A customer, and WSO2 staff looking at a customer's view through the customer
-// portal's backend, never see commercial data; an identity that cannot be
-// resolved is not trusted.
+// A customer, WSO2 staff looking at a customer's view through the customer
+// portal's backend, and machine-to-machine clients (M2M_CLIENT_IDS: unrestricted
+// but not a person, so no HasInternalAccess) never see commercial data; an
+// identity that cannot be resolved is not trusted. Nothing but the CSM portal
+// reads the ARR, so a service that needs it later is a deliberate change here.
 func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 	if s.access == nil {
 		return false
@@ -53,7 +55,7 @@ func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	return scope.Unrestricted && !scope.ViaCustomerPortal
+	return scope.Unrestricted && scope.HasInternalAccess && !scope.ViaCustomerPortal
 }
 
 // SearchAccounts implements AccountService.
