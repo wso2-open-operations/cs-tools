@@ -607,8 +607,11 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0287
   entity-service decodes it (`decodeWso2CloudDecision`: `status` and `remark` only, any key case, nothing
   after the object; 400 before anything else), reads the request, refuses (409) one that is not pending and
   (403) the requester's own, then claims it (entity-service `POST /wso2-cloud-requests/{id}/claim`, 409 with
-  its reason when someone else's approval is already being applied), calls `wso2cloud.Applier.Apply`, and
-  only when that worked posts `/resolve`, which drops the claim. A failed apply (or a failed subscription
+  its reason when someone else's approval is already being applied), calls `wso2cloud.Applier.Apply` with the
+  request as the claim returned it (not the copy read before, so a billing account an earlier attempt recorded
+  is reused), and only when that worked posts `/resolve`, which drops the claim. An approval's remark is checked
+  as entity-service checks it (trimmed, no NUL, at most 2000 characters) before anything is applied. The
+  `/resolve` of an applied change is retried twice more on a 5xx or no answer, on a detached context. A failed apply (or a failed subscription
   re-check) releases the claim (`DELETE .../claim`, on a detached 5s context); a claim left behind lapses
   after 5 minutes. While claimed, the request cannot be rejected or cancelled, and a second approval (a
   double click) is refused instead of applying the change twice. For an upgrade `BillingApplier` creates the

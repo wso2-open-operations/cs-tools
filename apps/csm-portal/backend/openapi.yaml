@@ -17438,7 +17438,16 @@ paths:
           application/json:
             schema:
               type: object
-              additionalProperties: true
+              additionalProperties: false
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [approved, rejected]
+                remark:
+                  type: string
+                  maxLength: 2000
+                  description: Required to reject; trimmed, no NUL character.
       responses:
         "200":
           description: Ok.

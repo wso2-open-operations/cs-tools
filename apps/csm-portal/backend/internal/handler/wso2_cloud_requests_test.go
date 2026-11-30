@@ -44,10 +44,16 @@ type fakeWso2CloudRequestClient struct {
 	// pathErrs fails it.
 	byPath   map[string]string
 	pathErrs map[string]error
+	// failTimes fails a call to that path this many times (with a 503), then lets it through.
+	failTimes map[string]int
 }
 
 func (f *fakeWso2CloudRequestClient) Wso2CloudRequestCall(_ context.Context, method, path string, body []byte) ([]byte, error) {
 	f.calls = append(f.calls, wcrCall{method, path, string(body)})
+	if f.failTimes[path] > 0 {
+		f.failTimes[path]--
+		return nil, &apierror.Error{StatusCode: http.StatusServiceUnavailable}
+	}
 	if err := f.pathErrs[path]; err != nil {
 		return nil, err
 	}
@@ -57,7 +63,8 @@ func (f *fakeWso2CloudRequestClient) Wso2CloudRequestCall(_ context.Context, met
 	if err := f.errs[method]; err != nil {
 		return nil, err
 	}
-	if method == http.MethodGet {
+	// A read, and a claim (entity-service answers with the claimed request).
+	if method == http.MethodGet || (method == http.MethodPost && strings.HasSuffix(path, "/claim")) {
 		return []byte(f.stored), nil
 	}
 	return []byte(`{"ok":true}`), nil
@@ -705,7 +712,7 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		for k, v := range extra {
 			byPath[k] = v
 		}
-		return &fakeWso2CloudRequestClient{byPath: byPath}
+		return &fakeWso2CloudRequestClient{stored: customerUpgradeWcr("engineer@wso2.com"), byPath: byPath}
 	}
 	order := func(f *fakeWso2CloudRequestClient) string {
 		var out []string

@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
@@ -55,7 +56,17 @@ const (
 	errMsgWso2CloudRegionNoRequest  = "This request names no WSO2 Cloud region this environment can reach, so it cannot be applied. Cancel it and raise it again with the right region."
 	errMsgWso2CloudBadDecision      = `Send {"status": "approved" or "rejected", "remark": "..."} and nothing else.`
 	errMsgWso2CloudDryRunNoLink     = "WSO2 Cloud is in dry-run mode in this environment, so nothing is written to Salesforce either."
+	errMsgWso2CloudRemarkTooLong    = "The remark can be at most 2000 characters."
+	errMsgWso2CloudRemarkNUL        = "The remark must not contain a NUL character."
 )
+
+// wso2CloudMaxRemark is entity-service's limit on a remark, in characters.
+const wso2CloudMaxRemark = 2000
+
+// wso2CloudRecordAttempts is how often the approval of an applied change is
+// sent to entity-service before giving up: the change is already made, so a
+// brief outage there must not leave it unrecorded.
+const wso2CloudRecordAttempts = 3
 
 // wso2CloudReleaseTimeout bounds the call that drops a claim after an approval could not be applied. It runs on a
 // context of its own, so a caller that gave up does not leave the claim behind (it would lapse on its own anyway).
@@ -273,8 +284,22 @@ func (h *Wso2CloudRequestHandler) ResolveRequest(w http.ResponseWriter, r *http.
 	path := "/wso2-cloud-requests/" + id
 	const fallback = "Failed to record the decision."
 	if decision.Status != "approved" {
+		// entity-service refuses a bad rejection before anything happens.
 		h.forward(w, r, callerID, http.MethodPost, path+"/resolve", body, http.StatusOK, fallback)
 		return
+	}
+	// An approval's remark is checked as entity-service checks it, because by
+	// the time entity-service sees it the change is already applied.
+	if decision.Remark != nil {
+		remark := strings.TrimSpace(*decision.Remark)
+		if strings.ContainsRune(remark, 0) {
+			writeError(w, http.StatusBadRequest, errMsgWso2CloudRemarkNUL)
+			return
+		}
+		if utf8.RuneCountInString(remark) > wso2CloudMaxRemark {
+			writeError(w, http.StatusBadRequest, errMsgWso2CloudRemarkTooLong)
+			return
+		}
 	}
 
 	stored, ok := h.load(w, r, callerID, path, fallback)
@@ -296,8 +321,9 @@ func (h *Wso2CloudRequestHandler) ResolveRequest(w http.ResponseWriter, r *http.
 
 // decodeWso2CloudDecision reads a /resolve body the way entity-service does
 // (keys matched without regard to case, no unknown key, nothing after the
-// object), so an approval entity-service would refuse to record is refused
-// before the change is applied, not after.
+// object). Together with the remark check in ResolveRequest, an approval
+// entity-service would refuse to record is refused before the change is
+// applied, not after.
 func decodeWso2CloudDecision(body []byte) (struct {
 	Status string  `json:"status"`
 	Remark *string `json:"remark,omitempty"`
@@ -335,11 +361,23 @@ func (h *Wso2CloudRequestHandler) isDryRun() bool {
 // pending).
 func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request, callerID, path string, stored storedWso2CloudRequest, body []byte, okStatus int) {
 	const fallback = "Failed to record the decision."
-	if _, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPost, path+"/claim", nil); err != nil {
+	claimed, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPost, path+"/claim", nil)
+	if err != nil {
 		slog.ErrorContext(r.Context(), "wso2 cloud: request not claimed", "userID", callerID, "requestId", stored.ID, "err", err)
 		h.writeUpstreamError(w, err, fallback)
 		return
 	}
+	// Apply the request as it is now, under the claim, not the copy read
+	// before it: an earlier approval may have created and recorded a billing
+	// account meanwhile, which must be reused.
+	var current storedWso2CloudRequest
+	if err := json.Unmarshal(claimed, &current); err != nil || current.ID == "" {
+		slog.ErrorContext(r.Context(), "wso2 cloud: unreadable claimed request", "userID", callerID, "requestId", stored.ID)
+		h.releaseClaim(r.Context(), callerID, path)
+		writeError(w, http.StatusBadGateway, fallback)
+		return
+	}
+	stored = current
 	if stored.isCustomerUpgrade() && !h.subscriptionStillActive(w, r, callerID, path) {
 		h.releaseClaim(r.Context(), callerID, path)
 		return
@@ -351,11 +389,13 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 		writeApplyError(w, err)
 		return
 	}
-	result, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPost, path+"/resolve", body)
+	result, err := h.recordApproval(r.Context(), path, body)
 	if err != nil {
-		// The change is made in WSO2 Cloud but not recorded: the request still
-		// reads pending, and the claim keeps it from being rejected or
-		// cancelled until it lapses. Logged at ERROR so it can be put right.
+		// The change is made in WSO2 Cloud but not recorded, even after
+		// retries: the request still reads pending, and the claim keeps it
+		// from being rejected or cancelled until it lapses. Logged at ERROR so
+		// it can be put right; approving it again is safe (the plan change can
+		// be repeated and the billing account is reused).
 		slog.ErrorContext(r.Context(), "wso2 cloud: change applied but the approval was not recorded", "userID", callerID, "requestId", stored.ID, "type", stored.Type, "err", err)
 		h.writeUpstreamError(w, err, fallback)
 		return
@@ -370,6 +410,42 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, okStatus, result)
+}
+
+// recordApproval sends the approval of an applied change to entity-service,
+// trying again on a 5xx or a transport error (a refusal, 4xx, is final). The
+// retries run on a context of their own, so a caller that gave up does not
+// leave an applied change unrecorded.
+func (h *Wso2CloudRequestHandler) recordApproval(ctx context.Context, path string, body []byte) ([]byte, error) {
+	result, err := h.entity.Wso2CloudRequestCall(ctx, http.MethodPost, path+"/resolve", body)
+	if err == nil || !retryableUpstream(err) {
+		return result, err
+	}
+	detached := context.WithoutCancel(ctx)
+	for attempt := 2; attempt <= wso2CloudRecordAttempts; attempt++ {
+		time.Sleep(time.Duration(attempt-1) * wso2CloudRecordBackoff)
+		attemptCtx, cancel := context.WithTimeout(detached, wso2CloudReleaseTimeout)
+		result, err = h.entity.Wso2CloudRequestCall(attemptCtx, http.MethodPost, path+"/resolve", body)
+		cancel()
+		if err == nil || !retryableUpstream(err) {
+			return result, err
+		}
+	}
+	return result, err
+}
+
+// wso2CloudRecordBackoff is the pause before each retry of recordApproval,
+// growing by itself each time. A variable so tests need not wait.
+var wso2CloudRecordBackoff = time.Second
+
+// retryableUpstream says whether an entity-service call may succeed if made
+// again: a 5xx or no answer at all, not a refusal.
+func retryableUpstream(err error) bool {
+	var apiErr *apierror.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode >= 500
+	}
+	return true
 }
 
 // releaseClaim drops the caller's claim after an approval could not be

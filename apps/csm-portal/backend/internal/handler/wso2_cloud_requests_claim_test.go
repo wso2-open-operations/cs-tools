@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/wso2cloud"
@@ -70,6 +71,9 @@ func TestWso2CloudRequestHandler_ApprovalHoldsAClaim(t *testing.T) {
 		}
 	})
 	t.Run("an approval that was applied but not recorded keeps its claim", func(t *testing.T) {
+		saved := wso2CloudRecordBackoff
+		wso2CloudRecordBackoff = time.Millisecond
+		t.Cleanup(func() { wso2CloudRecordBackoff = saved })
 		fake := &fakeWso2CloudRequestClient{
 			stored:   pendingWcr("engineer@wso2.com"),
 			pathErrs: map[string]error{path + "/resolve": &apierror.Error{StatusCode: http.StatusServiceUnavailable}},
@@ -101,6 +105,82 @@ func TestWso2CloudRequestHandler_DryRunWritesNothingToSalesforce(t *testing.T) {
 		NewWso2CloudRequestHandler(fake, wso2cloud.DryRun{}).LinkSalesforce(w, wcrRequest(http.MethodPut, "", wcrApprover))
 		if w.Code != http.StatusConflict || len(fake.calls) != 0 {
 			t.Fatalf("status %d, calls %+v; want 409 and no call", w.Code, fake.calls)
+		}
+	})
+}
+
+func TestWso2CloudRequestHandler_ApprovalRemarkIsCheckedFirst(t *testing.T) {
+	for name, body := range map[string]string{
+		"too long": `{"status":"approved","remark":"` + strings.Repeat("x", 2001) + `"}`,
+		"a NUL":    `{"status":"approved","remark":"a\u0000b"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com")}
+			applier := &fakeApplier{}
+			w := httptest.NewRecorder()
+			NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, body, wcrApprover))
+			if w.Code != http.StatusBadRequest || len(applier.applied) != 0 || len(fake.calls) != 0 {
+				t.Fatalf("status %d, applied %d, calls %+v; want 400 and nothing done", w.Code, len(applier.applied), fake.calls)
+			}
+		})
+	}
+	t.Run("2000 characters after trimming is accepted", func(t *testing.T) {
+		fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com")}
+		w := httptest.NewRecorder()
+		body := `{"status":"approved","remark":"  ` + strings.Repeat("x", 2000) + `  "}`
+		NewWso2CloudRequestHandler(fake, &fakeApplier{}).ResolveRequest(w, wcrRequest(http.MethodPost, body, wcrApprover))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+	})
+}
+
+func TestWso2CloudRequestHandler_AppliesTheRequestAsClaimed(t *testing.T) {
+	path := "/wso2-cloud-requests/" + wcrID
+	// Read before the claim: no billing account. Claimed: an earlier approval recorded one.
+	before := pendingWcr("engineer@wso2.com")
+	claimed := strings.Replace(before, `"status":"pending"`, `"status":"pending","billingAccountId":"ba-earlier"`, 1)
+	fake := &fakeWso2CloudRequestClient{stored: before, byPath: map[string]string{path + "/claim": claimed}}
+	applier := &fakeApplier{}
+	w := httptest.NewRecorder()
+	NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
+	if w.Code != http.StatusOK || len(applier.applied) != 1 {
+		t.Fatalf("status %d, applied %d", w.Code, len(applier.applied))
+	}
+	if got := applier.applied[0].BillingAccountID; got == nil || *got != "ba-earlier" {
+		t.Fatalf("applied with billing account %v, want the one recorded before the claim was taken", got)
+	}
+}
+
+func TestWso2CloudRequestHandler_RecordingAnAppliedChangeIsRetried(t *testing.T) {
+	saved := wso2CloudRecordBackoff
+	wso2CloudRecordBackoff = time.Millisecond
+	t.Cleanup(func() { wso2CloudRecordBackoff = saved })
+	path := "/wso2-cloud-requests/" + wcrID
+
+	t.Run("a brief outage is ridden out", func(t *testing.T) {
+		fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com"), failTimes: map[string]int{path + "/resolve": 2}}
+		w := httptest.NewRecorder()
+		NewWso2CloudRequestHandler(fake, &fakeApplier{}).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+	})
+	t.Run("a refusal is not retried", func(t *testing.T) {
+		fake := &fakeWso2CloudRequestClient{
+			stored:   pendingWcr("engineer@wso2.com"),
+			pathErrs: map[string]error{path + "/resolve": &apierror.Error{StatusCode: http.StatusConflict, Body: `{"message":"no"}`}},
+		}
+		w := httptest.NewRecorder()
+		NewWso2CloudRequestHandler(fake, &fakeApplier{}).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
+		resolves := 0
+		for _, c := range fake.calls {
+			if strings.HasSuffix(c.path, "/resolve") {
+				resolves++
+			}
+		}
+		if w.Code != http.StatusConflict || resolves != 1 {
+			t.Fatalf("status %d, resolve calls %d; want 409 and one call", w.Code, resolves)
 		}
 	})
 }
