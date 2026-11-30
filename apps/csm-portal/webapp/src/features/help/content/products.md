@@ -10,14 +10,17 @@ can also edit it.
 
 ## Products
 
-The Products tab is one table of product versions. Each row starts with the product code (hover a
-code to see the full product name), then the version, its support status, release date, the
-earliest possible end of life, and the end-of-life announcement and end-of-life dates. Rows are
-sorted by product code, newest release first; click a date column's heading to sort by that date
+The Products tab is one table of product versions. Each row starts with the product name (hover it
+to see the product code) and its release date, then the version, its support status, the earliest
+possible end of life, and the end-of-life announcement and end-of-life dates. The tab opens on
+**Available** versions, newest release first; click a date column's heading to sort by that date
 (click again to reverse it; versions without the date stay at the bottom). Type in the search box to
 find versions by product code or name, or by version, and narrow the list with the **Product**,
-**Status** and **EOL** filters (past EOL, EOL within 1, 3 or 6 months, or no EOL date). **Clear** resets the
-search and the filters.
+**Status** and **EOL** filters (past EOL, EOL within 1, 3 or 6 months, or no EOL date). **Reset**
+returns to the default view: Available versions, newest release first, no search.
+
+Click a row to see everything about that version: its product, support status and dates, and how it
+is published to the Support and Release Matrix. A catalogue manager can choose **Edit** from there.
 
 A version's deployment profiles share their status and dates, so they are one row. When a product
 publishes one version as several listings (API Manager 4.5.0 and later list the Control Plane,

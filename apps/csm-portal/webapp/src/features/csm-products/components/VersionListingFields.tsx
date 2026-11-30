@@ -52,12 +52,13 @@ export default function VersionListingFields({
   showCarbon,
   abbreviationRequired = false,
 }: VersionListingFieldsProps): JSX.Element {
-  const text = (key: ListingTextKey, label: string) => ({
+  // example is the hint shown under a field until it has an error to show.
+  const text = (key: ListingTextKey, label: string, example?: string) => ({
     label,
     value: values[key],
     onChange: (event: { target: { value: string } }) => onChange({ [key]: event.target.value }),
     error: showErrors && Boolean(errors[key]),
-    helperText: showErrors ? errors[key] : undefined,
+    helperText: (showErrors && errors[key]) || example,
     size: "small" as const,
     fullWidth: true,
   });
@@ -77,8 +78,11 @@ export default function VersionListingFields({
         control={<Switch checked={values.isPublic} onChange={(event) => onChange({ isPublic: event.target.checked })} />}
         label="On Release Matrix"
       />
-      <TextField {...text("publicName", "Public name")} />
-      <TextField {...text("publicAbbreviation", "Public abbreviation")} required={abbreviationRequired} />
+      <TextField {...text("publicName", "Public name", "e.g. WSO2 API Manager")} />
+      <TextField
+        {...text("publicAbbreviation", "Public abbreviation", "e.g. wso2am")}
+        required={abbreviationRequired}
+      />
       <TextField
         select
         size="small"
@@ -95,8 +99,16 @@ export default function VersionListingFields({
         ))}
       </TextField>
       <TextField {...text("tags", "Tags")} helperText={(showErrors && errors.tags) || "Comma separated, e.g. OB"} />
-      <TextField {...text("releaseLinks", "Release links")} sx={{ gridColumn: { sm: "1 / -1" } }} />
-      <TextField {...text("description", "Description")} multiline minRows={2} sx={{ gridColumn: { sm: "1 / -1" } }} />
+      <TextField
+        {...text("releaseLinks", "Release links", "e.g. https://wso2.com/api-manager/")}
+        sx={{ gridColumn: { sm: "1 / -1" } }}
+      />
+      <TextField
+        {...text("description", "Description", "e.g. WSO2 API Manager 4.5.0, the full API management platform")}
+        multiline
+        minRows={2}
+        sx={{ gridColumn: { sm: "1 / -1" } }}
+      />
       {showCarbon &&
         CARBON_KEYS.map((key) => (
           <TextField
