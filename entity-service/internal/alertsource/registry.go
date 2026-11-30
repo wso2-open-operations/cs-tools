@@ -14,10 +14,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package alertsource maps each gateway route to its transform, whose output matches alert-ingestion's so fingerprints agree.
+// Package sources maps each route name to its transform, following the ServiceNow Edge API mappings.
 package alertsource
 
 import (
+	"context"
+	"fmt"
 	"sort"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/aws"
@@ -34,58 +36,109 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/site24x7"
 )
 
-// Transform turns one webhook body into canonical alerts; an error means the payload can never be stored.
+// Transform turns one webhook body into canonical alerts; an error means the payload is rejected with 400.
 type Transform func(raw []byte) ([]model.Alert, error)
 
-// Registry holds every source's transform.
+// Registry holds every source's transform, bound to the config it loaded at startup.
 type Registry struct {
 	transforms map[string]Transform
 }
 
-// New builds every source's transform with its built-in defaults, as alert-ingestion runs with no <SOURCE>_ALERT_CONFIG set.
-func New() *Registry {
+// New loads every source's <SOURCE>_ALERT_CONFIG, failing startup on a malformed config instead of silently falling back to defaults.
+func New() (*Registry, error) {
+	awsCfg, err := aws.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("aws: %w", err)
+	}
+	awsTagger := aws.NewBudgetTagger(context.Background())
+	azureCfg, err := azure.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("azure: %w", err)
+	}
+	datadogCfg, err := datadog.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("datadog: %w", err)
+	}
+	esCfg, err := elasticsearch.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("elasticsearch: %w", err)
+	}
+	gcpCfg, err := gcp.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("gcp: %w", err)
+	}
+	icingaCfg, err := icinga.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("icinga: %w", err)
+	}
+	ooCfg, err := openobserve.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("openobserve: %w", err)
+	}
+	osCfg, err := opensearch.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("opensearch: %w", err)
+	}
+	promCfg, err := prometheus.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("prometheus: %w", err)
+	}
+	s247Cfg, err := site24x7.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("site24x7: %w", err)
+	}
+
 	return &Registry{transforms: map[string]Transform{
 		"aws": func(raw []byte) ([]model.Alert, error) {
-			a, err := aws.Transform(raw, aws.Config{})
-			return one(err, a)
+			a, err := aws.Transform(raw, awsCfg, awsTagger)
+			return one(err, model.Alert(a))
 		},
 		"azure": func(raw []byte) ([]model.Alert, error) {
-			a, err := azure.Transform(raw, azure.Config{})
-			return one(err, a)
+			a, err := azure.Transform(raw, azureCfg)
+			return one(err, model.Alert(a))
 		},
 		"datadog": func(raw []byte) ([]model.Alert, error) {
-			a, err := datadog.Transform(raw, datadog.Config{})
-			return one(err, a)
+			a, err := datadog.Transform(raw, datadogCfg)
+			return one(err, model.Alert(a))
 		},
 		"elasticsearch": func(raw []byte) ([]model.Alert, error) {
-			a, err := elasticsearch.Transform(raw, elasticsearch.Config{})
-			return one(err, a)
+			a, err := elasticsearch.Transform(raw, esCfg)
+			return one(err, model.Alert(a))
 		},
 		"gcp": func(raw []byte) ([]model.Alert, error) {
-			a, err := gcp.Transform(raw, gcp.Config{})
-			return one(err, a)
+			a, err := gcp.Transform(raw, gcpCfg)
+			return one(err, model.Alert(a))
 		},
 		"icinga": func(raw []byte) ([]model.Alert, error) {
-			a, err := icinga.Transform(raw, icinga.Config{})
-			return one(err, a)
+			a, err := icinga.Transform(raw, icingaCfg)
+			return one(err, model.Alert(a))
 		},
 		"openobserve": func(raw []byte) ([]model.Alert, error) {
-			a, err := openobserve.Transform(raw, openobserve.Config{})
+			a, err := openobserve.Transform(raw, ooCfg)
 			return one(err, fromOpenObserve(a))
 		},
 		"opensearch": func(raw []byte) ([]model.Alert, error) {
-			a, err := opensearch.Transform(raw, opensearch.Config{})
-			return one(err, a)
+			a, err := opensearch.Transform(raw, osCfg)
+			return one(err, model.Alert(a))
 		},
 		"prometheus": func(raw []byte) ([]model.Alert, error) {
-			return prometheus.Transform(raw, prometheus.Config{})
+			batch, err := prometheus.Transform(raw, promCfg)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]model.Alert, len(batch))
+			for i, a := range batch {
+				out[i] = model.Alert(a)
+			}
+			return out, nil
 		},
+		// Temporary: alerts ServiceNow forwards already in canonical form, during the parallel run.
 		"servicenow": servicenow.Transform,
 		"site24x7": func(raw []byte) ([]model.Alert, error) {
-			a, err := site24x7.Transform(raw, site24x7.Config{})
-			return one(err, a)
+			a, err := site24x7.Transform(raw, s247Cfg)
+			return one(err, model.Alert(a))
 		},
-	}}
+	}}, nil
 }
 
 // Lookup returns the transform for a route name.

@@ -14,16 +14,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-package site24x7
+package utils
 
-import (
-	"errors"
-	"testing"
-)
+import "os"
 
-func TestTransform_RejectsNullBody(t *testing.T) {
-	_, err := Transform([]byte("null"), Config{Defaults: map[string]string{"Severity": "critical"}})
-	if !errors.Is(err, ErrMissingBody) {
-		t.Fatalf("Transform(null) error = %v, want ErrMissingBody", err)
-	}
+// AlertConfigRaw returns a source's config JSON override from its env var, empty meaning "use defaults".
+func AlertConfigRaw(envVar string) string {
+	return os.Getenv(envVar)
 }

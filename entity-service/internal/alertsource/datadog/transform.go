@@ -18,13 +18,14 @@
 package datadog
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter.
@@ -75,6 +76,19 @@ type Alert = model.Alert
 // Config holds operator overrides mirroring "edge.api.datadog.alert.config"; any field left empty falls back to the default.
 type Config map[string]string
 
+// LoadConfig reads operator overrides from the DATADOG_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("DATADOG_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid DATADOG_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
 // Transform parses a raw inbound Datadog webhook and produces the canonical Alert, cfg supplying operator overrides.
 func Transform(raw []byte, cfg Config) (Alert, error) {
 	var payload map[string]any
@@ -83,40 +97,40 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	}
 
 	// monitor_id/monitor_name are the legacy webhook fields; event_id/event_name are the current ones.
-	eventID := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "monitor_id"), fieldvalue.Str(payload, "event_id"))
-	eventName := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "monitor_name"), fieldvalue.Str(payload, "event_name"))
+	eventID := utils.FirstNonEmpty(utils.Str(payload, "monitor_id"), utils.Str(payload, "event_id"))
+	eventName := utils.FirstNonEmpty(utils.Str(payload, "monitor_name"), utils.Str(payload, "event_name"))
 	if eventID == "" && eventName == "" {
 		return Alert{}, ErrInvalidStructure
 	}
 
-	triggerName := fieldvalue.Str(payload, "trigger_name")
-	alertID := fieldvalue.Str(payload, "alert_id")
-	tags := parseTags(fieldvalue.Str(payload, "tags"))
+	triggerName := utils.Str(payload, "trigger_name")
+	alertID := utils.Str(payload, "alert_id")
+	tags := parseTags(utils.Str(payload, "tags"))
 	state := resolveState(payload)
 
-	metricNameValue := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "metric_name"), buildMetricName(eventName, triggerName))
-	uniqueIdentifier := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "unique_identifier"), alertID)
+	metricNameValue := utils.FirstNonEmpty(utils.Str(payload, "metric_name"), buildMetricName(eventName, triggerName))
+	uniqueIdentifier := utils.FirstNonEmpty(utils.Str(payload, "unique_identifier"), alertID)
 
 	alert := Alert{
-		Service:          configValue(cfg, tags, "SERVICE", fieldvalue.Str(payload, "service")),
+		Service:          configValue(cfg, tags, "SERVICE", utils.Str(payload, "service")),
 		MetricName:       configValue(cfg, tags, "METRIC_NAME", metricNameValue),
-		Severity:         resolveSeverity(state, configValue(cfg, tags, "SEVERITY", fieldvalue.Str(payload, "severity"))),
-		Category:         configValue(cfg, tags, "CATEGORY", fieldvalue.Str(payload, "category")),
-		Environment:      configValue(cfg, tags, "ENVIRONMENT", fieldvalue.Str(payload, "environment")),
+		Severity:         resolveSeverity(state, configValue(cfg, tags, "SEVERITY", utils.Str(payload, "severity"))),
+		Category:         configValue(cfg, tags, "CATEGORY", utils.Str(payload, "category")),
+		Environment:      configValue(cfg, tags, "ENVIRONMENT", utils.Str(payload, "environment")),
 		Source:           source,
 		UniqueIdentifier: uniqueIdentifier,
 		// Datadog's message text ($EVENT_MSG), never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "body"), fieldvalue.Str(payload, "text_only_msg"), fieldvalue.Str(payload, "event_msg")),
+		Description: utils.FirstNonEmpty(utils.Str(payload, "body"), utils.Str(payload, "text_only_msg"), utils.Str(payload, "event_msg")),
 	}
 	return alert, nil
 }
 
 // resolveState derives the alert's internal lifecycle state: an explicit "state" field wins, else $ALERT_TRANSITION, else ACTIVE.
 func resolveState(payload map[string]any) string {
-	if s := fieldvalue.Str(payload, "state"); s != "" {
+	if s := utils.Str(payload, "state"); s != "" {
 		return s
 	}
-	transition := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "transition"), fieldvalue.Str(payload, "alert_transition"))
+	transition := utils.FirstNonEmpty(utils.Str(payload, "transition"), utils.Str(payload, "alert_transition"))
 	if state, ok := transitionStateMap[transition]; ok {
 		return state
 	}
@@ -192,5 +206,5 @@ func buildMetricName(eventName, triggerName string) string {
 
 // configValue applies the 4-tier resolution: payload value, then tag alias, then operator config, then the default.
 func configValue(cfg Config, tags map[string]string, field, payloadValue string) string {
-	return fieldvalue.FirstNonEmpty(payloadValue, tagValue(tags, field), cfg[field], defaults[field])
+	return utils.FirstNonEmpty(payloadValue, tagValue(tags, field), cfg[field], defaults[field])
 }

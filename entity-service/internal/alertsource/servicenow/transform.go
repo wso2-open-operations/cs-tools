@@ -23,9 +23,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // ErrNoAlert is returned for a body that holds no canonical alert.
@@ -74,13 +74,13 @@ func fromMap(m map[string]any) (model.Alert, error) {
 		return model.Alert{}, ErrNoAlert
 	}
 	return model.Alert{
-		Service:          fieldvalue.Str(m, "service"),
-		MetricName:       fieldvalue.Str(m, "metric_name"),
-		Severity:         fieldvalue.Str(m, "severity"),
-		Category:         fieldvalue.Str(m, "category"),
-		Environment:      fieldvalue.Str(m, "environment"),
-		Source:           fieldvalue.Str(m, "source"),
-		UniqueIdentifier: fieldvalue.Str(m, "unique_identifier"),
+		Service:          utils.Str(m, "service"),
+		MetricName:       utils.Str(m, "metric_name"),
+		Severity:         utils.Str(m, "severity"),
+		Category:         utils.Str(m, "category"),
+		Environment:      utils.Str(m, "environment"),
+		Source:           utils.Str(m, "source"),
+		UniqueIdentifier: utils.Str(m, "unique_identifier"),
 		Description:      description(m["description"]),
 	}, nil
 }

@@ -1,0 +1,13 @@
+{
+  "notification_type": "RECOVERY",
+  "host_name": "vm-e2e-1",
+  "host_display_name": "vm-e2e-1",
+  "service_name": "disk-root",
+  "service_state": "OK",
+  "service_output": "DISK OK - free space: / 60% used 40%",
+  "vars": {
+    "service": "e2e-svc",
+    "environment": "e2e",
+    "category": "service_interruption"
+  }
+}

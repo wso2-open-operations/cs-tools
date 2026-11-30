@@ -18,13 +18,14 @@
 package site24x7
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/fieldvalue"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/jsonnum"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/utils"
 )
 
 // source identifies alerts produced by this adapter; unlike every other source, it is not overridable via config.
@@ -53,6 +54,19 @@ type Config struct {
 	Defaults map[string]string `json:"Defaults"`
 }
 
+// LoadConfig reads the Config from the SITE24X7_ALERT_CONFIG env var.
+func LoadConfig() (Config, error) {
+	raw := utils.AlertConfigRaw("SITE24X7_ALERT_CONFIG")
+	if strings.TrimSpace(raw) == "" {
+		return Config{}, nil
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return Config{}, fmt.Errorf("invalid SITE24X7_ALERT_CONFIG: %w", err)
+	}
+	return cfg, nil
+}
+
 // Transform parses a raw inbound Site24x7 alert and produces the canonical Alert, cfg supplying the tag-prefix mapping and defaults.
 func Transform(raw []byte, cfg Config) (Alert, error) {
 	if strings.TrimSpace(string(raw)) == "" {
@@ -63,11 +77,8 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	if err := jsonnum.Unmarshal(raw, &payload); err != nil {
 		return Alert{}, fmt.Errorf("%w: %v", ErrMissingBody, err)
 	}
-	if payload == nil {
-		return Alert{}, fmt.Errorf("%w: body is not a JSON object", ErrMissingBody)
-	}
 
-	status := fieldvalue.FirstNonEmpty(fieldvalue.Str(payload, "STATUS"), cfg.Defaults["Severity"])
+	status := utils.FirstNonEmpty(utils.Str(payload, "STATUS"), cfg.Defaults["Severity"])
 	if status == "" {
 		return Alert{}, ErrMissingStatus
 	}
@@ -75,15 +86,15 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	extracted := extractTags(strSlice(payload, "TAGS"), cfg.TagList)
 
 	alert := Alert{
-		Service:          fieldvalue.FirstNonEmpty(extracted["Service"], cfg.Defaults["Service"]),
-		MetricName:       fieldvalue.Str(payload, "MONITORNAME"),
+		Service:          utils.FirstNonEmpty(extracted["Service"], cfg.Defaults["Service"]),
+		MetricName:       utils.Str(payload, "MONITORNAME"),
 		Severity:         mapSeverity(status, cfg.Defaults["Severity"]),
-		Category:         fieldvalue.FirstNonEmpty(extracted["Category"], cfg.Defaults["Category"]),
-		Environment:      fieldvalue.FirstNonEmpty(extracted["Environment"], cfg.Defaults["Environment"]),
+		Category:         utils.FirstNonEmpty(extracted["Category"], cfg.Defaults["Category"]),
+		Environment:      utils.FirstNonEmpty(extracted["Environment"], cfg.Defaults["Environment"]),
 		Source:           source,
-		UniqueIdentifier: fieldvalue.Str(payload, "MONITOR_ID"),
+		UniqueIdentifier: utils.Str(payload, "MONITOR_ID"),
 		// Site24x7's reason text, never the payload; the raw body is kept in raw_alerts.
-		Description: fieldvalue.Str(payload, "INCIDENT_REASON"),
+		Description: utils.Str(payload, "INCIDENT_REASON"),
 	}
 	return alert, nil
 }
@@ -110,7 +121,7 @@ func extractTags(tags []string, tagList map[string]string) map[string]string {
 
 // mapSeverity maps a Site24x7 monitor status to a canonical severity, falling back to the configured default rather than the raw status.
 func mapSeverity(status, defaultSeverity string) string {
-	return fieldvalue.FirstNonEmpty(severityMap[status], defaultSeverity)
+	return utils.FirstNonEmpty(severityMap[status], defaultSeverity)
 }
 
 // strSlice reads a payload field expected to be a JSON array of strings.

@@ -18,7 +18,7 @@ package repository
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -26,14 +26,15 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// Runs against a database with migrations 0306, 0308 and 100029 applied, and only when ENTITY_TEST_DATABASE_URL is set.
+// Runs against a database with migrations 0308, 0309 and 100029 applied, and only when ENTITY_TEST_DATABASE_URL is
+// set. Every alert row it writes has a message id starting it-alert- and is removed again.
+
 func newAlertIntegrationPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
+	dsn := strings.TrimSpace(os.Getenv("ENTITY_TEST_DATABASE_URL"))
 	if dsn == "" {
 		t.Skip("ENTITY_TEST_DATABASE_URL is not set; skipping the live-database tests")
 	}
@@ -45,8 +46,8 @@ func newAlertIntegrationPool(t *testing.T) *pgxpool.Pool {
 	t.Cleanup(pool.Close)
 	// Row-level security hides the table from anyone but the system identity, so cleanup runs as it too.
 	clean := func() {
-		if _, err := NewScoped(pool).Exec(WithSystemIdentity(ctx), `DELETE FROM alert WHERE service LIKE 'it-alert-%'`); err != nil {
-			t.Fatalf("clean alerts: %v", err)
+		if _, err := NewScoped(pool).Exec(WithSystemIdentity(ctx), `DELETE FROM sre_alert WHERE message_id LIKE 'it-alert-%'`); err != nil {
+			t.Fatalf("clean: %v", err)
 		}
 	}
 	clean()
@@ -54,110 +55,84 @@ func newAlertIntegrationPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// integrationAlert is an alert of service tag, which the tests find and clean up by.
-func integrationAlert(number, tag string) domain.NewAlert {
-	return domain.NewAlert{
-		Number:     number,
-		Alert:      model.Alert{Source: "Azure Monitor", Service: tag, MetricName: "cpu", Environment: "prod", Severity: "critical", UniqueIdentifier: number},
-		Tier:       domain.AlertTierPriority,
-		ReceivedOn: time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC),
+func integrationAlert(id, messageID string, index int) domain.NewAlert {
+	a := domain.NewAlert{
+		ID: id, Source: "prometheus", Alert: json.RawMessage(`{"service":"svc-it","metric_name":"cpu"}`), Fingerprint: "fp-it",
+		Tier: domain.AlertTierHigh, MessageID: messageID, MessageIndex: index, ReceivedOn: time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC),
 	}
+	if index == 0 {
+		a.RawBody, a.ContentType = []byte(`{"status":"firing"}`), "application/json"
+	}
+	return a
 }
 
-func TestAlertRepositoryIntegration_StoresAlertsWithTheirUUIDs(t *testing.T) {
+func TestAlertRepositoryIntegration_ReservesAscendingIDs(t *testing.T) {
 	pool := newAlertIntegrationPool(t)
-	repo := NewAlertRepository(NewScoped(pool))
-	ctx := WithSystemIdentity(context.Background())
-
-	ids, err := repo.ReserveAlertIDs(ctx, 2)
-	if err != nil {
-		t.Fatalf("ReserveAlertIDs: %v", err)
+	ids, err := NewAlertRepository(NewScoped(pool)).ReserveAlertIDs(WithSystemIdentity(context.Background()), 3)
+	if err != nil || len(ids) != 3 {
+		t.Fatalf("ReserveAlertIDs = %v, %v; want 3 ids", ids, err)
 	}
-	if len(ids) != 2 || len(ids[0]) != len("ALT000000001") || ids[0] >= ids[1] {
-		t.Fatalf("ids = %v, want two ascending ALT numbers", ids)
-	}
-
-	stored, err := repo.InsertAlerts(ctx, []domain.NewAlert{integrationAlert(ids[0], "it-alert-1"), integrationAlert(ids[1], "it-alert-1")})
-	if err != nil || len(stored) != 2 || stored[0].Number != ids[0] || stored[1].Number != ids[1] || len(stored[0].ID) != 36 || stored[0].ID == stored[1].ID || stored[0].Alert.Environment != "prod" {
-		t.Fatalf("InsertAlerts = %+v, %v; want both alerts back in order, each with its own UUID", stored, err)
-	}
-
-	var rows int
-	var linked *string
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT count(*), max(incident_id::text) FROM alert WHERE service = 'it-alert-1'`).Scan(&rows, &linked); err != nil {
-		t.Fatalf("count: %v", err)
-	}
-	if rows != 2 || linked != nil {
-		t.Fatalf("rows = %d incident = %v, want 2 rows not yet in an incident", rows, linked)
-	}
-}
-
-func TestAlertRepositoryIntegration_NotVisibleWithoutInternalIdentity(t *testing.T) {
-	pool := newAlertIntegrationPool(t)
-	// A superuser or BYPASSRLS role sees every row whatever the policy says, so this check needs an ordinary role.
-	var bypassesRLS bool
-	if err := pool.QueryRow(context.Background(), `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypassesRLS); err != nil {
-		t.Fatalf("role check: %v", err)
-	}
-	if bypassesRLS {
-		t.Skip("ENTITY_TEST_DATABASE_URL connects as a role that bypasses row-level security; use an ordinary role to run this test")
-	}
-	repo := NewAlertRepository(NewScoped(pool))
-	ctx := WithSystemIdentity(context.Background())
-	ids, err := repo.ReserveAlertIDs(ctx, 1)
-	if err != nil {
-		t.Fatalf("ReserveAlertIDs: %v", err)
-	}
-	if _, err := repo.InsertAlerts(ctx, []domain.NewAlert{integrationAlert(ids[0], "it-alert-2")}); err != nil {
-		t.Fatalf("InsertAlerts: %v", err)
-	}
-
-	// A plain pool query carries no app.is_internal setting, the same as a customer request.
-	var rows int
-	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM alert WHERE service = 'it-alert-2'`).Scan(&rows); err != nil {
-		t.Fatalf("count: %v", err)
-	}
-	if rows != 0 {
-		t.Fatalf("a non-internal caller saw %d alert rows, want 0", rows)
-	}
-}
-
-func TestAlertRepositoryIntegration_KeepsTheRawBodyAndAlertColumns(t *testing.T) {
-	pool := newAlertIntegrationPool(t)
-	repo := NewAlertRepository(NewScoped(pool))
-	ctx := WithSystemIdentity(context.Background())
-	ids, err := repo.ReserveAlertIDs(ctx, 2)
-	if err != nil {
-		t.Fatalf("ReserveAlertIDs: %v", err)
-	}
-
-	// A batch keeps the body once, on its first alert; the second alert leaves its environment and severity empty.
-	first := integrationAlert(ids[0], "it-alert-3")
-	first.RawBody = []byte(`[{"a":1},{"a":2}]`)
-	second := integrationAlert(ids[1], "it-alert-3")
-	second.Alert.Environment, second.Alert.Severity = "", ""
-	if stored, err := repo.InsertAlerts(ctx, []domain.NewAlert{first, second}); err != nil || len(stored) != 2 {
-		t.Fatalf("insert batch stored %d (%v), want 2", len(stored), err)
-	}
-
-	type stored struct {
-		raw                           []byte
-		source, environment, severity *string
-	}
-	read := func(number string) stored {
-		var s stored
-		if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body, source, environment, severity FROM alert WHERE number = $1`, number).
-			Scan(&s.raw, &s.source, &s.environment, &s.severity); err != nil {
-			t.Fatalf("read %s: %v", number, err)
+	for i, id := range ids {
+		if len(id) != len("ALT000000000") || !strings.HasPrefix(id, "ALT") || (i > 0 && id <= ids[i-1]) {
+			t.Fatalf("ids = %v, want ALT plus nine digits, ascending", ids)
 		}
-		return s
 	}
-	if s := read(ids[0]); string(s.raw) != `[{"a":1},{"a":2}]` || s.source == nil || *s.source != "Azure Monitor" || s.environment == nil || *s.environment != "prod" {
-		t.Fatalf("first row = %+v, want the body, source and environment", s)
+}
+
+func TestAlertRepositoryIntegration_KeepsRawBodiesAndErrorRows(t *testing.T) {
+	pool := newAlertIntegrationPool(t)
+	repo := NewAlertRepository(NewScoped(pool))
+	ctx := WithSystemIdentity(context.Background())
+
+	second := integrationAlert("ALT900000002", "it-alert-1", 1)
+	errorRow := integrationAlert("ALT900000003", "it-alert-2", 0)
+	errorRow.Alert, errorRow.Fingerprint, errorRow.Source = nil, "", ""
+	errorRow.ErrorReason, errorRow.Error, errorRow.RawBody = domain.AlertErrorNoSource, "no source property", []byte("x\x00y")
+	n, err := repo.InsertAlerts(ctx, []domain.NewAlert{integrationAlert("ALT900000001", "it-alert-1", 0), second, errorRow})
+	if err != nil || n != 3 {
+		t.Fatalf("InsertAlerts = %d, %v; want 3", n, err)
 	}
-	// A fingerprint field is matched with =, so an empty one is ''; any other empty field is NULL.
-	if s := read(ids[1]); s.raw != nil || s.environment == nil || *s.environment != "" || s.severity != nil {
-		t.Fatalf("second row = %+v, want no body, an empty environment and a NULL severity", s)
+
+	rows, err := NewScoped(pool).Query(ctx, `SELECT id, status, raw_body IS NOT NULL, source IS NULL, fingerprint FROM sre_alert WHERE message_id LIKE 'it-alert-%' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type row struct {
+		id, status  string
+		raw, noSrc  bool
+		fingerprint *string
+	}
+	var got []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.status, &r.raw, &r.noSrc, &r.fingerprint); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if len(got) != 3 || got[0].status != domain.AlertStatusNew || !got[0].raw || got[1].raw || got[1].status != domain.AlertStatusNew ||
+		got[2].status != domain.AlertStatusError || !got[2].noSrc || got[2].fingerprint != nil || !got[2].raw {
+		t.Fatalf("rows = %+v; want two NEW alerts with the body on the first only, and an ERROR row with no source or fingerprint", got)
+	}
+	var raw []byte
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body FROM sre_alert WHERE id = 'ALT900000003'`).Scan(&raw); err != nil || string(raw) != "x\x00y" {
+		t.Fatalf("raw body = %q (%v), want the NUL byte kept", raw, err)
+	}
+}
+
+func TestAlertRepositoryIntegration_RedeliveredMessageStoresNothingNew(t *testing.T) {
+	pool := newAlertIntegrationPool(t)
+	repo := NewAlertRepository(NewScoped(pool))
+	ctx := WithSystemIdentity(context.Background())
+	first := integrationAlert("ALT900000010", "it-alert-10", 0)
+	if n, err := repo.InsertAlerts(ctx, []domain.NewAlert{first}); err != nil || n != 1 {
+		t.Fatalf("InsertAlerts = %d, %v", n, err)
+	}
+	again := first
+	again.ID = "ALT900000011" // a redelivery reserves new ids
+	if n, err := repo.InsertAlerts(ctx, []domain.NewAlert{again}); err != nil || n != 0 {
+		t.Fatalf("redelivery = %d, %v; want nothing stored", n, err)
 	}
 }
 
@@ -165,20 +140,33 @@ func TestAlertRepositoryIntegration_RefusesWhatCanNeverBeStored(t *testing.T) {
 	pool := newAlertIntegrationPool(t)
 	repo := NewAlertRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
-	ids, err := repo.ReserveAlertIDs(ctx, 2)
-	if err != nil {
-		t.Fatalf("ReserveAlertIDs: %v", err)
+	noFingerprint := integrationAlert("ALT900000020", "it-alert-20", 0)
+	noFingerprint.Fingerprint = ""
+	if _, err := repo.InsertAlerts(ctx, []domain.NewAlert{noFingerprint}); err == nil {
+		t.Fatal("an alert row with no fingerprint was stored; the processor could never lock or group it")
 	}
-	nul := integrationAlert(ids[0], "it-alert-5")
-	nul.Alert.Description = "bad \x00 byte"
-	// The consumer cuts fields to their column's length; one that reaches the database longer is refused.
-	long := integrationAlert(ids[1], "it-alert-6")
-	long.Alert.Severity = strings.Repeat("x", 51)
-	for name, row := range map[string]domain.NewAlert{"NUL in text": nul, "severity longer than its column": long} {
-		_, err := repo.InsertAlerts(ctx, []domain.NewAlert{row})
-		var sqlErr interface{ SQLState() string }
-		if !errors.As(err, &sqlErr) || (sqlErr.SQLState()[:2] != "22" && sqlErr.SQLState()[:2] != "23") {
-			t.Fatalf("%s: err = %v, want a class 22 or 23 error the consumer treats as permanent", name, err)
-		}
+	badTier := integrationAlert("ALT900000021", "it-alert-21", 0)
+	badTier.Tier = "urgent"
+	if _, err := repo.InsertAlerts(ctx, []domain.NewAlert{badTier}); err == nil {
+		t.Fatal("an unknown tier was stored")
+	}
+}
+
+func TestAlertRepositoryIntegration_NotVisibleWithoutInternalIdentity(t *testing.T) {
+	pool := newAlertIntegrationPool(t)
+	ctx := context.Background()
+	var bypass bool
+	if err := pool.QueryRow(ctx, `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypass); err != nil {
+		t.Fatal(err)
+	}
+	if bypass {
+		t.Skip("ENTITY_TEST_DATABASE_URL connects as a role that bypasses row-level security; use an ordinary role to run this test")
+	}
+	if _, err := NewAlertRepository(NewScoped(pool)).InsertAlerts(WithSystemIdentity(ctx), []domain.NewAlert{integrationAlert("ALT900000030", "it-alert-30", 0)}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sre_alert WHERE message_id LIKE 'it-alert-%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows visible without the internal identity = %d (%v), want 0", n, err)
 	}
 }

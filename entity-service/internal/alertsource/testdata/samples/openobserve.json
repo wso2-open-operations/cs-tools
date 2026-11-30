@@ -1,0 +1,10 @@
+{
+  "short_description": "app-1 p99 latency high",
+  "description": "p99 above 2000ms for 5 minutes on app-1",
+  "urgency": "1",
+  "impact": "1",
+  "correlation_id": "app-1-p99-latency",
+  "service": "e2e-svc",
+  "environment": "e2e",
+  "category": "service_interruption"
+}

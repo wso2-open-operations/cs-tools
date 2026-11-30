@@ -1,0 +1,8 @@
+{
+  "Type": "Notification",
+  "MessageId": "00000000-0000-0000-0000-000000000000",
+  "TopicArn": "arn:aws:sns:us-east-1:000000000000:app-1-alerts",
+  "Subject": "ALARM: \"app-1-high-cpu\" in US East (N. Virginia)",
+  "Message": "{\"AlarmName\": \"app-1-high-cpu\", \"AlarmDescription\": \"{\\\"service\\\": \\\"e2e-svc\\\", \\\"severity\\\": \\\"critical\\\", \\\"category\\\": \\\"service_interruption\\\", \\\"environment\\\": \\\"e2e\\\"}\", \"AWSAccountId\": \"000000000000\", \"AlarmArn\": \"arn:aws:cloudwatch:us-east-1:000000000000:alarm:app-1-high-cpu\", \"NewStateValue\": \"ALARM\", \"NewStateReason\": \"Threshold Crossed: 1 datapoint [95.0] was greater than the threshold (90.0).\", \"Region\": \"US East (N. Virginia)\", \"StateChangeTime\": \"2026-01-01T00:00:00.000+0000\"}",
+  "Timestamp": "2026-01-01T00:00:00.000Z"
+}

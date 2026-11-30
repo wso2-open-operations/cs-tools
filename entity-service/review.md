@@ -134,3 +134,22 @@ failure class turns up during review that isn't on this list, add it here in the
       anything writes to it; a write to a nil map panics, and in a background consumer one bad payload stops the service.
 - [ ] A Service Bus peek-lock consumer renews each message's lock from pickup through settlement; time spent in a
       local buffer or a slow database counts against the lock just like processing does.
+- [ ] A cleanup that reads rows, acts on them, then deletes by a broader predicate does not delete
+      rows committed in between (Read Committed gives each statement a new snapshot) — the holiday
+      tag cleanup forgot a placement whose tag it never saw, orphaning the tag; a writer acting on
+      data read earlier rechecks it (and locks it) in its own transaction.
+- [ ] A queue consumer completes (ACKs) a message only after its rows commit (the alert consumer: and after its
+      `alert.created` is published), and renews the message's lock or visibility from pickup through settlement; time
+      a message waits in a local buffer counts against the lock.
+- [ ] A consumer that gives a message back on a downstream failure (a publish) stops receiving while it keeps failing
+      (the alert consumer's breaker), or an outage burns every message's delivery count and dead-letters them.
+- [ ] A write through another service while a transaction is open (an incident work note under the alert fingerprint
+      lock) commits on its own: mark what it covered in the open transaction, and say which way a crash between the two
+      fails (the alert notes: written twice, never lost).
+- [ ] A mode or flag that turns on a producer (a consumer storing rows, an outbox sweep) also starts whatever acts on
+      its output, or is refused; stored alerts that nothing turns into incidents are silently lost pages.
+- [ ] A SQL parameter whose only uses are in `CASE` branches or next to `NULL` has an explicit cast (`$4::timestamptz`);
+      Postgres infers `text` and the statement fails at runtime, which a unit test with a fake repository never shows.
+- [ ] A kafka-go producer on a latency path sets `eventbus.Config.BatchTimeout` to a few ms: the default holds a lone
+      record for a second (seen in the first alert.created publisher, and in every `incident.created` until it got
+      `eventbus.PromptBatchTimeout`).
