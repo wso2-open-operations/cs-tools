@@ -49,7 +49,7 @@ func TestRegistrationsOverTimeIsOneDailyTotalPerOrganisation(t *testing.T) {
 		companyB: {"integration-platform"},
 	} {
 		for _, p := range products {
-			if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, UserID: owner, InitiatingProduct: p}, nil); err != nil {
+			if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, UserID: owner, InitiatingProduct: p, Metadata: &domain.RegistrationMetadata{Region: "daily-test"}}, nil); err != nil {
 				t.Fatalf("%s %s: %v", company, p, err)
 			}
 		}

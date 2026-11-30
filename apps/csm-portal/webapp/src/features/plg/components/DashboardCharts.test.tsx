@@ -51,8 +51,7 @@ const data: DashboardAnalytics = {
     buckets: ["2026-01-01"],
     series: [
       { label: "Choreo Cloud Registrations", counts: [4] },
-      { label: "sri lanka", counts: [3] },
-      { label: "NOT_RECORDED", counts: [1] },
+      { label: "sri lanka", counts: [4] },
     ],
   },
   utmSources: [
@@ -62,7 +61,7 @@ const data: DashboardAnalytics = {
   ],
   registrationsByRegion: [
     { label: "Sri Lanka", count: 3 },
-    { label: "NOT_RECORDED", count: 1 },
+    { label: "OTHER", count: 1 },
   ],
   emailClassification: [
     { label: "CORPORATE", count: 3 },
@@ -98,10 +97,10 @@ describe("DashboardCharts", () => {
     expect(screen.getByText("bars:API Platform")).toBeInTheDocument();
     expect(screen.queryByText(/Choreo Cloud(?! Registrations)/)).not.toBeInTheDocument();
     expect(screen.getByText("stack:google")).toBeInTheDocument();
-    // The trend is the total first, then a line per region; NOT_RECORDED reads as words.
-    expect(screen.getByText("lines:Choreo Cloud Registrations,sri lanka,Not recorded")).toBeInTheDocument();
-    // The region bars read NOT_RECORDED as words.
-    expect(screen.getByText("bars:Sri Lanka,Not recorded")).toBeInTheDocument();
+    // The trend is the total first, then a line per region.
+    expect(screen.getByText("lines:Choreo Cloud Registrations,sri lanka")).toBeInTheDocument();
+    // The region bars read the folded remainder as words.
+    expect(screen.getByText("bars:Sri Lanka,Other")).toBeInTheDocument();
   });
 
   it("orders the cards: region after the trends, UTM sources after the entry product, qualification after email classification", () => {

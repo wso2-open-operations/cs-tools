@@ -93,9 +93,9 @@ func TestRegistrationRegionIsStoredAndKept(t *testing.T) {
 	}
 }
 
-// registrationsByRegion counts entry registrations only, shows NOT_RECORDED
-// for a signup with no region, lower-cases, keeps the 10 busiest and adds the
-// rest together as OTHER, so the rows sum to the period's entry registrations.
+// registrationsByRegion counts entry registrations that have a region, lower-cases,
+// keeps the 10 busiest and adds the rest together as OTHER, so the rows sum to the
+// period's entry registrations with a region.
 func TestDashboardRegistrationsByRegion(t *testing.T) {
 	pool := requireDB(t)
 	ctx := context.Background()
@@ -121,7 +121,7 @@ func TestDashboardRegistrationsByRegion(t *testing.T) {
 		}
 	}
 	// Two signups in "R01" (upper case in the feed), eleven more regions of one each
-	// (twelve distinct in all), and one with no region: 14 entry registrations.
+	// (twelve distinct in all), and one with no region (left out of the chart and the trend): 14 entry registrations.
 	register("region-dash-00-"+tag, "identity-platform", "R01", 0)
 	register("region-dash-01-"+tag, "identity-platform", "R01", 1)
 	for i := 2; i <= 12; i++ {
@@ -142,8 +142,8 @@ func TestDashboardRegistrationsByRegion(t *testing.T) {
 	if rows[0].Label != "r01" || rows[0].Count != 2 {
 		t.Errorf("first row = %+v, want r01 with 2", rows[0])
 	}
-	if last := rows[len(rows)-1]; last.Label != otherLabel || last.Count != 3 {
-		t.Errorf("last row = %+v, want OTHER with the 3 rows past the 10th", last)
+	if last := rows[len(rows)-1]; last.Label != otherLabel || last.Count != 2 {
+		t.Errorf("last row = %+v, want OTHER with the 2 rows past the 10th", last)
 	}
 	sum := 0
 	for _, r := range rows {
@@ -152,8 +152,8 @@ func TestDashboardRegistrationsByRegion(t *testing.T) {
 			t.Errorf("a non-entry registration is counted: %+v", r)
 		}
 	}
-	if sum != 14 {
-		t.Errorf("rows add up to %d, want the 14 entry registrations", sum)
+	if sum != 13 {
+		t.Errorf("rows add up to %d, want the 13 entry registrations that have a region", sum)
 	}
 
 	// The trend draws the day's total, then the 5 busiest regions and one OTHER line for the rest.
@@ -173,18 +173,24 @@ func TestDashboardRegistrationsByRegion(t *testing.T) {
 			t.Errorf("%s: region lines add up to %d, total is %d", tr.Buckets[i], parts, tr.Series[0].Counts[i])
 		}
 	}
-	if day := base.Format("2006-01-02"); tr.Series[0].Counts[1] != 14 || tr.Buckets[1] != day {
-		t.Errorf("trend on %s = %v, want 14 entry registrations", day, tr.Series[0].Counts)
+	// The signup with no region is left out of the trend: 13 of the 14.
+	if day := base.Format("2006-01-02"); tr.Series[0].Counts[1] != 13 || tr.Buckets[1] != day {
+		t.Errorf("trend on %s = %v, want the 13 entry registrations that have a region", day, tr.Series[0].Counts)
+	}
+	for _, s := range tr.Series {
+		if s.Label == "NOT_RECORDED" {
+			t.Errorf("the trend draws a NOT_RECORDED line: %+v", s)
+		}
 	}
 
-	// NOT_RECORDED is a row of its own when there is room for it: narrow the window to the unrecorded signup.
+	// A signup with no region is left out of the chart: narrow the window to that one.
 	nf, nt := base.Add(13*time.Hour-time.Minute), base.Add(13*time.Hour+time.Minute)
 	only, err := NewAnalyticsRepository(pool).Dashboard(ctx, domain.AnalyticsRange{From: &nf, To: &nt})
 	if err != nil {
 		t.Fatalf("dashboard: %v", err)
 	}
-	if len(only.RegistrationsByRegion) != 1 || only.RegistrationsByRegion[0].Label != "NOT_RECORDED" || only.RegistrationsByRegion[0].Count != 1 {
-		t.Errorf("a signup with no region = %+v, want one NOT_RECORDED", only.RegistrationsByRegion)
+	if len(only.RegistrationsByRegion) != 0 {
+		t.Errorf("a signup with no region = %+v, want no rows", only.RegistrationsByRegion)
 	}
 }
 

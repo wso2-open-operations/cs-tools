@@ -110,8 +110,9 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 	}
 
 	// One point per UTC day across the period, zeros included, counting each
-	// organisation once (its entry registration). The first series is the day's
-	// total; then one per region (the busiest maxTrendRegions, the rest as one OTHER line).
+	// organisation once (its entry registration) and only those with a region. The
+	// first series is the day's total; then one per region (the busiest
+	// maxTrendRegions, the rest as one OTHER line).
 	if out.RegistrationsOverTime, err = r.timeSeries(ctx, `
 		WITH days AS (
 		    SELECT d.day::date AS day
@@ -120,10 +121,11 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		                           INTERVAL '1 day') AS d (day)
 		), reg AS (
 		    SELECT (op.registered_on AT TIME ZONE 'UTC')::date AS day,
-		           COALESCE(NULLIF(LOWER(TRIM(m.region)), ''), 'NOT_RECORDED') AS region
+		           LOWER(TRIM(m.region)) AS region
 		    FROM   plg_org_platform op
-		    LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
+		    JOIN   plg_registration_metadata m ON m.org_platform_id = op.id
 		    WHERE  op.registered_on BETWEEN $1 AND $2
+		      AND  NULLIF(TRIM(m.region), '') IS NOT NULL
 		           `+entryRegistrationOnly+`
 		), top AS (
 		    SELECT region, ROW_NUMBER() OVER (ORDER BY COUNT(*) DESC, region)::INT AS rank
@@ -180,12 +182,14 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 	}
 	out.UTMSources = foldRemainder(out.UTMSources, maxUTMSources, realOtherLabel)
 
-	// region is free text from the feed too, so it is capped the same way.
+	// region is free text from the feed too, so it is capped the same way; a
+	// registration with no region is left out.
 	if out.RegistrationsByRegion, err = r.countBy(ctx, `
-		SELECT COALESCE(NULLIF(LOWER(TRIM(m.region)), ''), 'NOT_RECORDED'), COUNT(*)::INT
+		SELECT LOWER(TRIM(m.region)), COUNT(*)::INT
 		FROM   plg_org_platform op
-		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
+		JOIN   plg_registration_metadata m ON m.org_platform_id = op.id
 		WHERE  op.registered_on BETWEEN $1 AND $2
+		  AND  NULLIF(TRIM(m.region), '') IS NOT NULL
 		  `+entryRegistrationOnly+`
 		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to); err != nil {
 		return nil, err

@@ -42755,7 +42755,7 @@ components:
                 type: integer
         registrationsOverTime:
           type: object
-          description: One point per UTC day across the period, zeros included, the first series labelled "Choreo Cloud Registrations" (the total), then one series per region (the 5 busiest, lower-cased, NOT_RECORDED when none, the rest as "OTHER (region)"); each organisation counts once, on its entry registration.
+          description: One point per UTC day across the period, zeros included, the first series labelled "Choreo Cloud Registrations" (the total), then one series per region (the 5 busiest, lower-cased, the rest as "OTHER (region)"); each organisation counts once, on its entry registration, and only those with a region are counted.
           properties:
             buckets:
               type: array
@@ -42785,7 +42785,7 @@ components:
                 type: integer
         registrationsByRegion:
           type: array
-          description: Entry registrations by the signup region (metadata.region), lower-cased; NOT_RECORDED when none. The 10 busiest regions are listed and the rest are added together as OTHER; a region literally named "other" is listed as `OTHER (region)`.
+          description: Entry registrations by the signup region (metadata.region), lower-cased; a registration with no region is left out. The 10 busiest regions are listed and the rest are added together as OTHER; a region literally named "other" is listed as `OTHER (region)`.
           items:
             type: object
             properties:

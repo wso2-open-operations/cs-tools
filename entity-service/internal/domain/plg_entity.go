@@ -1232,8 +1232,8 @@ type DashboardAnalytics struct {
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
 	// UTMSources counts entry registrations by utm_source; NOT_RECORDED when none.
 	UTMSources []CountByLabel `json:"utmSources"`
-	// RegistrationsByRegion counts entry registrations by signup region, lower-cased; NOT_RECORDED
-	// when none; regions past the 10th are added together as OTHER.
+	// RegistrationsByRegion counts entry registrations by signup region, lower-cased; one with
+	// no region is left out; regions past the 10th are added together as OTHER.
 	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
 	// EmailClassification counts entry registrations by email class; NOT_CLASSIFIED until set.
 	EmailClassification []CountByLabel `json:"emailClassification"`
