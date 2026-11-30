@@ -165,10 +165,6 @@ export interface ProjectDetails {
    *  from. Only meaningful when {@link onboardingStatus} indicates onboarding
    *  is enabled. Format with `formatOnboardingPackagePrice`. */
   onboardingPackagePrice?: number | null;
-  /** The account's current ARR (Salesforce `ARR_Now__c`), internal callers
-   *  only; currency not yet confirmed, so shown as a bare number. Format with
-   *  `formatOnboardingPackagePrice`. */
-  accountArr?: number | null;
   /** Onboarding calendar dates. Each is a date with no time of day, returned
    *  as an RFC 3339 timestamp at midnight UTC (or `null`/absent when not set).
    *  Render and edit the UTC calendar day, never the viewer's local day -- see
