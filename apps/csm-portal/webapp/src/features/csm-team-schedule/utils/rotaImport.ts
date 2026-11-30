@@ -138,6 +138,118 @@ export function buildRotaImportTemplate(rotaCode: string, catalogue: ScheduleCat
   };
 }
 
+/**
+ * The SaaS weekend's two shapes. Before the Day/Night switch the day crew is on SRE_WE_TZ1 (06:00-21:00) and the night
+ * crew on SRE_TZ3 (21:00-06:00, every day); after it, SRE_WE_DAY (06:00-18:00) and SRE_WE_NIGHT (18:00-06:00), with
+ * SRE_TZ3 weekday-only. SRE_WE_TZ2 is the older weekend night, long folded into SRE_TZ3. The crews are the same people
+ * either way, so a weekend entry on one shape's code is the same turn on the other's.
+ */
+const WE_DAY_CODES = new Set(["SRE_WE_TZ1", "SRE_WE_DAY"]);
+const WE_NIGHT_CODES = new Set(["SRE_WE_TZ2", "SRE_WE_NIGHT", "SRE_TZ3"]);
+
+/** One weekend entry the file named on a code the roster no longer serves, and what it is sent as. */
+export interface RotaImportRewrite {
+  index: number;
+  from: string;
+  to: string;
+  shiftCode: string;
+  sentAs: string;
+}
+
+export interface AlignedRotaImport {
+  /** The file as it is sent: every weekend entry on the windows the catalogue serves. */
+  file: RotaImportFile;
+  /** For each sent assignment, the index of the file's entry it came from. */
+  origin: number[];
+  rewrites: RotaImportRewrite[];
+}
+
+function isWeekendIso(iso: string): boolean {
+  const day = new Date(`${iso}T00:00:00Z`).getUTCDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * Puts the file's weekend entries on the weekend shape the catalogue serves, as the rota generator does
+ * (`saasShiftWindows`): Day/Night once both SRE_WE_DAY and SRE_WE_NIGHT are served, else TZ1+2 / TZ3 on SRE_WE_TZ1.
+ * A weekend day crew goes on that shape's day window and a weekend night crew on its night window; an SRE_TZ3 entry
+ * that runs over a weekend under Day/Night is split, its weekend days going on SRE_WE_NIGHT. Weekdays, other codes,
+ * and a catalogue that serves neither shape (another rota, or none loaded) are left as the file has them.
+ */
+export function alignRotaImportWeekends(file: RotaImportFile, catalogue: ScheduleCatalogue | undefined): AlignedRotaImport {
+  const assignments = file.assignments ?? [];
+  const identity = { file, origin: assignments.map((_, i) => i), rewrites: [] };
+  const served = new Set((catalogue?.shifts ?? []).map((s) => s.code));
+  const dayNight = served.has("SRE_WE_DAY") && served.has("SRE_WE_NIGHT");
+  if (!dayNight && !served.has("SRE_WE_TZ1")) return identity;
+  const dayCode = dayNight ? "SRE_WE_DAY" : "SRE_WE_TZ1";
+  const nightCode = dayNight ? "SRE_WE_NIGHT" : "SRE_TZ3";
+
+  const out: unknown[] = [];
+  const origin: number[] = [];
+  const rewrites: RotaImportRewrite[] = [];
+  const push = (entry: unknown, index: number): void => {
+    out.push(entry);
+    origin.push(index);
+  };
+  assignments.forEach((raw, index) => {
+    const a = raw as Record<string, unknown> | null;
+    const code = typeof a?.shiftCode === "string" ? a.shiftCode.trim().toUpperCase() : "";
+    const from = typeof a?.from === "string" ? a.from : "";
+    const to = typeof a?.to === "string" ? a.to : "";
+    if (!a || !code || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to)) || to < from) {
+      push(raw, index);
+      return;
+    }
+    // Each day of the entry, on the code the roster serves for it.
+    const runs: { from: string; to: string; code: string }[] = [];
+    for (let d = new Date(`${from}T00:00:00Z`); isoDay(d) <= to; d = new Date(d.getTime() + 86_400_000)) {
+      const iso = isoDay(d);
+      let sent = code;
+      if (isWeekendIso(iso)) {
+        if (WE_DAY_CODES.has(code)) sent = dayCode;
+        else if (WE_NIGHT_CODES.has(code)) sent = nightCode;
+      } else if (code === "SRE_WE_TZ2" || code === "SRE_WE_NIGHT") {
+        sent = "SRE_TZ3"; // a weekday night is TZ3 on either shape
+      }
+      const last = runs[runs.length - 1];
+      if (last && last.code === sent) last.to = iso;
+      else runs.push({ from: iso, to: iso, code: sent });
+    }
+    if (runs.length === 1 && runs[0].code === code) {
+      push(raw, index);
+      return;
+    }
+    for (const r of runs) {
+      push({ ...a, shiftCode: r.code, from: r.from, to: r.to }, index);
+      if (r.code !== code) rewrites.push({ index, from: r.from, to: r.to, shiftCode: code, sentAs: r.code });
+    }
+  });
+  if (rewrites.length === 0) return identity;
+  return { file: { ...file, assignments: out }, origin, rewrites };
+}
+
+/** A server message about the sent file, with each `assignments[i]` named by the file's own entry. */
+export function toFileIndices(message: string, origin: readonly number[]): string {
+  return message.replace(/assignments\[(\d+)\]/g, (whole, i: string) => {
+    const o = origin[Number(i)];
+    return o === undefined ? whole : `assignments[${o}]`;
+  });
+}
+
+/** The preview's skipped days per sent assignment, regrouped by the file's own entry. */
+export function skippedByFileEntry(
+  skippedDays: readonly { index: number; dates: string[] }[],
+  origin: readonly number[],
+): { index: number; dates: string[] }[] {
+  const by = new Map<number, string[]>();
+  for (const s of skippedDays) {
+    const o = origin[s.index] ?? s.index;
+    by.set(o, [...(by.get(o) ?? []), ...s.dates]);
+  }
+  return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([index, dates]) => ({ index, dates: [...dates].sort() }));
+}
+
 export type ParsedRotaImport = { file: RotaImportFile; error?: undefined } | { file?: undefined; error: string };
 
 /** Reads an import file's text and checks the shape the server needs before anything is sent, and that it is the rota on screen. */

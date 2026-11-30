@@ -30,7 +30,16 @@ import {
 import { useMemo, useRef, useState, type ChangeEvent, type JSX } from "react";
 import { useImportRota, type ImportRotaResult, type RotaImportLeaveCut } from "../api/useImportRota";
 import { RotaTurnsTable } from "./GeneratedRotaPreview";
-import { buildRotaImportTemplate, parseRotaImportFile, rotaImportTurns, type ParsedRotaImport } from "../utils/rotaImport";
+import {
+  alignRotaImportWeekends,
+  buildRotaImportTemplate,
+  parseRotaImportFile,
+  rotaImportTurns,
+  skippedByFileEntry,
+  toFileIndices,
+  type AlignedRotaImport,
+  type ParsedRotaImport,
+} from "../utils/rotaImport";
 import type { RotaImportFile } from "../api/useImportRota";
 import type { ScheduleCatalogue } from "../types";
 
@@ -42,6 +51,9 @@ const SHOWN_CUTS = 20;
 
 /** How many assignments with skipped days are listed before the rest are counted. */
 const SHOWN_SKIPS = 6;
+
+/** How many weekend entries put on today's weekend windows are listed before the rest are counted. */
+const SHOWN_REWRITES = 6;
 
 function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -105,7 +117,8 @@ export interface ImportRotaDialogProps {
 /**
  * Imports a whole rota for a period from one JSON file, all or nothing. Choosing the file previews it (a dry run): who
  * works each day and what it would replace. Nothing is written until Save, which is offered only once that preview is
- * on screen.
+ * on screen. Weekend entries are sent on the weekend windows the roster serves (Day/Night, or TZ1+2 / TZ3), whichever
+ * of them the file names, and the dialog lists each one it moved.
  */
 export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }: ImportRotaDialogProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -115,6 +128,8 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
   const [fileName, setFileName] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParsedRotaImport | null>(null);
   const [preview, setPreview] = useState<ImportRotaResult | null>(null);
+  // What was sent for the preview, weekends on today's windows; Save sends exactly this.
+  const [sent, setSent] = useState<AlignedRotaImport | null>(null);
   const [written, setWritten] = useState<ImportRotaResult | null>(null);
   const [allCuts, setAllCuts] = useState(false);
   const importRota = useImportRota();
@@ -127,6 +142,7 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
     setFileName(null);
     setParsed(null);
     setPreview(null);
+    setSent(null);
     setWritten(null);
     setAllCuts(false);
     importRota.reset();
@@ -139,13 +155,16 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
   };
 
   const runPreview = (f: RotaImportFile): void => {
-    importRota.mutate({ rotaCode, file: f, dryRun: true }, { onSuccess: (res) => setPreview(res) });
+    const aligned = alignRotaImportWeekends(f, catalogue);
+    setSent(aligned);
+    importRota.mutate({ rotaCode, file: aligned.file, dryRun: true }, { onSuccess: (res) => setPreview(res) });
   };
   const onFile = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const chosen = e.target.files?.[0];
     const selection = ++selectionRef.current;
     setParsed(null);
     setPreview(null);
+    setSent(null);
     setWritten(null);
     importRota.reset();
     if (!chosen) return;
@@ -168,14 +187,20 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
 
   const file = parsed?.file;
   const save = (): void => {
-    if (!file || !preview) return;
-    importRota.mutate({ rotaCode, file, dryRun: false }, { onSuccess: (res) => setWritten(res) });
+    if (!sent || !preview) return;
+    importRota.mutate({ rotaCode, file: sent.file, dryRun: false }, { onSuccess: (res) => setWritten(res) });
   };
 
   const shown = written ?? preview;
+  const origin = sent?.origin ?? [];
+  const rewrites = sent?.rewrites ?? [];
   const turns = useMemo(
-    () => (file && shown ? rotaImportTurns(file, catalogue, shown.skippedDays) : []),
-    [file, shown, catalogue],
+    () => (sent && shown ? rotaImportTurns(sent.file, catalogue, shown.skippedDays) : []),
+    [sent, shown, catalogue],
+  );
+  const skipped = useMemo(
+    () => (shown && sent ? skippedByFileEntry(shown.skippedDays, sent.origin) : []),
+    [shown, sent],
   );
   const teamNames = useMemo(
     () => Object.fromEntries((catalogue?.teams ?? []).map((t) => [t.key, t.name])),
@@ -240,6 +265,23 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
               {file.rotaCode}, {file.period.from} to {file.period.to}:{" "}
               {plural(file.assignments?.length ?? 0, "assignment")} and {plural(file.absences?.length ?? 0, "absence")}.
             </Typography>
+            {rewrites.length > 0 ? (
+              <Alert severity="info" sx={{ mt: 1 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  {plural(rewrites.length, "weekend span")} put on the weekend windows the roster uses now
+                </Typography>
+                <Box component="ul" sx={{ m: 0, pl: 2 }}>
+                  {rewrites.slice(0, SHOWN_REWRITES).map((r, i) => (
+                    <li key={`${r.index}-${i}`}>
+                      assignments[{r.index}]: {r.shiftCode} as {r.sentAs}, {days(r.from, r.to)}
+                    </li>
+                  ))}
+                </Box>
+                {rewrites.length > SHOWN_REWRITES ? (
+                  <Typography variant="caption">and {rewrites.length - SHOWN_REWRITES} more</Typography>
+                ) : null}
+              </Alert>
+            ) : null}
             {file.mode === "replace" ? (
               <Alert severity="warning" sx={{ mt: 1 }}>
                 Replace removes every assignment of the rota&rsquo;s teams from {file.period.from} to {file.period.to}{" "}
@@ -257,7 +299,7 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
 
         {importRota.isError ? (
           <Alert severity="error" sx={{ mt: 2 }}>
-            {importRota.error.message || "The rota could not be imported."}
+            {toFileIndices(importRota.error.message, origin) || "The rota could not be imported."}
           </Alert>
         ) : null}
 
@@ -303,20 +345,20 @@ export default function ImportRotaDialog({ open, onClose, rotaCode, catalogue }:
                 ) : null}
               </Alert>
             ) : null}
-            {shown.skippedDays.length > 0 ? (
+            {skipped.length > 0 ? (
               <Alert severity="info" sx={{ mt: 1 }}>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
                   {plural(shown.skipped, "day")} skipped: the window is not worked then
                 </Typography>
                 <Box component="ul" sx={{ m: 0, pl: 2 }}>
-                  {shown.skippedDays.slice(0, SHOWN_SKIPS).map((s) => (
+                  {skipped.slice(0, SHOWN_SKIPS).map((s) => (
                     <li key={s.index}>
                       assignments[{s.index}]: {s.dates.join(", ")}
                     </li>
                   ))}
                 </Box>
-                {shown.skippedDays.length > SHOWN_SKIPS ? (
-                  <Typography variant="caption">and {shown.skippedDays.length - SHOWN_SKIPS} more</Typography>
+                {skipped.length > SHOWN_SKIPS ? (
+                  <Typography variant="caption">and {skipped.length - SHOWN_SKIPS} more</Typography>
                 ) : null}
               </Alert>
             ) : null}

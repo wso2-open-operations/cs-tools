@@ -667,7 +667,12 @@ In the CSM portal, the roster of an SRE rota offers **Import rota** (next to
 Generate month) to anyone who may edit one of its teams: choosing the file runs
 the preview (a dry run) at once and shows who works each day (a Day/Night weekend
 by those windows); nothing is written until Save, which is enabled only once that
-preview is on screen. The dialog checks the file is for the rota on screen and
+preview is on screen. Weekend entries are sent on the SaaS weekend shape the
+catalogue serves, as the generator does: once `SRE_WE_DAY` and `SRE_WE_NIGHT` are
+served, a weekend `SRE_WE_TZ1` goes on `SRE_WE_DAY` and a weekend `SRE_WE_TZ2` /
+`SRE_TZ3` on `SRE_WE_NIGHT` (an `SRE_TZ3` span over a weekend is split); before
+that, the reverse. The dialog lists each span it moved and names the server's
+refusals and skipped days by the file's own entries. The dialog checks the file is for the rota on screen and
 offers a template as a download, built from the catalogue for that rota: next month
 in `merge`, every window of the rota's zones (each tier separately where the window
 leaves it open) on the rota's own teams (never a team a move sends people to), no two

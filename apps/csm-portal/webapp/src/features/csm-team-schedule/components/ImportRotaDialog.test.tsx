@@ -27,7 +27,10 @@ vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.
 
 import ImportRotaDialog from "./ImportRotaDialog";
 import {
+  alignRotaImportWeekends,
   buildRotaImportTemplate,
+  skippedByFileEntry,
+  toFileIndices,
   parseRotaImportFile,
   rotaImportOffered,
   rotaImportTurns,
@@ -130,6 +133,90 @@ describe("rotaImportTurns", () => {
     expect(turns).toEqual([
       { userId: "a@x.com", name: "a@x.com", teamKey: "apollo", shiftCode: "SRE_TZ1_L1", tier: "L1", rotaDate: "2026-11-02" },
     ]);
+  });
+});
+
+/** A catalogue serving the given weekend windows (plus the weekday ones), as the server does: active windows only. */
+function servingCatalogue(...weekend: string[]): ScheduleCatalogue {
+  return {
+    zones: [],
+    absenceKinds: [],
+    teams: [{ key: "apollo", name: "Apollo", members: [] }],
+    shifts: ["SRE_TZ1_L1", "SRE_TZ1", "SRE_TZ3", ...weekend].map((code) => ({ code })),
+  } as unknown as ScheduleCatalogue;
+}
+const DAY_NIGHT = servingCatalogue("SRE_WE_DAY", "SRE_WE_NIGHT");
+const TZ_WEEKEND = servingCatalogue("SRE_WE_TZ1");
+
+describe("alignRotaImportWeekends", () => {
+  const file = (assignments: unknown[]) =>
+    JSON.parse(fileText({ assignments })) as Parameters<typeof alignRotaImportWeekends>[0];
+  const codes = (a: ReturnType<typeof alignRotaImportWeekends>) =>
+    (a.file.assignments as { shiftCode: string; from: string; to: string }[]).map((x) => `${x.shiftCode} ${x.from}..${x.to}`);
+
+  it("puts an old-shape weekend on Day/Night once the roster serves it, splitting TZ3 at the weekend", () => {
+    const a = alignRotaImportWeekends(
+      file([
+        { email: "a@x.com", teamKey: "apollo", shiftCode: "SRE_WE_TZ1", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+        { email: "b@x.com", teamKey: "apollo", shiftCode: "SRE_WE_TZ2", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+        { email: "c@x.com", teamKey: "apollo", shiftCode: "SRE_TZ3", tier: "L2", from: "2026-11-02", to: "2026-11-08" },
+        { email: "d@x.com", teamKey: "apollo", shiftCode: "SRE_TZ1_L1", from: "2026-11-02", to: "2026-11-06" },
+      ]),
+      DAY_NIGHT,
+    );
+    expect(codes(a)).toEqual([
+      "SRE_WE_DAY 2026-11-07..2026-11-08",
+      "SRE_WE_NIGHT 2026-11-07..2026-11-08",
+      "SRE_TZ3 2026-11-02..2026-11-06",
+      "SRE_WE_NIGHT 2026-11-07..2026-11-08",
+      "SRE_TZ1_L1 2026-11-02..2026-11-06",
+    ]);
+    expect(a.origin).toEqual([0, 1, 2, 2, 3]);
+    expect(a.rewrites.map((r) => `${r.index} ${r.shiftCode}>${r.sentAs}`)).toEqual([
+      "0 SRE_WE_TZ1>SRE_WE_DAY",
+      "1 SRE_WE_TZ2>SRE_WE_NIGHT",
+      "2 SRE_TZ3>SRE_WE_NIGHT",
+    ]);
+    expect((a.file.assignments as { tier?: string }[])[3].tier).toBe("L2");
+  });
+
+  it("puts a Day/Night weekend on TZ1+2 / TZ3 while the roster still serves those", () => {
+    const a = alignRotaImportWeekends(
+      file([
+        { email: "a@x.com", teamKey: "apollo", shiftCode: "SRE_WE_DAY", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+        { email: "b@x.com", teamKey: "apollo", shiftCode: "SRE_WE_NIGHT", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+        { email: "c@x.com", teamKey: "apollo", shiftCode: "SRE_WE_TZ2", tier: "L1", from: "2026-11-14", to: "2026-11-15" },
+        { email: "e@x.com", teamKey: "apollo", shiftCode: "SRE_TZ3", tier: "L1", from: "2026-11-02", to: "2026-11-08" },
+      ]),
+      TZ_WEEKEND,
+    );
+    expect(codes(a)).toEqual([
+      "SRE_WE_TZ1 2026-11-07..2026-11-08",
+      "SRE_TZ3 2026-11-07..2026-11-08",
+      "SRE_TZ3 2026-11-14..2026-11-15",
+      "SRE_TZ3 2026-11-02..2026-11-08",
+    ]);
+    expect(a.origin).toEqual([0, 1, 2, 3]);
+    expect(a.rewrites).toHaveLength(3);
+  });
+
+  it("sends the file as it is when nothing needs moving, or the catalogue serves no SaaS weekend", () => {
+    const f = file([
+      { email: "a@x.com", teamKey: "apollo", shiftCode: "SRE_WE_DAY", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+    ]);
+    expect(alignRotaImportWeekends(f, DAY_NIGHT).file).toBe(f);
+    expect(alignRotaImportWeekends(f, undefined).file).toBe(f);
+    expect(alignRotaImportWeekends(f, servingCatalogue()).file).toBe(f);
+  });
+
+  it("names the file's own entries in the server's messages and skipped days", () => {
+    const origin = [0, 1, 2, 2, 3];
+    expect(toFileIndices("assignments[4]: nobody has the email x; assignments[3]: clash", origin)).toBe(
+      "assignments[3]: nobody has the email x; assignments[2]: clash",
+    );
+    expect(
+      skippedByFileEntry([{ index: 3, dates: ["2026-11-08"] }, { index: 2, dates: ["2026-11-02"] }], origin),
+    ).toEqual([{ index: 2, dates: ["2026-11-02", "2026-11-08"] }]);
   });
 });
 
@@ -338,6 +425,45 @@ describe("ImportRotaDialog", () => {
       vi.unstubAllGlobals();
       postMock.mockReset();
     }
+  });
+
+  it("sends an old-shape weekend on Day/Night once the roster serves it, says so, and saves the same", async () => {
+    postMock.mockResolvedValueOnce(result({ skippedDays: [] })).mockResolvedValueOnce(result({ dryRun: false }));
+    renderDialog("SRE_SAAS", vi.fn(), DAY_NIGHT);
+    chooseFile(
+      fileText({
+        assignments: [
+          { email: "ben@example.com", teamKey: "apollo", shiftCode: "SRE_WE_TZ1", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+          { email: "cal@example.com", teamKey: "apollo", shiftCode: "SRE_WE_TZ2", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+        ],
+      }),
+    );
+    expect(await screen.findByText(/2 weekend spans put on the weekend windows the roster uses now/)).toBeInTheDocument();
+    expect(screen.getByText("assignments[0]: SRE_WE_TZ1 as SRE_WE_DAY, 2026-11-07 to 2026-11-08")).toBeInTheDocument();
+    const table = await screen.findByRole("table", { name: "Who works when" });
+    expect(table).toHaveTextContent("Day: L1 ben@example.com");
+    expect(table).toHaveTextContent("Night: L1 cal@example.com");
+
+    const sentCodes = () =>
+      (postMock.mock.lastCall?.[1] as { assignments: { shiftCode: string }[] }).assignments.map((a) => a.shiftCode);
+    expect(sentCodes()).toEqual(["SRE_WE_DAY", "SRE_WE_NIGHT"]);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/SRE_SAAS imported/);
+    expect(postMock).toHaveBeenLastCalledWith("/team-schedule/rotas/SRE_SAAS/import?dryRun=false", expect.anything());
+    expect(sentCodes()).toEqual(["SRE_WE_DAY", "SRE_WE_NIGHT"]);
+  });
+
+  it("names the file's own entry when the server refuses a split one", async () => {
+    postMock.mockRejectedValueOnce(new Error("the rota file has problems: assignments[1]: tier L2 of TZ3 is taken"));
+    renderDialog("SRE_SAAS", vi.fn(), DAY_NIGHT);
+    chooseFile(
+      fileText({
+        assignments: [
+          { email: "c@example.com", teamKey: "apollo", shiftCode: "SRE_TZ3", tier: "L2", from: "2026-11-02", to: "2026-11-08" },
+        ],
+      }),
+    );
+    expect(await screen.findByText(/assignments\[0\]: tier L2 of TZ3 is taken/)).toBeInTheDocument();
   });
 
   it("shows an IaaS rota's Day and Night turns too", async () => {
