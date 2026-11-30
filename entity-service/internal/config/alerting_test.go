@@ -123,6 +123,36 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 	}
 }
 
+func TestAlertQueuesWithoutPipeline(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(c *AlertingConfig)
+		want   bool
+	}{
+		{name: "hybrid runs the pipeline", change: func(*AlertingConfig) {}},
+		{name: "v2 runs the pipeline", change: func(c *AlertingConfig) { c.AlertingVersion = AlertingVersionV2 }},
+		{name: "v1 with queues", change: func(c *AlertingConfig) { c.AlertingVersion = AlertingVersionV1 }, want: true},
+		{name: "unset version with Service Bus only", change: func(c *AlertingConfig) {
+			c.AlertingVersion = ""
+			c.AlertSQSPriorityQueueURLs, c.AlertSQSStandardQueueURLs = nil, nil
+		}, want: true},
+		{name: "v1 with SQS only", change: func(c *AlertingConfig) {
+			c.AlertingVersion = AlertingVersionV1
+			c.AlertServiceBusConnectionString, c.AlertServiceBusPriorityQueues, c.AlertServiceBusStandardQueues = "", nil, nil
+		}, want: true},
+		{name: "v1 with no queues", change: func(c *AlertingConfig) { *c = AlertingConfig{AlertingVersion: AlertingVersionV1} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := alertingConfig()
+			tt.change(&c.AlertingConfig)
+			if got := c.AlertQueuesWithoutPipeline(); got != tt.want {
+				t.Fatalf("AlertQueuesWithoutPipeline() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoad_AlertingDefaults(t *testing.T) {
 	for _, key := range []string{"ALERTING_VERSION", "ALERT_CONSUMER_CONCURRENCY", "ALERT_EVENT_HUB_TOPIC", "ALERT_PROCESSOR_CONSUMER_GROUP",
 		"ALERT_SWEEP_INTERVAL", "ALERT_PROCESSOR_CONCURRENCY", "ALERT_PROCESSOR_MAX_INCIDENT_AGE",
