@@ -32525,6 +32525,16 @@ components:
           items:
             type: string
             format: email
+        markCheckCopyTo:
+          type: array
+          description: >-
+            Copied (Cc) on the rota-mark warning only: the "weekday rota is not complete" email to
+            the rota admins, the evening before the weekday reminders. Optional on a save: when
+            absent, the stored value is kept.
+          maxItems: 20
+          items:
+            type: string
+            format: email
     RotaReminderSettings:
       allOf:
         - $ref: '#/components/schemas/SaveRotaReminderSettingsRequest'

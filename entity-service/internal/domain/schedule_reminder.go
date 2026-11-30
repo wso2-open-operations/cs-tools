@@ -87,16 +87,20 @@ type RotaReminderSettings struct {
 	WeekendCopyTo []string `json:"weekendCopyTo"`
 	// InviteCopyTo is copied (Cc) on the emails that carry a calendar
 	// invitation or its cancellation, and on no other. Never a guest.
-	InviteCopyTo []string  `json:"inviteCopyTo"`
-	UpdatedBy    string    `json:"updatedBy"`
-	UpdatedOn    time.Time `json:"updatedOn"`
+	InviteCopyTo []string `json:"inviteCopyTo"`
+	// MarkCheckCopyTo is copied (Cc) on the rota-mark warning only: the
+	// "weekday rota is not complete" email to the rota admins.
+	MarkCheckCopyTo []string  `json:"markCheckCopyTo"`
+	UpdatedBy       string    `json:"updatedBy"`
+	UpdatedOn       time.Time `json:"updatedOn"`
 }
 
 // SaveRotaReminderSettingsRequest replaces a family's settings. Every field
 // is required, the card always sending the whole form, except
-// InviteRotations, WeekendCopyTo and InviteCopyTo: a card from before they
-// existed does not send them, and its save keeps what is stored rather than
-// turning every rotation's invitations back on or dropping the copies.
+// InviteRotations, WeekendCopyTo, InviteCopyTo and MarkCheckCopyTo: a card
+// from before they existed does not send them, and its save keeps what is
+// stored rather than turning every rotation's invitations back on or dropping
+// the copies.
 type SaveRotaReminderSettingsRequest struct {
 	WeekdayEnabled  *bool                     `json:"weekdayEnabled"`
 	WeekendEnabled  *bool                     `json:"weekendEnabled"`
@@ -107,6 +111,7 @@ type SaveRotaReminderSettingsRequest struct {
 	CopyTo          []string                  `json:"copyTo"`
 	WeekendCopyTo   []string                  `json:"weekendCopyTo"`
 	InviteCopyTo    []string                  `json:"inviteCopyTo"`
+	MarkCheckCopyTo []string                  `json:"markCheckCopyTo"`
 }
 
 // RotaReminderRequest is a rota reminder asked for by hand ("Send now"),

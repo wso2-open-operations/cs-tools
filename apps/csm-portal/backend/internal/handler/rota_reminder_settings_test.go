@@ -91,6 +91,9 @@ func TestRotaReminderSettings_ForwardsInviteRotations(t *testing.T) {
 	if v, ok := fake.body["inviteCopyTo"]; !ok || v != nil {
 		t.Errorf("an older card's save forwarded inviteCopyTo %v (present %v), want null", v, ok)
 	}
+	if v, ok := fake.body["markCheckCopyTo"]; !ok || v != nil {
+		t.Errorf("an older card's save forwarded markCheckCopyTo %v (present %v), want null", v, ok)
+	}
 
 	withCc := strings.Replace(goodReminderBody, `"copyTo"`, `"weekendCopyTo":["head@example.com"],"copyTo"`, 1)
 	fake = &fakeReminderSettingsClient{reply: []byte(`{"family":"CRE"}`)}
@@ -104,6 +107,13 @@ func TestRotaReminderSettings_ForwardsInviteRotations(t *testing.T) {
 	NewRotaReminderSettingsHandler(fake).PutRotaReminderSettings(httptest.NewRecorder(), reminderSettingsRequest(http.MethodPut, "cre", withInviteCc))
 	if cc, _ := fake.body["inviteCopyTo"].([]any); len(cc) != 1 || cc[0] != "admin@example.com" {
 		t.Errorf("forwarded inviteCopyTo %v", fake.body["inviteCopyTo"])
+	}
+
+	withMarkCc := strings.Replace(goodReminderBody, `"copyTo"`, `"markCheckCopyTo":["lead@example.com"],"copyTo"`, 1)
+	fake = &fakeReminderSettingsClient{reply: []byte(`{"family":"CRE"}`)}
+	NewRotaReminderSettingsHandler(fake).PutRotaReminderSettings(httptest.NewRecorder(), reminderSettingsRequest(http.MethodPut, "cre", withMarkCc))
+	if cc, _ := fake.body["markCheckCopyTo"].([]any); len(cc) != 1 || cc[0] != "lead@example.com" {
+		t.Errorf("forwarded markCheckCopyTo %v", fake.body["markCheckCopyTo"])
 	}
 }
 

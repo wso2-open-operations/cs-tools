@@ -227,6 +227,7 @@ describe("RotaReminderSettings", () => {
       copyTo: ["a@x.test", "B@x.test"],
       weekendCopyTo: [],
       inviteCopyTo: [],
+      markCheckCopyTo: [],
     });
   });
 
@@ -244,20 +245,32 @@ describe("RotaReminderSettings", () => {
       copyTo: [],
       weekendCopyTo: [],
       inviteCopyTo: [],
+      markCheckCopyTo: [],
     });
   });
 
-  it("saves the three Cc lists apart: reminder emails, calendar invitations, weekend summary", () => {
+  it("saves the four Cc lists apart: reminder emails, calendar invitations, weekend summary, rota-mark warning", () => {
     settings.data = { ...LOADED, copyTo: ["a@x.test"] };
     render(<RotaReminderSettings />);
     pick("Cc on calendar invitations", "dee", /Dee Admin/);
     pick("Cc on weekend reminders only", "head", /Cy Head/);
+    pick("Cc on rota-mark warnings only", "dee", /Dee Admin/);
     fireEvent.click(saveButton());
     expect(lastBody()).toMatchObject({
       copyTo: ["a@x.test"],
       inviteCopyTo: ["admin@x.test"],
       weekendCopyTo: ["head@x.test"],
+      markCheckCopyTo: ["admin@x.test"],
     });
+  });
+
+  it("shows the saved rota-mark Cc, and keeps it on a save that does not touch it", () => {
+    settings.data = { ...LOADED, markCheckCopyTo: ["head@x.test"] };
+    render(<RotaReminderSettings />);
+    expect(screen.getByText("Cy Head")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send weekend reminders" }));
+    fireEvent.click(saveButton());
+    expect(lastBody()).toMatchObject({ markCheckCopyTo: ["head@x.test"] });
   });
 
   it("offers only active CRE members, team members, heads and rota admins, by name or email", () => {
