@@ -1811,7 +1811,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			wso2CloudSalesforce = salesEntityClient
 		}
 		wso2CloudRequestHandler = handler.NewWSO2CloudRequestHandler(
-			service.NewWSO2CloudRequestService(repository.NewWSO2CloudRequestRepository(db), accessSvc, wso2CloudSalesforce))
+			service.NewWSO2CloudRequestService(repository.NewWSO2CloudRequestRepository(db), accessSvc, wso2CloudSalesforce, cfg.CSMPortalBackendClientID))
 		// Standard change templates and the proposals that create, modify or
 		// retire them: internal callers only.
 		standardChangeRepo = repository.NewStandardChangeRepository(repository.NewScoped(db))
@@ -2439,6 +2439,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /wso2-cloud-requests/{id}/resolve", internalOnly(accessSvc, wso2CloudRequestHandler.ResolveWSO2CloudRequest))
 		mux.HandleFunc("POST /wso2-cloud-requests/{id}/billing-account", internalOnly(accessSvc, wso2CloudRequestHandler.SetWSO2CloudRequestBillingAccount))
 		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}", internalOnly(accessSvc, wso2CloudRequestHandler.DeleteWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ClaimWSO2CloudRequest))
+		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ReleaseWSO2CloudRequestClaim))
 		mux.HandleFunc("GET /wso2-cloud-requests/{id}/salesforce-account", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudRequestSalesforceAccount))
 		mux.HandleFunc("PUT /wso2-cloud-requests/{id}/salesforce-link", internalOnly(accessSvc, wso2CloudRequestHandler.PutWSO2CloudRequestSalesforceLink))
 		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/salesforce", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudOrganizationSalesforce))

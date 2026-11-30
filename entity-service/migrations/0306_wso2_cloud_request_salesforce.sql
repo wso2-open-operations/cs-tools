@@ -48,7 +48,7 @@ ALTER TABLE wso2_cloud_request
 
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'wso2_cloud_request_upgrade_kind_check') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_upgrade_kind_check') THEN
         ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_upgrade_kind_check
             CHECK (upgrade_kind IS NULL OR (type = 'upgrade_organization' AND upgrade_kind IN ('customer', 'internal')));
     END IF;
@@ -56,22 +56,23 @@ BEGIN
     -- region and no account; nothing else names either. An earlier draft of
     -- this file allowed a region on customer upgrades only, under another name.
     ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_customer_has_account;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'wso2_cloud_request_upgrade_salesforce_fields') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_upgrade_salesforce_fields') THEN
         ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_upgrade_salesforce_fields
             CHECK (CASE WHEN upgrade_kind = 'customer' THEN sf_account_id IS NOT NULL AND region IS NOT NULL
                         WHEN upgrade_kind = 'internal' THEN sf_account_id IS NULL
                         ELSE sf_account_id IS NULL AND region IS NULL END);
     END IF;
-    -- Only an approved customer upgrade is linked.
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'wso2_cloud_request_link_on_approved_customer') THEN
-        ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_on_approved_customer
-            CHECK (sf_link_status IS NULL OR (upgrade_kind = 'customer' AND status = 'approved'));
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'wso2_cloud_request_link_status_check') THEN
+    -- Only an approved customer upgrade is linked. IS TRUE, because an upgrade
+    -- with no kind makes the comparison NULL, which a CHECK lets through. An
+    -- earlier draft of this file had no IS TRUE, so the check is put on again.
+    ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_link_on_approved_customer;
+    ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_on_approved_customer
+        CHECK (sf_link_status IS NULL OR (upgrade_kind = 'customer' AND status = 'approved') IS TRUE);
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_link_status_check') THEN
         ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_status_check
             CHECK (sf_link_status IS NULL OR sf_link_status IN ('linked', 'failed'));
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'wso2_cloud_request_link_error_length') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_link_error_length') THEN
         ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_error_length
             CHECK (sf_link_error IS NULL OR char_length(sf_link_error) <= 500);
     END IF;

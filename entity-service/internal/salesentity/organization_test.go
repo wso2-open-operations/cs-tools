@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -42,24 +43,32 @@ func orgTestClient(t *testing.T, path string, h http.HandlerFunc) *Client {
 	return New(srv.URL, ClientCredentialsConfig{TokenURL: srv.URL + "/oauth2/token", ClientID: "id", ClientSecret: "secret"})
 }
 
-func decodeBody(t *testing.T, r *http.Request) map[string]any {
+// decodeBody reads a request body in a test server's handler. It runs on the server's goroutine, where t.Fatalf
+// must not be called, so a body it cannot read is reported with t.Errorf and answered with a 400; ok is false then
+// and the handler returns.
+func decodeBody(t *testing.T, w http.ResponseWriter, r *http.Request) (m map[string]any, ok bool) {
 	t.Helper()
 	raw, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(raw, &m)
+	}
 	if err != nil {
-		t.Fatalf("read body: %v", err)
+		t.Errorf("read body: %v", err)
+		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return nil, false
 	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("parse body: %v", err)
-	}
-	return m
+	return m, true
 }
 
 func TestFindOrganization(t *testing.T) {
 	const orgID = "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e"
 	t.Run("found, searched by the lower-case UUID", func(t *testing.T) {
 		c := orgTestClient(t, "/organizations/search", func(w http.ResponseWriter, r *http.Request) {
-			if body := decodeBody(t, r); body["organizationId"] != orgID {
+			body, ok := decodeBody(t, w, r)
+			if !ok {
+				return
+			}
+			if body["organizationId"] != orgID {
 				t.Errorf("organizationId = %v, want %s", body["organizationId"], orgID)
 			}
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "a0X1", "organizationId": orgID, "handle": "acme", "customerId": "001A"}})
@@ -92,7 +101,10 @@ func TestFindCustomer_EmptyIsNotFoundNotARetry(t *testing.T) {
 
 func TestActiveOpportunities_AsksForActiveOnly(t *testing.T) {
 	c := orgTestClient(t, "/opportunities/search", func(w http.ResponseWriter, r *http.Request) {
-		body := decodeBody(t, r)
+		body, ok := decodeBody(t, w, r)
+		if !ok {
+			return
+		}
 		if body["customerId"] != "001A" || body["isOnlyActiveOpportunities"] != true || body["limit"] != float64(10) {
 			t.Errorf("body = %v", body)
 		}
@@ -114,7 +126,10 @@ func TestLinkOrganization(t *testing.T) {
 			if got := r.Header.Get("correlationId"); got != "WCR0000007" {
 				t.Errorf("correlationId = %q", got)
 			}
-			body := decodeBody(t, r)
+			body, ok := decodeBody(t, w, r)
+			if !ok {
+				return
+			}
 			if body["handle"] != "acme" || body["region"] != "eu" || body["customerId"] != "001A" {
 				t.Errorf("body = %v", body)
 			}
@@ -141,6 +156,17 @@ func TestLinkOrganization(t *testing.T) {
 		var refused *LinkRefusedError
 		if !errors.As(err, &refused) || refused.Status != http.StatusConflict || refused.Code != "ORG_OTHER_ACCOUNT" {
 			t.Fatalf("got %v, want a LinkRefusedError with ORG_OTHER_ACCOUNT", err)
+		}
+	})
+	t.Run("a code not shaped like one is dropped, so the body's text is never logged or kept", func(t *testing.T) {
+		c := orgTestClient(t, "/organizations/o1/link", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"jane.doe@acme.com is not allowed"}`))
+		})
+		_, err := c.LinkOrganization(context.Background(), in, "")
+		var refused *LinkRefusedError
+		if !errors.As(err, &refused) || refused.Code != "" || strings.Contains(err.Error(), "jane") {
+			t.Fatalf("got %v, want a LinkRefusedError with no code", err)
 		}
 	})
 	t.Run("a 5xx is unavailable", func(t *testing.T) {

@@ -115,6 +115,27 @@ func (h *WSO2CloudRequestHandler) DeleteWSO2CloudRequest(w http.ResponseWriter, 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ClaimWSO2CloudRequest handles POST /wso2-cloud-requests/{id}/claim: holds a pending request while the CSM backend
+// applies its approval in WSO2 Cloud, so it cannot be rejected or cancelled half-way.
+func (h *WSO2CloudRequestHandler) ClaimWSO2CloudRequest(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.Claim(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeWSO2CloudRequestJSON(w, http.StatusOK, out)
+}
+
+// ReleaseWSO2CloudRequestClaim handles DELETE /wso2-cloud-requests/{id}/claim: drops the caller's claim after an
+// approval could not be applied.
+func (h *WSO2CloudRequestHandler) ReleaseWSO2CloudRequestClaim(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.ReleaseClaim(r.Context(), r.PathValue("id")); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // GetWSO2CloudOrganizationSalesforce handles GET /wso2-cloud/organizations/{orgId}/salesforce: the org's
 // Organization__c record and the account it is under, if any.
 func (h *WSO2CloudRequestHandler) GetWSO2CloudOrganizationSalesforce(w http.ResponseWriter, r *http.Request) {

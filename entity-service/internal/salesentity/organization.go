@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -81,11 +82,14 @@ type LinkOrganizationInput struct {
 
 // LinkRefusedError is Sales Entity refusing a link (a 4xx). Code is its stable
 // reason (ORG_OTHER_ACCOUNT, ACCOUNT_NOT_FOUND, ...), empty when the body has
-// none; Status is the HTTP status.
+// none or one that is not shaped like a code; Status is the HTTP status.
 type LinkRefusedError struct {
 	Status int
 	Code   string
 }
+
+// linkRefusalCodeRe is the shape of Sales Entity's refusal codes (upper case and underscores).
+var linkRefusalCodeRe = regexp.MustCompile(`^[A-Z][A-Z_]{0,39}$`)
 
 func (e *LinkRefusedError) Error() string {
 	return fmt.Sprintf("salesentity: organization link refused (status %d, code %q)", e.Status, e.Code)
@@ -193,8 +197,13 @@ func (c *Client) linkOrganization(ctx context.Context, in LinkOrganizationInput,
 			Code string `json:"code"`
 		}
 		_ = json.Unmarshal(raw, &body)
-		slog.Warn("salesentity refused the organization link", "status", resp.StatusCode, "code", body.Code)
-		return Organization{}, &LinkRefusedError{Status: resp.StatusCode, Code: body.Code}
+		// Only a code of the shape Sales Entity's codes have is kept: anything else could carry data from the body.
+		code := body.Code
+		if !linkRefusalCodeRe.MatchString(code) {
+			code = ""
+		}
+		slog.Warn("salesentity refused the organization link", "status", resp.StatusCode, "code", code)
+		return Organization{}, &LinkRefusedError{Status: resp.StatusCode, Code: code}
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,12 +37,13 @@ type WSO2CloudRequestRepository interface {
 	// Create stores a pending request raised by requestedBy; a ConflictError when a request of the same type for the
 	// same target is already pending.
 	Create(ctx context.Context, requestedBy string, req domain.CreateWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error)
-	// Get returns the request with that id, or nil when there is none.
-	Get(ctx context.Context, id string) (*domain.WSO2CloudRequest, error)
+	// Get returns the request with that id; a NotFoundError when there is none.
+	Get(ctx context.Context, id string) (domain.WSO2CloudRequest, error)
 	// Search returns a page of requests, newest first, and how many match.
 	Search(ctx context.Context, req domain.SearchWSO2CloudRequestsRequest) ([]domain.WSO2CloudRequest, int, error)
-	// Resolve moves a pending request to approved or rejected; nil when the request is no longer pending (or gone),
-	// so a request is never resolved twice.
+	// Resolve moves a pending request to approved or rejected and drops its claim; nil when the request is no
+	// longer pending (or gone), so a request is never resolved twice, or when someone other than resolvedBy holds a
+	// claim that has not lapsed.
 	Resolve(ctx context.Context, id string, status domain.WSO2CloudRequestStatus, resolvedBy string, remark *string) (*domain.WSO2CloudRequest, error)
 	// SetBillingAccount records the billing account of a pending upgrade that has none yet; nil when nothing was
 	// written (no such request, not an upgrade, not pending, or it already has one).
@@ -49,9 +51,17 @@ type WSO2CloudRequestRepository interface {
 	// SetSalesforceLink records the outcome of linking an approved customer upgrade's org in Salesforce (linkError is
 	// nil when linked); nil when nothing was written (no such request, or not an approved customer upgrade).
 	SetSalesforceLink(ctx context.Context, id string, status domain.WSO2CloudSalesforceLinkStatus, linkError *string) (*domain.WSO2CloudRequest, error)
-	// Delete removes a pending request; false when there is no pending request with that id.
+	// Delete removes a pending request; false when there is no pending request with that id, or it is claimed.
 	Delete(ctx context.Context, id string) (bool, error)
+	// Claim marks a pending request as being applied by claimedBy until ttl from now; nil when it is not pending or
+	// anyone, claimedBy included, holds a claim that has not lapsed (so a second click cannot apply it twice).
+	Claim(ctx context.Context, id, claimedBy string, ttl time.Duration) (*domain.WSO2CloudRequest, error)
+	// ReleaseClaim drops claimedBy's claim on a request; false when they hold none.
+	ReleaseClaim(ctx context.Context, id, claimedBy string) (bool, error)
 }
+
+// wso2CloudClaimFree holds when no claim stands in the way: there is none, or it has lapsed.
+const wso2CloudClaimFree = `(apply_claimed_until IS NULL OR apply_claimed_until <= NOW())`
 
 type wso2CloudRequestRepo struct {
 	db *pgxpool.Pool
@@ -65,7 +75,7 @@ func NewWSO2CloudRequestRepository(db *pgxpool.Pool) WSO2CloudRequestRepository 
 const wso2CloudRequestColumns = `id::text, number, type, target_id, target_label, reason, customer_consent,
 	product, subscription_id, plan_code, previous_plan_code, billing_period, notify_customer, billing_account_id,
 	upgrade_kind, sf_account_id, region, sf_link_status, sf_link_error, sf_linked_on,
-	status, requested_by, requested_on, resolved_by, resolved_on, remark`
+	status, requested_by, requested_on, resolved_by, resolved_on, remark, apply_claimed_by, apply_claimed_until`
 
 func scanWSO2CloudRequest(row pgx.Row) (domain.WSO2CloudRequest, error) {
 	var r domain.WSO2CloudRequest
@@ -73,7 +83,8 @@ func scanWSO2CloudRequest(row pgx.Row) (domain.WSO2CloudRequest, error) {
 	err := row.Scan(&r.ID, &r.Number, &r.Type, &r.TargetID, &r.TargetLabel, &r.Reason, &r.CustomerConsent,
 		&r.Product, &r.SubscriptionID, &r.PlanCode, &r.PreviousPlanCode, &billingPeriod, &r.NotifyCustomer,
 		&r.BillingAccountID, &upgradeKind, &r.SalesforceAccountID, &r.Region, &linkStatus, &r.SalesforceLinkError,
-		&r.SalesforceLinkedOn, &r.Status, &r.RequestedBy, &r.RequestedOn, &r.ResolvedBy, &r.ResolvedOn, &r.Remark)
+		&r.SalesforceLinkedOn, &r.Status, &r.RequestedBy, &r.RequestedOn, &r.ResolvedBy, &r.ResolvedOn, &r.Remark,
+		&r.ApplyClaimedBy, &r.ApplyClaimedUntil)
 	if err != nil {
 		return r, err
 	}
@@ -127,16 +138,16 @@ func (r *wso2CloudRequestRepo) Create(ctx context.Context, requestedBy string, r
 	return out, nil
 }
 
-func (r *wso2CloudRequestRepo) Get(ctx context.Context, id string) (*domain.WSO2CloudRequest, error) {
+func (r *wso2CloudRequestRepo) Get(ctx context.Context, id string) (domain.WSO2CloudRequest, error) {
 	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
 		`SELECT `+wso2CloudRequestColumns+` FROM wso2_cloud_request WHERE id = $1::uuid`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return out, &apierror.NotFoundError{Msg: "WSO2 Cloud request not found"}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get wso2 cloud request: %w", err)
+		return out, fmt.Errorf("get wso2 cloud request: %w", err)
 	}
-	return &out, nil
+	return out, nil
 }
 
 func (r *wso2CloudRequestRepo) Search(ctx context.Context, req domain.SearchWSO2CloudRequestsRequest) ([]domain.WSO2CloudRequest, int, error) {
@@ -212,8 +223,10 @@ func (r *wso2CloudRequestRepo) Search(ctx context.Context, req domain.SearchWSO2
 func (r *wso2CloudRequestRepo) Resolve(ctx context.Context, id string, status domain.WSO2CloudRequestStatus, resolvedBy string, remark *string) (*domain.WSO2CloudRequest, error) {
 	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
 		`UPDATE wso2_cloud_request
-		    SET status = $2, resolved_by = $3, resolved_on = NOW(), remark = $4
+		    SET status = $2, resolved_by = $3, resolved_on = NOW(), remark = $4,
+		        apply_claimed_by = NULL, apply_claimed_until = NULL
 		  WHERE id = $1::uuid AND status = 'pending'
+		    AND (`+wso2CloudClaimFree+` OR LOWER(apply_claimed_by) = LOWER($3))
 		  RETURNING `+wso2CloudRequestColumns,
 		id, string(status), resolvedBy, remark))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -247,6 +260,7 @@ func (r *wso2CloudRequestRepo) SetSalesforceLink(ctx context.Context, id string,
 		    SET sf_link_status = $2::text, sf_link_error = $3,
 		        sf_linked_on = CASE WHEN $2::text = 'linked' THEN NOW() ELSE sf_linked_on END
 		  WHERE id = $1::uuid AND status = 'approved' AND upgrade_kind = 'customer'
+		    AND sf_link_status IS DISTINCT FROM 'linked'
 		  RETURNING `+wso2CloudRequestColumns,
 		id, string(status), linkError))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -259,9 +273,35 @@ func (r *wso2CloudRequestRepo) SetSalesforceLink(ctx context.Context, id string,
 }
 
 func (r *wso2CloudRequestRepo) Delete(ctx context.Context, id string) (bool, error) {
-	tag, err := r.db.Exec(ctx, `DELETE FROM wso2_cloud_request WHERE id = $1::uuid AND status = 'pending'`, id)
+	tag, err := r.db.Exec(ctx, `DELETE FROM wso2_cloud_request WHERE id = $1::uuid AND status = 'pending' AND `+wso2CloudClaimFree, id)
 	if err != nil {
 		return false, fmt.Errorf("delete wso2 cloud request: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (r *wso2CloudRequestRepo) Claim(ctx context.Context, id, claimedBy string, ttl time.Duration) (*domain.WSO2CloudRequest, error) {
+	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
+		`UPDATE wso2_cloud_request
+		    SET apply_claimed_by = $2, apply_claimed_until = NOW() + make_interval(secs => $3)
+		  WHERE id = $1::uuid AND status = 'pending' AND `+wso2CloudClaimFree+`
+		  RETURNING `+wso2CloudRequestColumns,
+		id, claimedBy, ttl.Seconds()))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("claim wso2 cloud request: %w", err)
+	}
+	return &out, nil
+}
+
+func (r *wso2CloudRequestRepo) ReleaseClaim(ctx context.Context, id, claimedBy string) (bool, error) {
+	tag, err := r.db.Exec(ctx,
+		`UPDATE wso2_cloud_request SET apply_claimed_by = NULL, apply_claimed_until = NULL
+		  WHERE id = $1::uuid AND LOWER(apply_claimed_by) = LOWER($2)`, id, claimedBy)
+	if err != nil {
+		return false, fmt.Errorf("release wso2 cloud request claim: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
 }

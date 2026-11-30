@@ -96,10 +96,11 @@ type WSO2CloudRequest struct {
 	BillingAccountID *string `json:"billingAccountId"`
 	// UpgradeKind is set on upgrades only; nil on an upgrade raised before it existed (treated as internal).
 	UpgradeKind *WSO2CloudUpgradeKind `json:"upgradeKind"`
-	// SalesforceAccountID and Region are set on a customer upgrade only: the customer's Account (18 characters) and
-	// the WSO2 Cloud region the org is in.
+	// SalesforceAccountID is set on a customer upgrade only: the customer's Account (18 characters).
 	SalesforceAccountID *string `json:"salesforceAccountId"`
-	Region              *string `json:"region"`
+	// Region is the WSO2 Cloud region the org is in, set on every upgrade (customer or internal) raised since
+	// regions were recorded; nil on older upgrades and on every other type.
+	Region *string `json:"region"`
 	// The Salesforce link of an approved customer upgrade: nil until tried, then linked or failed (with the reason).
 	SalesforceLinkStatus *WSO2CloudSalesforceLinkStatus `json:"salesforceLinkStatus"`
 	SalesforceLinkError  *string                        `json:"salesforceLinkError"`
@@ -112,6 +113,10 @@ type WSO2CloudRequest struct {
 	ResolvedOn *time.Time `json:"resolvedOn"`
 	// Remark is the approver's comment; always present on a rejected request.
 	Remark *string `json:"remark"`
+	// ApplyClaimedBy and ApplyClaimedUntil are set while an approval is being applied in WSO2 Cloud: the approver
+	// and when the claim lapses. The request cannot be rejected or cancelled until then.
+	ApplyClaimedBy    *string    `json:"applyClaimedBy"`
+	ApplyClaimedUntil *time.Time `json:"applyClaimedUntil"`
 }
 
 // CreateWSO2CloudRequestRequest is the body of POST /wso2-cloud-requests. The requester is the caller, read from their
@@ -129,8 +134,9 @@ type CreateWSO2CloudRequestRequest struct {
 	PreviousPlanCode *string                 `json:"previousPlanCode,omitempty"`
 	BillingPeriod    *WSO2CloudBillingPeriod `json:"billingPeriod,omitempty"`
 	NotifyCustomer   bool                    `json:"notifyCustomer,omitempty"`
-	// Upgrade only, required: customer or internal. A customer upgrade also needs salesforceAccountId (an Account with
-	// an active opportunity) and region; an internal one takes neither.
+	// Upgrade only, required: customer or internal. Both kinds need region (us or eu, any letter case; stored
+	// lower-case). A customer upgrade also needs salesforceAccountId (an Account with an active opportunity); an
+	// internal one takes none.
 	UpgradeKind         *WSO2CloudUpgradeKind `json:"upgradeKind,omitempty"`
 	SalesforceAccountID *string               `json:"salesforceAccountId,omitempty"`
 	Region              *string               `json:"region,omitempty"`

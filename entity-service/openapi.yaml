@@ -15970,7 +15970,8 @@ paths:
       summary: Cancel a pending WSO2 Cloud request.
       description: >
         Deletes a pending request; its number is not given out again. Who may cancel
-        (the requester, an admin) is decided by the CSM backend. Internal callers only.
+        (the requester, an admin) is decided by the CSM backend, so only its client is
+        accepted (403 otherwise). 409 while an approval of it is being applied.
       operationId: deleteWSO2CloudRequest
       responses:
         "204":
@@ -16025,9 +16026,13 @@ paths:
         Records the decision; the approver is the caller, read from the x-user-id-token
         (required). A remark is required to reject. The requester cannot resolve their own
         request (403), except that they may approve their own customer upgrade, which needs
-        no approval. A request is resolved once: 409 when it is no longer pending. The
-        caller applies an approved change in WSO2 Cloud before recording it here.
-        Internal callers only.
+        no approval. A request is resolved once: 409 when it is no longer pending, or while
+        someone else's approval of it is being applied (it is claimed). In billing_api mode
+        the CSM backend applies an Enterprise upgrade in WSO2 Cloud (under a claim) before
+        recording it, and does not record an approval of any other request type (WSO2 Cloud
+        has no API for it yet, so it stays pending). In dry_run mode an approval is recorded
+        without changing anything in WSO2 Cloud. Accepted only from the CSM portal backend's
+        client (403 otherwise), which checks the approver role.
       operationId: resolveWSO2CloudRequest
       requestBody:
         required: true
@@ -16068,6 +16073,100 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
           description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/claim:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Hold a pending WSO2 Cloud request while its approval is applied.
+      description: >
+        Marks the request as being applied by the caller (x-user-id-token, required) for a few
+        minutes, so it cannot be rejected or cancelled while the CSM backend changes WSO2 Cloud.
+        The caller must be allowed to approve it (403 for the requester, except on a customer
+        upgrade). 409 when it is not pending or anyone (the caller included) already holds a claim
+        that has not lapsed. Recording the approval drops the claim. Accepted only from the CSM
+        portal backend's client (403 otherwise).
+      operationId: claimWSO2CloudRequest
+      responses:
+        "200":
+          description: The claimed request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend, or the caller may not approve this request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending, or already claimed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Release the caller's claim on a WSO2 Cloud request.
+      description: >
+        Drops the caller's claim after an approval could not be applied. Releasing a claim the
+        caller does not hold is not an error. Accepted only from the CSM portal backend's client.
+      operationId: releaseWSO2CloudRequestClaim
+      responses:
+        "204":
+          description: Released (or there was nothing to release).
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend.
           content:
             application/json:
               schema:
@@ -38496,7 +38595,7 @@ components:
       enum: [monthly, annual]
     WSO2CloudRequest:
       type: object
-      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingPeriod, notifyCustomer, billingAccountId, upgradeKind, salesforceAccountId, region, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark]
+      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingPeriod, notifyCustomer, billingAccountId, upgradeKind, salesforceAccountId, region, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
       properties:
         id:
           type: string
@@ -38537,8 +38636,8 @@ components:
           nullable: true
           description: The plan the subscription had when the upgrade was raised.
         billingPeriod:
-          allOf:
-            - $ref: '#/components/schemas/WSO2CloudBillingPeriod'
+          type: string
+          enum: [monthly, annual, null]
           nullable: true
         notifyCustomer:
           type: boolean
@@ -38548,8 +38647,8 @@ components:
           nullable: true
           description: The wire billing account created in WSO2 Cloud while the upgrade was approved.
         upgradeKind:
-          allOf:
-            - $ref: '#/components/schemas/WSO2CloudUpgradeKind'
+          type: string
+          enum: [customer, internal, null]
           nullable: true
           description: Upgrades only; null on an upgrade raised before it existed (treated as internal).
         salesforceAccountId:
@@ -38559,10 +38658,12 @@ components:
         region:
           type: string
           nullable: true
-          description: An upgrade's WSO2 Cloud region (us, eu); null on upgrades raised before regions were recorded.
+          description: >
+            An upgrade's WSO2 Cloud region (us, eu), on both kinds of upgrade; null on other types and on
+            upgrades raised before regions were recorded.
         salesforceLinkStatus:
           type: string
-          enum: [linked, failed]
+          enum: [linked, failed, null]
           nullable: true
           description: An approved customer upgrade's Salesforce link; null until it is tried.
         salesforceLinkError:
@@ -38591,6 +38692,15 @@ components:
           type: string
           nullable: true
           description: The approver's comment; always present on a rejected request.
+        applyClaimedBy:
+          type: string
+          nullable: true
+          description: Who is applying an approval of this request in WSO2 Cloud; null when nobody is.
+        applyClaimedUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: When that claim lapses. Until then the request cannot be rejected or cancelled.
     CreateWSO2CloudRequestRequest:
       type: object
       additionalProperties: false
@@ -38637,8 +38747,8 @@ components:
           description: Required for a customer upgrade; an Account with an active opportunity.
         region:
           type: string
-          enum: [us, eu]
-          description: Required for upgrade_organization (both kinds); matched without regard to case.
+          pattern: '^([Uu][Ss]|[Ee][Uu])$'
+          description: Required for upgrade_organization (both kinds); us or eu, matched without regard to case and stored lower-case.
     WSO2CloudUpgradeKind:
       type: string
       enum: [customer, internal]
@@ -38691,13 +38801,16 @@ components:
       required: [record, account]
       properties:
         record:
+          type: object
+          nullable: true
           allOf:
             - $ref: '#/components/schemas/WSO2CloudSalesforceRecord'
-          nullable: true
         account:
+          type: object
+          nullable: true
           allOf:
             - $ref: '#/components/schemas/WSO2CloudSalesforceAccount'
-          nullable: true
+
     SetWSO2CloudBillingAccountRequest:
       type: object
       additionalProperties: false

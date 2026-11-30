@@ -224,6 +224,7 @@ type RunbookService interface {
 // WSO2CloudRequestService stores the requests raised from the CSM portal's WSO2 Cloud tab (upgrade or delete an
 // organization; lock, unlock, disable, enable or delete a user). Internal callers only. It records requests and their
 // outcome; the CSM backend decides who may raise, resolve and cancel them, and applies an approved change in WSO2 Cloud.
+// Deciding, claiming, applying and cancelling are accepted only through the CSM backend's client.
 type WSO2CloudRequestService interface {
 	Create(ctx context.Context, req domain.CreateWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error)
 	Get(ctx context.Context, id string) (domain.WSO2CloudRequest, error)
@@ -231,6 +232,10 @@ type WSO2CloudRequestService interface {
 	Resolve(ctx context.Context, id string, req domain.ResolveWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error)
 	SetBillingAccount(ctx context.Context, id string, req domain.SetWSO2CloudBillingAccountRequest) (domain.WSO2CloudRequest, error)
 	Delete(ctx context.Context, id string) error
+	// Claim holds a pending request while the CSM backend applies its approval in WSO2 Cloud, so it cannot be
+	// rejected or cancelled half-way; ReleaseClaim drops it after a failed apply.
+	Claim(ctx context.Context, id string) (domain.WSO2CloudRequest, error)
+	ReleaseClaim(ctx context.Context, id string) error
 	// The Salesforce side of an organization upgrade (wso2_cloud_request_salesforce.go).
 	SalesforceOrganization(ctx context.Context, orgID string) (domain.WSO2CloudSalesforceStatus, error)
 	SalesforceAccount(ctx context.Context, accountID string) (domain.WSO2CloudSalesforceAccount, error)

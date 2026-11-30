@@ -38,7 +38,8 @@
 --
 -- Not synced from ServiceNow. No RLS, since all the routes are internal.
 --
--- Uses IF NOT EXISTS / ON CONFLICT throughout, so it can be re-run.
+-- Uses IF NOT EXISTS / ON CONFLICT throughout (the checks are dropped and added
+-- again), so it can be re-run.
 
 CREATE SEQUENCE IF NOT EXISTS wcr_number_seq START 1;
 
@@ -84,15 +85,39 @@ CREATE TABLE IF NOT EXISTS wso2_cloud_request (
     resolved_on        TIMESTAMPTZ,
     -- Approver's comment. Needed when rejecting (the service checks this).
     remark             TEXT         CHECK (remark IS NULL OR char_length(remark) <= 2000),
-    -- Only upgrades name a subscription and a plan.
-    CONSTRAINT wso2_cloud_request_upgrade_has_plan
-        CHECK ((type = 'upgrade_organization') = (subscription_id IS NOT NULL AND plan_code IS NOT NULL)),
     CONSTRAINT wso2_cloud_request_billing_account_on_upgrade
-        CHECK (billing_account_id IS NULL OR type = 'upgrade_organization'),
-    -- resolved_by and resolved_on are set once the request is no longer pending.
-    CONSTRAINT wso2_cloud_request_resolution_matches_status
-        CHECK ((status = 'pending') = (resolved_by IS NULL AND resolved_on IS NULL))
+        CHECK (billing_account_id IS NULL OR type = 'upgrade_organization')
 );
+
+-- While an approval is being applied in WSO2 Cloud the CSM backend claims the
+-- request (POST /wso2-cloud-requests/{id}/claim), so it cannot be rejected or
+-- cancelled half-way. A claim lasts until apply_claimed_until (a few minutes)
+-- or until the approval is recorded or the claim released, whichever is first.
+ALTER TABLE wso2_cloud_request
+    ADD COLUMN IF NOT EXISTS apply_claimed_by    VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS apply_claimed_until TIMESTAMPTZ;
+
+-- These checks were first written inline above with "=", which a row with only
+-- one of the two fields set passes. Dropped and added again, so a re-run puts
+-- the current rule on a table an earlier run made.
+ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_upgrade_has_plan;
+ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_resolution_matches_status;
+ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_claim_while_pending;
+-- An upgrade names a subscription and a plan; no other type carries any upgrade field.
+ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_upgrade_has_plan
+    CHECK (CASE WHEN type = 'upgrade_organization'
+                THEN subscription_id IS NOT NULL AND plan_code IS NOT NULL
+                ELSE subscription_id IS NULL AND plan_code IS NULL AND product IS NULL
+                     AND previous_plan_code IS NULL AND billing_period IS NULL END);
+-- resolved_by and resolved_on are both set once the request is no longer pending, and neither before.
+ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_resolution_matches_status
+    CHECK (CASE WHEN status = 'pending'
+                THEN resolved_by IS NULL AND resolved_on IS NULL
+                ELSE resolved_by IS NOT NULL AND resolved_on IS NOT NULL END);
+-- A claim names who and until when, and only a pending request has one.
+ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_claim_while_pending
+    CHECK (CASE WHEN apply_claimed_by IS NULL THEN apply_claimed_until IS NULL
+                ELSE apply_claimed_until IS NOT NULL AND status = 'pending' END);
 
 CREATE UNIQUE INDEX IF NOT EXISTS wso2_cloud_request_number_key
     ON wso2_cloud_request (number);

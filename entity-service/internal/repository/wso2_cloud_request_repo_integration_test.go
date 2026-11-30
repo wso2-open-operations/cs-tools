@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -102,6 +103,16 @@ func wso2CloudRequestTestPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// wantCheckViolation fails unless err is the named CHECK constraint refusing a row (SQLSTATE 23514), so a broken
+// setup or another error cannot pass for the schema's refusal.
+func wantCheckViolation(t *testing.T, what string, err error, constraint string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != constraint {
+		t.Errorf("%s: got %v, want CHECK %s", what, err, constraint)
+	}
+}
+
 func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 	pool := wso2CloudRequestTestPool(t)
 	repo := repository.NewWSO2CloudRequestRepository(pool)
@@ -159,16 +170,23 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 	}
 
 	// The database refuses a plan on a non-upgrade, and an upgrade without one, even if the service were bypassed.
-	if _, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+	_, err = repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
 		Type: domain.WSO2CloudRequestDeleteUser, TargetID: "scim-2", TargetLabel: "x@acme.com", PlanCode: &plan, SubscriptionID: &sub,
-	}); err == nil {
-		t.Fatalf("a delete_user request with a plan was stored")
-	}
-	if _, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+	})
+	wantCheckViolation(t, "delete_user with a plan", err, "wso2_cloud_request_upgrade_has_plan")
+	// Only one of the two upgrade fields on a non-upgrade is refused too.
+	_, err = repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestDeleteUser, TargetID: "scim-2", TargetLabel: "x@acme.com", PlanCode: &plan,
+	})
+	wantCheckViolation(t, "delete_user with a plan code only", err, "wso2_cloud_request_upgrade_has_plan")
+	_, err = repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
 		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-9", TargetLabel: "beta", SubscriptionID: &sub,
-	}); err == nil {
-		t.Fatalf("an upgrade without a plan was stored")
-	}
+	})
+	wantCheckViolation(t, "upgrade without a plan", err, "wso2_cloud_request_upgrade_has_plan")
+	// A decision records who and when, both or neither.
+	_, err = pool.Exec(ctx, `INSERT INTO wso2_cloud_request (type, target_id, target_label, requested_by, status, resolved_by)
+		VALUES ('unlock_user', 'u-9', 'x', 'e@wso2.com', 'rejected', 'a@wso2.com')`)
+	wantCheckViolation(t, "rejected with no resolved_on", err, "wso2_cloud_request_resolution_matches_status")
 
 	// Resolve once; a second resolve finds nothing pending.
 	remark := "No Enterprise contract yet"
@@ -222,8 +240,9 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 	if ok, err := repo.Delete(ctx, lock.ID); err != nil || !ok {
 		t.Fatalf("delete pending: %v / %v", ok, err)
 	}
-	if got, err := repo.Get(ctx, lock.ID); err != nil || got != nil {
-		t.Fatalf("deleted request still there: %v / %v", got, err)
+	var notFound *apierror.NotFoundError
+	if _, err := repo.Get(ctx, lock.ID); !errors.As(err, &notFound) {
+		t.Fatalf("deleted request: got %v, want NotFoundError", err)
 	}
 
 	// A cancelled request's number is not given out again (numbers can have gaps: the refused insert above took one).
@@ -274,6 +293,10 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 		linked.SalesforceLinkError != nil || linked.SalesforceLinkedOn == nil {
 		t.Fatalf("linked: %+v / %v", linked, err)
 	}
+	// A late failure does not overwrite a recorded link.
+	if got, err := repo.SetSalesforceLink(ctx, up.ID, domain.WSO2CloudSalesforceFailed, &reason); err != nil || got != nil {
+		t.Fatalf("failure after a link: %+v / %v", got, err)
+	}
 
 	// An internal upgrade has a region, no account, and is never linked.
 	usRegion := "us"
@@ -294,20 +317,87 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 	}
 
 	// The table refuses a customer upgrade without an account, and an account on an internal one.
-	for name, sql := range map[string]string{
-		"customer without an account": `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, region)
-			VALUES ('upgrade_organization', 'org-3', 'x', 's', 'p', 'e@wso2.com', 'customer', 'eu')`,
-		"internal with an account": `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
-			VALUES ('upgrade_organization', 'org-4', 'x', 's', 'p', 'e@wso2.com', 'internal', '001000000000001AAA')`,
-		"kind on a lock": `INSERT INTO wso2_cloud_request (type, target_id, target_label, reason, requested_by, upgrade_kind)
-			VALUES ('lock_user', 'u-1', 'x', 'r', 'e@wso2.com', 'internal')`,
-		"customer without a region": `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
-			VALUES ('upgrade_organization', 'org-5', 'x', 's', 'p', 'e@wso2.com', 'customer', '001000000000001AAA')`,
-		"region on an upgrade with no kind": `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, region)
-			VALUES ('upgrade_organization', 'org-6', 'x', 's', 'p', 'e@wso2.com', 'eu')`,
+	for name, c := range map[string]struct{ constraint, sql string }{
+		"customer without an account": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, region)
+			VALUES ('upgrade_organization', 'org-3', 'x', 's', 'p', 'e@wso2.com', 'customer', 'eu')`},
+		"internal with an account": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
+			VALUES ('upgrade_organization', 'org-4', 'x', 's', 'p', 'e@wso2.com', 'internal', '001000000000001AAA')`},
+		"kind on a lock": {"wso2_cloud_request_upgrade_kind_check", `INSERT INTO wso2_cloud_request (type, target_id, target_label, reason, requested_by, upgrade_kind)
+			VALUES ('lock_user', 'u-1', 'x', 'r', 'e@wso2.com', 'internal')`},
+		"customer without a region": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
+			VALUES ('upgrade_organization', 'org-5', 'x', 's', 'p', 'e@wso2.com', 'customer', '001000000000001AAA')`},
+		"region on an upgrade with no kind": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, region)
+			VALUES ('upgrade_organization', 'org-6', 'x', 's', 'p', 'e@wso2.com', 'eu')`},
+		"a link on an approved upgrade with no kind": {"wso2_cloud_request_link_on_approved_customer", `INSERT INTO wso2_cloud_request
+			(type, target_id, target_label, subscription_id, plan_code, requested_by, status, resolved_by, resolved_on, sf_link_status)
+			VALUES ('upgrade_organization', 'org-7', 'x', 's', 'p', 'e@wso2.com', 'approved', 'a@wso2.com', NOW(), 'linked')`},
 	} {
-		if _, err := pool.Exec(ctx, sql); err == nil {
-			t.Errorf("%s: accepted", name)
+		_, err := pool.Exec(ctx, c.sql)
+		wantCheckViolation(t, name, err, c.constraint)
+	}
+}
+
+func TestWSO2CloudRequestIntegration_Claim(t *testing.T) {
+	pool := wso2CloudRequestTestPool(t)
+	repo := repository.NewWSO2CloudRequestRepository(pool)
+	ctx := context.Background()
+
+	reason := "compromised"
+	lock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com", Reason: &reason,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	claimed, err := repo.Claim(ctx, lock.ID, "approver@wso2.com", time.Minute)
+	if err != nil || claimed == nil || *claimed.ApplyClaimedBy != "approver@wso2.com" || claimed.ApplyClaimedUntil == nil {
+		t.Fatalf("claim: %+v / %v", claimed, err)
+	}
+	// While it is claimed nobody else may claim, reject or cancel it, and a second claim by the same approver is
+	// refused too (a second click must not apply the change twice).
+	for _, by := range []string{"other@wso2.com", "APPROVER@wso2.com"} {
+		if got, err := repo.Claim(ctx, lock.ID, by, time.Minute); err != nil || got != nil {
+			t.Fatalf("second claim by %s: %+v / %v", by, got, err)
 		}
+	}
+	no := "no"
+	if got, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestRejected, "other@wso2.com", &no); err != nil || got != nil {
+		t.Fatalf("reject while claimed: %+v / %v", got, err)
+	}
+	if ok, err := repo.Delete(ctx, lock.ID); err != nil || ok {
+		t.Fatalf("cancel while claimed: %v / %v", ok, err)
+	}
+	// Released, it can be cancelled again; claimed again, its approver records the approval, which drops the claim.
+	if ok, err := repo.ReleaseClaim(ctx, lock.ID, "other@wso2.com"); err != nil || ok {
+		t.Fatalf("release by someone else: %v / %v", ok, err)
+	}
+	if ok, err := repo.ReleaseClaim(ctx, lock.ID, "Approver@wso2.com"); err != nil || !ok {
+		t.Fatalf("release: %v / %v", ok, err)
+	}
+	if _, err := repo.Claim(ctx, lock.ID, "approver@wso2.com", time.Minute); err != nil {
+		t.Fatalf("claim again: %v", err)
+	}
+	approved, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil)
+	if err != nil || approved == nil || approved.ApplyClaimedBy != nil || approved.ApplyClaimedUntil != nil {
+		t.Fatalf("approve by the claimer: %+v / %v", approved, err)
+	}
+
+	// A lapsed claim stands in nobody's way.
+	unlock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestUnlockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com",
+	})
+	if err != nil {
+		t.Fatalf("create unlock: %v", err)
+	}
+	if _, err := repo.Claim(ctx, unlock.ID, "approver@wso2.com", time.Millisecond); err != nil {
+		t.Fatalf("short claim: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if ok, err := repo.Delete(ctx, unlock.ID); err != nil || !ok {
+		t.Fatalf("cancel after the claim lapsed: %v / %v", ok, err)
+	}
+	// A claim needs a pending request.
+	if got, err := repo.Claim(ctx, lock.ID, "approver@wso2.com", time.Minute); err != nil || got != nil {
+		t.Fatalf("claim on an approved request: %+v / %v", got, err)
 	}
 }

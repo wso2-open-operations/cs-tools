@@ -13567,6 +13567,19 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
 - A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
   soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
   stay refused.
+- **Only the CSM backend may decide, claim, apply or cancel** (`requireCSMPortalBackend`: `Resolve`, `Claim`,
+  `ReleaseClaim`, `SetBillingAccount`, `LinkSalesforce`, `Delete` need the caller's client id to be
+  `CSM_PORTAL_BACKEND_CLIENT_ID`, as banners and de-escalation do). The approver role (`wso2_cloud_approver` or
+  admin) and the cancel rule are checked there only; this service has no role list. Unset refuses them all, so set
+  it locally too.
+- **A claim holds a request while its approval is applied** (`apply_claimed_by` / `apply_claimed_until`, migration
+  0287): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
+  included, holds one that has not lapsed), `Resolve` drops it and is refused for anyone else while it holds,
+  `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
+  in WSO2 Cloud cannot be rejected or cancelled half-way.
+- **The link call** gets at most 20s and always leaves 5s of the request's deadline; its outcome is stored on a
+  detached context, so a slow Salesforce or a caller that gave up is recorded as a failed link (safe to retry), and
+  a late failure never overwrites a recorded `linked`.
 
 `internal/service/wso2_cloud_request_salesforce.go` holds the rest, all `internalOnly`:
 `GET /wso2-cloud/organizations/{orgId}/salesforce` (the org's record and account), `GET

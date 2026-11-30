@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -49,6 +50,14 @@ var wso2CloudRegions = []string{"us", "eu"}
 var salesforceAccountIDRe = regexp.MustCompile(`^001[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$`)
 
 const msgSalesforceNotConnected = "Salesforce is not connected to this service, so a customer upgrade cannot be checked or linked"
+
+// Deadlines of a Salesforce link. The link call gets at most wso2CloudLinkTimeout, and always leaves
+// wso2CloudLinkRecordTime of the request's own deadline, so its outcome can still be stored when Salesforce is slow;
+// the outcome is stored on a context of its own, so a caller that gave up does not leave it unrecorded.
+const (
+	wso2CloudLinkTimeout    = 20 * time.Second
+	wso2CloudLinkRecordTime = 5 * time.Second
+)
 
 // normalizeWSO2CloudUpgradeKind checks an upgrade's kind and the Salesforce fields that go with it, and sets them on
 // out: a customer upgrade names an Account Id and a region, an internal one neither.
@@ -213,11 +222,11 @@ func (s *wso2CloudRequestService) RequestSalesforceAccount(ctx context.Context, 
 // updated under the request's account, with the org's handle and region (Sales Entity's link, safe to repeat). The
 // outcome is stored on the request and returned with it; a refusal or an unreachable Salesforce is a failed link with
 // the reason, not an error, so it can be retried. A request already linked is returned as it is.
+//
+// A link whose answer never came (Salesforce too slow, or the caller gave up) is stored as failed: the link is safe to
+// repeat, so a retry settles whether it reached Salesforce. A late failure never overwrites a recorded link.
 func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id string) (domain.WSO2CloudRequest, error) {
-	if err := RequireInternalCaller(ctx, s.access, wso2CloudRequestForbiddenMsg); err != nil {
-		return domain.WSO2CloudRequest{}, err
-	}
-	if _, err := wso2CloudCallerEmail(ctx); err != nil {
+	if _, err := s.requireCSMPortalBackend(ctx); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
 	r, err := s.customerUpgrade(ctx, id)
@@ -235,28 +244,55 @@ func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id string)
 		return domain.WSO2CloudRequest{}, err
 	}
 	status, reason := domain.WSO2CloudSalesforceLinked, (*string)(nil)
-	_, linkErr := sf.LinkOrganization(ctx, salesentity.LinkOrganizationInput{
+	linkCtx, cancelLink := context.WithTimeout(ctx, linkTimeout(ctx))
+	_, linkErr := sf.LinkOrganization(linkCtx, salesentity.LinkOrganizationInput{
 		OrganizationID: strings.ToLower(r.TargetID),
 		Handle:         r.TargetLabel,
 		Region:         *r.Region,
 		CustomerID:     *r.SalesforceAccountID,
 	}, r.Number)
+	cancelLink()
 	if linkErr != nil {
-		if errors.Is(linkErr, context.Canceled) {
-			return domain.WSO2CloudRequest{}, linkErr
-		}
 		msg := salesforceLinkFailure(linkErr)
 		status, reason = domain.WSO2CloudSalesforceFailed, &msg
-		slog.WarnContext(ctx, "wso2 cloud request: salesforce link failed", "requestId", r.ID, "err", linkErr)
+		slog.WarnContext(ctx, "wso2 cloud request: salesforce link failed", "requestId", r.ID, "reason", msg)
 	}
-	updated, err := s.repo.SetSalesforceLink(ctx, r.ID, status, reason)
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), wso2CloudLinkRecordTime)
+	defer cancelRecord()
+	updated, err := s.repo.SetSalesforceLink(recordCtx, r.ID, status, reason)
 	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
 	if updated == nil {
+		// Linked meanwhile by another call (a late failure must not overwrite that), or no longer approved.
+		current, err := s.customerUpgrade(recordCtx, id)
+		if err != nil {
+			return domain.WSO2CloudRequest{}, err
+		}
+		if current.SalesforceLinkStatus != nil && *current.SalesforceLinkStatus == domain.WSO2CloudSalesforceLinked {
+			return current, nil
+		}
 		return domain.WSO2CloudRequest{}, &apierror.ConflictError{Msg: "this request is no longer an approved customer upgrade"}
 	}
+	if err := ctx.Err(); err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
 	return *updated, nil
+}
+
+// linkTimeout is how long the link call may take: wso2CloudLinkTimeout, cut so wso2CloudLinkRecordTime of the
+// request's deadline is left to store the outcome.
+func linkTimeout(ctx context.Context) time.Duration {
+	d := wso2CloudLinkTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if left := time.Until(deadline) - wso2CloudLinkRecordTime; left < d {
+			d = left
+		}
+	}
+	if d < time.Second {
+		d = time.Second
+	}
+	return d
 }
 
 // customerUpgrade reads a request that must be a customer upgrade.
@@ -268,13 +304,10 @@ func (s *wso2CloudRequestService) customerUpgrade(ctx context.Context, id string
 	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
-	if r == nil {
-		return domain.WSO2CloudRequest{}, &apierror.NotFoundError{Msg: "WSO2 Cloud request not found"}
-	}
 	if r.UpgradeKind == nil || *r.UpgradeKind != domain.WSO2CloudUpgradeCustomer || r.SalesforceAccountID == nil || r.Region == nil {
 		return domain.WSO2CloudRequest{}, &apierror.ValidationError{Msg: "only a customer upgrade has a Salesforce account"}
 	}
-	return *r, nil
+	return r, nil
 }
 
 // salesforceLinkCodeRe is the shape of Sales Entity's refusal codes; anything else is not quoted.
@@ -305,6 +338,8 @@ func salesforceLinkFailure(err error) string {
 		return "Salesforce refused the link."
 	case errors.As(err, &unauthorized):
 		return "This service is not allowed to write to Salesforce. Ask for its access to be checked, then retry."
+	case errors.Is(err, context.Canceled):
+		return "The link was interrupted before Salesforce answered, so it may or may not have been made. Retry to make sure."
 	case errors.As(err, &unavailable), errors.Is(err, context.DeadlineExceeded):
 		return "Salesforce could not be reached. Retry later."
 	default:

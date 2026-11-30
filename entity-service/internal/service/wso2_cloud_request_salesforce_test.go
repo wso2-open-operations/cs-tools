@@ -41,6 +41,8 @@ type fakeWCRSalesforce struct {
 	linkErr  error
 	links    []salesentity.LinkOrganizationInput
 	linkCorr string
+	// onLink runs during LinkOrganization, to change state while a link is in flight.
+	onLink func()
 }
 
 func (f *fakeWCRSalesforce) FindOrganization(context.Context, string) (salesentity.Organization, bool, error) {
@@ -64,6 +66,9 @@ func (f *fakeWCRSalesforce) ActiveOpportunities(context.Context, string, int) ([
 func (f *fakeWCRSalesforce) LinkOrganization(_ context.Context, in salesentity.LinkOrganizationInput, corr string) (salesentity.Organization, error) {
 	f.links = append(f.links, in)
 	f.linkCorr = corr
+	if f.onLink != nil {
+		f.onLink()
+	}
 	return salesentity.Organization{ID: "a0X1"}, f.linkErr
 }
 
@@ -107,7 +112,7 @@ func TestWSO2CloudRequestService_UpgradeKindValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeWCRRepo{}
 			sf := subscribedSF()
-			svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf)
+			svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient)
 			_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), tc.req)
 			var ve *apierror.ValidationError
 			if !errors.As(err, &ve) || !strings.Contains(ve.Msg, tc.wantErr) {
@@ -123,7 +128,7 @@ func TestWSO2CloudRequestService_UpgradeKindValidation(t *testing.T) {
 func TestWSO2CloudRequestService_CreateCustomerUpgrade(t *testing.T) {
 	t.Run("checked, stored with the 18-character id and a lower-case region", func(t *testing.T) {
 		repo := &fakeWCRRepo{}
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, subscribedSF())
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, subscribedSF(), testWCRCSMClient)
 		if _, err := svc.Create(wcrUserCtx("engineer@wso2.com"), customerUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.Region = strp(" EU ") })); err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +141,7 @@ func TestWSO2CloudRequestService_CreateCustomerUpgrade(t *testing.T) {
 		repo := &fakeWCRRepo{}
 		sf := subscribedSF()
 		sf.opps = nil
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient)
 		_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), customerUpgrade(nil))
 		var ce *apierror.ConflictError
 		if !errors.As(err, &ce) || ce.Code != apierror.CodeWSO2CloudNoSubscription {
@@ -147,7 +152,7 @@ func TestWSO2CloudRequestService_CreateCustomerUpgrade(t *testing.T) {
 		}
 	})
 	t.Run("an unknown account is a 400", func(t *testing.T) {
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{})
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{}, testWCRCSMClient)
 		_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), customerUpgrade(nil))
 		var ve *apierror.ValidationError
 		if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "no account") {
@@ -156,7 +161,7 @@ func TestWSO2CloudRequestService_CreateCustomerUpgrade(t *testing.T) {
 	})
 	t.Run("without Salesforce a customer upgrade is unavailable, an internal one still works", func(t *testing.T) {
 		repo := &fakeWCRRepo{}
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 		_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), customerUpgrade(nil))
 		var su *apierror.ServiceUnavailableError
 		if !errors.As(err, &su) {
@@ -170,7 +175,7 @@ func TestWSO2CloudRequestService_CreateCustomerUpgrade(t *testing.T) {
 
 func TestWSO2CloudRequestService_SalesforceOrganization(t *testing.T) {
 	t.Run("no record", func(t *testing.T) {
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{})
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{}, testWCRCSMClient)
 		got, err := svc.SalesforceOrganization(wcrUserCtx("e@wso2.com"), testCloudOrgID)
 		if err != nil || got.Record != nil || got.Account != nil {
 			t.Fatalf("got %+v, %v", got, err)
@@ -179,7 +184,7 @@ func TestWSO2CloudRequestService_SalesforceOrganization(t *testing.T) {
 	t.Run("record under a subscribed account", func(t *testing.T) {
 		sf := subscribedSF()
 		sf.org = &salesentity.Organization{ID: "a0X1", Handle: strp("acme"), Region: strp("eu"), CustomerID: strp(testSFAccount18)}
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, sf, testWCRCSMClient)
 		got, err := svc.SalesforceOrganization(wcrUserCtx("e@wso2.com"), testCloudOrgID)
 		if err != nil {
 			t.Fatal(err)
@@ -190,14 +195,14 @@ func TestWSO2CloudRequestService_SalesforceOrganization(t *testing.T) {
 		}
 	})
 	t.Run("not a UUID", func(t *testing.T) {
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{})
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{}, testWCRCSMClient)
 		var ve *apierror.ValidationError
 		if _, err := svc.SalesforceOrganization(wcrUserCtx("e@wso2.com"), "acme"); !errors.As(err, &ve) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("internal callers only", func(t *testing.T) {
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, customerAccess{}, &fakeWCRSalesforce{})
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, customerAccess{}, &fakeWCRSalesforce{}, testWCRCSMClient)
 		var fe *apierror.ForbiddenError
 		if _, err := svc.SalesforceOrganization(wcrUserCtx("e@example.com"), testCloudOrgID); !errors.As(err, &fe) {
 			t.Fatalf("got %v", err)
@@ -206,7 +211,7 @@ func TestWSO2CloudRequestService_SalesforceOrganization(t *testing.T) {
 }
 
 func TestWSO2CloudRequestService_SalesforceAccount(t *testing.T) {
-	svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, subscribedSF())
+	svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, subscribedSF(), testWCRCSMClient)
 	got, err := svc.SalesforceAccount(wcrUserCtx("e@wso2.com"), " "+testSFAccount15+" ")
 	if err != nil || got.ID != testSFAccount18 || !got.HasActiveSubscription {
 		t.Fatalf("got %+v, %v", got, err)
@@ -215,7 +220,7 @@ func TestWSO2CloudRequestService_SalesforceAccount(t *testing.T) {
 	if _, err := svc.SalesforceAccount(wcrUserCtx("e@wso2.com"), "x' OR 1=1"); !errors.As(err, &ve) {
 		t.Fatalf("bad id: got %v", err)
 	}
-	none := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{})
+	none := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{}, testWCRCSMClient)
 	var nf *apierror.NotFoundError
 	if _, err := none.SalesforceAccount(wcrUserCtx("e@wso2.com"), testSFAccount15); !errors.As(err, &nf) {
 		t.Fatalf("unknown: got %v", err)
@@ -234,7 +239,7 @@ func storedCustomerUpgrade() *domain.WSO2CloudRequest {
 
 func TestWSO2CloudRequestService_RequestSalesforceAccount(t *testing.T) {
 	sf := subscribedSF()
-	svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf)
+	svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf, testWCRCSMClient)
 	got, err := svc.RequestSalesforceAccount(wcrUserCtx("e@wso2.com"), testWCRID)
 	if err != nil || !got.HasActiveSubscription {
 		t.Fatalf("got %+v, %v", got, err)
@@ -246,7 +251,7 @@ func TestWSO2CloudRequestService_RequestSalesforceAccount(t *testing.T) {
 	}
 	internal := storedCustomerUpgrade()
 	internal.UpgradeKind, internal.SalesforceAccountID, internal.Region = kindp(domain.WSO2CloudUpgradeInternal), nil, nil
-	svc = NewWSO2CloudRequestService(&fakeWCRRepo{stored: internal}, internalAccess{}, sf)
+	svc = NewWSO2CloudRequestService(&fakeWCRRepo{stored: internal}, internalAccess{}, sf, testWCRCSMClient)
 	var ve *apierror.ValidationError
 	if _, err := svc.RequestSalesforceAccount(wcrUserCtx("e@wso2.com"), testWCRID); !errors.As(err, &ve) {
 		t.Fatalf("internal: got %v", err)
@@ -257,7 +262,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 	t.Run("links with the org's handle and region under the account", func(t *testing.T) {
 		repo := &fakeWCRRepo{stored: storedCustomerUpgrade()}
 		sf := subscribedSF()
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient)
 		got, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID)
 		if err != nil {
 			t.Fatal(err)
@@ -274,7 +279,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 		repo := &fakeWCRRepo{stored: storedCustomerUpgrade()}
 		sf := subscribedSF()
 		sf.linkErr = &salesentity.LinkRefusedError{Status: 409, Code: "ORG_OTHER_ACCOUNT"}
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient)
 		got, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID)
 		if err != nil {
 			t.Fatal(err)
@@ -286,7 +291,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 	t.Run("an unreachable Salesforce is a failed link too", func(t *testing.T) {
 		sf := subscribedSF()
 		sf.linkErr = &apierror.ServiceUnavailableError{Msg: "salesentity: organization link returned 502"}
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf, testWCRCSMClient)
 		got, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID)
 		if err != nil || *got.SalesforceLinkStatus != domain.WSO2CloudSalesforceFailed || !strings.Contains(*got.SalesforceLinkError, "could not be reached") {
 			t.Fatalf("got %+v, %v", got, err)
@@ -295,7 +300,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 	t.Run("an odd code is not quoted", func(t *testing.T) {
 		sf := subscribedSF()
 		sf.linkErr = &salesentity.LinkRefusedError{Status: 400, Code: "<script>"}
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf, testWCRCSMClient)
 		got, _ := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID)
 		if *got.SalesforceLinkError != "Salesforce refused the link." {
 			t.Fatalf("got %q", *got.SalesforceLinkError)
@@ -307,7 +312,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 		stored.SalesforceLinkStatus = &linked
 		sf := subscribedSF()
 		repo := &fakeWCRRepo{stored: stored}
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient)
 		if _, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID); err != nil {
 			t.Fatal(err)
 		}
@@ -319,7 +324,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 		stored := storedCustomerUpgrade()
 		stored.Status = domain.WSO2CloudRequestPending
 		sf := subscribedSF()
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: stored}, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: stored}, internalAccess{}, sf, testWCRCSMClient)
 		var ce *apierror.ConflictError
 		if _, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID); !errors.As(err, &ce) || len(sf.links) != 0 {
 			t.Fatalf("got %v", err)
@@ -329,7 +334,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 		stored := storedCustomerUpgrade()
 		stored.UpgradeKind, stored.SalesforceAccountID, stored.Region = kindp(domain.WSO2CloudUpgradeInternal), nil, nil
 		sf := subscribedSF()
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: stored}, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: stored}, internalAccess{}, sf, testWCRCSMClient)
 		var ve *apierror.ValidationError
 		if _, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID); !errors.As(err, &ve) || len(sf.links) != 0 {
 			t.Fatalf("got %v", err)
@@ -337,7 +342,7 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 	})
 	t.Run("needs a person", func(t *testing.T) {
 		sf := subscribedSF()
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf)
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf, testWCRCSMClient)
 		var ue *apierror.UnauthorizedError
 		if _, err := svc.LinkSalesforce(context.Background(), testWCRID); !errors.As(err, &ue) {
 			t.Fatalf("got %v", err)
@@ -353,7 +358,7 @@ func TestWSO2CloudRequestService_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 	}
 	t.Run("its requester may approve it", func(t *testing.T) {
 		repo := &fakeWCRRepo{stored: pendingCustomer()}
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 		if _, err := svc.Resolve(wcrUserCtx("A@wso2.com"), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved}); err != nil {
 			t.Fatal(err)
 		}
@@ -363,7 +368,7 @@ func TestWSO2CloudRequestService_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 	})
 	t.Run("but may not reject it", func(t *testing.T) {
 		repo := &fakeWCRRepo{stored: pendingCustomer()}
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 		var fe *apierror.ForbiddenError
 		if _, err := svc.Resolve(wcrUserCtx("a@wso2.com"), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestRejected, Remark: strp("no")}); !errors.As(err, &fe) {
 			t.Fatalf("got %v", err)
@@ -373,7 +378,7 @@ func TestWSO2CloudRequestService_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		stored := pendingCustomer()
 		stored.UpgradeKind, stored.SalesforceAccountID, stored.Region = kindp(domain.WSO2CloudUpgradeInternal), nil, nil
 		repo := &fakeWCRRepo{stored: stored}
-		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil)
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 		var fe *apierror.ForbiddenError
 		if _, err := svc.Resolve(wcrUserCtx("a@wso2.com"), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved}); !errors.As(err, &fe) {
 			t.Fatalf("got %v", err)

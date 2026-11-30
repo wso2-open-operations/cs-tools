@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -67,19 +68,58 @@ var wso2CloudRequestNeedsReason = map[domain.WSO2CloudRequestType]bool{
 	domain.WSO2CloudRequestDisableUser: true,
 }
 
-const wso2CloudRequestForbiddenMsg = "WSO2 Cloud requests are available to internal callers only"
+const (
+	wso2CloudRequestForbiddenMsg = "WSO2 Cloud requests are available to internal callers only"
+	wso2CloudCSMPortalOnlyMsg    = "WSO2 Cloud requests can only be decided, applied and cancelled through the CSM Portal"
+)
+
+// wso2CloudClaimTTL is how long a claim keeps a request from being rejected or cancelled while its approval is
+// applied in WSO2 Cloud. It outlasts the CSM backend's request timeout, so a claim is normally dropped (when the
+// approval is recorded, or released after a failure) long before it lapses; a claim left by a crash lapses on its own.
+const wso2CloudClaimTTL = 5 * time.Minute
 
 type wso2CloudRequestService struct {
 	repo   repository.WSO2CloudRequestRepository
 	access AccessService
 	// salesforce is nil when Sales Entity is not configured: then a customer upgrade cannot be raised or linked.
 	salesforce WSO2CloudSalesforce
+	// csmPortalBackendClientID is the CSM portal backend's client id (CSM_PORTAL_BACKEND_CLIENT_ID). Deciding,
+	// claiming, applying and cancelling a request is accepted from that client only: it checks the approver role
+	// (wso2_cloud_approver or admin) and the cancel rule, which this service has no role list to check. Empty refuses
+	// them all.
+	csmPortalBackendClientID string
 }
 
 // NewWSO2CloudRequestService constructs a WSO2CloudRequestService. salesforce may be nil (Sales Entity not
 // configured); every call that needs it is then a ServiceUnavailableError, and internal upgrades still work.
-func NewWSO2CloudRequestService(repo repository.WSO2CloudRequestRepository, access AccessService, salesforce WSO2CloudSalesforce) WSO2CloudRequestService {
-	return &wso2CloudRequestService{repo: repo, access: access, salesforce: salesforce}
+func NewWSO2CloudRequestService(repo repository.WSO2CloudRequestRepository, access AccessService, salesforce WSO2CloudSalesforce, csmPortalBackendClientID string) WSO2CloudRequestService {
+	return &wso2CloudRequestService{repo: repo, access: access, salesforce: salesforce, csmPortalBackendClientID: csmPortalBackendClientID}
+}
+
+// requireCSMPortalBackend admits an internal caller signed in as a person and calling through the CSM portal
+// backend, and returns that person's email. The CSM backend is the one place the approver role and the cancel rule
+// are checked (the same trust portal banners and de-escalation use), so these writes are refused from any other
+// client.
+func (s *wso2CloudRequestService) requireCSMPortalBackend(ctx context.Context) (string, error) {
+	if err := RequireInternalCaller(ctx, s.access, wso2CloudRequestForbiddenMsg); err != nil {
+		return "", err
+	}
+	email, err := wso2CloudCallerEmail(ctx)
+	if err != nil {
+		return "", err
+	}
+	if s.csmPortalBackendClientID == "" || auth.IdentityFromContext(ctx).ClientID != s.csmPortalBackendClientID {
+		return "", &apierror.ForbiddenError{Msg: wso2CloudCSMPortalOnlyMsg}
+	}
+	return email, nil
+}
+
+// rejectNUL refuses text with a NUL character, which PostgreSQL cannot store in text columns.
+func rejectNUL(field string, value *string) error {
+	if value != nil && strings.ContainsRune(*value, 0) {
+		return &apierror.ValidationError{Msg: field + " must not contain a NUL character"}
+	}
+	return nil
 }
 
 // wso2CloudCallerEmail is the person acting: requests are raised and resolved by people, so a call with no user token
@@ -122,14 +162,7 @@ func (s *wso2CloudRequestService) Get(ctx context.Context, id string) (domain.WS
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
-	r, err := s.repo.Get(ctx, id)
-	if err != nil {
-		return domain.WSO2CloudRequest{}, err
-	}
-	if r == nil {
-		return domain.WSO2CloudRequest{}, &apierror.NotFoundError{Msg: "WSO2 Cloud request not found"}
-	}
-	return *r, nil
+	return s.repo.Get(ctx, id)
 }
 
 func (s *wso2CloudRequestService) Search(ctx context.Context, req domain.SearchWSO2CloudRequestsRequest) (domain.SearchWSO2CloudRequestsResponse, error) {
@@ -148,6 +181,12 @@ func (s *wso2CloudRequestService) Search(ctx context.Context, req domain.SearchW
 	}
 	req.Filters.TargetID = trimmedOrNil(req.Filters.TargetID)
 	req.Filters.RequestedBy = trimmedOrNil(req.Filters.RequestedBy)
+	if err := rejectNUL("targetId", req.Filters.TargetID); err != nil {
+		return domain.SearchWSO2CloudRequestsResponse{}, err
+	}
+	if err := rejectNUL("requestedBy", req.Filters.RequestedBy); err != nil {
+		return domain.SearchWSO2CloudRequestsResponse{}, err
+	}
 	if err := normalizePagination(&req.Pagination); err != nil {
 		return domain.SearchWSO2CloudRequestsResponse{}, err
 	}
@@ -164,10 +203,7 @@ func (s *wso2CloudRequestService) Search(ctx context.Context, req domain.SearchW
 }
 
 func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req domain.ResolveWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error) {
-	if err := RequireInternalCaller(ctx, s.access, wso2CloudRequestForbiddenMsg); err != nil {
-		return domain.WSO2CloudRequest{}, err
-	}
-	resolvedBy, err := wso2CloudCallerEmail(ctx)
+	resolvedBy, err := s.requireCSMPortalBackend(ctx)
 	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
@@ -178,6 +214,9 @@ func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req do
 		return domain.WSO2CloudRequest{}, &apierror.ValidationError{Msg: `status must be "approved" or "rejected"`}
 	}
 	remark := trimmedOrNil(req.Remark)
+	if err := rejectNUL("remark", remark); err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
 	if remark != nil && utf8.RuneCountInString(*remark) > maxWSO2CloudRemarkLength {
 		return domain.WSO2CloudRequest{}, &apierror.ValidationError{Msg: fmt.Sprintf("remark must be at most %d characters", maxWSO2CloudRemarkLength)}
 	}
@@ -189,18 +228,8 @@ func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req do
 	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
-	if current == nil {
-		return domain.WSO2CloudRequest{}, &apierror.NotFoundError{Msg: "WSO2 Cloud request not found"}
-	}
-	if current.Status != domain.WSO2CloudRequestPending {
-		return domain.WSO2CloudRequest{}, &apierror.ConflictError{Msg: "this request has already been " + string(current.Status)}
-	}
-	// requested_by never changes, so this check needs no lock. A customer upgrade needs no approval (its active
-	// subscription, checked when it was raised, is the proof), so its requester may approve it: the CSM backend does
-	// that as soon as it is raised. They still may not reject it (that is a cancel).
-	if strings.EqualFold(current.RequestedBy, resolvedBy) &&
-		(req.Status != domain.WSO2CloudRequestApproved || !isCustomerUpgrade(*current)) {
-		return domain.WSO2CloudRequest{}, &apierror.ForbiddenError{Msg: "a requester cannot approve or reject their own request"}
+	if err := checkMayDecide(current, req.Status, resolvedBy); err != nil {
+		return domain.WSO2CloudRequest{}, err
 	}
 
 	resolved, err := s.repo.Resolve(ctx, id, req.Status, resolvedBy, remark)
@@ -208,10 +237,86 @@ func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req do
 		return domain.WSO2CloudRequest{}, err
 	}
 	if resolved == nil {
-		// Someone else resolved or cancelled it between the read and the write.
-		return domain.WSO2CloudRequest{}, &apierror.ConflictError{Msg: "this request is no longer pending"}
+		// Someone else resolved, cancelled or claimed it between the read and the write.
+		return domain.WSO2CloudRequest{}, s.notActionableNow(ctx, id, "decided")
 	}
 	return *resolved, nil
+}
+
+// checkMayDecide refuses a decision on a request that is not pending, or by its own requester. requested_by never
+// changes, so this check needs no lock. A customer upgrade needs no approval (its active subscription, checked when
+// it was raised, is the proof), so its requester may approve it: the CSM backend does that as soon as it is raised.
+// They still may not reject it (that is a cancel).
+func checkMayDecide(current domain.WSO2CloudRequest, status domain.WSO2CloudRequestStatus, by string) error {
+	if current.Status != domain.WSO2CloudRequestPending {
+		return &apierror.ConflictError{Msg: "this request has already been " + string(current.Status)}
+	}
+	if strings.EqualFold(current.RequestedBy, by) &&
+		(status != domain.WSO2CloudRequestApproved || !isCustomerUpgrade(current)) {
+		return &apierror.ForbiddenError{Msg: "a requester cannot approve or reject their own request"}
+	}
+	return nil
+}
+
+// notActionableNow says why a write that needed a pending, unclaimed request found none: it is gone, no longer
+// pending, or an approval is being applied (verb is what was refused: "decided", "cancelled", "claimed").
+func (s *wso2CloudRequestService) notActionableNow(ctx context.Context, id, verb string) error {
+	current, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if current.Status != domain.WSO2CloudRequestPending {
+		return &apierror.ConflictError{Msg: "this request has already been " + string(current.Status)}
+	}
+	if current.ApplyClaimedBy != nil && current.ApplyClaimedUntil != nil && current.ApplyClaimedUntil.After(time.Now()) {
+		// Who is applying it is on the request (applyClaimedBy); it is not put in the message, which is logged.
+		return &apierror.ConflictError{Msg: "this request is being approved and the change is being applied in WSO2 Cloud, so it cannot be " +
+			verb + " now. Try again in a few minutes."}
+	}
+	return &apierror.ConflictError{Msg: "this request changed while it was being " + verb + "; try again"}
+}
+
+// Claim marks a pending request as being applied by the caller, so it cannot be rejected or cancelled while the CSM
+// backend changes WSO2 Cloud. The caller must be allowed to approve it (checkMayDecide), and nobody (the caller
+// included) may hold a claim that has not lapsed: a second approval started meanwhile is refused instead of applying
+// the change twice. The claim is dropped when the approval is recorded, or by ReleaseClaim after a failure.
+func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.WSO2CloudRequest, error) {
+	by, err := s.requireCSMPortalBackend(ctx)
+	if err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
+	if err := validateUUIDs("id", []string{id}); err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
+	current, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
+	if err := checkMayDecide(current, domain.WSO2CloudRequestApproved, by); err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
+	claimed, err := s.repo.Claim(ctx, id, by, wso2CloudClaimTTL)
+	if err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
+	if claimed == nil {
+		return domain.WSO2CloudRequest{}, s.notActionableNow(ctx, id, "claimed")
+	}
+	return *claimed, nil
+}
+
+// ReleaseClaim drops the caller's claim on a request, after an approval could not be applied. Releasing a claim the
+// caller does not hold (it lapsed, or the approval was recorded) is not an error.
+func (s *wso2CloudRequestService) ReleaseClaim(ctx context.Context, id string) error {
+	by, err := s.requireCSMPortalBackend(ctx)
+	if err != nil {
+		return err
+	}
+	if err := validateUUIDs("id", []string{id}); err != nil {
+		return err
+	}
+	_, err = s.repo.ReleaseClaim(ctx, id, by)
+	return err
 }
 
 func isCustomerUpgrade(r domain.WSO2CloudRequest) bool {
@@ -219,7 +324,7 @@ func isCustomerUpgrade(r domain.WSO2CloudRequest) bool {
 }
 
 func (s *wso2CloudRequestService) Delete(ctx context.Context, id string) error {
-	if err := RequireInternalCaller(ctx, s.access, wso2CloudRequestForbiddenMsg); err != nil {
+	if _, err := s.requireCSMPortalBackend(ctx); err != nil {
 		return err
 	}
 	if err := validateUUIDs("id", []string{id}); err != nil {
@@ -236,20 +341,17 @@ func (s *wso2CloudRequestService) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if current == nil {
-		return &apierror.NotFoundError{Msg: "WSO2 Cloud request not found"}
+	if current.Status != domain.WSO2CloudRequestPending {
+		return &apierror.ConflictError{Msg: "only a pending request can be cancelled; this one has been " + string(current.Status)}
 	}
-	return &apierror.ConflictError{Msg: "only a pending request can be cancelled; this one has been " + string(current.Status)}
+	return s.notActionableNow(ctx, id, "cancelled")
 }
 
 // SetBillingAccount records the wire billing account the CSM backend created in WSO2 Cloud while approving an
 // upgrade, so an approval that is retried reuses it. Only a pending upgrade takes one, and only once: the same id
 // again is accepted unchanged, a different one is a ConflictError.
 func (s *wso2CloudRequestService) SetBillingAccount(ctx context.Context, id string, req domain.SetWSO2CloudBillingAccountRequest) (domain.WSO2CloudRequest, error) {
-	if err := RequireInternalCaller(ctx, s.access, wso2CloudRequestForbiddenMsg); err != nil {
-		return domain.WSO2CloudRequest{}, err
-	}
-	if _, err := wso2CloudCallerEmail(ctx); err != nil {
+	if _, err := s.requireCSMPortalBackend(ctx); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
 	if err := validateUUIDs("id", []string{id}); err != nil {
@@ -258,6 +360,9 @@ func (s *wso2CloudRequestService) SetBillingAccount(ctx context.Context, id stri
 	accountID := strings.TrimSpace(req.BillingAccountID)
 	if accountID == "" {
 		return domain.WSO2CloudRequest{}, &apierror.ValidationError{Msg: "billingAccountId is required"}
+	}
+	if err := rejectNUL("billingAccountId", &accountID); err != nil {
+		return domain.WSO2CloudRequest{}, err
 	}
 	if utf8.RuneCountInString(accountID) > maxWSO2CloudBillingAccountLen {
 		return domain.WSO2CloudRequest{}, &apierror.ValidationError{Msg: fmt.Sprintf("billingAccountId must be at most %d characters", maxWSO2CloudBillingAccountLen)}
@@ -275,12 +380,10 @@ func (s *wso2CloudRequestService) SetBillingAccount(ctx context.Context, id stri
 		return domain.WSO2CloudRequest{}, err
 	}
 	switch {
-	case current == nil:
-		return domain.WSO2CloudRequest{}, &apierror.NotFoundError{Msg: "WSO2 Cloud request not found"}
 	case current.Type != domain.WSO2CloudRequestUpgradeOrganization:
 		return domain.WSO2CloudRequest{}, &apierror.ValidationError{Msg: "only an upgrade_organization request has a billing account"}
 	case current.BillingAccountID != nil && *current.BillingAccountID == accountID:
-		return *current, nil
+		return current, nil
 	case current.BillingAccountID != nil:
 		return domain.WSO2CloudRequest{}, &apierror.ConflictError{Msg: "this request already has a different billing account"}
 	default:
@@ -295,6 +398,19 @@ func (s *wso2CloudRequestService) SetBillingAccount(ctx context.Context, id stri
 func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain.CreateWSO2CloudRequestRequest, error) {
 	if !validWSO2CloudRequestType[req.Type] {
 		return req, apierror.InvalidValue("type", string(req.Type), "WSO2 Cloud request type", wso2CloudRequestTypeNames())
+	}
+	for _, f := range []struct {
+		name  string
+		value *string
+	}{
+		{"targetId", &req.TargetID}, {"targetLabel", &req.TargetLabel}, {"reason", req.Reason},
+		{"customerConsent", req.CustomerConsent}, {"product", req.Product}, {"subscriptionId", req.SubscriptionID},
+		{"planCode", req.PlanCode}, {"previousPlanCode", req.PreviousPlanCode},
+		{"salesforceAccountId", req.SalesforceAccountID}, {"region", req.Region},
+	} {
+		if err := rejectNUL(f.name, f.value); err != nil {
+			return req, err
+		}
 	}
 	out := domain.CreateWSO2CloudRequestRequest{
 		Type:            req.Type,
