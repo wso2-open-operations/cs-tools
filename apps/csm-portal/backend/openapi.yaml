@@ -17225,6 +17225,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: A customer upgrade was stored but could not be applied in WSO2 Cloud; it stays pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "503":
           description: Service unavailable.
           content:
@@ -17400,10 +17406,16 @@ paths:
       summary: Approve or reject a pending WSO2 Cloud request (wso2_cloud_approver or admin).
       operationId: resolveWso2CloudRequest
       description: >
-        Body {status: approved|rejected, remark?}; a rejection needs a remark.
-        A rejection is recorded at once. An approval is first applied in WSO2
-        Cloud and recorded only once that worked; the request stays pending
-        whenever it is not. An upgrade creates a wire billing account in WSO2
+        Body {status: approved|rejected, remark?} and nothing else (400 for any
+        other key, checked before anything is applied); a rejection needs a
+        remark. A rejection is recorded at once. An approval first claims the
+        request in the entity service, so it cannot be rejected or cancelled
+        while WSO2 Cloud is changed (409 when someone else's approval of it is
+        already being applied), then is applied in WSO2 Cloud and recorded only
+        once that worked; the request stays pending whenever it is not. Only an
+        Enterprise upgrade is applied: in billing_api mode an approval of any
+        other type is refused (503, it stays pending), and in dry_run mode every
+        approval is recorded without changing WSO2 Cloud or Salesforce. An upgrade creates a wire billing account in WSO2
         Cloud (recorded on the request, so a retry reuses it) and then changes
         the subscription's plan. 503 when WSO2 Cloud is not connected or offers
         no API for the request's type yet; 409 with errorCode wso2_cloud_refused
@@ -17499,7 +17511,8 @@ paths:
         record under the request's account and answers with the request:
         salesforceLinkStatus linked, or failed with salesforceLinkError. Safe to
         repeat. 400 when the request is not a customer upgrade, 409 when it is
-        not approved.
+        not approved, or when WSO2 Cloud is in dry-run mode here (nothing is
+        written to Salesforce then).
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
       responses:

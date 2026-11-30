@@ -63,6 +63,26 @@ func (f *fakeWso2CloudRequestClient) Wso2CloudRequestCall(_ context.Context, met
 	return []byte(`{"ok":true}`), nil
 }
 
+// resolved says whether the decision was sent to entity-service's /resolve.
+func (f *fakeWso2CloudRequestClient) resolved() bool {
+	for _, c := range f.calls {
+		if strings.HasSuffix(c.path, "/resolve") {
+			return true
+		}
+	}
+	return false
+}
+
+// released says whether a claim was released.
+func (f *fakeWso2CloudRequestClient) released() bool {
+	for _, c := range f.calls {
+		if c.method == http.MethodDelete && strings.HasSuffix(c.path, "/claim") {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeWso2CloudRequestClient) called(method string) bool {
 	for _, c := range f.calls {
 		if c.method == method {
@@ -181,7 +201,7 @@ func TestWso2CloudRequestHandler_Resolve(t *testing.T) {
 		fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com")}
 		w := httptest.NewRecorder()
 		NewWso2CloudRequestHandler(fake, nil).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
-		if w.Code != http.StatusServiceUnavailable || fake.called(http.MethodPost) {
+		if w.Code != http.StatusServiceUnavailable || fake.resolved() || !fake.released() {
 			t.Fatalf("status %d, calls %+v; want 503 and no resolve", w.Code, fake.calls)
 		}
 		if !strings.Contains(w.Body.String(), "stays pending") {
@@ -193,7 +213,7 @@ func TestWso2CloudRequestHandler_Resolve(t *testing.T) {
 		fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com")}
 		w := httptest.NewRecorder()
 		NewWso2CloudRequestHandler(fake, &fakeApplier{err: errors.New("boom")}).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
-		if w.Code != http.StatusBadGateway || fake.called(http.MethodPost) {
+		if w.Code != http.StatusBadGateway || fake.resolved() || !fake.released() {
 			t.Fatalf("status %d, calls %+v; want 502 and no resolve", w.Code, fake.calls)
 		}
 	})
@@ -235,7 +255,7 @@ func TestWso2CloudRequestHandler_Resolve(t *testing.T) {
 			fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com")}
 			w := httptest.NewRecorder()
 			NewWso2CloudRequestHandler(fake, &fakeApplier{err: tc.err}).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
-			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.contains) || fake.called(http.MethodPost) {
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.contains) || fake.resolved() || !fake.released() {
 				t.Fatalf("status %d, body %s, calls %+v", w.Code, w.Body, fake.calls)
 			}
 			if tc.code != "" && !strings.Contains(w.Body.String(), `"errorCode":"`+tc.code+`"`) {
@@ -565,7 +585,7 @@ func TestWso2CloudRequestHandler_ResolveCustomerUpgrade(t *testing.T) {
 		for _, c := range fake.calls {
 			order = append(order, c.method+" "+strings.TrimPrefix(c.path, base))
 		}
-		want := []string{"GET ", "GET /salesforce-account", "POST /resolve", "PUT /salesforce-link"}
+		want := []string{"GET ", "POST /claim", "GET /salesforce-account", "POST /resolve", "PUT /salesforce-link"}
 		if fmt.Sprint(order) != fmt.Sprint(want) {
 			t.Fatalf("calls %v, want %v", order, want)
 		}
@@ -581,7 +601,7 @@ func TestWso2CloudRequestHandler_ResolveCustomerUpgrade(t *testing.T) {
 		applier := &fakeApplier{}
 		w := httptest.NewRecorder()
 		NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
-		if w.Code != http.StatusConflict || len(applier.applied) != 0 || fake.called(http.MethodPost) {
+		if w.Code != http.StatusConflict || len(applier.applied) != 0 || fake.resolved() || !fake.released() {
 			t.Fatalf("status %d, applied %d, calls %+v", w.Code, len(applier.applied), fake.calls)
 		}
 		if !strings.Contains(w.Body.String(), errorCodeWso2CloudNoSubscription) {
@@ -595,7 +615,7 @@ func TestWso2CloudRequestHandler_ResolveCustomerUpgrade(t *testing.T) {
 		applier := &fakeApplier{}
 		w := httptest.NewRecorder()
 		NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
-		if w.Code < 500 || len(applier.applied) != 0 || fake.called(http.MethodPost) {
+		if w.Code < 500 || len(applier.applied) != 0 || fake.resolved() || !fake.released() {
 			t.Fatalf("status %d, applied %d, calls %+v", w.Code, len(applier.applied), fake.calls)
 		}
 	})
@@ -703,7 +723,7 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		if w.Code != http.StatusCreated || len(applier.applied) != 1 {
 			t.Fatalf("status %d, applied %d: %s", w.Code, len(applier.applied), w.Body)
 		}
-		want := "[POST /wso2-cloud-requests GET /salesforce-account POST /resolve PUT /salesforce-link]"
+		want := "[POST /wso2-cloud-requests POST /claim GET /salesforce-account POST /resolve PUT /salesforce-link]"
 		if got := order(fake); got != want {
 			t.Fatalf("calls %s, want %s", got, want)
 		}

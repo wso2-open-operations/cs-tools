@@ -17,14 +17,17 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
@@ -50,7 +53,13 @@ const (
 	errMsgWso2CloudBadAccountID     = "Enter a Salesforce Account Id: 15 or 18 letters and digits, starting with 001."
 	errMsgWso2CloudRegionRequired   = "Choose the WSO2 Cloud region the organization is in."
 	errMsgWso2CloudRegionNoRequest  = "This request names no WSO2 Cloud region this environment can reach, so it cannot be applied. Cancel it and raise it again with the right region."
+	errMsgWso2CloudBadDecision      = `Send {"status": "approved" or "rejected", "remark": "..."} and nothing else.`
+	errMsgWso2CloudDryRunNoLink     = "WSO2 Cloud is in dry-run mode in this environment, so nothing is written to Salesforce either."
 )
+
+// wso2CloudReleaseTimeout bounds the call that drops a claim after an approval could not be applied. It runs on a
+// context of its own, so a caller that gave up does not leave the claim behind (it would lapse on its own anyway).
+const wso2CloudReleaseTimeout = 5 * time.Second
 
 // errorCodeWso2CloudRefused names a refusal by WSO2 Cloud itself (its reason is
 // in the message), so a client can tell it from the portal's own refusals.
@@ -256,11 +265,9 @@ func (h *Wso2CloudRequestHandler) ResolveRequest(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	var decision struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal(body, &decision); err != nil {
-		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+	decision, ok := decodeWso2CloudDecision(body)
+	if !ok {
+		writeError(w, http.StatusBadRequest, errMsgWso2CloudBadDecision)
 		return
 	}
 	path := "/wso2-cloud-requests/" + id
@@ -287,31 +294,73 @@ func (h *Wso2CloudRequestHandler) ResolveRequest(w http.ResponseWriter, r *http.
 	h.approve(w, r, callerID, path, stored, body, http.StatusOK)
 }
 
+// decodeWso2CloudDecision reads a /resolve body the way entity-service does
+// (keys matched without regard to case, no unknown key, nothing after the
+// object), so an approval entity-service would refuse to record is refused
+// before the change is applied, not after.
+func decodeWso2CloudDecision(body []byte) (struct {
+	Status string  `json:"status"`
+	Remark *string `json:"remark,omitempty"`
+}, bool) {
+	var d struct {
+		Status string  `json:"status"`
+		Remark *string `json:"remark,omitempty"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil {
+		return d, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return d, false
+	}
+	return d, true
+}
+
+// isDryRun says whether approvals here are recorded without changing WSO2
+// Cloud; then nothing is written to Salesforce either.
+func (h *Wso2CloudRequestHandler) isDryRun() bool {
+	_, dry := h.applier.(wso2cloud.DryRun)
+	return dry
+}
+
 // approve applies a pending request in WSO2 Cloud and records the approval
-// (body is the /resolve body). A customer upgrade's subscription is checked
-// again first, and its organization is linked in Salesforce after. It writes
-// the response: okStatus with the request, or why it could not be applied
-// (the request then stays pending).
+// (body is the /resolve body). It first claims the request in entity-service,
+// so nobody can reject or cancel it while WSO2 Cloud is being changed and a
+// second approval cannot apply it twice; the claim is released if the change
+// cannot be applied, and dropped when the approval is recorded. A customer
+// upgrade's subscription is checked again, and its organization is linked in
+// Salesforce after (not in dry-run mode). It writes the response: okStatus
+// with the request, or why it could not be applied (the request then stays
+// pending).
 func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request, callerID, path string, stored storedWso2CloudRequest, body []byte, okStatus int) {
 	const fallback = "Failed to record the decision."
+	if _, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPost, path+"/claim", nil); err != nil {
+		slog.ErrorContext(r.Context(), "wso2 cloud: request not claimed", "userID", callerID, "requestId", stored.ID, "err", err)
+		h.writeUpstreamError(w, err, fallback)
+		return
+	}
 	if stored.isCustomerUpgrade() && !h.subscriptionStillActive(w, r, callerID, path) {
+		h.releaseClaim(r.Context(), callerID, path)
 		return
 	}
 	rec := billingAccountRecorder{entity: h.entity, path: path + "/billing-account"}
 	if err := h.applier.Apply(r.Context(), stored.Request, rec); err != nil {
 		slog.ErrorContext(r.Context(), "wso2 cloud: approved change not applied", "userID", callerID, "requestId", stored.ID, "type", stored.Type, "err", err)
+		h.releaseClaim(r.Context(), callerID, path)
 		writeApplyError(w, err)
 		return
 	}
 	result, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPost, path+"/resolve", body)
 	if err != nil {
 		// The change is made in WSO2 Cloud but not recorded: the request still
-		// reads pending. Logged at ERROR so it can be put right by hand.
+		// reads pending, and the claim keeps it from being rejected or
+		// cancelled until it lapses. Logged at ERROR so it can be put right.
 		slog.ErrorContext(r.Context(), "wso2 cloud: change applied but the approval was not recorded", "userID", callerID, "requestId", stored.ID, "type", stored.Type, "err", err)
 		h.writeUpstreamError(w, err, fallback)
 		return
 	}
-	if stored.isCustomerUpgrade() {
+	if stored.isCustomerUpgrade() && !h.isDryRun() {
 		linked, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPut, path+"/salesforce-link", nil)
 		if err != nil {
 			// The upgrade stands; the request reads approved with no link yet.
@@ -321,6 +370,17 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, okStatus, result)
+}
+
+// releaseClaim drops the caller's claim after an approval could not be
+// applied, so the request can be decided or cancelled again at once instead of
+// after the claim lapses. Best effort: a failure is logged.
+func (h *Wso2CloudRequestHandler) releaseClaim(ctx context.Context, callerID, path string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wso2CloudReleaseTimeout)
+	defer cancel()
+	if _, err := h.entity.Wso2CloudRequestCall(ctx, http.MethodDelete, path+"/claim", nil); err != nil {
+		slog.WarnContext(ctx, "wso2 cloud: claim not released; it will lapse", "userID", callerID, "path", path, "err", err)
+	}
 }
 
 // subscriptionStillActive re-reads, through entity-service, the Salesforce
@@ -352,10 +412,15 @@ func (h *Wso2CloudRequestHandler) subscriptionStillActive(w http.ResponseWriter,
 // LinkSalesforce handles PUT /wso2-cloud-requests/{id}/salesforce-link: links
 // an approved customer upgrade's org to its account in Salesforce again, after
 // a link failed. entity-service decides whether the request can be linked and
-// answers with the request and the link's outcome.
+// answers with the request and the link's outcome. In dry-run mode nothing was
+// changed in WSO2 Cloud, so nothing is written to Salesforce (409).
 func (h *Wso2CloudRequestHandler) LinkSalesforce(w http.ResponseWriter, r *http.Request) {
 	user, id, ok := userAndID(w, r)
 	if !ok {
+		return
+	}
+	if h.isDryRun() {
+		writeError(w, http.StatusConflict, errMsgWso2CloudDryRunNoLink)
 		return
 	}
 	h.forward(w, r, user.UserID, http.MethodPut, "/wso2-cloud-requests/"+id+"/salesforce-link", nil, http.StatusOK, "Failed to link the organization in Salesforce.")

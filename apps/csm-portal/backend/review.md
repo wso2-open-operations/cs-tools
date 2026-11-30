@@ -72,6 +72,11 @@ failure class turns up during review that isn't on this list, add it here in the
       clients: the API client (`oauth2.Transport` adds the token to every hop) and the token client passed in as
       `oauth2.HTTPClient` (Go copies its Basic-auth client secret to a same-host redirect, plain http included).
       Found moving the alert-core client off its shared token.
+- [ ] A body forwarded to entity-service after an irreversible step (a WSO2 Cloud change) is checked first as
+      entity-service decodes it (unknown keys, trailing data) — the approval body was once checked only for
+      `status`, so a body entity-service refused left the change applied and unrecorded.
+- [ ] An irreversible change applied before its decision is recorded holds a claim from before the change
+      until the record is written, so a reject, cancel or second approval cannot land in between.
 - [ ] A filter/search param added to a handler is verified against a real, locally-run upstream
       service — not just a hand-written fake — before trusting that it actually narrows results.
       A fake proves the Go code calls the client correctly; it never proves the filter works.

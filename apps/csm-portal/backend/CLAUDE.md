@@ -603,15 +603,22 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0287
   subscription to an Enterprise plan billed by wire transfer. The request names `subscriptionId`,
   `product`, `planCode`, and optionally `billingPeriod`, `notifyCustomer`, `previousPlanCode`; `reason`
   goes to WSO2 Cloud as the plan change's notes ("CSM portal request WCR…: <reason>").
-- **An approval is applied before it is recorded.** The handler reads the request, refuses (409) one that
-  is not pending and (403) the requester's own, then calls `wso2cloud.Applier.Apply`, and only when that
-  worked posts `/resolve`. For an upgrade `BillingApplier` creates the wire billing account (unless the
-  request already has one), records it on the request through entity-service's
-  `POST /wso2-cloud-requests/{id}/billing-account` (`billingAccountRecorder`), then changes the plan. A
-  plan change is safe to repeat and a recorded account is reused, so a failed approval can be approved
-  again. An account created but not recorded is logged at ERROR with its id. A resolve that fails after
-  the apply is logged at ERROR ("change applied but the approval was not recorded") for a person to put
-  right. Two approvers racing can both apply; the second resolve is a 409. A rejection is forwarded
+- **An approval is applied before it is recorded, under a claim.** The handler checks the `/resolve` body as
+  entity-service decodes it (`decodeWso2CloudDecision`: `status` and `remark` only, any key case, nothing
+  after the object; 400 before anything else), reads the request, refuses (409) one that is not pending and
+  (403) the requester's own, then claims it (entity-service `POST /wso2-cloud-requests/{id}/claim`, 409 with
+  its reason when someone else's approval is already being applied), calls `wso2cloud.Applier.Apply`, and
+  only when that worked posts `/resolve`, which drops the claim. A failed apply (or a failed subscription
+  re-check) releases the claim (`DELETE .../claim`, on a detached 5s context); a claim left behind lapses
+  after 5 minutes. While claimed, the request cannot be rejected or cancelled, and a second approval (a
+  double click) is refused instead of applying the change twice. For an upgrade `BillingApplier` creates the
+  wire billing account (unless the request already has one), records it on the request through
+  entity-service's `POST /wso2-cloud-requests/{id}/billing-account` (`billingAccountRecorder`), then changes
+  the plan. A plan change is safe to repeat and a recorded account is reused, so a failed approval can be
+  approved again. An account created but not recorded is logged at ERROR with its id (a retry would create a
+  second one; whether WSO2 Cloud's API takes an idempotency key or a lookup by `csm_request` is being
+  confirmed). A resolve that fails after the apply is logged at ERROR ("change applied but the approval was
+  not recorded") for a person to put right; its claim is kept until it lapses. A rejection is forwarded
   straight away.
 - **Customer and internal upgrades.** An upgrade names `upgradeKind`. A customer upgrade names a Salesforce
   account with an active subscription (entity-service checks it on create; see its `CLAUDE.md`, "WSO2 Cloud requests:
@@ -628,15 +635,17 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0287
   usage over the plan's limits, a change not allowed mid-period); 502 when it did not authorize the CSM
   backend (`ErrNotAuthorized`: a missing scope, a configuration problem) or for anything else.
 - **`WSO2_CLOUD_APPLY_MODE`** (`wso2cloud.FromEnv`): empty (default) is `NotConnected`, which refuses every
-  approval and every subscription lookup; `dry_run` records approvals without changing anything and gives
-  every organization two sample subscriptions, in both regions (local and test stacks only, warned at startup);
+  approval and every subscription lookup; `dry_run` records approvals without changing anything (nor
+  Salesforce: a customer upgrade is not linked, and the link retry is a 409) and gives every organization two
+  sample subscriptions, in both regions (local and test stacks only, warned at startup);
   `billing_api` uses one `BillingClient` per region; anything else, or `billing_api` with a setting missing,
   fails startup.
 - **One billing admin API per region.** WSO2 Cloud runs one per region, each with its own client (Dev and
   Stage have one region, production has us and eu), and there is no API that says which region an org is in.
   `WSO2_CLOUD_REGIONS` lists this deployment's regions (`us`, `eu`); each region needs
   `WSO2_CLOUD_<REGION>_BILLING_BASE_URL`, `_TOKEN_URL`, `_CLIENT_ID`, `_CLIENT_SECRET` (`_SCOPES`,
-  `_TOKEN_AUDIENCE`, default `urn:wso2:cloud:billing`, optional). Every upgrade names its `region` (picked in
+  `_TOKEN_AUDIENCE`, default `urn:wso2:cloud:billing`, optional). Both URLs must be https (plain http only for
+  a loopback host), since the secret and the token go to them. Every upgrade names its `region` (picked in
   the form, prefilled from the org's Salesforce record); `CreateRequest` refuses one this deployment does not
   reach, and the applier (`regionalBilling`) sends the upgrade to that region's client. A request with no
   region (raised before regions were recorded) is applied only when there is a single region; otherwise the

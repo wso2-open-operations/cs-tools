@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -83,18 +84,25 @@ func NewBillingClient(cfg BillingConfig) (*BillingClient, error) {
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("the billing API client needs a %s", strings.Join(sortedStrings(missing), ", "))
 	}
-	base, err := url.Parse(strings.TrimRight(cfg.BaseURL, "/"))
-	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
-		return nil, fmt.Errorf("the billing API base URL must be an http(s) URL")
+	base, err := secureURL(strings.TrimRight(cfg.BaseURL, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("the billing API base URL %w", err)
+	}
+	if _, err := secureURL(cfg.TokenURL); err != nil {
+		return nil, fmt.Errorf("the billing API token URL %w", err)
 	}
 	audience := cfg.Audience
 	if audience == "" {
 		audience = DefaultBillingAudience
 	}
-	plain := cfg.HTTPClient
-	if plain == nil {
-		plain = &http.Client{Timeout: billingTimeout}
+	// The token request carries the client secret (Authorization: Basic), which Go copies to a same-host
+	// redirect, plain http included, so the token endpoint's redirects are not followed.
+	plain := &http.Client{Timeout: billingTimeout}
+	if cfg.HTTPClient != nil {
+		copied := *cfg.HTTPClient
+		plain = &copied
 	}
+	plain.CheckRedirect = noRedirects
 	cc := clientcredentials.Config{
 		ClientID:       cfg.ClientID,
 		ClientSecret:   cfg.ClientSecret,
@@ -105,7 +113,35 @@ func NewBillingClient(cfg BillingConfig) (*BillingClient, error) {
 	tokenCtx := context.WithValue(context.Background(), oauth2.HTTPClient, plain)
 	authed := oauth2.NewClient(tokenCtx, cc.TokenSource(tokenCtx))
 	authed.Timeout = billingTimeout
+	// The OAuth2 transport adds the token to every request it sends, redirects included, so a redirect is never
+	// followed: the token must not reach wherever a redirect points.
+	authed.CheckRedirect = noRedirects
 	return &BillingClient{baseURL: base.String(), http: authed}, nil
+}
+
+// noRedirects stops a client at the first redirect and hands back that response.
+func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// secureURL parses raw and refuses anything but https, because the client
+// secret and the access token travel to these URLs. Plain http is allowed only
+// for a loopback host (localhost, 127.0.0.0/8, ::1), for local stacks and tests.
+func secureURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return nil, errors.New("must be an https URL")
+	}
+	switch u.Scheme {
+	case "https":
+		return u, nil
+	case "http":
+		host := u.Hostname()
+		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+			return u, nil
+		}
+		return nil, errors.New("must be an https URL (http is allowed only for localhost)")
+	default:
+		return nil, errors.New("must be an https URL")
+	}
 }
 
 // APIError is a 4xx from WSO2 Cloud: it refused the call. Message is WSO2

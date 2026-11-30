@@ -101,6 +101,8 @@ type fakeBilling struct {
 	planBody     string
 	createStatus int
 	subsBody     string
+	// redirectTo, when set, answers every API call with a redirect there.
+	redirectTo string
 }
 
 func newFakeBilling(t *testing.T) *fakeBilling {
@@ -117,6 +119,10 @@ func newFakeBilling(t *testing.T) *fakeBilling {
 		}
 		if r.Header.Get("Authorization") != "Bearer tok" {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if f.redirectTo != "" {
+			http.Redirect(w, r, f.redirectTo+r.URL.Path, http.StatusTemporaryRedirect)
 			return
 		}
 		switch {
@@ -291,5 +297,48 @@ func TestParsePlans(t *testing.T) {
 		if _, err := ParsePlans(bad); err == nil {
 			t.Errorf("ParsePlans(%s) accepted", bad)
 		}
+	}
+}
+
+func TestNewBillingClient_RequiresHTTPS(t *testing.T) {
+	cfg := func(base, token string) BillingConfig {
+		return BillingConfig{BaseURL: base, TokenURL: token, ClientID: "id", ClientSecret: "secret"}
+	}
+	for _, c := range []struct{ base, token string }{
+		{"http://billing.example.com/admin/api/v1", "https://login.example.com/token"},
+		{"https://billing.example.com/admin/api/v1", "http://login.example.com/token"},
+		{"ftp://billing.example.com", "https://login.example.com/token"},
+		{"https:///no-host", "https://login.example.com/token"},
+	} {
+		if _, err := NewBillingClient(cfg(c.base, c.token)); err == nil {
+			t.Errorf("base %q, token %q accepted", c.base, c.token)
+		}
+	}
+	for _, c := range []struct{ base, token string }{
+		{"https://billing.example.com/admin/api/v1", "https://login.example.com/token"},
+		{"http://localhost:9000/admin/api/v1", "http://127.0.0.1:9000/token"},
+		{"http://[::1]:9000/admin/api/v1", "http://localhost/token"},
+	} {
+		if _, err := NewBillingClient(cfg(c.base, c.token)); err != nil {
+			t.Errorf("base %q, token %q: %v", c.base, c.token, err)
+		}
+	}
+}
+
+func TestBillingClient_DoesNotFollowRedirects(t *testing.T) {
+	var leaked bool
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked = true
+		}
+	}))
+	t.Cleanup(elsewhere.Close)
+	f := newFakeBilling(t)
+	f.redirectTo = elsewhere.URL
+	if _, err := f.client(t).ListSubscriptions(context.Background(), "org-1"); err == nil {
+		t.Fatal("a redirect was treated as an answer")
+	}
+	if leaked {
+		t.Fatal("the token was sent to the redirect target")
 	}
 }
