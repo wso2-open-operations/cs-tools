@@ -34,7 +34,7 @@ func (r arrAccountRepo) GetAccountByID(context.Context, string) (repository.Acco
 
 // TestGetAccountByID_ArrIsInternalOnly pins that the account's ARR is returned
 // to internal staff on an internal portal and to nobody else: not a customer,
-// not staff acting through the customer portal's backend, not a caller whose
+// not staff acting through the customer portal's backend, not a machine-to-machine client, not a caller whose
 // identity cannot be resolved (no access service).
 func TestGetAccountByID_ArrIsInternalOnly(t *testing.T) {
 	arr := 125000.5
@@ -45,9 +45,10 @@ func TestGetAccountByID_ArrIsInternalOnly(t *testing.T) {
 		access AccessService
 		want   bool
 	}{
-		{"internal portal", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true}}, true},
+		{"internal portal", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}, true},
+		{"machine-to-machine client", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true}}, false},
 		{"customer", stubAccessServiceWithScope{scope: AccessScope{}}, false},
-		{"internal staff via customer portal", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, ViaCustomerPortal: true}}, false},
+		{"internal staff via customer portal", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true, ViaCustomerPortal: true}}, false},
 		{"no access service", nil, false},
 	}
 	for _, tc := range cases {

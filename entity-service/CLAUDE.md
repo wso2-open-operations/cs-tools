@@ -735,7 +735,7 @@ the list.
   roll-up it fires no event and the duplicate guard skips an unmoved
   `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.
   It is returned as `arr` on `GET /accounts/{id}` only, never on a project
-  (`AccountService.callerMaySeeCommercialData`: internal callers on an internal portal).
+  (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
   A NULL cleared in Salesforce clears the column. For the
   three person columns only, an empty email clears but an email CSM cannot resolve
   to a user (no match, provisioning off or failed) keeps the stored value
