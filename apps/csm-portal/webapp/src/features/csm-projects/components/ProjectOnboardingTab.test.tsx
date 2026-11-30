@@ -149,6 +149,22 @@ describe("ProjectOnboardingTab", () => {
     });
   });
 
+  describe("account ARR", () => {
+    const show = (p: ProjectDetails) =>
+      render(<ProjectOnboardingTab project={p} canEdit={false} onSave={() => {}} />);
+
+    it("shows the account ARR when onboarding is enabled", () => {
+      show({ ...PROJECT, accountArr: 250000 } as unknown as ProjectDetails);
+      expect(screen.getByText("Account ARR")).toBeInTheDocument();
+      expect(screen.getByText("250,000")).toBeInTheDocument();
+    });
+
+    it("hides the cell when onboarding is Not-Applicable", () => {
+      show({ ...PROJECT, onboardingStatus: "Not-Applicable", accountArr: 250000 } as unknown as ProjectDetails);
+      expect(screen.queryByText("Account ARR")).not.toBeInTheDocument();
+    });
+  });
+
   describe("onboarding package price", () => {
     const show = (p: ProjectDetails) =>
       render(<ProjectOnboardingTab project={p} canEdit={false} onSave={() => {}} />);
