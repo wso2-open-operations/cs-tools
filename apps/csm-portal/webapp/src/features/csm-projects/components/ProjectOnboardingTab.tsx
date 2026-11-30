@@ -323,13 +323,6 @@ export default function ProjectOnboardingTab({
             </Typography>
           </ProjectMetaCell>
         )}
-        {isOnboardingEnabled(project.onboardingStatus) && (
-          <ProjectMetaCell label="Account ARR">
-            <Typography variant="body2">
-              {formatOnboardingPackagePrice(project.accountArr)}
-            </Typography>
-          </ProjectMetaCell>
-        )}
         {DATE_FIELDS.map(dateCellFor)}
       </Box>
       {hasHours && (

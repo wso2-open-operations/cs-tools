@@ -765,26 +765,3 @@ describe("CsmProjectDetailPage — Closure tab", () => {
     expect(mockPatchSuspensionOverrideMutate).toHaveBeenCalledWith(true, expect.anything());
   });
 });
-
-describe("CsmProjectDetailPage — Account ARR", () => {
-  it("renders the Account ARR cell when onboarding is enabled", () => {
-    mockUseGetProject.mockReturnValue({
-      data: { ...PROJECT, onboardingStatus: "In-Progress", accountArr: 250000 },
-      isLoading: false,
-      isError: false,
-    });
-    renderPage();
-    expect(screen.getByText("Account ARR")).toBeInTheDocument();
-    expect(screen.getByText("250,000")).toBeInTheDocument();
-  });
-
-  it("hides the Account ARR cell when onboarding is not applicable", () => {
-    mockUseGetProject.mockReturnValue({
-      data: { ...PROJECT, onboardingStatus: "Not-Applicable", accountArr: 250000 },
-      isLoading: false,
-      isError: false,
-    });
-    renderPage();
-    expect(screen.queryByText("Account ARR")).not.toBeInTheDocument();
-  });
-});

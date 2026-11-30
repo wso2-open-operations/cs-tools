@@ -469,13 +469,6 @@ export default function CsmProjectDetailPage(): JSX.Element {
                 </Typography>
               </ProjectMetaCell>
             )}
-            {onboardingEnabled && (
-              <ProjectMetaCell label="Account ARR">
-                <Typography variant="body2">
-                  {formatOnboardingPackagePrice(p.accountArr)}
-                </Typography>
-              </ProjectMetaCell>
-            )}
           </Box>
         </Card>
       )}
