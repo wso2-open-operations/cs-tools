@@ -23,7 +23,7 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 | Priority before standard | The consumer's free worker takes a priority message first and publishes its alerts as soon as they commit; the sweep takes priority rows first too |
 | Never lose an alert | ACK only after the rows commit AND `alert.created` is published; dedup on `(message_id, message_index)`; the row is the outbox and a sweep publishes what was missed or left undecided; claims on a lease; retries, then FAILED |
 | Raw body kept | `sre_alert.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
-| One incident : many alerts | `sre_alert.incident_id`; an open incident of the fingerprint takes later alerts, summed up in rolled-up work notes |
+| One incident : many alerts | `sre_alert.incident_id`; an open incident of the fingerprint created within `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (10 min) takes later alerts, each with a work note (or rolled up, when an interval is set) |
 | A problem that comes back | A re-fire within `ALERT_RELATED_INCIDENT_WINDOW` (2 min) of a resolve opens a new incident linked to the resolved one (`parent_incident_id`); it pages, nothing is reopened |
 | No duplicate incident | Per-fingerprint advisory lock; exact correlation-id lookup before every create |
 | Incidents like v1's | Same transforms and fingerprint (ported from alert-ingestion), same request mapping, correlation tag and creation note (from alert-core) |
@@ -70,8 +70,11 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   looks into the source, and never blocks or loops the queue.
 - **Open incident found by correlation tag.** alert-core's open incidents carry the same `[fp:<12>:<ms>]` tag, so
   during the overlap at cutover a v2 alert joins the incident v1 opened instead of paging again.
-- **Attach while the incident is open, capped by `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (24h).** Without a cap an incident
-  left open for days would swallow a new outage of the same fingerprint.
+- **One incident per fingerprint for a window, `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (10 min).** An open incident created
+  within the window takes the fingerprint's alerts; after it, a firing alert raises a new incident, as the team's design
+  asks (a configurable window of a few minutes). The cost: an outage that keeps firing pages again every window. A
+  longer window (24h was the first default) pages once per outage; without a cap an incident left open for days would
+  swallow a new outage of the same fingerprint.
 - **A re-fire after a resolve is a new, linked incident, never a reopen.** Within `ALERT_RELATED_INCIDENT_WINDOW` of an
   incident of the fingerprint being resolved or closed, the new incident gets it as its parent, as related cases do:
   the problem is back, so it pages, and the link keeps the history. A resolved incident is left as it is, because a
@@ -80,9 +83,9 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - **A firing alert already resolved by a later alert raises nothing.** Alerts of one fingerprint are not strictly
   ordered (retries, partitions), so a resolve can be decided first. Before creating, the processor looks for a
   resolving alert of the fingerprint received after the firing one; with one, the firing alert is IGNORED.
-- **Rolled-up work notes, at most one per `ALERT_WORK_NOTE_ROLLUP_INTERVAL` (5 min).** alert-core wrote a note per
-  repeat, which floods an incident in a storm. One alert still gets alert-core's note word for word; several get one
-  note with their counts. The note's alerts are marked in the fingerprint-locked transaction that writes it, so a
+- **A work note per repeat by default, rolled up when `ALERT_WORK_NOTE_ROLLUP_INTERVAL` is set.** `0`, the default,
+  writes alert-core's note word for word for every repeat, as v1 did. A storm then writes a note per duplicate; an
+  interval (5 min, say) sums the repeats in between into one note with their counts. The note's alerts are marked in the fingerprint-locked transaction that writes it, so a
   decision and the sweep never both note them.
 - **In entity-service.** The consumer needs a long-running process to hold long polls and renew locks, and the
   processor needs the database and the in-process incident service. A separate deployment of the same image with only

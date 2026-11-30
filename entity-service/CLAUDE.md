@@ -112,9 +112,9 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_SWEEP_INTERVAL` | no | `1m` | How often the sweep publishes alerts the consumer could not (unpublished for over a minute), retries that are due and alerts published but undecided for 5 minutes; it also runs at start |
 | `ALERT_PROCESSOR_CALLER_ID` | v2 | none | The `"user"` UUID alert-born incidents are raised by (alert-core's `CALLER_ID`) |
 | `ALERT_PROCESSOR_CONCURRENCY` | no | `4` | `alert.created` consumers per replica (1-16). `ALERT_CONSUMER_CONCURRENCY` + 2 (the sweep) + twice this must stay below `DB_POOL_MAX_CONNS` |
-| `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `24h` | How old an open incident may be and still take new alerts of its fingerprint; `0` is no limit |
+| `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `10m` | One incident per fingerprint for this window: an open incident created within it takes new alerts of its fingerprint; after it, a firing alert raises (and pages) a new incident. `0` is no limit |
 | `ALERT_RELATED_INCIDENT_WINDOW` | no | `2m` | How long after an incident of a fingerprint is resolved (or closed) a firing alert of it opens a new incident linked to it as its parent; it pages like any other. `0` links nothing; at most 7 days; a value that does not parse keeps the default |
-| `ALERT_WORK_NOTE_ROLLUP_INTERVAL` | no | `5m` | The least time between two work notes repeat alerts add to one open incident; the alerts in between are summed up in the next note. `0` writes a note for every alert; at most 24h; a value that does not parse keeps the default |
+| `ALERT_WORK_NOTE_ROLLUP_INTERVAL` | no | `0` | The least time between two work notes repeat alerts add to one open incident; the alerts in between are summed up in the next note. `0` (the default) writes a note for every alert, as alert-core did; at most 24h; a value that does not parse keeps the default |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
 | `CR_STRICT_VISIBILITY_FROM` | no | — | RFC 3339 instant **with a zone**: change requests created at or after it are visible to a customer only when designated to them; earlier ones are "legacy" and keep today's visibility. Unset/empty = no cutover, every change request is legacy (the safe default and the rollback; a WARN is logged at startup). An unparsable value refuses to start. Set once per environment at release and never move it — see "Customer visibility and the cutover" |
 | `MIGRATION_CASE_REPORT_HOLD_TAG` | no | `s_mig_hold` | Tag (ignoring case) for the weekly migration scan's "customer requested to hold" table |
@@ -504,9 +504,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   failure clears `published_on` and sets `next_attempt_on` (5 s doubling to 5 min); the next sweep after that
   republishes it; the 8th attempt, an unreadable alert or a create refused as invalid is FAILED (logged at ERROR).
   `processed_on` is `clock_timestamp()`, the decision's real end. No mute rules yet.
-- **Rolled-up work notes.** An ATTACHED alert waits (`noted_on` NULL) for a note. When the incident's last note from
-  its alerts (the creation note counts: the creating alert is recorded noted) is older than
-  `ALERT_WORK_NOTE_ROLLUP_INTERVAL`, one note sums up every waiting alert: alert-core's `BuildWorkNote` text word for
+- **Work notes.** By default (`ALERT_WORK_NOTE_ROLLUP_INTERVAL` `0`) every ATTACHED alert gets its own note at once,
+  alert-core's text. With an interval set they are rolled up: an ATTACHED alert waits (`noted_on` NULL) for a note.
+  When the incident's last note from its alerts (the creation note counts: the creating alert is recorded noted) is
+  older than `ALERT_WORK_NOTE_ROLLUP_INTERVAL`, one note sums up every waiting alert: alert-core's `BuildWorkNote` text word for
   word for one alert ("Duplicate" / "OK"), else the counts, first and last arrival and the newest alert. It is written
   through `UpdateIncident{WorkNotes}` (the system actor) and its alerts are marked noted in the same fingerprint-locked
   transaction, by the decision that makes it due or, for the alerts after a burst, by the sweep

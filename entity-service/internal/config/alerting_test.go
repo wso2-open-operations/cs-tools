@@ -164,12 +164,12 @@ func TestLoad_AlertingDefaults(t *testing.T) {
 		t.Errorf("version %q (enabled %v, live %v), want v1 with the pipeline off", c.AlertingVersion, c.AlertConsumerEnabled(), c.AlertProcessorLive())
 	}
 	if c.AlertConsumerConcurrency != 8 || c.AlertProcessorConcurrency != 4 ||
-		c.AlertSweepInterval != time.Minute || c.AlertProcessorMaxIncidentAge != 24*time.Hour {
-		t.Errorf("defaults = %d, %d, %s, %s; want 8, 4, 1m and 24h", c.AlertConsumerConcurrency, c.AlertProcessorConcurrency,
+		c.AlertSweepInterval != time.Minute || c.AlertProcessorMaxIncidentAge != 10*time.Minute {
+		t.Errorf("defaults = %d, %d, %s, %s; want 8, 4, 1m and 10m", c.AlertConsumerConcurrency, c.AlertProcessorConcurrency,
 			c.AlertSweepInterval, c.AlertProcessorMaxIncidentAge)
 	}
-	if c.AlertRelatedIncidentWindow != 2*time.Minute || c.AlertWorkNoteRollupInterval != 5*time.Minute {
-		t.Errorf("related incident window %s, work note roll-up interval %s; want 2m and 5m", c.AlertRelatedIncidentWindow, c.AlertWorkNoteRollupInterval)
+	if c.AlertRelatedIncidentWindow != 2*time.Minute || c.AlertWorkNoteRollupInterval != 0 {
+		t.Errorf("related incident window %s, work note roll-up interval %s; want 2m and 0 (a note per alert)", c.AlertRelatedIncidentWindow, c.AlertWorkNoteRollupInterval)
 	}
 	if c.AlertEventHubTopic != "alert-events" || c.AlertProcessorConsumerGroup != "entity-service-alert-processor" {
 		t.Errorf("topic %q, group %q; want alert-events and entity-service-alert-processor", c.AlertEventHubTopic, c.AlertProcessorConsumerGroup)
@@ -185,8 +185,8 @@ func TestLoad_AlertingSettings(t *testing.T) {
 	t.Setenv("ALERT_RELATED_INCIDENT_WINDOW", "0")
 	t.Setenv("ALERT_WORK_NOTE_ROLLUP_INTERVAL", "five minutes")
 	c := Load()
-	if c.AlertRelatedIncidentWindow != 0 || c.AlertWorkNoteRollupInterval != 5*time.Minute {
-		t.Errorf("related incident window %s (want 0, no link), roll-up interval %s (want the 5m default for a typo)",
+	if c.AlertRelatedIncidentWindow != 0 || c.AlertWorkNoteRollupInterval != 0 {
+		t.Errorf("related incident window %s (want 0, no link), roll-up interval %s (want the default, 0, for a typo)",
 			c.AlertRelatedIncidentWindow, c.AlertWorkNoteRollupInterval)
 	}
 	if c.AlertingVersion != AlertingVersionV2 || !c.AlertConsumerEnabled() || !c.AlertProcessorLive() {

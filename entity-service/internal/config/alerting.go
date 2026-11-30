@@ -107,15 +107,15 @@ type AlertingConfig struct {
 	// default 4).
 	AlertProcessorConcurrency int
 	// AlertProcessorMaxIncidentAge is how old an open incident may be and still take a new alert of its fingerprint
-	// (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 24h, 0 = no limit).
+	// (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 10m, 0 = no limit): one incident per fingerprint for this window.
 	AlertProcessorMaxIncidentAge time.Duration
 	// AlertRelatedIncidentWindow is how long after an incident of a fingerprint was resolved (or closed) a firing
 	// alert of it opens a new incident linked to it as its parent (ALERT_RELATED_INCIDENT_WINDOW, default 2m, 0 = no
 	// link, at most 7 days). It never holds a page back: the new incident pages as any other.
 	AlertRelatedIncidentWindow time.Duration
 	// AlertWorkNoteRollupInterval is the least time between two work notes repeat alerts add to one open incident;
-	// the alerts in between are summed up in the next note (ALERT_WORK_NOTE_ROLLUP_INTERVAL, default 5m, 0 = a note
-	// for every alert, at most 24h).
+	// the alerts in between are summed up in the next note (ALERT_WORK_NOTE_ROLLUP_INTERVAL, default 0 = a note for
+	// every alert, at most 24h).
 	AlertWorkNoteRollupInterval time.Duration
 }
 
@@ -137,9 +137,9 @@ func loadAlertingConfig() AlertingConfig {
 		AlertSweepInterval:              envDuration("ALERT_SWEEP_INTERVAL", time.Minute),
 		AlertProcessorCallerID:          strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
 		AlertProcessorConcurrency:       envIntInRange("ALERT_PROCESSOR_CONCURRENCY", 4, 1, maxAlertProcessorConcurrency),
-		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 24*time.Hour),
+		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 10*time.Minute),
 		AlertRelatedIncidentWindow:      envDurationOrZero("ALERT_RELATED_INCIDENT_WINDOW", 2*time.Minute),
-		AlertWorkNoteRollupInterval:     envDurationOrZero("ALERT_WORK_NOTE_ROLLUP_INTERVAL", 5*time.Minute),
+		AlertWorkNoteRollupInterval:     envDurationOrZero("ALERT_WORK_NOTE_ROLLUP_INTERVAL", 0),
 	}
 }
 
