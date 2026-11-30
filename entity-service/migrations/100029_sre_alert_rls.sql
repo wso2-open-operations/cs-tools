@@ -14,14 +14,14 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- Row-level security on the SRE alert table (migration 0308): internal only. The alert consumer, sweep and processor
+-- Row-level security on the SRE alert table, sre_alert (migration 0308): internal only. The alert consumer, sweep and processor
 -- run under the system identity; nobody else reads or writes alert rows. Safe to run again.
 SET lock_timeout = '5s';
 BEGIN;
-ALTER TABLE alert ENABLE ROW LEVEL SECURITY;
-ALTER TABLE alert FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS alert_internal_only ON alert;
-CREATE POLICY alert_internal_only ON alert FOR ALL
+ALTER TABLE sre_alert ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sre_alert FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS sre_alert_internal_only ON sre_alert;
+CREATE POLICY sre_alert_internal_only ON sre_alert FOR ALL
   USING ((SELECT current_setting('app.is_internal', true) = 'true'))
   WITH CHECK ((SELECT current_setting('app.is_internal', true) = 'true'));
 COMMIT;

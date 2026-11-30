@@ -46,7 +46,7 @@ func newAlertIntegrationPool(t *testing.T) *pgxpool.Pool {
 	t.Cleanup(pool.Close)
 	// Row-level security hides the table from anyone but the system identity, so cleanup runs as it too.
 	clean := func() {
-		if _, err := NewScoped(pool).Exec(WithSystemIdentity(ctx), `DELETE FROM alert WHERE message_id LIKE 'it-alert-%'`); err != nil {
+		if _, err := NewScoped(pool).Exec(WithSystemIdentity(ctx), `DELETE FROM sre_alert WHERE message_id LIKE 'it-alert-%'`); err != nil {
 			t.Fatalf("clean: %v", err)
 		}
 	}
@@ -93,7 +93,7 @@ func TestAlertRepositoryIntegration_KeepsRawBodiesAndErrorRows(t *testing.T) {
 		t.Fatalf("InsertAlerts = %d, %v; want 3", n, err)
 	}
 
-	rows, err := NewScoped(pool).Query(ctx, `SELECT id, status, raw_body IS NOT NULL, source IS NULL, fingerprint FROM alert WHERE message_id LIKE 'it-alert-%' ORDER BY id`)
+	rows, err := NewScoped(pool).Query(ctx, `SELECT id, status, raw_body IS NOT NULL, source IS NULL, fingerprint FROM sre_alert WHERE message_id LIKE 'it-alert-%' ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestAlertRepositoryIntegration_KeepsRawBodiesAndErrorRows(t *testing.T) {
 		t.Fatalf("rows = %+v; want two NEW alerts with the body on the first only, and an ERROR row with no source or fingerprint", got)
 	}
 	var raw []byte
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body FROM alert WHERE id = 'ALT900000003'`).Scan(&raw); err != nil || string(raw) != "x\x00y" {
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body FROM sre_alert WHERE id = 'ALT900000003'`).Scan(&raw); err != nil || string(raw) != "x\x00y" {
 		t.Fatalf("raw body = %q (%v), want the NUL byte kept", raw, err)
 	}
 }
@@ -166,7 +166,7 @@ func TestAlertRepositoryIntegration_NotVisibleWithoutInternalIdentity(t *testing
 		t.Fatal(err)
 	}
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM alert WHERE message_id LIKE 'it-alert-%'`).Scan(&n); err != nil || n != 0 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sre_alert WHERE message_id LIKE 'it-alert-%'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("rows visible without the internal identity = %d (%v), want 0", n, err)
 	}
 }

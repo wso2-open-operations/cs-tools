@@ -14,15 +14,17 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- SRE alerts v2: the alert table. The queue consumer stores every alert it receives here, one row per alert in a
+-- SRE alerts v2: the sre_alert table. The queue consumer stores every alert it receives here, one row per alert in a
 -- message (or one error row for a message it could not read), and acknowledges the queue message only after the rows
--- commit. The row is also the outbox of alert.created (published_on) and carries the alert processor's outcome.
+-- commit and their alert.created is published. The row is also the outbox of alert.created (published_on) and carries the alert processor's outcome.
+-- Its own name, sre_alert: an earlier pipeline's table called alert exists in some environments, and this file must
+-- never touch it.
 -- Safe to run again.
 SET lock_timeout = '5s';
 
-CREATE SEQUENCE IF NOT EXISTS alert_seq AS BIGINT START 1;
+CREATE SEQUENCE IF NOT EXISTS sre_alert_seq AS BIGINT START 1;
 
-CREATE TABLE IF NOT EXISTS alert (
+CREATE TABLE IF NOT EXISTS sre_alert (
     id                 TEXT        PRIMARY KEY,
     -- The source route the gateway named (prometheus, azure, aws, ...); NULL only on an error row that named none.
     source             TEXT,
@@ -61,61 +63,58 @@ CREATE TABLE IF NOT EXISTS alert (
     noted_on           TIMESTAMPTZ,
     shadow_decision    TEXT,
     shadow_incident_id UUID,
-    CONSTRAINT alert_message_key UNIQUE (message_id, message_index),
-    CONSTRAINT alert_raw_body_first_row CHECK ((message_index = 0) = (raw_body IS NOT NULL)),
-    CONSTRAINT alert_status_check CHECK (status IN ('NEW', 'ERROR', 'PROCESSED', 'SHADOWED', 'FAILED')),
-    CONSTRAINT alert_error_row_check CHECK ((status = 'ERROR') = (error_reason IS NOT NULL)),
-    CONSTRAINT alert_readable_row_check CHECK (error_reason IS NOT NULL OR (alert IS NOT NULL AND fingerprint IS NOT NULL))
+    CONSTRAINT sre_alert_message_key UNIQUE (message_id, message_index),
+    CONSTRAINT sre_alert_raw_body_first_row CHECK ((message_index = 0) = (raw_body IS NOT NULL)),
+    CONSTRAINT sre_alert_status_check CHECK (status IN ('NEW', 'ERROR', 'PROCESSED', 'SHADOWED', 'FAILED')),
+    CONSTRAINT sre_alert_error_row_check CHECK ((status = 'ERROR') = (error_reason IS NOT NULL)),
+    CONSTRAINT sre_alert_readable_row_check CHECK (error_reason IS NOT NULL OR (alert IS NOT NULL AND fingerprint IS NOT NULL))
 );
 
--- A database that ran an earlier version of this file (local ones only: it was never applied anywhere shared) gets the
--- columns and checks added since. Dropping and adding the checks keeps a second run harmless.
-ALTER TABLE alert ADD COLUMN IF NOT EXISTS decision TEXT;
-ALTER TABLE alert ADD COLUMN IF NOT EXISTS noted_on TIMESTAMPTZ;
-ALTER TABLE alert DROP CONSTRAINT IF EXISTS alert_shadow_decision_check;
-ALTER TABLE alert ADD CONSTRAINT alert_shadow_decision_check
+-- The decision checks are replaced, not created inline, so a second run of this file leaves them as written here.
+ALTER TABLE sre_alert DROP CONSTRAINT IF EXISTS sre_alert_shadow_decision_check;
+ALTER TABLE sre_alert ADD CONSTRAINT sre_alert_shadow_decision_check
     CHECK (shadow_decision IN ('WOULD_CREATE', 'WOULD_ATTACH', 'WOULD_RELATE', 'WOULD_IGNORE'));
-ALTER TABLE alert DROP CONSTRAINT IF EXISTS alert_decision_check;
-ALTER TABLE alert ADD CONSTRAINT alert_decision_check CHECK (decision IN ('CREATED', 'ATTACHED', 'RELATED', 'IGNORED'));
+ALTER TABLE sre_alert DROP CONSTRAINT IF EXISTS sre_alert_decision_check;
+ALTER TABLE sre_alert ADD CONSTRAINT sre_alert_decision_check CHECK (decision IN ('CREATED', 'ATTACHED', 'RELATED', 'IGNORED'));
 
 -- What the sweep publishes next: waiting alerts not yet published, priority tier first, then oldest.
-CREATE INDEX IF NOT EXISTS alert_unpublished_idx ON alert (tier DESC, id)
+CREATE INDEX IF NOT EXISTS sre_alert_unpublished_idx ON sre_alert (tier DESC, id)
     WHERE processed_on IS NULL AND error_reason IS NULL AND published_on IS NULL;
 -- Published and still undecided: the stale sweep.
-CREATE INDEX IF NOT EXISTS alert_in_flight_idx ON alert (published_on)
+CREATE INDEX IF NOT EXISTS sre_alert_in_flight_idx ON sre_alert (published_on)
     WHERE processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL;
 -- An incident's alerts.
-CREATE INDEX IF NOT EXISTS alert_incident_id_idx ON alert (incident_id) WHERE incident_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sre_alert_incident_id_idx ON sre_alert (incident_id) WHERE incident_id IS NOT NULL;
 -- A fingerprint's alerts by arrival: is there a resolving alert received after this firing one?
-CREATE INDEX IF NOT EXISTS alert_fingerprint_received_idx ON alert (fingerprint, received_on) WHERE error_reason IS NULL;
+CREATE INDEX IF NOT EXISTS sre_alert_fingerprint_received_idx ON sre_alert (fingerprint, received_on) WHERE error_reason IS NULL;
 -- Attached alerts no work note covers yet, per incident: the next rolled-up note's alerts.
-CREATE INDEX IF NOT EXISTS alert_pending_note_idx ON alert (incident_id) WHERE noted_on IS NULL AND decision = 'ATTACHED';
+CREATE INDEX IF NOT EXISTS sre_alert_pending_note_idx ON sre_alert (incident_id) WHERE noted_on IS NULL AND decision = 'ATTACHED';
 -- An incident's last work note from its alerts.
-CREATE INDEX IF NOT EXISTS alert_incident_noted_idx ON alert (incident_id, noted_on) WHERE noted_on IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sre_alert_incident_noted_idx ON sre_alert (incident_id, noted_on) WHERE noted_on IS NOT NULL;
 -- The newest messages that could not be read, for whoever looks into a source.
-CREATE INDEX IF NOT EXISTS alert_error_idx ON alert (received_on DESC) WHERE error_reason IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sre_alert_error_idx ON sre_alert (received_on DESC) WHERE error_reason IS NOT NULL;
 
 -- The rows carry their own outcome and are written only by the consumer, the sweep and the processor, so the alert
 -- table is left out of the field-level audit log (where that log is installed).
 DO $$
 BEGIN
     IF to_regprocedure('exclude_from_audit(text, text, text)') IS NOT NULL THEN
-        PERFORM exclude_from_audit(current_schema(), 'alert',
+        PERFORM exclude_from_audit(current_schema(), 'sre_alert',
             'SRE alert queue table: written by the alert consumer, sweep and processor only; rows carry their own outcome');
     END IF;
 END $$;
 
-COMMENT ON TABLE alert IS 'SRE alerts v2: every alert the queue consumer stored, the outbox of alert.created, and the alert processor''s outcome.';
-COMMENT ON COLUMN alert.status IS
+COMMENT ON TABLE sre_alert IS 'SRE alerts v2: every alert the queue consumer stored, the outbox of alert.created, and the alert processor''s outcome.';
+COMMENT ON COLUMN sre_alert.status IS
     'NEW: waiting for the processor. ERROR: the message could not be read (error_reason, error); never processed. '
     'PROCESSED: linked to its incident (incident_id), or a resolving alert with no open incident. '
     'SHADOWED: hybrid mode recorded shadow_decision and raised nothing. FAILED: gave up after repeated errors (last_error).';
-COMMENT ON COLUMN alert.published_on IS
+COMMENT ON COLUMN sre_alert.published_on IS
     'When the consumer or the sweep took this waiting alert to publish alert.created. NULL with processed_on NULL: still to publish '
     '(new, or a failed attempt waiting for next_attempt_on).';
-COMMENT ON COLUMN alert.decision IS
+COMMENT ON COLUMN sre_alert.decision IS
     'What v2 did: CREATED (a new incident), ATTACHED (joined the open incident), RELATED (a new incident linked to the '
     'one of the fingerprint resolved within ALERT_RELATED_INCIDENT_WINDOW), IGNORED (raised nothing). NULL until decided, and in hybrid.';
-COMMENT ON COLUMN alert.noted_on IS
+COMMENT ON COLUMN sre_alert.noted_on IS
     'When a work note on the incident covered this alert: the creation note, or the rolled-up note of repeats '
     '(at most one per ALERT_WORK_NOTE_ROLLUP_INTERVAL). NULL with decision ATTACHED: waiting for the next note.';

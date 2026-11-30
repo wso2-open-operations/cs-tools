@@ -95,7 +95,7 @@ up() {
   log "copying csm_platform to $DB and applying the alert migrations"
   psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"
   "${COMPOSE[@]}" exec -T postgres sh -c "pg_dump -U postgres --no-owner --no-privileges csm_platform | psql -q -U postgres -d $DB" >/dev/null 2>&1
-  psql_db -d "$DB" -c "DROP TABLE IF EXISTS alert CASCADE" -c "DROP SEQUENCE IF EXISTS alert_seq"
+  psql_db -d "$DB" -c "DROP TABLE IF EXISTS sre_alert CASCADE" -c "DROP SEQUENCE IF EXISTS sre_alert_seq"
   for f in 0308_sre_alert.sql 0309_incident_open_alert_correlation_idx.sql 0310_incident_resolved_alert_correlation_idx.sql 100029_sre_alert_rls.sql; do
     psql_db -d "$DB" < "entity-service/migrations/$f" 2>&1 | grep -v 'NOTICE' || true
   done

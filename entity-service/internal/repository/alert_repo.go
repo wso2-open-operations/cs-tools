@@ -38,11 +38,11 @@ type AlertRepository interface {
 // alertIDFormat turns a sequence value into an alert id.
 const alertIDFormat = "ALT%09d"
 
-const reserveAlertIDsQuery = `SELECT nextval('alert_seq') FROM generate_series(1, $1)`
+const reserveAlertIDsQuery = `SELECT nextval('sre_alert_seq') FROM generate_series(1, $1)`
 
 // insertAlertsQuery stores the rows in one statement. An error row is stored as ERROR, so NEW counts only alerts the
 // processor will take.
-const insertAlertsQuery = `INSERT INTO alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
+const insertAlertsQuery = `INSERT INTO sre_alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
                    error_reason, error, received_on, status)
 SELECT a.*, CASE WHEN a.error_reason IS NULL THEN 'NEW' ELSE 'ERROR' END
 FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bytea[],

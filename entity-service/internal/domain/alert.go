@@ -51,7 +51,7 @@ type NewAlert struct {
 	ReceivedOn  time.Time
 }
 
-// Alert statuses (alert.status, migration 0308). NEW waits for the alert processor; ERROR is a message that could not
+// Alert statuses (sre_alert.status, migration 0308). NEW waits for the alert processor; ERROR is a message that could not
 // be read, which the processor never takes; the rest are the processor's final outcomes.
 const (
 	AlertStatusNew       = "NEW"

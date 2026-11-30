@@ -489,7 +489,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   outage keeps messages in the queues instead of using up their delivery count; a success closes it. An error row
   needs no publish and is completed at once. Rows the database refuses become one `StoreRefused` error row, and only
   if even that is refused is the message dead-lettered.
-- **Store** (`repository/alert_repo.go`, migrations 0308, 100029). `alert` is internal only (RLS); every reader and
+- **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
   writer uses the system identity. The stored message id is `<queue>/<message id>`, unique with the alert's index, so a
   redelivery stores nothing.
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
@@ -503,7 +503,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
   migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the
   alert it names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and
-  skipped. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alert.decision`:
+  skipped. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
      the alert (ATTACHED);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
@@ -527,7 +527,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`AlertProcessor.FlushWorkNotes`, every pass, 50 incidents at most). A failed write leaves them for the next sweep;
   a note the incident refuses (gone, invalid) is dropped. The note commits in the incident service's own transaction,
   so a crash between it and the alert transaction's commit writes it again on the next pass.
-- **Not audited.** 0308 excludes `alert` from the audit log; its rows carry their own outcome.
+- **Not audited.** 0308 excludes `sre_alert` from the audit log; its rows carry their own outcome.
 
 Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`
 (service, fakes),
