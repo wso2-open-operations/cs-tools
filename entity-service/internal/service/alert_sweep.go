@@ -167,21 +167,10 @@ func publishAlertEvents(ctx context.Context, producer AlertEventProducer, outbox
 	return len(alerts), nil
 }
 
-// publishAlertCreated sends one alert.created, keyed by fingerprint. The payload carries the whole transformed alert
-// with its message's raw payload, so the processor decides from the event without reading the alert back.
+// publishAlertCreated sends one alert.created, keyed by fingerprint. The payload is the transformed alert itself with
+// its message's raw payload, so the processor decides from the event without reading the alert back.
 func publishAlertCreated(ctx context.Context, producer AlertEventProducer, alert domain.AlertToPublish) error {
-	body, err := alertEventBody(alert)
-	if err != nil {
-		return err
-	}
-	payload, err := json.Marshal(events.AlertCreatedPayload{
-		AlertID:     alert.ID,
-		Fingerprint: alert.Fingerprint,
-		Tier:        string(alert.Tier),
-		ReceivedOn:  alert.ReceivedOn.UTC().Format(time.RFC3339Nano),
-		Source:      alert.Source,
-		Alert:       body,
-	})
+	payload, err := alertEventBody(alert)
 	if err != nil {
 		return err
 	}

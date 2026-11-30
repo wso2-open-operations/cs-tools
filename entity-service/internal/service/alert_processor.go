@@ -137,23 +137,16 @@ func (p *AlertProcessor) HandleEvent(ctx context.Context, value []byte) error {
 		slog.WarnContext(ctx, "alert processor: skipping an event that is not alert.created", "type", env.Type)
 		return nil
 	}
-	var payload events.AlertCreatedPayload
-	if err := json.Unmarshal(env.Payload, &payload); err != nil {
-		slog.WarnContext(ctx, "alert processor: skipping an alert event whose payload cannot be read", "alertId", env.EntityID, "err", err)
-		return nil
+	// The payload is the transformed alert, which always has its raw payload. An event from a build that only named
+	// the alert has none: the alert stays published and undecided, so the sweep sends it again in this shape once stale.
+	var alert struct {
+		RawPayload string `json:"raw_payload"`
 	}
-	if len(payload.Alert) == 0 {
-		// An event from a build that did not carry the alert. The alert stays published and undecided, so the sweep
-		// sends it again, with the alert, once it counts as stale.
+	if err := json.Unmarshal(env.Payload, &alert); err != nil || alert.RawPayload == "" {
 		slog.InfoContext(ctx, "alert processor: skipping an alert event without the alert; the sweep publishes it again", "alertId", env.EntityID)
 		return nil
 	}
-	receivedOn, err := time.Parse(time.RFC3339Nano, payload.ReceivedOn)
-	if err != nil {
-		slog.WarnContext(ctx, "alert processor: skipping an alert event with an unreadable receivedOn", "alertId", env.EntityID, "err", err)
-		return nil
-	}
-	attempts, ok, err := p.repo.ClaimAlert(ctx, env.EntityID, p.cfg.Owner, alertClaimLease)
+	claimed, ok, err := p.repo.ClaimAlert(ctx, env.EntityID, p.cfg.Owner, alertClaimLease)
 	if err != nil {
 		return err
 	}
@@ -161,10 +154,8 @@ func (p *AlertProcessor) HandleEvent(ctx context.Context, value []byte) error {
 		slog.DebugContext(ctx, "alert processor: nothing left to decide for this event", "alertId", env.EntityID)
 		return nil
 	}
-	p.handle(ctx, domain.ClaimedAlert{
-		ID: env.EntityID, Source: payload.Source, Alert: payload.Alert, Fingerprint: payload.Fingerprint,
-		Tier: domain.AlertTier(payload.Tier), ReceivedOn: receivedOn, Attempts: attempts,
-	})
+	claimed.Alert = env.Payload
+	p.handle(ctx, claimed)
 	return nil
 }
 

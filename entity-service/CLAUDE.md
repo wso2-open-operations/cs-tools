@@ -473,8 +473,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
   (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
-  5 ms batch wait (`eventbus.PromptBatchTimeout`), and carries the alert id, fingerprint, tier, receive time, source and
-  the whole transformed alert with its message's raw body as `raw_payload` (the topic keeps these payloads for its
+  5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the transformed alert itself with its message's raw
+  body as `raw_payload`, and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
   retention). A message of N alerts sends its raw body N times. The sweep is the safety net
   behind the consumer: at start and every `ALERT_SWEEP_INTERVAL` it returns to the outbox alerts published over 5
   minutes ago that are undecided and unclaimed, then publishes, 50 at a time and priority first, alerts never
@@ -483,7 +483,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
   migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the
   alert it names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and
-  skipped. The claim returns only the attempt count: the alert is decided from the event's own copy, not read back. An
+  skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
+  decided from the event's copy, not read back. An
   event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
   it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes

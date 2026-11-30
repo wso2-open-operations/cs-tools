@@ -112,7 +112,7 @@ func (p *fakeAlertProducer) ids() []string {
 }
 
 func toPublish(id, fingerprint string, tier domain.AlertTier) domain.AlertToPublish {
-	return domain.AlertToPublish{ID: id, Source: "azure", Alert: json.RawMessage(`{"service":"svc","metric_name":"cpu","source":"Azure"}`),
+	return domain.AlertToPublish{ID: id, Alert: json.RawMessage(`{"service":"svc","metric_name":"cpu","source":"Azure"}`),
 		RawBody: []byte(`{"raw":"` + id + `"}`), Fingerprint: fingerprint, Tier: tier, ReceivedOn: testAlertReceivedOn}
 }
 
@@ -137,13 +137,14 @@ func TestPublishAlertEvents_InOrderKeyedByFingerprintWithTheAlert(t *testing.T) 
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload["alertId"] != "ALT000000001" || payload["tier"] != "high" || payload["fingerprint"] != "fp-a" || payload["source"] != "azure" {
-		t.Errorf("payload = %v, want the alert id, tier, fingerprint and source", payload)
+	// The payload is the transformed alert itself, with its message's raw body as raw_payload; the id is the envelope's.
+	if env.EntityID != "ALT000000001" || payload["service"] != "svc" || payload["metric_name"] != "cpu" || payload["raw_payload"] != `{"raw":"ALT000000001"}` {
+		t.Errorf("entity %q, payload = %v; want the alert id and the stored alert with its raw payload", env.EntityID, payload)
 	}
-	// The whole transformed alert travels, with its message's raw body as raw_payload, so the processor needs no read.
-	alert, _ := payload["alert"].(map[string]any)
-	if alert["service"] != "svc" || alert["metric_name"] != "cpu" || alert["raw_payload"] != `{"raw":"ALT000000001"}` {
-		t.Errorf("payload alert = %v, want the stored alert with its raw payload", payload["alert"])
+	for _, key := range []string{"alertId", "fingerprint", "tier", "receivedOn", "alert"} {
+		if _, ok := payload[key]; ok {
+			t.Errorf("payload has %q; it must be the alert alone", key)
+		}
 	}
 }
 

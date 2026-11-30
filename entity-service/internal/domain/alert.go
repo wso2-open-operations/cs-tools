@@ -141,7 +141,6 @@ type AlertNoteDue struct {
 // carries: the transformed alert as stored and its message's raw body.
 type AlertToPublish struct {
 	ID          string
-	Source      string
 	Alert       json.RawMessage
 	RawBody     []byte
 	Fingerprint string

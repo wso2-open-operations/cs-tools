@@ -35,9 +35,9 @@ var ErrAlertClaimLost = errors.New("alert claim lost")
 // records what was decided.
 type AlertProcessorRepository interface {
 	// ClaimAlert claims alert id for owner, for lease, when it is still waiting, published, due and not claimed by
-	// anyone else, and returns its failed attempts so far; false (and no error) when the event has nothing left to
-	// decide. The alert itself comes with the event, so the claim reads nothing else back.
-	ClaimAlert(ctx context.Context, id, owner string, lease time.Duration) (attempts int, ok bool, err error)
+	// anyone else; false (and no error) when the event has nothing left to decide. The claimed alert has its
+	// fingerprint, tier, receive time and attempts, read back by the claim itself; its alert body comes with the event.
+	ClaimAlert(ctx context.Context, id, owner string, lease time.Duration) (domain.ClaimedAlert, bool, error)
 	// WithFingerprintLock runs fn in one transaction holding a lock on the fingerprint, so one fingerprint is decided by one worker at a time.
 	WithFingerprintLock(ctx context.Context, fingerprint string, fn func(AlertFingerprintTx) error) error
 	// RecordFailure counts a failed attempt; failed makes it final (FAILED), else the alert goes back to the outbox and
@@ -79,7 +79,7 @@ const claimAlertQuery = `UPDATE sre_alert SET claimed_by = $2, claim_expires_on 
 WHERE id = $1 AND processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL
   AND (next_attempt_on IS NULL OR next_attempt_on <= now())
   AND (claim_expires_on IS NULL OR claim_expires_on < now())
-RETURNING attempts`
+RETURNING id, fingerprint, tier, received_on, attempts`
 
 // openIncidentByTagPrefixQuery repeats idx_incident_open_alert_correlation's predicate (migration 0309) word for word,
 // so the planner reads the small partial index instead of the incident table.
@@ -181,16 +181,23 @@ func NewAlertProcessorRepository(db *Scoped) AlertProcessorRepository {
 	return &alertProcessorRepository{db: db}
 }
 
-func (r *alertProcessorRepository) ClaimAlert(ctx context.Context, id, owner string, lease time.Duration) (int, bool, error) {
-	var attempts int
-	err := r.db.QueryRow(ctx, claimAlertQuery, id, owner, lease.Seconds()).Scan(&attempts)
+func (r *alertProcessorRepository) ClaimAlert(ctx context.Context, id, owner string, lease time.Duration) (domain.ClaimedAlert, bool, error) {
+	var a domain.ClaimedAlert
+	var fingerprint *string
+	var tier string
+	err := r.db.QueryRow(ctx, claimAlertQuery, id, owner, lease.Seconds()).
+		Scan(&a.ID, &fingerprint, &tier, &a.ReceivedOn, &a.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
+		return domain.ClaimedAlert{}, false, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("claim alert: %w", err)
+		return domain.ClaimedAlert{}, false, fmt.Errorf("claim alert: %w", err)
 	}
-	return attempts, true, nil
+	if fingerprint != nil {
+		a.Fingerprint = *fingerprint
+	}
+	a.Tier = domain.AlertTier(tier)
+	return a, true, nil
 }
 
 func (r *alertProcessorRepository) WithFingerprintLock(ctx context.Context, fingerprint string, fn func(AlertFingerprintTx) error) error {
