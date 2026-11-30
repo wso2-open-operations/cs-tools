@@ -744,6 +744,11 @@ type AccountDetail struct {
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle mirrors AccountView.LifeCycle.
 	LifeCycle *string `json:"lifeCycle"`
+	// Arr is the account's current ARR (Salesforce Account.ARR_Now__c), no
+	// currency attached. Commercial data: set only for internal callers reading
+	// through an internal portal, null for everyone else and when the account has
+	// not been synced. Postgres data source only.
+	Arr *float64 `json:"arr"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
@@ -1601,10 +1606,6 @@ type ProjectDetailsView struct {
 	// with no priced onboarding line. It is a bare number because the stored
 	// line has no currency. Postgres data sources only; nil on ServiceNow.
 	OnboardingPackagePrice *float64 `json:"onboardingPackagePrice"`
-	// AccountArr is the project's account's current ARR (Salesforce
-	// Account.ARR_Now__c). Internal callers only, like OnboardingPackagePrice;
-	// nil when not synced. Bare number: its currency is not yet confirmed.
-	AccountArr *float64 `json:"accountArr"`
 	// VerificationEnabled gates the Pending Verification feature for this
 	// project -- see domain.Project.VerificationEnabled's own doc comment.
 	VerificationEnabled bool `json:"verificationEnabled"`

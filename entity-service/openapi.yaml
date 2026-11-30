@@ -26526,6 +26526,15 @@ components:
           description: >-
             The account's life cycle (Salesforce account status), e.g. Customer, Prospect,
             Partner, Lost Customer, Lost Prospect. Always null on the ServiceNow data source.
+        arr:
+          type: number
+          nullable: true
+          description: >-
+            The account's current annual recurring revenue (Salesforce
+            Account.ARR_Now__c), as last synced. Internal callers only (null for a
+            customer, including WSO2 staff reading through the customer portal).
+            Null when not synced, and always null on the ServiceNow data source. A
+            bare number: its currency is not yet confirmed.
 
     SearchAccountsResponse:
       type: object
@@ -26992,14 +27001,6 @@ components:
             onboarding-enabled projects have one.
           allOf:
             - $ref: '#/components/schemas/PersonRef'
-        accountArr:
-          type: number
-          nullable: true
-          description: >
-            The project's account's current annual recurring revenue (Salesforce
-            Account.ARR_Now__c), as last synced. Internal callers only (null for a
-            customer, including WSO2 staff reading through the customer portal).
-            Null when not synced. A bare number: its currency is not yet confirmed.
         onboardingPackagePrice:
           type: number
           nullable: true
