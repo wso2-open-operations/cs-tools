@@ -608,6 +608,7 @@ func mapSalesEntityCustomer(ctx context.Context, cust salesentity.Customer) doma
 		AccountVertical:    bounded("account_vertical", cust.AccountVertical),
 		LostReasonCategory: bounded("lost_reason_category", cust.LostReasonCategory),
 		DeactivationDate:   salesforceDate(ctx, cust.ID, "deactivation_date", cust.DeactivationDate),
+		ArrNow:             cust.ArrNow,
 
 		PrimaryPartnerSfID: bounded("primary_partner_sf_id", cust.PrimaryPartnerAccountID),
 	}

@@ -362,11 +362,23 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 			return fmt.Errorf("upsert account from salesforce: insert: %w", err)
 		}
 	}
+	// ARR is written apart from the big upsert so all three paths (update,
+	// link by number, insert) share one statement and the column lists above
+	// stay as they are. It is a plain assignment: nil clears it.
+	if _, err := q.Exec(ctx, writeAccountArrQuery, row.SfID, row.ArrNow); err != nil {
+		return fmt.Errorf("upsert account from salesforce: write arr: %w", err)
+	}
 	if _, err := upsertSalesforceIngestState(ctx, q, state); err != nil {
 		return fmt.Errorf("upsert account from salesforce: %w", err)
 	}
 	return nil
 }
+
+// writeAccountArrQuery stores Salesforce's current ARR on every copy of the
+// sf_id (a duplicate sf_id row is possible, see upsertAccountFromSalesforce).
+const writeAccountArrQuery = `
+	UPDATE account SET arr = $2, arr_synced_at = now()
+	WHERE sf_id = $1 AND deleted_on IS NULL`
 
 // lockAccountSfID takes the per-sf_id transaction lock the upsert and the
 // soft delete share, so a DELETED and an UPDATED for the same account apply

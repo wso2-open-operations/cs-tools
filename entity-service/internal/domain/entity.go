@@ -887,6 +887,8 @@ type SalesforceAccountUpsert struct {
 	AccountVertical             *string
 	LostReasonCategory          *string
 	DeactivationDate            *time.Time
+	// ArrNow is the account's current ARR (Account.ARR_Now__c); nil clears it.
+	ArrNow *float64
 }
 
 // Salesforce Project_Contact__c states, as stored in Salesforce State__c and
