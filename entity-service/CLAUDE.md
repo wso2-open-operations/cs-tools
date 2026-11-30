@@ -475,7 +475,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
   5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the transformed alert itself with its message's raw
   body as `raw_payload`, and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
-  retention). A message of N alerts sends its raw body N times. The sweep is the safety net
+  retention). A message of N alerts sends its raw body N times. The value is encoded without HTML escaping and kept
+  within 900 KiB (`maxAlertEventBytes`, under Event Hubs' 1 MiB): a larger one has `raw_payload` cut on a character
+  boundary, the whole body staying in `raw_body`. An alert whose event cannot be built is logged and skipped, never
+  holding up the alerts after it; only a failed publish stops the batch. The sweep is the safety net
   behind the consumer: at start and every `ALERT_SWEEP_INTERVAL` it returns to the outbox alerts published over 5
   minutes ago that are undecided and unclaimed, then publishes, 50 at a time and priority first, alerts never
   published and older than a minute (a crash between the commit and the publish) and alerts whose retry is due. No

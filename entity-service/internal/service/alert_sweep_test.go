@@ -17,14 +17,18 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 )
@@ -148,15 +152,51 @@ func TestPublishAlertEvents_InOrderKeyedByFingerprintWithTheAlert(t *testing.T) 
 	}
 }
 
-func TestPublishAlertEvents_RefusesAnAlertThatCannotBeRead(t *testing.T) {
+// An alert whose event cannot be built is skipped, and never holds up the alerts after it.
+func TestPublishAlertEvents_SkipsAnAlertThatCannotBeBuilt(t *testing.T) {
 	producer, outbox := &fakeAlertProducer{}, &fakeOutbox{}
-	bad := toPublish("ALT000000001", "fp-a", domain.AlertTierHigh)
+	bad := toPublish("ALT000000002", "fp-a", domain.AlertTierHigh)
 	bad.Alert = json.RawMessage(`not json`)
-	if n, err := publishAlertEvents(context.Background(), producer, outbox, []domain.AlertToPublish{bad}); err == nil || n != 0 {
-		t.Fatalf("publishAlertEvents = %d, %v; want 0 and an error, with nothing published", n, err)
+	n, err := publishAlertEvents(context.Background(), producer, outbox, []domain.AlertToPublish{
+		toPublish("ALT000000001", "fp-a", domain.AlertTierHigh), bad, toPublish("ALT000000003", "fp-b", domain.AlertTierHigh)})
+	if err != nil || n != 2 {
+		t.Fatalf("publishAlertEvents = %d, %v; want 2, nil", n, err)
 	}
-	if len(producer.published) != 0 || !slices.Equal(outbox.unmarked, []string{"ALT000000001"}) {
-		t.Errorf("published %d, unmarked %v; want nothing published and the alert given back", len(producer.published), outbox.unmarked)
+	if got := producer.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000003"}) || len(outbox.unmarked) != 0 {
+		t.Errorf("published %v, unmarked %v; want the two good alerts and nothing given back", got, outbox.unmarked)
+	}
+}
+
+// < > & are not HTML-escaped, so a body of them does not grow sixfold; one that is still too big is cut to fit.
+func TestAlertEventValue_StaysUnderTheEventHubLimit(t *testing.T) {
+	read := func(t *testing.T, value []byte) string {
+		t.Helper()
+		var env events.Envelope
+		var a model.Alert
+		if err := json.Unmarshal(value, &env); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(env.Payload, &a); err != nil {
+			t.Fatal(err)
+		}
+		return a.RawPayload
+	}
+	angles := toPublish("ALT000000001", "fp", domain.AlertTierHigh)
+	angles.RawBody = []byte(strings.Repeat("<", 180_000))
+	value, err := alertEventValue(angles)
+	if err != nil || len(value) > maxAlertEventBytes || read(t, value) != string(angles.RawBody) || bytes.Contains(value, []byte(`\u003c`)) {
+		t.Fatalf("event of %d bytes (%v); want the whole body, unescaped, within %d", len(value), err, maxAlertEventBytes)
+	}
+
+	// Control characters still take six bytes each: 192 KiB of them is cut to fit, on a character boundary.
+	control := toPublish("ALT000000002", "fp", domain.AlertTierHigh)
+	control.RawBody = []byte(strings.Repeat(strings.Repeat("\x01", 10)+"é", 192*1024/12))
+	value, err = alertEventValue(control)
+	if err != nil || len(value) > maxAlertEventBytes {
+		t.Fatalf("event of %d bytes (%v); want it cut to within %d", len(value), err, maxAlertEventBytes)
+	}
+	if got := read(t, value); got == "" || !strings.HasPrefix(string(control.RawBody), got) || len(got) >= len(control.RawBody) || !utf8.ValidString(got) {
+		t.Fatalf("raw payload of %d bytes; want a non-empty, valid prefix of the %d byte body", len(got), len(control.RawBody))
 	}
 }
 
