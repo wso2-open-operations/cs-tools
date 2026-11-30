@@ -149,7 +149,7 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to); err != nil {
 		return nil, err
 	}
-	out.UTMSources = foldRemainder(out.UTMSources, maxUTMSources)
+	out.UTMSources = foldRemainder(out.UTMSources, maxUTMSources, realOtherLabel)
 
 	// region is free text from the feed too, so it is capped the same way.
 	if out.RegistrationsByRegion, err = r.countBy(ctx, `
@@ -161,7 +161,7 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to); err != nil {
 		return nil, err
 	}
-	out.RegistrationsByRegion = foldRemainder(out.RegistrationsByRegion, maxRegions)
+	out.RegistrationsByRegion = foldRemainder(out.RegistrationsByRegion, maxRegions, realOtherRegionLabel)
 
 	if out.EmailClassification, err = r.countBy(ctx, `
 		SELECT COALESCE(x.value_text, 'NOT_CLASSIFIED'), COUNT(*)::INT
@@ -220,16 +220,20 @@ const maxUTMSources = 10
 const maxRegions = 10
 
 // otherLabel is the label of the folded remainder of a capped breakdown. A real
-// source that a visitor named the same is kept apart as realOtherLabel, so the
-// two never share a label.
+// value that a visitor named the same is kept apart under its breakdown's own
+// label (realOtherLabel for a UTM source, realOtherRegionLabel for a region), so
+// the two never share a label.
 const (
-	otherLabel     = "OTHER"
-	realOtherLabel = "OTHER (utm_source)"
+	otherLabel           = "OTHER"
+	realOtherLabel       = "OTHER (utm_source)"
+	realOtherRegionLabel = "OTHER (region)"
 )
 
 // foldRemainder keeps the first n rows (the query orders them busiest first) and
-// adds the rest together as OTHER, so a breakdown's size stays bounded.
-func foldRemainder(rows []domain.CountByLabel, n int) []domain.CountByLabel {
+// adds the rest together as OTHER, so a breakdown's size stays bounded. A kept row
+// that is itself named OTHER is relabelled realOther, so it cannot be mistaken
+// for the folded remainder.
+func foldRemainder(rows []domain.CountByLabel, n int, realOther string) []domain.CountByLabel {
 	if len(rows) <= n {
 		return rows
 	}
@@ -237,7 +241,7 @@ func foldRemainder(rows []domain.CountByLabel, n int) []domain.CountByLabel {
 	copy(kept, rows[:n])
 	for i := range kept {
 		if strings.EqualFold(kept[i].Label, otherLabel) {
-			kept[i].Label = realOtherLabel
+			kept[i].Label = realOther
 		}
 	}
 	rest := 0

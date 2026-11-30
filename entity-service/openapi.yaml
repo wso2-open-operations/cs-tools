@@ -42785,7 +42785,7 @@ components:
                 type: integer
         registrationsByRegion:
           type: array
-          description: Entry registrations by the signup region (metadata.region), lower-cased; NOT_RECORDED when none. The 10 busiest regions are listed and the rest are added together as OTHER.
+          description: Entry registrations by the signup region (metadata.region), lower-cased; NOT_RECORDED when none. The 10 busiest regions are listed and the rest are added together as OTHER; a region literally named "other" is listed as `OTHER (region)`.
           items:
             type: object
             properties:
