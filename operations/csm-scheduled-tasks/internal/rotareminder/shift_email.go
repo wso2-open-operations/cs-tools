@@ -638,8 +638,8 @@ func buildMarkCheckEmail(cfg Config, admins []teamschedule.RotaAdmin, reminderDa
 			"go out on %s at 09:00 IST, to the people marked by then.", cfg.Family, date, reminderDay.Format("Monday, 2 January")),
 		ScheduleURL: cfg.ScheduleURL,
 		Columns:     []string{"Day", "Rotation", "Marked", "Needed"},
-		AfterTable: []string{"Please mark the missing rotations before then. You are copied on each reminder, so you can see who " +
-			"was told and add or remove people afterwards."},
+		AfterTable: []string{"Please mark the missing rotations before then. The rota admins are copied on each reminder, so they " +
+			"can see who was told and add or remove people afterwards."},
 		Closing: "This email goes to the " + cfg.Family + " rota admins.",
 	}
 	for _, g := range gaps {

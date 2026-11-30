@@ -70,7 +70,7 @@ func TestWeekdayMarkCheck_AShortRotationTellsTheRotaAdmins(t *testing.T) {
 	for _, s := range []string{
 		"go out on Sunday, 18 October at 09:00 IST, to the people marked by then",
 		row("Monday, 19 October", "Evening Rotation", "2", "3"),
-		"You are copied on each reminder",
+		"The rota admins are copied on each reminder",
 	} {
 		if !strings.Contains(got.body, s) {
 			t.Errorf("body lacks %q\n%s", s, got.body)
