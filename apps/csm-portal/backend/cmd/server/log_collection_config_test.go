@@ -29,12 +29,11 @@ func TestLoadLogCollectionConfig_ReadsEveryVariable(t *testing.T) {
 	cfg, enabled, err := loadLogCollectionConfig(aiEnv(map[string]string{
 		"LOG_COLLECTION_CATALOG_ITEM_ID": " 9d48f18f-0ae3-466b-b0ab-fdd14038864b ",
 		"LOG_COLLECTION_REPO":            " example-org/pipelines ",
-		"LOG_COLLECTION_TEAM":            "sre",
 	}))
 	if err != nil || !enabled {
 		t.Fatalf("enabled = %v, err = %v", enabled, err)
 	}
-	if cfg.CatalogItemID != "9d48f18f-0ae3-466b-b0ab-fdd14038864b" || cfg.Owner != "example-org" || cfg.Repo != "pipelines" || cfg.Team != "sre" {
+	if cfg.CatalogItemID != "9d48f18f-0ae3-466b-b0ab-fdd14038864b" || cfg.Owner != "example-org" || cfg.Repo != "pipelines" {
 		t.Errorf("config = %+v", cfg)
 	}
 }

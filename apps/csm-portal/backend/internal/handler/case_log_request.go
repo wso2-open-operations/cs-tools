@@ -75,8 +75,6 @@ type LogCollectionConfig struct {
 	// Owner is also the organisation the engineering service picks its token by.
 	Owner string
 	Repo  string
-	// Team is optional: the pipeline's notification team.
-	Team string
 }
 
 type logCollection struct {
@@ -176,7 +174,7 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 		return
 	}
 
-	payload := buildPipelinePayload(answerByQuestionID, caseID, caseNumber, strings.TrimSpace(user.Email), lc.cfg.Team)
+	payload := buildPipelinePayload(answerByQuestionID, caseID, caseNumber, strings.TrimSpace(user.Email))
 	repo := lc.cfg.Owner + "/" + lc.cfg.Repo
 	err := dispatchWithRetry(ctx,
 		func(ctx context.Context) error {
@@ -198,7 +196,7 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 
 // buildPipelinePayload leaves empty answers out. GitHub allows 10 top-level
 // properties, so the optional answers go under "options".
-func buildPipelinePayload(answerByQuestionID map[string]string, caseID, caseNumber, requestedBy, team string) map[string]any {
+func buildPipelinePayload(answerByQuestionID map[string]string, caseID, caseNumber, requestedBy string) map[string]any {
 	setIfPresent := func(m map[string]any, key, value string) {
 		if value != "" {
 			m[key] = value
@@ -208,7 +206,6 @@ func buildPipelinePayload(answerByQuestionID map[string]string, caseID, caseNumb
 	setIfPresent(payload, "case_id", caseID)
 	setIfPresent(payload, "request_id", caseNumber)
 	setIfPresent(payload, "requested_by", requestedBy)
-	setIfPresent(payload, "team", team)
 	setIfPresent(payload, "cluster", answerByQuestionID[clusterQuestionID])
 	setIfPresent(payload, "pod_name", answerByQuestionID[podNameQuestionID])
 	setIfPresent(payload, "start_time", answerByQuestionID[startTimeQuestionID])

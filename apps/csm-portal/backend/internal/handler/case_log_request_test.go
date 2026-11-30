@@ -38,7 +38,6 @@ const (
 	testLogCreateResponse = `{"message":"Case created successfully.","case":{"id":"` + testLogCaseID + `","number":"` + testLogCaseNumber + `"}}`
 	testLogOwner          = "example-org"
 	testLogRepo           = "pipelines"
-	testLogTeam           = "sre"
 )
 
 type dispatchCall struct {
@@ -139,7 +138,7 @@ func newLogCollectionTest(t *testing.T, disp *mockPipelineDispatcher, createErr 
 		},
 	}
 	lt.h = NewCaseHandler(client).WithLogCollection(disp, LogCollectionConfig{
-		CatalogItemID: testLogItemID, Owner: testLogOwner, Repo: testLogRepo, Team: testLogTeam,
+		CatalogItemID: testLogItemID, Owner: testLogOwner, Repo: testLogRepo,
 	})
 	return lt
 }
@@ -175,7 +174,6 @@ func TestCreateCase_LogCollection(t *testing.T) {
 			"case_id":      testLogCaseID,
 			"request_id":   testLogCaseNumber,
 			"requested_by": testUser.Email,
-			"team":         testLogTeam,
 			"cluster":      "choreo-dev-cdp-log-collector",
 			"pod_name":     "orders-api",
 			"start_time":   "2026-11-12T08:00:00.000Z",

@@ -475,7 +475,6 @@ differ.
 | `ENGINEERING_ENTITY_SCOPES` | No | none | Comma list of OAuth2 scopes for it | `engineering.write` |
 | `LOG_COLLECTION_CATALOG_ITEM_ID` | No | unset | The "Component Log Request" catalog item id. When set, creating a service request from it starts the log collection pipeline (see notes). Needs `ENGINEERING_ENTITY_BASE_URL`; must be a UUID, else startup fails | `9d48f18f-0ae3-466b-b0ab-fdd14038864b` |
 | `LOG_COLLECTION_REPO` | When the item id is set | unset | The pipeline's repository, `owner/repo`. The owner is also the organisation the engineering service picks its GitHub token by | `wso2-cs/saas-sre-automations` |
-| `LOG_COLLECTION_TEAM` | No | unset | Sent to the pipeline as its notification team | `sre` |
 | `CSM_NOTIFICATION_SERVICE_BASE_URL` | No | unset | Notification service, used only by `GET /health/dependencies` today. `https` base URL; unset reports `not_configured` | `https://notify.example.com` |
 | `CSM_NOTIFICATION_SERVICE_SCOPES` | No | none | Comma list of scopes | `notify.read` |
 | `CSM_INTEGRATION_SERVICE_BASE_URL` | No | unset | Integration service, used only by `GET /health/dependencies` today. `https` base URL | `https://integration.example.com` |

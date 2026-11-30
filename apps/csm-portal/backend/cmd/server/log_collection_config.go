@@ -48,6 +48,5 @@ func loadLogCollectionConfig(getenv func(string) string) (cfg handler.LogCollect
 		CatalogItemID: itemID,
 		Owner:         owner,
 		Repo:          repo,
-		Team:          strings.TrimSpace(getenv("LOG_COLLECTION_TEAM")),
 	}, true, nil
 }
