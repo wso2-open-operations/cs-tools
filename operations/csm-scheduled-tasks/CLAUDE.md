@@ -1029,6 +1029,26 @@ summary total, registrations by product, lifecycle stage and subscription mix co
   event id (a partial unique index, migration 0288), so later runs do not repeat it. Neither fails the
   run, but a failure that cannot be recorded does, after every other failure was attempted. Moesif or entity-service unreachable,
   or a window larger than `PLG_MOESIF_SYNC_MAX_PAGES` pages, fails it (retried and alerted as usual).
+- **Activations (`plg_product_activation`; optional, `PLG_MOESIF_SYNC_ACTIVATION_ENABLED=true`, off by default, needs the sync enabled).** Its own
+  task, **weekly by default** (`0 3 * * 1`, `plgsignups.DefaultActivationSchedule`; override with `SUB_CRON_SCHEDULES`; `--run-now=plg_product_activation`
+  runs it on demand), not part of the 15-minute sync: it reads the whole trial every run, so it needs no more often. It adds a product to an
+  organisation the first time its console is opened. It does **not** read every console event: one Moesif aggregation
+  (`moesif.Client.FirstSeen`: the events of `PLG_MOESIF_SYNC_ACTIVATION_EVENTS`, grouped by `metadata.platform` and `company_id`, with the
+  minimum `request.time`) returns one row, the earliest event, per organisation and product. The default events are the Agent Manager and
+  Integration Platform `*.console.session.start` and the Identity Platform `*.organization.overview-view` under both its `iam-platform` and
+  `identity-platform` prefixes. The product comes from the event's **`metadata.platform`** display name, mapped by
+  `PLG_MOESIF_SYNC_PLATFORM_PRODUCTS` (case-insensitive; the defaults cover all four, API Platform included, so only its event name is
+  missing until it publishes one: add it to the events list). Each row is sent with `existingOrganizationOnly`, with **no user and no
+  metadata** (whoever opened a console is not necessarily the owner), and an activation never creates an organisation: entity-service
+  answers `skipped` for an unknown company. **A product already marked** (the pairing exists) is answered `unchanged` and nothing is
+  written, so an activation is done once; a new product adds a pairing in Registration (shown in New Registrations), up to a week after the
+  console was opened, with the first event's time as its registration time. **The trial bounds it:** registering gives access to every product
+  for `PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS` (30), then access is read-only and nothing can be activated. So the read looks back that many days,
+  and each activation carries `activationTrialDays`; entity-service answers `expired` for an event later than the organisation's registration
+  plus that, so a read-only visit after the trial never activates anything. There is no cursor, so startup refuses a trial shorter than the
+  schedule's longest gap plus `DRIVER_INTERVAL` (a missed run would lose activations; a week is far inside 30 days, so one missed run is covered).
+  The "done" line counts `added`, `alreadyMarked`, `skippedNotRegistered` and `afterTheTrial`; an unmapped platform is warned about by name. A
+  product with more organisations in the window than `PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS` (5000) fails the run after sending what it read.
 - **Visit and UTM metadata.** Each registration also carries the event's `utm_source` / `utm_medium` /
   `utm_campaign` (the landing URL of the visit that led to the signup), `initial_utm_*` (the first visit,
   kept across visits only with Targeting cookie consent), `referring_domain`, `initial_referring_domain`,
@@ -1059,8 +1079,9 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
   up within `WINDOW_HOURS` (12) plus `GRACE_HOURS` (24); Moesif is read for 50 companies per query
   (company id, time and `action_name` only); `internal/plgactivity` counts the user's actions in the first
   `WINDOW_HOURS` after signup; one `PUT /plg/pairings/{id}/registration-validation` per pairing writes the
-  summary and values. entity-service attaches the playbook, never overwrites an engineer's value, and
-  closes and abandons the pairing when the outcome is EXCLUDED. This client's id must be in
+  summary and values. entity-service attaches the playbook, never overwrites an engineer's value,
+  closes and abandons the pairing when the outcome is EXCLUDED, and closes it and moves it to the
+  PLG CS Eligible stage when the outcome is ELIGIBLE (`promote`; see "Promotion" below). This client's id must be in
   entity-service's `M2M_CLIENT_IDS`.
 - **Rules**: the onboarding tasks are not derived, they are left to the engineer.
   An action is any platform action, deletions and page views included (the dotted names above count; an
@@ -1079,6 +1100,19 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
   count as `classifySkipped`. **A dry run does not classify** (no Directory read, no AI call, no cap spent). Off, with a warning at start, unless
   `CSM_AI_SERVICE_BASE_URL` and `CLOUD_API_BASE_URL` are both set. Never log the email or the domain. Each run's "done" line counts the Directory reads it made (`classifyAttempts`) and the pairings left unclassified by the cap (`classifySkipped`).
   **Capped per run**: `PLG_REGISTRATION_VALIDATION_CLASSIFY_MAX_PER_RUN` (default 200, at least 1) limits classification attempts (Directory read plus AI call) across all products in one run; once reached, the remaining pairings are still validated and written without a new classification, are retried next run, and one info line logs the count skipped.
+- **Region picks the Cloud.** The queue item carries the organisation's signup region (`us`, `eu`; its
+  earliest registration that has one), and the owner's email is read from that region's Directory:
+  the `CLOUD_API_*` settings are the **US** Cloud and the default, for an organisation with no region
+  or one that is neither us nor eu; the **EU** Cloud has its own `CLOUD_API_EU_BASE_URL`,
+  `CLOUD_API_EU_TOKEN_URL` and `CLOUD_API_EU_CLIENT_SECRET` (the client id and scopes are shared). The three EU
+  settings come together or not at all (a partial set refuses to start); with none, EU organisations are
+  looked up on the US Cloud and a warning says so at start. The classification itself is region-free (only the domain goes to the AI service).
+- **Promotion.** An ELIGIBLE outcome sends `promote`; entity-service writes the run's close task and moves the pairing from
+  REGISTRATION to PLG_CS_ELIGIBLE with a history row, so it leaves the queue and is no longer re-assessed (a MONITOR one still is).
+  Not while the owner's email is still to be classified (a failed or capped lookup, retried next run): an internal or disposable
+  owner must still be excluded, and a promoted pairing is never looked at again. An UNKNOWN answer counts as classified (it is final). An
+  engineer's own outcome or close, or a classification an engineer has set to an excluding one, keeps it where it is. A dry run logs `promote`
+  and writes nothing. `choreolabs.com` counts as internal like `wso2.com` (the AI service's rule).
 - **Queue order**: pairings never validated come first, then the least recently validated, so a
   queue over `QueueLimit` (1000) cannot starve the same pairings every run.
 - **Stale exclusions**: entity-service abandons only when the classification the run will hold still
@@ -1270,7 +1304,8 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `PLG_MOESIF_SYNC_ENABLED` / `MOESIF_API_KEY` / `MOESIF_BASE_URL` / `MOESIF_TIMEOUT` / `PLG_MOESIF_SYNC_*` | No (default `false`; the key is required, and a secret, once enabled) | Registers and tunes `plg_moesif_sync` — see "PLG signups from Moesif" above |
 | `PLG_REGISTRATION_VALIDATION_ENABLED` / `_DRY_RUN` / `_PRODUCTS` / `_WINDOW_HOURS` / `_GRACE_HOURS` / `_ELIGIBLE_ACTIONS` / `_MODERATE_ACTIONS` / `_MAX_PAGES` / `_CLASSIFY_MAX_PER_RUN` | No (defaults `false` / `true` / `WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM` / `12` / `24` / `10` / `5` / `100` / `200`) | Registers and tunes `plg_registration_validation` — see "PLG registration validation" above |
 | `CSM_AI_SERVICE_BASE_URL` / `CSM_AI_SERVICE_SCOPES` | No | The CSM AI service, called with the shared `OAUTH2_*` credentials, for the registration validation's email classification |
-| `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
+| `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The US (default) Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
+| `CLOUD_API_EU_BASE_URL` / `_EU_TOKEN_URL` / `_EU_CLIENT_SECRET` | No; all three or none | The EU Cloud Directory API, used for an organisation whose signup region is `eu` (client id, scopes and path are the shared ones above). Without them EU organisations are looked up on the US Cloud. The secret is a Choreo secret |
 | `MIGRATION_CASE_REPORT_OLDER_THAN_DAYS` | No (default `180`) | Plain integer number of days a migration must have been open before the `migration_case_report` sub-cron lists it — see "Per-task report emails" below |
 | `TIME_CARD_REPORT_PROJECT_KEYS` | No (default empty) | Comma-separated project keys the `time_card_report` sub-cron mails each month (spaces trimmed, empties and duplicates dropped). Empty or unset: the task is registered but does nothing, with a log line, so a deployment sends nothing until it names its projects. Needs `EMAIL_BASE_URL` when set (checked at startup) — see "Monthly time card report" below |
 | `MIGRATION_CASE_REPORT_LINK_BASE_URL` | No | The support portal's case page prefix (https), for the links in the migration case scan (`<prefix>/<case UUID>`). Unset renders plain text |
