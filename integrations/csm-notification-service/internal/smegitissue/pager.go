@@ -67,6 +67,10 @@ func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, f
 	return &Pager{rdb: rdb, entity: entity, caller: caller, github: github, flow: flow, sending: callSending, now: time.Now}
 }
 
+// TickInterval is how often RunTicker looks for due schedules. It only decides
+// how promptly a due step is picked up: the call times come from the flow file.
+const TickInterval = 15 * time.Second
+
 const (
 	wakeKey      = "smegi:wake"
 	statePrefix  = "smegi:state:"

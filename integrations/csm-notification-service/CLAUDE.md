@@ -172,13 +172,14 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   `enabled` is on. No team: a `NO_SME_TEAM` work note; no lead: a work note; nobody is called either way.
 - **Schedule** (Redis): `smegi:page:<repo>#<n>` (SETNX, 7 days) so a repeated event schedules once;
   `smegi:state:<id>` (the schedule as JSON, 48 h) and one sorted set `smegi:wake`. `RunTicker`
-  (`SME_GIT_ISSUE_TICK_INTERVAL`, default 15s) claims a due entry with `ZREM` (one replica acts on it),
+  (every `smegitissue.TickInterval`, 15s, fixed) claims a due entry with `ZREM` (one replica acts on it),
   checks GitHub, calls the round when its time has come, and reschedules. **At most once**: a process
   that dies between the claim and the reschedule loses that schedule (unlike mail paging's lease).
-- **Stop check** (`GitHubClient`, `SME_GIT_ISSUE_GITHUB_TOKEN`, a read-only token with Issues: read;
-  `SME_GIT_ISSUE_GITHUB_API_BASE_URL` for a test server; `SME_GIT_ISSUE_GITHUB_IGNORED_LOGINS`) every
-  `observe.checkEvery` (1 min): closed stops it; so does an assignee plus a comment since the issue was
-  opened by a `User` that is not the issue's author, not a `[bot]` and not an ignored login. **The issue is
+- **Stop check** (`GitHubClient` against api.github.com; `SME_GIT_ISSUE_GITHUB_TOKEN`, a read-only token
+  with Issues: read, is the flow's only setting) every `observe.checkEvery` (1 min): closed stops it; so
+  does an assignee plus a comment since the issue was opened by a `User` that is not the issue's author and
+  not a `[bot]`. There is no list of ignored logins: if a service account registered as a normal user
+  starts commenting on these issues, add the rule to the flow file, not an env var. **The issue is
   filed by the engineering service's identity, so "not the author" excludes that filing identity, not the
   engineer who pressed the button** (whose GitHub login is unknown here): an engineer's own comment can
   still stop the calls. A failed check never stops them. Without the token there is no check and every

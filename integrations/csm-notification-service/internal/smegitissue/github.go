@@ -47,23 +47,16 @@ type IssueChecker interface {
 type GitHubClient struct {
 	baseURL string
 	token   string
-	ignored map[string]bool
 	http    *http.Client
 }
 
-// NewGitHubClient builds the client. baseURL empty is https://api.github.com;
-// ignoredLogins are bots whose comments never count (case-insensitive).
-func NewGitHubClient(baseURL, token string, ignoredLogins []string) *GitHubClient {
+// NewGitHubClient builds the client. baseURL empty is https://api.github.com,
+// the only host the service uses; tests pass their own server.
+func NewGitHubClient(baseURL, token string) *GitHubClient {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = "https://api.github.com"
 	}
-	ig := map[string]bool{}
-	for _, l := range ignoredLogins {
-		if l = strings.ToLower(strings.TrimSpace(l)); l != "" {
-			ig[l] = true
-		}
-	}
-	return &GitHubClient{baseURL: strings.TrimRight(baseURL, "/"), token: token, ignored: ig,
+	return &GitHubClient{baseURL: strings.TrimRight(baseURL, "/"), token: token,
 		http: &http.Client{Timeout: 15 * time.Second}}
 }
 
@@ -114,7 +107,7 @@ func (g *GitHubClient) get(ctx context.Context, path string, out any) error {
 func (g *GitHubClient) countsAsPerson(u ghUser, author string) bool {
 	login := strings.ToLower(strings.TrimSpace(u.Login))
 	return login != "" && u.Type == "User" && login != strings.ToLower(author) &&
-		!strings.HasSuffix(login, "[bot]") && !g.ignored[login]
+		!strings.HasSuffix(login, "[bot]")
 }
 
 // Check reads the issue and, when it has an assignee, its comments since

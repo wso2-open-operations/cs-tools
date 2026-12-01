@@ -977,8 +977,7 @@ func main() {
 		} else {
 			var checker smegitissue.IssueChecker
 			if token := os.Getenv("SME_GIT_ISSUE_GITHUB_TOKEN"); token != "" {
-				checker = smegitissue.NewGitHubClient(os.Getenv("SME_GIT_ISSUE_GITHUB_API_BASE_URL"), token,
-					splitComma(os.Getenv("SME_GIT_ISSUE_GITHUB_IGNORED_LOGINS")))
+				checker = smegitissue.NewGitHubClient("", token)
 			} else {
 				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is not set; SME calls for case Git issues run every round with no GitHub stop check")
 			}
@@ -991,7 +990,7 @@ func main() {
 				NoteActorEmail: os.Getenv("INCIDENT_ESCALATION_NOTE_ACTOR"),
 			}), twilioClient, checker, flow, callSendingEnabled)
 			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
-			go gitIssuePager.RunTicker(ctx, envDuration("SME_GIT_ISSUE_TICK_INTERVAL", 15*time.Second))
+			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
 			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
 				"githubCheck", checker != nil, "sending", callSendingEnabled)
 		}

@@ -70,7 +70,7 @@ func newFakeGitHub() *fakeGitHub {
 func TestGitHubScenario_ClosedIssue(t *testing.T) {
 	gh := newFakeGitHub()
 	gh.state = "closed"
-	st, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened)
+	st, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
 	if err != nil || !st.Closed || st.Taken {
 		t.Fatalf("status %+v, %v", st, err)
 	}
@@ -83,7 +83,7 @@ func TestGitHubScenario_ClosedIssue(t *testing.T) {
 func TestGitHubScenario_AssignedWithoutAComment(t *testing.T) {
 	gh := newFakeGitHub()
 	gh.assignees = `[{"login":"sme-person","type":"User"}]`
-	st, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened)
+	st, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
 	if err != nil || st.Taken || st.Closed {
 		t.Fatalf("status %+v, %v", st, err)
 	}
@@ -93,7 +93,7 @@ func TestGitHubScenario_AssignedWithoutAComment(t *testing.T) {
 func TestGitHubScenario_CommentsSinceTheIssueWasOpened(t *testing.T) {
 	gh := newFakeGitHub()
 	gh.assignees = `[{"login":"sme-person","type":"User"}]`
-	if _, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
+	if _, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
 		t.Fatal(err)
 	}
 	want := "per_page=100&since=" + strings.ReplaceAll(opened.Format(time.RFC3339), ":", "%3A")
@@ -102,12 +102,12 @@ func TestGitHubScenario_CommentsSinceTheIssueWasOpened(t *testing.T) {
 	}
 }
 
-// Scenario: the author (any letter case), a bot account, a [bot] login and an
-// ignored login (any letter case) never count; a person does.
+// Scenario: the author (any letter case), a bot account and a [bot] login never
+// count; any other person does (there is no list of ignored logins).
 func TestGitHubScenario_WhoseCommentCounts(t *testing.T) {
 	gh := newFakeGitHub()
 	gh.assignees = `[{"login":"sme-person","type":"User"}]`
-	g := NewGitHubClient(gh.start(t).URL, "tkn", []string{" CI-Helper "})
+	g := NewGitHubClient(gh.start(t).URL, "tkn")
 	for name, tc := range map[string]struct {
 		comment string
 		taken   bool
@@ -115,7 +115,6 @@ func TestGitHubScenario_WhoseCommentCounts(t *testing.T) {
 		"author, other case": {`{"login":"filing-bot","type":"User"}`, false},
 		"bot type":           {`{"login":"dependabot","type":"Bot"}`, false},
 		"[bot] login":        {`{"login":"helper[bot]","type":"User"}`, false},
-		"ignored login":      {`{"login":"ci-helper","type":"User"}`, false},
 		"a person":           {`{"login":"sme-person","type":"User"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -133,7 +132,7 @@ func TestGitHubScenario_WhoseCommentCounts(t *testing.T) {
 func TestGitHubScenario_RefusalDoesNotEchoTheBody(t *testing.T) {
 	gh := newFakeGitHub()
 	gh.status = http.StatusForbidden
-	_, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened)
+	_, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
 	if err == nil || !strings.Contains(err.Error(), "403") || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("err = %v", err)
 	}
@@ -142,7 +141,7 @@ func TestGitHubScenario_RefusalDoesNotEchoTheBody(t *testing.T) {
 // Scenario: a repository that is not owner/repo is an error, not a request.
 func TestGitHubScenario_BadRepository(t *testing.T) {
 	gh := newFakeGitHub()
-	if _, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "integration-repo", 42, opened); err == nil || len(gh.paths) != 0 {
+	if _, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "integration-repo", 42, opened); err == nil || len(gh.paths) != 0 {
 		t.Fatalf("err %v, requests %v", err, gh.paths)
 	}
 }
@@ -150,10 +149,17 @@ func TestGitHubScenario_BadRepository(t *testing.T) {
 // Scenario: with no token the request carries no Authorization header.
 func TestGitHubScenario_NoTokenNoHeader(t *testing.T) {
 	gh := newFakeGitHub()
-	if _, err := NewGitHubClient(gh.start(t).URL, "", nil).Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
+	if _, err := NewGitHubClient(gh.start(t).URL, "").Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
 		t.Fatal(err)
 	}
 	if gh.auth[0] != "" {
 		t.Fatalf("Authorization = %q, want none", gh.auth[0])
+	}
+}
+
+// Scenario: the client talks to github.com; there is no setting for another host.
+func TestGitHubScenario_DefaultsToGitHubDotCom(t *testing.T) {
+	if got := NewGitHubClient("", "tkn").baseURL; got != "https://api.github.com" {
+		t.Fatalf("baseURL = %q", got)
 	}
 }

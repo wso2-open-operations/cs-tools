@@ -250,7 +250,7 @@ func TestGitHubClient_Check(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	g := NewGitHubClient(srv.URL, "tkn", []string{"ci-helper"})
+	g := NewGitHubClient(srv.URL, "tkn")
 	check := func() IssueStatus {
 		t.Helper()
 		st, err := g.Check(context.Background(), "example-org/integration-repo", 42, opened)
@@ -265,9 +265,9 @@ func TestGitHubClient_Check(t *testing.T) {
 		t.Fatal("taken with no assignee")
 	}
 	assignees = `[{"login":"sme-person","type":"User"}]`
-	comments = `[{"user":{"login":"filing-bot","type":"User"}},{"user":{"login":"helper[bot]","type":"Bot"}},{"user":{"login":"ci-helper","type":"User"}}]`
+	comments = `[{"user":{"login":"filing-bot","type":"User"}},{"user":{"login":"helper[bot]","type":"Bot"}}]`
 	if check().Taken {
-		t.Fatal("taken by the author, a bot or an ignored login")
+		t.Fatal("taken by the author or a bot")
 	}
 	comments = `[{"user":{"login":"sme-person","type":"User"}}]`
 	if st := check(); !st.Taken || st.TakenBy != "sme-person" {
