@@ -52,6 +52,9 @@ type fakeCGIRepo struct {
 	accountID string
 	mapping   *repository.RepoMapping
 	linkErr   error
+	// notLinked makes the link write report no row changed, as the real
+	// one does for a case that vanished or already carries the number.
+	notLinked bool
 	linkedTo  int
 	linkCalls int
 }
@@ -66,6 +69,9 @@ func (f *fakeCGIRepo) SetCaseGithubIssueNumber(_ context.Context, _ string, n in
 	f.linkCalls++
 	if f.linkErr != nil {
 		return false, f.linkErr
+	}
+	if f.notLinked {
+		return false, nil
 	}
 	f.linkedTo = n
 	return true, nil
@@ -320,25 +326,30 @@ func TestCreateCaseGithubIssue_PublishesCaseGithubIssueCreated(t *testing.T) {
 // P0 ONLY. The event pages someone, and only an immediate-attention issue
 // warrants that: P1..P3 and a Patch (no priority at all) publish nothing.
 func TestCreateCaseGithubIssue_OnlyP0Publishes(t *testing.T) {
-	cases := map[string]*string{
-		"P0":           strPtr("Priority/Immediate(P0)"),
-		"P0 lowercase": strPtr("priority/immediate(p0)"),
-		"P1":           strPtr("Priority/High(P1)"),
-		"P2":           strPtr("Priority/Medium(P2)"),
-		"P3":           strPtr("Priority/Low(P3)"),
-		"no priority":  nil,
+	cases := map[string]struct {
+		level *string
+		want  bool
+	}{
+		"P0":               {strPtr("Priority/Immediate(P0)"), true},
+		"P0 lowercase":     {strPtr("priority/immediate(p0)"), true},
+		"P0 reworded":      {strPtr("P0 - Immediate"), true},
+		"P1":               {strPtr("Priority/High(P1)"), false},
+		"P2":               {strPtr("Priority/Medium(P2)"), false},
+		"P3":               {strPtr("Priority/Low(P3)"), false},
+		"P01 is not P0":    {strPtr("Priority/Immediate(P01)"), false},
+		"P0 inside a word": {strPtr("Priority/XP0Y"), false},
+		"no priority":      {nil, false},
 	}
-	for name, level := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			gh, repo, pub := &fakeIssueCreator{}, cgiMappedRepo(), &fakePublisher{}
 			req := cgiRequest()
-			req.PriorityLevel = level
+			req.PriorityLevel = tc.level
 			if _, err := cgiServiceWithPublisher(gh, repo, pub).CreateCaseGithubIssue(context.Background(), req); err != nil {
 				t.Fatalf("CreateCaseGithubIssue: %v", err)
 			}
-			want := strings.HasPrefix(name, "P0")
-			if got := len(pub.sent) == 1; got != want {
-				t.Errorf("published = %v, want %v (%d events)", got, want, len(pub.sent))
+			if got := len(pub.sent) == 1; got != tc.want {
+				t.Errorf("published = %v, want %v (%d events)", got, tc.want, len(pub.sent))
 			}
 			if repo.linkedTo != 42 {
 				t.Errorf("issue not linked as usual: %d", repo.linkedTo)
@@ -352,6 +363,19 @@ func cgiP0Request() domain.CreateCaseGithubIssueRequest {
 	req := cgiRequest()
 	req.PriorityLevel = strPtr("Priority/Immediate(P0)")
 	return req
+}
+
+// A link write that changed no row (the case vanished, or already carried
+// this number) announces nothing either, though the request still succeeds.
+func TestCreateCaseGithubIssue_UnchangedLinkPublishesNothing(t *testing.T) {
+	gh, repo, pub := &fakeIssueCreator{}, cgiMappedRepo(), &fakePublisher{}
+	repo.notLinked = true
+	if _, err := cgiServiceWithPublisher(gh, repo, pub).CreateCaseGithubIssue(context.Background(), cgiP0Request()); err != nil {
+		t.Fatalf("CreateCaseGithubIssue: %v", err)
+	}
+	if len(pub.sent) != 0 {
+		t.Errorf("published %d events for a case the write did not link", len(pub.sent))
+	}
 }
 
 // An orphaned issue (filed, not linked) is not announced: a consumer paging

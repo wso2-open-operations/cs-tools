@@ -1341,8 +1341,9 @@ func main() {
 					// consumer, not on this engine's: the engine ignores
 					// incident.special_ops_alert even when it reads that topic.
 					// The internal page (case.github_issue_created) rides the
-					// same hook from the main consumer; each checks its own
-					// enabled flag.
+					// same hook from the main consumer; each handler checks
+					// its own enabled flag, and the file refuses
+					// internal.enabled without sre.enabled (Config.validate).
 					smePager = escalationEngine
 				}
 

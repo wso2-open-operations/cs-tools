@@ -2205,9 +2205,13 @@ gap ("with servicenow data source all are shown").
   the `priorityLevel` label the portal sends, `Priority/Immediate(P0)`, matched on
   its `P0` marker): the event is the trigger for calling the product's on-duty
   engineer, and only an immediate-attention issue warrants a call, so P1..P3 and a
-  Patch (no priority) publish nothing. csm-notification-service owns the reaction
-  (the product-to-rota mapping and the call), which is not wired yet, so today it
-  only accepts and logs the event. Payload (`events.CaseGithubIssueCreatedPayload`): case id/number/WSO2 id/
+  Patch (no priority) publish nothing. csm-notification-service owns the reaction:
+  its product-internal page calls L1, L2 and L3 of the INTERNAL-family team whose
+  key is the issue's repository name (see that service's `CLAUDE.md`, "The
+  product-internal page"); wired, but off until its `internal.enabled` is set.
+  Published only when the link write changed a row (`SetCaseGithubIssueNumber`'s
+  bool): a case that vanished in between, or already carried the number, announces
+  nothing. Payload (`events.CaseGithubIssueCreatedPayload`): case id/number/WSO2 id/
   title/type, severity (uppercase, as `case.acknowledged`), product and CRE team
   (`caseProductName`/`caseTeamName`), project and account ids, the issue's url/
   number/`owner/repo`, the filing reason and labels, and the filer's email from

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -40,16 +41,16 @@ type caseGithubIssuePublisher interface {
 // Hub cannot hold the HTTP response of an issue that already exists.
 const publishCaseGithubIssueCreatedTimeout = 5 * time.Second
 
-// githubIssuePriorityP0Marker is the "P0" in the priority label the CSM
-// portal applies to a Discussion-type issue ("Priority/Immediate(P0)",
-// then P1..P3). The match is on the marker rather than the whole label so
-// a reworded label keeps publishing.
-const githubIssuePriorityP0Marker = "P0"
+// githubIssuePriorityP0 matches the "P0" token in the priority label the CSM
+// portal applies to a Discussion-type issue ("Priority/Immediate(P0)", then
+// P1..P3): P0 as a whole token, any case, so a reworded label keeps
+// publishing while "P01" or "XP0Y" never do.
+var githubIssuePriorityP0 = regexp.MustCompile(`(?i)(^|[^a-z0-9])p0([^0-9]|$)`)
 
 // isP0GithubIssuePriority reports whether a filed issue's priority label is
 // P0. A Patch-type issue carries no priority at all and is never P0.
 func isP0GithubIssuePriority(priorityLevel *string) bool {
-	return strings.Contains(strings.ToUpper(derefString(priorityLevel)), githubIssuePriorityP0Marker)
+	return githubIssuePriorityP0.MatchString(derefString(priorityLevel))
 }
 
 // publishCaseGithubIssueCreated publishes case.github_issue_created for a

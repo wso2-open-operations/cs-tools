@@ -173,12 +173,11 @@ const (
 	// TypeCaseGithubIssueCreated is published by entity-service once a P0
 	// GitHub issue has been filed from a case (POST /cases/{id}/github-issues)
 	// and the case is linked to it; other priorities never publish, so an
-	// event here is already a page candidate. It is the trigger for paging
-	// the product's on-duty engineer about the issue. Accepted and logged only for now:
-	// the product-to-rota mapping and the call reaction are not wired yet,
-	// and until they are the event must still be a known type, or the
-	// shared case topic's consumer would retry and dead-letter every one of
-	// them. See CaseGithubIssueCreatedPayload.
+	// event here is already a page candidate. The dispatcher hands it to the
+	// SRE paging engine's product-internal page (internal/paging,
+	// HandleCaseGithubIssue), which calls L1, L2 and L3 of the INTERNAL team
+	// owning IssueRepo -- wired, but off until the escalation file sets
+	// internal.enabled. See CaseGithubIssueCreatedPayload.
 	TypeCaseGithubIssueCreated Type = "case.github_issue_created"
 )
 
@@ -204,9 +203,10 @@ var KnownTypes = []Type{
 
 // CaseGithubIssueCreatedPayload mirrors entity-service's own
 // CaseGithubIssueCreatedPayload by hand (that file is the source of truth).
-// Product is the deployed product's display name and is the key the paging
-// reaction is expected to route on; IssueRepo ("owner/repo") is for display
-// only, since several products share one repository. Severity is the raw
+// IssueRepo ("owner/repo") is the routing key: the page calls the INTERNAL
+// team whose key is the repository's name (one team per repository, so a
+// product never has to be mapped). Product is the deployed product's display
+// name, for the note and the voice message only. Severity is the raw
 // uppercase severity ("CRITICAL"), as CaseAcknowledgedPayload carries it.
 // FiledByEmail is the person who filed the issue; it is never logged.
 type CaseGithubIssueCreatedPayload struct {

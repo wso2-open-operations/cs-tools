@@ -80,11 +80,21 @@ func (e *Engine) HandleCaseGithubIssue(ctx context.Context, p events.CaseGithubI
 }
 
 // internalLadderKey is the store key of the case's internal ladder for one
-// issue. Not the case id -- an S0 case's SRE chain is stored under that --
-// and with no '|', which ends a wake member's key.
-func internalLadderKey(caseID string, issueNumber int) string {
-	return caseID + ":ghissue:" + strconv.Itoa(issueNumber)
+// issue: case, repository (lower-cased, as the team key is) and number. Not
+// the case id -- an S0 case's SRE chain is stored under that -- and not the
+// number alone, since two repositories can share one; with no '|', which
+// ends a wake member's key.
+func internalLadderKey(caseID, issueRepo string, issueNumber int) string {
+	return caseID + ":ghissue:" + strings.ToLower(strings.TrimSpace(issueRepo)) + "#" + strconv.Itoa(issueNumber)
 }
+
+// internalPageTTL is how long a filed issue is remembered as paged, so a
+// delivery that arrives after the ladder has run and been deleted does not
+// page the team again.
+const internalPageTTL = 7 * 24 * time.Hour
+
+// internalPageMarker is the claim key that remembers a filed issue was paged.
+func internalPageMarker(key string) string { return "internal:page:" + key }
 
 // internalTrigger is the plan's trigger for a filed issue. The team the voice
 // message names is the internal team; the product rides along for the note.
@@ -129,15 +139,18 @@ func (e *Engine) startInternalLadder(ctx context.Context, t Trigger) (bool, erro
 	}
 	e.applyInternalSafety(&plan)
 	for _, is := range plan.Issues {
+		if is.Reason == "RESOLVE_FAILED" {
+			// A rung the rota could not be asked for, whatever the other
+			// rungs resolved to: storing the plan would silently skip it,
+			// so the record is retried instead.
+			return false, fmt.Errorf("escalation: resolve the internal team on duty for %s: %s", t.IncidentID, is.Detail)
+		}
 		slog.WarnContext(ctx, "escalation: internal rung cannot be called",
 			"caseId", t.IncidentID, "internalTeam", t.Routing.InternalTeam, "level", is.Level.String(), "reason", is.Reason)
 	}
 	if len(plan.Calls) == 0 {
 		reason, detail := "NO_RECIPIENTS", fmt.Sprintf("nobody to call on internal team %s at %s", t.Routing.InternalTeam, istStamp(t.At))
 		for _, is := range plan.Issues {
-			if is.Reason == "RESOLVE_FAILED" {
-				return false, fmt.Errorf("escalation: resolve the internal team on duty for %s: %s", t.IncidentID, is.Detail)
-			}
 			if isPhoneProblem(is.Reason) {
 				reason, detail = is.Reason, is.Detail
 			}
@@ -148,21 +161,37 @@ func (e *Engine) startInternalLadder(ctx context.Context, t Trigger) (bool, erro
 		return false, nil
 	}
 
-	key := internalLadderKey(t.IncidentID, t.IssueNumber)
+	key := internalLadderKey(t.IncidentID, t.IssueRepo, t.IssueNumber)
+	// The ladder's state is deleted once it has run, so a delivery arriving
+	// after that (a DLQ replay, an uncommitted record after a rebalance)
+	// would plan it again: the marker outlives the state and says "paged".
+	fresh, err := e.store.ClaimCall(ctx, internalPageMarker(key), internalPageTTL)
+	if err != nil {
+		return false, fmt.Errorf("escalation: mark the internal page for %s: %w", t.IncidentID, err)
+	}
 	st := LadderState{Plan: plan, Placed: make([]bool, len(plan.Calls))}
 	created, err := e.store.Create(ctx, key, st)
 	if err != nil {
+		e.releaseInternalPage(ctx, key, fresh)
 		return false, fmt.Errorf("escalation: store the internal ladder for %s: %w", t.IncidentID, err)
 	}
 	if !created {
-		// A redelivery of the event, or a retry after a crash: make sure
-		// the stored ladder's calls are scheduled rather than planning
-		// another.
+		// A retry after a crash while the ladder is still stored: make
+		// sure its calls are scheduled rather than planning another.
 		if st, _, err = e.store.Get(ctx, key); err != nil {
+			e.releaseInternalPage(ctx, key, fresh)
 			return false, fmt.Errorf("escalation: load the internal ladder for %s: %w", t.IncidentID, err)
 		}
+	} else if !fresh {
+		// Paged before and already run to the end: a late redelivery.
+		if err := e.store.Delete(ctx, key); err != nil {
+			slog.WarnContext(ctx, "escalation: could not drop the duplicate internal ladder", "caseId", t.IncidentID, "err", err)
+		}
+		slog.InfoContext(ctx, "escalation: ignored, this issue was already paged", "caseId", t.IncidentID, "issueNumber", t.IssueNumber)
+		return true, nil
 	}
 	if _, err := e.seedPendingWakes(ctx, key, st); err != nil {
+		e.releaseInternalPage(ctx, key, fresh)
 		return false, fmt.Errorf("escalation: schedule the internal ladder for %s: %w", t.IncidentID, err)
 	}
 	first := st.Plan.Calls[0].Recipient
@@ -173,6 +202,18 @@ func (e *Engine) startInternalLadder(ctx context.Context, t Trigger) (bool, erro
 		e.writeInternalNote(ctx, t, &first, "", "")
 	}
 	return true, nil
+}
+
+// releaseInternalPage gives back a marker this attempt took when it could
+// not go on to schedule the ladder, so a retry may; one taken earlier stays.
+func (e *Engine) releaseInternalPage(ctx context.Context, key string, taken bool) {
+	if !taken {
+		return
+	}
+	if err := e.store.ReleaseCall(ctx, internalPageMarker(key)); err != nil {
+		slog.WarnContext(ctx, "escalation: could not release an internal page marker that reached nobody; "+
+			"a redelivery of this issue is ignored until it expires", "key", key, "err", err)
+	}
 }
 
 // internalNotifiers is the call notifier only: the ladder's own, narrowed to

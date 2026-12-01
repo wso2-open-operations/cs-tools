@@ -691,6 +691,11 @@ func (c *Config) validate() error {
 	if err := c.Internal.validate(); err != nil {
 		return err
 	}
+	if c.Internal.Enabled && !c.SRE.Enabled {
+		// The page is placed by the SRE engine, which exists only with the
+		// SRE ladder on: refused rather than silently placing nothing.
+		return fmt.Errorf("internal: enabled needs sre.enabled, the SRE engine places the internal page")
+	}
 	// A team is an ABT or an SRE team, never both. Listed as both, its
 	// incidents would climb the SRE ladder while its lead was still being
 	// called on every CRE ladder's all_team_leads rung.

@@ -119,7 +119,8 @@ func (s *caseGithubIssueService) CreateCaseGithubIssue(ctx context.Context, req 
 	// Not retried inline: the write is a single UPDATE by primary key, so a
 	// failure here is the database being unreachable rather than contention,
 	// and an immediate retry against an unreachable database buys nothing.
-	if _, err := s.repo.SetCaseGithubIssueNumber(ctx, req.CaseID, issue.Number); err != nil {
+	linked, err := s.repo.SetCaseGithubIssueNumber(ctx, req.CaseID, issue.Number)
+	if err != nil {
 		slog.ErrorContext(ctx, "github: issue filed but the case could not be linked",
 			"caseId", req.CaseID, "issueNumber", issue.Number, "issueUrl", issue.HTMLURL, "err", err)
 		return domain.CreateCaseGithubIssueResponse{}, fmt.Errorf(
@@ -134,8 +135,15 @@ func (s *caseGithubIssueService) CreateCaseGithubIssue(ctx context.Context, req 
 		Repo:   owner + "/" + repoName,
 	}
 	// Only once the case is linked: a consumer paging someone about the
-	// issue must find it from the case.
-	publishCaseGithubIssueCreated(ctx, s.publisher, caseView, req, detail)
+	// issue must find it from the case. A write that changed no row (the
+	// case vanished between the read above and the UPDATE, or it already
+	// pointed at this very issue) announces nothing.
+	if linked {
+		publishCaseGithubIssueCreated(ctx, s.publisher, caseView, req, detail)
+	} else {
+		slog.WarnContext(ctx, "github: issue filed but the case row was not updated; case.github_issue_created not published",
+			"caseId", req.CaseID, "issueNumber", issue.Number)
+	}
 
 	return domain.CreateCaseGithubIssueResponse{
 		Message: "GitHub issue created successfully",

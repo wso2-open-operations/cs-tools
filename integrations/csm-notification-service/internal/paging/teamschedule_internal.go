@@ -128,7 +128,7 @@ func (r TeamScheduleResolver) resolveInternal(ctx context.Context, level Level, 
 		pool = append(pool, p)
 	}
 	if !anyHolder {
-		return r.internalMemberRung(ctx, level, team)
+		return r.internalMemberRung(ctx, level, team, rc)
 	}
 	if len(pool) == 0 {
 		// onLeave: call -- nobody available holds the tier, so ring whoever
@@ -142,7 +142,10 @@ func (r TeamScheduleResolver) resolveInternal(ctx context.Context, level Level, 
 // internalMemberRung is the fallback rung of an internal team with no rota
 // marked: the level-th member, members ordered leads last and then by email,
 // so the engineers are rung before the lead. Nobody beyond the last member.
-func (r TeamScheduleResolver) internalMemberRung(ctx context.Context, level Level, team string) ([]Recipient, error) {
+// Members on leave that day are left out first (unless onLeave: call), as
+// the CRE rungs leave them out: with no rota there is no window to read
+// leave from, so it is read the way those rungs read it.
+func (r TeamScheduleResolver) internalMemberRung(ctx context.Context, level Level, team string, rc RoutingContext) ([]Recipient, error) {
 	members, err := r.entity.TeamMembers(ctx, []string{team}, nil, nil, nil)
 	if err != nil {
 		return nil, err
@@ -163,6 +166,12 @@ func (r TeamScheduleResolver) internalMemberRung(ctx context.Context, level Leve
 		}
 		seen[email] = true
 		pool = append(pool, Recipient{Email: m.Email, Name: m.Name, UserID: m.UserID})
+	}
+	if !rc.CallOnLeave {
+		var err error
+		if pool, err = r.withoutAway(ctx, pool, rc.At); err != nil {
+			return nil, err
+		}
 	}
 	i := int(level)
 	if i < 0 || i >= len(pool) {

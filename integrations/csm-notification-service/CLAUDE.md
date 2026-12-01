@@ -679,7 +679,7 @@ the repository the issue was filed in, on `internal.timing` (the `sre.timing`
 shape: five minutes a rung). It is the SME page's shape, not a ladder of its own:
 the dispatcher's main consumer hands the event to the SRE engine through the
 same hook as the Special Ops alert (`WithSpecialOpsPage`, set when either page
-is on), the plan is stored under `<caseId>:ghissue:<issueNumber>` in the SRE
+is on), the plan is stored under `<caseId>:ghissue:<repo>#<issueNumber>` in the SRE
 namespace so it never collides with an S0 case's SRE chain, and it rides the
 SRE ticker. **The team is the event's `issueRepo`** (`internalTeamKeyFor`: the
 repository name after the slash, lower case, which is the key entity-service
@@ -693,7 +693,16 @@ reach someone. Calls only (`internalNotifiers`: the engine's notifiers without
 Chat), `internal.safety.allowedNumbers` as the SME page, no Chat card, no
 "unanswered" post, nothing stops it (there is no gesture for an issue), and the
 summary goes onto the case as a work note (`writeInternalNote`, then the usual
-settle note). `TestInternal_*` in `internal_ladder_test.go`.
+settle note). **Dedup outlives the state**: the ladder's state is deleted once it
+has run, so a marker (`internal:page:<key>`, a `ClaimCall` with a 7-day TTL) is
+taken before `Create` and a delivery that finds it already taken pages nobody; an
+attempt that could not go on to schedule the ladder gives its marker back. A
+rung the rota could not be asked for (`RESOLVE_FAILED`) is an error, so the
+record is retried rather than a ladder stored with a missing rung. The member
+fallback leaves out members on leave that day (`withoutAway`, unless
+`internal.onLeave: call`). The file refuses `internal.enabled` without
+`sre.enabled`, since only the SRE engine places the page. `TestInternal_*` and
+`TestConfig_InternalSection` in `internal_ladder_test.go`.
 
 **"Default" group** (`sre.teams.defaultGroups`, opt-in): an incident whose
 assignment group is listed (the alert flow's "Default") is an SRE incident

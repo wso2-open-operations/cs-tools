@@ -130,7 +130,7 @@ func TestInternal_CallsL1ThenL2ThenL3OfTheRepositoryTeam(t *testing.T) {
 	if got := placedTo(caller); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("calls = %v, want L1, L2, L3 in order", got)
 	}
-	if _, found, _ := store.Get(context.Background(), internalLadderKey(testIssueCaseID, 42)); found {
+	if _, found, _ := store.Get(context.Background(), internalLadderKey(testIssueCaseID, internalRepo, 42)); found {
 		t.Errorf("the ladder is still stored after its last rung; want it ended")
 	}
 	if _, found, _ := store.Get(context.Background(), testIssueCaseID); found {
@@ -194,7 +194,8 @@ func TestInternal_OffByDefaultAndSREEngineOnly(t *testing.T) {
 	}
 }
 
-// A redelivered event is one page, not two.
+// A redelivered event is one page, not two -- while the ladder is running,
+// and after it has run and its state is gone.
 func TestInternal_RedeliveryIsOnePage(t *testing.T) {
 	caller, notes := &fakeCaller{}, &fakeNotes{}
 	e := internalEngine(internalReader(true), newMemStore(), caller, notes, InternalConfig{Enabled: true})
@@ -206,6 +207,73 @@ func TestInternal_RedeliveryIsOnePage(t *testing.T) {
 	}
 	if len(notes.caseNotes) != 1 {
 		t.Errorf("case notes = %d, want one", len(notes.caseNotes))
+	}
+	for _, at := range []time.Duration{5 * time.Minute, 10 * time.Minute} {
+		if err := e.Tick(context.Background(), testClock.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := placedTo(caller); len(got) != 3 {
+		t.Fatalf("calls = %v, want the three rungs", got)
+	}
+	// The ladder has run and been deleted; the same event again pages nobody.
+	file(t, e, filedIssue(internalRepo, 42))
+	if got := placedTo(caller); len(got) != 3 {
+		t.Fatalf("calls = %v after a late redelivery, want still three", got)
+	}
+	// A different issue, or the same number in another repository, is its own page.
+	file(t, e, filedIssue("wso2-enterprise/choreo", 42))
+	if got := placedTo(caller); len(got) != 3 {
+		t.Fatalf("calls = %v; a repository with no team must page nobody", got)
+	}
+	file(t, e, filedIssue(internalRepo, 43))
+	if got := placedTo(caller); len(got) != 4 {
+		t.Fatalf("calls = %v, want a fourth for the next issue", got)
+	}
+}
+
+// The ladder key tells issues of different repositories apart.
+func TestInternalLadderKey_IncludesTheRepository(t *testing.T) {
+	a := internalLadderKey("c", "WSO2-Enterprise/Repo-A", 1)
+	if a != internalLadderKey("c", "wso2-enterprise/repo-a", 1) {
+		t.Errorf("key differs by case: %q", a)
+	}
+	if a == internalLadderKey("c", "wso2-enterprise/repo-b", 1) {
+		t.Errorf("key ignores the repository: %q", a)
+	}
+}
+
+// With no rota marked, a member on leave that day is left out of the order
+// (onLeave: skip), so the rungs are the available members.
+func TestInternal_MemberFallbackSkipsLeave(t *testing.T) {
+	caller, notes := &fakeCaller{}, &fakeNotes{}
+	reader := internalReader(false)
+	reader.away = map[string]bool{"amy@example.com": true}
+	e := internalEngine(reader, newMemStore(), caller, notes, InternalConfig{Enabled: true})
+
+	file(t, e, filedIssue(internalRepo, 42))
+	for _, at := range []time.Duration{5 * time.Minute, 10 * time.Minute} {
+		if err := e.Tick(context.Background(), testClock.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"+94770000021", "+94770000023"}
+	if got := placedTo(caller); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls = %v, want zed then the lead, amy being on leave", got)
+	}
+}
+
+// A rota that cannot be asked is an error to retry, never a ladder missing a rung.
+func TestInternal_ResolveFailureIsRetried(t *testing.T) {
+	caller, notes := &fakeCaller{}, &fakeNotes{}
+	reader := internalReader(true)
+	reader.onDutyErr = context.DeadlineExceeded
+	e := internalEngine(reader, newMemStore(), caller, notes, InternalConfig{Enabled: true})
+	if err := e.HandleCaseGithubIssue(context.Background(), filedIssue(internalRepo, 42)); err == nil {
+		t.Fatal("want an error when the rota cannot be read")
+	}
+	if len(caller.placed) != 0 {
+		t.Errorf("calls = %v, want none", caller.placed)
 	}
 }
 
@@ -234,5 +302,24 @@ func TestInternalTeamKeyFor(t *testing.T) {
 		if got := internalTeamKeyFor(in); got != want {
 			t.Errorf("internalTeamKeyFor(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The internal section: off when absent, and refused without the SRE ladder
+// that places it.
+func TestConfig_InternalSection(t *testing.T) {
+	cfg, err := loadYAML(t, "enabled: true\nsre:\n  enabled: true\n")
+	if err != nil || cfg.Internal.Enabled {
+		t.Fatalf("absent internal: %+v, %v; want disabled", cfg.Internal, err)
+	}
+	cfg, err = loadYAML(t, "enabled: true\nsre:\n  enabled: true\ninternal:\n  enabled: true\n  safety: {allowedNumbers: [\"+94770000001\"]}\n")
+	if err != nil || !cfg.Internal.Enabled || cfg.Internal.Dialable("+94770000002") {
+		t.Fatalf("internal = %+v, %v", cfg.Internal, err)
+	}
+	if p := cfg.Internal.Policy(); p.InitialWait != 0 || p.Levels[Level1].NotificationInterval != 5*time.Minute || p.Levels[Level3].NotificationCount != 0 {
+		t.Errorf("default internal policy = %+v", p)
+	}
+	if _, err := loadYAML(t, "enabled: true\ninternal:\n  enabled: true\n"); err == nil {
+		t.Fatal("internal.enabled without sre.enabled was accepted; the SRE engine places the page")
 	}
 }
