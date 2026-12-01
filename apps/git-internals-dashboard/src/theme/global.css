@@ -1,0 +1,149 @@
+/* SLA Monitor design tokens. These alias Oxygen UI's live theme CSS variables
+   (--oxygen-palette-*, --oxygen-blur-*, --oxygen-border-*), emitted by the
+   theme passed to MUI's ThemeProvider (src/theme/theme.ts, currently Acrylic
+   Purple) — NOT hardcoded hex — so every component that references
+   var(--sla-*) follows whatever theme is passed to the provider without any
+   component changes.
+
+   Exception: --sla-primary-gradient is hardcoded rather than aliasing
+   --oxygen-gradient-primary. That CSS var is baked once into Oxygen UI's
+   base theme at construction time and never refreshed for named sub-themes
+   (Acrylic Purple/Orange bolt their gradient onto the JS theme object
+   directly, read by MUI component styleOverrides at render time — so
+   Buttons etc. render the correct gradient — but never re-flow into the
+   CSS-var stylesheet). Confirmed by inspecting node_modules/@wso2/oxygen-ui;
+   verify against the value in Themes/AcrylicPurpleTheme.d.ts's neighbouring
+   .js if upgrading @wso2/oxygen-ui ever changes this. */
+:root {
+  --sla-bg: var(--oxygen-palette-background-default, #f5f5f5);
+  --sla-card: var(--oxygen-palette-background-acrylic, #ffffff40);
+  /* Fully opaque (the theme's paper token is ~77% alpha): for surfaces that
+     content scrolls under, such as the sticky header. */
+  --sla-card-solid: #ffffff;
+  --sla-border: var(--oxygen-palette-divider, rgba(0, 0, 0, 0.12));
+  --sla-border-soft: var(--oxygen-palette-divider, rgba(0, 0, 0, 0.08));
+  --sla-fg: var(--oxygen-palette-text-primary, #40404b);
+  --sla-fg2: var(--oxygen-palette-text-secondary, #5b6473);
+  /* Tertiary text: the foreground faded toward the opaque page background,
+     at least 4.5:1 on the page and the card in both themes (theme/contrast.test.ts). */
+  --sla-fg3: color-mix(in srgb, var(--sla-fg) 80%, var(--sla-bg));
+
+  --sla-primary: var(--oxygen-palette-primary-main, #646cff);
+  --sla-primary-light: var(--oxygen-palette-primary-light, #8187ff);
+  --sla-primary-gradient: linear-gradient(77.74deg, #5567d5 11.16%, #7155d5 99.55%);
+  --sla-blur: var(--oxygen-blur-light, blur(10px));
+
+  --sla-ok: var(--oxygen-palette-success-main, #2e7d32);
+  --sla-ok-tint: color-mix(in srgb, var(--sla-ok) 12%, transparent);
+  --sla-at-risk: var(--oxygen-palette-warning-main, #ed6c02);
+  --sla-at-risk-tint: color-mix(in srgb, var(--sla-at-risk) 14%, transparent);
+  --sla-violated: var(--oxygen-palette-error-main, #d32f2f);
+  --sla-violated-tint: color-mix(in srgb, var(--sla-violated) 12%, transparent);
+  --sla-no-sla: var(--sla-fg3);
+  --sla-no-sla-tint: color-mix(in srgb, var(--sla-no-sla) 14%, transparent);
+  --sla-terminal: var(--sla-no-sla);
+  --sla-terminal-tint: color-mix(in srgb, var(--sla-terminal) 14%, transparent);
+
+  /* Priority-tier palette, assigned by tier position (see lib/palette.ts).
+     Eight hues, none of them the violated red, at-risk amber, on-track green
+     or the neutral grey, and none red or pink. Each reaches 4.5:1 with
+     --sla-tier-text, the text on a tier chip (theme/contrast.test.ts). Light
+     theme: deep hues with white text; dark theme: light hues with dark text. */
+  --sla-p1: #1565c0;
+  --sla-p2: #7b1fa2;
+  --sla-p3: #00758f;
+  --sla-p4: #3949ab;
+  --sla-p5: #795548;
+  --sla-p6: #00796b;
+  --sla-p7: #5e35b1;
+  --sla-p8: #6d6a00;
+  --sla-tier-text: #ffffff;
+
+  /* Structural/neutral surfaces — distinct from --sla-card (the page-level
+     Acrylic card surface).
+       --sla-surface-muted : table headers, matrix "no data" cells, expanded
+         detail panels — a static shaded backdrop for non-interactive chrome.
+         Aliases action.hover, matching Oxygen UI's own precedent (see
+         AcrylicBaseTheme's MuiDataGrid override, which uses this exact token
+         for .MuiDataGrid-columnHeaders).
+       --sla-surface-track : progress-bar tracks, neutral status/priority
+         chip backgrounds — a flat "inactive" surface. Aliases
+         action.disabledBackground, MUI's own token family for this purpose
+         (the default LinearProgress track color with no color override).
+       --sla-contrast-text / --sla-ok-contrast-text : text/icon color for
+         content sitting on a solid --sla-primary / --sla-ok fill. */
+  --sla-surface-muted: var(--oxygen-palette-action-hover, rgba(0, 0, 0, 0.04));
+  --sla-surface-track: var(--oxygen-palette-action-disabledBackground, rgba(0, 0, 0, 0.12));
+  --sla-contrast-text: var(--oxygen-palette-primary-contrastText, #ffffff);
+  --sla-ok-contrast-text: var(--oxygen-palette-success-contrastText, #ffffff);
+
+  /* Floating overlay surfaces (tooltips, popovers) — distinct from
+     --sla-card's page-level 25%-opacity acrylic. Matches Oxygen UI's own
+     MuiPopover/MuiAutocomplete overlay treatment: background.paper (~77%
+     opacity) + blur.medium, the established precedent for small floating
+     surfaces as opposed to static page cards. */
+  --sla-overlay: var(--oxygen-palette-background-paper, #ffffffc5);
+  --sla-overlay-blur: var(--oxygen-blur-medium, blur(16px));
+
+  /* This SPA has no build-time font-optimization step, so these are plain
+     system-font stacks instead of a loaded webfont — every component that
+     reads var(--font-*) (numeric stats, badges, dates) still works
+     unchanged. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+html[data-color-scheme="dark"] {
+  --sla-card-solid: #14141a;
+  --sla-fg3: color-mix(in srgb, var(--sla-fg) 62%, var(--sla-bg));
+
+  --sla-p1: #64b5f6;
+  --sla-p2: #ce93d8;
+  --sla-p3: #4dd0e1;
+  --sla-p4: #9fa8da;
+  --sla-p5: #d4a28a;
+  --sla-p6: #4db6ac;
+  --sla-p7: #b39ddb;
+  --sla-p8: #d4cc6a;
+  --sla-tier-text: #0d0d12;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--sla-fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  /* Background is intentionally NOT set here — Oxygen UI's MuiCssBaseline
+     override paints the Acrylic radial-gradient body backdrop; painting our
+     own solid color here (or on a wrapping element) would hide it. */
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* One visible focus ring for every keyboard-focusable control. MUI's own
+   rules (ButtonBase, the Select's input) set outline: 0 with a specificity
+   that ties or beats a bare :focus-visible and load later, so those controls
+   are named here with !important. */
+:focus-visible {
+  outline: 2px solid var(--sla-primary);
+  outline-offset: 2px;
+}
+
+.MuiButtonBase-root:focus-visible,
+.MuiSelect-select:focus-visible {
+  outline: 2px solid var(--sla-primary) !important;
+  outline-offset: 2px;
+}
