@@ -2210,8 +2210,9 @@ gap ("with servicenow data source all are shown").
   key is the issue's repository name (see that service's `CLAUDE.md`, "The
   product-internal page"); wired, but off until its `internal.enabled` is set.
   Published only when the link write changed a row (`SetCaseGithubIssueNumber`'s
-  bool): a case that vanished in between, or already carried the number, announces
-  nothing. Payload (`events.CaseGithubIssueCreatedPayload`): case id/number/WSO2 id/
+  bool). A write that changed nothing is read back: a case that already carried
+  the number announces nothing and the request succeeds; a case that vanished in
+  between is the orphaned-issue error again, naming the issue. Payload (`events.CaseGithubIssueCreatedPayload`): case id/number/WSO2 id/
   title/type, severity (uppercase, as `case.acknowledged`), product and CRE team
   (`caseProductName`/`caseTeamName`), project and account ids, the issue's url/
   number/`owner/repo`, the filing reason and labels, and the filer's email from

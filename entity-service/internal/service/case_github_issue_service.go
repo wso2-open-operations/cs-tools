@@ -135,13 +135,25 @@ func (s *caseGithubIssueService) CreateCaseGithubIssue(ctx context.Context, req 
 		Repo:   owner + "/" + repoName,
 	}
 	// Only once the case is linked: a consumer paging someone about the
-	// issue must find it from the case. A write that changed no row (the
-	// case vanished between the read above and the UPDATE, or it already
-	// pointed at this very issue) announces nothing.
-	if linked {
+	// issue must find it from the case. A write that changed no row means
+	// one of two things, and they are told apart by reading the case again:
+	// it already pointed at this very issue (nothing to announce, the
+	// request still succeeded), or it vanished between the read above and
+	// the UPDATE, which leaves the issue orphaned exactly as a failed write
+	// does and is reported the same way, with the issue named.
+	switch {
+	case linked:
 		publishCaseGithubIssueCreated(ctx, s.publisher, caseView, req, detail)
-	} else {
-		slog.WarnContext(ctx, "github: issue filed but the case row was not updated; case.github_issue_created not published",
+	default:
+		if _, err := s.caseSvc.GetCaseByID(ctx, req.CaseID); err != nil {
+			slog.ErrorContext(ctx, "github: issue filed but the case is gone, so it could not be linked",
+				"caseId", req.CaseID, "issueNumber", issue.Number, "issueUrl", issue.HTMLURL, "err", err)
+			return domain.CreateCaseGithubIssueResponse{}, fmt.Errorf(
+				"GitHub issue %s (#%d) was created but the case could not be linked to it; "+
+					"link it before filing another, or a duplicate issue will be created: %w",
+				issue.HTMLURL, issue.Number, err)
+		}
+		slog.InfoContext(ctx, "github: the case already pointed at this issue; case.github_issue_created not published",
 			"caseId", req.CaseID, "issueNumber", issue.Number)
 	}
 

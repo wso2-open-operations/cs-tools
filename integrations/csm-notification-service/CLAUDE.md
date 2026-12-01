@@ -699,8 +699,11 @@ logs for every other ladder, runs `watchedCall.onCompleted` when Twilio reports
 a rung's call completed, and that cancels the remaining rungs with the reason
 "Call answered" on the case note. Without the watcher every rung is rung. **Dedup outlives the state**: the ladder's state is deleted once it
 has run, so a marker (`internal:page:<key>`, a `ClaimCall` with a 7-day TTL) is
-taken before `Create` and a delivery that finds it already taken pages nobody; an
-attempt that could not go on to schedule the ladder gives its marker back. A
+taken right after `Create`, state first: a crash between the two leaves a state a
+redelivery resumes (taking the marker then), never a marker with no state, which
+would read as "already paged" and drop the issue for seven days. A `Create` that
+finds the state present resumes it; one that succeeds while the marker is already
+taken is a late redelivery and pages nobody. A
 rung the rota could not be asked for (`RESOLVE_FAILED`) is an error, so the
 record is retried rather than a ladder stored with a missing rung. The member
 fallback leaves out members on leave that day (`withoutAway`, unless

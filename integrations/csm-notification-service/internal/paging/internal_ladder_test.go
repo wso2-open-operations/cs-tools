@@ -31,13 +31,19 @@ const (
 	internalRepo = "wso2-enterprise/wso2-apim-internal"
 )
 
-// internalCatalogue is the SRE catalogue plus one internal team on its own
-// Day window, keyed by its repository's name.
+// internalCatalogue is the SRE catalogue plus two internal teams on their
+// own Day windows, keyed by their repositories' names.
 func internalCatalogue() *scheduleCatalogue {
 	cat := rotaCatalogue(true)
-	cat.Teams = append(cat.Teams, catalogueTeam{Key: "wso2-apim-internal", Name: "API Manager (internal)", Family: familyInternal, RotaCode: optStr("INTERNAL_APIM")})
-	cat.Zones = append(cat.Zones, catalogueZone{Code: "APIM_D", RotaCode: optStr("INTERNAL_APIM")})
-	cat.Shifts = append(cat.Shifts, catalogueShift{Code: "INTERNAL_APIM_DAY", Family: familyInternal, ZoneCode: optStr("APIM_D")})
+	cat.Teams = append(cat.Teams,
+		catalogueTeam{Key: "wso2-apim-internal", Name: "API Manager (internal)", Family: familyInternal, RotaCode: optStr("INTERNAL_APIM")},
+		catalogueTeam{Key: "wso2-iam-internal", Name: "Identity (internal)", Family: familyInternal, RotaCode: optStr("INTERNAL_IAM")})
+	cat.Zones = append(cat.Zones,
+		catalogueZone{Code: "APIM_D", RotaCode: optStr("INTERNAL_APIM")},
+		catalogueZone{Code: "IAM_D", RotaCode: optStr("INTERNAL_IAM")})
+	cat.Shifts = append(cat.Shifts,
+		catalogueShift{Code: "INTERNAL_APIM_DAY", Family: familyInternal, ZoneCode: optStr("APIM_D")},
+		catalogueShift{Code: "INTERNAL_IAM_DAY", Family: familyInternal, ZoneCode: optStr("IAM_D")})
 	return cat
 }
 
@@ -54,6 +60,8 @@ func internalReader(rostered bool) *stubScheduleReader {
 			held("apim-l1", "wso2-apim-internal", "INTERNAL_APIM_DAY", "L1"),
 			held("apim-l2", "wso2-apim-internal", "INTERNAL_APIM_DAY", "L2"),
 			held("apim-l3", "wso2-apim-internal", "INTERNAL_APIM_DAY", "L3"),
+			// The other internal team, never this one's rung.
+			held("iam-l1", "wso2-iam-internal", "INTERNAL_IAM_DAY", "L1"),
 			// An SRE holder, never an internal rung.
 			held("a-l1", "apollo", "SRE_TZ1_L1", ""),
 		}
@@ -64,6 +72,7 @@ func internalReader(rostered bool) *stubScheduleReader {
 var internalPhones = PhoneBook{ByEmail: map[string]string{
 	"apim-l1@example.com": "+94770000011", "apim-l2@example.com": "+94770000012", "apim-l3@example.com": "+94770000013",
 	"zed@example.com": "+94770000021", "amy@example.com": "+94770000022", "lead@example.com": "+94770000023",
+	"iam-l1@example.com": "+94770000031",
 }}
 
 // internalEngine is a call-only SRE engine over reader with the internal page on.
@@ -229,6 +238,67 @@ func TestInternal_RedeliveryIsOnePage(t *testing.T) {
 	file(t, e, filedIssue(internalRepo, 43))
 	if got := placedTo(caller); len(got) != 4 {
 		t.Fatalf("calls = %v, want a fourth for the next issue", got)
+	}
+	// The same issue number in a repository another team owns pages that team.
+	file(t, e, filedIssue("wso2-enterprise/wso2-iam-internal", 42))
+	if got := placedTo(caller); len(got) != 5 || got[4] != "+94770000031" {
+		t.Fatalf("calls = %v, want a fifth, to the Identity team's L1", got)
+	}
+}
+
+// A crash between the two store writes must not lose the page: with the
+// state written first, a redelivery finds it and resumes, taking the marker
+// then. Simulated by running the handler, dropping the marker, and handling
+// the record again: one ladder, one page.
+func TestInternal_RedeliveryAfterCrashBeforeTheMarkerResumes(t *testing.T) {
+	caller, notes, store := &fakeCaller{}, &fakeNotes{}, newMemStore()
+	e := internalEngine(internalReader(true), store, caller, notes, InternalConfig{Enabled: true})
+	if err := e.HandleCaseGithubIssue(context.Background(), filedIssue(internalRepo, 42)); err != nil {
+		t.Fatal(err)
+	}
+	key := internalLadderKey(testIssueCaseID, internalRepo, 42)
+	if err := store.ReleaseCall(context.Background(), internalPageMarker(key)); err != nil {
+		t.Fatal(err)
+	}
+	file(t, e, filedIssue(internalRepo, 42))
+	if got := placedTo(caller); len(got) != 1 {
+		t.Fatalf("calls = %v, want the one L1 call", got)
+	}
+	if ok, _ := store.ClaimCall(context.Background(), internalPageMarker(key), internalPageTTL); ok {
+		t.Errorf("the marker was not taken on resume")
+	}
+}
+
+// failingNthOnDuty is the rota reader with its n-th on-duty read failing:
+// L2 opens at the second read, so L1 and L3 resolve and L2 does not.
+type failingNthOnDuty struct {
+	*stubScheduleReader
+	n, reads int
+}
+
+func (f *failingNthOnDuty) OnDutyAt(ctx context.Context, at time.Time, includeOnLeave bool) ([]onDutyAssignment, error) {
+	f.reads++
+	if f.reads == f.n {
+		return nil, context.DeadlineExceeded
+	}
+	return f.stubScheduleReader.OnDutyAt(ctx, at, includeOnLeave)
+}
+
+// One rung the rota could not be asked for, between two it could, is still
+// an error to retry: no ladder with a gap is ever stored.
+func TestInternal_OneUnresolvedRungIsRetried(t *testing.T) {
+	caller, notes, store := &fakeCaller{}, &fakeNotes{}, newMemStore()
+	reader := &failingNthOnDuty{stubScheduleReader: internalReader(true), n: 2}
+	e := internalEngine(internalReader(true), store, caller, notes, InternalConfig{Enabled: true})
+	e.resolver = NewTeamScheduleResolver(reader, rotaTeams, nil).WithPhoneBook(internalPhones)
+	if err := e.HandleCaseGithubIssue(context.Background(), filedIssue(internalRepo, 42)); err == nil {
+		t.Fatal("want an error when one rung's rota read fails")
+	}
+	if _, found, _ := store.Get(context.Background(), internalLadderKey(testIssueCaseID, internalRepo, 42)); found {
+		t.Errorf("a ladder with a missing rung was stored")
+	}
+	if len(caller.placed) != 0 {
+		t.Errorf("calls = %v, want none", caller.placed)
 	}
 }
 

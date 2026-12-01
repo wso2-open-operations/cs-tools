@@ -83,11 +83,19 @@ type fakeCaseSvcForIssue struct {
 	state domain.CaseState
 	view  *domain.CaseView
 	err   error
+	// goneAfter, when set, makes every read after the first fail with it:
+	// the case vanished between the state gate and the link write.
+	goneAfter error
+	reads     int
 }
 
 func (f *fakeCaseSvcForIssue) GetCaseByID(context.Context, string) (domain.CaseView, error) {
+	f.reads++
 	if f.err != nil {
 		return domain.CaseView{}, f.err
+	}
+	if f.goneAfter != nil && f.reads > 1 {
+		return domain.CaseView{}, f.goneAfter
 	}
 	st := f.state
 	if f.view != nil {
@@ -348,8 +356,12 @@ func TestCreateCaseGithubIssue_OnlyP0Publishes(t *testing.T) {
 			if _, err := cgiServiceWithPublisher(gh, repo, pub).CreateCaseGithubIssue(context.Background(), req); err != nil {
 				t.Fatalf("CreateCaseGithubIssue: %v", err)
 			}
-			if got := len(pub.sent) == 1; got != tc.want {
-				t.Errorf("published = %v, want %v (%d events)", got, tc.want, len(pub.sent))
+			want := 0
+			if tc.want {
+				want = 1
+			}
+			if len(pub.sent) != want {
+				t.Errorf("published %d events, want %d", len(pub.sent), want)
 			}
 			if repo.linkedTo != 42 {
 				t.Errorf("issue not linked as usual: %d", repo.linkedTo)
@@ -365,8 +377,8 @@ func cgiP0Request() domain.CreateCaseGithubIssueRequest {
 	return req
 }
 
-// A link write that changed no row (the case vanished, or already carried
-// this number) announces nothing either, though the request still succeeds.
+// A link write that changed no row because the case already carried this
+// number announces nothing, and the request still succeeds.
 func TestCreateCaseGithubIssue_UnchangedLinkPublishesNothing(t *testing.T) {
 	gh, repo, pub := &fakeIssueCreator{}, cgiMappedRepo(), &fakePublisher{}
 	repo.notLinked = true
@@ -375,6 +387,27 @@ func TestCreateCaseGithubIssue_UnchangedLinkPublishesNothing(t *testing.T) {
 	}
 	if len(pub.sent) != 0 {
 		t.Errorf("published %d events for a case the write did not link", len(pub.sent))
+	}
+}
+
+// A link write that changed no row because the case is GONE is the orphaned
+// issue again: an error naming the issue, and nothing announced.
+func TestCreateCaseGithubIssue_VanishedCaseNamesTheOrphanedIssue(t *testing.T) {
+	gh, repo, pub := &fakeIssueCreator{}, cgiMappedRepo(), &fakePublisher{}
+	repo.notLinked = true
+	caseSvc := &fakeCaseSvcForIssue{state: domain.CaseStateOpen, view: cgiCaseView(), goneAfter: errors.New("case not found")}
+	svc := NewCaseGithubIssueService(gh, repo, caseSvc, DefaultGithubLabels(), pub)
+	_, err := svc.CreateCaseGithubIssue(context.Background(), cgiP0Request())
+	if err == nil {
+		t.Fatal("want an error for a case that vanished before the link")
+	}
+	for _, want := range []string{"issues/42", "#42", "duplicate"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not name the orphaned issue (%q missing): %s", want, err)
+		}
+	}
+	if len(pub.sent) != 0 {
+		t.Errorf("published %d events for a case that is gone", len(pub.sent))
 	}
 }
 

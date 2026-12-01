@@ -162,36 +162,46 @@ func (e *Engine) startInternalLadder(ctx context.Context, t Trigger) (bool, erro
 	}
 
 	key := internalLadderKey(t.IncidentID, t.IssueRepo, t.IssueNumber)
-	// The ladder's state is deleted once it has run, so a delivery arriving
-	// after that (a DLQ replay, an uncommitted record after a rebalance)
-	// would plan it again: the marker outlives the state and says "paged".
-	fresh, err := e.store.ClaimCall(ctx, internalPageMarker(key), internalPageTTL)
-	if err != nil {
-		return false, fmt.Errorf("escalation: mark the internal page for %s: %w", t.IncidentID, err)
-	}
+	// STATE FIRST, MARKER SECOND. The ladder's state is deleted once it has
+	// run, so a delivery arriving after that (a DLQ replay, an uncommitted
+	// record after a rebalance) would plan it again: the marker outlives
+	// the state and says "paged". Two Redis writes, so a crash between them
+	// must leave something a redelivery can finish: with the state written
+	// first, a redelivery finds it and resumes (taking the marker then);
+	// written the other way round, a marker with no state would read as
+	// "already paged" and the issue would never page anyone for seven days.
 	st := LadderState{Plan: plan, Placed: make([]bool, len(plan.Calls))}
 	created, err := e.store.Create(ctx, key, st)
 	if err != nil {
-		e.releaseInternalPage(ctx, key, fresh)
 		return false, fmt.Errorf("escalation: store the internal ladder for %s: %w", t.IncidentID, err)
 	}
 	if !created {
-		// A retry after a crash while the ladder is still stored: make
-		// sure its calls are scheduled rather than planning another.
+		// Still stored: a retry after a crash, or a redelivery while it
+		// runs. Make sure its calls are scheduled rather than planning
+		// another; the marker may or may not have been taken, so take it.
 		if st, _, err = e.store.Get(ctx, key); err != nil {
-			e.releaseInternalPage(ctx, key, fresh)
 			return false, fmt.Errorf("escalation: load the internal ladder for %s: %w", t.IncidentID, err)
 		}
-	} else if !fresh {
-		// Paged before and already run to the end: a late redelivery.
-		if err := e.store.Delete(ctx, key); err != nil {
-			slog.WarnContext(ctx, "escalation: could not drop the duplicate internal ladder", "caseId", t.IncidentID, "err", err)
+		if _, err := e.store.ClaimCall(ctx, internalPageMarker(key), internalPageTTL); err != nil {
+			return false, fmt.Errorf("escalation: mark the internal page for %s: %w", t.IncidentID, err)
 		}
-		slog.InfoContext(ctx, "escalation: ignored, this issue was already paged", "caseId", t.IncidentID, "issueNumber", t.IssueNumber)
-		return true, nil
+	} else {
+		fresh, err := e.store.ClaimCall(ctx, internalPageMarker(key), internalPageTTL)
+		if err != nil {
+			// The state stays: a retry finds it and takes the marker then.
+			return false, fmt.Errorf("escalation: mark the internal page for %s: %w", t.IncidentID, err)
+		}
+		if !fresh {
+			// Paged before and already run to the end: a late redelivery.
+			if err := e.store.Delete(ctx, key); err != nil {
+				slog.WarnContext(ctx, "escalation: could not drop the duplicate internal ladder", "caseId", t.IncidentID, "err", err)
+			}
+			slog.InfoContext(ctx, "escalation: ignored, this issue was already paged", "caseId", t.IncidentID, "issueNumber", t.IssueNumber)
+			return true, nil
+		}
 	}
 	if _, err := e.seedPendingWakes(ctx, key, st); err != nil {
-		e.releaseInternalPage(ctx, key, fresh)
+		// State and marker stay: a retry resumes the stored ladder.
 		return false, fmt.Errorf("escalation: schedule the internal ladder for %s: %w", t.IncidentID, err)
 	}
 	first := st.Plan.Calls[0].Recipient
@@ -233,18 +243,6 @@ func (e *Engine) internalAnswerStop(t Trigger) func(ctx context.Context) {
 		}
 		slog.InfoContext(ctx, "escalation: internal call answered; remaining rungs cancelled",
 			"caseId", t.IncidentID, "issueNumber", t.IssueNumber, "placedCalls", st.PlacedCount())
-	}
-}
-
-// releaseInternalPage gives back a marker this attempt took when it could
-// not go on to schedule the ladder, so a retry may; one taken earlier stays.
-func (e *Engine) releaseInternalPage(ctx context.Context, key string, taken bool) {
-	if !taken {
-		return
-	}
-	if err := e.store.ReleaseCall(ctx, internalPageMarker(key)); err != nil {
-		slog.WarnContext(ctx, "escalation: could not release an internal page marker that reached nobody; "+
-			"a redelivery of this issue is ignored until it expires", "key", key, "err", err)
 	}
 }
 
