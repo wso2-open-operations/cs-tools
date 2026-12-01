@@ -119,13 +119,12 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 	ctx := context.Background()
 
 	product, sub, plan, prevPlan := "identity", "sub-1", "enterprise-identity", "payg-identity"
-	annual := domain.WSO2CloudBillingAnnual
 	upgradeReq := domain.CreateWSO2CloudRequestRequest{
 		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1", TargetLabel: "acme",
 		Product: &product, SubscriptionID: &sub, PlanCode: &plan,
 	}
 	full := upgradeReq
-	full.PreviousPlanCode, full.BillingPeriod, full.NotifyCustomer = &prevPlan, &annual, true
+	full.PreviousPlanCode = &prevPlan
 	upgrade, err := repo.Create(ctx, "engineer@wso2.com", full)
 	if err != nil {
 		t.Fatalf("create upgrade: %v", err)
@@ -134,7 +133,7 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 		t.Fatalf("created %+v", upgrade)
 	}
 	if *upgrade.Product != product || *upgrade.SubscriptionID != sub || *upgrade.PlanCode != plan || *upgrade.PreviousPlanCode != prevPlan ||
-		*upgrade.BillingPeriod != annual || !upgrade.NotifyCustomer || upgrade.BillingAccountID != nil {
+		upgrade.BillingAccountID != nil {
 		t.Fatalf("upgrade fields %+v", upgrade)
 	}
 
@@ -261,17 +260,18 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 
 	product, sub, plan := "identity", "sub-1", "enterprise-identity"
 	customer, internal := domain.WSO2CloudUpgradeCustomer, domain.WSO2CloudUpgradeInternal
-	account, region := "001000000000001AAA", "eu"
+	account, project, region := "001000000000001AAA", "a0P000000000001AAA", "eu"
 	req := domain.CreateWSO2CloudRequestRequest{
 		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1", TargetLabel: "acme",
 		Product: &product, SubscriptionID: &sub, PlanCode: &plan,
-		UpgradeKind: &customer, SalesforceAccountID: &account, Region: &region,
+		UpgradeKind: &customer, SalesforceAccountID: &account, SalesforceProjectID: &project, Region: &region,
 	}
 	up, err := repo.Create(ctx, "engineer@wso2.com", req)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if *up.UpgradeKind != customer || *up.SalesforceAccountID != account || *up.Region != region || up.SalesforceLinkStatus != nil {
+	if *up.UpgradeKind != customer || *up.SalesforceAccountID != account || *up.SalesforceProjectID != project ||
+		*up.Region != region || up.SalesforceLinkStatus != nil {
 		t.Fatalf("created %+v", up)
 	}
 
@@ -301,7 +301,8 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 	// An internal upgrade has a region, no account, and is never linked.
 	usRegion := "us"
 	internalReq := req
-	internalReq.TargetID, internalReq.UpgradeKind, internalReq.SalesforceAccountID, internalReq.Region = "org-2", &internal, nil, &usRegion
+	internalReq.TargetID, internalReq.UpgradeKind, internalReq.SalesforceAccountID, internalReq.SalesforceProjectID, internalReq.Region =
+		"org-2", &internal, nil, nil, &usRegion
 	in, err := repo.Create(ctx, "engineer@wso2.com", internalReq)
 	if err != nil {
 		t.Fatalf("create internal: %v", err)
@@ -322,6 +323,10 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 			VALUES ('upgrade_organization', 'org-3', 'x', 's', 'p', 'e@wso2.com', 'customer', 'eu')`},
 		"internal with an account": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
 			VALUES ('upgrade_organization', 'org-4', 'x', 's', 'p', 'e@wso2.com', 'internal', '001000000000001AAA')`},
+		"project on an internal upgrade": {"wso2_cloud_request_project_on_customer", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, region, sf_project_id)
+			VALUES ('upgrade_organization', 'org-8', 'x', 's', 'p', 'e@wso2.com', 'internal', 'us', 'a0P000000000001AAA')`},
+		"project on an upgrade with no kind": {"wso2_cloud_request_project_on_customer", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, sf_project_id)
+			VALUES ('upgrade_organization', 'org-9', 'x', 's', 'p', 'e@wso2.com', 'a0P000000000001AAA')`},
 		"kind on a lock": {"wso2_cloud_request_upgrade_kind_check", `INSERT INTO wso2_cloud_request (type, target_id, target_label, reason, requested_by, upgrade_kind)
 			VALUES ('lock_user', 'u-1', 'x', 'r', 'e@wso2.com', 'internal')`},
 		"customer without a region": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)

@@ -86,6 +86,8 @@ func TestCodes_AreStableLowerSnakeCase(t *testing.T) {
 		"CodeChangeRequestStandardTemplateField":    "change_request_standard_template_field",
 		"CodeStandardChangeTemplateUnavailable":     "standard_change_template_unavailable",
 		"CodeStandardChangeTemplateOtherCustomer":   "standard_change_template_other_customer",
+		"CodeWSO2CloudNoSubscription":               "wso2_cloud_no_subscription",
+		"CodeWSO2CloudProjectTaken":                 "wso2_cloud_project_taken",
 	}
 	got := map[string]string{
 		"CodeChangeRequestOnHold":                   CodeChangeRequestOnHold,
@@ -105,6 +107,8 @@ func TestCodes_AreStableLowerSnakeCase(t *testing.T) {
 		"CodeChangeRequestStandardTemplateField":    CodeChangeRequestStandardTemplateField,
 		"CodeStandardChangeTemplateUnavailable":     CodeStandardChangeTemplateUnavailable,
 		"CodeStandardChangeTemplateOtherCustomer":   CodeStandardChangeTemplateOtherCustomer,
+		"CodeWSO2CloudNoSubscription":               CodeWSO2CloudNoSubscription,
+		"CodeWSO2CloudProjectTaken":                 CodeWSO2CloudProjectTaken,
 	}
 	snake := regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 	seen := map[string]string{}

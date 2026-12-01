@@ -74,16 +74,16 @@ func NewWSO2CloudRequestRepository(db *pgxpool.Pool) WSO2CloudRequestRepository 
 }
 
 const wso2CloudRequestColumns = `id::text, number, type, target_id, target_label, reason, customer_consent,
-	product, subscription_id, plan_code, previous_plan_code, billing_period, notify_customer, billing_account_id,
-	upgrade_kind, sf_account_id, region, sf_link_status, sf_link_error, sf_linked_on,
+	product, subscription_id, plan_code, previous_plan_code, billing_account_id,
+	upgrade_kind, sf_account_id, sf_project_id, region, sf_link_status, sf_link_error, sf_linked_on,
 	status, requested_by, requested_on, resolved_by, resolved_on, remark, apply_claimed_by, apply_claimed_until`
 
 func scanWSO2CloudRequest(row pgx.Row) (domain.WSO2CloudRequest, error) {
 	var r domain.WSO2CloudRequest
-	var billingPeriod, upgradeKind, linkStatus *string
+	var upgradeKind, linkStatus *string
 	err := row.Scan(&r.ID, &r.Number, &r.Type, &r.TargetID, &r.TargetLabel, &r.Reason, &r.CustomerConsent,
-		&r.Product, &r.SubscriptionID, &r.PlanCode, &r.PreviousPlanCode, &billingPeriod, &r.NotifyCustomer,
-		&r.BillingAccountID, &upgradeKind, &r.SalesforceAccountID, &r.Region, &linkStatus, &r.SalesforceLinkError,
+		&r.Product, &r.SubscriptionID, &r.PlanCode, &r.PreviousPlanCode,
+		&r.BillingAccountID, &upgradeKind, &r.SalesforceAccountID, &r.SalesforceProjectID, &r.Region, &linkStatus, &r.SalesforceLinkError,
 		&r.SalesforceLinkedOn, &r.Status, &r.RequestedBy, &r.RequestedOn, &r.ResolvedBy, &r.ResolvedOn, &r.Remark,
 		&r.ApplyClaimedBy, &r.ApplyClaimedUntil)
 	if err != nil {
@@ -97,18 +97,7 @@ func scanWSO2CloudRequest(row pgx.Row) (domain.WSO2CloudRequest, error) {
 		st := domain.WSO2CloudSalesforceLinkStatus(*linkStatus)
 		r.SalesforceLinkStatus = &st
 	}
-	if billingPeriod != nil {
-		p := domain.WSO2CloudBillingPeriod(*billingPeriod)
-		r.BillingPeriod = &p
-	}
 	return r, nil
-}
-
-func billingPeriodParam(p *domain.WSO2CloudBillingPeriod) any {
-	if p == nil {
-		return nil
-	}
-	return string(*p)
 }
 
 func upgradeKindParam(k *domain.WSO2CloudUpgradeKind) any {
@@ -122,12 +111,12 @@ func (r *wso2CloudRequestRepo) Create(ctx context.Context, requestedBy string, r
 	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
 		`INSERT INTO wso2_cloud_request
 		   (type, target_id, target_label, reason, customer_consent, product, subscription_id, plan_code,
-		    previous_plan_code, billing_period, notify_customer, requested_by, upgrade_kind, sf_account_id, region)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		    previous_plan_code, requested_by, upgrade_kind, sf_account_id, sf_project_id, region)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		 RETURNING `+wso2CloudRequestColumns,
 		string(req.Type), req.TargetID, req.TargetLabel, req.Reason, req.CustomerConsent, req.Product, req.SubscriptionID,
-		req.PlanCode, req.PreviousPlanCode, billingPeriodParam(req.BillingPeriod), req.NotifyCustomer, requestedBy,
-		upgradeKindParam(req.UpgradeKind), req.SalesforceAccountID, req.Region))
+		req.PlanCode, req.PreviousPlanCode, requestedBy,
+		upgradeKindParam(req.UpgradeKind), req.SalesforceAccountID, req.SalesforceProjectID, req.Region))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wso2_cloud_request_one_pending_key" {

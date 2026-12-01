@@ -189,3 +189,8 @@ const CodeAttachmentRemoved = "attachment_removed"
 // /wso2-cloud-requests) is refused, and the CSM portal refuses to approve one
 // whose subscription has lapsed since.
 const CodeWSO2CloudNoSubscription = "wso2_cloud_no_subscription"
+
+// CodeWSO2CloudProjectTaken is the 409 for a WSO2 Cloud customer upgrade that
+// names a Salesforce project already linked to another organization: a project
+// has at most one org.
+const CodeWSO2CloudProjectTaken = "wso2_cloud_project_taken"

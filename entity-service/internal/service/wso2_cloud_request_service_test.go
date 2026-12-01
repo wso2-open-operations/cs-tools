@@ -126,8 +126,6 @@ func wcrUserCtx(email string) context.Context {
 	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: email, ClientID: testWCRCSMClient})
 }
 
-func periodp(p domain.WSO2CloudBillingPeriod) *domain.WSO2CloudBillingPeriod { return &p }
-
 // wcrUpgrade is a complete upgrade request; tests change one field at a time.
 func wcrUpgrade() domain.CreateWSO2CloudRequestRequest {
 	return domain.CreateWSO2CloudRequestRequest{
@@ -158,11 +156,9 @@ func TestWSO2CloudRequestService_CreateValidation(t *testing.T) {
 		{"disable needs a reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDisableUser, TargetID: "u1", TargetLabel: "a@b.c"}, "reason is required for a disable user request"},
 		{"upgrade needs a subscription", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SubscriptionID = strp(" ") }), "subscriptionId is required"},
 		{"upgrade needs a plan", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = nil }), "planCode is required"},
-		{"unknown billing period", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.BillingPeriod = periodp("weekly") }), "not a valid billing period"},
 		{"plan already held", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PreviousPlanCode = strp("enterprise-identity") }), "already on"},
 		{"long plan code", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = strp(strings.Repeat("p", 101)) }), "planCode must be at most 100 characters"},
 		{"plan only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", PlanCode: strp("x")}, "only accepted on an upgrade_organization request"},
-		{"notify only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", NotifyCustomer: true}, "only accepted on an upgrade_organization request"},
 		{"long reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", TargetLabel: "a@b.c", Reason: strp(strings.Repeat("x", 2001))}, "reason must be at most 2000 characters"},
 	}
 	for _, tc := range cases {
@@ -187,7 +183,7 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 	_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), domain.CreateWSO2CloudRequestRequest{
 		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: " o1 ", TargetLabel: " acme ",
 		Reason: strp("  "), Product: strp(" identity "), SubscriptionID: strp(" sub-1 "), PlanCode: strp(" enterprise-identity "),
-		PreviousPlanCode: strp(""), BillingPeriod: periodp(domain.WSO2CloudBillingAnnual), NotifyCustomer: true,
+		PreviousPlanCode: strp(""),
 		UpgradeKind: kindp(domain.WSO2CloudUpgradeInternal), Region: strp(" EU "),
 	})
 	if err != nil {
@@ -202,9 +198,6 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 	}
 	if *got.Product != "identity" || *got.SubscriptionID != "sub-1" || *got.PlanCode != "enterprise-identity" || got.PreviousPlanCode != nil {
 		t.Fatalf("plan fields: %+v", got)
-	}
-	if *got.BillingPeriod != domain.WSO2CloudBillingAnnual || !got.NotifyCustomer {
-		t.Fatalf("period / notify: %+v", got)
 	}
 	if repo.createdBy != "engineer@wso2.com" {
 		t.Fatalf("requested by %q, want the token's email", repo.createdBy)

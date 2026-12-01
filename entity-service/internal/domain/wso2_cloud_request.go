@@ -43,14 +43,6 @@ const (
 	WSO2CloudRequestRejected WSO2CloudRequestStatus = "rejected"
 )
 
-// WSO2CloudBillingPeriod is how often an upgraded subscription is invoiced (WSO2 Cloud's billing_period).
-type WSO2CloudBillingPeriod string
-
-const (
-	WSO2CloudBillingMonthly WSO2CloudBillingPeriod = "monthly"
-	WSO2CloudBillingAnnual  WSO2CloudBillingPeriod = "annual"
-)
-
 // WSO2CloudUpgradeKind says whether an upgrade is for a paying customer or internal. A customer upgrade names the
 // customer's Salesforce Account, which must have an active opportunity; an internal one never touches Salesforce.
 type WSO2CloudUpgradeKind string
@@ -83,21 +75,22 @@ type WSO2CloudRequest struct {
 	Reason *string `json:"reason"`
 	// CustomerConsent is the subject of the customer's consent email, when one was given (deletions).
 	CustomerConsent *string `json:"customerConsent"`
-	// The upgrade fields are nil (NotifyCustomer false) for every other type. An upgrade moves one subscription (one
+	// The upgrade fields are nil for every other type. An upgrade moves one subscription (one
 	// product of the organization) to an Enterprise plan billed by wire transfer.
 	Product        *string `json:"product"`
 	SubscriptionID *string `json:"subscriptionId"`
 	PlanCode       *string `json:"planCode"`
 	// PreviousPlanCode is the plan the subscription had when the upgrade was raised.
-	PreviousPlanCode *string                 `json:"previousPlanCode"`
-	BillingPeriod    *WSO2CloudBillingPeriod `json:"billingPeriod"`
-	NotifyCustomer   bool                    `json:"notifyCustomer"`
+	PreviousPlanCode *string `json:"previousPlanCode"`
 	// BillingAccountID is the wire billing account created in WSO2 Cloud while the upgrade was being approved.
 	BillingAccountID *string `json:"billingAccountId"`
 	// UpgradeKind is set on upgrades only; nil on an upgrade raised before it existed (treated as internal).
 	UpgradeKind *WSO2CloudUpgradeKind `json:"upgradeKind"`
 	// SalesforceAccountID is set on a customer upgrade only: the customer's Account (18 characters).
 	SalesforceAccountID *string `json:"salesforceAccountId"`
+	// SalesforceProjectID is the account's Project__c the org is linked to (18 characters), set on a customer upgrade
+	// raised since projects were recorded; nil on older ones (their link names the account only).
+	SalesforceProjectID *string `json:"salesforceProjectId"`
 	// Region is the WSO2 Cloud region the org is in, set on every upgrade (customer or internal) raised since
 	// regions were recorded; nil on older upgrades and on every other type.
 	Region *string `json:"region"`
@@ -128,17 +121,17 @@ type CreateWSO2CloudRequestRequest struct {
 	Reason          *string              `json:"reason,omitempty"`
 	CustomerConsent *string              `json:"customerConsent,omitempty"`
 	// Upgrade only: subscriptionId and planCode are required, the rest optional.
-	Product          *string                 `json:"product,omitempty"`
-	SubscriptionID   *string                 `json:"subscriptionId,omitempty"`
-	PlanCode         *string                 `json:"planCode,omitempty"`
-	PreviousPlanCode *string                 `json:"previousPlanCode,omitempty"`
-	BillingPeriod    *WSO2CloudBillingPeriod `json:"billingPeriod,omitempty"`
-	NotifyCustomer   bool                    `json:"notifyCustomer,omitempty"`
+	Product          *string `json:"product,omitempty"`
+	SubscriptionID   *string `json:"subscriptionId,omitempty"`
+	PlanCode         *string `json:"planCode,omitempty"`
+	PreviousPlanCode *string `json:"previousPlanCode,omitempty"`
 	// Upgrade only, required: customer or internal. Both kinds need region (us or eu, any letter case; stored
-	// lower-case). A customer upgrade also needs salesforceAccountId (an Account with an active opportunity); an
-	// internal one takes none.
+	// lower-case). A customer upgrade also needs salesforceAccountId (an Account with an active opportunity) and
+	// salesforceProjectId (one of that account's projects with no other org linked to it); an internal one takes
+	// neither.
 	UpgradeKind         *WSO2CloudUpgradeKind `json:"upgradeKind,omitempty"`
 	SalesforceAccountID *string               `json:"salesforceAccountId,omitempty"`
+	SalesforceProjectID *string               `json:"salesforceProjectId,omitempty"`
 	Region              *string               `json:"region,omitempty"`
 }
 
@@ -187,14 +180,32 @@ type WSO2CloudSalesforceOpportunity struct {
 	EndDate *string `json:"endDate"`
 }
 
+// WSO2CloudSalesforceProject is one Project__c of a customer's Salesforce Account. A project has at most one WSO2
+// Cloud org: Organization is the org already linked to it, nil when it has none.
+type WSO2CloudSalesforceProject struct {
+	// ID is the Project Id, 18 characters.
+	ID           string                             `json:"id"`
+	Name         *string                            `json:"name"`
+	Key          *string                            `json:"key"`
+	Organization *WSO2CloudSalesforceProjectOrgLink `json:"organization"`
+}
+
+// WSO2CloudSalesforceProjectOrgLink names the WSO2 Cloud org a project is linked to.
+type WSO2CloudSalesforceProjectOrgLink struct {
+	// OrganizationID is the org's UUID, lower-case.
+	OrganizationID string  `json:"organizationId"`
+	Handle         *string `json:"handle"`
+}
+
 // WSO2CloudSalesforceAccount is a customer's Salesforce Account and whether it has an active subscription (an active
-// opportunity), which a customer upgrade needs.
+// opportunity), which a customer upgrade needs, with its projects (a customer upgrade links the org to one of them).
 type WSO2CloudSalesforceAccount struct {
 	// ID is the Account Id, 18 characters.
 	ID                    string                           `json:"id"`
 	Name                  *string                          `json:"name"`
 	HasActiveSubscription bool                             `json:"hasActiveSubscription"`
 	ActiveOpportunities   []WSO2CloudSalesforceOpportunity `json:"activeOpportunities"`
+	Projects              []WSO2CloudSalesforceProject     `json:"projects"`
 }
 
 // WSO2CloudSalesforceRecord is the Organization__c record of a WSO2 Cloud org.

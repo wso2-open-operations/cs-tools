@@ -139,6 +139,9 @@ func TestLinkOrganization(t *testing.T) {
 			if _, ok := body["allowMove"]; ok {
 				t.Errorf("allowMove must never be sent")
 			}
+			if _, ok := body["projectId"]; ok {
+				t.Errorf("no project was named, so none is sent")
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "a0X1", "organizationId": "o1"})
 		})
@@ -177,6 +180,62 @@ func TestLinkOrganization(t *testing.T) {
 		var unavailable *apierror.ServiceUnavailableError
 		if !errors.As(err, &unavailable) {
 			t.Fatalf("got %v, want a ServiceUnavailableError", err)
+		}
+	})
+}
+
+func TestLinkOrganization_SendsTheProject(t *testing.T) {
+	in := LinkOrganizationInput{OrganizationID: "o1", Handle: "acme", Region: "eu", CustomerID: "001A", ProjectID: "a0P1"}
+	c := orgTestClient(t, "/organizations/o1/link", func(w http.ResponseWriter, r *http.Request) {
+		body, ok := decodeBody(t, w, r)
+		if !ok {
+			return
+		}
+		if body["projectId"] != "a0P1" {
+			t.Errorf("body = %v", body)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "a0X1"})
+	})
+	if _, err := c.LinkOrganization(context.Background(), in, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAccountProjectsAndOrganizations(t *testing.T) {
+	t.Run("projects of the account only", func(t *testing.T) {
+		c := orgTestClient(t, "/projects/search", func(w http.ResponseWriter, r *http.Request) {
+			body, ok := decodeBody(t, w, r)
+			if !ok {
+				return
+			}
+			if body["customerId"] != "001000000000001AAA" || body["limit"] != float64(100) {
+				t.Errorf("body = %v", body)
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "a0P1", "name": "Acme Cloud", "customerId": "001000000000001AAA"},
+				{"id": "a0P2", "name": "Other", "customerId": "001000000000002AAA"},
+				{"id": "a0P3", "name": "No account"},
+			})
+		})
+		got, err := c.AccountProjects(context.Background(), "001000000000001AAA", 100)
+		if err != nil || len(got) != 1 || got[0].ID != "a0P1" {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("org records under the account", func(t *testing.T) {
+		c := orgTestClient(t, "/organizations/search", func(w http.ResponseWriter, r *http.Request) {
+			body, ok := decodeBody(t, w, r)
+			if !ok {
+				return
+			}
+			if body["customerId"] != "001A" {
+				t.Errorf("body = %v", body)
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "a0X1", "organizationId": "o1", "projectId": "a0P1"}})
+		})
+		got, err := c.AccountOrganizations(context.Background(), "001A", 100)
+		if err != nil || len(got) != 1 || *got[0].ProjectID != "a0P1" {
+			t.Fatalf("got %+v, %v", got, err)
 		}
 	})
 }

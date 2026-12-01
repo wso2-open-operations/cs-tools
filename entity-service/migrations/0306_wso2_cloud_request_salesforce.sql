@@ -18,10 +18,16 @@
 --
 -- An upgrade is a customer upgrade or an internal one. A customer upgrade names
 -- the customer's Salesforce Account, which must have an active opportunity when
--- the request is raised and again when it is approved. Once approved, the org's
--- Organization__c record is created or updated under that account (Sales
--- Entity's PUT /organizations/{organizationId}/link), and the outcome is
--- recorded here. An internal upgrade never touches Salesforce.
+-- the request is raised and again when it is approved, and one of that
+-- account's projects (sf_project_id) with no other org linked to it. Once
+-- approved, the org's Organization__c record is created or updated under that
+-- account and linked to that project (Sales Entity's PUT
+-- /organizations/{organizationId}/link), and the outcome is recorded here. An
+-- internal upgrade never touches Salesforce.
+--
+-- The entity service requires sf_project_id on new customer upgrades; the check
+-- below only forbids it elsewhere, so a customer upgrade raised before projects
+-- were recorded (no project, its link names the account only) stays valid.
 --
 -- Every upgrade names the WSO2 Cloud region the org is in: WSO2 Cloud runs a
 -- billing API per region, and the upgrade is applied through that one. The
@@ -40,6 +46,8 @@ ALTER TABLE wso2_cloud_request
     ADD COLUMN IF NOT EXISTS upgrade_kind   VARCHAR(10),
     -- The customer's Salesforce Account Id, 18 characters as Salesforce spells it.
     ADD COLUMN IF NOT EXISTS sf_account_id  VARCHAR(18),
+    -- The account's Project__c Id the org is linked to, 18 characters.
+    ADD COLUMN IF NOT EXISTS sf_project_id  VARCHAR(18),
     -- The WSO2 Cloud region the org is in (us, eu), stored on its Organization__c.
     ADD COLUMN IF NOT EXISTS region         VARCHAR(20),
     ADD COLUMN IF NOT EXISTS sf_link_status VARCHAR(10),
@@ -68,6 +76,10 @@ BEGIN
     ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_link_on_approved_customer;
     ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_on_approved_customer
         CHECK (sf_link_status IS NULL OR (upgrade_kind = 'customer' AND status = 'approved') IS TRUE);
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_project_on_customer') THEN
+        ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_project_on_customer
+            CHECK (sf_project_id IS NULL OR (upgrade_kind = 'customer') IS TRUE);
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_link_status_check') THEN
         ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_status_check
             CHECK (sf_link_status IS NULL OR sf_link_status IN ('linked', 'failed'));

@@ -36,6 +36,8 @@ type WSO2CloudSalesforce interface {
 	FindOrganization(ctx context.Context, organizationID string) (salesentity.Organization, bool, error)
 	FindCustomer(ctx context.Context, id string) (salesentity.Customer, bool, error)
 	ActiveOpportunities(ctx context.Context, accountID string, limit int) ([]salesentity.Opportunity, error)
+	AccountProjects(ctx context.Context, accountID string, limit int) ([]salesentity.Project, error)
+	AccountOrganizations(ctx context.Context, accountID string, limit int) ([]salesentity.Organization, error)
 	LinkOrganization(ctx context.Context, in salesentity.LinkOrganizationInput, correlationID string) (salesentity.Organization, error)
 }
 
@@ -43,11 +45,19 @@ type WSO2CloudSalesforce interface {
 // upgrade, a few let the person see which.
 const wso2CloudActiveOpportunityLimit = 10
 
+// wso2CloudAccountProjectLimit caps an account's projects (and the org records under it) read for a customer
+// upgrade. A customer has a handful; a project past the cap cannot be chosen.
+const wso2CloudAccountProjectLimit = 100
+
 // wso2CloudRegions are the WSO2 Cloud regions an org can be in: the values of Organization__c's region picklist.
 var wso2CloudRegions = []string{"us", "eu"}
 
 // salesforceAccountIDRe is an Account Id: the 001 key prefix, 15 or 18 characters.
 var salesforceAccountIDRe = regexp.MustCompile(`^001[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$`)
+
+// salesforceRecordIDRe is any Salesforce record Id, 15 or 18 characters. A Project__c's key prefix is set per org,
+// so a project Id is only checked for shape; whether it is the account's is asked of Salesforce.
+var salesforceRecordIDRe = regexp.MustCompile(`^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$`)
 
 const msgSalesforceNotConnected = "Salesforce is not connected to this service, so a customer upgrade cannot be checked or linked"
 
@@ -60,8 +70,8 @@ const (
 )
 
 // normalizeWSO2CloudUpgradeKind checks an upgrade's kind and the Salesforce fields that go with it, and sets them on
-// out: a customer upgrade names an Account Id and a region, an internal one neither.
-func normalizeWSO2CloudUpgradeKind(kind *domain.WSO2CloudUpgradeKind, sfAccountID, region *string, out *domain.CreateWSO2CloudRequestRequest) error {
+// out: a customer upgrade names an Account Id, a Project Id and a region; an internal one only a region.
+func normalizeWSO2CloudUpgradeKind(kind *domain.WSO2CloudUpgradeKind, sfAccountID, sfProjectID, region *string, out *domain.CreateWSO2CloudRequestRequest) error {
 	if kind == nil {
 		return &apierror.ValidationError{Msg: "upgradeKind is required for an upgrade_organization request (customer or internal)"}
 	}
@@ -70,12 +80,21 @@ func normalizeWSO2CloudUpgradeKind(kind *domain.WSO2CloudUpgradeKind, sfAccountI
 		if sfAccountID != nil {
 			return &apierror.ValidationError{Msg: "salesforceAccountId is only accepted on a customer upgrade"}
 		}
+		if sfProjectID != nil {
+			return &apierror.ValidationError{Msg: "salesforceProjectId is only accepted on a customer upgrade"}
+		}
 	case domain.WSO2CloudUpgradeCustomer:
 		if sfAccountID == nil {
 			return &apierror.ValidationError{Msg: "salesforceAccountId is required for a customer upgrade"}
 		}
 		if !salesforceAccountIDRe.MatchString(*sfAccountID) {
 			return &apierror.ValidationError{Msg: "salesforceAccountId must be a Salesforce Account Id (15 or 18 characters, starting with 001)"}
+		}
+		if sfProjectID == nil {
+			return &apierror.ValidationError{Msg: "salesforceProjectId is required for a customer upgrade: the account's project the organization is linked to"}
+		}
+		if !salesforceRecordIDRe.MatchString(*sfProjectID) {
+			return &apierror.ValidationError{Msg: "salesforceProjectId must be a Salesforce Id (15 or 18 characters)"}
 		}
 	default:
 		return apierror.InvalidValue("upgradeKind", string(*kind), "upgrade kind",
@@ -90,7 +109,7 @@ func normalizeWSO2CloudUpgradeKind(kind *domain.WSO2CloudUpgradeKind, sfAccountI
 	if !slices.Contains(wso2CloudRegions, r) {
 		return apierror.InvalidValue("region", *region, "WSO2 Cloud region", wso2CloudRegions)
 	}
-	out.UpgradeKind, out.SalesforceAccountID, out.Region = kind, sfAccountID, &r
+	out.UpgradeKind, out.SalesforceAccountID, out.SalesforceProjectID, out.Region = kind, sfAccountID, sfProjectID, &r
 	return nil
 }
 
@@ -101,7 +120,8 @@ func (s *wso2CloudRequestService) salesforceClient() (WSO2CloudSalesforce, error
 	return s.salesforce, nil
 }
 
-// salesforceAccount reads an Account and its active opportunities; false when there is no Account with that id.
+// salesforceAccount reads an Account, its active opportunities and its projects (each with the org already linked
+// to it, if any); false when there is no Account with that id.
 func (s *wso2CloudRequestService) salesforceAccount(ctx context.Context, accountID string) (domain.WSO2CloudSalesforceAccount, bool, error) {
 	sf, err := s.salesforceClient()
 	if err != nil {
@@ -124,7 +144,57 @@ func (s *wso2CloudRequestService) salesforceAccount(ctx context.Context, account
 			ID: o.ID, Name: o.Name, EndDate: o.SupportAccountEndDateRollUp,
 		})
 	}
+	projects, err := s.accountProjects(ctx, sf, cust.ID)
+	if err != nil {
+		return domain.WSO2CloudSalesforceAccount{}, false, err
+	}
+	out.Projects = projects
 	return out, true, nil
+}
+
+// accountProjects lists an account's projects, each with the org already linked to it (from the org records under
+// the account: a record links one org to at most one project).
+func (s *wso2CloudRequestService) accountProjects(ctx context.Context, sf WSO2CloudSalesforce, accountID string) ([]domain.WSO2CloudSalesforceProject, error) {
+	projects, err := sf.AccountProjects(ctx, accountID, wso2CloudAccountProjectLimit)
+	if err != nil {
+		return nil, err
+	}
+	orgs, err := sf.AccountOrganizations(ctx, accountID, wso2CloudAccountProjectLimit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.WSO2CloudSalesforceProject, 0, len(projects))
+	for _, p := range projects {
+		project := domain.WSO2CloudSalesforceProject{ID: p.ID, Name: p.Name, Key: p.Key}
+		for _, o := range orgs {
+			if o.ProjectID != nil && salesentity.SalesforceIDEqual(*o.ProjectID, p.ID) && o.OrganizationID != nil {
+				project.Organization = &domain.WSO2CloudSalesforceProjectOrgLink{
+					OrganizationID: strings.ToLower(*o.OrganizationID), Handle: o.Handle,
+				}
+				break
+			}
+		}
+		out = append(out, project)
+	}
+	return out, nil
+}
+
+// upgradeProject is the account's project a customer upgrade of orgID links to: it must be one of the account's
+// projects, with no other org linked to it. It returns the project as Salesforce spells its Id.
+func upgradeProject(account domain.WSO2CloudSalesforceAccount, projectID, orgID string) (domain.WSO2CloudSalesforceProject, error) {
+	for _, p := range account.Projects {
+		if !salesentity.SalesforceIDEqual(p.ID, projectID) {
+			continue
+		}
+		if p.Organization != nil && !strings.EqualFold(p.Organization.OrganizationID, orgID) {
+			return p, &apierror.ConflictError{
+				Msg:  "this project is already linked to another WSO2 Cloud organization; choose another project of the account",
+				Code: apierror.CodeWSO2CloudProjectTaken,
+			}
+		}
+		return p, nil
+	}
+	return domain.WSO2CloudSalesforceProject{}, &apierror.ValidationError{Msg: "salesforceProjectId is not a project of this Salesforce account"}
 }
 
 // customerAccount is the Account a customer upgrade names, which must exist and have an active subscription.
@@ -250,6 +320,7 @@ func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id string)
 		Handle:         r.TargetLabel,
 		Region:         *r.Region,
 		CustomerID:     *r.SalesforceAccountID,
+		ProjectID:      derefString(r.SalesforceProjectID),
 	}, r.Number)
 	cancelLink()
 	if linkErr != nil {
@@ -327,8 +398,12 @@ func salesforceLinkFailure(err error) string {
 			return "Salesforce has no account with this request's account id."
 		case "HANDLE_TAKEN":
 			return "Another Salesforce organization record already has this handle."
-		case "ORG_HAS_PROJECT", "PROJECT_HAS_ORG", "PROJECT_OTHER_ACCOUNT":
-			return "The organization's Salesforce record is linked to a project that does not fit this account. Check it in Salesforce, then retry."
+		case "ORG_HAS_PROJECT":
+			return "The organization's Salesforce record is already linked to another project. Check it in Salesforce, then retry."
+		case "PROJECT_HAS_ORG":
+			return "The chosen Salesforce project is already linked to another organization. Check it in Salesforce, then retry."
+		case "PROJECT_OTHER_ACCOUNT", "PROJECT_NOT_FOUND":
+			return "The chosen Salesforce project is not a project of this request's account. Check it in Salesforce, then retry."
 		case "INVALID_INPUT":
 			return "Salesforce refused the organization's details (its id, handle or region)."
 		}

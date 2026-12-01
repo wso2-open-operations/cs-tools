@@ -15807,7 +15807,9 @@ paths:
         upgrade_organization, and the upgrade fields are refused for every other type. A customer
         upgrade also needs salesforceAccountId: the Account is read from Salesforce and
         must have an active opportunity (409 wso2_cloud_no_subscription otherwise), and it is stored
-        in its 18-character form. 409 when a request of the same type for the same target is
+        in its 18-character form. It also needs salesforceProjectId: one of that account's projects
+        (400 otherwise) with no other WSO2 Cloud org linked to it (409 wso2_cloud_project_taken
+        otherwise), stored in its 18-character form; once approved the org is linked to it. 409 when a request of the same type for the same target is
         already pending. 503 for a customer upgrade when Salesforce (Sales Entity) is not connected.
         This only records the request: nothing changes in WSO2 Cloud.
         Internal callers only.
@@ -15839,8 +15841,9 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
           description: >
-            A request of this type for this target is already pending, or a customer upgrade's
-            account has no active subscription (errorCode wso2_cloud_no_subscription).
+            A request of this type for this target is already pending, a customer upgrade's
+            account has no active subscription (errorCode wso2_cloud_no_subscription), or its project
+            is already linked to another org (errorCode wso2_cloud_project_taken).
           content:
             application/json:
               schema:
@@ -38590,12 +38593,9 @@ components:
       type: string
       enum: [pending, approved, rejected]
       description: A cancelled request is deleted, so there is no cancelled status.
-    WSO2CloudBillingPeriod:
-      type: string
-      enum: [monthly, annual]
     WSO2CloudRequest:
       type: object
-      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingPeriod, notifyCustomer, billingAccountId, upgradeKind, salesforceAccountId, region, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
+      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
       properties:
         id:
           type: string
@@ -38635,13 +38635,6 @@ components:
           type: string
           nullable: true
           description: The plan the subscription had when the upgrade was raised.
-        billingPeriod:
-          type: string
-          enum: [monthly, annual, null]
-          nullable: true
-        notifyCustomer:
-          type: boolean
-          description: Whether WSO2 Cloud emails the customer about the plan change. False for every other type.
         billingAccountId:
           type: string
           nullable: true
@@ -38655,6 +38648,13 @@ components:
           type: string
           nullable: true
           description: A customer upgrade's Salesforce Account Id, 18 characters.
+        salesforceProjectId:
+          type: string
+          nullable: true
+          description: >
+            A customer upgrade's Salesforce Project Id (one of the account's projects), 18 characters; the
+            org is linked to it. Null on other upgrades and on customer upgrades raised before projects
+            were recorded (their link names the account only).
         region:
           type: string
           nullable: true
@@ -38734,10 +38734,6 @@ components:
         previousPlanCode:
           type: string
           maxLength: 100
-        billingPeriod:
-          $ref: '#/components/schemas/WSO2CloudBillingPeriod'
-        notifyCustomer:
-          type: boolean
         upgradeKind:
           allOf:
             - $ref: '#/components/schemas/WSO2CloudUpgradeKind'
@@ -38745,6 +38741,12 @@ components:
         salesforceAccountId:
           type: string
           description: Required for a customer upgrade; an Account with an active opportunity.
+        salesforceProjectId:
+          type: string
+          pattern: '^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$'
+          description: >
+            Required for a customer upgrade; refused on an internal one. One of the account's projects
+            (see projects on the account check) with no other org linked to it.
         region:
           type: string
           pattern: '^([Uu][Ss]|[Ee][Uu])$'
@@ -38767,7 +38769,7 @@ components:
           description: When the support it sold ends (YYYY-MM-DD).
     WSO2CloudSalesforceAccount:
       type: object
-      required: [id, name, hasActiveSubscription, activeOpportunities]
+      required: [id, name, hasActiveSubscription, activeOpportunities, projects]
       properties:
         id:
           type: string
@@ -38781,6 +38783,36 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WSO2CloudSalesforceOpportunity'
+        projects:
+          type: array
+          description: The account's projects (at most 100); a customer upgrade links the org to one of them.
+          items:
+            $ref: '#/components/schemas/WSO2CloudSalesforceProject'
+    WSO2CloudSalesforceProject:
+      type: object
+      required: [id, name, key, organization]
+      properties:
+        id:
+          type: string
+          description: The Project Id, 18 characters.
+        name:
+          type: string
+          nullable: true
+        key:
+          type: string
+          nullable: true
+        organization:
+          type: object
+          nullable: true
+          description: The WSO2 Cloud org already linked to this project (a project has at most one); null when none.
+          required: [organizationId, handle]
+          properties:
+            organizationId:
+              type: string
+              description: The org's UUID, lower-case.
+            handle:
+              type: string
+              nullable: true
     WSO2CloudSalesforceRecord:
       type: object
       required: [id, handle, region, projectId]

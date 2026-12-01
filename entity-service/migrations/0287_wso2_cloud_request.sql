@@ -30,7 +30,7 @@
 -- request is approved; billing_account_id records it then, so an approval that
 -- is retried after a failure reuses it instead of creating a second one.
 --
--- type, status and billing_period use the same lowercase values as the API.
+-- type and status use the same lowercase values as the API.
 --
 -- target_label and previous_plan_code are copied in when the request is
 -- created, because WSO2 Cloud won't have them later (a deleted org has no name
@@ -61,8 +61,8 @@ CREATE TABLE IF NOT EXISTS wso2_cloud_request (
     target_id          VARCHAR(255) NOT NULL CHECK (btrim(target_id) <> ''),
     -- Org handle or user email at the time the request was made.
     target_label       VARCHAR(320) NOT NULL CHECK (btrim(target_label) <> ''),
-    -- Needed for lock_user and disable_user (the service checks this). Sent to
-    -- WSO2 Cloud as the notes of an upgrade.
+    -- Needed for lock_user and disable_user (the service checks this);
+    -- optional for the rest.
     reason             TEXT         CHECK (reason IS NULL OR char_length(reason) <= 2000),
     -- Subject of the customer's consent email, for deletions. Optional.
     customer_consent   TEXT         CHECK (customer_consent IS NULL OR char_length(customer_consent) <= 1000),
@@ -72,8 +72,6 @@ CREATE TABLE IF NOT EXISTS wso2_cloud_request (
     subscription_id    VARCHAR(255),
     plan_code          VARCHAR(100),
     previous_plan_code VARCHAR(100),
-    billing_period     VARCHAR(20)  CHECK (billing_period IS NULL OR billing_period IN ('monthly', 'annual')),
-    notify_customer    BOOLEAN      NOT NULL DEFAULT false,
     -- The wire billing account created in WSO2 Cloud while approving. Set at
     -- most once.
     billing_account_id VARCHAR(255),
@@ -103,12 +101,18 @@ ALTER TABLE wso2_cloud_request
 ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_upgrade_has_plan;
 ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_resolution_matches_status;
 ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_claim_while_pending;
+-- An upgrade used to carry a billing period and a "tell the customer" flag. An
+-- Enterprise plan is always billed annually, and customers are not emailed from
+-- here, so a table an earlier run made loses both.
+ALTER TABLE wso2_cloud_request
+    DROP COLUMN IF EXISTS billing_period,
+    DROP COLUMN IF EXISTS notify_customer;
 -- An upgrade names a subscription and a plan; no other type carries any upgrade field.
 ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_upgrade_has_plan
     CHECK (CASE WHEN type = 'upgrade_organization'
                 THEN subscription_id IS NOT NULL AND plan_code IS NOT NULL
                 ELSE subscription_id IS NULL AND plan_code IS NULL AND product IS NULL
-                     AND previous_plan_code IS NULL AND billing_period IS NULL END);
+                     AND previous_plan_code IS NULL END);
 -- resolved_by and resolved_on are both set once the request is no longer pending, and neither before.
 ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_resolution_matches_status
     CHECK (CASE WHEN status = 'pending'

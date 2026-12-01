@@ -57,11 +57,6 @@ var validWSO2CloudRequestStatus = map[domain.WSO2CloudRequestStatus]bool{
 	domain.WSO2CloudRequestRejected: true,
 }
 
-var validWSO2CloudBillingPeriod = map[domain.WSO2CloudBillingPeriod]bool{
-	domain.WSO2CloudBillingMonthly: true,
-	domain.WSO2CloudBillingAnnual:  true,
-}
-
 // wso2CloudRequestNeedsReason lists the types whose requester must say why.
 var wso2CloudRequestNeedsReason = map[domain.WSO2CloudRequestType]bool{
 	domain.WSO2CloudRequestLockUser:    true,
@@ -149,8 +144,12 @@ func (s *wso2CloudRequestService) Create(ctx context.Context, req domain.CreateW
 		if err != nil {
 			return domain.WSO2CloudRequest{}, err
 		}
-		// Store the Id as Salesforce spells it (18 characters), whatever form was typed.
-		clean.SalesforceAccountID = &account.ID
+		project, err := upgradeProject(account, *clean.SalesforceProjectID, clean.TargetID)
+		if err != nil {
+			return domain.WSO2CloudRequest{}, err
+		}
+		// Store the Ids as Salesforce spells them (18 characters), whatever form was sent.
+		clean.SalesforceAccountID, clean.SalesforceProjectID = &account.ID, &project.ID
 	}
 	return s.repo.Create(ctx, requestedBy, clean)
 }
@@ -406,7 +405,7 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 		{"targetId", &req.TargetID}, {"targetLabel", &req.TargetLabel}, {"reason", req.Reason},
 		{"customerConsent", req.CustomerConsent}, {"product", req.Product}, {"subscriptionId", req.SubscriptionID},
 		{"planCode", req.PlanCode}, {"previousPlanCode", req.PreviousPlanCode},
-		{"salesforceAccountId", req.SalesforceAccountID}, {"region", req.Region},
+		{"salesforceAccountId", req.SalesforceAccountID}, {"salesforceProjectId", req.SalesforceProjectID}, {"region", req.Region},
 	} {
 		if err := rejectNUL(f.name, f.value); err != nil {
 			return req, err
@@ -446,15 +445,16 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	planCode := trimmedOrNil(req.PlanCode)
 	previousPlanCode := trimmedOrNil(req.PreviousPlanCode)
 	sfAccountID := trimmedOrNil(req.SalesforceAccountID)
+	sfProjectID := trimmedOrNil(req.SalesforceProjectID)
 	region := trimmedOrNil(req.Region)
 	if req.Type != domain.WSO2CloudRequestUpgradeOrganization {
-		if product != nil || subscriptionID != nil || planCode != nil || previousPlanCode != nil || req.BillingPeriod != nil || req.NotifyCustomer ||
-			req.UpgradeKind != nil || sfAccountID != nil || region != nil {
-			return req, &apierror.ValidationError{Msg: "product, subscriptionId, planCode, previousPlanCode, billingPeriod, notifyCustomer, upgradeKind, salesforceAccountId and region are only accepted on an upgrade_organization request"}
+		if product != nil || subscriptionID != nil || planCode != nil || previousPlanCode != nil ||
+			req.UpgradeKind != nil || sfAccountID != nil || sfProjectID != nil || region != nil {
+			return req, &apierror.ValidationError{Msg: "product, subscriptionId, planCode, previousPlanCode, upgradeKind, salesforceAccountId, salesforceProjectId and region are only accepted on an upgrade_organization request"}
 		}
 		return out, nil
 	}
-	if err := normalizeWSO2CloudUpgradeKind(req.UpgradeKind, sfAccountID, region, &out); err != nil {
+	if err := normalizeWSO2CloudUpgradeKind(req.UpgradeKind, sfAccountID, sfProjectID, region, &out); err != nil {
 		return req, err
 	}
 	if subscriptionID == nil {
@@ -480,12 +480,7 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	if previousPlanCode != nil && *previousPlanCode == *planCode {
 		return req, &apierror.ValidationError{Msg: "planCode is the plan the subscription is already on"}
 	}
-	if req.BillingPeriod != nil && !validWSO2CloudBillingPeriod[*req.BillingPeriod] {
-		return req, apierror.InvalidValue("billingPeriod", string(*req.BillingPeriod), "billing period",
-			[]string{string(domain.WSO2CloudBillingMonthly), string(domain.WSO2CloudBillingAnnual)})
-	}
 	out.Product, out.SubscriptionID, out.PlanCode, out.PreviousPlanCode = product, subscriptionID, planCode, previousPlanCode
-	out.BillingPeriod, out.NotifyCustomer = req.BillingPeriod, req.NotifyCustomer
 	return out, nil
 }
 

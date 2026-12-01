@@ -13560,9 +13560,12 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
 - Both kinds name `region` (`us`/`eu`, the Organization__c picklist): WSO2 Cloud runs a billing API per region and
   the CSM backend applies the upgrade through that one. The database check only forbids it outside upgrades.
 - **`internal`** never touches Salesforce: no account, no check, no link.
-- **`customer`** names `salesforceAccountId` too. `Create` reads
+- **`customer`** names `salesforceAccountId` and `salesforceProjectId` too. `Create` reads
   the Account through Sales Entity and refuses one with no active opportunity (409 `wso2_cloud_no_subscription`;
-  "active" is Sales Entity's `isOnlyActiveOpportunities`), and stores the Id as Salesforce spells it (18 characters).
+  "active" is Sales Entity's `isOnlyActiveOpportunities`); the project must be one of the account's (400) with no
+  other org linked to it (409 `wso2_cloud_project_taken`; read from the org records under the account). Both Ids are
+  stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
+  projects were recorded has no project and its link names the account only.
 - Upgrades raised before 0306 have a NULL kind and are treated as internal.
 - A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
   soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
@@ -13584,10 +13587,12 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
 
 `internal/service/wso2_cloud_request_salesforce.go` holds the rest, all `internalOnly`:
 `GET /wso2-cloud/organizations/{orgId}/salesforce` (the org's record and account), `GET
-/wso2-cloud/salesforce-accounts/{accountId}` (check an id before raising), `GET
+/wso2-cloud/salesforce-accounts/{accountId}` (check an id before raising; the account comes with its `projects`, at most
+100, each with the org already linked to it), `GET
 /wso2-cloud-requests/{id}/salesforce-account` (the CSM backend re-checks the subscription before applying an approval)
 and `PUT /wso2-cloud-requests/{id}/salesforce-link` (after approval: Sales Entity's `PUT /organizations/{organizationId}/link` with the
-org's UUID, handle, region and the account; `allowMove` is never sent). The link's outcome is stored
+org's UUID, handle, region, the account and the project, so the org goes under the account and is linked to the project,
+diagram steps ② and ③; `allowMove` is never sent). The link's outcome is stored
 (`sf_link_status` linked/failed, `sf_link_error`), and a refusal or an unreachable Salesforce is a failed link with a
 reason, not an error, so the same PUT retries it. The Sales Entity client is optional (`SALES_ENTITY_*`): without it
 customer upgrades are a 503 and internal ones still work. The link path is built in one function

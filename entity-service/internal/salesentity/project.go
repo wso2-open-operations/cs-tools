@@ -71,3 +71,26 @@ func (c *Client) GetProject(ctx context.Context, id string) (Project, error) {
 	}
 	return Project{}, &apierror.ServiceUnavailableError{Msg: "salesentity: projects/search returned an unexpected project"}
 }
+
+// AccountProjects lists an account's Project__c records (POST /projects/search {customerId}). An empty list is an
+// answer: the account has no project yet.
+func (c *Client) AccountProjects(ctx context.Context, accountID string, limit int) ([]Project, error) {
+	var rows []Project
+	if err := c.searchWithRetry(ctx, projectSearchPath, accountSearchRequest{CustomerID: accountID, Limit: limit}, "project", &rows); err != nil {
+		return nil, err
+	}
+	out := rows[:0]
+	for _, p := range rows {
+		// Only the account's own projects: a search that ignored the filter must not offer another company's.
+		if p.CustomerID != nil && salesforceIDEqual(*p.CustomerID, accountID) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// SalesforceIDEqual says whether two Salesforce Ids name the same record, comparing a 15-character Id with the first
+// 15 characters of an 18-character one.
+func SalesforceIDEqual(a, b string) bool {
+	return salesforceIDEqual(a, b)
+}

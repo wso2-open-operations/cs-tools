@@ -31,6 +31,8 @@ const (
 	testSFAccount15 = "001000000000001"
 	testSFAccount18 = "001000000000001AAA"
 	testCloudOrgID  = "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e"
+	testSFProject15 = "a0P000000000001"
+	testSFProject18 = "a0P000000000001AAA"
 )
 
 // fakeWCRSalesforce stands in for Sales Entity.
@@ -38,7 +40,10 @@ type fakeWCRSalesforce struct {
 	org      *salesentity.Organization
 	customer *salesentity.Customer
 	opps     []salesentity.Opportunity
-	linkErr  error
+	projects []salesentity.Project
+	// accountOrgs are the org records under the account (each may name a project).
+	accountOrgs []salesentity.Organization
+	linkErr     error
 	links    []salesentity.LinkOrganizationInput
 	linkCorr string
 	// onLink runs during LinkOrganization, to change state while a link is in flight.
@@ -63,6 +68,14 @@ func (f *fakeWCRSalesforce) ActiveOpportunities(context.Context, string, int) ([
 	return f.opps, nil
 }
 
+func (f *fakeWCRSalesforce) AccountProjects(context.Context, string, int) ([]salesentity.Project, error) {
+	return f.projects, nil
+}
+
+func (f *fakeWCRSalesforce) AccountOrganizations(context.Context, string, int) ([]salesentity.Organization, error) {
+	return f.accountOrgs, nil
+}
+
 func (f *fakeWCRSalesforce) LinkOrganization(_ context.Context, in salesentity.LinkOrganizationInput, corr string) (salesentity.Organization, error) {
 	f.links = append(f.links, in)
 	f.linkCorr = corr
@@ -77,6 +90,7 @@ func subscribedSF() *fakeWCRSalesforce {
 	return &fakeWCRSalesforce{
 		customer: &salesentity.Customer{ID: testSFAccount18, Name: strp("Acme")},
 		opps:     []salesentity.Opportunity{{ID: "006A", Name: strp("Acme 2027"), SupportAccountEndDateRollUp: strp("2027-06-30")}},
+		projects: []salesentity.Project{{ID: testSFProject18, Name: strp("Acme Cloud Support"), Key: strp("ACMECLOUD"), CustomerID: strp(testSFAccount18)}},
 	}
 }
 
@@ -84,6 +98,7 @@ func customerUpgrade(change func(*domain.CreateWSO2CloudRequestRequest)) domain.
 	return withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) {
 		r.UpgradeKind = kindp(domain.WSO2CloudUpgradeCustomer)
 		r.SalesforceAccountID = strp(testSFAccount15)
+		r.SalesforceProjectID = strp(testSFProject15)
 		r.Region = strp("eu")
 		if change != nil {
 			change(r)
@@ -106,6 +121,10 @@ func TestWSO2CloudRequestService_UpgradeKindValidation(t *testing.T) {
 		{"internal with an unknown region", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.Region = strp("apac") }), "not a valid WSO2 Cloud region"},
 		{"unknown region", customerUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.Region = strp("apac") }), "not a valid WSO2 Cloud region"},
 		{"internal with an account", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SalesforceAccountID = strp(testSFAccount15) }), "only accepted on a customer upgrade"},
+		{"internal with a project", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SalesforceProjectID = strp(testSFProject15) }), "salesforceProjectId is only accepted on a customer upgrade"},
+		{"customer without a project", customerUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SalesforceProjectID = strp(" ") }), "salesforceProjectId is required"},
+		{"not a Salesforce Id", customerUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SalesforceProjectID = strp("a0P-1") }), "must be a Salesforce Id"},
+		{"project on another type", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", SalesforceProjectID: strp(testSFProject15)}, "only accepted on an upgrade_organization request"},
 		{"kind on another type", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", UpgradeKind: kindp(domain.WSO2CloudUpgradeInternal)}, "only accepted on an upgrade_organization request"},
 	}
 	for _, tc := range cases {
@@ -133,7 +152,8 @@ func TestWSO2CloudRequestService_CreateCustomerUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := repo.created[0]
-		if *got.UpgradeKind != domain.WSO2CloudUpgradeCustomer || *got.SalesforceAccountID != testSFAccount18 || *got.Region != "eu" {
+		if *got.UpgradeKind != domain.WSO2CloudUpgradeCustomer || *got.SalesforceAccountID != testSFAccount18 ||
+			*got.SalesforceProjectID != testSFProject18 || *got.Region != "eu" {
 			t.Fatalf("stored %+v", got)
 		}
 	})
@@ -149,6 +169,36 @@ func TestWSO2CloudRequestService_CreateCustomerUpgrade(t *testing.T) {
 		}
 		if len(repo.created) != 0 {
 			t.Fatal("stored without a subscription")
+		}
+	})
+	t.Run("a project that is not the account's is a 400", func(t *testing.T) {
+		repo := &fakeWCRRepo{}
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, subscribedSF(), testWCRCSMClient)
+		_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), customerUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) {
+			r.SalesforceProjectID = strp("a0P000000000009")
+		}))
+		var ve *apierror.ValidationError
+		if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "not a project of this Salesforce account") || len(repo.created) != 0 {
+			t.Fatalf("got %v, stored %d", err, len(repo.created))
+		}
+	})
+	t.Run("a project linked to another org is a 409 with its code", func(t *testing.T) {
+		repo := &fakeWCRRepo{}
+		sf := subscribedSF()
+		sf.accountOrgs = []salesentity.Organization{{ID: "a0X9", OrganizationID: strp("11111111-2222-4333-8444-555555555555"), Handle: strp("other"), ProjectID: strp(testSFProject15)}}
+		_, err := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient).Create(wcrUserCtx("engineer@wso2.com"), customerUpgrade(nil))
+		var ce *apierror.ConflictError
+		if !errors.As(err, &ce) || ce.Code != apierror.CodeWSO2CloudProjectTaken || len(repo.created) != 0 {
+			t.Fatalf("got %v, stored %d", err, len(repo.created))
+		}
+	})
+	t.Run("a project already linked to this org can be named again", func(t *testing.T) {
+		repo := &fakeWCRRepo{}
+		sf := subscribedSF()
+		req := customerUpgrade(nil)
+		sf.accountOrgs = []salesentity.Organization{{ID: "a0X1", OrganizationID: strp(strings.ToUpper(req.TargetID)), ProjectID: strp(testSFProject18)}}
+		if _, err := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient).Create(wcrUserCtx("engineer@wso2.com"), req); err != nil {
+			t.Fatal(err)
 		}
 	})
 	t.Run("an unknown account is a 400", func(t *testing.T) {
@@ -220,6 +270,19 @@ func TestWSO2CloudRequestService_SalesforceAccount(t *testing.T) {
 	if _, err := svc.SalesforceAccount(wcrUserCtx("e@wso2.com"), "x' OR 1=1"); !errors.As(err, &ve) {
 		t.Fatalf("bad id: got %v", err)
 	}
+	if len(got.Projects) != 1 || got.Projects[0].ID != testSFProject18 || got.Projects[0].Organization != nil {
+		t.Fatalf("projects %+v", got.Projects)
+	}
+	linked := subscribedSF()
+	linked.accountOrgs = []salesentity.Organization{
+		{ID: "a0X8", OrganizationID: strp("AAAAAAAA-2222-4333-8444-555555555555"), Handle: strp("acme-prod"), ProjectID: strp(testSFProject15)},
+		{ID: "a0X9", OrganizationID: strp("bbbbbbbb-2222-4333-8444-555555555555")}, // under the account, no project
+	}
+	got, err = NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, linked, testWCRCSMClient).SalesforceAccount(wcrUserCtx("e@wso2.com"), testSFAccount18)
+	if err != nil || got.Projects[0].Organization == nil || got.Projects[0].Organization.OrganizationID != "aaaaaaaa-2222-4333-8444-555555555555" ||
+		*got.Projects[0].Organization.Handle != "acme-prod" {
+		t.Fatalf("linked project: %+v, %v", got.Projects, err)
+	}
 	none := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{}, testWCRCSMClient)
 	var nf *apierror.NotFoundError
 	if _, err := none.SalesforceAccount(wcrUserCtx("e@wso2.com"), testSFAccount15); !errors.As(err, &nf) {
@@ -232,8 +295,8 @@ func storedCustomerUpgrade() *domain.WSO2CloudRequest {
 	return &domain.WSO2CloudRequest{
 		ID: testWCRID, Number: "WCR0000007", Type: domain.WSO2CloudRequestUpgradeOrganization,
 		TargetID: strings.ToUpper(testCloudOrgID), TargetLabel: "acme", Status: domain.WSO2CloudRequestApproved,
-		UpgradeKind: kindp(domain.WSO2CloudUpgradeCustomer), SalesforceAccountID: strp(testSFAccount18), Region: strp("eu"),
-		RequestedBy: "a@wso2.com",
+		UpgradeKind: kindp(domain.WSO2CloudUpgradeCustomer), SalesforceAccountID: strp(testSFAccount18),
+		SalesforceProjectID: strp(testSFProject18), Region: strp("eu"), RequestedBy: "a@wso2.com",
 	}
 }
 
@@ -259,7 +322,7 @@ func TestWSO2CloudRequestService_RequestSalesforceAccount(t *testing.T) {
 }
 
 func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
-	t.Run("links with the org's handle and region under the account", func(t *testing.T) {
+	t.Run("links with the org's handle and region under the account and its project", func(t *testing.T) {
 		repo := &fakeWCRRepo{stored: storedCustomerUpgrade()}
 		sf := subscribedSF()
 		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient)
@@ -267,11 +330,35 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := salesentity.LinkOrganizationInput{OrganizationID: testCloudOrgID, Handle: "acme", Region: "eu", CustomerID: testSFAccount18}
+		want := salesentity.LinkOrganizationInput{OrganizationID: testCloudOrgID, Handle: "acme", Region: "eu", CustomerID: testSFAccount18, ProjectID: testSFProject18}
 		if len(sf.links) != 1 || sf.links[0] != want || sf.linkCorr != "WCR0000007" {
 			t.Fatalf("link %+v corr %q", sf.links, sf.linkCorr)
 		}
 		if *got.SalesforceLinkStatus != domain.WSO2CloudSalesforceLinked || got.SalesforceLinkError != nil {
+			t.Fatalf("got %+v", got)
+		}
+	})
+	t.Run("an upgrade raised before projects were recorded links the account only", func(t *testing.T) {
+		stored := storedCustomerUpgrade()
+		stored.SalesforceProjectID = nil
+		sf := subscribedSF()
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: stored}, internalAccess{}, sf, testWCRCSMClient)
+		if _, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID); err != nil {
+			t.Fatal(err)
+		}
+		if len(sf.links) != 1 || sf.links[0].ProjectID != "" {
+			t.Fatalf("link %+v", sf.links)
+		}
+	})
+	t.Run("a project already linked elsewhere is a failed link that names the project", func(t *testing.T) {
+		repo := &fakeWCRRepo{stored: storedCustomerUpgrade()}
+		sf := subscribedSF()
+		sf.linkErr = &salesentity.LinkRefusedError{Status: 409, Code: "PROJECT_HAS_ORG"}
+		got, err := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient).LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if *got.SalesforceLinkStatus != domain.WSO2CloudSalesforceFailed || !strings.Contains(*got.SalesforceLinkError, "project is already linked to another organization") {
 			t.Fatalf("got %+v", got)
 		}
 	})

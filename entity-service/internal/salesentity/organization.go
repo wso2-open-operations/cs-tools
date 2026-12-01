@@ -70,6 +70,12 @@ type organizationSearchRequest struct {
 	Limit          int    `json:"limit"`
 }
 
+// accountSearchRequest searches one account's records (projects, organizations) by its Account Id.
+type accountSearchRequest struct {
+	CustomerID string `json:"customerId"`
+	Limit      int    `json:"limit"`
+}
+
 // LinkOrganizationInput is a PUT /organizations/{organizationId}/link: the org
 // UUID goes in the path, the rest in the body. AllowMove is never sent: a
 // record under another account is refused, not moved.
@@ -78,6 +84,9 @@ type LinkOrganizationInput struct {
 	Handle         string `json:"handle"`
 	Region         string `json:"region"`
 	CustomerID     string `json:"customerId"`
+	// ProjectID is the account's Project__c the org is linked to (one project has at most one org). Empty sends
+	// none, which links the org to the account only.
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // LinkRefusedError is Sales Entity refusing a link (a 4xx). Code is its stable
@@ -109,6 +118,17 @@ func (c *Client) FindOrganization(ctx context.Context, organizationID string) (O
 		}
 	}
 	return Organization{}, false, nil
+}
+
+// AccountOrganizations lists the Organization__c records under an account, so a caller can tell which of its
+// projects already have an org.
+func (c *Client) AccountOrganizations(ctx context.Context, accountID string, limit int) ([]Organization, error) {
+	var rows []Organization
+	body := accountSearchRequest{CustomerID: accountID, Limit: limit}
+	if err := c.searchWithRetry(ctx, organizationSearchPath, body, "organization", &rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // FindCustomer returns the Account with that Salesforce Id; false when there
