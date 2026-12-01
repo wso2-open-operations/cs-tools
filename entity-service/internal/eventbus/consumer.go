@@ -22,6 +22,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"sync"
 	"time"
 
@@ -143,6 +144,8 @@ type Consumer struct {
 	mu     sync.Mutex
 	reader *kafka.Reader
 	closed bool
+	// done is closed by Close, so a Run still waiting for its topic stops.
+	done chan struct{}
 }
 
 // consumerTopicWait is how often Run checks again for a topic that does not
@@ -153,7 +156,7 @@ const consumerTopicWait = 10 * time.Second
 // StartOffset FirstOffset only applies to a partition with no committed offset
 // yet: a brand-new group reads the backlog rather than skipping it.
 func NewConsumer(cfg Config, groupID string, policy RetryPolicy) *Consumer {
-	c := &Consumer{cfg: cfg, groupID: groupID, policy: policy.normalized(), topicWait: consumerTopicWait}
+	c := &Consumer{cfg: cfg, groupID: groupID, policy: policy.normalized(), topicWait: consumerTopicWait, done: make(chan struct{})}
 	c.topicReady = c.topicHasPartitions
 	return c
 }
@@ -186,15 +189,37 @@ func (c *Consumer) newReader() *kafka.Reader {
 	})
 }
 
+// topicLookupTimeout bounds one partition lookup, its SASL handshake included.
+const topicLookupTimeout = 10 * time.Second
+
 // topicHasPartitions asks the broker for the topic's partitions.
 func (c *Consumer) topicHasPartitions(ctx context.Context) (bool, error) {
-	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	lookupCtx, cancel := context.WithTimeout(ctx, topicLookupTimeout)
 	defer cancel()
-	partitions, err := c.dialer().LookupPartitions(lookupCtx, "tcp", c.cfg.Broker, c.cfg.Topic)
+	d := c.dialer()
+	d.DialFunc = closeOnDone(lookupCtx)
+	partitions, err := d.LookupPartitions(lookupCtx, "tcp", c.cfg.Broker, c.cfg.Topic)
 	if err != nil {
+		if ctxErr := lookupCtx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
 		return false, err
 	}
 	return len(partitions) > 0, nil
+}
+
+// closeOnDone dials as kafka-go would and closes the connection once ctx ends. kafka-go bounds the TCP and TLS
+// handshakes by the context but runs the SASL handshake on the connection with no deadline, so a broker that stops
+// answering mid-handshake would otherwise hold the lookup until it closed the connection itself.
+func closeOnDone(ctx context.Context) func(context.Context, string, string) (net.Conn, error) {
+	return func(dialCtx context.Context, network, address string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(dialCtx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		context.AfterFunc(ctx, func() { _ = conn.Close() })
+		return conn, nil
+	}
 }
 
 // waitForTopic returns once the topic has partitions (true), or when ctx ends
@@ -219,6 +244,8 @@ func (c *Consumer) waitForTopic(ctx context.Context) bool {
 		}
 		select {
 		case <-ctx.Done():
+			return false
+		case <-c.done:
 			return false
 		case <-time.After(c.topicWait):
 		}
@@ -335,6 +362,9 @@ func processRecord(ctx context.Context, record Record, handle Handle, onExhauste
 func (c *Consumer) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.closed {
+		close(c.done)
+	}
 	c.closed = true
 	if c.reader != nil {
 		_ = c.reader.Close()

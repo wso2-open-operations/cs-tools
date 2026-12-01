@@ -18,6 +18,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,8 +29,9 @@ import (
 
 // AlertRepository is the alert consumer's storage. Callers run it under the system identity: alert is internal only.
 type AlertRepository interface {
-	// MessageStored reports whether the message's rows are already stored, so a redelivery reserves no new ids.
-	MessageStored(ctx context.Context, messageID string) (bool, error)
+	// StoredMessageKey returns the first of keys (a message's possible stored ids, in order of preference) whose rows are
+	// already stored, or "" when none is, so a redelivery reserves no new ids.
+	StoredMessageKey(ctx context.Context, keys []string) (string, error)
 	// ReserveAlertIDs returns n new alert ids (ALT followed by nine digits), in ascending order.
 	ReserveAlertIDs(ctx context.Context, n int) ([]string, error)
 	// InsertAlerts stores alert and error rows in one statement and returns how many were new. A row whose message was
@@ -40,8 +42,9 @@ type AlertRepository interface {
 // alertIDFormat turns a sequence value into an alert id.
 const alertIDFormat = "ALT%09d"
 
-// messageStoredQuery reads the unique key sre_alert_message_key (message_id, message_index).
-const messageStoredQuery = `SELECT EXISTS (SELECT 1 FROM sre_alert WHERE message_id = $1)`
+// storedMessageKeyQuery reads the unique key sre_alert_message_key (message_id, message_index).
+const storedMessageKeyQuery = `SELECT message_id FROM sre_alert WHERE message_id = ANY($1::text[])
+ORDER BY array_position($1::text[], message_id) LIMIT 1`
 
 const reserveAlertIDsQuery = `SELECT nextval('sre_alert_seq') FROM generate_series(1, $1)`
 
@@ -65,12 +68,19 @@ func NewAlertRepository(db *Scoped) AlertRepository {
 	return &alertRepository{db: db}
 }
 
-func (r *alertRepository) MessageStored(ctx context.Context, messageID string) (bool, error) {
-	var stored bool
-	if err := r.db.QueryRow(ctx, messageStoredQuery, messageID).Scan(&stored); err != nil {
-		return false, fmt.Errorf("check message stored: %w", err)
+func (r *alertRepository) StoredMessageKey(ctx context.Context, keys []string) (string, error) {
+	if len(keys) == 0 {
+		return "", nil
 	}
-	return stored, nil
+	var key string
+	err := r.db.QueryRow(ctx, storedMessageKeyQuery, keys).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("find stored message: %w", err)
+	}
+	return key, nil
 }
 
 func (r *alertRepository) ReserveAlertIDs(ctx context.Context, n int) ([]string, error) {

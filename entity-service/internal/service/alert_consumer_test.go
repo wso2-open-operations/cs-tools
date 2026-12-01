@@ -137,10 +137,15 @@ type fakeAlertStore struct {
 	reserved int
 }
 
-func (s *fakeAlertStore) MessageStored(_ context.Context, messageID string) (bool, error) {
+func (s *fakeAlertStore) StoredMessageKey(_ context.Context, keys []string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stored[messageID], nil
+	for _, k := range keys {
+		if s.stored[k] {
+			return k, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *fakeAlertStore) ReserveAlertIDs(_ context.Context, n int) ([]string, error) {
@@ -700,7 +705,9 @@ func TestAlertConsumer_AGatewayAlertIDIsStoredOnceWhicheverQueueItCameThrough(t 
 }
 
 func TestAlertConsumer_KeysByQueueIDWithoutAUsableGatewayAlertID(t *testing.T) {
-	cases := map[string]string{"none": "", "blank": "   ", "too long": strings.Repeat("x", maxAlertMessageKey+1), "not text": "id\x00"}
+	// An alert id with a "/" could equal another message's queue key, so it is not used as a key.
+	cases := map[string]string{"none": "", "blank": "   ", "too long": strings.Repeat("x", maxAlertMessageKey+1), "not text": "id\x00",
+		"a queue key's shape": "standard-queue/m9"}
 	for name, alertID := range cases {
 		t.Run(name, func(t *testing.T) {
 			store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
@@ -726,5 +733,26 @@ func TestAlertConsumer_ARedeliveryReservesNoAlertIDs(t *testing.T) {
 	}
 	if completed, _, _ := q.snapshot(); len(completed) != 5 {
 		t.Errorf("completed %d deliveries, want all 5", len(completed))
+	}
+}
+
+// A message stored under its queue key before the gateway sent alert ids, then delivered again with one (its completion
+// failed across the deploy), is found under its queue key: nothing is stored twice, and its alerts are published under
+// that key.
+func TestAlertConsumer_AMessageStoredUnderItsQueueKeyKeepsIt(t *testing.T) {
+	store, q := &fakeAlertStore{stored: map[string]bool{"priority-queue/m1": true}}, newFakeAlertQueue("priority-queue")
+	outbox := &fakeOutbox{}
+	c, _, _ := newPublishingTestConsumer(store, outbox, &fakeAlertProducer{}, nil, nil, 1)
+
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", alertID: "cloud_gateway:9f2c", source: "prometheus", body: []byte("{}")})
+
+	if len(store.inserts) != 0 || store.reserved != 0 {
+		t.Errorf("%d inserts, %d ids reserved; want the message found under its queue key and nothing stored", len(store.inserts), store.reserved)
+	}
+	if got := outbox.markedMessages(); !slices.Equal(got, []string{"priority-queue/m1"}) {
+		t.Errorf("published message keys %v, want the queue key it was stored under", got)
+	}
+	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m1"}) {
+		t.Errorf("completed %v, want m1", completed)
 	}
 }

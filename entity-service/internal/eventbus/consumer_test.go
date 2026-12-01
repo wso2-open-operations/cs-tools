@@ -19,6 +19,7 @@ package eventbus
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 	"time"
 )
@@ -216,5 +217,64 @@ func TestRun_ClosedBeforeTheTopicExistedNeverJoins(t *testing.T) {
 	}
 	if c.reader != nil {
 		t.Error("Run joined the group after Close")
+	}
+}
+
+// Close stops a Run that is still waiting for a topic that does not exist, even when Run's own context never ends.
+func TestRun_CloseStopsTheWaitForAMissingTopic(t *testing.T) {
+	c, _ := consumerWithTopic(false)
+	done := make(chan struct{})
+	go func() {
+		c.Run(context.Background(), func(context.Context, Record) error { return nil }, nil)
+		close(done)
+	}()
+	time.Sleep(10 * time.Millisecond)
+	c.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Run kept waiting for the topic after Close")
+	}
+	if c.reader != nil {
+		t.Error("Run joined the group after Close")
+	}
+}
+
+// A broker that accepts the connection and then says nothing (as one stalled mid-SASL does) cannot hold the lookup past
+// its context: the connection is closed when the context ends, so a blocked read returns.
+func TestCloseOnDone_ClosesTheConnectionWhenTheContextEnds(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close() // accept, never answer
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	conn, err := closeOnDone(ctx)(context.Background(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	read := make(chan error, 1)
+	go func() {
+		_, err := conn.Read(make([]byte, 1))
+		read <- err
+	}()
+	cancel()
+	select {
+	case err := <-read:
+		if err == nil {
+			t.Fatal("read returned no error after the context ended")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the read stayed blocked after the context ended")
 	}
 }

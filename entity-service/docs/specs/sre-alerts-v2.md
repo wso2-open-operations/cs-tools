@@ -116,9 +116,11 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - The breaker is per replica; each replica finds the outage on its own.
 - A redelivered message whose alerts were already published (a lost ACK) publishes them again; the processor skips
   an event for an alert it already decided.
-- A message is stored once per gateway `alert_id` (its `alert_id` property), whichever queue or cloud it came through,
-  so a request the gateway sent twice raises one incident; a message without one is stored once per
-  `<queue>/<message id>`. A redelivery is checked for first, so it reserves no new ALT numbers.
+- A message is stored once per gateway `alert_id` (its `alert_id` property, no `/`), whichever queue or cloud it came
+  through, so a request the gateway sent twice raises one incident; a message without one is stored once per
+  `<queue>/<message id>`, which always has a `/`, so the two keys never collide. A redelivery is checked for first,
+  under both keys (one stored before the gateway sent alert ids keeps its queue key), so it reserves no new ALT
+  numbers; two deliveries at the same moment can still both reserve, leaving a gap.
 - The processor joins its consumer group only once the topic exists. kafka-go assigns a member that joins while the
   topic is missing no partitions, and its partition watcher does not rebalance once the topic appears, so the
   processor read nothing until restarted (staging, 2026-11-30). Event Hubs does not create a hub on first use.

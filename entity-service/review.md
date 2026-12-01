@@ -168,3 +168,8 @@ failure class turns up during review that isn't on this list, add it here in the
       NOTHING` still uses up the ids reserved for it, and the alert numbers had a gap per redelivery.
 - [ ] A message is deduplicated on the id its sender keeps across retries (the gateway's `alert_id`), not only on the
       queue's message id, which a re-send to another queue does not keep.
+- [ ] A key taken from a sender's field and a key the code builds share one column only if they cannot collide (the
+      gateway's `alert_id` may not contain the `/` every `<queue>/<message id>` key has), and a change of key looks the
+      row up under the old key too, or a message stored before the change is stored again after it.
+- [ ] A kafka-go call made on its own connection (a partition lookup) closes that connection when its context ends:
+      kafka-go bounds the TCP and TLS handshakes by the context but not the SASL handshake.

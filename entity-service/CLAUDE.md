@@ -470,9 +470,12 @@ from `routes.go` after the incident service is fully built, and stopped first in
   and only if even that is refused is the message dead-lettered.
 - **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
   writer uses the system identity. The stored message id is the gateway's `alert_id` when it set one (text, at most 255
-  bytes), else `<queue>/<message id>`, unique with the alert's index, so a redelivery stores nothing, and neither does a
-  request the gateway sent twice, even to the other tier's queue. The consumer asks `MessageStored` before it reserves
-  ids, so a redelivery leaves no gaps in the ALT numbers.
+  bytes, no `/`), else `<queue>/<message id>`, unique with the alert's index, so a redelivery stores nothing, and neither
+  does a request the gateway sent twice, even to the other tier's queue. A queue key always has a `/` and an alert id
+  key never does, so the two cannot collide. The consumer asks `StoredMessageKey` before it reserves ids, under the
+  alert id and then the queue key (a message stored before the gateway sent alert ids keeps its queue key, for its
+  publish too), so a redelivery reserves no ids. Two deliveries of one message at the same moment can both reserve, and
+  the loser's ids are a gap.
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
   (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a

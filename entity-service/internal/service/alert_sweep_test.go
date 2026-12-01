@@ -44,11 +44,14 @@ type fakeOutbox struct {
 	staleCalls int
 	graces     []time.Duration
 	markErr    error
+	// marked holds the message keys MarkMessageAlertsPublished was called with.
+	marked []string
 }
 
 func (o *fakeOutbox) MarkMessageAlertsPublished(_ context.Context, messageID string) ([]domain.AlertToPublish, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.marked = append(o.marked, messageID)
 	if o.markErr != nil {
 		return nil, o.markErr
 	}
@@ -281,4 +284,10 @@ func TestAlertSweep_EachPassFlushesTheWorkNotesThatAreDue(t *testing.T) {
 	if notes.calls != 2 {
 		t.Errorf("flushes = %d, want one per pass, even when publishing failed", notes.calls)
 	}
+}
+
+func (o *fakeOutbox) markedMessages() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.marked)
 }

@@ -797,8 +797,11 @@ func (h *alertE2E) gatewayAlertID(t *testing.T) {
 		t.Fatalf("rows = %+v, want one CREATED row", rows)
 	}
 	h.checkQueuesEmpty(t)
+	// Counted by the alert's fingerprint, not its message id, so a copy stored under a queue key (an alert id the queue
+	// dropped) is counted too.
 	var stored, incidents int
-	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM sre_alert WHERE message_id = $1`, alertID).Scan(&stored, &incidents); err != nil {
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM sre_alert
+		WHERE fingerprint = (SELECT fingerprint FROM sre_alert WHERE message_id = $1)`, alertID).Scan(&stored, &incidents); err != nil {
 		t.Fatal(err)
 	}
 	if stored != 1 || incidents != 1 {
