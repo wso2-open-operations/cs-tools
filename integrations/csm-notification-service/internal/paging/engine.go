@@ -867,6 +867,9 @@ const (
 	// cancelEscalatedToSME stops the SaaS SRE chain when the incident is
 	// handed to a Special Ops team, whose SME is paged instead (sme.go).
 	cancelEscalatedToSME cancelReason = "Escalated to SME"
+	// cancelAnswered is the internal page's stop: a rung's call was answered
+	// (Twilio reports it completed), so the next rungs are not rung.
+	cancelAnswered cancelReason = "Call answered"
 )
 
 // start expands a trigger into a ladder and schedules it.
@@ -1832,6 +1835,7 @@ func (e *Engine) placeVia(ctx context.Context, plan Plan, call PlannedCall, noti
 				incidentID: t.IncidentID, rule: t.Routing.Rule(), priority: t.Priority,
 				level: call.Level.String(), attempt: call.Ordinal,
 				recipientID: call.Recipient.LogID(), callSID: delivered.Ref,
+				onCompleted: e.internalAnswerStop(t),
 			})
 		}
 	}

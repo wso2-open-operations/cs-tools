@@ -691,9 +691,13 @@ team's members in a fixed order** (engineers by email, leads last) -- a team is
 created with members first and a rota later, and a P0 in between must still
 reach someone. Calls only (`internalNotifiers`: the engine's notifiers without
 Chat), `internal.safety.allowedNumbers` as the SME page, no Chat card, no
-"unanswered" post, nothing stops it (there is no gesture for an issue), and the
-summary goes onto the case as a work note (`writeInternalNote`, then the usual
-settle note). **Dedup outlives the state**: the ladder's state is deleted once it
+"unanswered" post, and the summary goes onto the case as a work note
+(`writeInternalNote`, then the usual settle note). **An answered call stops it**
+(`internalAnswerStop`): there is no "assigned" gesture for an issue, so the call
+outcome watcher (`ALERTING_CALL_OUTCOME_CHECK`, `call_outcome.go`), which only
+logs for every other ladder, runs `watchedCall.onCompleted` when Twilio reports
+a rung's call completed, and that cancels the remaining rungs with the reason
+"Call answered" on the case note. Without the watcher every rung is rung. **Dedup outlives the state**: the ladder's state is deleted once it
 has run, so a marker (`internal:page:<key>`, a `ClaimCall` with a 7-day TTL) is
 taken before `Create` and a delivery that finds it already taken pages nobody; an
 attempt that could not go on to schedule the ladder gives its marker back. A

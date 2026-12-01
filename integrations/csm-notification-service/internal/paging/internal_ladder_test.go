@@ -323,3 +323,50 @@ func TestConfig_InternalSection(t *testing.T) {
 		t.Fatal("internal.enabled without sre.enabled was accepted; the SRE engine places the page")
 	}
 }
+
+// AN ANSWERED CALL STOPS THE LADDER. Twilio reports L1's call completed, so
+// L2 and L3 are never rung and the case note says why; an unanswered call
+// lets the ladder climb as before.
+func TestInternal_AnsweredCallStopsTheRemainingRungs(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status string
+		calls  int
+	}{
+		{"answered", "completed", 1},
+		{"no answer", "no-answer", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller, notes, store := &fakeCaller{}, &fakeNotes{}, newMemStore()
+			e := internalEngine(internalReader(true), store, caller, notes, InternalConfig{Enabled: true})
+			w := quickWatcher(context.Background(), &scriptedStatuses{script: []scriptedStatus{{status: "ringing"}, {status: tc.status}}})
+			e.WithCallOutcomeWatcher(w)
+
+			file(t, e, filedIssue(internalRepo, 42))
+			w.Wait()
+			for _, at := range []time.Duration{5 * time.Minute, 10 * time.Minute} {
+				if err := e.Tick(context.Background(), testClock.Add(at)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := placedTo(caller); len(got) != tc.calls {
+				t.Fatalf("calls = %v, want %d", got, tc.calls)
+			}
+			if _, found, _ := store.Get(context.Background(), internalLadderKey(testIssueCaseID, internalRepo, 42)); found {
+				t.Errorf("the ladder is still stored; want it ended")
+			}
+			if tc.status == "completed" && len(notesWith(notes, "Call answered")) == 0 {
+				// writeNote puts the summary on the case; the cancel reason must be in it.
+				var caseNotes []string
+				for _, n := range notes.caseNotes {
+					if strings.Contains(n, "Call answered") {
+						caseNotes = append(caseNotes, n)
+					}
+				}
+				if len(caseNotes) == 0 {
+					t.Errorf("case notes = %v; want the cancel reason", notes.caseNotes)
+				}
+			}
+		})
+	}
+}

@@ -514,7 +514,8 @@ func (t Trigger) stopInstruction(quoted bool) string {
 	if t.Routing.Ladder == LadderSME {
 		return "This incident was escalated to the Special Ops team. Assign it to yourself to take it."
 	}
-	// Nothing stops the internal ladder: it rings L1, L2 and L3 once each.
+	// An answered call stops the internal ladder (internalAnswerStop); the
+	// person is told what the call is about, nothing more to do on the phone.
 	if t.Routing.Ladder == LadderInternal {
 		return "A P0 GitHub issue was filed for this case. Please pick up the issue."
 	}

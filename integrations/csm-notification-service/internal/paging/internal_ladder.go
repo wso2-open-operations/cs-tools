@@ -204,6 +204,38 @@ func (e *Engine) startInternalLadder(ctx context.Context, t Trigger) (bool, erro
 	return true, nil
 }
 
+// internalAnswerStop is what an answered call does to an internal ladder:
+// stop its remaining rungs. Nil for every other ladder, which an answered
+// call never changes (call_outcome.go). The internal page has no other stop
+// signal -- there is no "assigned" gesture for a GitHub issue -- so the
+// phone being picked up is taken as the page having reached someone. Needs
+// the outcome watcher (ALERTING_CALL_OUTCOME_CHECK); without it every rung
+// is rung.
+func (e *Engine) internalAnswerStop(t Trigger) func(ctx context.Context) {
+	if t.Routing.Ladder != LadderInternal {
+		return nil
+	}
+	key := internalLadderKey(t.IncidentID, t.IssueRepo, t.IssueNumber)
+	return func(ctx context.Context) {
+		st, found, err := e.store.Get(ctx, key)
+		if err != nil {
+			slog.WarnContext(ctx, "escalation: answered internal call, but the ladder could not be read; its next rungs still ring",
+				"caseId", t.IncidentID, "issueNumber", t.IssueNumber, "err", err)
+			return
+		}
+		if !found || st.Cancelled != nil {
+			return
+		}
+		if err := e.stopLadder(ctx, key, st, cancelAnswered); err != nil {
+			slog.WarnContext(ctx, "escalation: answered internal call, but the ladder could not be stopped; its next rungs still ring",
+				"caseId", t.IncidentID, "issueNumber", t.IssueNumber, "err", err)
+			return
+		}
+		slog.InfoContext(ctx, "escalation: internal call answered; remaining rungs cancelled",
+			"caseId", t.IncidentID, "issueNumber", t.IssueNumber, "placedCalls", st.PlacedCount())
+	}
+}
+
 // releaseInternalPage gives back a marker this attempt took when it could
 // not go on to schedule the ladder, so a retry may; one taken earlier stays.
 func (e *Engine) releaseInternalPage(ctx context.Context, key string, taken bool) {
