@@ -1,0 +1,238 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package paging
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/events"
+)
+
+const (
+	testIssueCaseID = "e0048c8e-1bd5-4a10-8d4e-64a2604bcb6e"
+	// internalRepo is the repository of the seeded internal team "wso2-apim-internal".
+	internalRepo = "wso2-enterprise/wso2-apim-internal"
+)
+
+// internalCatalogue is the SRE catalogue plus one internal team on its own
+// Day window, keyed by its repository's name.
+func internalCatalogue() *scheduleCatalogue {
+	cat := rotaCatalogue(true)
+	cat.Teams = append(cat.Teams, catalogueTeam{Key: "wso2-apim-internal", Name: "API Manager (internal)", Family: familyInternal, RotaCode: optStr("INTERNAL_APIM")})
+	cat.Zones = append(cat.Zones, catalogueZone{Code: "APIM_D", RotaCode: optStr("INTERNAL_APIM")})
+	cat.Shifts = append(cat.Shifts, catalogueShift{Code: "INTERNAL_APIM_DAY", Family: familyInternal, ZoneCode: optStr("APIM_D")})
+	return cat
+}
+
+// internalReader is the internal team with L1, L2 and L3 rostered on its Day
+// window, plus its members (an engineer not on the rota and the lead).
+func internalReader(rostered bool) *stubScheduleReader {
+	r := &stubScheduleReader{catalogue: internalCatalogue(), members: []teamMember{
+		member("wso2-apim-internal", "zed@example.com", "engineer", ""),
+		member("wso2-apim-internal", "amy@example.com", "engineer", ""),
+		member("wso2-apim-internal", "lead@example.com", roleLead, ""),
+	}}
+	if rostered {
+		r.onDuty = []onDutyAssignment{
+			held("apim-l1", "wso2-apim-internal", "INTERNAL_APIM_DAY", "L1"),
+			held("apim-l2", "wso2-apim-internal", "INTERNAL_APIM_DAY", "L2"),
+			held("apim-l3", "wso2-apim-internal", "INTERNAL_APIM_DAY", "L3"),
+			// An SRE holder, never an internal rung.
+			held("a-l1", "apollo", "SRE_TZ1_L1", ""),
+		}
+	}
+	return r
+}
+
+var internalPhones = PhoneBook{ByEmail: map[string]string{
+	"apim-l1@example.com": "+94770000011", "apim-l2@example.com": "+94770000012", "apim-l3@example.com": "+94770000013",
+	"zed@example.com": "+94770000021", "amy@example.com": "+94770000022", "lead@example.com": "+94770000023",
+}}
+
+// internalEngine is a call-only SRE engine over reader with the internal page on.
+func internalEngine(reader *stubScheduleReader, store *memStore, caller *fakeCaller, notes *fakeNotes, internal InternalConfig) *Engine {
+	cfg := EngineConfig{CallSendingEnabled: true, Channel: ChannelCall, Kind: LadderSRE, Internal: internal}
+	return &Engine{
+		policies:  withPolicy(withSREPolicy(DefaultPolicy, cfg.Ladder.Timing.Policy()), InternalPolicyKey, internal.Policy()),
+		resolver:  rotaResolver(reader, "").WithPhoneBook(internalPhones),
+		notifiers: []notifier{voiceNotifier{calls: caller}},
+		store:     store,
+		notes:     notes,
+		cfg:       cfg,
+		clock:     func() time.Time { return testClock },
+	}
+}
+
+func filedIssue(repo string, number int) events.CaseGithubIssueCreatedPayload {
+	return events.CaseGithubIssueCreatedPayload{
+		CaseID: testIssueCaseID, CaseNumber: "CS0001001", WSO2CaseID: "WSO2-1000", CaseTitle: "Gateway 502",
+		Severity: "CRITICAL", Product: "WSO2 API Manager", Team: "Phoenix",
+		IssueURL: "https://github.com/" + repo + "/issues/" + "42", IssueNumber: number, IssueRepo: repo,
+		Reason: "default", PriorityLevel: "Priority/Immediate(P0)", FiledByEmail: "engineer@example.com",
+	}
+}
+
+// file delivers the event the way the dispatcher does, then ticks at now,
+// which places L1.
+func file(t *testing.T, e *Engine, p events.CaseGithubIssueCreatedPayload) {
+	t.Helper()
+	if err := e.HandleCaseGithubIssue(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Tick(context.Background(), testClock); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func placedTo(c *fakeCaller) []string {
+	var out []string
+	for _, p := range c.placed {
+		out = append(out, p.to)
+	}
+	return out
+}
+
+// THE PAGE. A P0 issue filed in the team's repository calls its L1 at once,
+// L2 one interval later, L3 after another, then ends; nothing stops it, the
+// SRE chain is untouched, and the summary lands on the case.
+func TestInternal_CallsL1ThenL2ThenL3OfTheRepositoryTeam(t *testing.T) {
+	caller, notes, store := &fakeCaller{}, &fakeNotes{}, newMemStore()
+	e := internalEngine(internalReader(true), store, caller, notes, InternalConfig{Enabled: true})
+
+	file(t, e, filedIssue(internalRepo, 42))
+	if got := placedTo(caller); len(got) != 1 || got[0] != "+94770000011" {
+		t.Fatalf("after L1: calls = %v, want the L1 holder", got)
+	}
+	if err := e.Tick(context.Background(), testClock.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Tick(context.Background(), testClock.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"+94770000011", "+94770000012", "+94770000013"}
+	if got := placedTo(caller); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls = %v, want L1, L2, L3 in order", got)
+	}
+	if _, found, _ := store.Get(context.Background(), internalLadderKey(testIssueCaseID, 42)); found {
+		t.Errorf("the ladder is still stored after its last rung; want it ended")
+	}
+	if _, found, _ := store.Get(context.Background(), testIssueCaseID); found {
+		t.Errorf("a ladder was stored under the case id, where the SRE chain lives")
+	}
+	if len(notes.caseNotes) == 0 || !strings.Contains(notes.caseNotes[0], "wso2-enterprise/wso2-apim-internal #42") {
+		t.Errorf("case notes = %v; want the page summary on the case", notes.caseNotes)
+	}
+	if len(notes.notes) != 0 {
+		t.Errorf("incident notes = %v; want none, this is a case", notes.notes)
+	}
+}
+
+// UNTIL THE ROTA IS MARKED, THE MEMBERS ARE THE LADDER: engineers by email,
+// the lead last.
+func TestInternal_MembersAnswerWhileNoRotaIsMarked(t *testing.T) {
+	caller, notes := &fakeCaller{}, &fakeNotes{}
+	e := internalEngine(internalReader(false), newMemStore(), caller, notes, InternalConfig{Enabled: true})
+
+	file(t, e, filedIssue(internalRepo, 42))
+	for _, at := range []time.Duration{5 * time.Minute, 10 * time.Minute} {
+		if err := e.Tick(context.Background(), testClock.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"+94770000022", "+94770000021", "+94770000023"}
+	if got := placedTo(caller); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls = %v, want amy, zed, then the lead", got)
+	}
+}
+
+// A repository no internal team owns pages nobody and says so on the case.
+func TestInternal_UnknownRepositoryPagesNobody(t *testing.T) {
+	caller, notes := &fakeCaller{}, &fakeNotes{}
+	e := internalEngine(internalReader(true), newMemStore(), caller, notes, InternalConfig{Enabled: true})
+
+	file(t, e, filedIssue("wso2-enterprise/some-other-repo", 7))
+	if len(caller.placed) != 0 {
+		t.Fatalf("calls = %v, want none", caller.placed)
+	}
+	if n := notes.caseNotes; len(n) != 1 || !strings.Contains(n[0], "NO_INTERNAL_TEAM") {
+		t.Errorf("case notes = %v; want NO_INTERNAL_TEAM", n)
+	}
+}
+
+// Off unless the file turns it on, and only the SRE engine pages.
+func TestInternal_OffByDefaultAndSREEngineOnly(t *testing.T) {
+	for name, cfg := range map[string]EngineConfig{
+		"disabled":   {CallSendingEnabled: true, Channel: ChannelCall, Kind: LadderSRE},
+		"cre engine": {CallSendingEnabled: true, Channel: ChannelCall, Kind: LadderCRE, Internal: InternalConfig{Enabled: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			caller, notes := &fakeCaller{}, &fakeNotes{}
+			e := internalEngine(internalReader(true), newMemStore(), caller, notes, cfg.Internal)
+			e.cfg = cfg
+			file(t, e, filedIssue(internalRepo, 42))
+			if len(caller.placed) != 0 || len(notes.caseNotes) != 0 {
+				t.Fatalf("calls = %v notes = %v; want nothing", caller.placed, notes.caseNotes)
+			}
+		})
+	}
+}
+
+// A redelivered event is one page, not two.
+func TestInternal_RedeliveryIsOnePage(t *testing.T) {
+	caller, notes := &fakeCaller{}, &fakeNotes{}
+	e := internalEngine(internalReader(true), newMemStore(), caller, notes, InternalConfig{Enabled: true})
+
+	file(t, e, filedIssue(internalRepo, 42))
+	file(t, e, filedIssue(internalRepo, 42))
+	if got := placedTo(caller); len(got) != 1 {
+		t.Fatalf("calls = %v, want one", got)
+	}
+	if len(notes.caseNotes) != 1 {
+		t.Errorf("case notes = %d, want one", len(notes.caseNotes))
+	}
+}
+
+// internal.safety.allowedNumbers is honoured.
+func TestInternal_SafetyAllowedNumbers(t *testing.T) {
+	caller, notes := &fakeCaller{}, &fakeNotes{}
+	e := internalEngine(internalReader(true), newMemStore(), caller, notes,
+		InternalConfig{Enabled: true, Safety: SMESafety{AllowedNumbers: []string{"+94770000012"}}})
+
+	file(t, e, filedIssue(internalRepo, 42))
+	if err := e.Tick(context.Background(), testClock.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := placedTo(caller); len(got) != 1 || got[0] != "+94770000012" {
+		t.Fatalf("calls = %v, want only the allowed number", got)
+	}
+}
+
+func TestInternalTeamKeyFor(t *testing.T) {
+	for in, want := range map[string]string{
+		"wso2-enterprise/wso2-apim-internal": "wso2-apim-internal",
+		"WSO2-Enterprise/Choreo":             "choreo",
+		"digiops-cs":                         "digiops-cs",
+		"":                                   "",
+	} {
+		if got := internalTeamKeyFor(in); got != want {
+			t.Errorf("internalTeamKeyFor(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

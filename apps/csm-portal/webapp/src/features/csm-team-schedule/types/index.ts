@@ -16,9 +16,16 @@
  * under the License.
  */
 
-/** The rota families: CRE's ABT rota, SRE, and SME -- the product special
- *  rotations. Within SRE and SME the work is split further into rotas. */
-export type RotaFamily = "CRE" | "SRE" | "SME";
+/** The rota families: CRE's ABT rota, SRE, SME -- the product special
+ *  rotations -- and INTERNAL, the product-internal (R&D) teams that own each
+ *  product's GitHub repository and are called when a P0 issue is filed from a
+ *  case. Within SRE, SME and INTERNAL the work is split further into rotas. */
+export type RotaFamily = "CRE" | "SRE" | "SME" | "INTERNAL";
+
+/** How the portal labels a family: the acronyms as they are, INTERNAL as a word. */
+export function rotaFamilyLabel(family: RotaFamily): string {
+  return family === "INTERNAL" ? "Internal" : family;
+}
 
 /** A block of the day a rota is worked in: SaaS SRE's time zones, or a
  *  rotation's Day and Night. `weekendZoneCode` names the zone that absorbs

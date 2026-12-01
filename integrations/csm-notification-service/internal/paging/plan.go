@@ -64,6 +64,11 @@ type Trigger struct {
 	// before cases were paged is about. IncidentID holds the case id for a
 	// case: it is the ladder's key, not a claim about the entity.
 	Record string `json:",omitempty"`
+	// IssueRepo ("owner/repo") and IssueNumber identify the GitHub issue an
+	// internal ladder (TriggerGithubIssue) pages about; the ladder's store
+	// key is built from the number, so it survives a restart.
+	IssueRepo   string `json:",omitempty"`
+	IssueNumber int    `json:",omitempty"`
 	// Service, Environment, Category and State fill the SRE space's "Incident Reported" card; only a created incident carries them.
 	Service     string `json:",omitempty"`
 	Environment string `json:",omitempty"`
@@ -140,6 +145,10 @@ const (
 	// TriggerSpecialOps is an incident escalated to a Special Ops
 	// team: the one-call SME page (sme.go).
 	TriggerSpecialOps TriggerKind = "Special Ops Escalation"
+	// TriggerGithubIssue is a P0 GitHub issue filed from a customer case
+	// (case.github_issue_created), paging the product-internal team that
+	// owns the repository it was filed in.
+	TriggerGithubIssue TriggerKind = "P0 GitHub Issue"
 )
 
 // PlannedCall is one concrete call: who, when, at which level.
@@ -298,7 +307,7 @@ func BuildPlan(ctx context.Context, t Trigger, policies map[string]PriorityPolic
 		// the report instant; its rungs are ranks and rota pairs fixed by
 		// the shift the incident arrived in.
 		rc := t.Routing
-		if rc.Ladder == LadderSRE || rc.Ladder == LadderSME {
+		if rc.Ladder == LadderSRE || rc.Ladder == LadderSME || rc.Ladder == LadderInternal {
 			rc.At = opensAt
 		}
 		recipients, err := r.Resolve(ctx, level, rc)
@@ -504,6 +513,10 @@ func (t Trigger) stopInstruction(quoted bool) string {
 	// One call, nothing to stop: the SME is told what is being asked of them.
 	if t.Routing.Ladder == LadderSME {
 		return "This incident was escalated to the Special Ops team. Assign it to yourself to take it."
+	}
+	// Nothing stops the internal ladder: it rings L1, L2 and L3 once each.
+	if t.Routing.Ladder == LadderInternal {
+		return "A P0 GitHub issue was filed for this case. Please pick up the issue."
 	}
 	// A customer case stops on the assigned engineer's public comment (the
 	// SRE chain on an S0 case also stops on the assignment itself), so both

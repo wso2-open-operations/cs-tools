@@ -322,6 +322,15 @@ func (p *ProfilePhoneResolver) SaaSSRETeam(ctx context.Context, group string) (b
 	return false, nil
 }
 
+// InternalTeam passes the internal team lookup through. A wrapped resolver
+// without one knows no internal team, so a filed issue pages nobody.
+func (p *ProfilePhoneResolver) InternalTeam(ctx context.Context, repo string) (string, string, bool, error) {
+	if r, ok := p.inner.(InternalTeamResolver); ok {
+		return r.InternalTeam(ctx, repo)
+	}
+	return "", "", false, nil
+}
+
 // LeadPool implements LeadPoolResolver when the wrapped resolver does, with
 // the pool's numbers filled in the same way a rung's are.
 func (p *ProfilePhoneResolver) LeadPool(ctx context.Context) ([]Recipient, error) {

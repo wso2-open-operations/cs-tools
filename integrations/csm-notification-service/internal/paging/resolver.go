@@ -145,6 +145,9 @@ type RoutingContext struct {
 	Rota string `json:",omitempty"`
 	// SMETeam is the Special Ops team an SME page reaches (LadderSME only).
 	SMETeam string `json:",omitempty"`
+	// InternalTeam is the product-internal team an internal ladder reaches
+	// (LadderInternal only): the rota team key of the repository's owner.
+	InternalTeam string `json:",omitempty"`
 	// CallOnLeave is the ladder's onLeave: true rings someone on leave who
 	// holds a rung (after anyone available on the same tier); false leaves
 	// them out. Stamped by the engine from the file.
@@ -182,8 +185,8 @@ func (rc RoutingContext) sreTeam() string {
 func (rc RoutingContext) HasNotificationLevel() bool {
 	// The SRE ladder's LEVEL_0 is L1 support, the first responder on every
 	// shift, not a rotation-only notification level.
-	if rc.Ladder == LadderSRE || rc.Ladder == LadderSME {
-		// The SME ladder's LEVEL_0 is the L1 of the SME team's window.
+	if rc.Ladder == LadderSRE || rc.Ladder == LadderSME || rc.Ladder == LadderInternal {
+		// The SME and internal ladders' LEVEL_0 is the L1 of the team's window.
 		return true
 	}
 	if !rc.Shift.IsRotation() {
@@ -261,6 +264,9 @@ func (rc RoutingContext) Rule() string {
 	}
 	if rc.Ladder == LadderSME {
 		return "SME_HANDOFF"
+	}
+	if rc.Ladder == LadderInternal {
+		return "INTERNAL_TIERS"
 	}
 	// Section 5.0's table is the CRE ladder's. An SRE incident routes by
 	// on-call tier, which has one path and so one name.

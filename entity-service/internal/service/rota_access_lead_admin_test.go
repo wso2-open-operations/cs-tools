@@ -33,7 +33,7 @@ func TestRotaAccess_PortalAdminManagesEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.CanManage.RotaAdmins || !slices.Equal(got.CanManage.MarkerFamilies, []string{"CRE", "SRE", "SME"}) {
+	if !got.CanManage.RotaAdmins || !slices.Equal(got.CanManage.MarkerFamilies, []string{"CRE", "SRE", "SME", "INTERNAL"}) {
 		t.Fatalf("a portal admin got %+v, want rota admins and every family", got.CanManage)
 	}
 	if err := svc.GrantRotaAdmin(ctx, "sre", someoneID); err != nil {

@@ -11756,7 +11756,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
         - name: kind
           in: path
           required: true
@@ -11823,7 +11823,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
         - name: kind
           in: path
           required: true
@@ -11897,7 +11897,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
       responses:
         "200":
           description: The admins.
@@ -11959,7 +11959,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
       responses:
         "200":
           description: The settings.
@@ -12013,7 +12013,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
       requestBody:
         required: true
         content:
@@ -12076,7 +12076,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
       requestBody:
         required: true
         content:
@@ -12158,7 +12158,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
       responses:
         "200":
           description: The requests.
@@ -12218,7 +12218,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
       responses:
         "200":
           description: The claimed request.
@@ -12268,7 +12268,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
         - name: id
           in: path
           required: true
@@ -12521,7 +12521,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
           description: The rota family (case-insensitive).
         - name: userId
           in: path
@@ -12574,7 +12574,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
           description: The rota family (case-insensitive).
         - name: userId
           in: path
@@ -31033,7 +31033,7 @@ components:
       properties:
         code: { type: string, example: SME_MOESIF }
         label: { type: string, example: Moesif }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         rotates: { type: string, enum: [DAILY, WEEKLY, IRREGULAR] }
         escalationMinutes:
           type: integer
@@ -31054,7 +31054,7 @@ components:
         code: { type: string, example: SRE_TZ1_L1 }
         shortCode: { type: string, example: L1 }
         label: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         zoneCode: { type: string }
         tier: { type: string, enum: [L1, L2, L3] }
         dayScope: { type: string, enum: [WEEKDAY, WEEKEND, ANY] }
@@ -31096,7 +31096,7 @@ components:
       properties:
         key: { type: string, example: castor }
         name: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         sortOrder:
           type: integer
           description: >-
@@ -31145,7 +31145,7 @@ components:
           enum: [AL, LL, MAT, PAT, RND, EXT, INT, BR, MIG, ONB, EXC, IND]
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
           description: >-
             The family the tag is for; only that family's rosters offer it. A rota admin's
             or team lead's tag is always their own family's (this picks one when they run or
@@ -31176,7 +31176,7 @@ components:
           description: True for a tag a lead added from the portal, which a lead may also delete.
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
           description: The rota the kind is offered on. Absent for a kind both rotas use, which is every kind of leave.
         retired:
           type: boolean
@@ -31589,7 +31589,7 @@ components:
         teamKeys:
           type: array
           items: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         userId: { type: string, format: uuid }
         userEmail:
           type: string
@@ -32372,7 +32372,7 @@ components:
           properties:
             family:
               type: string
-              enum: [CRE, SRE, SME]
+              enum: [CRE, SRE, SME, INTERNAL]
             updatedBy:
               type: string
             updatedOn:
@@ -32387,7 +32387,7 @@ components:
           format: uuid
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
         kind:
           type: string
           enum: [morning, evening, weekend, weekday]
@@ -32446,7 +32446,7 @@ components:
           description: The families whose teams' rota managers the caller may change.
           items:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
         markerTeams:
           type: array
           description: >
@@ -32462,7 +32462,7 @@ components:
             the same as markerFamilies.
           items:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
     TeamMembership:
       type: object
       required: [teamKey, userId, role, alertTier]
@@ -32507,7 +32507,7 @@ components:
       properties:
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
         userId:
           type: string
           format: uuid
@@ -32532,7 +32532,7 @@ components:
           type: string
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
         userId:
           type: string
           format: uuid
@@ -32655,7 +32655,7 @@ components:
       properties:
         key: { type: string, example: apollo }
         name: { type: string, example: Apollo }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
     CaseAlertRotaOption:
       type: object
       required: [code, label]
@@ -32668,7 +32668,7 @@ components:
       required: [id, ladder, key, value, updatedBy, updatedOn]
       properties:
         id: { type: string, format: uuid }
-        ladder: { type: string, enum: [CRE, SRE, SME] }
+        ladder: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         key: { type: string, example: teams.abts, description: "A key of the paging file under cre or sre." }
         value: { description: "The value in the file's shape: a list, a number, true or false, text, or a head's name and email." }
         updatedBy: { type: string }
@@ -32677,7 +32677,7 @@ components:
       type: object
       required: [ladder, values]
       properties:
-        ladder: { type: string, enum: [CRE, SRE, SME] }
+        ladder: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         values:
           type: object
           additionalProperties: true
@@ -32797,7 +32797,7 @@ components:
             rota admin and the CRE and CS heads, SRE for the SRE rota admin, SME for the SME
             rota admin, all three for a CSM or portal admin. Another ladder's rooms, routes,
             values and running settings are never sent.
-          items: { type: string, enum: [CRE, SRE, SME] }
+          items: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         routeLadders:
           type: array
           items: { type: string, enum: [CRE, SRE] }
@@ -32815,7 +32815,7 @@ components:
       required: [id, ladder, label, enabled, teamless, hasWebhook, updatedBy, updatedOn]
       properties:
         id: { type: string, format: uuid }
-        ladder: { type: string, enum: [CRE, SRE, SME] }
+        ladder: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         teamKey: { type: string, description: "The SRE or SME team whose room it is; absent for the ladder's shared room (CRE, SRE) and a group's room. An SME room is always a team's." }
         groupId: { type: string, format: uuid, description: "An SRE assignment group's own room (0244): the group whose incident card and paging replies go here. Absent for a ladder's or a team's room." }
         groupName: { type: string, description: "The group's current name, with groupId." }
@@ -32848,7 +32848,7 @@ components:
       type: object
       required: [ladder]
       properties:
-        ladder: { type: string, enum: [CRE, SRE, SME] }
+        ladder: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         teamKey: { type: string, description: "An SRE or SME team of the Team Schedule (required for SME); omit for the ladder's shared room." }
         groupId: { type: string, format: uuid, description: "SRE only, instead of teamKey: an assignment group from routeOptions.assignmentGroups, whose incident card and paging replies go to this room (who is called does not change). No teamless flag or channel. 400 when it is not one." }
         label: { type: string, maxLength: 100, description: "Required for a ladder's shared room and a team room (400 when blank). May be left out with groupId: the group's own name is used." }
@@ -32893,14 +32893,14 @@ components:
             type: object
             required: [ladder, key, value]
             properties:
-              ladder: { type: string, enum: [CRE, SRE, SME] }
+              ladder: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
               key: { type: string }
               value: { description: "The value in the file's shape." }
     CaseAlertRuntimeRoom:
       type: object
       required: [ladder, label, teamless, webhookUrl]
       properties:
-        ladder: { type: string, enum: [CRE, SRE, SME] }
+        ladder: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         teamKey: { type: string }
         groupId: { type: string, format: uuid, description: "An SRE assignment group's room." }
         groupName: { type: string, description: "The group's current name: what an incident's assignment group is matched against." }

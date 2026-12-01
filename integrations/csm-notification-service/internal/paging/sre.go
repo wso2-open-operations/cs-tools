@@ -61,6 +61,11 @@ const (
 	// that carries its one call names it, so the card and the voice message
 	// say what the call is.
 	LadderSME Ladder = "SME"
+	// LadderInternal is the product-internal page (internal_ladder.go): a
+	// call to L1, then L2, then L3 of the internal team owning the GitHub
+	// repository a P0 issue was filed in from a case. Like the SME page it
+	// rides the SRE engine's ticker and store, under its own key.
+	LadderInternal Ladder = "INTERNAL"
 )
 
 // SRE rotas, as entity-service's team_schedule_rota spells them.
@@ -140,6 +145,14 @@ func PolicyFor(policies map[string]PriorityPolicy, t Trigger) (PriorityPolicy, b
 		}
 		return SREPolicy(false), true
 	}
+	if t.Routing.Ladder == LadderInternal {
+		// The internal ladder runs on internal.timing; the issue is P0 by
+		// the time it is published, so priority never gates it.
+		if in, found := policies[InternalPolicyKey]; found {
+			return in, true
+		}
+		return SREPolicy(false), true
+	}
 	if t.Routing.Ladder != LadderSRE {
 		return Lookup(policies, t.Priority)
 	}
@@ -169,6 +182,10 @@ func withPolicy(policies map[string]PriorityPolicy, key string, p PriorityPolicy
 // is sme.timing.
 const SMEPolicyKey = "SME"
 
+// InternalPolicyKey is the internal ladder's entry in the engine's policies:
+// its clock is internal.timing.
+const InternalPolicyKey = "INTERNAL"
+
 // RoleIn names who a rung is on the given ladder, for a reader in a chat space.
 func (l Level) RoleIn(ladder Ladder) string {
 	if ladder == LadderSME {
@@ -176,6 +193,12 @@ func (l Level) RoleIn(ladder Ladder) string {
 			return "Special Ops " + tier + " on duty"
 		}
 		return "Special Ops on duty"
+	}
+	if ladder == LadderInternal {
+		if tier, ok := sreTier[l]; ok {
+			return "Product team " + tier + " on duty"
+		}
+		return "Product team on duty"
 	}
 	if ladder != LadderSRE {
 		return l.Role()
