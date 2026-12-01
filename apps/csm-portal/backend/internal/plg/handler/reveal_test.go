@@ -47,8 +47,8 @@ func (storedIdentities) Identities(_ context.Context, ids []string) ([]domain.Or
 
 type noCloud struct{}
 
-func (noCloud) GetOrg(context.Context, string) (*cloudclient.Org, error) { return nil, nil }
-func (noCloud) GetUserEmail(context.Context, string) (*cloudclient.UserEmail, error) {
+func (noCloud) GetOrg(context.Context, string, string) (*cloudclient.Org, error) { return nil, nil }
+func (noCloud) GetUserEmail(context.Context, string, string) (*cloudclient.UserEmail, error) {
 	return nil, nil
 }
 

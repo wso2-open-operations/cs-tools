@@ -29,8 +29,8 @@ import (
 //go:embed disposable_domains.txt
 var disposableList string
 
-// internalDomains are WSO2's own; their subdomains count too.
-var internalDomains = []string{"wso2.com"}
+// internalDomains are WSO2's own (Choreo Labs included); their subdomains count too.
+var internalDomains = []string{"wso2.com", "choreolabs.com"}
 
 // freeProviders are consumer mail providers.
 var freeProviders = setOf(

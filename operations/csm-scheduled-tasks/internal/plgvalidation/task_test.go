@@ -97,8 +97,8 @@ func TestRunWritesEachPairing(t *testing.T) {
 		t.Fatalf("queries = %+v, want one ending with the window", src.queries)
 	}
 	active := ent.applied["p-active"]
-	if got := value(active, codeOutcome); got != OutcomeEligible || active.Abandon {
-		t.Errorf("active: outcome %q abandon %v", got, active.Abandon)
+	if got := value(active, codeOutcome); got != OutcomeEligible || active.Abandon || !active.Promote {
+		t.Errorf("active: outcome %q abandon %v promote %v; want eligible and promoted", got, active.Abandon, active.Promote)
 	}
 	if got := value(active, codeLevel); got != LevelHigh || active.Summary.EventCount != 20 {
 		t.Errorf("active: level %q events %d", got, active.Summary.EventCount)
@@ -107,11 +107,14 @@ func TestRunWritesEachPairing(t *testing.T) {
 	if got := value(quiet, codeOutcome); got != OutcomeMonitor || value(quiet, codeLevel) != LevelNone || quiet.Summary.EventCount != 1 {
 		t.Errorf("quiet: outcome %q level %q events %d", got, value(quiet, codeLevel), quiet.Summary.EventCount)
 	}
+	if quiet.Promote {
+		t.Error("quiet: a MONITOR pairing must not be promoted")
+	}
 	if v := find(quiet, codeSession); v.NumberValue != nil {
 		t.Errorf("quiet: session %v, want cleared", *v.NumberValue)
 	}
-	if d := ent.applied["p-disposable"]; value(d, codeOutcome) != OutcomeExcluded || !d.Abandon {
-		t.Errorf("disposable: outcome %q abandon %v", value(d, codeOutcome), d.Abandon)
+	if d := ent.applied["p-disposable"]; value(d, codeOutcome) != OutcomeExcluded || !d.Abandon || d.Promote {
+		t.Errorf("disposable: outcome %q abandon %v promote %v", value(d, codeOutcome), d.Abandon, d.Promote)
 	}
 }
 
@@ -186,7 +189,7 @@ func value(req ApplyRequest, code string) string {
 
 type fakeDirectory map[string]string
 
-func (f fakeDirectory) UserEmail(_ context.Context, userID string) (string, error) {
+func (f fakeDirectory) UserEmail(_ context.Context, _, userID string) (string, error) {
 	if email, ok := f[userID]; ok {
 		return email, nil
 	}
@@ -503,7 +506,7 @@ func TestRunDryRunDoesNotClassify(t *testing.T) {
 
 type countingDirectory struct{ calls int }
 
-func (d *countingDirectory) UserEmail(context.Context, string) (string, error) {
+func (d *countingDirectory) UserEmail(context.Context, string, string) (string, error) {
 	d.calls++
 	return "a@acme.example", nil
 }
@@ -578,5 +581,74 @@ func TestClassificationCapDefaults(t *testing.T) {
 	}
 	if len(cls.asked) != DefaultClassifyMaxPerRun {
 		t.Errorf("asked %d, want default cap %d", len(cls.asked), DefaultClassifyMaxPerRun)
+	}
+}
+
+// regionDirectory records the region each lookup was sent for.
+type regionDirectory struct{ regions []string }
+
+func (d *regionDirectory) UserEmail(_ context.Context, region, _ string) (string, error) {
+	d.regions = append(d.regions, region)
+	return "a@acme.example", nil
+}
+
+func TestRunSendsTheOrganisationsRegionToTheDirectory(t *testing.T) {
+	user, eu := "u-1", "eu"
+	ent := &fakeEntity{
+		items: []QueueItem{
+			{OrgPlatformID: "p-eu", CompanyID: "c1", OwnerUserID: &user, RegisteredOn: now, Region: &eu},
+			{OrgPlatformID: "p-none", CompanyID: "c2", OwnerUserID: &user, RegisteredOn: now},
+		},
+		applied: map[string]ApplyRequest{},
+	}
+	dir := &regionDirectory{}
+	opts := Options{
+		Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour, Directory: dir,
+		Classifier: &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}},
+	}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(dir.regions) != 2 || dir.regions[0] != "eu" || dir.regions[1] != "" {
+		t.Errorf("regions sent = %q, want [eu and none]", dir.regions)
+	}
+}
+
+// An eligible pairing whose owner's email is still to be classified is not promoted:
+// a promoted pairing leaves the queue, so an internal or disposable one would never be excluded.
+func TestEligibleIsPromotedOnlyOnceTheClassificationIsKnown(t *testing.T) {
+	user := func(id string) *string { return &id }
+	reg := now.Add(-24 * time.Hour)
+	ent := &fakeEntity{
+		items: []QueueItem{
+			{OrgPlatformID: "p-corp", CompanyID: "c1", OwnerUserID: user("u-corp"), RegisteredOn: reg},
+			{OrgPlatformID: "p-lost", CompanyID: "c2", OwnerUserID: user("u-missing"), RegisteredOn: reg},
+			{OrgPlatformID: "p-internal", CompanyID: "c3", OwnerUserID: user("u-staff"), RegisteredOn: reg},
+		},
+		applied: map[string]ApplyRequest{},
+	}
+	// Every company is busy, so each is eligible by activity alone.
+	var hits []moesif.Hit
+	for _, c := range []string{"c1", "c2", "c3"} {
+		for i := range 20 {
+			hits = append(hits, hit(c, reg.Add(time.Duration(i)*time.Minute), "created-agent"))
+		}
+	}
+	opts := Options{
+		Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour,
+		Directory:  fakeDirectory{"u-corp": "jane@acme.example", "u-staff": "dev@choreolabs.com"},
+		Classifier: &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE", "choreolabs.com": "INTERNAL"}},
+	}
+	if err := Run(&fakeMoesif{hits: hits}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if r := ent.applied["p-corp"]; value(r, codeOutcome) != OutcomeEligible || !r.Promote {
+		t.Errorf("p-corp: outcome %q promote %v; want eligible and promoted", value(r, codeOutcome), r.Promote)
+	}
+	if r := ent.applied["p-lost"]; value(r, codeOutcome) != OutcomeEligible || r.Promote {
+		t.Errorf("p-lost: outcome %q promote %v; want eligible but waiting for its classification", value(r, codeOutcome), r.Promote)
+	}
+	if r := ent.applied["p-internal"]; value(r, codeOutcome) != OutcomeExcluded || !r.Abandon || r.Promote {
+		t.Errorf("p-internal: outcome %q abandon %v promote %v; want excluded and abandoned", value(r, codeOutcome), r.Abandon, r.Promote)
 	}
 }

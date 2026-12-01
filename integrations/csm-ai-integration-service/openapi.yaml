@@ -76,7 +76,7 @@ paths:
     post:
       summary: Classify one email domain.
       description: >
-        Rules first (WSO2 domains, the disposable list, free providers, a
+        Rules first (WSO2 and Choreo Labs domains, the disposable list, free providers, a
         domain that does not exist), then one model call for the rest. Model
         answers other than UNKNOWN are cached for 24 hours. Send the domain
         only, never an email address. At most 8 classifications run at once;
