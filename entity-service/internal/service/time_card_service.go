@@ -508,7 +508,10 @@ func isBillableOnlyUpdate(req domain.UpdateTimeCardRequest) bool {
 // hours are refreshed and an audit log line records who changed it, from what
 // to what). Any other edit of an approved card is refused as before. This
 // service does not check the caller's role for the override: the caller must
-// already have restricted it to admins.
+// already have restricted it to admins. The override is not sticky: a later
+// case update that re-marks the case's time cards (a severity change across
+// the LOW boundary, a "patch" tag added while LOW, or a case type transfer
+// across that boundary) replaces it, approved cards included.
 func (s *timeCardService) UpdateTimeCard(ctx context.Context, req domain.UpdateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
 	ids := append([]string{req.ID}, req.ApproverIDs...)
 	if err := validateUUIDs("id", ids); err != nil {

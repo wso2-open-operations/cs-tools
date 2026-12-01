@@ -114,7 +114,10 @@ type TimeCardRepository interface {
 	// with no error and no write, when the card does not exist or is not
 	// approved, so the caller can fall back to the regular edit path. On
 	// success returns the refreshed view and the previous is_billable value
-	// (a NULL column reads as false) for the caller's audit record.
+	// (a NULL column reads as false) for the caller's audit record. The
+	// override is not sticky: a later case update that re-marks the case's
+	// time cards (severity change across the LOW boundary, "patch" tag added
+	// while LOW, case type transfer across that boundary) replaces it.
 	OverrideApprovedTimeCardBillable(ctx context.Context, id string, isBillable bool, actorID string) (view domain.TimeCardView, previous bool, applied bool, err error)
 	// DeleteTimeCard permanently deletes the time card identified by id, but
 	// only if it belongs to submitterID and is still in the "submitted"
@@ -263,8 +266,22 @@ func scanTimeCardView(row interface{ Scan(...any) error }) (domain.TimeCardView,
 // card. Shared by CreateTimeCard/UpdateTimeCardFields/TransitionTimeCardState
 // so all three return the exact same shape SearchTimeCards does.
 func (r *timeCardRepo) getTimeCardByID(ctx context.Context, id string) (domain.TimeCardView, error) {
+	return getTimeCardViewByID(ctx, r.db, id)
+}
+
+// timeCardQuerier is the Query+QueryRow subset both pgx.Tx and *Scoped
+// satisfy, so the time card view read can run against either the pool or a
+// transaction already in progress.
+type timeCardQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// getTimeCardViewByID is getTimeCardByID against q, letting a caller read the
+// view inside its own transaction (so a failed read rolls the write back).
+func getTimeCardViewByID(ctx context.Context, q timeCardQuerier, id string) (domain.TimeCardView, error) {
 	query := "SELECT " + timeCardSelectColumns + " " + timeCardFromJoins + " WHERE tc.id = $1"
-	v, err := scanTimeCardView(r.db.QueryRow(ctx, query, id))
+	v, err := scanTimeCardView(q.QueryRow(ctx, query, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.TimeCardView{}, &apierror.NotFoundError{Msg: "time card not found"}
 	}
@@ -272,7 +289,7 @@ func (r *timeCardRepo) getTimeCardByID(ctx context.Context, id string) (domain.T
 		return domain.TimeCardView{}, fmt.Errorf("get time card by id: %w", err)
 	}
 
-	approversByCard, err := r.getApprovers(ctx, []string{id})
+	approversByCard, err := getApproversFor(ctx, q, []string{id})
 	if err != nil {
 		return domain.TimeCardView{}, err
 	}
@@ -283,12 +300,17 @@ func (r *timeCardRepo) getTimeCardByID(ctx context.Context, id string) (domain.T
 // getApprovers batch-fetches the approver list for every id in timeCardIDs,
 // avoiding one query per card.
 func (r *timeCardRepo) getApprovers(ctx context.Context, timeCardIDs []string) (map[string][]domain.TimeCardRef, error) {
+	return getApproversFor(ctx, r.db, timeCardIDs)
+}
+
+// getApproversFor is getApprovers against q (the pool or an open transaction).
+func getApproversFor(ctx context.Context, q timeCardQuerier, timeCardIDs []string) (map[string][]domain.TimeCardRef, error) {
 	out := map[string][]domain.TimeCardRef{}
 	if len(timeCardIDs) == 0 {
 		return out, nil
 	}
 
-	rows, err := r.db.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT tca.time_card_id, u.id, TRIM(COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)))
 		FROM time_card_approver tca
 		JOIN "user" u ON u.id = tca.approver_id
@@ -1173,9 +1195,14 @@ func (r *timeCardRepo) TransitionTimeCardState(ctx context.Context, id string, s
 	return r.getTimeCardByID(ctx, returnedID)
 }
 
-// OverrideApprovedTimeCardBillable implements TimeCardRepository.
+// OverrideApprovedTimeCardBillable implements TimeCardRepository. The
+// refreshed view is read in the same transaction as the write. The override is
+// not sticky: a later severity change across the LOW boundary, a "patch" tag
+// added while the case is LOW, or a case type transfer across that boundary
+// re-marks every time card on the case (approved ones included), replacing it.
 func (r *timeCardRepo) OverrideApprovedTimeCardBillable(ctx context.Context, id string, isBillable bool, actorID string) (domain.TimeCardView, bool, bool, error) {
 	var previous, applied bool
+	var view domain.TimeCardView
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		var current *bool
 		var state *string
@@ -1197,6 +1224,14 @@ func (r *timeCardRepo) OverrideApprovedTimeCardBillable(ctx context.Context, id 
 		); err != nil {
 			return fmt.Errorf("override approved time card billable: %w", err)
 		}
+		// Read the refreshed view inside this transaction, before commit: a
+		// failed read rolls the update back instead of leaving a persisted
+		// change reported to the caller as an error.
+		v, err := getTimeCardViewByID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		view = v
 		previous = current != nil && *current
 		applied = true
 		return nil
@@ -1206,10 +1241,6 @@ func (r *timeCardRepo) OverrideApprovedTimeCardBillable(ctx context.Context, id 
 	}
 	if !applied {
 		return domain.TimeCardView{}, false, false, nil
-	}
-	view, err := r.getTimeCardByID(ctx, id)
-	if err != nil {
-		return domain.TimeCardView{}, false, false, err
 	}
 	return view, previous, true, nil
 }
