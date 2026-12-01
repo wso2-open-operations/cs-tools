@@ -78,7 +78,6 @@ func fromBudget(subject, message string, base Alert, tagger BudgetTagFetcher) Al
 			base.Environment = utils.FirstNonEmpty(tagValue(tags, "environment"), base.Environment)
 			base.Severity = utils.FirstNonEmpty(tagValue(tags, "severity"), base.Severity)
 			base.Category = utils.FirstNonEmpty(tagValue(tags, "category"), base.Category)
-			base.AssignmentGroup = tagValue(tags, "assignment_group")
 		}
 	}
 	return base

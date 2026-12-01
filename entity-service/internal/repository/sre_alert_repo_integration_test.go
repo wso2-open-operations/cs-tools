@@ -97,9 +97,9 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	}
 	// A field the source sent is a value; one it left empty is nil (null in JSON), not "".
 	if byNumber.Severity == nil || *byNumber.Severity != "critical" || byNumber.Description == nil || *byNumber.Description != "disk 100% full" ||
-		byNumber.Category != nil || byNumber.AssignmentGroup != nil {
-		t.Fatalf("Get(number) severity %v category %v description %v assignment group %v; want critical, nil, the description, nil",
-			byNumber.Severity, byNumber.Category, byNumber.Description, byNumber.AssignmentGroup)
+		byNumber.Category != nil {
+		t.Fatalf("Get(number) severity %v category %v description %v; want critical, nil, the description",
+			byNumber.Severity, byNumber.Category, byNumber.Description)
 	}
 	for _, id := range []string{numbers[3], "not-an-alert"} {
 		if missing, err := repo.Get(ctx, id); err != nil || missing != nil {

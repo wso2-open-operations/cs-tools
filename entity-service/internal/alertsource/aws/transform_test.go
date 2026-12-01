@@ -19,6 +19,7 @@ package aws
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -46,9 +47,8 @@ func sampleAlarm(overrides map[string]any) map[string]any {
 	return alarm
 }
 
-// The core routes an alert-born incident to an assignment group by, in order: the group the alarm
-// names, its service's support group, then the SNS topic and AWS account it came from. Everything
-// but the service's group has to come out of the AWS payload here.
+// The core routes an alert-born incident to an assignment group by its service's support group, then the SNS topic and
+// AWS account it came from; the topic and account have to come out of the AWS payload here.
 func TestTransform_CarriesRoutingSignals(t *testing.T) {
 	alarm := sampleAlarm(map[string]any{
 		"AlarmDescription": `{"service":"choreo","assignment_group":" SRE - Apollo "}`,
@@ -58,8 +58,9 @@ func TestTransform_CarriesRoutingSignals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.AssignmentGroup != "SRE - Apollo" {
-		t.Errorf("AssignmentGroup = %q, want the trimmed AlarmDescription value", a.AssignmentGroup)
+	// An assignment_group in AlarmDescription is ignored: alerts no longer carry one.
+	if body, err := json.Marshal(a); err != nil || strings.Contains(string(body), "assignment_group") || a.Service != "choreo" {
+		t.Errorf("alert %s (%v), service %q; want no assignment_group and the other overrides still applied", body, err, a.Service)
 	}
 	if a.SourceTopic != "arn:aws:sns:us-east-1:123456789012:alerts" {
 		t.Errorf("SourceTopic = %q, want the envelope's TopicArn", a.SourceTopic)
@@ -75,8 +76,8 @@ func TestTransform_SourceAccountFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.SourceAccount != "123456789012" || a.AssignmentGroup != "" {
-		t.Errorf("SourceAccount = %q, AssignmentGroup = %q; want the AlarmArn's account and no group", a.SourceAccount, a.AssignmentGroup)
+	if a.SourceAccount != "123456789012" {
+		t.Errorf("SourceAccount = %q; want the AlarmArn's account", a.SourceAccount)
 	}
 
 	raw := []byte(`{"Type":"Notification","TopicArn":"arn:aws:sns:eu-west-1:444455556666:sre-artemis","Message":"not json"}`)

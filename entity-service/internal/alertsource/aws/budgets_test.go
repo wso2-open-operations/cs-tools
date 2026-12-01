@@ -109,7 +109,7 @@ func TestTransform_NonBudgetTextUnchanged(t *testing.T) {
 	}
 }
 
-// The budget's tags fill service, environment, severity, category and assignment group, as AlarmDescription does for alarms.
+// The budget's tags fill service, environment, severity and category, as AlarmDescription does for alarms; an assignment_group tag is ignored.
 func TestTransform_BudgetTags(t *testing.T) {
 	tagger := &stubTagger{tags: map[string]map[string]string{
 		"123456789012/monthly-cost": {"Service": "choreo", "environment": "production", "assignment_group": " SRE - Apollo ", "severity": "major", "category": "performance"},
@@ -118,7 +118,7 @@ func TestTransform_BudgetTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Service != "choreo" || a.Environment != "production" || a.AssignmentGroup != "SRE - Apollo" || a.Severity != "major" || a.Category != "performance" {
+	if a.Service != "choreo" || a.Environment != "production" || a.Severity != "major" || a.Category != "performance" {
 		t.Errorf("alert = %+v", a)
 	}
 }
@@ -131,7 +131,7 @@ func TestTransform_BudgetTagsFallBack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a.Service != "fallback" || a.Environment != "Unknown" || a.AssignmentGroup != "" || a.Severity != "critical" || a.Category != "service_interruption" {
+		if a.Service != "fallback" || a.Environment != "Unknown" || a.Severity != "critical" || a.Category != "service_interruption" {
 			t.Errorf("alert = %+v", a)
 		}
 	}

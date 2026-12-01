@@ -58,7 +58,6 @@ const ALERT: BeSreAlertDetail = {
   },
   uniqueIdentifier: "alarm-7",
   description: "CPU above 90% for 5 minutes",
-  assignmentGroup: "",
   defaultedFields: [],
   rawBody: '{"alarm":"cpu","value":93}',
 };
@@ -195,8 +194,8 @@ describe("SreAlertDetailPage", () => {
     expect(overview.getByText("alarm-7")).toBeInTheDocument();
     expect(overview.getByText("Received on")).toBeInTheDocument();
     expect(overview.getByText("Created on")).toBeInTheDocument();
-    // The assignment group is empty.
-    expect(overview.getByText("Assignment group").nextElementSibling).toHaveTextContent("—");
+    // Alerts no longer carry an assignment group, so the overview has no such row.
+    expect(overview.queryByText("Assignment group")).not.toBeInTheDocument();
     // The gateway route, source topic and account, and the queue message id and index are not stored, so not shown.
     expect(screen.queryByText("Route")).not.toBeInTheDocument();
     expect(screen.queryByText("Message ID")).not.toBeInTheDocument();

@@ -126,11 +126,7 @@ func Transform(raw []byte, cfg Config, tagger BudgetTagFetcher) (Alert, error) {
 		Environment:      utils.FirstNonEmpty(utils.Str(alarmDesc, "environment"), base.Environment),
 		Source:           base.Source,
 		UniqueIdentifier: utils.Str(messageObj, "AlarmArn"),
-		// The alarm's state reason, never the payload; the raw body is kept in raw_alerts.
-		// An alarm may name its own CSM assignment group in AlarmDescription; it beats every
-		// other routing signal the core has.
-		AssignmentGroup: strings.TrimSpace(utils.Str(alarmDesc, "assignment_group")),
-		SourceTopic:     base.SourceTopic,
+		SourceTopic:      base.SourceTopic,
 		SourceAccount: utils.FirstNonEmpty(
 			utils.Str(messageObj, "AWSAccountId"),
 			arnAccount(utils.Str(messageObj, "AlarmArn")),

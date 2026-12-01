@@ -65,7 +65,7 @@ i.id::text, w.number, w.subject, i.state::text, i.priority::text, i.impact::text
 const sreAlertRows = `(SELECT s.id, s.id AS number, s.alert->>'source' AS source, s.alert->>'service' AS service,
 s.alert->>'environment' AS environment, s.alert->>'metric_name' AS metric_name, nullif(s.alert->>'severity', '') AS severity,
 nullif(s.alert->>'category', '') AS category, s.alert->>'unique_identifier' AS unique_identifier,
-nullif(s.alert->>'description', '') AS description, nullif(s.alert->>'assignment_group', '') AS assignment_group,
+nullif(s.alert->>'description', '') AS description,
 CASE s.tier WHEN 'high' THEN 'priority' ELSE 'standard' END AS tier, s.received_on, s.created_on, s.incident_id,
 (SELECT f.raw_body FROM sre_alert f WHERE f.message_id = s.message_id AND f.message_index = 0) AS raw_body
 FROM sre_alert s WHERE s.status <> 'ERROR')`
@@ -194,9 +194,9 @@ func (r *sreAlertRepository) Get(ctx context.Context, idOrNumber string) (*domai
 	var d domain.SreAlertDetail
 	var inc sreAlertIncidentCols
 	var raw []byte
-	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.Description, &d.AssignmentGroup, &raw)
+	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.Description, &raw)
 	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.unique_identifier, ''), a.description,
-a.assignment_group, a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
+a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

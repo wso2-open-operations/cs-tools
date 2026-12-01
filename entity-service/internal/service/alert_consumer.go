@@ -252,7 +252,7 @@ func storableText(s string) string {
 // message as bytes in raw_body rather than in every alert's JSON.
 func storableAlert(a model.Alert) model.Alert {
 	for _, f := range []*string{&a.Service, &a.MetricName, &a.Severity, &a.Category, &a.Environment, &a.Source,
-		&a.UniqueIdentifier, &a.AssignmentGroup, &a.SourceTopic, &a.SourceAccount} {
+		&a.UniqueIdentifier, &a.SourceTopic, &a.SourceAccount} {
 		*f = storableText(*f)
 	}
 	a.RawPayload = ""

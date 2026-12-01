@@ -38168,10 +38168,6 @@ components:
               type: string
               nullable: true
               description: Null when the source sent none.
-            assignmentGroup:
-              type: string
-              nullable: true
-              description: Null when the source sent none.
             defaultedFields:
               type: array
               description: Always empty for now, since the alert pipeline does not record which fields took a default; kept so the portal's contract does not change.

@@ -416,7 +416,6 @@ function SreAlertDetail({ alert, back }: { alert: BeSreAlertDetail; back: ReactN
           <Field label="Category" defaulted={defaulted.has("category")}>
             {alert.category}
           </Field>
-          <Field label="Assignment group">{alert.assignmentGroup}</Field>
           <Field label="Unique identifier" mono>
             {alert.uniqueIdentifier}
           </Field>

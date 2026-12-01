@@ -34,9 +34,6 @@ type Alert struct {
 	UniqueIdentifier string `json:"unique_identifier"`
 	// RawPayload is the request body exactly as the source sent it; the registry fills it for every alert a transform returns.
 	RawPayload string `json:"raw_payload,omitempty"`
-	// AssignmentGroup is a CSM assignment group the alert names for itself (an AWS alarm's
-	// AlarmDescription "assignment_group"); the core resolves it to a group id. Optional.
-	AssignmentGroup string `json:"assignment_group,omitempty"`
 	// SourceTopic and SourceAccount say where the alert was sent from -- for AWS, the SNS
 	// TopicArn and the AWS account id. The core maps them to an assignment group when the
 	// alert names none and its service has no support group. Optional.
