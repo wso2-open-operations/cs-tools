@@ -1,0 +1,89 @@
+# LOCAL DEV ONLY -- the SRE alert pipeline (v2) end to end.
+#
+# Layered over docker-compose.yml by scripts/csm-compose/alert-e2e.sh, which builds entity-service, prepares a
+# throwaway database (csm_alert_e2e), starts these services and runs the harness
+# (entity-service/internal/server/alert_e2e_harness_test.go). Every value here is a local stand-in:
+#
+#   - alert-localstack: AWS SQS (the AWS gateways' queues);
+#   - alert-sqledge + alert-servicebus: the Azure Service Bus emulator and the SQL Edge it stores in. Both start only
+#     with ACCEPT_EULA=Y, which accepts Microsoft's license terms for local use;
+#   - alert-entity-service: the entity-service build under test, alerts only, against csm_alert_e2e and the base
+#     stack's Kafka (alert-events-e2e). The base stack's own entity-service is not touched.
+services:
+  alert-localstack:
+    image: localstack/localstack:3.8.1
+    environment:
+      SERVICES: sqs
+    ports:
+      - "127.0.0.1:4566:4566"
+
+  alert-sqledge:
+    # 1.0.7: the newest tag with an arm64 image (2.0.0 is amd64 only).
+    image: mcr.microsoft.com/azure-sql-edge:1.0.7
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${ALERT_E2E_SQL_PASSWORD:-Local-e2e-only-1}
+
+  alert-servicebus:
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1
+    depends_on:
+      - alert-sqledge
+    environment:
+      ACCEPT_EULA: "Y"
+      SQL_SERVER: alert-sqledge
+      MSSQL_SA_PASSWORD: ${ALERT_E2E_SQL_PASSWORD:-Local-e2e-only-1}
+      SQL_WAIT_INTERVAL: "15"
+    volumes:
+      - ./scripts/csm-compose/alert-e2e/servicebus-config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro
+    ports:
+      - "127.0.0.1:5672:5672"
+
+  alert-entity-service:
+    image: alpine:3.20
+    command: ["/app/entity-service"]
+    # A graceful stop takes about 12 s (queue long polls, the consumers leaving their group). Killed sooner, the
+    # alert.created consumers never leave the group, and the next start waits ~60 s for their sessions to expire.
+    stop_grace_period: 30s
+    environment:
+      SERVER_PORT: "8080"
+      HEALTH_PORT: "8090"
+      DATA_SOURCE: postgres
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: csm_app
+      DB_PASSWORD: devpassword
+      DB_NAME: csm_alert_e2e
+      DB_SSLMODE: disable
+      EVENT_HUB_BROKER: kafka:9094
+      EVENT_HUB_CONNECTION_STRING: local-dev-shared-secret
+      EVENT_HUB_TOPIC: case-events
+      EVENT_PUBLISHING_ENABLED: "true"
+      SRE_EVENT_HUB_TOPIC: sre-events
+      CR_STRICT_VISIBILITY_FROM: "2000-01-01T00:00:00Z"
+      SSL_CERT_FILE: /certs/ca.crt
+      AUTH_ISSUER: http://localhost:9100/oauth2/token
+      AUTH_JWKS_URL: http://mock-oidc:9100/oauth2/jwks
+      AUTH_USER_TOKEN_AUDIENCES: csm-portal-webapp,customer-portal-webapp
+      M2M_CLIENT_IDS: csm-integration-service-dev-client
+
+      ALERTING_VERSION: ${ALERT_E2E_MODE:-v2}
+      INCIDENT_DEFAULT_SERVICE_ID: ${ALERT_E2E_SERVICE_ID:-}
+      ALERT_PROCESSOR_CALLER_ID: ${ALERT_E2E_CALLER_ID:-}
+      ALERT_SQS_PRIORITY_QUEUE_URLS: http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-priority-e2e
+      ALERT_SQS_STANDARD_QUEUE_URLS: http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-standard-e2e
+      ALERT_SQS_ACCESS_KEY_ID: test
+      ALERT_SQS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://alert-localstack:4566
+      ALERT_SERVICEBUS_CONNECTION_STRING: Endpoint=sb://alert-servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;
+      ALERT_SERVICEBUS_PRIORITY_QUEUES: alert-priority-e2e
+      ALERT_SERVICEBUS_STANDARD_QUEUES: alert-standard-e2e
+      ALERT_EVENT_HUB_TOPIC: alert-events-e2e
+      ALERT_PROCESSOR_CONSUMER_GROUP: alert-e2e-${ALERT_E2E_RUN:-local}
+      ALERT_SWEEP_INTERVAL: 5s
+      ALERT_RELATED_INCIDENT_WINDOW: ${ALERT_E2E_RELATED_WINDOW:-60s}
+      ALERT_WORK_NOTE_ROLLUP_INTERVAL: ${ALERT_E2E_ROLLUP_INTERVAL:-15s}
+      # Site24x7 reads the service from its tags only with a TagList; the samples tag it (internal/alertsource/testdata/samples).
+      SITE24X7_ALERT_CONFIG: '{"TagList":{"Service":"Service","Category":"Category","Environment":"Environment"}}'
+    volumes:
+      - ${ALERT_E2E_BIN_DIR:-/nonexistent}:/app:ro
+      - csm-dev-certs:/certs:ro

@@ -26,11 +26,17 @@ import (
 	"strconv"
 	"strings"
 
+	"time"
+
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/autoclosure"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/deprecatedusagescan"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/eolusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/incidentautoclose"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/registry"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/regressionscan"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/slabreachscan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/timecardreport"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/worklogreport"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/worklogsreport"
@@ -68,6 +74,7 @@ func parseRunNowArgs(args []string) (*runNowArgs, error) {
 	fs.SetOutput(io.Discard)
 	task := fs.String("run-now", "", "run this registered task once now, then exit")
 	dryRun := fs.Bool("dry-run", false, "force a dry run (only with --run-now, only some tasks)")
+	fullSweep := fs.Bool("full-sweep", false, "evaluate every project live, no screening (only with --run-now=acp_closure)")
 	limit := fs.Int("limit", 0, "daily limit for this run (only with --run-now, only some tasks)")
 	states := fs.String("states", "", "comma list of states to work (only with --run-now, only some tasks)")
 	fromDate := fs.String("from-date", "", "first day of the reporting window, YYYY-MM-DD (only with --run-now, only the CS Worklogs reports)")
@@ -86,7 +93,7 @@ func parseRunNowArgs(args []string) (*runNowArgs, error) {
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 
 	if !seen["run-now"] {
-		return nil, errors.New("--dry-run, --limit, --states, --from-date, --to-date, --recipients, --to, --cc and --project-key are only valid together with --run-now")
+		return nil, errors.New("--dry-run, --limit, --full-sweep, --states, --from-date, --to-date, --recipients, --to, --cc and --project-key are only valid together with --run-now")
 	}
 	name := strings.TrimSpace(*task)
 	if name == "" {
@@ -96,6 +103,10 @@ func parseRunNowArgs(args []string) (*runNowArgs, error) {
 	if seen["dry-run"] {
 		out.Options.DryRun = *dryRun
 		out.Given = append(out.Given, "--dry-run")
+	}
+	if seen["full-sweep"] {
+		out.Options.FullSweep = *fullSweep
+		out.Given = append(out.Given, "--full-sweep")
 	}
 	if seen["limit"] {
 		if *limit <= 0 {
@@ -272,6 +283,31 @@ func narrowIncidentAutoclose(cfg incidentautoclose.Config, a registry.RunNowOpti
 	return cfg, nil
 }
 
+// narrowACP applies an on-demand run's arguments to acp_closure's configured
+// settings. They can only tighten: a dry run stays a dry run, and the limit may
+// not exceed a configured ACP_DAILY_LIMIT (when none is configured it sets one
+// for the run). --full-sweep only widens the live scope (no screening). Forcing a dry run also turns emails off unless there is a debug
+// list: a dry run records no notice, so with emails on it would send real
+// notices that the next run sends again (acpConfig refuses that combination).
+func narrowACP(cfg acp.Config, a registry.RunNowOptions, hasDebug bool) (acp.Config, error) {
+	if a.DryRun {
+		cfg.DryRun = true
+		if !hasDebug {
+			cfg.EmailEnabled = false
+		}
+	}
+	if a.FullSweep {
+		cfg.FullSweep = true
+	}
+	if a.Limit > 0 {
+		if cfg.DailyLimit != 0 && a.Limit > cfg.DailyLimit {
+			return cfg, fmt.Errorf("--limit=%d exceeds ACP_DAILY_LIMIT=%d; a run-now can only tighten the configured limit", a.Limit, cfg.DailyLimit)
+		}
+		cfg.DailyLimit = a.Limit
+	}
+	return cfg, nil
+}
+
 // describeStates is the states as logged: empty means both.
 func describeStates(states []string) string {
 	if len(states) == 0 {
@@ -286,6 +322,12 @@ var reportRunNowFlags = []string{"--recipients", "--cc"}
 // worklogsRunNowFlags are the run-now flags the CS Worklogs report tasks take:
 // the window flags as well.
 var worklogsRunNowFlags = []string{"--from-date", "--to-date", "--recipients", "--cc"}
+
+// slaBreachRunNowFlags: the SLA breach reports take a date window as
+// well as an audience. The window names the week to report, which is how
+// a missed week is re-sent, and the only way to exercise the report on an
+// environment whose data has stopped.
+var slaBreachRunNowFlags = []string{"--from-date", "--to-date", "--recipients", "--cc"}
 
 // orRecipients is the To a report handler is built with in a recipient
 // override run: the task's real To when it has one, so the test-copy notice
@@ -351,6 +393,38 @@ func consumesCrossings(hook func(o registry.RunNowOptions) (func(ctx context.Con
 // With only a window the task's normal sender is used, so a window run still
 // honours the debug list; with --recipients the override sender is used and
 // the debug list is ignored. With nothing the task's own handler runs.
+// slaBreachRunNow narrows one manual run of an SLA breach report: a
+// --from-date/--to-date window naming the week to report, and an
+// audience that replaces the configured one.
+//
+// The dates arrive as plain calendar dates at UTC midnight, and the week
+// each falls in is the same whether read in UTC or the report's own
+// zone, so the comparison is done in UTC rather than taking a tz
+// dependency here.
+func slaBreachRunNow(normal, raw notify.Sender,
+	build func(email notify.Sender, week time.Time, recipients []string) func(ctx context.Context) error,
+) func(o registry.RunNowOptions) (func(ctx context.Context) error, []any, error) {
+	return func(o registry.RunNowOptions) (func(ctx context.Context) error, []any, error) {
+		week, err := slabreachscan.RunNowWeek(o.FromDate, o.ToDate, time.UTC)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(o.Recipients) == 0 && len(o.Cc) > 0 {
+			return nil, nil, errors.New("--cc needs --recipients: it only adds copies to a replaced audience")
+		}
+		var settings []any
+		if !week.IsZero() {
+			settings = append(settings, "week", week.Format("2006-01-02"))
+		}
+		email := normal
+		if len(o.Recipients) > 0 {
+			email = notify.ForRunNow(raw, o.Recipients, o.Cc)
+			settings = append(settings, recipientSettings(o)...)
+		}
+		return build(email, week, o.Recipients), settings, nil
+	}
+}
+
 func worklogsRunNow(cadence worklogreport.Cadence, normal, raw notify.Sender,
 	build func(email notify.Sender, win worklogsreport.Override, recipients []string) func(ctx context.Context) error,
 ) func(o registry.RunNowOptions) (func(ctx context.Context) error, []any, error) {
@@ -416,10 +490,12 @@ func reportTaskNames() []string {
 		"cs_worklogs_daily_report", "cs_worklogs_weekly_report", "migration_case_report",
 		"open_cases_report", "stale_cases_report", "unresolved_products_digest",
 		"query_hours_usage_notifications", "query_hours_weekly_report",
+		eolusagescan.TaskName,
 	}
 	for _, v := range regressionscan.DefaultVariants() {
 		names = append(names, regressionscan.TaskName(v))
 	}
+	names = append(names, deprecatedusagescan.TaskName)
 	return names
 }
 

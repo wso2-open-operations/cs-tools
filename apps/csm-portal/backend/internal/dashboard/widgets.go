@@ -73,6 +73,23 @@ const (
 	// the endpoint from resourceType entirely on its own, same as every other
 	// ResourceType here.
 	ResourceCaseFeedback ResourceType = "case_feedback"
+	// ResourcePlgOrganization identifies a widget whose data is PLG
+	// organisations, searched with the PLG list's own POST
+	// /plg/organizations/search. Only PLG users (handler.PermUsePlg) can read
+	// it, so the webapp shows a no-access tile to anyone else.
+	ResourcePlgOrganization ResourceType = "plg_organization"
+	// ResourcePlgRegistration identifies a widget whose data is PLG
+	// registrations, one per organisation and product, searched with
+	// POST /plg/registrations/search. PLG users only, like
+	// ResourcePlgOrganization.
+	ResourcePlgRegistration ResourceType = "plg_registration"
+	// ResourceMTTR identifies a widget whose data is the MTTR (mean time to
+	// resolution) report, by severity band, over a trailing window --
+	// GET /reports/mttr (a thin proxy of entity-service's own route). Unlike
+	// every other ResourceType, there is no raw record this resolves to count
+	// or list: the server-side aggregate IS the widget's only shape
+	// (pie/bar with groupBy.bucket "severity" -- see generatedResourceRules).
+	ResourceMTTR ResourceType = "mttr"
 )
 
 // Shape is how a widget's resolved data should be rendered.

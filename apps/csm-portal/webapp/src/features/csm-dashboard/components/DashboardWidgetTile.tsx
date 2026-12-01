@@ -39,9 +39,12 @@ import { useWidgetData } from "@features/csm-dashboard/api/useWidgetData";
 import { useWidgetPieData, type PieSliceResult } from "@features/csm-dashboard/api/useWidgetPieData";
 import { useWidgetGroupByData } from "@features/csm-dashboard/api/useWidgetGroupByData";
 import { useCaseFeedbackTrendData } from "@features/csm-dashboard/api/useCaseFeedbackTrendData";
+import { useMttrReportData } from "@features/csm-dashboard/api/useMttrReportData";
 import { useCaseVolumeTrendData } from "@features/csm-dashboard/api/useCaseVolumeTrendData";
+import { usePlgRegistrationTrendData } from "@features/csm-dashboard/api/usePlgRegistrationTrendData";
 import {
   isCaseFamilyResourceType,
+  isPlgResourceType,
   WIDGET_RESOURCE_CONFIG,
 } from "@features/csm-dashboard/config/widgetResourceConfig";
 import { WIDGET_LIST_RENDERERS } from "@features/csm-dashboard/config/widgetListConfig";
@@ -49,6 +52,7 @@ import GenericColumnList from "@features/csm-dashboard/components/GenericColumnL
 import { buildWidgetPreviewHref } from "@features/csm-dashboard/utils/widgetPreviewUrl";
 import { mergeWidgetFilters } from "@features/csm-dashboard/utils/widgetFilterMerge";
 import { linePointFilters } from "@features/csm-dashboard/utils/linePointQuery";
+import { plgLinePointFilters } from "@features/csm-dashboard/utils/plgLinePointQuery";
 import { resolveTeamPlaceholder } from "@features/csm-dashboard/utils/teamFilterPlaceholder";
 import { resolveRelativeDateFilters } from "@features/csm-dashboard/utils/resolveRelativeDateFilters";
 import {
@@ -62,7 +66,7 @@ import {
 } from "@features/csm-dashboard/utils/dashboardWidgetGridLayout";
 import DashboardPieChart from "@features/csm-dashboard/components/DashboardPieChart";
 import DashboardBarChart from "@features/csm-dashboard/components/DashboardBarChart";
-import { formatHours } from "@features/csm-dashboard/utils/timeCardTotals";
+import { formatHours, formatMttrCases, mttrUnitFormatters } from "@features/csm-dashboard/utils/timeCardTotals";
 import DashboardLineChart from "@features/csm-dashboard/components/DashboardLineChart";
 
 // Hides the per-widget refresh button by default and reveals it on hover or
@@ -235,6 +239,14 @@ interface DashboardWidgetTileProps {
    * every other shape, and a no-op for shape "count" below `xl` — this
    * never changes what a laptop-width viewer sees. */
   dense?: boolean;
+}
+
+/** What a tile says in place of its data when the backend refuses the
+ * user's role (403). */
+function noAccessMessage(resourceType: BeWidgetResourceType): string {
+  if (resourceType === "time_card") return "You don't have access to time card totals.";
+  if (isPlgResourceType(resourceType)) return "You don't have access to PLG data.";
+  return "You don't have access to this data.";
 }
 
 /**
@@ -471,14 +483,22 @@ function DashboardWidgetTile({
   // instead — skip this one's own network call rather than wasting it, but
   // still call the hook unconditionally (rules of hooks; a widget's shape
   // never changes across this component's lifetime).
-  const { data, isLoading: isWidgetDataLoading, isError } = useWidgetData({
+  // An MTTR count is one band's average hours, read from the same report call
+  // the MTTR bars use -- not from a search, so useWidgetData stays off.
+  const isMttrCount = shape === "count" && resourceType === "mttr";
+  const {
+    data,
+    isLoading: isWidgetDataLoading,
+    isError: isWidgetDataError,
+    error: widgetDataError,
+  } = useWidgetData({
     widgetId,
     resourceType,
     filters,
     shape,
     distinctBy,
     listLimit,
-    enabled: shape !== "pie" && shape !== "bar" && shape !== "line" && isVisible,
+    enabled: shape !== "pie" && shape !== "bar" && shape !== "line" && !isMttrCount && isVisible,
     selectedTeamCreGroupId,
     selectedTeamSreGroupId,
     sortBy,
@@ -541,24 +561,66 @@ function DashboardWidgetTile({
   const feedbackTrendData = useCaseFeedbackTrendData(
     widgetId,
     filters,
-    (shape === "bar" || shape === "pie") && groupBy?.bucket ? groupBy : undefined,
+    (shape === "bar" || shape === "pie") && resourceType === "case_feedback" && groupBy?.bucket
+      ? groupBy
+      : undefined,
     isVisible,
   );
-  const pieData = groupBy?.bucket ? feedbackTrendData : groupBy ? groupByData : sliceData;
+  // mttr's one bucket ("severity") is the resourceType: "mttr" counterpart
+  // of case_feedback's groupBy.bucket above — same reasoning, a dedicated
+  // hook rather than useWidgetGroupByData, since GET /reports/mttr's
+  // request/response shape is unrelated to BeGroupByResponse too. Gated on
+  // resourceType the same way feedbackTrendData now is, so the two can never
+  // both think they own one widget's bucket.
+  const mttrData = useMttrReportData(
+    widgetId,
+    filters,
+    shape === "bar" && resourceType === "mttr" && groupBy?.bucket
+      ? groupBy
+      : isMttrCount
+        ? { bucket: "severity" }
+        : undefined,
+    selectedTeamCreGroupId,
+    selectedTeamSreGroupId,
+    isVisible,
+  );
+  const isError = isMttrCount ? mttrData.isError : isWidgetDataError;
+  const pieData = groupBy?.bucket
+    ? resourceType === "mttr"
+      ? mttrData
+      : feedbackTrendData
+    : groupBy
+      ? groupByData
+      : sliceData;
   // Shape "line" is its own fixed resolution path (`POST
   // /cases/volume-trend`, always exactly two series) — unrelated to
   // slices/groupBy, so this is independent of `pieData` above. Called
   // unconditionally (rules of hooks), gated by its own `enabled` argument.
-  const volumeTrendData = useCaseVolumeTrendData(
+  // A PLG registration line is the same chart over `POST
+  // /plg/registrations/volume-trend` (one series, Registered); the case
+  // trend is never asked for it.
+  const isPlgRegistrationLine = shape === "line" && resourceType === "plg_registration";
+  const caseVolumeTrendData = useCaseVolumeTrendData(
     widgetId,
     filters,
     days,
     selectedTeamCreGroupId,
     selectedTeamSreGroupId,
     currentUserId,
-    shape === "line" && isVisible,
+    shape === "line" && !isPlgRegistrationLine && isVisible,
     startDate && endDate ? { startDate, endDate, bucket } : undefined,
   );
+  const plgRegistrationTrendData = usePlgRegistrationTrendData(
+    widgetId,
+    filters,
+    days,
+    selectedTeamCreGroupId,
+    selectedTeamSreGroupId,
+    currentUserId,
+    isPlgRegistrationLine && isVisible,
+    startDate && endDate ? { startDate, endDate, bucket } : undefined,
+  );
+  const volumeTrendData = isPlgRegistrationLine ? plgRegistrationTrendData : caseVolumeTrendData;
   // True while this widget carries a `__current_user__` filter and the
   // signed-in user's profile hasn't loaded yet. `useWidgetData`/
   // `useWidgetPieData` hold their requests in that window (see
@@ -573,11 +635,14 @@ function DashboardWidgetTile({
   // own `isLoading`. This is the count/list-shape tile's loading state;
   // shape "pie"/"bar" reads `pieData.isLoading` instead, which already
   // folds in the same `isVisible` gate via the `enabled` argument above.
-  const isLoading = isWidgetDataLoading || awaitingCurrentUser || !isVisible;
+  const isLoading =
+    (isMttrCount ? mttrData.isLoading : isWidgetDataLoading) || awaitingCurrentUser || !isVisible;
   const config = WIDGET_RESOURCE_CONFIG[resourceType];
   // Thousands separators for shape "count"'s big number -- used both in the
   // visible Typography and the tile's aria-label, so both stay in sync.
-  const formattedCount = (data?.total ?? 0).toLocaleString();
+  const formattedCount = isMttrCount
+    ? mttrUnitFormatters(filters.unit).value(mttrData.slices[0]?.value ?? 0)
+    : (data?.total ?? 0).toLocaleString();
 
   if (!config) {
     // resourceType came from a runtime-configurable backend registry (not a
@@ -608,6 +673,15 @@ function DashboardWidgetTile({
   });
   const Icon = config.icon;
   const isListShape = shape === "list";
+  // A PLG count or list the user may not read (only PLG users may: CS
+  // engineers and admins) answers 403; the tile says so instead of an error,
+  // and a count tile then links nowhere. Read from the status, as
+  // `useWidgetGroupByData` does. Only the PLG resourceTypes, so every other
+  // widget's error stays as it is.
+  const isForbidden =
+    isPlgResourceType(resourceType) &&
+    isError &&
+    (widgetDataError as { status?: unknown } | null)?.status === 403;
   // Shared by the shape-"list" branch and, when `inlineDrilldown` is set, an
   // expanded slice's own inline list on the pie/bar branch below — both
   // render through the same per-resourceType (or generic, `columns`-
@@ -742,7 +816,7 @@ function DashboardWidgetTile({
           <Skeleton variant="rounded" height={28 * (listLimit ?? 4) + 40} sx={{ mt: 1 }} />
         ) : isError ? (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            Could not load this widget.
+            {isForbidden ? noAccessMessage(resourceType) : "Could not load this widget."}
           </Typography>
         ) : (
           <>
@@ -827,7 +901,13 @@ function DashboardWidgetTile({
     const ChartComponent = shape === "pie" ? DashboardPieChart : DashboardBarChart;
     // A time card totals widget measuring hours shows "12.5 h" on its
     // chart and total; every other widget shows plain numbers.
-    const formatValue = groupBy?.measure === "hours" ? formatHours : undefined;
+    // An mttr widget's bars are average resolution hours.
+    const formatValue =
+      resourceType === "mttr"
+        ? mttrUnitFormatters(filters.unit).value
+        : groupBy?.measure === "hours"
+          ? formatHours
+          : undefined;
     const tileHref = config.buildHref(resolvePlaceholders(filters), {
       widgetId,
       displayName: resolvedDisplayName,
@@ -934,7 +1014,8 @@ function DashboardWidgetTile({
           <Box sx={{ pb: resolvedDescription ? 1 : 2.5 }}>
             {renderHeader(
               shape === "bar" && !pieData.isLoading && !pieData.isError ? pieData.total : undefined,
-              formatValue,
+              // An mttr total is how many cases the bars average over, not hours.
+              resourceType === "mttr" ? formatMttrCases : formatValue,
             )}
           </Box>
           {resolvedDescription && (
@@ -945,9 +1026,7 @@ function DashboardWidgetTile({
           <Box sx={{ pointerEvents: "auto" }}>
             {pieData.isForbidden ? (
               <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: "center" }}>
-                {resourceType === "time_card"
-                  ? "You don't have access to time card totals."
-                  : "You don't have access to this data."}
+                {noAccessMessage(resourceType)}
               </Typography>
             ) : (
               <ChartComponent
@@ -961,6 +1040,9 @@ function DashboardWidgetTile({
                 // sets `inlineLabels` on its own widget config, but guard it
                 // here too rather than relying on that alone.
                 {...(shape === "pie" ? { inlineLabels } : {})}
+                // An MTTR bar's own label is the short form; only the bar
+                // chart accepts it (MTTR is bar-only).
+                {...(shape === "bar" && resourceType === "mttr" ? { formatLabel: mttrUnitFormatters(filters.unit).label } : {})}
               />
             )}
           </Box>
@@ -978,12 +1060,14 @@ function DashboardWidgetTile({
     // the trend's own cache already keeps today's point fresh server-side
     // (entity-service's case-volume-trend cache), so a manual refresh here
     // has nothing to accomplish.
+    // A PLG registration point opens that day's (or week's, month's)
+    // registrations instead (`plgLinePointFilters`).
     const handlePointClick = (date: string, lineSeries: BeLineSeries, pointEndDate?: string): void => {
+      const pointFilters = isPlgRegistrationLine
+        ? plgLinePointFilters(filters, date, pointEndDate)
+        : linePointFilters(filters, date, lineSeries, pointEndDate);
       navigate(
-        config.buildHref(
-          resolvePlaceholders(linePointFilters(filters, date, lineSeries, pointEndDate)),
-          { widgetId, displayName: resolvedDisplayName },
-        ),
+        config.buildHref(resolvePlaceholders(pointFilters), { widgetId, displayName: resolvedDisplayName }),
         { state: dashboardReturnState },
       );
     };
@@ -995,15 +1079,22 @@ function DashboardWidgetTile({
             {resolvedDescription}
           </Typography>
         )}
-        <DashboardLineChart
-          points={volumeTrendData.points}
-          isLoading={volumeTrendData.isLoading}
-          isError={volumeTrendData.isError}
-          series={series}
-          bucket={startDate && endDate ? bucket : undefined}
-          chart={chart}
-          onPointClick={linePointClickThrough ? handlePointClick : undefined}
-        />
+        {volumeTrendData.isForbidden ? (
+          <Typography variant="body2" color="text.secondary">
+            {noAccessMessage(resourceType)}
+          </Typography>
+        ) : (
+          <DashboardLineChart
+            points={volumeTrendData.points}
+            isLoading={volumeTrendData.isLoading}
+            isError={volumeTrendData.isError}
+            series={isPlgRegistrationLine ? ["opened"] : series}
+            seriesLabels={isPlgRegistrationLine ? { opened: "Registered" } : undefined}
+            bucket={startDate && endDate ? bucket : undefined}
+            chart={chart}
+            onPointClick={linePointClickThrough ? handlePointClick : undefined}
+          />
+        )}
       </Card>
     );
   }
@@ -1014,7 +1105,7 @@ function DashboardWidgetTile({
   } else if (isError) {
     body = (
       <Typography variant="body2" color="text.secondary">
-        Could not load this widget.
+        {isForbidden ? noAccessMessage(resourceType) : "Could not load this widget."}
       </Typography>
     );
   } else {
@@ -1065,7 +1156,12 @@ function DashboardWidgetTile({
             // `noWrap`-equivalent behavior below `xl` is reproduced by hand
             // there instead of relying on the (non-responsive) `noWrap` prop.
             noWrap={!dense}
-            sx={denseWidgetLabelSx(dense)}
+            // The info icon (top-right) must not sit on the end of the title,
+            // so the title ends before it when the tile has a description.
+            sx={{
+              ...(denseWidgetLabelSx(dense) ?? { display: "block" }),
+              ...(resolvedDescription ? { pr: 3.5 } : {}),
+            }}
           >
             {resolvedDisplayName}
           </Typography>
@@ -1082,7 +1178,18 @@ function DashboardWidgetTile({
               // and for any non-dense tile, so a laptop-width viewer (or a
               // count tile that isn't part of an all-count section) sees
               // this exact size unchanged.
-              fontSize: dense ? { xs: "3.25rem", xl: "2rem" } : "3.25rem",
+              // An MTTR number carries a unit ("1,259.64 h"), so it is
+              // longer than a plain count; a smaller size keeps it whole in
+              // a four-across row instead of ending in an ellipsis.
+              // Scales with the tile (a container query unit), so a narrow
+              // tile gets a smaller number instead of "452.…".
+              fontSize: isMttrCount
+                ? dense
+                  ? { xs: "clamp(1.25rem, 10cqw, 2.25rem)", xl: "clamp(1.1rem, 9cqw, 1.5rem)" }
+                  : "clamp(1.25rem, 10cqw, 2.25rem)"
+                : dense
+                  ? { xs: "3.25rem", xl: "2rem" }
+                  : "3.25rem",
               overflow: "hidden",
               textOverflow: "ellipsis",
             }}
@@ -1108,31 +1215,36 @@ function DashboardWidgetTile({
         position: "relative",
         p: dense ? { xs: 1.75, xl: 1 } : 1.75,
         height: "100%",
+        // Lets the MTTR number size itself against the tile (cqw units).
+        ...(isMttrCount ? { containerType: "inline-size" } : {}),
         ...cardRefreshRevealSx,
       }}
     >
-      <Box
-        component={RouterLink}
-        to={href}
-        state={dashboardReturnState}
-        // The visible count + label sit in the pointer-events-none content
-        // layer above this anchor, not inside it as descendant text anymore
-        // (that's the whole point -- see the comment above), so it needs its
-        // own accessible name instead of inheriting one from its content.
-        aria-label={`${resolvedDisplayName}: ${formattedCount}`}
-        sx={{
-          position: "absolute",
-          inset: 0,
-          zIndex: 0,
-          display: "block",
-          borderRadius: "inherit",
-          cursor: "pointer",
-          color: "inherit",
-          textDecoration: "none",
-          ...widgetHoverSx,
-          "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 },
-        }}
-      />
+      {/* No link to data the user may not read. */}
+      {!isForbidden && (
+        <Box
+          component={RouterLink}
+          to={href}
+          state={dashboardReturnState}
+          // The visible count + label sit in the pointer-events-none content
+          // layer above this anchor, not inside it as descendant text anymore
+          // (that's the whole point -- see the comment above), so it needs its
+          // own accessible name instead of inheriting one from its content.
+          aria-label={`${resolvedDisplayName}: ${formattedCount}`}
+          sx={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 0,
+            display: "block",
+            borderRadius: "inherit",
+            cursor: "pointer",
+            color: "inherit",
+            textDecoration: "none",
+            ...widgetHoverSx,
+            "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 },
+          }}
+        />
+      )}
       <Box sx={{ position: "relative", zIndex: 1, height: "100%", pointerEvents: "none" }}>
         {/* Refresh sits to the LEFT of the (always-visible) info icon when
             both are present, rather than stacking one on top of the other —

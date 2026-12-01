@@ -317,10 +317,12 @@ export default function ChangeRequestsTab(): JSX.Element {
       CR_FILTER_PARAM_KEYS.forEach((k) => merged.delete(k));
       writeChangeRequestFiltersToUrl(next).forEach((v, k) => merged.set(k, v));
       // `replace: true` so switching tabs / paging doesn't spam browser
-      // history — same rationale as the shared cases list view.
-      setSearchParams(merged, { replace: true });
+      // history — same rationale as the shared cases list view. The list's
+      // own navigation state is kept, so Back from a row opened afterwards
+      // still returns to where the list came from.
+      setSearchParams(merged, { replace: true, state: location.state });
     },
-    [searchParams, setSearchParams, clearSelection],
+    [searchParams, setSearchParams, clearSelection, location.state],
   );
 
   const handleFiltersChange = (next: ChangeRequestFilters): void => {

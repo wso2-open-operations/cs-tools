@@ -88,7 +88,21 @@ var ErrNoCallerIdentity = errors.New("scoped query: no caller identity on contex
 // preserves context values) must never quietly upgrade to unrestricted just
 // because whoever wrote that call site didn't think about it.
 func WithSystemIdentity(ctx context.Context) context.Context {
-	return WithCallerIdentity(ctx, SearchScope{Unrestricted: true})
+	scope := SearchScope{Unrestricted: true}
+	// Escalating must not erase who is acting: the audit log names that person.
+	if previous, ok := CallerIdentityFromContext(ctx); ok {
+		scope.AuditActor = previous.auditActor()
+	}
+	return WithCallerIdentity(ctx, scope)
+}
+
+// auditActor is the person an audit row should name for this scope: the
+// escalated-from person if there is one, else the viewer.
+func (s SearchScope) auditActor() string {
+	if s.AuditActor != "" {
+		return s.AuditActor
+	}
+	return s.ViewerEmail
 }
 
 // Scoped wraps a *pgxpool.Pool so every statement it runs against a
@@ -186,7 +200,9 @@ func queueIdentity(batch *pgx.Batch, scope SearchScope) {
 	// app.is_internal_staff rides in the same statement (no extra round trip):
 	// see isInternalStaffArg.
 	batch.Queue("SELECT set_config('app.is_internal', $1, true), set_config('app.is_internal_staff', $2, true)", isInternal, isInternalStaffArg(scope))
-	batch.Queue("SELECT set_config('app.viewer_email', $1, true)", viewerEmail)
+	// app.audit_actor rides in the same statement (no extra round trip): see
+	// SearchScope.AuditActor.
+	batch.Queue("SELECT set_config('app.viewer_email', $1, true), set_config('app.audit_actor', $2, true)", viewerEmail, scope.auditActor())
 	if scope.Unrestricted {
 		batch.Queue("SELECT set_config('app.viewer_project_ids', '{}', true)")
 	} else {
@@ -302,13 +318,17 @@ func (s *Scoped) Exec(ctx context.Context, sql string, args ...any) (pgconn.Comm
 	batch.Queue(sql, args...)
 
 	br := s.pool.SendBatch(ctx, batch)
-	defer func() { _ = br.Close() }()
 	if err := drainIdentity(br); err != nil {
 		return pgconn.CommandTag{}, err
 	}
 	ct, err := br.Exec()
+	// The batch's implicit transaction is only finished by Close, so a commit failure surfaces there and must fail the Exec.
+	closeErr := br.Close()
 	if err != nil {
 		return pgconn.CommandTag{}, fmt.Errorf("scoped exec: %w", err)
+	}
+	if closeErr != nil {
+		return pgconn.CommandTag{}, fmt.Errorf("scoped exec: close batch: %w", closeErr)
 	}
 	return ct, nil
 }

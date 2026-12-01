@@ -22,6 +22,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
 import CsmProjectsPage from "@features/csm-projects/pages/CsmProjectsPage";
 import { useSearchProjects } from "@features/csm-projects/api/useSearchProjects";
+import type { Project } from "@features/csm-projects/types/csmProjects";
 
 // The backend client reads runtime config at module load, which isn't
 // present under vitest — same approach as the sibling accounts/cases page
@@ -109,19 +110,24 @@ describe("CsmProjectsPage — onboardingStatus filter from the URL", () => {
 
     render(<CsmProjectsPage />);
 
-    await waitFor(() => {
-      expect(mockedUseSearch).toHaveBeenCalledWith(
-        expect.objectContaining({ onboardingStatus: undefined }),
-      );
-    });
+    await waitFor(() => expect(mockedUseSearch).toHaveBeenCalled());
+    for (const [request] of mockedUseSearch.mock.calls) {
+      expect(request).not.toHaveProperty("onboardingStatus");
+    }
   });
 
-  it("shows the filter control, reflecting the status read from the URL", async () => {
+  it("has no quick onboarding-status control: status is filtered only through the advanced filters", async () => {
     mockResult({ data: { projects: [], total: 0, limit: 20, offset: 0, hasMore: false } });
 
     render(<CsmProjectsPage />, "/customers/projects?onboardingStatus=In-Progress");
 
-    expect(await screen.findByText("In Progress")).toBeInTheDocument();
+    expect(await screen.findByText("Onboarding status: In-Progress")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /onboarding status/i })).not.toBeInTheDocument();
+    // With the builder open, the same URL state is an editable row.
+    fireEvent.click(screen.getByRole("button", { name: "Filters (1)" }));
+    expect(screen.getByRole("combobox", { name: "Field" })).toHaveTextContent("Onboarding status");
+    expect(screen.getByRole("combobox", { name: /value\(s\)/i })).toHaveTextContent("In Progress");
+    expect(screen.queryByText("Onboarding status: In-Progress")).not.toBeInTheDocument();
   });
 
   // The onboardingStatus state used to be seeded only in a useState
@@ -145,19 +151,21 @@ describe("CsmProjectsPage — onboardingStatus filter from the URL", () => {
     }
 
     rtlRender(
-      <MemoryRouter initialEntries={["/customers/projects?onboardingStatus=In-Progress"]}>
-        <Routes>
-          <Route
-            path="/customers/projects"
-            element={
-              <>
-                <NavTrigger />
-                <CsmProjectsPage />
-              </>
-            }
-          />
-        </Routes>
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/customers/projects?onboardingStatus=In-Progress"]}>
+          <Routes>
+            <Route
+              path="/customers/projects"
+              element={
+                <>
+                  <NavTrigger />
+                  <CsmProjectsPage />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await waitFor(() => {
@@ -173,7 +181,7 @@ describe("CsmProjectsPage — onboardingStatus filter from the URL", () => {
         expect.objectContaining({ onboardingStatus: ["Completed"] }),
       );
     });
-    expect(await screen.findByText("Completed")).toBeInTheDocument();
+    expect(await screen.findByText("Onboarding status: Completed")).toBeInTheDocument();
   });
 });
 
@@ -244,6 +252,49 @@ describe("CsmProjectsPage — column customisation", () => {
 
     expect(screen.getAllByText("In Progress").length).toBeGreaterThan(0);
     expect(await screen.findByText("Jane Doe")).toBeInTheDocument();
+  });
+
+  it("shows the account's region in the opt-in Region column, a dash when it has none", async () => {
+    const row = {
+      subscriptionType: "subscription" as const,
+      startDate: null,
+      endDate: null,
+      createdOn: "2024-01-01T00:00:00Z",
+      closureState: "open",
+      endDateClosureState: null,
+      invoiceDueDateClosureState: null,
+      complianceViolationClosureState: null,
+      complianceViolationDate: null,
+      suspensionProcessState: null,
+    };
+    mockResult({
+      data: {
+        projects: [
+          { ...row, id: "proj-1", name: "Acme Project", key: "ACME", account: { id: "a-1", name: "Acme", region: "APAC" } },
+          { ...row, id: "proj-2", name: "Beta Project", key: "BETA", account: { id: "a-2", name: "Beta", region: null } },
+        ],
+        total: 2,
+        limit: 20,
+        offset: 0,
+        hasMore: false,
+      },
+    });
+
+    render(<CsmProjectsPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Customise projects columns" }));
+    const picker = screen.getByRole("list", { name: "Customise projects columns" });
+    fireEvent.click(within(picker).getByText("Region"));
+
+    const acme = (await screen.findByText("Acme Project")).closest("tr") as HTMLElement;
+    const beta = screen.getByText("Beta Project").closest("tr") as HTMLElement;
+    // The column picker is still open, which hides the page from role queries.
+    const regionCol = screen
+      .getAllByRole("columnheader", { hidden: true })
+      .findIndex((h) => h.textContent === "Region");
+    expect(regionCol).toBeGreaterThan(-1);
+    expect(within(acme).getAllByRole("cell", { hidden: true })[regionCol]).toHaveTextContent(/^APAC$/);
+    expect(within(beta).getAllByRole("cell", { hidden: true })[regionCol]).toHaveTextContent(/^—$/);
   });
 
   // Regression (CodeRabbit, PR #2907): the owner cell used to render
@@ -358,5 +409,215 @@ describe("CsmProjectsPage — column customisation", () => {
     fireEvent.click(await screen.findByRole("link", { name: "Jane Doe" }));
 
     expect(await screen.findByTestId("location-probe")).toHaveTextContent("/people/user-2");
+  });
+});
+
+const ONBOARDING_DATE_PROJECT: Project = {
+  id: "proj-1",
+  name: "Acme Project",
+  key: "ACME",
+  subscriptionType: "subscription",
+  startDate: null,
+  endDate: null,
+  createdOn: "2024-01-01T00:00:00Z",
+  closureState: "open",
+  endDateClosureState: null,
+  invoiceDueDateClosureState: null,
+  complianceViolationClosureState: null,
+  complianceViolationDate: null,
+  suspensionProcessState: null,
+  goLivePlanDate: "2026-04-15T00:00:00Z",
+  goLiveDate: null,
+  onboardingExpiryDate: "2026-12-31T00:00:00Z",
+  productionReadinessCompletionDate: "2026-05-20T00:00:00Z",
+};
+
+describe("CsmProjectsPage — onboarding date columns", () => {
+  it("offers the four onboarding date columns in the customizer, off by default", () => {
+    mockResult({ data: { projects: [], total: 0, limit: 20, offset: 0, hasMore: false } });
+    render(<CsmProjectsPage />);
+
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Name",
+      "Project key",
+      "State",
+      "Start",
+      "End",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Customise projects columns" }));
+    const picker = screen.getByRole("list", { name: "Customise projects columns" });
+    for (const label of [
+      "Go-live plan date",
+      "Go-live date",
+      "Onboarding expiry date",
+      "Production readiness completion date",
+    ]) {
+      expect(within(picker).getByText(label)).toBeInTheDocument();
+    }
+  });
+
+  it("renders the UTC calendar day for each date, and a dash when null", async () => {
+    mockResult({
+      data: { projects: [ONBOARDING_DATE_PROJECT], total: 1, limit: 20, offset: 0, hasMore: false },
+    });
+    render(<CsmProjectsPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Customise projects columns" }));
+    const picker = screen.getByRole("list", { name: "Customise projects columns" });
+    for (const label of [
+      "Go-live plan date",
+      "Go-live date",
+      "Onboarding expiry date",
+      "Production readiness completion date",
+    ]) {
+      fireEvent.click(within(picker).getByText(label));
+    }
+
+    // Close the popover: MUI's Modal marks the rest of the page aria-hidden.
+    fireEvent.keyDown(picker, { key: "Escape" });
+
+    const row = await screen.findByRole("row", { name: "View project Acme Project" });
+    const cells = within(row)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    // Name, key, state, start, end, then the four opted-in dates in order.
+    expect(cells.slice(5)).toEqual(["Apr 15, 2026", "—", "Dec 31, 2026", "May 20, 2026"]);
+  });
+});
+
+describe("CsmProjectsPage — advanced filters", () => {
+  function LocationProbe(): ReactElement {
+    const location = useLocation();
+    return <div data-testid="location-probe">{location.search}</div>;
+  }
+
+  function renderWithProbe(initialPath: string): void {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    rtlRender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route
+              path="/customers/projects"
+              element={
+                <>
+                  <CsmProjectsPage />
+                  <LocationProbe />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  const EMPTY = { projects: [], total: 0, limit: 20, offset: 0, hasMore: false };
+  const lastRequest = (): Record<string, unknown> =>
+    mockedUseSearch.mock.calls[mockedUseSearch.mock.calls.length - 1][0] as Record<string, unknown>;
+
+  it("applies state, onboarding status and date ranges from the URL to the search request", async () => {
+    mockResult({ data: EMPTY });
+    renderWithProbe(
+      "/customers/projects?onboardingStatus=In-Progress&closureStates=Open,Suspended&goLiveDateFrom=2026-01-01&goLiveDateTo=2026-01-31&productionReadinessCompletionDateTo=2026-06-30",
+    );
+
+    await waitFor(() => {
+      expect(lastRequest()).toMatchObject({
+        onboardingStatus: ["In-Progress"],
+        closureStates: ["Open", "Suspended"],
+        goLiveDateFrom: "2026-01-01",
+        goLiveDateTo: "2026-01-31",
+        productionReadinessCompletionDateTo: "2026-06-30",
+      });
+    });
+    expect(lastRequest()).not.toHaveProperty("goLivePlanDateFrom");
+  });
+
+  it("shows the active filters as removable chips and a count on the Filters button", async () => {
+    mockResult({ data: EMPTY });
+    renderWithProbe(
+      "/customers/projects?closureStates=Open&goLiveDateFrom=2026-01-01&goLiveDateTo=2026-01-31",
+    );
+
+    expect(await screen.findByText("Project state: Open")).toBeInTheDocument();
+    expect(screen.getByText("Go-live date: 2026-01-01 to 2026-01-31")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters (2)" })).toBeInTheDocument();
+  });
+
+  it("removing a chip drops just that filter from the URL and the request", async () => {
+    mockResult({ data: EMPTY });
+    renderWithProbe(
+      "/customers/projects?closureStates=Open&goLiveDateFrom=2026-01-01&goLiveDateTo=2026-01-31",
+    );
+
+    const chip = (await screen.findByText("Go-live date: 2026-01-01 to 2026-01-31")).closest(
+      ".MuiChip-root",
+    )!;
+    fireEvent.click(chip.querySelector(".MuiChip-deleteIcon")!);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("location-probe")).toHaveTextContent("?closureStates=Open");
+    });
+    expect(lastRequest()).toMatchObject({ closureStates: ["Open"] });
+    expect(lastRequest()).not.toHaveProperty("goLiveDateFrom");
+  });
+
+  it("Clear filters removes every filter but leaves the search box alone", async () => {
+    mockResult({ data: EMPTY });
+    renderWithProbe(
+      "/customers/projects?onboardingStatus=Completed&closureStates=Open&goLiveDateFrom=2026-01-01",
+    );
+
+    fireEvent.change(screen.getByLabelText("Search projects by name, key, or subscription type"), {
+      target: { value: "acme" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("location-probe")).toHaveTextContent(/^$/);
+    });
+    expect(screen.queryByRole("button", { name: /^Filters \(/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Search projects by name, key, or subscription type")).toHaveValue(
+      "acme",
+    );
+  });
+
+  it("the Advanced builder writes a Project state choice to the URL and the request", async () => {
+    mockResult({ data: EMPTY });
+    renderWithProbe("/customers/projects");
+
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+    // The first row defaults to Project state; its value is a multi-select.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /value\(s\)/i }));
+    fireEvent.click(screen.getByRole("option", { name: "Suspended" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("location-probe")).toHaveTextContent("?closureStates=Suspended");
+    });
+    expect(lastRequest()).toMatchObject({ closureStates: ["Suspended"] });
+  });
+
+  it("the Advanced builder offers all the requested fields", async () => {
+    mockResult({ data: EMPTY });
+    renderWithProbe("/customers/projects");
+
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Field" }));
+    const options = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual([
+      "Project state",
+      "Onboarding status",
+      "Onboarding owner",
+      "Region",
+      "Project end date",
+      "Onboarding start date",
+      "Go-live plan date",
+      "Go-live date",
+      "Onboarding expiry date",
+      "Production readiness completion date",
+    ]);
   });
 });

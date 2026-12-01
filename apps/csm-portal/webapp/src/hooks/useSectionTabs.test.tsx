@@ -23,12 +23,14 @@ import {
   type SectionTab,
   enabledPathTabKeys,
   firstEnabledPathTab,
+  firstEnabledTabHref,
   routeTabForPath,
   usePathSectionTabs,
   useQueryParamTabs,
   useRouteTabs,
 } from "@hooks/useSectionTabs";
 import { resetFeatureStatesForTests } from "@config/featureFlags";
+import { getPortalAccess } from "@context/current-user/portalAccess";
 import {
   CaseRouteOverrideProvider,
   type CaseRouteOverrideValue,
@@ -110,7 +112,7 @@ describe("usePathSectionTabs", () => {
     renderPathTabsAt("/operations/service-requests");
 
     expect(screen.getByTestId("tab-keys")).toHaveTextContent(
-      "service-requests,change-requests,incidents,problems",
+      "service-requests,change-requests,incidents,alerts,alert-mute-rules,problems",
     );
   });
 
@@ -215,6 +217,8 @@ describe("firstEnabledPathTab / enabledPathTabKeys", () => {
       "service-requests",
       "change-requests",
       "incidents",
+      "alerts",
+      "alert-mute-rules",
       "problems",
       "outages",
       "runbooks",
@@ -228,6 +232,8 @@ describe("firstEnabledPathTab / enabledPathTabKeys", () => {
     expect(enabledPathTabKeys("operations")).toEqual([
       "service-requests",
       "change-requests",
+      // Alerts is a sub-tab of Incidents: hiding Incidents hides it too.
+      "alert-mute-rules",
       "problems",
       "outages",
       "runbooks",
@@ -273,6 +279,19 @@ function renderQueryParamTabsAt(
     </MemoryRouter>,
   );
 }
+
+describe("firstEnabledTabHref for the product catalogue", () => {
+  const manager = getPortalAccess(["product_catalog_manager"]);
+
+  it("opens Products first", () => {
+    expect(firstEnabledTabHref("admin.product-catalog", manager)).toBe("/admin/product-catalog/products");
+  });
+
+  it("opens Release lines when a deployment hides Products", () => {
+    setOverrides({ "admin.product-catalog.products": "hidden" });
+    expect(firstEnabledTabHref("admin.product-catalog", manager)).toBe("/admin/product-catalog/release-lines");
+  });
+});
 
 describe("useQueryParamTabs", () => {
   it("defaults to the given default tab when ?tab= is absent", () => {

@@ -334,6 +334,16 @@ vi.mock("@features/csm-projects/api/useGetProject", () => ({
 vi.mock("@features/csm-sla/api/useGetWorkItemSlas", () => ({
   useGetWorkItemSlas: () => ({ data: undefined }),
 }));
+const recalcCaseSlaMutateAsyncMock = vi.fn();
+afterEach(() => {
+  recalcCaseSlaMutateAsyncMock.mockReset();
+});
+vi.mock("@features/csm-sla/api/usePostCaseSlaRecalculation", () => ({
+  usePostCaseSlaRecalculation: () => ({
+    mutateAsync: recalcCaseSlaMutateAsyncMock,
+    isPending: false,
+  }),
+}));
 vi.mock("@features/csm-cases/api/useCreateCaseTask", () => ({
   useCreateCaseTask: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -356,9 +366,25 @@ const postGithubIssueMutateMock = vi.fn();
 vi.mock("@features/csm-cases/api/useCsmCaseGithubIssue", () => ({
   usePostCaseGithubIssue: () => ({ mutate: postGithubIssueMutateMock, isPending: false }),
 }));
+// Mutable so the de-escalation tests below can name who may de-escalate.
+const { escalationHistory } = vi.hoisted(() => ({
+  escalationHistory: {
+    value: {
+      escalations: [],
+      currentNotifiedUsers: [],
+      teamLeads: [],
+      deescalators: [],
+    } as {
+      escalations: never[];
+      currentNotifiedUsers: never[];
+      teamLeads: { id: string; email: string }[];
+      deescalators: { id: string; email: string }[];
+    },
+  },
+}));
 vi.mock("@features/csm-cases/api/useGetCsmCaseEscalations", () => ({
   useGetCsmCaseEscalations: () => ({
-    data: { escalations: [], currentNotifiedUsers: [], teamLeads: [] },
+    data: escalationHistory.value,
     isLoading: false,
     isError: false,
   }),
@@ -724,7 +750,9 @@ vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
     </div>
   ),
   CustomerContextWidget: () => null,
-  EscalationWidget: () => null,
+  EscalationWidget: ({ onDeescalate }: { onDeescalate?: () => void }) => (
+    <div data-testid="escalation-widget-probe" data-can-deescalate={String(!!onDeescalate)} />
+  ),
   ProductContextWidget: () => null,
   // Stubbed to a probe rather than `null`: the tests below assert only that
   // the page mounts it for a service request and not for a plain case. The
@@ -1001,6 +1029,21 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
     expect(screen.getByTestId("location-search-probe")).toHaveTextContent(
       "tab=watchers",
     );
+  });
+
+  it("shows the escalation widget in its own Escalation tab, not in Details", () => {
+    renderPageAt("/cases/case-1?tab=details");
+    expect(screen.queryByTestId("escalation-widget-probe")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /escalation/i }));
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=escalation");
+    expect(screen.getByTestId("escalation-widget-probe")).toBeInTheDocument();
+  });
+
+  it("opens the Escalation tab from a ?tab=escalation link", () => {
+    renderPageAt("/cases/case-1?tab=escalation");
+    expect(screen.getByRole("tab", { name: /escalation/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("escalation-widget-probe")).toBeInTheDocument();
   });
 
   it("falls back to Activities for ?tab=tasks, the hidden tab with no rendered <Tab>", () => {
@@ -1805,6 +1848,50 @@ describe("CsmCaseDetailPage — announcement comment composer", () => {
   });
 });
 
+describe("CsmCaseDetailPage — who may de-escalate", () => {
+  const empty = { escalations: [], currentNotifiedUsers: [], teamLeads: [], deescalators: [] };
+  afterEach(() => {
+    currentUserRoles.value = ["cs_engineer"];
+    escalationHistory.value = empty;
+  });
+
+  function showEscalatedCase(): void {
+    useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+      ...(defaultCaseDetailImpl(id) as object),
+      data: id ? { ...buildCase(id), escalationLevel: "2" } : undefined,
+    }));
+    renderPageAt("/cases/case-1?tab=escalation");
+  }
+  const canDeescalate = (): string | null =>
+    screen.getByTestId("escalation-widget-probe").getAttribute("data-can-deescalate");
+  const me = { id: CURRENT_USER_ID, email: "jane.doe@example.com" };
+
+  it("a team lead with an escalation role may de-escalate", () => {
+    escalationHistory.value = { ...empty, teamLeads: [me] };
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("true");
+  });
+
+  it("a team lead with no escalation role may not", () => {
+    currentUserRoles.value = ["viewer"];
+    escalationHistory.value = { ...empty, teamLeads: [me] };
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("false");
+  });
+
+  it("somebody an admin named may, with no escalation role", () => {
+    currentUserRoles.value = ["viewer"];
+    escalationHistory.value = { ...empty, deescalators: [me] };
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("true");
+  });
+
+  it("somebody who is neither a team lead nor named may not, even with an escalation role", () => {
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("false");
+  });
+});
+
 describe("CsmCaseDetailPage — role-based controls", () => {
   afterEach(() => {
     currentUserRoles.value = ["cs_engineer"];
@@ -2011,6 +2098,27 @@ describe("CsmCaseDetailPage — role-based controls", () => {
     currentUserRoles.value = ["viewer"];
     renderPage();
     expect(screen.queryByRole("button", { name: /export as pdf/i })).not.toBeInTheDocument();
+  });
+
+  it("the Recalculate SLA button on the SLA tab is admin-only", () => {
+    currentUserRoles.value = ["admin"];
+    const { unmount } = renderPageAt("/cases/case-1?tab=sla");
+    expect(screen.getByRole("button", { name: /recalculate sla/i })).toBeInTheDocument();
+    unmount();
+
+    currentUserRoles.value = ["cs_engineer"];
+    renderPageAt("/cases/case-1?tab=sla");
+    expect(screen.queryByRole("button", { name: /recalculate sla/i })).not.toBeInTheDocument();
+  });
+
+  it("clicking Recalculate SLA triggers the recalculation", () => {
+    currentUserRoles.value = ["admin"];
+    recalcCaseSlaMutateAsyncMock.mockResolvedValue({ hasHistory: true, clocks: [] });
+    renderPageAt("/cases/case-1?tab=sla");
+
+    fireEvent.click(screen.getByRole("button", { name: /recalculate sla/i }));
+
+    expect(recalcCaseSlaMutateAsyncMock).toHaveBeenCalledTimes(1);
   });
 
   it("gates the service-request create control on canWrite, not just isClosed", () => {

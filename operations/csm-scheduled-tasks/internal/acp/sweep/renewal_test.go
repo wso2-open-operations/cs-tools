@@ -78,7 +78,7 @@ func runRenewal(t *testing.T, reader *mockEntityReader, proj project) (*mockProj
 	t.Helper()
 	updater := &mockProjectUpdater{}
 	ntf := &mockNotifier{}
-	if err := processProject(context.Background(), reader, updater, ntf, renewalNow, proj); err != nil {
+	if _, err := processProject(context.Background(), reader, updater, ntf, renewalNow, proj); err != nil {
 		t.Fatalf("processProject() error = %v, want nil", err)
 	}
 	if len(ntf.sent) != 0 {
@@ -183,8 +183,11 @@ func TestProcessProject_InvoiceDueMoreThan90DaysAway_ResetsInvoiceToOpen(t *test
 	}
 }
 
-func TestProcessProject_InvoiceStillWithin90Days_NotReset(t *testing.T) {
-	reader := invoiceLinkedReader(t, renewalNow.AddDate(0, 0, 40))
+// TestProcessProject_InvoiceDueWithinRecordedWindow_NotReset: the due date is
+// inside the recorded 30-day window (helper due date = now+24), so the track
+// is untouched.
+func TestProcessProject_InvoiceDueWithinRecordedWindow_NotReset(t *testing.T) {
+	reader := invoiceLinkedReader(t, renewalNow.AddDate(0, 0, 25))
 	updater, _ := runRenewal(t, reader, renewalProject(390, "open", "30_days_notice"))
 
 	if len(updater.calls) != 0 {
@@ -227,7 +230,7 @@ func TestProcessProject_InvoiceLookupFails_InvoiceNotReset(t *testing.T) {
 		},
 	}
 	updater := &mockProjectUpdater{}
-	err := processProject(context.Background(), reader, updater, &mockNotifier{}, renewalNow, renewalProject(390, "30_days_notice", "15_days_notice"))
+	_, err := processProject(context.Background(), reader, updater, &mockNotifier{}, renewalNow, renewalProject(390, "30_days_notice", "15_days_notice"))
 	if err == nil {
 		t.Fatal("processProject() error = nil, want the invoice lookup error")
 	}
@@ -247,7 +250,7 @@ func TestProcessProject_ResetWriteFails_ReturnsError(t *testing.T) {
 			return nil, errors.New("csm down")
 		},
 	}
-	err := processProject(context.Background(), &mockEntityReader{}, updater, &mockNotifier{}, renewalNow, renewalProject(390, "30_days_notice", "open"))
+	_, err := processProject(context.Background(), &mockEntityReader{}, updater, &mockNotifier{}, renewalNow, renewalProject(390, "30_days_notice", "open"))
 	if err == nil {
 		t.Error("processProject() error = nil, want the failed reset write")
 	}

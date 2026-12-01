@@ -243,6 +243,10 @@ export interface BeUserReference {
    * identifier such as an automation account (e.g. "system"). */
   email: string;
   name: string;
+  /** True when the person resolved to an INTERNAL-type user (WSO2 staff).
+   * Only set on comment authors; absent means "not known to be internal",
+   * never "known external". */
+  isInternal?: boolean;
 }
 
 /** A referenced entity carrying its display name (project, deployment, ...). */
@@ -847,6 +851,14 @@ export type BeCaseUpdatePayload =
       resolutionCode?: BeCaseResolutionCode;
       cause?: BeCaseCause;
       closeNotes?: string;
+      /**
+       * Optional free-text note on why a closed case is being reopened.
+       * Only meaningful when the case's current state is `closed` and the
+       * caller holds the admin role — every other caller gets a 403 for that
+       * transition regardless of this field. Write-only: never returned by
+       * this or any other endpoint, and never shown anywhere in the portal.
+       */
+      reopenReason?: string;
     })
   | (Omit<BeCaseUpdateNever, "severity"> & { severity: BeCaseSeverity })
   /**
@@ -1087,7 +1099,13 @@ export type BeCaseFieldFilterField =
   /** `eq` `"true"`/`"false"`: the case's account has an active escalation.
    * Only the ServiceNow data source can answer it; a Postgres-backed
    * entity-service rejects the request, so the cases list never offers it. */
-  | "accountEscalationActive";
+  | "accountEscalationActive"
+  /** `in` case states: the case's logged state history has a change into one
+   * of them ("moved to Waiting on WSO2"), whatever its state is now. */
+  | "stateEntered"
+  /** `gte` / `lte` one date: when that change was logged. Only with a
+   * `stateEntered`. */
+  | "stateEnteredOn";
 
 /**
  * `op` enum accepted by {@link BeCaseFieldFilter}, independent of `field` —
@@ -1174,6 +1192,13 @@ export interface BeCaseSearchPayload {
    */
   skipTotal?: boolean;
   /**
+   * Response fields to leave out of each row. Only `"description"` is accepted
+   * (anything else is a 400); an excluded row carries `description: null`.
+   * For list callers that never render the body. Needs an entity service that
+   * declares the field; it rejects unknown request fields.
+   */
+  excludeFields?: "description"[];
+  /**
    * The mirror image of `skipTotal`: skip the page query entirely and return
    * `cases: []`, reading only `total`. For a count or pie/bar dashboard
    * widget, whose only use for a search is `total` -- the page it would
@@ -1200,7 +1225,8 @@ export interface BeCaseSearchView {
    * `GET /cases/{id}` CaseView (the earlier `title` naming inconsistency is gone).
    */
   subject?: string;
-  description?: string;
+  /** `null` when the request excluded it via `excludeFields`. */
+  description?: string | null;
   /** Free-form display string from the backend, e.g. "Low (P4)", "Critical (P1)". */
   severity?: string;
   issueType?: BeCaseIssueType;
@@ -1318,6 +1344,27 @@ export interface BeCaseEscalationSearchResponse {
   /** The leads of the case's account's CRE (ABT) team -- the only users who
    * may de-escalate the case. */
   teamLeads?: BeCaseEscalationNotifiedUser[];
+  /** Users an admin named as allowed to de-escalate any case, besides the
+   * team leads above. */
+  deescalators?: BeCaseEscalationNotifiedUser[];
+}
+
+/** One person an admin named as allowed to de-escalate any case
+ * (`GET /case-escalation-access/deescalators`). `active` is false when the
+ * holder is no longer active internal staff: listed so it can be removed, but
+ * it lets nobody de-escalate. */
+export interface BeCaseDeescalator {
+  userId: string;
+  name: string;
+  email: string;
+  grantedBy: string;
+  grantedOn: string;
+  active: boolean;
+}
+
+/** Response of `GET /case-escalation-access/deescalators`. */
+export interface BeCaseDeescalatorsResponse {
+  deescalators: BeCaseDeescalator[];
 }
 
 /**
@@ -3954,6 +4001,101 @@ export interface BeIncidentSearchResponse {
 }
 
 // ---------------------------------------------------------------------------
+// SRE alerts (`/sre-alerts/*`): the alerts stored in entity-service's own alert
+// table, each with a UUID `id` and a human number (`ALT000000042`). Not the
+// ServiceNow incident_alert behind `/alerts/{id}`.
+// ---------------------------------------------------------------------------
+
+export type BeSreAlertTier = "priority" | "standard";
+export type BeSreAlertIncidentFilter = "all" | "linked" | "unlinked";
+export type BeSreAlertSortField = "receivedOn" | "number" | "severity" | "environment" | "service";
+
+export interface BeSreAlertSearchPayload {
+  filters?: {
+    searchQuery?: string;
+    environments?: string[];
+    services?: string[];
+    severities?: string[];
+    sources?: string[];
+    tiers?: BeSreAlertTier[];
+    incident?: BeSreAlertIncidentFilter;
+    /** UUID: only the alerts of this incident. */
+    incidentId?: string;
+    /** RFC3339, inclusive. */
+    receivedFrom?: string;
+    /** RFC3339, exclusive. */
+    receivedTo?: string;
+  };
+  sortBy?: { field: BeSreAlertSortField; order: "asc" | "desc" };
+  pagination?: { offset: number; limit: number };
+}
+
+/** One alert as the list returns it. Source, service, environment and metric name are "" (never null) when unset. */
+export interface BeSreAlert {
+  id: string;
+  number: string;
+  source: string;
+  service: string;
+  environment: string;
+  metricName: string;
+  /** Null when the source sent none. */
+  severity: string | null;
+  /** Null when the source sent none. */
+  category: string | null;
+  tier: BeSreAlertTier;
+  receivedOn: string;
+  createdOn: string;
+  /** The incident the alert was grouped into; null when it isn't linked to one. */
+  incident: BeSreAlertIncident | null;
+}
+
+/** The incident an SRE alert is linked to (the alert's incident_id), as the alert endpoints embed it. */
+export interface BeSreAlertIncident {
+  id: string;
+  number: string;
+  subject: string;
+  /** Incident state enum text, e.g. NEW, IN_PROGRESS, RESOLVED, CLOSED, CANCELED. */
+  state: string;
+  priority: string | null;
+  impact: string;
+  urgency: string;
+  openedOn: string | null;
+}
+
+/** A field an SRE alert's payload did not carry, and the default its source's transform used instead. */
+export interface BeSreAlertDefaultedField {
+  field: "service" | "metric_name" | "severity" | "category" | "environment";
+  value: string;
+}
+
+export interface BeSreAlertDetail extends BeSreAlert {
+  uniqueIdentifier: string;
+  /** Null when the source sent none. */
+  description: string | null;
+  /** Null when the source sent none. */
+  assignmentGroup: string | null;
+  /** The fields the payload did not carry and the default used for each, in the order filled; empty when it carried them all. */
+  defaultedFields: BeSreAlertDefaultedField[];
+  /** The source's request body as text; null on every alert of a message but the first. */
+  rawBody: string | null;
+}
+
+export interface BeSreAlertSearchResponse {
+  alerts: BeSreAlert[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+/** Distinct filter values of the alerts received in the last 30 days. */
+export interface BeSreAlertFacets {
+  environments: string[];
+  services: string[];
+  severities: string[];
+  sources: string[];
+}
+
+// ---------------------------------------------------------------------------
 // Problems (SRE-owned; ServiceNow data source only). Enum casing mirrors
 // incidents (UPPER_SNAKE_CASE on the wire), not change requests.
 // ---------------------------------------------------------------------------
@@ -4548,7 +4690,10 @@ export type BeWidgetResourceType =
   | "announcement"
   | "engagement"
   | "incident_task"
-  | "case_feedback";
+  | "case_feedback"
+  | "plg_organization"
+  | "plg_registration"
+  | "mttr";
 
 /**
  * How a widget's resolved data should be rendered. `pie` and `bar` both
@@ -4643,8 +4788,12 @@ export interface BeDashboardGroupByConfig {
    * doesn't match) that calls `POST /cases/feedback/aggregate` with this
    * value and maps its bucketed response into the same per-slice
    * `PieSliceResult[]` shape every other pie/bar widget already renders. See
-   * {@link BeCaseFeedbackBucket} for what each value means. */
-  bucket?: BeCaseFeedbackBucket;
+   * {@link BeCaseFeedbackBucket} for what each value means.
+   *
+   * `"severity"` is the parallel case for `resourceType: "mttr"` — its one
+   * fixed bucket, resolved by `useMttrReportData` (`GET /reports/mttr`), not
+   * `useCaseFeedbackTrendData`. */
+  bucket?: BeCaseFeedbackBucket | "severity";
   /** Caps the number of returned buckets; anything beyond that rolls up
    * into the response's `othersCount`. Meaningless when `bucket` is set — a
    * date-bucketed aggregation has no "Others" folding. */
@@ -4781,6 +4930,31 @@ export interface BeFeedbackBucket {
 export interface BeCaseFeedbackAggregateResponse {
   buckets: BeFeedbackBucket[];
   totalRecords: number;
+}
+
+/** The MTTR severity bands `GET /reports/mttr` always returns, in this
+ * order -- see `useMttrReportData`. */
+export type BeMttrBand = "S1-S4" | "S1-S3" | "S0" | "S1" | "S2" | "S3" | "S4";
+
+/** One severity band's MTTR in a `GET /reports/mttr` response. */
+export interface BeMttrReportBand {
+  band: BeMttrBand;
+  caseCount: number;
+  avgResolutionHours: number;
+}
+
+/** `GET /reports/mttr` response: MTTR (mean time to resolution) by severity
+ * band, over a trailing window -- backs `resourceType: "mttr"`
+ * (`useMttrReportData`). */
+export interface BeMttrReport {
+  generatedOn: string;
+  /** 0 when the report was asked for a day window (`windowDays`). */
+  windowMonths: 0 | 1 | 3 | 6 | 12;
+  windowDays?: 7;
+  windowStart: string;
+  windowEnd: string;
+  creTeamIds: string[];
+  bands: BeMttrReportBand[];
 }
 
 /** Rendering hint for a {@link BeDashboardWidgetColumn}'s resolved value.

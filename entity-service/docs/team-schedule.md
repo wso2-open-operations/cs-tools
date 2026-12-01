@@ -161,7 +161,10 @@ A lead edits their own team's rows in the Month roster's cell picker:
   zone column on an SRE day, and stacked in the cell otherwise. Leave still
   takes the whole day, because someone on leave is not on the rota. In a cell
   holding both, **Clear** clears the turn, and the allocation has its own
-  **Remove**.
+  **Remove**. The daily CS Worklogs report follows the same rule: a
+  remove-from-timesheet allocation takes a person off the daily, except on a
+  day they hold a rotation turn (`is_rotation`), so time logged on the turn
+  shows. An exclusion from the rota still takes them off.
 - **Remove a whole span in one click.** Clicking any day of a leave or
   allocation shows the whole span with a **Remove** button, which deletes
   every day of it, including a span with no end date. The write is
@@ -177,8 +180,9 @@ A lead edits their own team's rows in the Month roster's cell picker:
   deleting takes two clicks because the tag is shared by every team. A
   built-in tag cannot be deleted. A tag still used by any leave or allocation
   is refused, with how many entries use it, rather than retired quietly, which
-  would leave those entries with no label or colour. The write is
-  `DELETE /team-schedule/absence-kinds/{code}`.
+  would leave those entries with no label or colour. Who may delete which tag
+  is under "Absence kinds" below; the portal shows the refusal's own words. The
+  write is `DELETE /team-schedule/absence-kinds/{code}`.
 
 Every write above is gated on the caller leading the team, or being a rota
 admin for its group (for a removal, the team recorded on the absence row), and
@@ -478,10 +482,16 @@ and `sme_rota_admin`. No schema change: the family of a team is read from
   admin the teams of their family, a rota manager their own team.
 - **A rota manager is not a lead.** The tags, Generate month, Case Paging and
   paging numbers keep their own rules, which do not include a rota manager.
-- **Absence kinds** (`schedule_tag_family.go`): a kind a rota admin adds is
-  stored for their family (`team_schedule_absence_kind.family`), and they may
-  delete only their own family's custom kinds. A team lead who is no rota admin
-  adds shared kinds, as before.
+- **Absence kinds** (`schedule_tag_family.go`): a kind is stored for its
+  creator's family (`team_schedule_absence_kind.family`): a rota admin's, or the
+  family of the rota teams a lead leads. A portal admin may add one for any
+  family or shared (no family). Kinds added before families were, and not
+  backfilled by migration 0282, stay shared. Deleting (`tagDeleteScope`), only a
+  custom kind nothing uses:
+  - a portal admin: any kind, even one who is also a rota admin or a lead;
+  - a rota admin: their own family's kinds and the shared ones;
+  - a lead who is neither: their teams' families' kinds, never a shared one;
+  - a lead of a team that works no rota: none (`errNoTagFamily`).
 
 ## Rota access (0225)
 
@@ -745,9 +755,10 @@ download the template from the environment you import into):
   csm-portal-backend's).
 - **Rota reminder bookkeeping (0242).** `team_schedule_reminder_sent` records what csm-scheduled-tasks last sent for one rota period (family, reminder kind, the period's first day): when, how often, and the calendar invites with their attendees. A run reads it to tell "already sent" from "not yet" (the weekend notice re-checks every evening until the rota is complete) and to cancel an invite for somebody taken off the rota since. `GET` / `PUT /team-schedule/reminders/{family}/{kind}/{periodStart}` and `GET /team-schedule/rota-admins/{family}` (the active rota admins to email when a rota is not complete) are for the scheduled tasks' service credential only: a user token is a 403. Additive: one new table, created only if missing, nothing else touched; safe to re-run.
 - **Rota reminder settings (0242).** `team_schedule_reminder_setting` holds one row per family for the rota reminders: weekday and weekend on/off, calendar invites on/off, how many people each weekend shift needs per day (`weekend_required`, JSONB by shift code), a rotation's hours on its own clock (`windows`, e.g. the Americas Weekend and Americas On-call at 08:00-18:00 America/Los_Angeles), and addresses copied on every reminder. Saved on the Rota Access tab and read by csm-scheduled-tasks at every run; a family with no row keeps the task's own configuration. `GET /team-schedule/reminder-settings/{family}` (any internal caller, 404 when none saved) and `PUT` (a CSM admin or the family's rota admin, with a user token; recorded in `team_schedule_audit`, which is why the table has an `id`). Additive: one new table, created only if missing; safe to re-run.
+- **Rota reminder invitation Cc (0284).** `team_schedule_reminder_setting.invite_copy_to` (TEXT[], default empty; `inviteCopyTo` on the wire) is copied (Cc) on the emails that carry a calendar invitation or its cancellation, and on no other, never as a guest. `copy_to` ("Cc on reminder emails") now covers the weekday reminders and the weekend summary only, without the invitation: a weekday reminder that carries one goes to its people with the invitation, and its `copy_to` addresses get a separate copy without it. `weekend_copy_to` is unchanged. A card that does not send `inviteCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
 - **One migration for the rota reminders, renamed before release.** All three reminder tables are in `0242_team_schedule_rota_reminders.sql`. They were written as separate files (0240, then 0241 and 0242/0243) and combined when `dev-app-csm-portal` took 0240 (`0240_team_chat_webhook_url`) and 0241 (`0241_runbook`); `first_sent_at` / `last_sent_at` became `first_sent_on` / `last_sent_on` (and `firstSentOn` / `lastSentOn` on the wire) to follow the `_on` convention. None had been released. A local database that applied an earlier name runs the combined file again harmlessly (every statement creates only what is missing); one that applied the `_at` text needs `DROP TABLE team_schedule_reminder_sent` first.
 - **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Access tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
-- **`excludeAbsent` on the rota search.** `POST /team-schedule/assignments/search` takes `excludeAbsent: true` to leave out anyone away on the assignment's rota day, by the rule `/team-schedule/on-duty` uses (every absence kind counts; a span that moves somebody to another team does not count against that team's shifts). The on-duty lookup (both its modes) and this search read one SQL fragment (`absenceOn` in `schedule_repo.go`), so the reminder emails and the pager cannot disagree about who is working. Off by default: the rota views draw leave over the rota. No schema change. Its caller is csm-scheduled-tasks' rota reminders (`rota_weekday_reminder`, `rota_weekend_notice`); an entity-service without the field refuses it (unknown field, 400), so deploy entity-service first.
+- **`excludeAbsent` on the rota search.** `POST /team-schedule/assignments/search` takes `excludeAbsent: true` to leave out anyone away on the assignment's rota day: leave, excluded from the rota, or an allocation that moves them to another team (a span that moves somebody to another team does not count against that team's shifts). An allocation that moves nobody (Allo-INT, Allo-EXT, ENG, ...) does not count, since it does not hide a turn on the same day (`reminderAbsenceOn` in `schedule_repo.go`). `/team-schedule/on-duty` (both its modes) still counts every allocation (`absenceOn`), so for a person with such an allocation on a turn day the reminder and the pager differ until the on-duty rule is changed too. Off by default: the rota views draw leave over the rota. No schema change. Its caller is csm-scheduled-tasks' rota reminders (`rota_weekday_reminder`, `rota_weekend_notice`); an entity-service without the field refuses it (unknown field, 400), so deploy entity-service first.
 
 - **0199–0200 rotas.** The SME family; `team_schedule_rota`; `zone.rota_id` (TZ1–TZ3 on `SRE_SAAS`); the zone-family check widened from SRE to SRE or SME; IaaS and seven SME rotas, each with a Day and a Night zone and window; the `sme_rota_admin` role. Nothing is removed, renamed or re-typed, but existing objects do change: 0199 adds a value to `team_schedule_shift_family_enum`; 0200 adds the nullable column `team_schedule_zone.rota_id` and sets it on the existing TZ1–TZ3 rows, and replaces the zone-family CHECK with a wider one (every existing row satisfies it). IaaS's two windows are seeded inactive until the new webapp is deployed.
 - **0223 shared windows.** `team_schedule_shift.shared_across_teams` (BOOLEAN, default FALSE), TRUE for `SRE_TZ3` only: its tiers are one crew for the whole SaaS rota. `POST /team-schedule/assignments/apply` refuses (409, naming the holder) an SRE tier somebody else already holds on that zone and day -- per team, or across the rota on a shared window. Additive only; no constraint is added, since data written before it may already hold two people on one tier.

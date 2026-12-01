@@ -60,6 +60,7 @@ export interface Account {
   technicalOwnerId?: string | null;
   accountManager?: PersonRef | null;
   renewalAccountManager?: PersonRef | null;
+  customerSuccessManager?: PersonRef | null;
   technicalOwner?: PersonRef | null;
   // The account's assigned CRE/SRE team, when the backing data source has
   // one on record — surfaced as a clickable link to the team directory page
@@ -79,6 +80,11 @@ export interface Account {
   updatedOn: string;
   /** Google Drive folder URL for the account's shared documents, when set. */
   driveLocation?: string | null;
+  /**
+   * Current ARR (Salesforce Account.ARR_Now__c) as a bare number: its currency
+   * is not confirmed, so no symbol is shown. Null when not synced.
+   */
+  arr?: number | null;
 }
 
 /**

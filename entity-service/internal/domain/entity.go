@@ -671,8 +671,13 @@ type AccountView struct {
 	// customer_account.partner, or account.classification = 'Partner' on Postgres.
 	IsPartner *bool `json:"isPartner"`
 	// HasPrimaryPartner is whether this account has a primary partner account set. On
-	// Postgres it approximates this as "has any partner in account_relationship".
+	// Postgres it is whether account.primary_partner_sf_id is set (Salesforce
+	// Account.Primary_Partner_Name2__c, written by the Salesforce Account ingest).
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
+	// LifeCycle is the account's life cycle (account.life_cycle, Salesforce's
+	// account status: "Customer", "Prospect", ...). Nil when unknown, and
+	// always nil on the ServiceNow data source.
+	LifeCycle *string `json:"lifeCycle"`
 	// HealthSummary is set only when the search asked for it
 	// (filters.includeHealthSummary); omitted otherwise.
 	HealthSummary *AccountSearchHealthSummary `json:"healthSummary,omitempty"`
@@ -733,8 +738,15 @@ type AccountDetail struct {
 	// AccountView.IsPartner.
 	IsPartner *bool `json:"isPartner"`
 	// HasPrimaryPartner is whether this account has a primary partner account set.
-	// Mirrors AccountView.HasPrimaryPartner, including its Postgres approximation.
+	// Mirrors AccountView.HasPrimaryPartner.
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
+	// LifeCycle mirrors AccountView.LifeCycle.
+	LifeCycle *string `json:"lifeCycle"`
+	// Arr is the account's current ARR (Salesforce Account.ARR_Now__c), no
+	// currency attached. Commercial data: set only for internal callers reading
+	// through an internal portal, null for everyone else and when the account has
+	// not been synced. Postgres data source only.
+	Arr *float64 `json:"arr"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
@@ -847,16 +859,28 @@ type SalesforceAccountUpsert struct {
 	ActivationDate    *time.Time
 	LostDate          *time.Time
 	LostReason        *string
+	// PrimaryPartnerSfID is the Salesforce Account Id of the primary partner
+	// (primaryPartnerAccountId), nil when there is none.
+	PrimaryPartnerSfID *string
 
-	// The fields below come from the Sales Entity SE-1 change. Until it is
-	// deployed they are always nil, so the upsert writes them as
-	// COALESCE(new, stored): a nil keeps the value the ServiceNow sync loaded.
+	// The fields below are plain assignments in the upsert: nil clears the
+	// column. For the three person references, nil is written only when
+	// Salesforce sent no email; when an email was sent but no user could be
+	// resolved, the matching Keep flag is set and the stored value stays.
 	CustomerSuccessManagerID  *string
 	SecondaryTechnicalOwnerID *string
 	RenewalAccountManagerID   *string
-	AccountVertical           *string
-	LostReasonCategory        *string
-	DeactivationDate          *time.Time
+	// KeepCustomerSuccessManager, KeepSecondaryTechnicalOwner and
+	// KeepRenewalAccountManager keep the stored column instead of writing the
+	// (nil) id above.
+	KeepCustomerSuccessManager  bool
+	KeepSecondaryTechnicalOwner bool
+	KeepRenewalAccountManager   bool
+	AccountVertical             *string
+	LostReasonCategory          *string
+	DeactivationDate            *time.Time
+	// ArrNow is the account's current ARR (Account.ARR_Now__c); nil clears it.
+	ArrNow *float64
 }
 
 // Salesforce Project_Contact__c states, as stored in Salesforce State__c and
@@ -1451,6 +1475,16 @@ type Project struct {
 	// portal backend's customer-health risk flags) search by account rather
 	// than fetching one project at a time.
 	GoLiveDate *time.Time `json:"goLiveDate"`
+	// GoLivePlanDate, OnboardingExpiryDate, OnboardingStartDate and
+	// ProductionReadinessCompletionDate are the project's other onboarding
+	// dates (project.onboarding_go_live_plan_date, onboarding_expiry_date,
+	// onboarding_start_date, onboarding_production_readiness_completion_date),
+	// selected so a project list can show them without a GetProjectByID call per
+	// row. Nil when not set.
+	GoLivePlanDate                    *time.Time `json:"goLivePlanDate"`
+	OnboardingExpiryDate              *time.Time `json:"onboardingExpiryDate"`
+	OnboardingStartDate               *time.Time `json:"onboardingStartDate"`
+	ProductionReadinessCompletionDate *time.Time `json:"productionReadinessCompletionDate"`
 }
 
 // ProjectAccountRef is the embedded account summary returned in project detail responses.
@@ -1477,7 +1511,7 @@ type ProjectAccountRef struct {
 	IsPartner *bool `json:"isPartner"`
 }
 
-// ProjectClosureFields groups the ServiceNow-only closure-tracking fields
+// ProjectClosureFields groups the closure-tracking fields
 // shared by ProjectDetailsView and ProjectView, so the two don't drift when a
 // closure field is added or renamed. Embedded anonymously; encoding/json
 // promotes its fields to the parent's JSON object, so the wire shape is
@@ -1497,16 +1531,17 @@ type ProjectClosureFields struct {
 	// SuspensionProcessState is a free-form JSON object tracking per-dimension
 	// Account Closure Process (ACP) suspension-process state (event type + action
 	// results, e.g. per the "based_on_subscription_end_date"/"based_on_due_invoices"/
-	// "based_on_compliance" keys an existing SN suspension flow writes). This layer
-	// does not interpret, validate, or impose any schema on its contents — it is
-	// passed through opaquely as written by that SN flow (ServiceNow data source only).
+	// "based_on_compliance" keys). This layer does not interpret, validate, or
+	// impose any schema on its contents: it is passed through opaquely as
+	// written. Stored in project.suspension_process_state on Postgres data
+	// sources and written by PATCH /projects/{id}.
 	SuspensionProcessState json.RawMessage `json:"suspensionProcessState"`
 	// SuspensionProcessOverridden is the CSM-owned "suspension process
 	// overridden" flag (project.suspension_process_overridden, migration 0281).
 	// When true the automatic Account Closure Process must not evaluate the
-	// project. Always present, false by default. Read-only: there is no write
-	// path yet, it is set directly in the database or by the data sync. The
-	// legacy data source carries no such field, so it is always false there.
+	// project. Always present, false by default. Writable on Postgres data
+	// sources via PATCH /projects/{id} (ProjectUpdateRequest); always false on
+	// data sources that carry no such field.
 	SuspensionProcessOverridden bool `json:"suspensionProcessOverridden"`
 }
 
@@ -1533,7 +1568,10 @@ type ProjectEngagementFields struct {
 	// OnboardingStartDate is populated on Postgres data sources only (nil
 	// elsewhere).
 	OnboardingStartDate *time.Time `json:"onboardingStartDate"`
-	OnboardingStatus    *string    `json:"onboardingStatus"`
+	// ProductionReadinessCompletionDate is populated on Postgres data sources
+	// only (nil elsewhere).
+	ProductionReadinessCompletionDate *time.Time `json:"productionReadinessCompletionDate"`
+	OnboardingStatus                  *string    `json:"onboardingStatus"`
 }
 
 type ProjectDetailsView struct {
@@ -1560,6 +1598,12 @@ type ProjectDetailsView struct {
 	// onboarding. Nil when no owner is assigned — most projects, since only
 	// onboarding-enabled projects have one. Populated by every data source.
 	OnboardingOwner *PersonRef `json:"onboardingOwner"`
+	// OnboardingPackagePrice is what the customer paid for the project's
+	// onboarding (the total price of its "WSO2 Onboarding Services" opportunity
+	// line). Internal callers only: it is nil for a customer, and for a project
+	// with no priced onboarding line. It is a bare number because the stored
+	// line has no currency. Postgres data sources only; nil on ServiceNow.
+	OnboardingPackagePrice *float64 `json:"onboardingPackagePrice"`
 	// VerificationEnabled gates the Pending Verification feature for this
 	// project -- see domain.Project.VerificationEnabled's own doc comment.
 	VerificationEnabled bool `json:"verificationEnabled"`
@@ -1626,16 +1670,18 @@ type ProjectUpdateRequest struct {
 	// Must be an active internal user. Clearing the owner is not supported:
 	// null and omitted both leave it unchanged.
 	OnboardingOwner *string `json:"onboardingOwner,omitempty"`
-	// OnboardingStartDate, OnboardingGoLivePlanDate, OnboardingGoLiveDate and
-	// OnboardingExpiryDate set the project's onboarding dates, as "YYYY-MM-DD"
-	// (Postgres data sources only; rejected on the ServiceNow data source). A
-	// malformed date is a 400, as is a go-live plan, go-live or expiry date
-	// earlier than the (supplied or stored) start date. Clearing a date is not
+	// OnboardingStartDate, OnboardingGoLivePlanDate, OnboardingGoLiveDate,
+	// OnboardingExpiryDate and OnboardingProductionReadinessCompletionDate set
+	// the project's onboarding dates, as "YYYY-MM-DD"
+	// (Postgres data sources only; rejected on the legacy data source). A
+	// malformed date is a 400, as is any other date earlier than the (supplied
+	// or stored) start date. Clearing a date is not
 	// supported: null and omitted both leave it unchanged.
-	OnboardingStartDate      *string `json:"onboardingStartDate,omitempty"`
-	OnboardingGoLivePlanDate *string `json:"onboardingGoLivePlanDate,omitempty"`
-	OnboardingGoLiveDate     *string `json:"onboardingGoLiveDate,omitempty"`
-	OnboardingExpiryDate     *string `json:"onboardingExpiryDate,omitempty"`
+	OnboardingStartDate                         *string `json:"onboardingStartDate,omitempty"`
+	OnboardingGoLivePlanDate                    *string `json:"onboardingGoLivePlanDate,omitempty"`
+	OnboardingGoLiveDate                        *string `json:"onboardingGoLiveDate,omitempty"`
+	OnboardingExpiryDate                        *string `json:"onboardingExpiryDate,omitempty"`
+	OnboardingProductionReadinessCompletionDate *string `json:"onboardingProductionReadinessCompletionDate,omitempty"`
 }
 
 // ProjectUpdateResponse is the result of a project update operation
@@ -1665,10 +1711,11 @@ type ProjectUpdateResult struct {
 	OnboardingOwner  *PersonRef `json:"onboardingOwner,omitempty"`
 	// The onboarding dates are named as the project read names them
 	// (goLiveDate, goLivePlanDate, onboardingExpiryDate).
-	OnboardingStartDate  *time.Time `json:"onboardingStartDate,omitempty"`
-	GoLivePlanDate       *time.Time `json:"goLivePlanDate,omitempty"`
-	GoLiveDate           *time.Time `json:"goLiveDate,omitempty"`
-	OnboardingExpiryDate *time.Time `json:"onboardingExpiryDate,omitempty"`
+	OnboardingStartDate               *time.Time `json:"onboardingStartDate,omitempty"`
+	GoLivePlanDate                    *time.Time `json:"goLivePlanDate,omitempty"`
+	GoLiveDate                        *time.Time `json:"goLiveDate,omitempty"`
+	OnboardingExpiryDate              *time.Time `json:"onboardingExpiryDate,omitempty"`
+	ProductionReadinessCompletionDate *time.Time `json:"productionReadinessCompletionDate,omitempty"`
 }
 
 // ProjectConsumptionStatus represents the product consumption state and keys for a project.
@@ -1708,7 +1755,10 @@ type SearchProjectsRequest struct {
 	// EndDateTo filters projects with an end date on or before this date
 	// (yyyy-MM-dd).
 	EndDateTo string `json:"endDateTo"`
-	// SortBy is the field to sort results by. Only "endDate" is accepted.
+	// SortBy is the field to sort results by: "endDate" on every data source;
+	// "goLivePlanDate", "goLiveDate", "onboardingExpiryDate" and
+	// "productionReadinessCompletionDate" on Postgres data sources only (nulls
+	// last).
 	SortBy string `json:"sortBy"`
 	// SortOrder is the sort direction ("asc" or "desc").
 	SortOrder string `json:"sortOrder"`
@@ -1726,6 +1776,27 @@ type SearchProjectsRequest struct {
 	ArrTodayGte string `json:"arrTodayGte"`
 	// SubRegion filters to projects whose linked account is in this sub-region.
 	SubRegion string `json:"subRegion"`
+	// Regions keeps projects whose linked account's region is any of the
+	// given values, exact but case-insensitive. A project with no account,
+	// or an account with no region, matches none. Postgres data sources only;
+	// rejected on the legacy data source.
+	Regions []string `json:"regions,omitempty"`
+	// OnboardingOwnerIDs keeps projects whose onboarding owner
+	// (OnboardingOwner) is any of the given platform user UUIDs. A project
+	// with no owner matches none. Postgres data sources only; rejected on the
+	// legacy data source.
+	OnboardingOwnerIDs []string `json:"onboardingOwnerIds,omitempty"`
+	// OnboardingOwnerEmails keeps projects whose onboarding owner's email is
+	// any of the given addresses, case-insensitive, for a caller that knows
+	// the person but not their id. ANDed with OnboardingOwnerIDs when both are
+	// set. Postgres data sources only; rejected on the legacy data source.
+	OnboardingOwnerEmails []string `json:"onboardingOwnerEmails,omitempty"`
+	// OnboardingOwnerTeamIDs keeps projects whose onboarding owner is a
+	// current member (team_member) of any of these teams, by team id (the
+	// Team Schedule's team id, as time cards' TeamIDs). A project with no
+	// owner matches none. ANDed with the other owner filters. Postgres data
+	// sources only; rejected on the legacy data source.
+	OnboardingOwnerTeamIDs []string `json:"onboardingOwnerTeamIds,omitempty"`
 	// ExcludeClosureStates filters out projects whose closure state (see
 	// ProjectClosureFields.ClosureState — "Open"/"Suspended"/"Restricted") is
 	// any of the given values, e.g. ["Restricted", "Suspended"]. Unlike
@@ -1766,6 +1837,47 @@ type SearchProjectsRequest struct {
 	// in Go by paging through every match, with the same page-bound caveat as
 	// ExcludeClosureStates.
 	SfIDs []string `json:"sfIds,omitempty"`
+	// ClosureStates is the include-side counterpart of ExcludeClosureStates:
+	// keeps only projects whose closure state is any of the given values
+	// ("Open"/"Suspended"/"Restricted"). Postgres data sources only; rejected
+	// on the legacy data source. A project with no recorded closure state
+	// matches none.
+	ClosureStates []string `json:"closureStates,omitempty"`
+	// The *From/*To fields below filter on the project's onboarding dates, as
+	// inclusive yyyy-MM-dd bounds; a project with no such date never matches a
+	// bound, and From must not be after To. Postgres data sources only;
+	// rejected on the legacy data source.
+	OnboardingStartDateFrom               string `json:"onboardingStartDateFrom"`
+	OnboardingStartDateTo                 string `json:"onboardingStartDateTo"`
+	GoLivePlanDateFrom                    string `json:"goLivePlanDateFrom"`
+	GoLivePlanDateTo                      string `json:"goLivePlanDateTo"`
+	GoLiveDateFrom                        string `json:"goLiveDateFrom"`
+	GoLiveDateTo                          string `json:"goLiveDateTo"`
+	OnboardingExpiryDateFrom              string `json:"onboardingExpiryDateFrom"`
+	OnboardingExpiryDateTo                string `json:"onboardingExpiryDateTo"`
+	ProductionReadinessCompletionDateFrom string `json:"productionReadinessCompletionDateFrom"`
+	ProductionReadinessCompletionDateTo   string `json:"productionReadinessCompletionDateTo"`
+}
+
+// Project aggregate groupings (AggregateProjectsRequest.GroupBy).
+const (
+	ProjectGroupByOnboardingOwner  = "onboardingOwner"
+	ProjectGroupByOnboardingStatus = "onboardingStatus"
+	ProjectGroupByRegion           = "region"
+)
+
+// AggregateProjectsRequest is the input for POST /projects/aggregate: the
+// projects POST /projects/search would match for Filters, counted per
+// GroupBy value. Filters' pagination and sort are not used. A project with
+// no value for the grouping (no owner, status or region) counts in
+// AggregateResponse.OthersCount, never in a bucket. Postgres data sources only.
+type AggregateProjectsRequest struct {
+	Filters SearchProjectsRequest `json:"filters"`
+	// GroupBy is one of the ProjectGroupBy* values.
+	GroupBy string `json:"groupBy"`
+	// MaxGroups caps the buckets returned (largest first); the rest fold into
+	// OthersCount. Optional, default 10, at most 50.
+	MaxGroups int `json:"maxGroups,omitempty"`
 }
 
 // ProjectSearchAccountRef is the account reference embedded in a project
@@ -1828,6 +1940,14 @@ type ProjectView struct {
 	// populated on GetProjectByID; added here so an account-scoped search
 	// doesn't need one GetProjectByID call per project just to know this.
 	GoLiveDate *time.Time `json:"goLiveDate"`
+	// GoLivePlanDate, OnboardingExpiryDate, OnboardingStartDate and
+	// ProductionReadinessCompletionDate are the project's other onboarding
+	// dates, as on ProjectDetailsView. Populated on Postgres data sources
+	// only; the legacy data source's project search carries none of them (nil).
+	GoLivePlanDate                    *time.Time `json:"goLivePlanDate"`
+	OnboardingExpiryDate              *time.Time `json:"onboardingExpiryDate"`
+	OnboardingStartDate               *time.Time `json:"onboardingStartDate"`
+	ProductionReadinessCompletionDate *time.Time `json:"productionReadinessCompletionDate"`
 	// VerificationEnabled mirrors ProjectDetailsView's own field of the same
 	// name -- see domain.Project.VerificationEnabled's own doc comment.
 	// Previously selected by SearchProjects into the internal Project
@@ -1864,6 +1984,9 @@ type Opportunity struct {
 	EulaVersionDecimal *string    `json:"eulaVersionDecimal"`
 	// Stage is the opportunity's sales stage (e.g. "50 - Closed Won"), nil when absent.
 	Stage *string `json:"stage"`
+	// SfID is the Salesforce Opportunity Id (sf_opportunity.sf_id), nil when not
+	// linked and always nil on the ServiceNow data source.
+	SfID *string `json:"sfId"`
 }
 
 // SearchOpportunitiesRequest is the input for searching opportunities.
@@ -1930,6 +2053,9 @@ type ProjectOpportunityLink struct {
 	ID          string     `json:"id"`
 	Project     *EntityRef `json:"project"`
 	Opportunity *EntityRef `json:"opportunity"`
+	// SfID is the Salesforce Linked_Opportunity__c Id (sf_opportunity_link.link_sf_id),
+	// nil when not linked and always nil on the ServiceNow data source.
+	SfID *string `json:"sfId"`
 }
 
 // SearchProjectOpportunityLinksRequest is the input for searching project-opportunity links.
@@ -2714,6 +2840,9 @@ type CreateDeployedProductRequest struct {
 	// "write it where the data actually has a column, skip the mirror call
 	// entirely rather than send a field it would ignore or reject" precedent
 	// documented on patchCaseFieldsBundle's own four-of-nine mirrored fields.
+	// Omitted, the deployed product gets its project type's default
+	// (project_type.default_deployed_product_category, migration 0291), or no
+	// category when the type has none.
 	Category *string `json:"category,omitempty"`
 }
 
@@ -3070,6 +3199,12 @@ type UserReference struct {
 	ID    *string `json:"id"`
 	Email string  `json:"email"`
 	Name  string  `json:"name"`
+	// IsInternal is true when the person resolved to an INTERNAL-type user
+	// (WSO2 staff). Comment authors, and the creator and watch-list users of a
+	// case read from PostgreSQL, set it; the ServiceNow data source has no
+	// user_type on its case payload and omits it. Absent means "not known to be
+	// internal", never "known external".
+	IsInternal bool `json:"isInternal,omitempty"`
 }
 
 // NewUserReference builds a UserReference for an actor. Pass the user's id when
@@ -3343,6 +3478,22 @@ type ParsedCaseFilters struct {
 	WorkStates      []CaseWorkState
 	AssignedUserIDs []string
 	ProductNames    []string
+	// ProductVersions (productVersion in) keeps the cases whose deployed
+	// product has one of these versions, exactly as product_version records
+	// them ("4.3.0"). Only with ProductNames naming one product.
+	ProductVersions []string
+	// ExcludeProductNames (product notIn) keeps the cases whose deployed
+	// product's name is none of these, including cases without a deployed
+	// product. Inverse of ProductNames.
+	ExcludeProductNames []string
+	// Regions (region in) keeps the cases whose account's region
+	// (account.region, as the account page shows it) is one of these,
+	// ignoring case and surrounding spaces.
+	Regions []string
+	// ExcludeRegions (region notIn) keeps the cases whose account's region is
+	// none of these, including cases without an account or a region. Inverse
+	// of Regions.
+	ExcludeRegions []string
 	// ExcludeStates filters to cases whose state is NOT one of these values
 	// (optional). Inverse of States, and the two are independent: a request may
 	// carry either, both, or neither. Only the backing data source that models
@@ -3439,6 +3590,17 @@ type ParsedCaseFilters struct {
 	// OrGroups: see SearchCasesFilters.AnyOf doc comment. Each entry is one
 	// parsed, ANDed branch; branches are OR'd together by the SN adapter.
 	OrGroups []CaseFilterGroup
+
+	// EnteredStateLabels (stateEntered in) keeps the cases whose logged state
+	// history (work_item_activity "state" rows) has a change INTO one of these
+	// states, whatever the case's state is now, and EnteredStartDate /
+	// EnteredEndDate (stateEnteredOn gte / lte) bound when that change was
+	// logged. Each value is the state's display label, lower-cased, as the
+	// history records it ("waiting on wso2"). A case that entered a state
+	// several times matches once.
+	EnteredStateLabels []string
+	EnteredStartDate   *time.Time
+	EnteredEndDate     *time.Time
 }
 
 // CaseFilterGroup is one ANDed branch of a SearchCasesFilters.AnyOf entry.
@@ -3513,6 +3675,27 @@ type SearchCasesRequest struct {
 	// Rejected together with SkipTotal (there would be nothing left to
 	// compute); Postgres data source only.
 	CountOnly bool `json:"countOnly,omitempty"`
+	// ExcludeFields names response fields to leave out of every returned row,
+	// for a list that never shows them and would otherwise download them for
+	// nothing (a case description can be megabytes of rich text). Only
+	// SearchExcludeFieldDescription is supported; any other value is rejected.
+	// An excluded field comes back null, the same as a case with no value, and
+	// the Postgres data source does not read the column at all. Filtering on the
+	// field (searchQuery) is unaffected. Omitted or empty changes nothing.
+	ExcludeFields []string `json:"excludeFields,omitempty"`
+}
+
+// SearchExcludeFieldDescription is the one ExcludeFields value supported today.
+const SearchExcludeFieldDescription = "description"
+
+// ExcludesField reports whether name is listed in ExcludeFields.
+func (r SearchCasesRequest) ExcludesField(name string) bool {
+	for _, f := range r.ExcludeFields {
+		if f == name {
+			return true
+		}
+	}
+	return false
 }
 
 // AggregateCasesRequest is the input for the dedicated case aggregate
@@ -3895,6 +4078,28 @@ type UpdateCaseRequest struct {
 	// repository refuses a severity write on a service request without it, so no
 	// other path can reach that write. Never read from the request body.
 	InternalSeverityWrite bool `json:"-"`
+	// AdminReopen moves a closed case to any other state, bypassing the
+	// normal state-transition table (closed has no entry in either table in
+	// case_state_transitions.go -- it is otherwise terminal for every
+	// caller). Only honored when the case's current state is actually
+	// closed, the caller is internal (isInternalCaller in UpdateCase), AND
+	// the caller's own client id is the configured CSM portal backend's
+	// (CaseService.csmPortalClientID) -- isInternalCaller alone only
+	// distinguishes WSO2 staff from an external/customer caller, not an
+	// admin from any other internal user, so the client-id check is what
+	// actually ties this bypass to apps/csm-portal/backend's own, separate
+	// PermAdmin check, which is the only place the real "is this caller an
+	// admin" decision is made. apps/csm-portal/backend is the only intended
+	// source of this field -- it sets it itself, after its own PermAdmin
+	// check, and never forwards whatever a client sent for this key
+	// verbatim. Only true is meaningful; omit it rather than sending false.
+	AdminReopen *bool `json:"adminReopen,omitempty"`
+	// ReopenReason is an optional free-text note on why the case was
+	// reopened, stored only when AdminReopen moves it out of closed. It is
+	// write-only: never echoed in UpdateCaseResponse/UpdatedCase, never
+	// returned by any other read of the case, and never shown in any UI.
+	// Ignored unless AdminReopen is also true.
+	ReopenReason *string `json:"reopenReason,omitempty"`
 }
 
 // UpdateCaseResponse is the response for PATCH /cases/{id}.
@@ -4011,11 +4216,11 @@ type WatchListUser struct {
 	// read from a real work_item_watcher row: one of the case's project's
 	// account's five named stakeholders (technical owner, secondary
 	// technical owner, account manager, renewal account manager, and
-	// customer success manager -- a strictly larger set than
-	// AccountDefaultWatcherEmails' own four, which deliberately excludes the
-	// CSM from the default email audience; that is a decision about who
-	// gets emailed, not about who the account's stakeholders are). These
-	// five are never auto-persisted into work_item_watcher (see
+	// customer success manager -- the same five AccountDefaultWatcherEmails
+	// resolves into a case.* email's Recipients, plus, conditionally, the
+	// project's own onboarding owner during active onboarding, which is a
+	// project-level role and so is not one of this display's stakeholders).
+	// These five are never auto-persisted into work_item_watcher (see
 	// addRequestedWatchers' own doc comment) -- fetchCaseWatchers now adds
 	// them to every read, always, specifically so a caller can see every
 	// stakeholder associated with the case -- and this IS an enforcement
@@ -5511,6 +5716,7 @@ type SearchTimeCardsFilters struct {
 	ApproverID   *string         `json:"approverId,omitempty"`   // eligible approver (SN approver_list); their own cards are always excluded server-side
 	ApprovedByID *string         `json:"approvedById,omitempty"` // who actually approved (SN approved_by)
 	UserIDs      []string        `json:"userIds,omitempty"`      // match cards submitted by any of these users (OR semantics)
+	TeamIDs      []string        `json:"teamIds,omitempty"`      // match cards submitted by a current member (team_member) of any of these teams
 	StartDate    *string         `json:"startDate,omitempty"`
 	EndDate      *string         `json:"endDate,omitempty"`
 	States       []TimeCardState `json:"states,omitempty"`
@@ -5552,6 +5758,7 @@ const (
 	TimeCardGroupByUser    = "user"
 	TimeCardGroupByProject = "project"
 	TimeCardGroupByDay     = "day"
+	TimeCardGroupByTeam    = "team"
 )
 
 // Time card aggregate measures (AggregateTimeCardsRequest.Measure): what the
@@ -5575,6 +5782,10 @@ const MaxTimeCardAggregateDays = 31
 // MaxTimeCardAggregateDays (both inclusive), and returns one bucket per day of
 // that window in date order, including days with no cards; MaxGroups and
 // Measure do not apply to it.
+// "team" requires Filters.TeamIDs and returns one bucket per one of those
+// teams (keyed by its id, labelled with its name, a team with no cards at
+// zero): the cards of its current members, so an engineer in two of the teams
+// counts in both, and the totals are the buckets' sums.
 // Every other grouping returns the top MaxGroups buckets (default 10) ranked
 // by Measure ("count", the default, or "minutes"), the rest folded into
 // OthersCount / OthersMinutes.
@@ -6274,6 +6485,10 @@ type SearchTeamsResponse struct {
 type TeamChatWebhook struct {
 	Name           string `json:"name"`
 	ChatWebhookURL string `json:"chatWebhookUrl"`
+	// Key is the team's key (team.key): csm-notification-service keys an
+	// incident's SRE team SLA space by it, the key the SRE ladder resolves an
+	// assignment group to. Additive; case routing still reads Name.
+	Key string `json:"key,omitempty"`
 }
 
 // ListTeamChatWebhooksResponse is the response for GET /teams/chat-webhooks
@@ -6282,6 +6497,25 @@ type TeamChatWebhook struct {
 // that team's Chat space.
 type ListTeamChatWebhooksResponse struct {
 	Teams []TeamChatWebhook `json:"teams"`
+}
+
+// TeamGroupEmail is one team's own configured notification mailbox
+// (team.group_email, migration 0117), keyed by team.key (migration 0152)
+// rather than name -- a caller like csm-notification-service looks this up
+// by a specific team's stable handle (e.g. "americas_cre_team"), not by its
+// possibly-changing display name.
+type TeamGroupEmail struct {
+	Key        string `json:"key"`
+	GroupEmail string `json:"groupEmail"`
+}
+
+// ListTeamGroupEmailsResponse is the response for GET /teams/group-emails --
+// internal-caller-only (see TeamService.ListGroupEmails), same posture as
+// GET /teams/chat-webhooks even though a group email is less sensitive than
+// a webhook URL: this is still routing data for an internal notification
+// feature, not something meant for general consumption.
+type ListTeamGroupEmailsResponse struct {
+	Teams []TeamGroupEmail `json:"teams"`
 }
 
 // TeamDetail is the response for GET /teams/{id} -- the same id/name/type
@@ -8566,6 +8800,11 @@ type CaseEscalationHistory struct {
 	// the account has no CRE team, the team has no lead, or the data source
 	// cannot resolve them.
 	TeamLeads []EscalationNotifiedUser `json:"teamLeads"`
+	// Deescalators are the active internal users an admin has named as
+	// allowed to de-escalate any case (role case_deescalator), besides the
+	// case's own team leads. Always present, an empty array when none is
+	// named or the data source cannot resolve them.
+	Deescalators []EscalationNotifiedUser `json:"deescalators"`
 }
 
 // --- case-grouped time cards (ServiceNow data source only) ---
@@ -8908,7 +9147,16 @@ type CreateSNWritebackFailureRequest struct {
 // same wire vocabulary integrations/csm-notification-service's own
 // clockType handling already expects.
 type SLAStatus struct {
-	CaseID                 string  `json:"caseId"`
+	CaseID string `json:"caseId"`
+	// ID is this exact "sla" row's own primary key -- added so a caller
+	// that remembers it (csm-notification-service's own Redis-held
+	// ClockMeta) can later ask GetClockState for THIS SPECIFIC row again,
+	// rather than "whichever row is most recently started" for (CaseID,
+	// ClockType), which is ambiguous whenever two policies both have a
+	// genuinely open clock on the same target at once -- see
+	// SLAStatusRepository.GetClockState's own doc comment for the full
+	// reasoning this closes.
+	ID                     string  `json:"id,omitempty"`
 	ClockType              string  `json:"clockType"`
 	BusinessElapsedPercent float64 `json:"businessElapsedPercent"`
 	// HasBreached mirrors sla.has_breached, ServiceNow's own verdict — not
@@ -8966,7 +9214,16 @@ type SLAStatus struct {
 	WSO2CaseID string `json:"wso2CaseId,omitempty"`
 	CaseTitle  string `json:"caseTitle,omitempty"`
 	CaseType   string `json:"caseType,omitempty"`
-	Product    string `json:"product,omitempty"`
+	// EngagementType mirrors CaseCreatedPayload.EngagementType's own
+	// convention (engagement.engagement_type, lowercased, e.g. "migration";
+	// "" for every non-engagement case-like type) -- exists so
+	// csm-notification-service's startup reconciliation (Engine.Reconcile,
+	// GetActiveCSMSLAClocks) can rebuild a clock's Redis-held EngagementType
+	// from this same durable source instead of silently dropping it to ""
+	// on every restart, the identical reasoning CaseType itself already has
+	// here.
+	EngagementType string `json:"engagementType,omitempty"`
+	Product        string `json:"product,omitempty"`
 	// Team is the case's account's CRE team display name (account.cre_team_id
 	// joined to "group") -- "" when the case has no account, or the account
 	// has no CRE team assigned.
@@ -9143,7 +9400,14 @@ type SLAStatusFilters struct {
 type SLAClockState struct {
 	// Found is false, with every other field at its zero value, when no
 	// "sla" row exists at all for the requested (work item, target, source).
-	Found       bool       `json:"found"`
+	Found bool `json:"found"`
+	// ID is this exact "sla" row's own primary key, the same column
+	// SLAStatus.ID exposes -- a caller that already knows which specific
+	// row it means (via GetClockState's own slaID parameter) gets it back
+	// unchanged here; a caller that let this method pick "whichever row
+	// is most recently started" gets whichever row that turned out to be,
+	// so it can remember it for next time.
+	ID          string     `json:"id,omitempty"`
 	IsActive    bool       `json:"isActive"`
 	Stage       string     `json:"stage"`
 	HasBreached bool       `json:"hasBreached"`
@@ -9218,6 +9482,38 @@ type SLAClockState struct {
 	AssigneeEmail string `json:"assigneeEmail,omitempty"`
 	TeamEmail     string `json:"teamEmail,omitempty"`
 	TeamLeadName  string `json:"teamLeadName,omitempty"`
+	// ProjectOnboardingStatus/IsEvaluationAccount mirror SLAStatus's own
+	// fields of the same name and the same resolution (project.onboarding_status,
+	// project_type.name = "Evaluation Subscription") -- added so
+	// csm-notification-service's SLA breach Chat-alert routing can read real
+	// team/onboarding/evaluation facts from this same call (GetClockState,
+	// made right before sending a breach alert) instead of the hardcoded
+	// false/"" it used to pass to chataudience.Resolve, now that
+	// case.created no longer carries either fact itself.
+	ProjectOnboardingStatus string `json:"projectOnboardingStatus,omitempty"`
+	IsEvaluationAccount     bool   `json:"isEvaluationAccount,omitempty"`
+	// OnboardingTeamEmail is the Customer Onboarding team's own group_email
+	// (team.key = "customer_onboarding_team"), populated only when
+	// ProjectOnboardingStatus is IN_PROGRESS/NOT_STARTED -- "" otherwise,
+	// including when that team has no group_email configured. TeamEmail
+	// above is always the case's real CRE team, never swapped for this one
+	// -- csm-notification-service's breach email is meant to reach BOTH
+	// inboxes for an onboarding-stage case (the team actually working the
+	// case, and whoever is running the onboarding), not one in place of the
+	// other, so it sends to TeamEmail and OnboardingTeamEmail together
+	// rather than this service picking one.
+	OnboardingTeamEmail string `json:"onboardingTeamEmail,omitempty"`
+	// AssignmentGroupName is an incident's assignment group as it is now
+	// (empty for every other work item type): csm-notification-service routes
+	// an incident's SLA alert by it, so a reassigned incident alerts its new
+	// group, whose group_email/manager TeamEmail/TeamLeadName already carry.
+	AssignmentGroupName string `json:"assignmentGroupName,omitempty"`
+	// AssignmentGroupTeamKey is the key of the team whose id the incident's
+	// current assignment group has (empty when none, and for every other
+	// type): a specialist handoff escalates an incident to its SME team's
+	// group, which shares that team's id (EnsureTeamGroups), so an incident
+	// escalated to an SME team names that team here.
+	AssignmentGroupTeamKey string `json:"assignmentGroupTeamKey,omitempty"`
 }
 
 // SLADurationPolicyItem is one (severity, clockType) duration row, computed

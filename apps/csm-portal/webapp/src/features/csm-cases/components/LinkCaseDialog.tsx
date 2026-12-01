@@ -38,6 +38,7 @@ import {
 } from "@features/csm-cases/api/useQuickCaseSearch";
 import SeverityChip from "@components/SeverityChip";
 import StateChip from "@components/StateChip";
+import { stripStaffNameMarker } from "@utils/staffNameMarker";
 
 export type CaseLinkType = "parent" | "related";
 
@@ -49,6 +50,13 @@ interface LinkCaseDialogProps {
   onClose: () => void;
   /** Link the current case to `targetCaseId` as either its parent or a related case. */
   onLink: (targetCaseId: string, linkType: CaseLinkType) => void;
+  /**
+   * Why the current ticket can't have a related case, when it can't. Only a case
+   * keeps one (the backend refuses `relatedCaseId` on a service request,
+   * engagement, security report or announcement), so for those the option is
+   * shown disabled with this reason. Undefined: both options are offered.
+   */
+  relatedUnavailableReason?: string;
 }
 
 /**
@@ -75,6 +83,7 @@ export default function LinkCaseDialog({
   isLinking,
   onClose,
   onLink,
+  relatedUnavailableReason,
 }: LinkCaseDialogProps): JSX.Element {
   const [linkType, setLinkType] = useState<CaseLinkType>("parent");
   const [input, setInput] = useState("");
@@ -166,8 +175,17 @@ export default function LinkCaseDialog({
             />
             <FormControlLabel
               value="related"
-              disabled={isLinking}
-              control={<Radio size="small" />}
+              disabled={isLinking || !!relatedUnavailableReason}
+              control={
+                <Radio
+                  size="small"
+                  inputProps={
+                    relatedUnavailableReason
+                      ? { "aria-describedby": "link-case-related-unavailable" }
+                      : undefined
+                  }
+                />
+              }
               label="As related case"
             />
           </RadioGroup>
@@ -176,6 +194,15 @@ export default function LinkCaseDialog({
               ? "The hierarchical major-case/child-case relationship — this case can't close while it has open children linked this way."
               : "A looser cross-link; not subject to the child-case close restriction."}
           </Typography>
+          {relatedUnavailableReason && (
+            <Typography
+              id="link-case-related-unavailable"
+              variant="caption"
+              color="text.secondary"
+            >
+              {relatedUnavailableReason}
+            </Typography>
+          )}
 
           {selected ? (
             // Confirm-before-committing panel — same shape as
@@ -207,7 +234,7 @@ export default function LinkCaseDialog({
                   <StateChip state={selected.state} />
                   {selected.assigneeName && (
                     <Typography variant="caption" color="text.secondary" noWrap>
-                      {selected.assigneeName}
+                      {stripStaffNameMarker(selected.assigneeName)}
                     </Typography>
                   )}
                 </Box>

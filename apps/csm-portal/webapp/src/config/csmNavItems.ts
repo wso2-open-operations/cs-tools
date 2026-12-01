@@ -17,8 +17,11 @@
 import {
   AlertOctagon,
   AlertTriangle,
+  ArrowUpRight,
   Award,
   BarChart3,
+  BellOff,
+  BellRing,
   Briefcase,
   BookOpen,
   Bug,
@@ -57,7 +60,7 @@ import type { PortalAccess } from "@context/current-user/portalAccess";
  * visibility state.
  */
 import { PLG_NAV_SECTION } from "@features/plg/config/plgNavItems";
-import { PRODUCTS_NAV_SECTION } from "@features/csm-products/config/productsNavItems";
+import { PRODUCT_CATALOG_NAV_NODE } from "@features/csm-products/config/productsNavItems";
 
 export interface CsmNavNode {
   /**
@@ -118,7 +121,27 @@ export interface CsmNavNode {
    */
   views?: CsmNavViews;
   icon?: ComponentType<{ size?: number | string }>;
+  /**
+   * A section's tabs. A query-param tab (`tab` set) may itself have children
+   * that are query-param tabs too: sub-tabs. A sub-tab is a tab of the same
+   * section in every respect (its own `?tab=` value and path segment, see
+   * {@link withSubTabs}); only the sidebar shows it differently, indented
+   * under its parent tab while either one is the current page. It sits under
+   * its parent for the feature overrides and `requires` too, so hiding the
+   * parent hides it. One level only.
+   */
   children?: CsmNavNode[];
+}
+
+/**
+ * `tabs` with each one's sub-tabs (see {@link CsmNavNode.children}) right after
+ * it: the full, flat tab set of a section, in nav order.
+ */
+export function withSubTabs(tabs: readonly CsmNavNode[]): CsmNavNode[] {
+  return tabs.flatMap((tab) => [
+    tab,
+    ...(tab.tab ? (tab.children ?? []).filter((child) => Boolean(child.tab)) : []),
+  ]);
 }
 
 /** See {@link CsmNavNode.views}. */
@@ -271,6 +294,26 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         tab: "incidents",
         routes: ["/operations/incidents", "/operations/incident-tasks"],
         icon: AlertTriangle,
+        // A sub-tab: its own page in the section's tab set (`/operations/alerts`),
+        // shown in the sidebar indented under Incidents. See `CsmNavNode.children`.
+        children: [
+          {
+            id: "operations.incidents.alerts",
+            label: "Alerts",
+            href: "/operations?tab=alerts",
+            tab: "alerts",
+            routes: ["/operations/alerts"],
+            icon: BellRing,
+          },
+        ],
+      },
+      {
+        id: "operations.alert-mute-rules",
+        label: "Alert mute rules",
+        href: "/operations?tab=alert_mute_rules",
+        tab: "alert_mute_rules",
+        routes: ["/operations/alert-mute-rules"],
+        icon: BellOff,
       },
       {
         id: "operations.problems",
@@ -327,7 +370,21 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "Security reports",
         href: "/security-center?tab=security_reports",
         tab: "security_reports",
-        routes: ["/security-center/reports"],
+        // "/security-center/reports" is this tab's own create route
+        // (/security-center/reports/new); "/security-center/security-reports"
+        // is a security_report_analysis case's detail route
+        // (caseTypeDetailBasePath, CaseDetailRouteSync) -- a different
+        // literal segment, not a typo of the first. `requires` is this
+        // node's own, narrower than the section's `canUseSecurityCenter`,
+        // so a viewer (who holds canViewSecurityReportCases but not
+        // canUseSecurityCenter, same split PermViewSecurityReportCases /
+        // PermViewSecurityCenter draws backend-side) can open a security
+        // report case clicked from the Work Items list without that also
+        // reaching the Security Center section's own tab strip, which is
+        // reached through a different pathname ("/security-center" itself)
+        // this node contributes no route prefix for.
+        routes: ["/security-center/reports", "/security-center/security-reports"],
+        requires: "canViewSecurityReportCases",
         icon: FileWarning,
       },
       {
@@ -406,10 +463,6 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
       },
     ],
   },
-  // The product catalogue behind the public Support Matrix and Release
-  // Matrix. Declared in features/csm-products/config/productsNavItems, like
-  // PLG below.
-  PRODUCTS_NAV_SECTION,
   // PLG Customer Success Portal. Declared in
   // features/plg/config/plgNavItems so a change to PLG's pages does not
   // touch this file. Hide the whole section with
@@ -480,14 +533,19 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     id: "admin",
     label: "Settings",
     href: "/admin",
-    // cs_engineer/admin only -- see canViewSettings's own doc comment.
-    requires: "canViewSettings",
+    // cs_engineer/admin, plus catalogue managers -- see
+    // canViewSettingsSection's own doc comment. Every tab but Product
+    // catalogue keeps the narrower canViewSettings (or isAdmin) on its own
+    // node, so a manager who is not a CS engineer sees the catalogue alone.
+    requires: "canViewSettingsSection",
     icon: Settings,
     children: [
       {
         id: "admin.user-management",
         label: "User management",
         href: "/admin/user-management",
+        // cs_engineer/admin only -- see canViewSettings's own doc comment.
+        requires: "canViewSettings",
         children: [
           {
             id: "admin.user-management.users",
@@ -512,6 +570,15 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
             label: "Teams",
             href: "/admin/user-management/teams",
             icon: Building2,
+          },
+          // Admin only (a real backend action, PermAdmin): who may de-escalate
+          // any case besides the leads of the case's own ABT team.
+          {
+            id: "admin.user-management.escalation-access",
+            label: "Escalation access",
+            href: "/admin/user-management/escalation-access",
+            icon: ArrowUpRight,
+            requires: "isAdmin",
           },
           // Routes to a placeholder that already names its backend blocker, so
           // it renders itself rather than the generic WIP page.
@@ -538,6 +605,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         id: "admin.dashboards",
         label: "Dashboards",
         href: "/admin/dashboards",
+        requires: "canViewSettings",
       },
       // Settings is also open to a CS engineer. This tab is admin only, so
       // the sidebar and Quick-nav hide it the same way the Settings tabs do.
@@ -559,6 +627,9 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         icon: RefreshCw,
         requires: "isAdmin",
       },
+      // The product catalogue behind the public Support Matrix and Release
+      // Matrix. Declared in features/csm-products/config/productsNavItems.
+      PRODUCT_CATALOG_NAV_NODE,
     ],
   },
   {
@@ -612,9 +683,10 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
       { id: "help.customers", label: "Customers", href: "/help#customers" },
       {
         id: "help.products",
-        label: "Products",
+        label: "Product catalogue",
         href: "/help#products",
-        requires: "canViewStaffSections",
+        // Follows the page it documents: catalogue managers only.
+        requires: "canManageProductCatalog",
       },
       {
         id: "help.people-access",
@@ -717,8 +789,8 @@ export interface CsmNavMatch {
  *
  * On a length tie, the later match wins (`>=`, not `>`) — `flattenNavNodes`
  * yields parents before their children, and a section whose `href` is just an
- * alias for its own landing child (e.g. "plg"'s href and "plg.dashboard"'s
- * href are both "/plg/dashboard", since the section has no dedicated landing
+ * alias for its own landing child (e.g. "plg"'s href and "plg.overview"'s
+ * href are both "/plg/overview", since the section has no dedicated landing
  * page of its own) would otherwise have the parent win a same-length tie
  * against the more specific child it's aliasing — surfacing as the child
  * never being the one reported active for its own path.
@@ -756,7 +828,7 @@ export function navTabForSearch(
 ): CsmNavNode | undefined {
   const tab = new URLSearchParams(search).get("tab");
   if (!tab) return undefined;
-  return node.children?.find((child) => child.tab === tab);
+  return withSubTabs(node.children ?? []).find((child) => child.tab === tab);
 }
 
 /**

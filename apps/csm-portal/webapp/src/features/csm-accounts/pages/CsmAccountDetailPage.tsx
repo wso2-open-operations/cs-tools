@@ -38,6 +38,7 @@ import { useGetAccount } from "@features/csm-accounts/api/useGetAccount";
 import { usePatchAccountTeams } from "@features/csm-accounts/api/usePatchAccountTeams";
 import EditAccountTeamsDialog from "@features/csm-accounts/components/EditAccountTeamsDialog";
 import { useGetUsersMe } from "@features/settings/api/useGetUsersMe";
+import { formatOnboardingPackagePrice } from "@features/csm-projects/utils/onboardingPackagePrice";
 import {
   getDeactivationState,
   resolveAccountTier,
@@ -463,8 +464,16 @@ export default function CsmAccountDetailPage(): JSX.Element {
           <MetaCell label="Renewal Account Manager">
             <Typography variant="body2">{a.renewalAccountManager?.name ?? "—"}</Typography>
           </MetaCell>
+          {a.customerSuccessManager?.name && (
+            <MetaCell label="Customer Success Manager">
+              <Typography variant="body2">{a.customerSuccessManager.name}</Typography>
+            </MetaCell>
+          )}
           <MetaCell label="Technical Owner">
             <Typography variant="body2">{a.technicalOwner?.name ?? "—"}</Typography>
+          </MetaCell>
+          <MetaCell label="Account ARR">
+            <Typography variant="body2">{formatOnboardingPackagePrice(a.arr)}</Typography>
           </MetaCell>
           <MetaCell label="CRE / SRE team">
             <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.5 }}>

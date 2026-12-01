@@ -32,6 +32,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/eventbus"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/handler"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/holidays"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/salesentity"
@@ -180,6 +181,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 				Broker:           cfg.EventHubBroker,
 				ConnectionString: cfg.EventHubConnectionString,
 				Topic:            cfg.EventHubTopic,
+				// incident.created (and every case event) is published inside the request or the alert processor's
+				// decision; kafka-go's default would hold each one for a second.
+				BatchTimeout: eventbus.PromptBatchTimeout,
 			}),
 			eventPublishFailureSvc,
 		)
@@ -217,6 +221,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 				Broker:           cfg.EventHubBroker,
 				ConnectionString: cfg.EventHubConnectionString,
 				Topic:            cfg.IncidentEventHubTopic,
+				BatchTimeout:     eventbus.PromptBatchTimeout,
 			}),
 			eventPublishFailureSvc,
 		)
@@ -357,6 +362,13 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// only in Postgres, so its routes are registered only when a pool is
 	// configured.
 	var scheduleHandler *handler.ScheduleHandler
+	// The Team Schedule's public holidays (migration 0283): the roster reads
+	// the stored copy; a daily refresh fills it from the calendar-events and
+	// employee services when those connections are configured.
+	var publicHolidayHandler *handler.PublicHolidayHandler
+	// Working on a public holiday (CRE, migration 0283): the Public holiday
+	// tags, the teams' confirmations and the reminders.
+	var holidayAvailabilityHandler *handler.HolidayAvailabilityHandler
 	// Customer engagement allocations for the CSM Allocations page: Postgres-only,
 	// internal staff only.
 	var engagementAllocationViewHandler *handler.EngagementAllocationViewHandler
@@ -364,6 +376,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// rest of the Team Schedule.
 	var rotaGenerateHandler *handler.RotaGenerateHandler
 	var rotaAccessHandler *handler.RotaAccessHandler
+	// Who may de-escalate any case; set once the database is available.
+	var caseEscalationAccessHandler *handler.CaseEscalationAccessHandler
 	var scheduleReminderHandler *handler.ScheduleReminderHandler
 	var rotaReminderSettingsHandler *handler.RotaReminderSettingsHandler
 	var rotaReminderRequestHandler *handler.RotaReminderRequestHandler
@@ -373,7 +387,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var pagingChainHandler *handler.PagingChainHandler
 	var caseAlertSettingsHandler *handler.CaseAlertSettingsHandler
 	var migrationCaseReportHandler *handler.MigrationCaseReportHandler
+	var deprecatedProductUsageReportHandler *handler.DeprecatedProductUsageReportHandler
 	var longOpenCaseReportHandler *handler.LongOpenCaseReportHandler
+	var mttrReportHandler *handler.MTTRReportHandler
 	var runbookHandler *handler.RunbookHandler
 	// standardChangeHandler serves the standard change catalogue and its proposals
 	// (migration 0252); Postgres only. standardChangeRepo is also what the change
@@ -383,6 +399,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var portalBannerHandler *handler.PortalBannerHandler
 	var productCatalogHandler *handler.ProductCatalogHandler
 	var productRegressionReportHandler *handler.ProductRegressionReportHandler
+	var eolProductUsageReportHandler *handler.EolProductUsageReportHandler
+	var slaBreachReportHandler *handler.SLABreachReportHandler
 	// runbookRepo stays a nil interface without a pool, so no incident service gets a catalog.
 	var runbookRepo repository.RunbookRepository
 
@@ -393,7 +411,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var customerHealthHandler *handler.CustomerHealthHandler
 
 	accountRepo := repository.NewAccountRepository(repository.NewScoped(db))
-	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo))
+	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo, accessSvc))
 
 	// teamHandler has no ServiceNow-backed counterpart to switch on — see
 	// TeamService's own doc comment for why this is a new capability, not a
@@ -448,6 +466,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// admin resync compares and overwrites through those same ingests, so a
 	// component whose ingest flag is off reports "skipped".
 	var salesforceResyncHandler *handler.SalesforceResyncHandler
+	// salesforceAccountRefreshHandler is set when the Account ingest is on.
+	var salesforceAccountRefreshHandler *handler.SalesforceAccountRefreshHandler
 	// membershipRegistrationHandler and projectContactSyncHandler both need
 	// the very same membership-ingest-enabled SalesforceEventService this
 	// block builds, so all three are wired together rather than side by side.
@@ -461,6 +481,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// the WaitGroup at zero, so the wait returns at once.
 	ingestRetryCtx, stopIngestRetry := context.WithCancel(context.Background())
 	var ingestRetryWG sync.WaitGroup
+	// The SRE alert pipeline (alert_pipeline.go), in hybrid and v2; closePublishers stops it first.
+	stopAlertPipeline := func() {}
 
 	// snWritebackDispatcher is the single shared SNWritebackDispatcher for
 	// every DATA_SOURCE=postgres-servicenow-dual-write best-effort mirror
@@ -520,6 +542,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			States:   repository.NewSalesforceIngestStateRepository(db),
 			Projects: projectIngestRepo,
 			Owners:   owners,
+		}
+		// The Account refresh (the primary partner backfill) writes accounts
+		// with the duplicate guard off, so it exists only while the Account
+		// ingest is on; it needs none of the other families.
+		if accountIngestRepo != nil {
+			base := service.NewSalesforceEventService(accountIngestRepo, salesEntityClient, ingestSupport)
+			if refresher, ok := base.(service.AccountRefresher); ok {
+				salesforceAccountRefreshHandler = handler.NewSalesforceAccountRefreshHandler(service.NewAccountRefreshService(refresher, accessSvc))
+			}
 		}
 		// The Project branch is update-only unless its insert switch is on
 		// too (csm-sync-service still inserts project rows until cutover).
@@ -617,6 +648,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 				Notify:          projectEventPublisher != nil,
 				DryRun:          cfg.ACPReopenDryRun,
 				TestProjectSfID: cfg.ACPReopenTestProjectSfID,
+				InternalDomains: cfg.ACPInternalEmailDomains,
 			}
 			// Dual-write: copy each reopen to the previous system, as PATCH
 			// /projects/{id} copies ACP's suspension.
@@ -860,7 +892,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.WithServiceNowGithubCases(githubSync, service.NewSNGithubCases(serviceNowIntegrationServiceClient))
 			slog.Info("github: service requests from issues are created in ServiceNow first (dual-write)")
 		} else if cfg.DataSource == config.DataSourcePostgresServiceNowDualWrite {
-			slog.Info("github: service requests from issues are written to Postgres only and numbered SR-GH-<n> (GITHUB_SR_SERVICENOW_FIRST is off)")
+			slog.Info("github: service requests from issues are written to Postgres only and numbered natively, SR-GH-<n> only when the repository has no project (GITHUB_SR_SERVICENOW_FIRST is off)")
 		}
 	}
 
@@ -1308,9 +1340,52 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		announcementRequestHandler = handler.NewAnnouncementRequestHandler(
 			service.NewAnnouncementRequestService(repository.NewAnnouncementRequestRepository(db), activeCaseSvc, accessSvc),
 		)
-		scheduleHandler = handler.NewScheduleHandler(
-			service.WithScheduleAdminRoles(service.NewScheduleService(repository.NewScheduleRepository(db), accessSvc), cfg.AuthAdminRoles),
-		)
+		scheduleSvc := service.WithScheduleAdminRoles(service.NewScheduleService(repository.NewScheduleRepository(db), accessSvc), cfg.AuthAdminRoles)
+		scheduleHandler = handler.NewScheduleHandler(scheduleSvc)
+		// Keep both nil interfaces when unconfigured: a nil *Client stored in
+		// the interface would make the service think it has a source.
+		var holidayCalendar service.HolidayCalendar
+		if cfg.HolidayCalendarConfigured() {
+			holidayCalendar = holidays.NewCalendarClient(cfg.HolidayCalendarBaseURL, holidays.Credentials{
+				TokenURL: cfg.HolidayCalendarTokenURL, ClientID: cfg.HolidayCalendarClientID, ClientSecret: cfg.HolidayCalendarClientSecret,
+			})
+		}
+		var employeeLocations service.EmployeeLocations
+		if cfg.HREntityConfigured() {
+			employeeLocations = holidays.NewEmployeeClient(cfg.HREntityBaseURL, holidays.Credentials{
+				TokenURL: cfg.HREntityTokenURL, ClientID: cfg.HREntityClientID, ClientSecret: cfg.HREntityClientSecret,
+			})
+		}
+		publicHolidayRepo := repository.NewPublicHolidayRepository(db)
+		// Working on a public holiday (CRE): every refresh places the coming
+		// weeks' Public holiday tags; the leads mark who works by removing
+		// them and confirm the team. Whoever may change a team's rota may
+		// confirm it (the schedule service's own check).
+		rotaZone, zoneErr := time.LoadLocation("Asia/Colombo")
+		if zoneErr != nil {
+			rotaZone = time.UTC
+		}
+		holidayAvailabilitySvc := service.NewHolidayAvailabilityService(
+			repository.NewHolidayAvailabilityRepository(db), publicHolidayRepo, accessSvc,
+			service.RotaWriterCheck(scheduleSvc), rotaZone)
+		holidayAvailabilityHandler = handler.NewHolidayAvailabilityHandler(holidayAvailabilitySvc)
+		publicHolidaySvc := service.WithHolidayTagPlacer(
+			service.NewPublicHolidayService(publicHolidayRepo, accessSvc, holidayCalendar, employeeLocations),
+			holidayAvailabilitySvc)
+		publicHolidayHandler = handler.NewPublicHolidayHandler(publicHolidaySvc)
+		if holidayCalendar != nil || employeeLocations != nil {
+			// First run shortly after start, then daily. Stopped with the
+			// other background workers by closePublishers.
+			ingestRetryWG.Add(1)
+			go func() {
+				defer ingestRetryWG.Done()
+				service.RunPublicHolidayRefresh(ingestRetryCtx, publicHolidaySvc, 2*time.Minute, 24*time.Hour)
+			}()
+			slog.Info("team schedule public holidays: daily refresh enabled",
+				"calendar", holidayCalendar != nil, "employeeLocations", employeeLocations != nil)
+		} else {
+			slog.Warn("team schedule public holidays: HOLIDAY_CALENDAR_* and HR_ENTITY_* unset; no refresh runs, the roster shows only stored holidays")
+		}
 		engagementAllocationViewHandler = handler.NewEngagementAllocationViewHandler(
 			service.NewEngagementAllocationViewService(repository.NewEngagementAllocationViewRepository(db), accessSvc),
 		)
@@ -1430,6 +1505,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// The ABT team leads (who may de-escalate) live in Postgres team data
 		// whatever DATA_SOURCE is.
 		caseEscalationSvc = service.WithCaseTeamLeads(caseEscalationSvc, escalationRepo)
+		// Besides them, the people an admin named (role case_deescalator).
+		caseEscalationAccessRepo := repository.NewCaseEscalationAccessRepository(db)
+		caseEscalationSvc = service.WithCaseDeescalators(caseEscalationSvc, caseEscalationAccessRepo)
+		caseEscalationAccessHandler = handler.NewCaseEscalationAccessHandler(
+			service.NewCaseEscalationAccessService(caseEscalationAccessRepo, accessSvc, cfg.CSMPortalBackendClientID),
+		)
 	}
 	caseEscalationHandler := handler.NewCaseEscalationHandler(caseEscalationSvc)
 
@@ -1688,6 +1769,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 					AccountsTag:       cfg.MigrationCaseReportAccountsTag,
 					RecipientTeamKeys: cfg.MigrationCaseReportTeamKeys,
 				}))
+		// Monthly deprecated product usage report: customers running a
+		// product version whose support status is Deprecated in Primary
+		// Production, for the scheduled task that mails it to account
+		// managers and CS leadership. It reads deployed products from
+		// Postgres, so it is offered only when they are read from Postgres
+		// (UsageReadRoute): in any other mode the route is absent and the
+		// task fails loudly instead of mailing an incomplete report.
+		if cfg.UsageReadRoute() == config.UsageReadRoutePostgres {
+			deprecatedProductUsageReportHandler = handler.NewDeprecatedProductUsageReportHandler(
+				service.NewDeprecatedProductUsageReportService(
+					repository.NewDeprecatedProductUsageReportRepository(repository.NewScoped(db))))
+		}
 		// Long-open cases report: the cases still being worked on after a
 		// given age, in two tables by their project's onboarding status. It
 		// reads the Postgres case tables only, so it is not offered when cases
@@ -1703,6 +1796,14 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 						OpenBeforeYesterdayProjectTypes:        cfg.OpenBeforeYesterdayReportProjectTypes,
 						OpenBeforeYesterdayProductProjectTypes: cfg.OpenBeforeYesterdayReportProductProjectTypes,
 					}))
+			// MTTR report: average time from a case's creation to its last
+			// entry into Solution Proposed, by severity band (S1-S4, S1-S3,
+			// S1, S2, S3, S4) and trailing window (1/3/6/12 months), read
+			// from the Postgres case/work_item_activity tables only -- same
+			// reason as the long-open-cases report above.
+			mttrReportHandler = handler.NewMTTRReportHandler(
+				service.NewMTTRReportService(
+					repository.NewMTTRReportRepository(repository.NewScoped(db))))
 		}
 		// Runbooks: the alert-name to runbook catalog, matched against every new incident's subject.
 		runbookRepo = repository.NewRunbookRepository(db)
@@ -1735,6 +1836,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewProductRegressionReportService(
 				repository.NewProductRegressionReportRepository(repository.NewScoped(db)),
 				service.ProductRegressionReportConfig{Tag: cfg.ProductRegressionReportTag}))
+		// Monthly EOL product usage report: customers running a product
+		// version past its EOL date in Primary Production, for the scheduled
+		// task that mails it to account managers and CS leadership. Offered
+		// only when deployed products are read from Postgres, for the same
+		// reason as the deprecated product usage report above.
+		if cfg.UsageReadRoute() == config.UsageReadRoutePostgres {
+			eolProductUsageReportHandler = handler.NewEolProductUsageReportHandler(
+				service.NewEolProductUsageReportService(
+					repository.NewEolProductUsageReportRepository(repository.NewScoped(db))))
+		}
+		// Weekly SLA breach reports: the clocks that breached last week, under
+		// each report's own stage and onboarding-status filters, for the
+		// scheduled tasks that mail them.
+		slaBreachReportHandler = handler.NewSLABreachReportHandler(
+			service.NewSLABreachReportService(
+				repository.NewSLABreachReportRepository(repository.NewScoped(db))))
 		caseAlertSettingsHandler = handler.NewCaseAlertSettingsHandler(
 			service.NewCaseAlertSettingsService(repository.NewCaseAlertSettingsRepository(db), repository.NewPagingChainRepository(db), accessSvc,
 				service.CaseAlertSettingsConfig{
@@ -1769,6 +1886,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// just leaves such incidents unassigned.
 	activeIncidentSvc = service.WithIncidentDefaultService(activeIncidentSvc, cfg.IncidentDefaultServiceID)
 	activeIncidentSvc = service.WithIncidentExtraAssignmentGroups(activeIncidentSvc, cfg.IncidentExtraAssignmentGroupIDs)
+	// The SRE alert pipeline raises incidents through this same incident service, so an alert-born incident is
+	// assigned, published and given SLA clocks like one raised through POST /incidents.
+	if cfg.AlertConsumerEnabled() && db != nil {
+		stopAlertPipeline = startAlertPipeline(cfg, db, activeIncidentSvc)
+	} else if cfg.AlertQueuesWithoutPipeline() {
+		// Queues set up with the pipeline off look like a running pipeline that publishes nothing, so say why at startup.
+		slog.Warn("alert pipeline off: alert queues are configured but ALERTING_VERSION leaves the pipeline off, so they are not read and nothing is published to ALERT_EVENT_HUB_TOPIC; set ALERTING_VERSION to hybrid or v2 to run it",
+			"alertingVersion", cfg.AlertingVersion, "topic", cfg.AlertEventHubTopic)
+	}
 	if cfg.IncidentDefaultServiceID != "" && (db != nil || cfg.DataSource == config.DataSourceServiceNow) {
 		go service.CheckIncidentDefaultService(context.Background(), activeIncidentSvc, cfg.IncidentDefaultServiceID)
 	}
@@ -2125,6 +2251,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /salesforce/resync/preview", salesforceResyncHandler.Preview)
 		mux.HandleFunc("POST /salesforce/resync/apply", salesforceResyncHandler.Apply)
 	}
+	if salesforceAccountRefreshHandler != nil {
+		mux.HandleFunc("POST /salesforce/accounts/{sfId}/refresh", salesforceAccountRefreshHandler.Refresh)
+	}
 	if customerEngagementAllocationHandler != nil {
 		mux.HandleFunc("POST /customer-engagements/allocation-events", customerEngagementAllocationHandler.ProcessAllocationEvent)
 	}
@@ -2169,7 +2298,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /sla-engine/recalculate", slaStatusHandler.RequestRecalculation)
 	}
 	if caseSLARecalcHandler != nil {
-		mux.HandleFunc("POST /cases/{id}/sla/recalculate-pause", caseSLARecalcHandler.RecalculatePauseTotals)
+		mux.HandleFunc("POST /cases/{id}/sla/recalculate", caseSLARecalcHandler.RecalculatePauseTotals)
 	}
 	if slaDurationPolicyHandler != nil {
 		mux.HandleFunc("GET /sla-duration-policy", slaDurationPolicyHandler.ListSLADurationPolicy)
@@ -2217,6 +2346,17 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /team-schedule/absences/search", scheduleHandler.SearchScheduleAbsences)
 		mux.HandleFunc("POST /team-schedule/engagement-allocations/search", scheduleHandler.SearchScheduleEngagementAllocations)
 		mux.HandleFunc("GET /team-schedule/on-duty", scheduleHandler.GetScheduleOnDuty)
+	}
+	if publicHolidayHandler != nil {
+		mux.HandleFunc("POST /team-schedule/public-holidays/search", publicHolidayHandler.SearchPublicHolidays)
+		mux.HandleFunc("POST /team-schedule/public-holidays/refresh", serviceOnly(accessSvc, publicHolidayHandler.RefreshPublicHolidays))
+	}
+	if holidayAvailabilityHandler != nil {
+		mux.HandleFunc("POST /team-schedule/holiday-availability/search", holidayAvailabilityHandler.SearchHolidayAvailability)
+		mux.HandleFunc("PUT /team-schedule/holiday-availability/{teamKey}/{date}/confirmation", holidayAvailabilityHandler.ConfirmHolidayAvailability)
+		mux.HandleFunc("DELETE /team-schedule/holiday-availability/{teamKey}/{date}/confirmation", holidayAvailabilityHandler.WithdrawHolidayAvailability)
+		mux.HandleFunc("POST /team-schedule/holiday-availability/reminders/due", serviceOnly(accessSvc, holidayAvailabilityHandler.DueHolidayReminders))
+		mux.HandleFunc("PUT /team-schedule/holiday-availability/reminders/{teamKey}/{date}/{stage}", serviceOnly(accessSvc, holidayAvailabilityHandler.RecordHolidayReminder))
 	}
 	if teamMemberHandler != nil {
 		// Who holds which rank. The call-escalation ladder resolves four of its
@@ -2276,15 +2416,55 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// assigned to each migration; a customer token must never reach it.
 		mux.HandleFunc("GET /reports/migration-cases", internalOnly(accessSvc, migrationCaseReportHandler.GetMigrationCaseReport))
 	}
+	if deprecatedProductUsageReportHandler != nil {
+		// internalOnly: the report names customers and their deployments.
+		mux.HandleFunc("GET /reports/deprecated-product-usage", internalOnly(accessSvc, deprecatedProductUsageReportHandler.GetDeprecatedProductUsageReport))
+	}
 	if longOpenCaseReportHandler != nil {
 		// internalOnly: the report names customers' cases and who is
 		// assigned to each; a customer token must never reach it.
 		mux.HandleFunc("GET /reports/long-open-cases", internalOnly(accessSvc, longOpenCaseReportHandler.GetLongOpenCaseReport))
 	}
+	if mttrReportHandler != nil {
+		// internalOnly: an aggregate, but still an internal operational
+		// metric with no per-project/customer scoping concept -- same
+		// posture as the reports above.
+		mux.HandleFunc("GET /reports/mttr", internalOnly(accessSvc, mttrReportHandler.GetMTTRReport))
+	}
 	if productRegressionReportHandler != nil {
 		// internalOnly: the report names customers' cases and deployments; a
 		// customer token must never reach it.
 		mux.HandleFunc("GET /reports/product-regressions", internalOnly(accessSvc, productRegressionReportHandler.GetProductRegressionReport))
+	}
+	if eolProductUsageReportHandler != nil {
+		// internalOnly: the report names customers and their deployments.
+		mux.HandleFunc("GET /reports/eol-product-usage", internalOnly(accessSvc, eolProductUsageReportHandler.GetEolProductUsageReport))
+	}
+	if slaBreachReportHandler != nil {
+		// internalOnly, same reasoning as the regression report above: the
+		// report names customers' cases, accounts and assignees.
+		mux.HandleFunc("GET /reports/sla-breaches", internalOnly(accessSvc, slaBreachReportHandler.GetSLABreachReport))
+	}
+	// Alert mute rules (Operations > Alert mute rules, migration 0278): Postgres only. On the
+	// ServiceNow data source every route answers 400 (alert-core, through
+	// csm-integration-service, then mutes nothing). internalOnly: the rules
+	// name internal services and the staff who muted them.
+	var alertMuteRuleHandler *handler.AlertMuteRuleHandler
+	switch {
+	case cfg.DataSource == config.DataSourceServiceNow:
+		alertMuteRuleHandler = handler.NewAlertMuteRuleHandler(service.NewSNAlertMuteRuleService())
+	case db != nil:
+		alertMuteRuleHandler = handler.NewAlertMuteRuleHandler(service.NewAlertMuteRuleService(repository.NewAlertMuteRuleRepository(repository.NewScoped(db))))
+	}
+	if alertMuteRuleHandler != nil {
+		mux.HandleFunc("POST /alert-mute-rules/search", internalOnly(accessSvc, alertMuteRuleHandler.SearchAlertMuteRules))
+		mux.HandleFunc("GET /alert-mute-rules/active", internalOnly(accessSvc, alertMuteRuleHandler.GetActiveAlertMuteRules))
+		mux.HandleFunc("GET /alert-mute-rules/{id}", internalOnly(accessSvc, alertMuteRuleHandler.GetAlertMuteRule))
+		mux.HandleFunc("POST /alert-mute-rules", internalOnly(accessSvc, alertMuteRuleHandler.CreateAlertMuteRule))
+		mux.HandleFunc("PATCH /alert-mute-rules/{id}", internalOnly(accessSvc, alertMuteRuleHandler.UpdateAlertMuteRule))
+		mux.HandleFunc("POST /alert-mute-rules/{id}/extend", internalOnly(accessSvc, alertMuteRuleHandler.ExtendAlertMuteRule))
+		mux.HandleFunc("POST /alert-mute-rules/{id}/end", internalOnly(accessSvc, alertMuteRuleHandler.EndAlertMuteRule))
+		mux.HandleFunc("DELETE /alert-mute-rules/{id}", internalOnly(accessSvc, alertMuteRuleHandler.DeleteAlertMuteRule))
 	}
 	if runbookHandler != nil {
 		// Runbooks (Operations > Runbooks): internal callers only.
@@ -2371,6 +2551,13 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/absences/{id}", scheduleHandler.DeleteScheduleAbsence)
 		mux.HandleFunc("POST /team-schedule/absence-kinds", scheduleHandler.CreateScheduleAbsenceKind)
 		mux.HandleFunc("DELETE /team-schedule/absence-kinds/{code}", scheduleHandler.DeleteScheduleAbsenceKind)
+	}
+	if caseEscalationAccessHandler != nil {
+		// Who may de-escalate any case besides the case's team leads. The
+		// service requires a CSM admin's user token for all three.
+		mux.HandleFunc("GET /case-escalation-access/deescalators", caseEscalationAccessHandler.ListDeescalators)
+		mux.HandleFunc("PUT /case-escalation-access/deescalators/{userId}", caseEscalationAccessHandler.GrantDeescalator)
+		mux.HandleFunc("DELETE /case-escalation-access/deescalators/{userId}", caseEscalationAccessHandler.RevokeDeescalator)
 	}
 	if rotaAccessHandler != nil {
 		// Who holds a rota admin role or marks a team's rota, and changing
@@ -2526,6 +2713,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /teams/{id}/members", teamHandler.GetTeamMembers)
 		mux.HandleFunc("POST /teams/search", teamHandler.SearchTeams)
 		mux.HandleFunc("GET /teams/chat-webhooks", teamHandler.ListChatWebhooks)
+		mux.HandleFunc("GET /teams/group-emails", teamHandler.ListGroupEmails)
 		mux.HandleFunc("GET /teams/{id}", teamHandler.GetTeam)
 		mux.HandleFunc("PATCH /teams/{id}", teamHandler.UpdateTeam)
 		mux.HandleFunc("POST /teams/{id}/lead", teamHandler.AssignLead)
@@ -2544,6 +2732,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
 	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
+	// Counts per onboarding owner / status / region for dashboard widgets; the
+	// project table is Postgres, so the legacy data source has no aggregate.
+	if cfg.DataSource != config.DataSourceServiceNow && db != nil {
+		projectAggregateHandler := handler.NewProjectAggregateHandler(service.NewProjectAggregateService(repository.NewProjectAggregateRepository(repository.NewScoped(db)), accessSvc))
+		mux.HandleFunc("POST /projects/aggregate", projectAggregateHandler.AggregateProjects)
+	}
 	// Product-consumption provisioning state, internal callers only: the status
 	// carries the project's client secret and HMAC secret keys, and the update
 	// replaces them. The caller is the subscription service (its client id in
@@ -2785,6 +2979,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /incidents/autoclose", internalOnly(accessSvc, incidentAutocloseHandler.Autoclose))
 	mux.HandleFunc("GET /specialist-handoff-teams", internalOnly(accessSvc, incidentHandler.ListSpecialistHandoffTeams))
 
+	// SRE alerts the alert consumer stored (Operations > Alerts, migrations 0306 and 0308): Postgres
+	// only, read-only, and internal only twice over: internalOnly on the route and alert's own RLS.
+	// /sre-alerts, because /alerts/{id} is ServiceNow's incident alert.
+	if db != nil {
+		sreAlertHandler := handler.NewSreAlertHandler(service.NewSreAlertService(repository.NewSreAlertRepository(repository.NewScoped(db))))
+		mux.HandleFunc("POST /sre-alerts/search", internalOnly(accessSvc, sreAlertHandler.SearchSreAlerts))
+		mux.HandleFunc("GET /sre-alerts/facets", internalOnly(accessSvc, sreAlertHandler.GetSreAlertFacets))
+		mux.HandleFunc("GET /sre-alerts/{id}", internalOnly(accessSvc, sreAlertHandler.GetSreAlert))
+	}
+
 	// Postgres-backed, and deliberately separate from outageHandler above:
 	// that one is the ServiceNow-backed outage entity API, this is only the
 	// internal-stakeholder notification sweep. They will converge when the
@@ -2913,6 +3117,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// gone away. Cancelling its context also cancels the re-run's own
 	// context (retryOne derives from it), so the wait is short.
 	closePublishers := func() {
+		// First: an alert in flight may still be creating an incident, which publishes through the producers below.
+		stopAlertPipeline()
 		stopIngestRetry()
 		ingestRetryWG.Wait()
 		// The deferred-write consumers first: a write in flight finishes
@@ -2940,6 +3146,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		closeRedis()
 	}
 
+	// The audit log's upkeep (migration 0295), called by csm-scheduled-tasks, weekly by default.
+	// Off unless CSM_AUDIT_LOG_ENABLED=true: it needs the migration applied and
+	// EXECUTE on the audit_* functions for the application's database role.
+	if db != nil && cfg.AuditLogEnabled {
+		auditLogMaintenanceHandler := handler.NewAuditLogMaintenanceHandler(
+			service.NewAuditLogMaintenanceService(repository.NewAuditLogRepository(repository.NewScoped(db)), cfg.AuditLogMonthsAhead, cfg.AuditLogRetentionMonths))
+		mux.HandleFunc("POST /audit-log/maintenance", serviceOnly(accessSvc, auditLogMaintenanceHandler.Run))
+	}
+
 	// PLG Customer Success Portal. Every repository, service, handler and route
 	// it needs is in plg_routes.go — this is the only part of entity-service's
 	// own wiring the merge touches.
@@ -2951,7 +3166,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// query of every PLG request. Not registering means those paths 404, which
 	// is the truthful answer where PLG has no data to serve.
 	if db != nil {
-		registerPLGRoutes(mux, db)
+		registerPLGRoutes(mux, db, accessSvc)
 	}
 
 	return middleware.CorrelationID(

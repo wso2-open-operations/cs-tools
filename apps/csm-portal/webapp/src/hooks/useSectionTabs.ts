@@ -45,9 +45,10 @@ import {
 import {
   type FeatureState,
   enabledNavChildren,
+  enabledSectionTabs,
   featureState,
   isPreviewedOnly,
-  visibleNavChildren,
+  visibleSectionTabs,
 } from "@config/featureFlags";
 import { useFeaturePreviewOverrides } from "@config/featurePreview";
 import { useNavTransition } from "@hooks/useNavTransition";
@@ -103,7 +104,8 @@ function tabsFor(
 ): SectionTab[] {
   const section = navNodeById(sectionId);
   if (!section) return [];
-  return visibleNavChildren(section, access, previewOverrides).map((node) => ({
+  // Sub-tabs (Alerts under Incidents) are tabs of the section like any other.
+  return visibleSectionTabs(section, access, previewOverrides).map((node) => ({
     key: keyOf(node),
     label: node.label,
     state: featureState(node.id, access, previewOverrides),
@@ -189,7 +191,7 @@ export function firstEnabledPathTab(sectionId: string): string | undefined {
 export function enabledPathTabKeys(sectionId: string): string[] {
   const section = navNodeById(sectionId);
   if (!section) return [];
-  return enabledNavChildren(section).map(pathTabKey);
+  return enabledSectionTabs(section).map(pathTabKey);
 }
 
 /**
@@ -239,10 +241,24 @@ export function useRouteTabs(sectionId: string): SectionTabsState {
 /**
  * Where a section's index route should land: its first usable tab. Returns
  * `undefined` when every tab is restricted, leaving the caller to decide.
+ * Pass the caller's `access` (and preview overrides) so a tab their roles do
+ * not unlock is skipped, e.g. Settings for a catalogue manager who is not a
+ * CS engineer lands on Product catalogue, not on User management.
  */
-export function firstEnabledTabHref(sectionId: string): string | undefined {
+export function firstEnabledTabHref(
+  sectionId: string,
+  access?: PortalAccess,
+  previewOverrides?: Record<string, boolean>,
+): string | undefined {
   const section = navNodeById(sectionId);
-  return section ? enabledNavChildren(section)[0]?.href : undefined;
+  return section ? enabledNavChildren(section, access, previewOverrides)[0]?.href : undefined;
+}
+
+/** {@link firstEnabledTabHref} for the signed-in user. */
+export function useFirstEnabledTabHref(sectionId: string): string | undefined {
+  const access = usePortalAccess();
+  const { overrides: previewOverrides } = useFeaturePreviewOverrides(useSafeCurrentUserId());
+  return firstEnabledTabHref(sectionId, access, previewOverrides);
 }
 
 /**

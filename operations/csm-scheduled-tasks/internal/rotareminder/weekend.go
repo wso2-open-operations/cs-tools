@@ -36,13 +36,12 @@ const weekendKind = "weekend_notice"
 // SupportRota is another family's weekend turns, listed in the weekend summary
 // for information (Config.Support).
 type SupportRota struct {
-	// Family is the Team Schedule family read ("SRE").
+	// Family is the Team Schedule family read ("SRE"); the summary's column
+	// for it is "SRE Team".
 	Family string
-	// Title heads the block in the summary ("SRE Weekend Support").
-	Title string
-	// Rotations maps each shift code listed to its name in the Rotation
-	// Definitions table ("SRE_TZ3" -> "SRE Night (TZ3)"); a person's line
-	// shows the name up to its bracket. A code not here is not listed.
+	// Rotations maps each shift code listed to its name ("SRE_TZ3" -> "SRE
+	// Night (TZ3)"); the summary shows it up to its bracket. A code not here
+	// is not listed.
 	Rotations map[string]string
 }
 
@@ -51,7 +50,6 @@ type SupportRota struct {
 func SREWeekendSupport() SupportRota {
 	return SupportRota{
 		Family: "SRE",
-		Title:  "SRE Weekend Support",
 		Rotations: map[string]string{
 			"SRE_WE_TZ1": "SRE Weekend (TZ1 + TZ2)",
 			"SRE_TZ3":    "SRE Night (TZ3)",
@@ -94,7 +92,7 @@ func readSupport(ctx context.Context, rota RotaReader, cfg Config, sat, sun time
 	return out
 }
 
-// WeekendNotice returns the handler run every evening from Sunday to Thursday
+// WeekendNotice returns the handler run every morning from Monday to Thursday
 // for the coming weekend. Once the weekend is fully marked it sends the
 // summary and the invitations and records the send, after which it sends
 // nothing more; until then it asks the rota admins to finish the rota.
@@ -201,7 +199,7 @@ func weekend(ctx context.Context, rota RotaReader, store ReminderStore, sender E
 
 	var failed []failure
 	if len(gaps) > 0 && !final {
-		// Nothing goes to the rota until it is complete; the next evening's
+		// Nothing goes to the rota until it is complete; the next morning's
 		// run checks again. A failed admin email fails the run, which is
 		// retried until then.
 		adminErr := askRotaAdmins(ctx, store, sender, cfg, days, gaps, final)
@@ -347,7 +345,7 @@ func weekend(ctx context.Context, rota RotaReader, store ReminderStore, sender E
 		slog.InfoContext(ctx, "rota reminder: weekend test sent; not recorded", "weekend", period, "to", cfg.RedirectTo)
 	} else if err := store.RecordReminder(ctx, cfg.Family, weekendKind, period, invites, sentBy); err != nil {
 		// The emails went out; failing the run would send them again.
-		failed = append(failed, failure{label: "recording the send (the next evening may send it again)", err: err})
+		failed = append(failed, failure{label: "recording the send (the next morning may send it again)", err: err})
 	}
 	slog.InfoContext(ctx, "rota reminder: weekend sent", "weekend", period, "final", final,
 		"windows", len(pending), "invites", len(invites), "gaps", len(gaps), "failed", len(failed))

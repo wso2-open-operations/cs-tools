@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
@@ -166,6 +167,51 @@ func TestGetProjectMetadata(t *testing.T) {
 	})
 }
 
+func TestAggregateProjects(t *testing.T) {
+	t.Run("requires authenticated user", func(t *testing.T) {
+		h := NewProjectHandler(&mockEntityProjectClient{})
+		w := httptest.NewRecorder()
+		h.AggregateProjects(w, httptest.NewRequest(http.MethodPost, "/projects/aggregate", strings.NewReader(`{}`)))
+		assertStatus(t, w, http.StatusUnauthorized)
+	})
+
+	t.Run("rejects invalid JSON body", func(t *testing.T) {
+		h := NewProjectHandler(&mockEntityProjectClient{})
+		w := httptest.NewRecorder()
+		h.AggregateProjects(w, withUser(httptest.NewRequest(http.MethodPost, "/projects/aggregate", strings.NewReader(`not-json`))))
+		assertStatus(t, w, http.StatusBadRequest)
+		assertErrorMessage(t, w, ErrMsgBadRequest)
+	})
+
+	t.Run("forwards the body verbatim and returns the groups", func(t *testing.T) {
+		const reqPayload = `{"filters":{"onboardingOwnerTeamIds":["11111111-1111-1111-1111-111111111111"]},"groupBy":"onboardingOwner","maxGroups":20}`
+		var captured []byte
+		h := NewProjectHandler(&mockEntityProjectClient{aggregateProjectsFn: func(_ context.Context, body []byte) ([]byte, error) {
+			captured = body
+			return []byte(`{"groups":[{"key":"u1","label":"Jane Doe","count":3}],"othersCount":0,"totalRecords":3}`), nil
+		}})
+		w := httptest.NewRecorder()
+		h.AggregateProjects(w, withUser(httptest.NewRequest(http.MethodPost, "/projects/aggregate", strings.NewReader(reqPayload))))
+		assertStatus(t, w, http.StatusOK)
+		if string(captured) != reqPayload {
+			t.Errorf("upstream body = %q, want %q", captured, reqPayload)
+		}
+		if resp := decodeJSON[map[string]any](t, w); resp["totalRecords"] != float64(3) {
+			t.Errorf("totalRecords = %v, want 3", resp["totalRecords"])
+		}
+	})
+
+	t.Run("maps an upstream 400 to a generic 400", func(t *testing.T) {
+		h := NewProjectHandler(&mockEntityProjectClient{aggregateProjectsFn: func(context.Context, []byte) ([]byte, error) {
+			return nil, &apierror.Error{StatusCode: http.StatusBadRequest, Body: `{"message":"groupBy is required"}`}
+		}})
+		w := httptest.NewRecorder()
+		h.AggregateProjects(w, withUser(httptest.NewRequest(http.MethodPost, "/projects/aggregate", strings.NewReader(`{}`))))
+		assertStatus(t, w, http.StatusBadRequest)
+		assertErrorMessage(t, w, "Failed to aggregate projects.")
+	})
+}
+
 func TestSearchProjects(t *testing.T) {
 	t.Run("requires authenticated user", func(t *testing.T) {
 		h := NewProjectHandler(&mockEntityProjectClient{})
@@ -219,6 +265,30 @@ func TestSearchProjects(t *testing.T) {
 		resp := decodeJSON[map[string]any](t, w)
 		if resp["total"] != float64(1) {
 			t.Errorf("total = %v, want 1", resp["total"])
+		}
+	})
+
+	t.Run("forwards onboarding date filters, closureStates and sort keys verbatim", func(t *testing.T) {
+		const reqPayload = `{"goLivePlanDateFrom":"2026-01-01","goLivePlanDateTo":"2026-03-31","goLiveDateFrom":"2026-01-01","onboardingExpiryDateTo":"2026-12-31","onboardingStartDateFrom":"2026-01-01","productionReadinessCompletionDateFrom":"2026-02-01","closureStates":["Open","Suspended"],"sortBy":"productionReadinessCompletionDate","sortOrder":"desc"}`
+		const respPayload = `{"projects":[{"id":"proj-1","goLivePlanDate":"2026-02-01T00:00:00Z","onboardingExpiryDate":"2026-12-31T00:00:00Z","onboardingStartDate":"2026-01-05T00:00:00Z","productionReadinessCompletionDate":"2026-02-20T00:00:00Z"}],"total":1}`
+		var capturedBody []byte
+		client := &mockEntityProjectClient{
+			searchProjectsFn: func(_ context.Context, body []byte) ([]byte, error) {
+				capturedBody = body
+				return []byte(respPayload), nil
+			},
+		}
+		h := NewProjectHandler(client)
+		r := withUser(httptest.NewRequest(http.MethodPost, "/projects/search", strings.NewReader(reqPayload)))
+		w := httptest.NewRecorder()
+		h.SearchProjects(w, r)
+
+		assertStatus(t, w, http.StatusOK)
+		if string(capturedBody) != reqPayload {
+			t.Errorf("upstream received body %q, want %q", capturedBody, reqPayload)
+		}
+		if got := strings.TrimSpace(w.Body.String()); got != respPayload {
+			t.Errorf("response = %q, want %q", got, respPayload)
 		}
 	})
 
@@ -681,6 +751,10 @@ func TestUpdateProject(t *testing.T) {
 			{"onboarding_lead may set onboardingGoLivePlanDate", []string{"test-onboarding-lead"}, `{"onboardingGoLivePlanDate":"2026-03-01"}`, http.StatusOK},
 			{"onboarding_lead may set onboardingGoLiveDate", []string{"test-onboarding-lead"}, `{"onboardingGoLiveDate":"2026-03-15"}`, http.StatusOK},
 			{"onboarding_lead may set onboardingExpiryDate", []string{"test-onboarding-lead"}, `{"onboardingExpiryDate":"2026-12-31"}`, http.StatusOK},
+			{"onboarding_lead may set onboardingProductionReadinessCompletionDate", []string{"test-onboarding-lead"}, `{"onboardingProductionReadinessCompletionDate":"2026-02-20"}`, http.StatusOK},
+			{"admin may set onboardingProductionReadinessCompletionDate", []string{"test-admin"}, `{"onboardingProductionReadinessCompletionDate":"2026-02-20"}`, http.StatusOK},
+			{"cs_engineer alone is denied onboardingProductionReadinessCompletionDate", []string{"test-cs-engineer"}, `{"onboardingProductionReadinessCompletionDate":"2026-02-20"}`, http.StatusForbidden},
+			{"cs_engineer alone is denied a differently-cased production-readiness key", []string{"test-cs-engineer"}, `{"ONBOARDINGPRODUCTIONREADINESSCOMPLETIONDATE":"2026-02-20"}`, http.StatusForbidden},
 			{"admin may set onboardingStartDate", []string{"test-admin"}, `{"onboardingStartDate":"2026-01-05"}`, http.StatusOK},
 			{"admin may set onboardingGoLivePlanDate", []string{"test-admin"}, `{"onboardingGoLivePlanDate":"2026-03-01"}`, http.StatusOK},
 			{"admin may set onboardingGoLiveDate", []string{"test-admin"}, `{"onboardingGoLiveDate":"2026-03-15"}`, http.StatusOK},
@@ -778,6 +852,10 @@ func TestProjectUpdateKeyChecksFoldLikeDecoder(t *testing.T) {
 	onb, other = projectUpdateTargets([]byte(`{"ONBOARDINGSTARTDATE":"2026-01-05"}`))
 	if !onb || other {
 		t.Errorf("upper-case onboardingStartDate: onboarding=%v other=%v, want true/false", onb, other)
+	}
+	onb, other = projectUpdateTargets([]byte(`{"onboardingProductionReadinessCompletionDate":"2026-02-20"}`))
+	if !onb || other {
+		t.Errorf("onboardingProductionReadinessCompletionDate: onboarding=%v other=%v, want true/false", onb, other)
 	}
 	var req struct {
 		ClosureState string `json:"closureState"`

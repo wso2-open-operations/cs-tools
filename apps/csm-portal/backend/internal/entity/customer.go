@@ -325,6 +325,13 @@ func (c *CustomerEntityClient) SearchProjects(ctx context.Context, body []byte) 
 	return c.do(ctx, http.MethodPost, "/projects/search", body)
 }
 
+// AggregateProjects calls POST /projects/aggregate on the entity service:
+// project counts per onboarding owner, onboarding status or region.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) AggregateProjects(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/projects/aggregate", body)
+}
+
 // SearchProjectContacts calls POST /projects/{id}/contacts/search on the entity service.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) SearchProjectContacts(ctx context.Context, projectID string, body []byte) ([]byte, error) {
@@ -738,6 +745,25 @@ func (c *CustomerEntityClient) GetGroup(ctx context.Context, id string) ([]byte,
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/groups/%s", url.PathEscape(id)), nil)
 }
 
+// GetMTTRReport calls GET /reports/mttr on the entity service: MTTR by
+// severity band over a trailing window: months ("1", "3", "6" or "12") or
+// days ("7"), exactly one of them set; creTeamIDs (CRE "group" ids), when non-empty, restricts to those teams.
+// Internal callers only, enforced by entity-service. Response is returned as
+// raw JSON.
+func (c *CustomerEntityClient) GetMTTRReport(ctx context.Context, months, days string, creTeamIDs []string) ([]byte, error) {
+	q := url.Values{}
+	if months != "" {
+		q.Set("months", months)
+	}
+	if days != "" {
+		q.Set("days", days)
+	}
+	for _, id := range creTeamIDs {
+		q.Add("creTeamId", id)
+	}
+	return c.do(ctx, http.MethodGet, "/reports/mttr?"+q.Encode(), nil)
+}
+
 // GetScheduleCatalogue calls GET /team-schedule/catalogue on the entity service.
 // The Team Schedule zones, windows and absence kinds, in one payload: a client
 // needs all three to draw a single day. Response is returned as raw JSON.
@@ -763,6 +789,38 @@ func (c *CustomerEntityClient) SearchScheduleAbsences(ctx context.Context, body 
 // window. Response is returned as raw JSON.
 func (c *CustomerEntityClient) SearchScheduleEngagementAllocations(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/team-schedule/engagement-allocations/search", body)
+}
+
+// SearchSchedulePublicHolidays calls POST /team-schedule/public-holidays/search
+// on the entity service: the given users' public holidays over a date window.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchSchedulePublicHolidays(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/public-holidays/search", body)
+}
+
+// SearchHolidayAvailability calls POST /team-schedule/holiday-availability/search
+// on the entity service: each CRE team's availability on each public holiday
+// in a window. Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchHolidayAvailability(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/holiday-availability/search", body)
+}
+
+// ConfirmHolidayAvailability calls
+// PUT /team-schedule/holiday-availability/{teamKey}/{date}/confirmation.
+func (c *CustomerEntityClient) ConfirmHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, holidayConfirmationPath(teamKey, date), nil)
+}
+
+// WithdrawHolidayAvailability calls
+// DELETE /team-schedule/holiday-availability/{teamKey}/{date}/confirmation.
+func (c *CustomerEntityClient) WithdrawHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, holidayConfirmationPath(teamKey, date), nil)
+}
+
+// holidayConfirmationPath returns the entity-service path of a team's holiday
+// availability confirmation for one day, with both segments path-escaped.
+func holidayConfirmationPath(teamKey, date string) string {
+	return "/team-schedule/holiday-availability/" + url.PathEscape(teamKey) + "/" + url.PathEscape(date) + "/confirmation"
 }
 
 // DismissScheduleEngagementAllocation calls
@@ -1004,6 +1062,26 @@ func (c *CustomerEntityClient) GetSmartAlert(ctx context.Context, id string) ([]
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/smart-alerts/%s", url.PathEscape(id)), nil)
 }
 
+// SearchSreAlerts calls POST /sre-alerts/search on the entity service: the SRE
+// alerts stored in entity-service's own alert table (not the ServiceNow
+// incident_alert behind GetAlert). Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchSreAlerts(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/sre-alerts/search", body)
+}
+
+// GetSreAlert calls GET /sre-alerts/{id} on the entity service, where id is the
+// alert's UUID or its ALT number. Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetSreAlert(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/sre-alerts/%s", url.PathEscape(id)), nil)
+}
+
+// GetSreAlertFacets calls GET /sre-alerts/facets on the entity service: the
+// distinct environments, services, severities and sources of recent SRE alerts,
+// for the list's filter bar. Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetSreAlertFacets(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/sre-alerts/facets", nil)
+}
+
 // CreateOutage calls POST /outages on the entity service.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) CreateOutage(ctx context.Context, body []byte) ([]byte, error) {
@@ -1198,6 +1276,24 @@ func (c *CustomerEntityClient) GetPagingReadiness(ctx context.Context, days int)
 // role or marks a team's rota, and what the caller may change.
 func (c *CustomerEntityClient) GetRotaAccess(ctx context.Context) ([]byte, error) {
 	return c.do(ctx, http.MethodGet, "/team-schedule/rota-access", nil)
+}
+
+// ListCaseDeescalators calls GET /case-escalation-access/deescalators on the
+// entity service: the people an admin named as allowed to de-escalate any
+// case. entity-service requires a CSM admin's user token. Response is returned
+// as raw JSON.
+func (c *CustomerEntityClient) ListCaseDeescalators(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/case-escalation-access/deescalators", nil)
+}
+
+// PutCaseDeescalator calls PUT /case-escalation-access/deescalators/{userId}.
+func (c *CustomerEntityClient) PutCaseDeescalator(ctx context.Context, userID string) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/case-escalation-access/deescalators/"+url.PathEscape(userID), nil)
+}
+
+// DeleteCaseDeescalator calls DELETE /case-escalation-access/deescalators/{userId}.
+func (c *CustomerEntityClient) DeleteCaseDeescalator(ctx context.Context, userID string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, "/case-escalation-access/deescalators/"+url.PathEscape(userID), nil)
 }
 
 // PutRotaAdmin calls PUT /team-schedule/rota-access/admins/{family}/{userId}.

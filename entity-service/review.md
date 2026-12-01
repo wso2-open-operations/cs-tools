@@ -87,6 +87,9 @@ failure class turns up during review that isn't on this list, add it here in the
       with a later statement using the new value).
 - [ ] A migration that defines or touches an RLS policy goes in the `1NNNNN_*.sql` track, not the
       4-digit sequence.
+- [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
+      delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
+      (a partition ending exactly at the cutoff goes, the next one stays).
 - [ ] Renaming an already-applied migration file is never done — the filename is the identity; a
       rename makes it look new and re-run from scratch.
 
@@ -98,6 +101,11 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A new table protected by row-level security is written to under the caller's own identity
       context, not as a superuser/bypass path, unless there's a documented, deliberate reason
       (internal ingest, migration backfill).
+- [ ] A branch of `ResolveScope` / `scopeForUser` that returns an `Unrestricted` scope with no `ViewerEmail`
+      sets `AuditActor` to the person when there is one (never `ViewerEmail`, which `user_service.go` reads
+      as "CSM portal caller") — staff using a portal had no email on their scope, so the audit log named
+      the database role. A CSM portal scope already carries the person in `ViewerEmail` and leaves
+      `AuditActor` empty: the audit trigger falls back to `ViewerEmail`.
 - [ ] A customer-visible response doesn't leak an internal-only field (WSO2 team routing, Salesforce
       ids, another customer's data) — check the field against what the BFF layer is expected to
       trim, don't assume entity-service's own shape is already customer-safe.
@@ -122,3 +130,34 @@ failure class turns up during review that isn't on this list, add it here in the
       call's own success alone — two in-flight calls for the same record is a real, recurring race
       in this codebase, and releasing too early lets a losing call's retry resend something a
       still-in-flight winner already sent.
+- [ ] JSON `null` decodes into a nil map or slice with no error, so a decoded map is checked for nil before
+      anything writes to it; a write to a nil map panics, and in a background consumer one bad payload stops the service.
+- [ ] A Service Bus peek-lock consumer renews each message's lock from pickup through settlement; time spent in a
+      local buffer or a slow database counts against the lock just like processing does.
+- [ ] A cleanup that reads rows, acts on them, then deletes by a broader predicate does not delete
+      rows committed in between (Read Committed gives each statement a new snapshot) — the holiday
+      tag cleanup forgot a placement whose tag it never saw, orphaning the tag; a writer acting on
+      data read earlier rechecks it (and locks it) in its own transaction.
+- [ ] A queue consumer completes (ACKs) a message only after its rows commit (the alert consumer: and after its
+      `alert.created` is published), and renews the message's lock or visibility from pickup through settlement; time
+      a message waits in a local buffer counts against the lock.
+- [ ] A consumer that gives a message back on a downstream failure (a publish) stops receiving while it keeps failing
+      (the alert consumer's breaker), or an outage burns every message's delivery count and dead-letters them.
+- [ ] A write through another service while a transaction is open (an incident work note under the alert fingerprint
+      lock) commits on its own: mark what it covered in the open transaction, and say which way a crash between the two
+      fails (the alert notes: written twice, never lost).
+- [ ] A mode or flag that turns on a producer (a consumer storing rows, an outbox sweep) also starts whatever acts on
+      its output, or is refused; stored alerts that nothing turns into incidents are silently lost pages.
+- [ ] A SQL parameter whose only uses are in `CASE` branches or next to `NULL` has an explicit cast (`$4::timestamptz`);
+      Postgres infers `text` and the statement fails at runtime, which a unit test with a fake repository never shows.
+- [ ] A kafka-go producer on a latency path sets `eventbus.Config.BatchTimeout` to a few ms: the default holds a lone
+      record for a second (seen in the first alert.created publisher, and in every `incident.created` until it got
+      `eventbus.PromptBatchTimeout`).
+- [ ] A long poll or other network call made while holding shared capacity (intake tokens, a lock) has its own deadline:
+      SQS `WaitTimeSeconds` bounds only the broker's wait, not a stalled connection or the SDK's retries.
+- [ ] Receivers of different priorities do not draw from one shared capacity pool: a standard long poll on an empty
+      queue held the tokens a priority message needed (the alert consumer now gives each tier its own half).
+- [ ] An event's time comes from its source (the gateway's `received_at`, then the queue's enqueue time), never from when
+      it was processed: a redelivered fire stamped late sorts after the resolve that cleared it.
+- [ ] Text from an outside payload is cleaned of NUL characters and invalid UTF-8 before it reaches a `text` or `jsonb`
+      column; otherwise one bad field makes the database refuse the whole batch, and the good alerts with it.
