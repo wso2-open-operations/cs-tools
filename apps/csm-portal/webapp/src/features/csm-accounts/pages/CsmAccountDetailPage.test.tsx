@@ -152,13 +152,13 @@ describe("CsmAccountDetailPage", () => {
   });
 
   it("shows the account ARR as a bare number, and a dash when it is not known", () => {
-    mockAccount({ data: { ...BASE_ACCOUNT, arr: 125000.5 } });
+    mockAccount({ data: { ...BASE_ACCOUNT, arrToday: "125000.5" } });
     const { unmount } = renderPage(<CsmAccountDetailPage />);
     expect(screen.getByText("Account ARR")).toBeInTheDocument();
     expect(screen.getByText("125,000.50")).toBeInTheDocument();
     unmount();
 
-    mockAccount({ data: { ...BASE_ACCOUNT, arr: null } });
+    mockAccount({ data: { ...BASE_ACCOUNT, arrToday: null } });
     renderPage(<CsmAccountDetailPage />);
     expect(screen.getByText("Account ARR").parentElement).toHaveTextContent("—");
   });
