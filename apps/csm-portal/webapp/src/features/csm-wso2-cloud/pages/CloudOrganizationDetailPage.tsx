@@ -19,6 +19,7 @@ import { CircleArrowUp } from "@wso2/oxygen-ui-icons-react";
 import { useState, type JSX } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import { useNavTransition } from "@hooks/useNavTransition";
+import { useCheckUpgradeKind } from "@features/csm-wso2-cloud/api/useGetCloudSalesforce";
 import { useGetCloudOrganization } from "@features/csm-wso2-cloud/api/useGetCloudOrganization";
 import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
 import ConfirmRequestDialog from "@features/csm-wso2-cloud/components/ConfirmRequestDialog";
@@ -60,6 +61,8 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
   const { data: requests } = useGetCloudRequests();
   const [deleteRequest, setDeleteRequest] = useState<NewCloudRequest | null>(null);
   const [raised, setRaised] = useState(false);
+  const checkUpgradeKind = useCheckUpgradeKind();
+  const [checkingUpgrade, setCheckingUpgrade] = useState(false);
 
   const back = <BackButton onClick={() => navigate(backPath)} />;
 
@@ -147,13 +150,18 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
             variant="contained"
             size="small"
             startIcon={<CircleArrowUp size={16} />}
-            onClick={() =>
+            disabled={checkingUpgrade}
+            onClick={async () => {
+              // The subscription is checked here: an org under a Salesforce account with an active subscription is
+              // a customer upgrade, anything else an internal one.
+              setCheckingUpgrade(true);
+              const upgradeKind = await checkUpgradeKind(org.id);
               navigate(`${WSO2_CLOUD_BASE}/organizations/${org.id}/upgrade`, {
-                state: { from: here },
-              })
-            }
+                state: { from: here, upgradeKind },
+              });
+            }}
           >
-            Upgrade
+            {checkingUpgrade ? "Checking…" : "Upgrade"}
           </Button>
         }
       >

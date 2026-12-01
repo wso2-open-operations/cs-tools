@@ -1064,6 +1064,23 @@ sharing by link"); the webapp only shows them.
   in `dry_run` it records the approval and changes nothing, so a sample user stays as it was. The request
   page says so (`NOT_CARRIED_OUT_PENDING` / `NOT_CARRIED_OUT_APPROVED`). Drop those lines once a type gets
   an API.
+- **The org page's Upgrade button checks the subscription** (mentor, 2026-12-01: no separate check step).
+  `useCheckUpgradeKind` reads the org's Salesforce record afresh: under an account with an active subscription it is a
+  customer upgrade, anything else (no record, no account, lapsed, Salesforce down) an internal one. The kind rides to
+  the upgrade page as `upgradeKind` in the navigation state and is used until the page has read the record itself;
+  from then on Salesforce decides (a record that cannot be read means internal unless an account is checked). There is no choice of kind: a subscribed
+  org is always a customer upgrade. `SalesforceUpgradeSection` has no kind radio. When the org's own account has an
+  active subscription it is read-only (no account to type in). When it has none (mentor, 2026-12-01: an org is
+  created under a default account, while the account manager may have used another), it shows the account ID field
+  and Check (`useGetSalesforceAccount`): an account with an active subscription makes it a customer upgrade with that
+  account and its projects, anything else stays internal. Editing the ID drops the check. Linking an org whose record
+  sits under another account is refused by Sales Entity (`ORG_OTHER_ACCOUNT`, no `allowMove`), so such a link fails
+  until the record is moved in Salesforce.
+- **A customer upgrade names a Salesforce project.** `SalesforceUpgradeSection` lists the account's projects
+  (`projects` on the account) and sends the chosen one as `salesforceProjectId`; on approval the org is linked to it in
+  Salesforce. `utils/salesforceProjects.ts` (`pickUpgradeProject`) decides the value: the project
+  the org's Salesforce record already has (fixed), else the choice, else the only free project. A project linked to
+  another org is listed but disabled; with no free project the upgrade cannot be raised as a customer one.
 
 ## Testing
 

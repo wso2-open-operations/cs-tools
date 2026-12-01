@@ -29,7 +29,6 @@ import type { BackendApi } from "@api/backend/client";
 import {
   CLOUD_REGIONS,
   CLOUD_REQUEST_TYPE_LABELS,
-  type CloudBillingPeriod,
   type CloudPlansByProduct,
   type CloudRegion,
   type CloudSalesforceAccount,
@@ -62,18 +61,18 @@ export interface BeCloudRequest {
   targetLabel: string;
   reason: string | null;
   customerConsent: string | null;
-  /** The upgrade fields: null (notifyCustomer false) for every other type. */
+  /** The upgrade fields: null for every other type. */
   product: string | null;
   subscriptionId: string | null;
   planCode: string | null;
   previousPlanCode: string | null;
-  billingPeriod: CloudBillingPeriod | null;
-  notifyCustomer: boolean;
   billingAccountId: string | null;
   /** Upgrades only; null on one raised before it existed (treated as internal). */
   upgradeKind?: CloudUpgradeKind | null;
   /** A customer upgrade's Salesforce Account Id (18 characters) and region. */
   salesforceAccountId?: string | null;
+  /** A customer upgrade's Salesforce Project Id; null on one raised before projects were recorded. */
+  salesforceProjectId?: string | null;
   region?: string | null;
   /** An approved customer upgrade's Salesforce link: null until tried. */
   salesforceLinkStatus?: "linked" | "failed" | null;
@@ -107,10 +106,9 @@ interface BeCreateCloudRequestBody {
   subscriptionId?: string;
   planCode?: string;
   previousPlanCode?: string;
-  billingPeriod?: CloudBillingPeriod;
-  notifyCustomer?: boolean;
   upgradeKind?: CloudUpgradeKind;
   salesforceAccountId?: string;
+  salesforceProjectId?: string;
   region?: CloudRegion;
 }
 
@@ -140,11 +138,10 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
           subscriptionId: be.subscriptionId,
           planCode: be.planCode,
           previousPlanCode: be.previousPlanCode ?? undefined,
-          billingPeriod: be.billingPeriod ?? undefined,
-          notifyCustomer: be.notifyCustomer,
           billingAccountId: be.billingAccountId ?? undefined,
           kind: be.upgradeKind ?? undefined,
           salesforceAccountId: be.salesforceAccountId ?? undefined,
+          salesforceProjectId: be.salesforceProjectId ?? undefined,
           region: be.region ?? undefined,
           salesforceLink: be.salesforceLinkStatus
             ? {
@@ -224,12 +221,11 @@ export async function createCloudRequest(api: BackendApi, input: NewCloudRequest
     body.subscriptionId = upgrade.subscriptionId;
     body.planCode = upgrade.planCode;
     if (upgrade.previousPlanCode) body.previousPlanCode = upgrade.previousPlanCode;
-    if (upgrade.billingPeriod) body.billingPeriod = upgrade.billingPeriod;
-    if (upgrade.notifyCustomer) body.notifyCustomer = true;
     body.upgradeKind = upgrade.kind;
     body.region = upgrade.region;
     if (upgrade.kind === "customer") {
       body.salesforceAccountId = upgrade.salesforceAccountId?.trim();
+      body.salesforceProjectId = upgrade.salesforceProjectId;
     }
   }
   const be = await api.post<BeCreateCloudRequestBody, BeCloudRequest>(BASE, body);
@@ -307,6 +303,14 @@ interface BeSalesforceAccount {
   name: string | null;
   hasActiveSubscription: boolean;
   activeOpportunities: { id: string; name: string | null; endDate: string | null }[] | null;
+  projects?:
+    | {
+        id: string;
+        name: string | null;
+        key: string | null;
+        organization: { organizationId: string; handle: string | null } | null;
+      }[]
+    | null;
 }
 
 function toSalesforceAccount(be: BeSalesforceAccount): CloudSalesforceAccount {
@@ -319,6 +323,14 @@ function toSalesforceAccount(be: BeSalesforceAccount): CloudSalesforceAccount {
       name: o.name ?? undefined,
       endDate: o.endDate ?? undefined,
     })),
+    projects: (be.projects ?? []).map((p) => ({
+      id: p.id,
+      name: p.name ?? undefined,
+      key: p.key ?? undefined,
+      organization: p.organization
+        ? { organizationId: p.organization.organizationId, handle: p.organization.handle ?? undefined }
+        : undefined,
+    })),
   };
 }
 
@@ -329,12 +341,17 @@ function toSalesforceAccount(be: BeSalesforceAccount): CloudSalesforceAccount {
  */
 export async function getOrganizationSalesforce(api: BackendApi, organizationId: string): Promise<CloudSalesforceStatus> {
   const res = await api.get<{
-    record: { id: string; handle: string | null; region: string | null } | null;
+    record: { id: string; handle: string | null; region: string | null; projectId?: string | null } | null;
     account: BeSalesforceAccount | null;
   }>(`/wso2-cloud/organizations/${encodeURIComponent(organizationId)}/salesforce`);
   return {
     record: res?.record
-      ? { id: res.record.id, handle: res.record.handle ?? undefined, region: res.record.region ?? undefined }
+      ? {
+          id: res.record.id,
+          handle: res.record.handle ?? undefined,
+          region: res.record.region ?? undefined,
+          projectId: res.record.projectId ?? undefined,
+        }
       : null,
     account: res?.account ? toSalesforceAccount(res.account) : null,
   };

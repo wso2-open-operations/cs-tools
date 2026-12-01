@@ -173,13 +173,6 @@ export interface NewCloudRequest {
   upgrade?: NewCloudUpgrade;
 }
 
-export type CloudBillingPeriod = "monthly" | "annual";
-
-export const CLOUD_BILLING_PERIOD_LABELS: Record<CloudBillingPeriod, string> = {
-  monthly: "Monthly",
-  annual: "Annual",
-};
-
 /**
  * Whether an upgrade is for a paying customer or internal. A customer upgrade
  * names the customer's Salesforce account, which must have an active
@@ -206,12 +199,11 @@ export interface NewCloudUpgrade {
   planCode: string;
   /** The plan the subscription had when the upgrade was raised. */
   previousPlanCode?: string;
-  billingPeriod?: CloudBillingPeriod;
-  /** Whether WSO2 Cloud emails the customer about the plan change. */
-  notifyCustomer: boolean;
   kind: CloudUpgradeKind;
   /** A customer upgrade's Salesforce Account Id. */
   salesforceAccountId?: string;
+  /** A customer upgrade's Salesforce Project Id: the account's project the organisation is linked to. */
+  salesforceProjectId?: string;
   /** The WSO2 Cloud region the organisation is in: its billing API applies the upgrade. Every upgrade names one. */
   region: CloudRegion;
 }
@@ -262,17 +254,30 @@ export interface CloudSalesforceOpportunity {
   endDate?: string;
 }
 
-/** A customer's Salesforce account and whether it has an active subscription. */
+/**
+ * A project of a customer's Salesforce account. A project has at most one WSO2 Cloud organisation: `organization` is
+ * the one already linked to it, absent when it has none.
+ */
+export interface CloudSalesforceProject {
+  /** The Project Id, 18 characters. */
+  id: string;
+  name?: string;
+  key?: string;
+  organization?: { organizationId: string; handle?: string };
+}
+
+/** A customer's Salesforce account, whether it has an active subscription, and its projects. */
 export interface CloudSalesforceAccount {
   /** The Account Id, 18 characters. */
   id: string;
   name?: string;
   hasActiveSubscription: boolean;
   activeOpportunities: CloudSalesforceOpportunity[];
+  projects: CloudSalesforceProject[];
 }
 
 /** What Salesforce knows about an organisation: its record and the account it is under, when it has one. */
 export interface CloudSalesforceStatus {
-  record: { id: string; handle?: string; region?: string } | null;
+  record: { id: string; handle?: string; region?: string; projectId?: string } | null;
   account: CloudSalesforceAccount | null;
 }

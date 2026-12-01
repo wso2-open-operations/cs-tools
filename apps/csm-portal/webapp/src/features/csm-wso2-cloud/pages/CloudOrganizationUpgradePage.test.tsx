@@ -20,7 +20,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeCloudBackend, SF_ACTIVE, SF_LAPSED } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
+import { fakeCloudBackend, SF_ACTIVE, SF_LAPSED, SF_PROJECT } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
 import CloudOrganizationUpgradePage from "./CloudOrganizationUpgradePage";
 
@@ -37,11 +37,12 @@ function LocationProbe(): JSX.Element {
   return <p>at {`${location.pathname}${location.search}`}</p>;
 }
 
-function renderPage() {
+/** Opens the upgrade page, with the navigation state the org page's Upgrade button passes, if any. */
+function renderPage(state?: { upgradeKind: "customer" | "internal" }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/wso2-cloud/organizations/${ORG_ID}/upgrade`]}>
+      <MemoryRouter initialEntries={[{ pathname: `/wso2-cloud/organizations/${ORG_ID}/upgrade`, state }]}>
         <Routes>
           <Route path="/wso2-cloud/organizations/:organizationId/upgrade" element={<CloudOrganizationUpgradePage />} />
           <Route path="/wso2-cloud/requests" element={<LocationProbe />} />
@@ -63,15 +64,6 @@ async function choosePlan() {
   await choose("Enterprise plan", "Enterprise (identity-enterprise)");
 }
 
-async function chooseKind(kind: "Customer" | "Internal") {
-  fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${kind} upgrade`) }));
-}
-
-/** Types an account id and checks it. */
-async function checkAccount(id: string) {
-  fireEvent.change(await screen.findByRole("textbox", { name: "Salesforce account ID" }), { target: { value: id } });
-  fireEvent.click(screen.getByRole("button", { name: "Check" }));
-}
 
 describe("CloudOrganizationUpgradePage", () => {
   beforeEach(() => {
@@ -80,7 +72,8 @@ describe("CloudOrganizationUpgradePage", () => {
 
   it("raises an upgrade of one subscription to an Enterprise plan", async () => {
     fakeCloudBackend.regions = ["us", "eu"];
-    renderPage();
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "eu" };
+    renderPage({ upgradeKind: "customer" });
     await choose("Region", "Europe (eu)");
     await choose("Subscription", /identity: identity-payg/);
     // Only the product's own plans, without the one it is already on.
@@ -88,11 +81,10 @@ describe("CloudOrganizationUpgradePage", () => {
     const listbox = await screen.findByRole("listbox");
     expect(within(listbox).queryByRole("option", { name: /identity-payg/ })).not.toBeInTheDocument();
     fireEvent.click(within(listbox).getByRole("option", { name: "Enterprise (identity-enterprise)" }));
-    await choose("Billing period", "Annual");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Email the customer about the plan change" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Reason" }), { target: { value: "Signed contract" } });
-    await chooseKind("Customer");
-    await checkAccount(SF_ACTIVE.id.slice(0, 15));
+    // No billing period, customer email or reason to fill in (mentor, 2026-12-01).
+    expect(screen.queryByRole("combobox", { name: "Billing period" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Email the customer/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Reason" })).not.toBeInTheDocument();
     expect(await screen.findByText(/has an active subscription/)).toBeInTheDocument();
     expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
 
@@ -113,9 +105,7 @@ describe("CloudOrganizationUpgradePage", () => {
       subscriptionId: "sub-identity",
       planCode: "identity-enterprise",
       previousPlanCode: "identity-payg",
-      billingPeriod: "annual",
-      notifyCustomer: true,
-      reason: "Signed contract",
+      reason: null,
       status: "approved",
       resolvedBy: fakeCloudBackend.me,
       salesforceLinkStatus: "linked",
@@ -154,7 +144,7 @@ describe("CloudOrganizationUpgradePage", () => {
     renderPage();
     await choose("Subscription", /identity: identity-payg/);
     await choose("Enterprise plan", "Gold (identity-gold)");
-    await chooseKind("Internal");
+    await screen.findByText(/has no Salesforce record yet\. If the customer has another Salesforce account/);
     fakeCloudBackend.plans = {};
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     expect(await screen.findByText("planCode is not one of the Enterprise plans configured for this product.")).toBeInTheDocument();
@@ -167,19 +157,25 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     fakeCloudBackend.reset();
   });
 
-  it("needs a kind before it can be submitted", async () => {
-    renderPage();
+  it("opens as an internal upgrade when the organisation has no Salesforce record", async () => {
+    renderPage({ upgradeKind: "internal" });
+    expect(await screen.findByText(/has no Salesforce record yet\. If the customer has another Salesforce account/)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Salesforce project" })).not.toBeInTheDocument();
     await choosePlan();
-    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeDisabled();
-    await chooseKind("Internal");
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
   });
 
-  it("raises an internal upgrade without an account", async () => {
-    renderPage();
-    await choosePlan();
-    await chooseKind("Internal");
+  it("asks for no account when the organisation's own account has a subscription", async () => {
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/In Salesforce under Acme Corp/);
     expect(screen.queryByRole("textbox", { name: "Salesforce account ID" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check" })).not.toBeInTheDocument();
+  });
+
+  it("raises an internal upgrade without an account", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await choosePlan();
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     expect(await screen.findByText("at /wso2-cloud/requests?tab=mine")).toBeInTheDocument();
     // An internal upgrade names its region too: the billing API of that region applies it.
@@ -187,13 +183,13 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     expect(fakeCloudBackend.requests[0].salesforceAccountId).toBeUndefined();
   });
 
-  it("starts as a customer upgrade with the account and region the organisation is already under", async () => {
+  it("opens as a customer upgrade with the account and region the organisation is under", async () => {
     fakeCloudBackend.regions = ["us", "eu"];
     fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "eu" };
-    renderPage();
+    renderPage({ upgradeKind: "customer" });
     expect(await screen.findByText(/In Salesforce under Acme Corp/)).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /^Customer upgrade/ })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: "Salesforce account ID" })).toHaveValue(SF_ACTIVE.id);
+    expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
+    expect(screen.getByText(/active subscription, so this is a customer upgrade/)).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Region" })).toHaveTextContent("Europe (eu)");
     expect(screen.getByText(/From the organization's Salesforce record/)).toBeInTheDocument();
     await choosePlan();
@@ -202,24 +198,104 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     expect(fakeCloudBackend.requests[0]).toMatchObject({
       upgradeKind: "customer",
       salesforceAccountId: SF_ACTIVE.id,
+      salesforceProjectId: SF_PROJECT.id,
       region: "eu",
       status: "approved",
     });
   });
 
-  it("will not raise a customer upgrade for an account with no active subscription", async () => {
-    renderPage();
+  it("offers no choice of kind", async () => {
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/In Salesforce under Acme Corp/);
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByText("Upgrade kind")).not.toBeInTheDocument();
+  });
+
+  it("is an internal upgrade when the organisation's account has no active subscription", async () => {
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_LAPSED.id, region: "us" };
+    renderPage({ upgradeKind: "internal" });
+    expect(
+      await screen.findByText(/under Initech \(001000000000002AAA\), which has no active subscription\. If the customer has another Salesforce account/),
+    ).toBeInTheDocument();
     await choosePlan();
-    await chooseKind("Customer");
-    await checkAccount(SF_LAPSED.id);
-    expect(await screen.findByText(/Initech \(001000000000002AAA\) has no active subscription/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
+  });
+
+  it("raises a customer upgrade with another account that has an active subscription", async () => {
+    // The organisation sits under a default account; the customer pays through another.
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_LAPSED.id, region: "us" };
+    renderPage({ upgradeKind: "internal" });
+    await screen.findByText(/which has no active subscription\. If the customer has another Salesforce account/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: SF_ACTIVE.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/has an active subscription, so this is a customer upgrade/)).toBeInTheDocument();
+    expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
+    await choosePlan();
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    expect(await screen.findByText(/^at \/wso2-cloud\/requests\/[0-9a-f-]+$/)).toBeInTheDocument();
+    expect(fakeCloudBackend.requests[0]).toMatchObject({
+      upgradeKind: "customer",
+      salesforceAccountId: SF_ACTIVE.id,
+      salesforceProjectId: SF_PROJECT.id,
+    });
+  });
+
+  it("stays an internal upgrade when the checked account has no active subscription", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await screen.findByText(/has no Salesforce record yet/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: SF_LAPSED.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/Initech \(001000000000002AAA\) has no active subscription, so this is an internal upgrade/)).toBeInTheDocument();
+    await choosePlan();
+    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
+  });
+
+  it("stays an internal upgrade when Salesforce has no account with the ID", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await screen.findByText(/has no Salesforce record yet/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: "001000000000009AAA" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Salesforce has no account with this ID, so this is an internal upgrade.")).toBeInTheDocument();
+  });
+
+  it("goes back to an internal upgrade when the checked ID is edited", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await screen.findByText(/has no Salesforce record yet/);
+    const field = screen.getByRole("textbox", { name: "Salesforce account ID" });
+    fireEvent.change(field, { target: { value: SF_ACTIVE.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await screen.findByText(/so this is a customer upgrade/);
+    fireEvent.change(field, { target: { value: SF_ACTIVE.id.slice(0, 15) } });
+    expect(screen.queryByText(/so this is a customer upgrade/)).not.toBeInTheDocument();
+    await choosePlan();
+    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
+  });
+
+  it("follows the record when the subscription lapsed after the Upgrade button's check", async () => {
+    // The button found a customer, but the subscription lapsed before the page read the record.
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_LAPSED.id, region: "us" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/which has no active subscription\. If the customer has another Salesforce account/);
+    await choosePlan();
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    expect(await screen.findByText("at /wso2-cloud/requests?tab=mine")).toBeInTheDocument();
+    expect(fakeCloudBackend.requests[0]).toMatchObject({ upgradeKind: "internal" });
+    expect(fakeCloudBackend.requests[0].salesforceAccountId).toBeUndefined();
+  });
+
+  it("decides the kind from the record when the page is opened directly", async () => {
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us" };
+    renderPage();
+    await screen.findByText(/active subscription, so this is a customer upgrade/);
+    await choosePlan();
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeEnabled();
   });
 
   it("keeps a customer upgrade that cannot be applied pending, and says why", async () => {
     fakeCloudBackend.applyError = "WSO2 Cloud is not connected yet, so the change cannot be applied. The request stays pending.";
     fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "eu" };
-    renderPage();
+    renderPage({ upgradeKind: "customer" });
     await screen.findByText(/In Salesforce under Acme Corp/);
     await choosePlan();
     fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
@@ -257,46 +333,20 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
 
   it("starts the subscription again when the region changes", async () => {
     fakeCloudBackend.regions = ["us", "eu"];
-    renderPage();
+    renderPage({ upgradeKind: "internal" });
     await choose("Region", "United States (us)");
     await choosePlan();
-    await chooseKind("Internal");
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
     await choose("Region", "Europe (eu)");
     expect(await screen.findByRole("combobox", { name: "Subscription" })).not.toHaveTextContent(/identity/);
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeDisabled();
   });
 
-  it("says when Salesforce has no such account", async () => {
-    renderPage();
-    await chooseKind("Customer");
-    await checkAccount("001999999999999AAA");
-    expect(await screen.findByText("Salesforce has no account with this ID.")).toBeInTheDocument();
-  });
-
-  it("does not check an id that is not an Account id", async () => {
-    renderPage();
-    await chooseKind("Customer");
-    fireEvent.change(await screen.findByRole("textbox", { name: "Salesforce account ID" }), { target: { value: "006000000000001" } });
-    expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
-  });
-
-  it("asks to check again once the id is changed", async () => {
-    renderPage();
-    await chooseKind("Customer");
-    await checkAccount(SF_ACTIVE.id);
-    expect(await screen.findByText(/has an active subscription/)).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: SF_LAPSED.id } });
-    expect(screen.queryByText(/has an active subscription/)).not.toBeInTheDocument();
-  });
-
   it("offers only an internal upgrade when Salesforce is not connected", async () => {
     fakeCloudBackend.salesforceConnected = false;
-    renderPage();
+    renderPage({ upgradeKind: "internal" });
     expect(await screen.findByText(/Salesforce is not connected yet/)).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /^Customer upgrade/ })).toBeDisabled();
     await choosePlan();
-    await chooseKind("Internal");
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
   });
 });
@@ -309,5 +359,77 @@ describe("subscriptionBlockedReason", () => {
     for (const status of ["active", "trial"]) {
       expect(subscriptionBlockedReason({ id: "s", product: "p", planCode: "c", status })).toBeNull();
     }
+  });
+});
+
+describe("CloudOrganizationUpgradePage: the Salesforce project", () => {
+  const SECOND = { id: "a0P000000000002AAA", name: "Acme Platform", key: "ACMEPLAT" };
+  const OTHER_ORG = "11111111-2222-4333-8444-555555555555";
+
+  beforeEach(() => {
+    fakeCloudBackend.reset();
+  });
+
+  /** An organisation under SF_ACTIVE, opened as the Upgrade button opens it. */
+  async function customerWithAccount() {
+    fakeCloudBackend.salesforceOrgs[ORG_ID] ??= { accountId: SF_ACTIVE.id, region: "us" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/has an active subscription/);
+    await choosePlan();
+  }
+
+  it("preselects the account's only project and sends it", async () => {
+    await customerWithAccount();
+    expect(screen.getByRole("combobox", { name: "Salesforce project" })).toHaveTextContent("Acme Cloud Support (ACMECLOUD)");
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await screen.findByText(/^at \/wso2-cloud\/requests\//);
+    expect(fakeCloudBackend.requests[0]).toMatchObject({ salesforceProjectId: SF_PROJECT.id, status: "approved" });
+  });
+
+  it("waits for a choice when the account has several free projects", async () => {
+    fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, projects: [SF_PROJECT, SECOND] };
+    await customerWithAccount();
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+    await choose("Salesforce project", "Acme Platform (ACMEPLAT)");
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await screen.findByText(/^at \/wso2-cloud\/requests\//);
+    expect(fakeCloudBackend.requests[0]).toMatchObject({ salesforceProjectId: SECOND.id });
+  });
+
+  it("lists a project linked to another organisation but does not offer it", async () => {
+    fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, projects: [SF_PROJECT, SECOND] };
+    fakeCloudBackend.salesforceOrgs[OTHER_ORG] = { accountId: SF_ACTIVE.id, region: "us", projectId: SF_PROJECT.id, handle: "acme-prod" };
+    await customerWithAccount();
+    // The only free project is preselected.
+    const picker = screen.getByRole("combobox", { name: "Salesforce project" });
+    expect(picker).toHaveTextContent("Acme Platform (ACMEPLAT)");
+    fireEvent.mouseDown(picker);
+    const taken = await within(await screen.findByRole("listbox")).findByRole("option", { name: /Acme Cloud Support .*linked to acme-prod/ });
+    expect(taken).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("says so, and cannot be submitted, when no project is free", async () => {
+    fakeCloudBackend.salesforceOrgs[OTHER_ORG] = { accountId: SF_ACTIVE.id, region: "us", projectId: SF_PROJECT.id, handle: "acme-prod" };
+    await customerWithAccount();
+    expect(screen.getByText(/Every project of Acme Corp .* is already linked to another organization/)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Salesforce project" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+  });
+
+  it("says so when the account has no projects", async () => {
+    fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, projects: [] };
+    await customerWithAccount();
+    expect(screen.getByText(/Acme Corp .* has no projects in Salesforce/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+  });
+
+  it("keeps the project the organisation is already linked to", async () => {
+    fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, projects: [SF_PROJECT, SECOND] };
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us", projectId: SECOND.id };
+    await customerWithAccount();
+    const picker = await screen.findByRole("combobox", { name: "Salesforce project" });
+    expect(picker).toHaveTextContent("Acme Platform (ACMEPLAT)");
+    expect(picker).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("This organization is already linked to this project in Salesforce.")).toBeInTheDocument();
   });
 });

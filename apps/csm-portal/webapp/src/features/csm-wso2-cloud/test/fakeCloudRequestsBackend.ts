@@ -63,7 +63,12 @@ export interface FakeSalesforceAccount {
   name: string | null;
   hasActiveSubscription: boolean;
   activeOpportunities: { id: string; name: string | null; endDate: string | null }[];
+  /** The account's projects; which org each is linked to is read from the org records. */
+  projects: { id: string; name: string | null; key: string | null }[];
 }
+
+/** The project of the account with an active subscription. */
+export const SF_PROJECT = { id: "a0P000000000001AAA", name: "Acme Cloud Support", key: "ACMECLOUD" };
 
 /** An account with an active subscription, and one without. */
 export const SF_ACTIVE: FakeSalesforceAccount = {
@@ -71,12 +76,14 @@ export const SF_ACTIVE: FakeSalesforceAccount = {
   name: "Acme Corp",
   hasActiveSubscription: true,
   activeOpportunities: [{ id: "006000000000001AAA", name: "Acme support 2027", endDate: "2027-06-30" }],
+  projects: [SF_PROJECT],
 };
 export const SF_LAPSED: FakeSalesforceAccount = {
   id: "001000000000002AAA",
   name: "Initech",
   hasActiveSubscription: false,
   activeOpportunities: [],
+  projects: [],
 };
 const REASON_REQUIRED = new Set(["lock_user", "disable_user"]);
 
@@ -88,8 +95,6 @@ function seeded(): BeCloudRequest[] {
     subscriptionId: null,
     planCode: null,
     previousPlanCode: null,
-    billingPeriod: null,
-    notifyCustomer: false,
     billingAccountId: null,
     resolvedBy: null,
     resolvedOn: null,
@@ -107,8 +112,6 @@ function seeded(): BeCloudRequest[] {
       subscriptionId: "sub-initech-identity",
       planCode: "identity-enterprise",
       previousPlanCode: "identity-free",
-      billingPeriod: "annual",
-      notifyCustomer: true,
       status: "pending",
       requestedBy: "sam.taylor@example.com",
       requestedOn: "2026-10-27T09:00:00Z",
@@ -182,8 +185,8 @@ class FakeCloudBackend {
   salesforceConnected = true;
   /** Salesforce accounts by their 18-character id. */
   salesforceAccounts: Record<string, FakeSalesforceAccount> = { [SF_ACTIVE.id]: SF_ACTIVE, [SF_LAPSED.id]: SF_LAPSED };
-  /** Organisations' Salesforce records: the account each is under, and its region. */
-  salesforceOrgs: Record<string, { accountId: string | null; region: string | null }> = {};
+  /** Organisations' Salesforce records: the account each is under, its region and its project. */
+  salesforceOrgs: Record<string, { accountId: string | null; region: string | null; projectId?: string | null; handle?: string }> = {};
   /** When set, linking fails with this reason. */
   linkError: string | null = null;
   private seq = 3;
@@ -204,10 +207,20 @@ class FakeCloudBackend {
     this.seq = 3;
   }
 
-  /** The account with this id (15 or 18 characters), as Salesforce matches it. */
-  private salesforceAccount(id: string): FakeSalesforceAccount | null {
+  /**
+   * The account with this id (15 or 18 characters), as Salesforce matches it,
+   * with each project's linked org read from the org records.
+   */
+  private salesforceAccount(id: string) {
     const found = Object.values(this.salesforceAccounts).find((a) => a.id === id || a.id.slice(0, 15) === id);
-    return found ?? null;
+    if (!found) return null;
+    return {
+      ...found,
+      projects: found.projects.map((p) => {
+        const linked = Object.entries(this.salesforceOrgs).find(([, rec]) => rec.projectId === p.id);
+        return { ...p, organization: linked ? { organizationId: linked[0], handle: linked[1].handle ?? null } : null };
+      }),
+    };
   }
 
   private requireSalesforce(): void {
@@ -217,7 +230,7 @@ class FakeCloudBackend {
   }
 
   /** The account a customer upgrade names, which must have an active subscription. */
-  private subscribedAccount(id: string | null | undefined): FakeSalesforceAccount {
+  private subscribedAccount(id: string | null | undefined) {
     this.requireSalesforce();
     const account = id ? this.salesforceAccount(id) : null;
     if (!account) throw new FakeBackendError(400, "salesforceAccountId: Salesforce has no account with this id");
@@ -239,7 +252,19 @@ class FakeCloudBackend {
       if (!body.upgradeKind) throw new FakeBackendError(400, "upgradeKind is required for an upgrade_organization request (customer or internal)");
       if (!body.region) throw new FakeBackendError(400, "Choose the WSO2 Cloud region the organization is in.");
       if (body.upgradeKind === "customer") {
-        body = { ...body, salesforceAccountId: this.subscribedAccount(body.salesforceAccountId).id };
+        const account = this.subscribedAccount(body.salesforceAccountId);
+        if (!body.salesforceProjectId) {
+          throw new FakeBackendError(400, "salesforceProjectId is required for a customer upgrade: the account's project the organization is linked to");
+        }
+        const project = account.projects.find((p) => p.id === body.salesforceProjectId || p.id.slice(0, 15) === body.salesforceProjectId);
+        if (!project) throw new FakeBackendError(400, "salesforceProjectId is not a project of this Salesforce account");
+        if (project.organization && project.organization.organizationId !== body.targetId) {
+          throw new FakeBackendError(
+            409,
+            "this project is already linked to another WSO2 Cloud organization; choose another project of the account",
+          );
+        }
+        body = { ...body, salesforceAccountId: account.id, salesforceProjectId: project.id };
       }
     }
     if (this.requests.some((r) => r.status === "pending" && r.type === body.type && r.targetId === body.targetId)) {
@@ -253,8 +278,6 @@ class FakeCloudBackend {
       subscriptionId: null,
       planCode: null,
       previousPlanCode: null,
-      billingPeriod: null,
-      notifyCustomer: false,
       billingAccountId: null,
       ...body,
       id: `00000000-0000-4000-8000-${String(this.seq).padStart(12, "0")}`,
@@ -323,7 +346,12 @@ class FakeCloudBackend {
       ? { ...request, salesforceLinkStatus: "failed", salesforceLinkError: this.linkError }
       : { ...request, salesforceLinkStatus: "linked", salesforceLinkError: null, salesforceLinkedOn: new Date().toISOString() };
     if (!this.linkError) {
-      this.salesforceOrgs[request.targetId] = { accountId: request.salesforceAccountId ?? null, region: request.region ?? null };
+      this.salesforceOrgs[request.targetId] = {
+        accountId: request.salesforceAccountId ?? null,
+        region: request.region ?? null,
+        projectId: request.salesforceProjectId ?? null,
+        handle: request.targetLabel,
+      };
     }
     this.requests = this.requests.map((r) => (r.id === id ? linked : r));
     return linked;
@@ -361,7 +389,7 @@ class FakeCloudBackend {
         const rec = this.salesforceOrgs[orgSalesforce[1]];
         if (!rec) return { record: null, account: null } as T;
         return {
-          record: { id: `a0X-${orgSalesforce[1]}`, handle: null, region: rec.region },
+          record: { id: `a0X-${orgSalesforce[1]}`, handle: rec.handle ?? null, region: rec.region, projectId: rec.projectId ?? null },
           account: rec.accountId ? this.salesforceAccount(rec.accountId) : null,
         } as T;
       }

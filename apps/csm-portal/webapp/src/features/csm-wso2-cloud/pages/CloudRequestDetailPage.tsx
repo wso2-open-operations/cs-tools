@@ -51,7 +51,6 @@ import {
 import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import {
-  CLOUD_BILLING_PERIOD_LABELS,
   CLOUD_REGION_LABELS,
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudRegion,
@@ -320,17 +319,19 @@ function UpgradeDetails({ request }: { request: CloudRequest }): JSX.Element {
     { label: "Product", value: upgrade.product ?? "—" },
     { label: "Subscription", value: upgrade.subscriptionId },
     { label: "Plan", before: upgrade.previousPlanCode ?? "—", value: upgrade.planCode, changed: planChanged },
-    {
-      label: "Billing",
-      value: `Wire transfer${upgrade.billingPeriod ? `, ${CLOUD_BILLING_PERIOD_LABELS[upgrade.billingPeriod].toLowerCase()}` : ""}`,
-    },
-    { label: "Notify the customer", value: upgrade.notifyCustomer ? "Yes" : "No" },
+    { label: "Billing", value: "Wire transfer" },
     {
       label: "Upgrade kind",
       value:
         upgrade.kind === "customer" ? "Customer" : upgrade.kind === "internal" ? "Internal" : "Not recorded (treated as internal)",
     },
-    ...(upgrade.kind === "customer" ? [{ label: "Salesforce account", value: upgrade.salesforceAccountId ?? "—" }] : []),
+    ...(upgrade.kind === "customer"
+      ? [
+          { label: "Salesforce account", value: upgrade.salesforceAccountId ?? "—" },
+          // Absent on a customer upgrade raised before projects were recorded: its link names the account only.
+          { label: "Salesforce project", value: upgrade.salesforceProjectId ?? "Not recorded" },
+        ]
+      : []),
     { label: "WSO2 Cloud region", value: regionLabel(upgrade.region) },
     {
       label: "Billing account",

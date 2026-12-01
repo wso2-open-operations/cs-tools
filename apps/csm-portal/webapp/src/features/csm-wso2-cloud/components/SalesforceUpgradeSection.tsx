@@ -13,26 +13,15 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import {
-  Alert,
-  Box,
-  Button,
-  FormControl,
-  FormControlLabel,
-  FormLabel,
-  Radio,
-  RadioGroup,
-  Skeleton,
-  TextField,
-  Typography,
-} from "@wso2/oxygen-ui";
+import { Alert, Box, Button, MenuItem, Skeleton, TextField, Typography } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
 import { SALESFORCE_ACCOUNT_ID_PATTERN } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
+import { type CloudSalesforceAccount, type CloudSalesforceStatus } from "@features/csm-wso2-cloud/types/wso2Cloud";
 import {
-  type CloudSalesforceAccount,
-  type CloudSalesforceStatus,
-  type CloudUpgradeKind,
-} from "@features/csm-wso2-cloud/types/wso2Cloud";
+  customerUpgradeAccount,
+  projectLabel,
+  projectTakenBy,
+} from "@features/csm-wso2-cloud/utils/salesforceProjects";
 
 export interface SalesforceUpgradeSectionProps {
   /** The organisation's Salesforce record and account. */
@@ -41,81 +30,194 @@ export interface SalesforceUpgradeSectionProps {
   /** True when Salesforce is not connected (only an internal upgrade can be raised). */
   notConnected: boolean;
   statusFailed: boolean;
-  kind: CloudUpgradeKind | undefined;
-  onKindChange: (kind: CloudUpgradeKind) => void;
+  /** The account a customer upgrade uses: the organisation's own, else the one checked, when it has an active subscription. */
+  customerAccount: CloudSalesforceAccount | undefined;
+  /** The account ID typed in when the organisation's own account has no active subscription. */
   accountInput: string;
   onAccountInputChange: (value: string) => void;
   onCheck: () => void;
-  /** The account the id last checked names: undefined until checked, null when Salesforce has none. */
+  /** The account the ID last checked names: undefined until checked, null when Salesforce has none. */
   checked: CloudSalesforceAccount | null | undefined;
   checking: boolean;
   checkFailed: boolean;
+  /** The organisation being upgraded: a project linked to another organisation cannot be chosen. */
+  organizationId: string;
+  /** The project the organisation is linked to, as chosen or preselected. */
+  projectId: string | undefined;
+  /** True when the organisation's Salesforce record already has this project, so it cannot be changed. */
+  projectFixed: boolean;
+  onProjectChange: (projectId: string) => void;
 }
 
 function accountName(account: CloudSalesforceAccount): string {
   return account.name ? `${account.name} (${account.id})` : account.id;
 }
 
-/** What Salesforce says about the organisation today. */
+/** What Salesforce says about the organisation today, and what that means for the upgrade. */
 function RecordSummary({ status }: { status: CloudSalesforceStatus }): JSX.Element {
-  if (!status.record) {
-    return <Typography variant="body2">This organization has no Salesforce record yet.</Typography>;
-  }
-  if (!status.account) {
-    return <Typography variant="body2">This organization has a Salesforce record, but it is not under an account.</Typography>;
-  }
-  return status.account.hasActiveSubscription ? (
-    <Alert severity="success" variant="outlined">
-      In Salesforce under {accountName(status.account)}, which has an active subscription.
-    </Alert>
-  ) : (
-    <Alert severity="warning" variant="outlined">
-      In Salesforce under {accountName(status.account)}, which has no active subscription.
-    </Alert>
-  );
-}
-
-/** The result of checking an account id. */
-function CheckResult({ checked }: { checked: CloudSalesforceAccount | null }): JSX.Element {
-  if (checked === null) {
-    return <Alert severity="error">Salesforce has no account with this ID.</Alert>;
-  }
-  if (!checked.hasActiveSubscription) {
+  const account = status.account;
+  if (!account?.hasActiveSubscription) {
+    const why = !status.record
+      ? "This organization has no Salesforce record yet"
+      : !account
+        ? "This organization has a Salesforce record, but it is not under an account"
+        : `This organization is in Salesforce under ${accountName(account)}, which has no active subscription`;
     return (
-      <Alert severity="error">
-        {accountName(checked)} has no active subscription. A customer upgrade needs one: ask the account
-        manager to set it up in Salesforce, or raise an internal upgrade.
+      <Alert severity="info" variant="outlined">
+        {why}. If the customer has another Salesforce account, enter its ID and check it: an account with an active
+        subscription makes this a customer upgrade. Otherwise this is an internal upgrade.
       </Alert>
     );
   }
   return (
     <Alert severity="success" variant="outlined">
-      <Typography variant="body2">{accountName(checked)} has an active subscription.</Typography>
-      <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
-        {checked.activeOpportunities.map((o) => (
-          <li key={o.id}>
-            <Typography variant="body2">
-              {o.name ?? o.id}
-              {o.endDate ? `, ends ${o.endDate}` : ""}
-            </Typography>
-          </li>
-        ))}
-      </Box>
+      <Typography variant="body2">
+        In Salesforce under {accountName(account)}, which has an active subscription, so this is a customer
+        upgrade.
+      </Typography>
+      <ActiveOpportunities account={account} />
     </Alert>
   );
 }
 
+/** The result of checking an account ID. */
+function CheckResult({ checked }: { checked: CloudSalesforceAccount | null }): JSX.Element {
+  if (checked === null) {
+    return <Alert severity="warning">Salesforce has no account with this ID, so this is an internal upgrade.</Alert>;
+  }
+  if (!checked.hasActiveSubscription) {
+    return (
+      <Alert severity="warning">
+        {accountName(checked)} has no active subscription, so this is an internal upgrade.
+      </Alert>
+    );
+  }
+  return (
+    <Alert severity="success" variant="outlined">
+      <Typography variant="body2">
+        {accountName(checked)} has an active subscription, so this is a customer upgrade.
+      </Typography>
+      <ActiveOpportunities account={checked} />
+    </Alert>
+  );
+}
+
+function ActiveOpportunities({ account }: { account: CloudSalesforceAccount }): JSX.Element {
+  return (
+    <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+      {account.activeOpportunities.map((o) => (
+        <li key={o.id}>
+          <Typography variant="body2">
+            {o.name ?? o.id}
+            {o.endDate ? `, ends ${o.endDate}` : ""}
+          </Typography>
+        </li>
+      ))}
+    </Box>
+  );
+}
+
+/** The account ID field and its Check, for when the organisation's own account has no active subscription. */
+function AccountCheck(props: SalesforceUpgradeSectionProps): JSX.Element {
+  const { accountInput, checked } = props;
+  const wellFormed = SALESFORCE_ACCOUNT_ID_PATTERN.test(accountInput.trim());
+  return (
+    <>
+      <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
+        <TextField
+          size="small"
+          label="Salesforce account ID"
+          value={accountInput}
+          onChange={(e) => props.onAccountInputChange(e.target.value)}
+          error={accountInput.trim() !== "" && !wellFormed}
+          helperText="15 or 18 characters, starting with 001."
+          sx={{ maxWidth: 320, flex: 1 }}
+          slotProps={{ htmlInput: { maxLength: 18 } }}
+        />
+        <Button variant="outlined" onClick={props.onCheck} disabled={!wellFormed || props.checking} sx={{ mt: 0.25 }}>
+          Check
+        </Button>
+      </Box>
+      {props.checking ? (
+        <Skeleton variant="rounded" height={40} />
+      ) : props.checkFailed ? (
+        <Alert severity="error">Could not check this account in Salesforce. Try again later.</Alert>
+      ) : checked !== undefined ? (
+        <CheckResult checked={checked} />
+      ) : null}
+    </>
+  );
+}
+
 /**
- * The Salesforce half of an upgrade. A customer upgrade names the customer's
- * Salesforce account, which must have an active subscription; once approved,
- * the organisation is linked to that account in Salesforce, with the region
- * chosen at the top of the page. An internal upgrade never touches Salesforce. The
- * backend checks the account again when the request is raised and when it is
- * approved, so this is guidance, not the gate.
+ * The account's project the organisation is linked to. A project has at most
+ * one organisation, so one linked to another organisation is listed but
+ * cannot be chosen.
+ */
+function ProjectPicker(props: {
+  account: CloudSalesforceAccount;
+  organizationId: string;
+  projectId: string | undefined;
+  fixed: boolean;
+  onChange: (projectId: string) => void;
+}): JSX.Element {
+  const { account, organizationId } = props;
+  const anyFree = account.projects.some((p) => !projectTakenBy(p, organizationId));
+  if (!anyFree) {
+    return (
+      <Alert severity="error">
+        {account.projects.length === 0
+          ? `${accountName(account)} has no projects in Salesforce.`
+          : `Every project of ${accountName(account)} is already linked to another organization.`}{" "}
+        A customer upgrade links the organization to one: ask the account manager to set one up in Salesforce, or
+        raise an internal upgrade.
+      </Alert>
+    );
+  }
+  return (
+    <TextField
+      select
+      required
+      size="small"
+      label="Salesforce project"
+      value={props.projectId ?? ""}
+      onChange={(e) => props.onChange(e.target.value)}
+      disabled={props.fixed}
+      helperText={
+        props.fixed
+          ? "This organization is already linked to this project in Salesforce."
+          : "The organization is linked to this project. A project has one organization."
+      }
+      sx={{ maxWidth: 480 }}
+    >
+      {account.projects.map((p) => {
+        const takenBy = projectTakenBy(p, organizationId);
+        return (
+          <MenuItem key={p.id} value={p.id} disabled={!!takenBy}>
+            {projectLabel(p)}
+            {takenBy ? `, linked to ${takenBy}` : ""}
+          </MenuItem>
+        );
+      })}
+    </TextField>
+  );
+}
+
+/**
+ * The Salesforce half of an upgrade, with no choice of kind. An organisation
+ * under a Salesforce account with an active subscription is a customer
+ * upgrade, linked to that account and one of its projects once applied. When
+ * its own account has none (the organisation may sit under a default account
+ * while the customer pays through another), the customer's account ID can be
+ * entered and checked: one with an active subscription makes it a customer
+ * upgrade, else it is an internal upgrade, which never touches Salesforce.
+ * The backend checks the account again when the request is raised and when
+ * it is approved, so this is guidance, not the gate.
  */
 export default function SalesforceUpgradeSection(props: SalesforceUpgradeSectionProps): JSX.Element {
-  const { status, statusLoading, notConnected, statusFailed, kind, accountInput, checked } = props;
-  const wellFormed = SALESFORCE_ACCOUNT_ID_PATTERN.test(accountInput.trim());
+  const { status, statusLoading, notConnected, statusFailed } = props;
+  const account = props.customerAccount;
+  const ownAccount = customerUpgradeAccount(status);
 
   return (
     <>
@@ -127,59 +229,23 @@ export default function SalesforceUpgradeSection(props: SalesforceUpgradeSection
         </Alert>
       ) : statusFailed ? (
         <Alert severity="warning" variant="outlined">
-          Could not read this organization's Salesforce record. You can still enter the customer's account.
+          Could not read this organization&apos;s Salesforce record. Enter the customer&apos;s Salesforce account ID
+          and check it for a customer upgrade; otherwise this is an internal upgrade.
         </Alert>
       ) : status ? (
         <RecordSummary status={status} />
       ) : null}
 
-      <FormControl required>
-        <FormLabel id="upgrade-kind-label">Upgrade kind</FormLabel>
-        <RadioGroup
-          aria-labelledby="upgrade-kind-label"
-          value={kind ?? ""}
-          onChange={(e) => props.onKindChange(e.target.value as CloudUpgradeKind)}
-        >
-          <FormControlLabel
-            value="customer"
-            disabled={notConnected}
-            control={<Radio size="small" />}
-            label="Customer upgrade: a paying customer, with an active subscription in Salesforce"
-          />
-          <FormControlLabel
-            value="internal"
-            control={<Radio size="small" />}
-            label="Internal upgrade: Salesforce is not checked or changed"
-          />
-        </RadioGroup>
-      </FormControl>
+      {!statusLoading && !notConnected && !ownAccount && <AccountCheck {...props} />}
 
-      {kind === "customer" && (
-        <>
-          <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
-            <TextField
-              required
-              size="small"
-              label="Salesforce account ID"
-              value={accountInput}
-              onChange={(e) => props.onAccountInputChange(e.target.value)}
-              error={accountInput.trim() !== "" && !wellFormed}
-              helperText="15 or 18 characters, starting with 001."
-              sx={{ maxWidth: 320, flex: 1 }}
-              slotProps={{ htmlInput: { maxLength: 18 } }}
-            />
-            <Button variant="outlined" onClick={props.onCheck} disabled={!wellFormed || props.checking} sx={{ mt: 0.25 }}>
-              Check
-            </Button>
-          </Box>
-          {props.checking ? (
-            <Skeleton variant="rounded" height={40} />
-          ) : props.checkFailed ? (
-            <Alert severity="error">Could not check this account in Salesforce. Try again later.</Alert>
-          ) : checked !== undefined ? (
-            <CheckResult checked={checked} />
-          ) : null}
-        </>
+      {account && (
+        <ProjectPicker
+          account={account}
+          organizationId={props.organizationId}
+          projectId={props.projectId}
+          fixed={props.projectFixed}
+          onChange={props.onProjectChange}
+        />
       )}
     </>
   );

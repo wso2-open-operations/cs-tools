@@ -18,8 +18,6 @@ import {
   Alert,
   Box,
   Button,
-  Checkbox,
-  FormControlLabel,
   MenuItem,
   Skeleton,
   TextField,
@@ -46,11 +44,10 @@ import {
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
+import { customerUpgradeAccount, pickUpgradeProject } from "@features/csm-wso2-cloud/utils/salesforceProjects";
 import {
-  CLOUD_BILLING_PERIOD_LABELS,
   CLOUD_REGION_LABELS,
   CLOUD_REGIONS,
-  type CloudBillingPeriod,
   type CloudOrganization,
   type CloudRegion,
   type CloudUpgradeKind,
@@ -75,11 +72,16 @@ function errorStatus(error: unknown): number | undefined {
  * organisation is in. It is prefilled from the organisation's Salesforce record
  * when it has one, and preselected when this environment has a single region.
  *
- * The Salesforce section says whether it is a customer or an internal
- * upgrade. A customer upgrade names the customer's Salesforce account (it must
- * have an active subscription); when the organisation is already under an
- * account with an active subscription, that is the default. Once approved, the
- * backend links the organisation to that account in Salesforce.
+ * The kind is not chosen: an organisation under a Salesforce account with an
+ * active subscription is a customer upgrade, any other an internal one. The
+ * org page's Upgrade button checks the subscription and opens this page with
+ * the kind it found (`upgradeKind` in the navigation state), used until the
+ * record is read here. The Salesforce section shows what was found and, for a
+ * customer upgrade, the project to link. When the organisation's own account
+ * has no active subscription (it may sit under a default account while the
+ * customer pays through another), the customer's account ID can be entered
+ * and checked instead. Once applied, the backend links the organisation to
+ * that account and project in Salesforce.
  */
 export default function CloudOrganizationUpgradePage(): JSX.Element {
   const { organizationId } = useParams<{ organizationId: string }>();
@@ -123,25 +125,21 @@ function UpgradeForm({
   backPath: string;
 }): JSX.Element {
   const navigate = useNavTransition();
+  const location = useLocation();
+  const checkedKind = (location.state as { upgradeKind?: CloudUpgradeKind } | undefined)?.upgradeKind;
   const post = usePostCloudRequest();
   const regions = useGetCloudRegions();
   const plans = useGetCloudPlans();
   const [subscriptionId, setSubscriptionId] = useState("");
   const [planCode, setPlanCode] = useState("");
-  const [billingPeriod, setBillingPeriod] = useState<CloudBillingPeriod | "">("");
-  const [notifyCustomer, setNotifyCustomer] = useState(false);
-  const [reason, setReason] = useState("");
 
   // Salesforce. Each choice is undefined until the user makes it, and reads
   // what the organisation's Salesforce record says until then.
   const salesforce = useGetCloudOrganizationSalesforce(org.id);
   const salesforceNotConnected = errorStatus(salesforce.error) === 503;
-  const linkedAccount = salesforce.data?.account ?? null;
   const recordRegion = CLOUD_REGIONS.find((r) => r === salesforce.data?.record?.region?.toLowerCase());
-  const [kindChoice, setKindChoice] = useState<CloudUpgradeKind>();
-  const [accountInput, setAccountInput] = useState<string>();
-  const [checkedId, setCheckedId] = useState<string>();
   const [regionChoice, setRegionChoice] = useState<CloudRegion>();
+  const [projectChoice, setProjectChoice] = useState<string>();
   // The region the organisation is in: chosen, else its Salesforce record's (when this
   // environment has it), else the only region there is.
   const availableRegions = regions.data ?? [];
@@ -155,14 +153,30 @@ function UpgradeForm({
     region,
     regions.isSuccess && (availableRegions.length === 0 || !!region),
   );
-  const kind = kindChoice ?? (linkedAccount?.hasActiveSubscription ? "customer" : undefined);
-  const accountValue = accountInput ?? linkedAccount?.id ?? "";
-  // The prefilled account counts as checked: the organisation's status already read it.
-  const accountToCheck = checkedId ?? (accountInput === undefined ? linkedAccount?.id : undefined);
-  const usePrefilled = !!linkedAccount && accountToCheck === linkedAccount.id;
-  const accountCheck = useGetSalesforceAccount(kind === "customer" && !usePrefilled ? accountToCheck : undefined);
-  const checkedAccount = usePrefilled ? linkedAccount : accountToCheck ? accountCheck.data : undefined;
-  const salesforceReady = kind === "internal" || (kind === "customer" && !!checkedAccount?.hasActiveSubscription);
+  // A customer upgrade uses the account the organisation is under, when its subscription is
+  // active; else the customer's account entered and checked here, when its is.
+  const ownAccount = customerUpgradeAccount(salesforce.data);
+  const [accountInput, setAccountInput] = useState("");
+  const [checkedId, setCheckedId] = useState<string>();
+  const checkedAccount = useGetSalesforceAccount(ownAccount ? undefined : checkedId);
+  const enteredAccount = checkedAccount.data?.hasActiveSubscription ? checkedAccount.data : undefined;
+  const customerAccount = ownAccount ?? enteredAccount;
+  // What Salesforce says once read (a record that cannot be read means internal unless an
+  // account is checked), else what the Upgrade button's check found.
+  const kind: CloudUpgradeKind | undefined =
+    salesforce.isSuccess || salesforce.isError ? (customerAccount ? "customer" : "internal") : checkedKind;
+  // The project the organisation is linked to: its Salesforce record's project is fixed.
+  const project = customerAccount
+    ? pickUpgradeProject({
+        projects: customerAccount.projects,
+        organizationId: org.id,
+        choice: projectChoice,
+        // The record's project belongs to the organisation's own account only.
+        recordProjectId: ownAccount ? salesforce.data?.record?.projectId : undefined,
+      })
+    : { fixed: false };
+  const salesforceReady =
+    kind === "internal" || (kind === "customer" && !!customerAccount && !!project.projectId);
 
   const notConnected = errorStatus(subscriptions.error) === 503;
   const notInRegion = errorStatus(subscriptions.error) === 404;
@@ -199,16 +213,14 @@ function UpgradeForm({
       {
         type: "upgrade_organization",
         target: { kind: "organization", id: org.id, label: org.handle },
-        reason,
         upgrade: {
           product: subscription.product,
           subscriptionId: subscription.id,
           planCode,
           previousPlanCode: subscription.planCode || undefined,
-          billingPeriod: billingPeriod || undefined,
-          notifyCustomer,
           kind: kind as CloudUpgradeKind,
-          salesforceAccountId: kind === "customer" ? checkedAccount?.id : undefined,
+          salesforceAccountId: kind === "customer" ? customerAccount?.id : undefined,
+          salesforceProjectId: kind === "customer" ? project.projectId : undefined,
           region,
         },
       },
@@ -334,38 +346,6 @@ function UpgradeForm({
                 </MenuItem>
               ))}
             </TextField>
-            <TextField
-              select
-              size="small"
-              label="Billing period"
-              value={billingPeriod}
-              onChange={(e) => setBillingPeriod(e.target.value as CloudBillingPeriod | "")}
-              helperText="Leave as is to use the plan's own period."
-              sx={{ maxWidth: 320 }}
-            >
-              <MenuItem value="">Plan default</MenuItem>
-              {(Object.keys(CLOUD_BILLING_PERIOD_LABELS) as CloudBillingPeriod[]).map((p) => (
-                <MenuItem key={p} value={p}>
-                  {CLOUD_BILLING_PERIOD_LABELS[p]}
-                </MenuItem>
-              ))}
-            </TextField>
-            <FormControlLabel
-              control={
-                <Checkbox checked={notifyCustomer} onChange={(e) => setNotifyCustomer(e.target.checked)} />
-              }
-              label="Email the customer about the plan change"
-            />
-            <TextField
-              size="small"
-              label="Reason"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              multiline
-              minRows={2}
-              helperText="Sent to WSO2 Cloud as the plan change's notes, with this request's number."
-              slotProps={{ htmlInput: { maxLength: 2000 } }}
-            />
           </>
         )}
       </SectionCard>
@@ -376,22 +356,21 @@ function UpgradeForm({
           statusLoading={salesforce.isLoading}
           notConnected={salesforceNotConnected}
           statusFailed={salesforce.isError && !salesforceNotConnected}
-          kind={kind}
-          onKindChange={setKindChoice}
-          accountInput={accountValue}
+          customerAccount={customerAccount}
+          accountInput={accountInput}
           onAccountInputChange={(value) => {
             setAccountInput(value);
             setCheckedId(undefined);
+            setProjectChoice(undefined);
           }}
-          onCheck={() => {
-            // Checking the same id again reads it again (after a failed lookup, say).
-            const id = accountValue.trim();
-            if (id === checkedId) void accountCheck.refetch();
-            else setCheckedId(id);
-          }}
-          checked={checkedAccount}
-          checking={accountCheck.isFetching}
-          checkFailed={accountCheck.isError}
+          onCheck={() => setCheckedId(accountInput.trim())}
+          checked={checkedId ? checkedAccount.data : undefined}
+          checking={!!checkedId && checkedAccount.isFetching}
+          checkFailed={!!checkedId && checkedAccount.isError}
+          organizationId={org.id}
+          projectId={project.projectId}
+          projectFixed={project.fixed}
+          onProjectChange={setProjectChoice}
         />
       </SectionCard>
 

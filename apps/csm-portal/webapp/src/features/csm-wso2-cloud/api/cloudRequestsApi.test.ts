@@ -46,8 +46,6 @@ function be(overrides: Partial<BeCloudRequest> = {}): BeCloudRequest {
     subscriptionId: null,
     planCode: null,
     previousPlanCode: null,
-    billingPeriod: null,
-    notifyCustomer: false,
     billingAccountId: null,
     status: "pending",
     requestedBy: "engineer@example.com",
@@ -89,8 +87,6 @@ describe("toCloudRequest", () => {
         subscriptionId: "sub-1",
         planCode: "identity-enterprise",
         previousPlanCode: "identity-payg",
-        billingPeriod: "annual",
-        notifyCustomer: true,
         billingAccountId: "ba-1",
       }),
     );
@@ -101,8 +97,6 @@ describe("toCloudRequest", () => {
       subscriptionId: "sub-1",
       planCode: "identity-enterprise",
       previousPlanCode: "identity-payg",
-      billingPeriod: "annual",
-      notifyCustomer: true,
       billingAccountId: "ba-1",
     });
   });
@@ -184,7 +178,7 @@ describe("the single-request calls", () => {
     await createCloudRequest(api({ post }), {
       type: "upgrade_organization",
       target: { kind: "organization", id: "org-1", label: "acme" },
-      upgrade: { product: "identity", subscriptionId: "sub-1", planCode: "identity-enterprise", notifyCustomer: false, kind: "internal", region: "us" },
+      upgrade: { product: "identity", subscriptionId: "sub-1", planCode: "identity-enterprise", kind: "internal", region: "us" },
     });
     expect(post).toHaveBeenCalledWith("/wso2-cloud-requests", {
       type: "upgrade_organization",
@@ -204,8 +198,6 @@ describe("the single-request calls", () => {
         subscriptionId: "sub-1",
         planCode: "identity-enterprise",
         previousPlanCode: "identity-payg",
-        billingPeriod: "monthly",
-        notifyCustomer: true,
         kind: "customer",
         salesforceAccountId: " 001000000000001AAA ",
         region: "eu",
@@ -215,8 +207,6 @@ describe("the single-request calls", () => {
       "/wso2-cloud-requests",
       expect.objectContaining({
         previousPlanCode: "identity-payg",
-        billingPeriod: "monthly",
-        notifyCustomer: true,
         upgradeKind: "customer",
         salesforceAccountId: "001000000000001AAA",
         region: "eu",

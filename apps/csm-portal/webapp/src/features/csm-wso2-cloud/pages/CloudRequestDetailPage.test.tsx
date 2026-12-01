@@ -20,7 +20,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SEEDED, SF_ACTIVE, fakeCloudBackend } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
+import { SEEDED, SF_ACTIVE, SF_PROJECT, fakeCloudBackend } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import { WSO2_CLOUD_REQUESTS_REFRESH_MS } from "@features/csm-wso2-cloud/api/queryKeys";
 import {
   NOT_CARRIED_OUT_APPROVED,
@@ -87,8 +87,7 @@ describe("CloudRequestDetailPage", () => {
     expect(within(plan).getByText("identity-free")).toBeInTheDocument();
     expect(within(plan).getByText("identity-enterprise")).toBeInTheDocument();
     expect(within(plan).getByText("changed")).toBeInTheDocument();
-    expect(within(rowFor("Billing")).getByText("Wire transfer, annual")).toBeInTheDocument();
-    expect(within(rowFor("Notify the customer")).getByText("Yes")).toBeInTheDocument();
+    expect(within(rowFor("Billing")).getByText("Wire transfer")).toBeInTheDocument();
     // The account is created by the approval.
     expect(within(rowFor("Billing account")).getByText("Created when approved")).toBeInTheDocument();
   });
@@ -214,6 +213,7 @@ function raiseCustomerUpgrade(): string {
       planCode: "identity-enterprise",
       upgradeKind: "customer",
       salesforceAccountId: SF_ACTIVE.id,
+      salesforceProjectId: SF_PROJECT.id,
       region: "eu",
     },
     "sam.taylor@example.com",
@@ -226,11 +226,12 @@ describe("CloudRequestDetailPage: Salesforce", () => {
     access.isAdmin = false;
   });
 
-  it("shows a customer upgrade's account and region, and that it is linked when approved", async () => {
+  it("shows a customer upgrade's account, project and region, and that it is linked when approved", async () => {
     renderPage(raiseCustomerUpgrade());
     expect(await screen.findByRole("cell", { name: "Upgrade kind" })).toBeInTheDocument();
     expect(within(rowFor("Upgrade kind")).getByText("Customer")).toBeInTheDocument();
     expect(within(rowFor("Salesforce account")).getByText(SF_ACTIVE.id)).toBeInTheDocument();
+    expect(within(rowFor("Salesforce project")).getByText(SF_PROJECT.id)).toBeInTheDocument();
     expect(within(rowFor("WSO2 Cloud region")).getByText("Europe (eu)")).toBeInTheDocument();
     expect(screen.getByText(/could not be applied when it was raised/)).toBeInTheDocument();
     expect(screen.getByText("Salesforce")).toBeInTheDocument();

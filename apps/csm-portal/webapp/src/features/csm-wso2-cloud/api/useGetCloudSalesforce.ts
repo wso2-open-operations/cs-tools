@@ -13,7 +13,7 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
 import {
   getOrganizationSalesforce,
@@ -21,7 +21,11 @@ import {
   SALESFORCE_ACCOUNT_ID_PATTERN,
 } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
-import type { CloudSalesforceAccount, CloudSalesforceStatus } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import type {
+  CloudSalesforceAccount,
+  CloudSalesforceStatus,
+  CloudUpgradeKind,
+} from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /**
  * What Salesforce knows about an organisation: its record and the account it is
@@ -34,6 +38,8 @@ export function useGetCloudOrganizationSalesforce(organizationId: string | undef
     queryFn: () => getOrganizationSalesforce(api, organizationId as string),
     enabled: !!organizationId,
     retry: false,
+    // The Upgrade button has just read it; the upgrade page need not read it again at once.
+    staleTime: 30_000,
   });
 }
 
@@ -50,4 +56,28 @@ export function useGetSalesforceAccount(accountId: string | undefined) {
     enabled: !!id && SALESFORCE_ACCOUNT_ID_PATTERN.test(id),
     retry: false,
   });
+}
+
+/**
+ * The check the org page's Upgrade button runs: reads the organisation's
+ * Salesforce record afresh and says which kind of upgrade it is. Under an
+ * account with an active subscription it is a customer upgrade; with no
+ * record, no account, a lapsed subscription, Salesforce not connected or the
+ * read failing, an internal one. The read is cached for the upgrade page.
+ */
+export function useCheckUpgradeKind(): (organizationId: string) => Promise<CloudUpgradeKind> {
+  const api = useBackendApi();
+  const queryClient = useQueryClient();
+  return async (organizationId) => {
+    try {
+      const status = await queryClient.fetchQuery<CloudSalesforceStatus, Error>({
+        queryKey: [WSO2_CLOUD_QUERY_KEY, "salesforce-organization", organizationId],
+        queryFn: () => getOrganizationSalesforce(api, organizationId),
+        staleTime: 0,
+      });
+      return status.account?.hasActiveSubscription ? "customer" : "internal";
+    } catch {
+      return "internal";
+    }
+  };
 }
