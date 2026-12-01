@@ -53,8 +53,6 @@ type Request struct {
 	Product        *string `json:"product"`
 	SubscriptionID *string `json:"subscriptionId"`
 	PlanCode       *string `json:"planCode"`
-	BillingPeriod  *string `json:"billingPeriod"`
-	NotifyCustomer bool    `json:"notifyCustomer"`
 	// BillingAccountID is set once an approval has created the wire billing
 	// account, so a retried approval reuses it.
 	BillingAccountID *string `json:"billingAccountId"`

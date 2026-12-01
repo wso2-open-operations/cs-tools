@@ -177,8 +177,7 @@ func strp(s string) *string { return &s }
 
 func upgrade() Request {
 	return Request{ID: "r1", Number: "WCR0000007", Type: "upgrade_organization", TargetID: "org-1",
-		SubscriptionID: strp("sub-1"), PlanCode: strp("identity-enterprise"), BillingPeriod: strp("annual"),
-		NotifyCustomer: true, Reason: strp("Signed contract")}
+		SubscriptionID: strp("sub-1"), PlanCode: strp("identity-enterprise")}
 }
 
 func TestBillingApplier_Upgrade(t *testing.T) {
@@ -190,8 +189,7 @@ func TestBillingApplier_Upgrade(t *testing.T) {
 	if f.created != 1 || len(rec.ids) != 1 || rec.ids[0] != "ba-new" {
 		t.Fatalf("created %d, recorded %v", f.created, rec.ids)
 	}
-	want := PlanChange{PlanCode: "identity-enterprise", BillingAccountID: "ba-new", BillingPeriod: "annual", NotifyCustomer: true,
-		Notes: "CSM portal request WCR0000007: Signed contract"}
+	want := PlanChange{PlanCode: "identity-enterprise", BillingAccountID: "ba-new", Notes: "CSM portal request WCR0000007"}
 	if len(f.planChanges) != 1 || f.planChanges[0] != want {
 		t.Fatalf("plan change %+v", f.planChanges)
 	}

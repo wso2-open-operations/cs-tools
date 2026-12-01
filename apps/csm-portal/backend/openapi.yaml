@@ -17154,16 +17154,18 @@ paths:
         the same target (409). Its refusal (400, 403, 404, 409) is returned with
         its own message and errorCode. An upgrade_organization request names the
         subscription it moves (subscriptionId, product) and the Enterprise plan
-        (planCode), with an optional billingPeriod (monthly or annual),
-        notifyCustomer and previousPlanCode; a planCode that is not one of the
+        (planCode), with an optional previousPlanCode; a planCode that is not one of the
         plans GET /wso2-cloud/plans lists for the product is refused here (400).
         It also names upgradeKind (customer or internal) and region, the WSO2
         Cloud region the organization is in: its billing API is the one the
         upgrade is applied through, so a region this deployment cannot reach
         (GET /wso2-cloud/regions) is refused here (400). A customer upgrade
-        also names salesforceAccountId, and the entity service refuses one
-        whose account has no active subscription (409, errorCode
-        wso2_cloud_no_subscription). A customer upgrade needs no approval: it is
+        also names salesforceAccountId and salesforceProjectId (one of that
+        account's projects, which the organization is linked to), and the
+        entity service refuses one whose account has no active subscription
+        (409, errorCode wso2_cloud_no_subscription), a project that is not the
+        account's (400), or a project already linked to another organization
+        (409, errorCode wso2_cloud_project_taken). A customer upgrade needs no approval: it is
         applied at once, as an approval would apply it, and the answer is the
         approved request (201). If it cannot be applied the answer is that
         error (409, 502 or 503, as for an approval) and the request stays
@@ -17630,8 +17632,11 @@ paths:
       operationId: getWso2CloudSalesforceAccount
       description: >
         From the entity service: {id, name, hasActiveSubscription,
-        activeOpportunities: [{id, name, endDate}]}, so the person raising a
-        customer upgrade can check the account id first. 404 when Salesforce has
+        activeOpportunities: [{id, name, endDate}], projects: [{id, name, key,
+        organization: {organizationId, handle} | null}]}, so the person raising a
+        customer upgrade can check the account id first and pick the project the
+        organization is linked to (a project with an organization of its own is
+        taken). 404 when Salesforce has
         no account with this id.
       parameters:
         - name: accountId
