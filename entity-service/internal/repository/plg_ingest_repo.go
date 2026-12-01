@@ -104,8 +104,14 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 			// (clock skew, or the event reached us before the registration did), the product is
 			// active from just after the entry registration. Left as it is, the new pairing would
 			// sort before the entry product and make the console product the organisation's entry.
-			if entry := act.entryOn; !entry.IsZero() && !registeredOn.After(entry) {
-				registeredOn = entry.Add(time.Millisecond)
+			if entry := act.entryOn; !entry.IsZero() {
+				if !registeredOn.After(entry) {
+					registeredOn = entry.Add(time.Millisecond)
+				}
+			} else if registeredOn.Before(act.registeredOn) {
+				// An organisation registered with no platform has no entry pairing to follow;
+				// the activation becomes its first, and must still not predate the organisation.
+				registeredOn = act.registeredOn
 			}
 		}
 		orgID, orgCreated, err = upsertCloudOrganization(ctx, tx, in, registeredOn)

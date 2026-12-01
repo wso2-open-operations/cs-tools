@@ -212,3 +212,41 @@ func TestActivationBeforeRegistrationDoesNotChangeTheEntryProduct(t *testing.T) 
 		t.Errorf("%d activated pairings are registered at or before the entry registration", early)
 	}
 }
+
+// An organisation registered with no platform has no entry pairing to clamp against. An early activation
+// must still not move the organisation's own registration time backwards.
+func TestActivationBeforeRegistrationOfAnOrganisationWithNoPairing(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	company := "activation-nopair-" + runTag()
+	registered := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Millisecond)
+	res, err := ingest.Register(ctx, domain.Registration{CompanyID: company, CreatedOn: &domain.SourceTime{Time: registered}}, nil)
+	if err != nil || res.OrgPlatformID != nil {
+		t.Fatalf("register with no platform: %+v, %v; want an organisation and no pairing", res, err)
+	}
+	var createdOn time.Time
+	if err := pool.QueryRow(ctx, `SELECT created_on FROM plg_organization WHERE moesif_company_id = $1`, company).Scan(&createdOn); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err = ingest.Register(ctx, domain.Registration{
+		CompanyID: company, InitiatingProduct: "api-platform", ExistingOrganizationOnly: true,
+		CreatedOn: &domain.SourceTime{Time: registered.Add(-time.Hour)},
+	}, nil)
+	if err != nil || res.Status != "updated" || res.OrgPlatformID == nil {
+		t.Fatalf("activation before the registration = %+v, %v; want the product added", res, err)
+	}
+	var after, pairedOn time.Time
+	if err := pool.QueryRow(ctx, `
+		SELECT o.created_on, op.registered_on FROM plg_organization o JOIN plg_org_platform op ON op.organization_id = o.id
+		WHERE o.moesif_company_id = $1`, company).Scan(&after, &pairedOn); err != nil {
+		t.Fatal(err)
+	}
+	if !after.Equal(createdOn) {
+		t.Errorf("the organisation's created_on moved from %s to %s", createdOn, after)
+	}
+	if pairedOn.Before(createdOn) {
+		t.Errorf("the activated pairing is registered at %s, before the organisation (%s)", pairedOn, createdOn)
+	}
+}
