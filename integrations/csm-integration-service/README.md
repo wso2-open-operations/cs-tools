@@ -301,6 +301,11 @@ reads it through entity-service's products API and reshapes it into that contrac
 old consumers move by changing only the base URL. Code: `internal/productapi`; contract:
 `product-api.openapi.yaml`; Choreo endpoint `product-api` (basePath `/product-api`).
 
+It is served here, as an API of its own, because this service is the published front door
+for external M2M consumers of CSM data, and the Product API has the same shape: read-only
+calls to entity-service as an M2M client, behind the Choreo gateway. It is meant for any
+system that needs WSO2 product data, not only the consumers of the retired service.
+
 ### Consumers
 
 | Consumer | Endpoints read |
