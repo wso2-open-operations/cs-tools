@@ -148,3 +148,40 @@ describe("SmeGitIssueAlertsPanel", () => {
     });
   });
 });
+
+// The panel describes the SME calls; every sentence must be something
+// csm-notification-service (internal/smegitissue) actually does.
+describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
+  it("does not claim a lead on leave is skipped (leave is not checked)", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.queryByText(/leave/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.queryByText(/leave/i)).not.toBeInTheDocument();
+  });
+
+  it("says only a closed issue stops the calls, not a closed case", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.getByText(/or the issue is closed\./)).toBeInTheDocument();
+    expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByText(/or the issue is closed\. GitHub is checked every minute\./)).toBeInTheDocument();
+    expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
+  });
+
+  it("names the issue's author, not the engineer, as the comment that does not count", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.getByText(/a comment from someone other than the issue's author/)).toBeInTheDocument();
+    expect(screen.queryByText(/person who opened it/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByText(/a comment from someone other than the issue's author/)).toBeInTheDocument();
+    expect(screen.queryByText(/person who opened it/)).not.toBeInTheDocument();
+  });
+
+  it("does not promise a Chat card, and keeps a saved 'both' selected", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.queryByRole("radio", { name: "Call and Chat card" })).not.toBeInTheDocument();
+    const both = screen.getByRole("radio", { name: "Call (Chat card not sent yet)" });
+    expect(both).toBeChecked();
+  });
+});

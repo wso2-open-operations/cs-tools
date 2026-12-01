@@ -132,12 +132,12 @@ function WhoGetsAlerts({
         </p>
         <p>
           <b>Who is called:</b> the leads set for that product; else the team&apos;s “All products” leads; else
-          nobody. A lead on leave is skipped.
+          nobody.
         </p>
         <p>
           <b>When:</b> at {timesLabel(callTimes(settings))} after the issue is created, then it ends. Calls stop once
-          the issue has an assignee and a comment from someone other than the person who opened it, or the issue or
-          case is closed.
+          the issue has an assignee and a comment from someone other than the issue&apos;s author, or the issue is
+          closed.
         </p>
         {!settings.enabled ? (
           <p className="sme-off">Calls for case Git issues are switched off in Settings.</p>
@@ -419,7 +419,8 @@ function AddLeadForm({ team, onDone }: { team: SmeGitIssueTeam; onDone: () => vo
 }
 
 const CHANNELS: { value: SmeGitIssueChannel; label: string }[] = [
-  { value: "both", label: "Call and Chat card" },
+  // "both" places the calls; csm-notification-service sends no Chat card yet.
+  { value: "both", label: "Call (Chat card not sent yet)" },
   { value: "call", label: "Call only" },
   { value: "log", label: "Log only (calls nobody)" },
 ];
@@ -526,8 +527,8 @@ function SmeSettings({ settings, canEdit }: { settings: SmeGitIssueSettings; can
           What stops the calls<small>Fixed rule</small>
         </div>
         <div>
-          The issue has an assignee <b>and</b> a comment from someone other than the person who opened it (bots never
-          count), or the issue or the case is closed. GitHub is checked every minute.
+          The issue has an assignee <b>and</b> a comment from someone other than the issue&apos;s author (bots never
+          count), or the issue is closed. GitHub is checked every minute.
         </div>
       </div>
       <div className="sme-row">
