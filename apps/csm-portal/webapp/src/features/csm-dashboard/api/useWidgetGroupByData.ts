@@ -38,6 +38,10 @@ import {
   withWidgetFetchSlot,
 } from "@features/csm-dashboard/utils/widgetFetchConcurrency";
 import { formatDayLabel } from "@features/csm-dashboard/utils/timeCardTotals";
+import { hasStaffNameMarker, stripStaffNameMarker } from "@utils/staffNameMarker";
+
+/** The label of a person whose stored name is only the staff marker. */
+const UNNAMED_LABEL = "Unnamed";
 import { usesCaseFieldFilterDsl } from "@features/csm-admin/dashboards/utils/widgetQueryConditions";
 import type { PieSliceResult, WidgetPieData } from "@features/csm-dashboard/api/useWidgetPieData";
 
@@ -58,6 +62,44 @@ import type { PieSliceResult, WidgetPieData } from "@features/csm-dashboard/api/
  */
 const GROUP_BY_FILTER_ARRAY_RESOURCE_TYPES = new Set<BeWidgetResourceType>(["incident", "problem"]);
 
+/** The key of the organisations with no owner in a PLG owner grouping
+ * (entity-service's `PlgUnownedGroupKey`); every other key is an owner's id. */
+const PLG_UNOWNED_GROUP_KEY = "unowned";
+
+/** The key of the organisations (or registrations) with no country in a PLG
+ * country grouping (entity-service's `PlgUnknownCountryGroupKey`); every
+ * other key is the country as written. */
+const PLG_UNKNOWN_COUNTRY_GROUP_KEY = "unknown";
+
+/** The key of the registrations with no answer in a PLG playbook answer
+ * grouping (entity-service's `PlgUnansweredGroupKey`); every other key is an
+ * answer's option code. */
+const PLG_UNANSWERED_GROUP_KEY = "unanswered";
+
+/**
+ * The case search's filter field for a case-family groupBy field whose bucket
+ * key it takes under another name: account and project buckets are keyed by
+ * id, which the search filters as `accountId` / `projectId`. The search has
+ * no `account` or `project` filter, so a bucket's query on its groupBy field
+ * was refused and the list it opened failed to load. Every other groupBy
+ * field is its own filter field.
+ */
+const CASE_GROUP_BY_FILTER_FIELD: ReadonlyMap<string, string> = new Map([
+  ["account", "accountId"],
+  ["project", "projectId"],
+]);
+
+/**
+ * The incident search's filter field for an incident groupBy field whose
+ * bucket key it takes under another name: a business service bucket is keyed
+ * by the service's id, which incident search filters as `businessServiceId`
+ * (`incidentFilterFieldSet` in entity-service has no `businessService`), so
+ * the bucket's list would otherwise fail with "unsupported field".
+ */
+const INCIDENT_GROUP_BY_FILTER_FIELD: ReadonlyMap<string, string> = new Map([
+  ["businessService", "businessServiceId"],
+]);
+
 /**
  * Builds a named bucket's own click-through `query` — the same shape
  * `DashboardWidgetTile`'s slice navigation merges under the widget's base
@@ -75,7 +117,9 @@ const GROUP_BY_FILTER_ARRAY_RESOURCE_TYPES = new Set<BeWidgetResourceType>(["inc
  *    `incident_filters.go`'s, and `problem_filters.go`'s own
  *    `badXxxFilterCombo` checks all reject "state"/"eq"). A single-element
  *    `values` array with `op: "in"` is the correct, always-safe way to
- *    express "equals this one value" against any of these contracts.
+ *    express "equals this one value" against any of these contracts. A
+ *    case-family account or project bucket filters on the id field the case
+ *    search takes for it (`CASE_GROUP_BY_FILTER_FIELD`).
  * 2. `change_request`: has no generic filter-array entry for "state" at
  *    all — `ChangeRequestFieldFilter`'s own allowed field set
  *    (`createdOn`/`assignmentGroupId`/`approval`) excludes it. Change
@@ -92,8 +136,12 @@ function bucketQuery(
   field: string,
   key: string,
 ): Record<string, unknown> {
-  if (usesCaseFieldFilterDsl(resourceType) || GROUP_BY_FILTER_ARRAY_RESOURCE_TYPES.has(resourceType)) {
-    return { filters: [{ field, op: "in", values: [key] }] };
+  if (usesCaseFieldFilterDsl(resourceType)) {
+    return { filters: [{ field: CASE_GROUP_BY_FILTER_FIELD.get(field) ?? field, op: "in", values: [key] }] };
+  }
+  if (GROUP_BY_FILTER_ARRAY_RESOURCE_TYPES.has(resourceType)) {
+    const filterField = resourceType === "incident" ? (INCIDENT_GROUP_BY_FILTER_FIELD.get(field) ?? field) : field;
+    return { filters: [{ field: filterField, op: "in", values: [key] }] };
   }
   if (resourceType === "change_request" && field === "state") {
     return { states: [key] };
@@ -111,7 +159,38 @@ function bucketQuery(
         return { projectIds: [key] };
       case "day":
         return { startDate: key, endDate: key };
+      case "team":
+        return { teamIds: [key] };
     }
+  }
+  // A project bucket opens the projects with that onboarding owner, status
+  // or region (the search matches a region ignoring case, so the bucket's
+  // lower-cased key is enough).
+  if (resourceType === "project") {
+    switch (field) {
+      case "onboardingOwner":
+        return { onboardingOwnerIds: [key] };
+      case "onboardingStatus":
+        return { onboardingStatus: [key] };
+      case "region":
+        return { regions: [key] };
+    }
+  }
+  // A PLG organisation owner bucket opens that owner's organisations; the
+  // aggregate's "unowned" bucket opens the ones with no owner.
+  if (resourceType === "plg_organization" && field === "owner") {
+    return key === PLG_UNOWNED_GROUP_KEY ? { unowned: true } : { ownerIds: [key] };
+  }
+  // A PLG country bucket opens that country's organisations or
+  // registrations; the "unknown" bucket opens the ones with no country.
+  if ((resourceType === "plg_organization" || resourceType === "plg_registration") && field === "country") {
+    return key === PLG_UNKNOWN_COUNTRY_GROUP_KEY ? { countryUnknown: true } : { countryNames: [key] };
+  }
+  // A PLG playbook answer bucket opens the registrations with that answer to
+  // the widget's `playbookTask` (which the merge keeps); "unanswered" opens
+  // the ones with none.
+  if (resourceType === "plg_registration" && field === "playbookAnswer") {
+    return key === PLG_UNANSWERED_GROUP_KEY ? { playbookUnanswered: true } : { playbookAnswers: [key] };
   }
   return { [field]: key };
 }
@@ -208,12 +287,12 @@ export function useWidgetGroupByData(
       // other widget's own call, so it needs both at least as much.
       return withWidgetFetchSlot(async (signal) => {
         return api.post<
-          { filters: Record<string, unknown>; groupBy: string; maxGroups?: number; measure?: string },
+          Record<string, unknown> & { groupBy: string; maxGroups?: number; measure?: string },
           BeGroupByResponse
         >(
           config.groupByEndpoint as string,
           {
-            filters: resolvedFilters,
+            ...(config.buildGroupByBody ? config.buildGroupByBody(resolvedFilters) : { filters: resolvedFilters }),
             groupBy: field,
             maxGroups: groupBy.maxGroups,
             ...measure,
@@ -251,8 +330,16 @@ export function useWidgetGroupByData(
   const othersCount = hours ? (query.data?.othersMinutes ?? 0) / 60 : (query.data?.othersCount ?? 0);
 
   const dayLabels = resourceType === "time_card" && groupBy?.field === "day";
+  // A person's name (an owner, an assignee, a time card's user) can carry
+  // the circled-W staff marker: drawn as the plain name, without it. A name
+  // that is only the marker reads "Unnamed", never the marker itself.
+  const groupLabel = (raw: string): string => {
+    if (dayLabels) return formatDayLabel(raw);
+    if (!hasStaffNameMarker(raw)) return raw;
+    return stripStaffNameMarker(raw) || UNNAMED_LABEL;
+  };
   const slices: PieSliceResult[] = buckets.map((bucket) => ({
-    label: dayLabels ? formatDayLabel(bucket.label) : bucket.label,
+    label: groupLabel(bucket.label),
     // Scopes this slice's own click-through to exactly this bucket (see
     // `bucketQuery`'s own doc comment) — an empty `query` here would merge
     // to the widget's unfiltered base result set instead of this bucket's,

@@ -27,7 +27,8 @@ Go HTTP server (`net/http`, Go 1.26+) that acts as a backend-for-frontend (BFF) 
 - **`PermUpdateDeleteComment` widens the `PATCH`/`DELETE /comments/{id}` route floor, it does not narrow it.** Unlike `PermCreateAnnouncement`, which removes an ability from `cs_engineer` by requiring a second permission alongside `PermWrite`, this is the same shape as `PermCreateWorkNote`: `comment_updater` (`AUTH_COMMENT_UPDATER_ROLES`) is a new, additional way to reach the handler, on top of `cs_engineer`/`admin`'s existing access — a `cs_engineer` keeps editing/deleting comments exactly as before. This permission only decides who may reach the handler at all; it says nothing about which specific comment they may act on — that finer-grained decision is `PermUpdateDeleteAnyComment`, below. An unset `AUTH_COMMENT_UPDATER_ROLES` is a normal, supported state (same as `AUTH_WORKNOTE_CREATOR_ROLES`): `cs_engineer`/`admin` already hold this permission regardless, so leaving it empty just means the role isn't provisioned yet, never a lockout.
 - **`PermUpdateDeleteAnyComment` is the in-handler check that decides whether THIS caller may act on a comment they did not author — entirely inside this backend, nothing forwarded to or re-checked by entity-service.** Held by `admin` and `comment_updater` ONLY — deliberately NOT `cs_engineer`, unlike `PermUpdateDeleteComment` above. `CommentHandler.authorizeCommentActor` (called from both `UpdateComment` and `DeleteComment`) calls `entityCommentClient.GetComment` first, purely to learn the comment's author, then allows the request through when either the caller's own email matches that author (case-insensitively) or `h.access.Permits(PermUpdateDeleteAnyComment, user.Roles)` is true — otherwise it writes a 403 itself and never calls entity-service's `UpdateComment`/`DeleteComment` at all. entity-service's `comment_service.go` performs **no author or role check of its own** on `GetComment`/`UpdateComment`/`DeleteComment`/`GetCommentEditHistory` any more — not even its own former Postgres `admin`-role lookup, dropped as redundant with (and a source of confusion against) this backend's own Asgardeo roles, which is the only caller of this path. Net effect: a `cs_engineer` can still only successfully edit/delete a comment they themselves authored; `comment_updater`/`admin` can act on any comment, decided once, here.
 - **`PermManageOnboarding` is checked in-handler on `PATCH /projects/{id}`, behind a wider route floor, `PermUpdateProject`.** Held by `onboarding_lead` (`AUTH_ONBOARDING_LEAD_ROLES`) and `admin` ONLY, not `cs_engineer`. `PermUpdateProject` (`cs_engineer` ∪ `admin` ∪ `onboarding_lead`) only lets an `onboarding_lead` reach the handler; `ProjectHandler.UpdateProject` then reads the body's keys (case-insensitively, like the `closureState` check) and requires `PermManageOnboarding` for `onboardingStatus`, `onboardingOwner` and the five onboarding dates (`onboardingStartDate`, `onboardingGoLivePlanDate`, `onboardingGoLiveDate`, `onboardingExpiryDate`, `onboardingProductionReadinessCompletionDate`; the `projectOnboardingKeys` set) and `PermWrite` for any other field, so an `onboarding_lead` alone can never edit anything else and a `cs_engineer` alone can never set the onboarding fields or dates. `closureState` and `suspensionProcessOverridden` stay `PermAdmin`-only. The role is config-only and grants no read permission. A nil guard fails closed. An unset variable is a normal state (admin still holds the permission), so startup does not warn.
-- **PLG's routes go through this guard too, and through a second one of their own.** `internal/plg/plg.go` registers all 24 as `accessGuard.Require(perm, identity(fn))` — the guard OUTSIDE PLG's `identity` middleware, deliberately, because the guard is a set lookup while `identity` is an entity-service round trip, so a denied caller costs nothing upstream. Two permissions: `PermUsePlg` (CS engineer and admin) for 20 routes, and `PermManagePlaybooks` (admin only) for the four that author a playbook template. `PermUsePlg` is narrower than `PermView` on purpose — every portal role holds `PermView`, but PLG is a worklist staff act on, and a view-only role that could open it would meet a 403 on every control. Reading a playbook (`GET /plg/playbooks`, `GET /plg/playbooks/{id}`) and assigning one to a pairing (`POST .../playbook-runs`) are `PermUsePlg`, NOT `PermManagePlaybooks`: running a template and writing one are different jobs, so gating on the `/plg/playbooks` path prefix would be wrong. `PermManagePlaybooks` is kept separate from `PermAdmin`, which it currently matches exactly, so granting playbook authoring to a future PLG-admin role does not also hand out platform-user creation. `identity` still runs and is not redundant: it resolves the `"user".id` every PLG write records as `actorId`, and refuses anyone who is not ACTIVE INTERNAL staff — a roles claim cannot tell you somebody was offboarded this morning. `internal/plg/routes_access_test.go` pins every route's permission and the middleware ordering.
+- **`PermManageProductCatalog` gates the catalogue writes of entity-service's products API**: `POST /products`, `PATCH /products/{id}`, `POST /products/{id}/versions` (a version with all its profiles, one call), `PATCH /product-versions/{id}` (listing fields apply to every profile), `POST /product-versions/{id}/retire` (the whole listing), and `POST`/`PATCH`/`retire` on `/release-lines`. Held by `product_catalog_manager` (`AUTH_PRODUCT_CATALOG_MANAGER_ROLES`) and `admin` ONLY, not `cs_engineer`. The catalogue reads (`GET /products/{id}`, `POST /product-versions/search`, `GET /product-versions/{id}`, `GET /release-lines`, `GET /carbon-platform-history`, `GET /carbon-kernel-releases`) stay `PermView`, as do the existing `POST /products/search` and `POST /products/{id}/versions/search`. The role is config-only and grants no read permission (same shape as `onboarding_lead`); an unset variable is a normal state (admin still holds the permission), so startup does not warn. entity-service re-checks the same role names, so set the variable to the same value on both services. Writes apply immediately upstream — there is no draft or publish step. `ProductCatalogHandler` (`internal/handler/product_catalog.go`) proxies these under the same paths: it checks `{id}` is a UUID and a body is one JSON object, and leaves the fields and rules to entity-service; writes use `mapUpstreamError` so entity-service's 400/409 reason (an unknown field, an EOL date before the release date) reaches the UI, while reads use `mapUpstreamErrorGeneric`.
+- **PLG's routes go through this guard too, and through a second one of their own.** `internal/plg/plg.go` registers all 28 as `accessGuard.Require(perm, identity(fn))` — the guard OUTSIDE PLG's `identity` middleware, deliberately, because the guard is a set lookup while `identity` is an entity-service round trip, so a denied caller costs nothing upstream. Two permissions: `PermUsePlg` (CS engineer and admin) for 24 routes (the reveal, `POST /plg/organizations/{organizationId}/reveal`, among them: one organisation per call, `Cache-Control: no-store`, limited per user by `PLG_REVEAL_LIMIT_PER_MINUTE` / `PLG_REVEAL_LIMIT_PER_DAY`; the limiter is `csmhandler.NewGenerateRateLimiter`, a type built for dashboard generation and reused as is, and it is in memory per instance, so with N replicas the effective cap is N times the configured one; organisation search matches only STORED values: Cloud organisations store no name or email, so the `query` filter is the Cloud organisation id only; names and emails are matched through `organizationName` / `registeredEmail`) and `PermManagePlaybooks` (admin only) for the four that author a playbook template. `PermUsePlg` is narrower than `PermView` on purpose — every portal role holds `PermView`, but PLG is a worklist staff act on, and a view-only role that could open it would meet a 403 on every control. Reading a playbook (`GET /plg/playbooks`, `GET /plg/playbooks/{id}`) and assigning one to a pairing (`POST .../playbook-runs`) are `PermUsePlg`, NOT `PermManagePlaybooks`: running a template and writing one are different jobs, so gating on the `/plg/playbooks` path prefix would be wrong. `PermManagePlaybooks` is kept separate from `PermAdmin`, which it currently matches exactly, so granting playbook authoring to a future PLG-admin role does not also hand out platform-user creation. `identity` still runs and is not redundant: it resolves the `"user".id` every PLG write records as `actorId`, and refuses anyone who is not ACTIVE INTERNAL staff — a roles claim cannot tell you somebody was offboarded this morning. `internal/plg/routes_access_test.go` pins every route's permission and the middleware ordering.
 - **`GET /users/me` reports `roles`** (from `AccessGuard.RolesFor`): the stable keys of the portal roles the token roles grant — several possible, fixed order — and is **not** the entity service's role data, which the response no longer carries. The frontend decides what to show or hide from these roles (there is deliberately no derived `permissions` list); the backend's `403` is the real gate. Dashboard-designer access is only the `AUTH_DASHBOARD_DESIGNER_ROLES` role (the old `DASHBOARD_DESIGNER_EMAILS` email allow-list is gone).
 - **`GET /users/{id}` reports a target's CSM portal-role vocabulary alongside entity-service's own, via SCIM instead of a JWT -- and matches by role ID, not by display name.** `GetUser`'s own `withPortalRoles` (`internal/handler/user_portal_roles.go`) reaches the same vocabulary for the profile being *viewed* in two SCIM calls: `scim.SearchUser` by the target's email to resolve their own Asgardeo user ID (there is no other lookup key available here -- entity-service stores no SCIM id), then `scim.GetUserByID` by that ID for the target's full, canonical role assignment list. The result lands in a separate `csmPlatformRoles` field -- this used to overwrite the response's own `roles` outright for an internal target, but that read as though the Customer Portal's own role vocabulary (`admin`/`commenter`/`customer`/`customer_admin`/`partner`/`partner_admin`/`external`/`internal`/`timecard_approver`/`agent`, the `CSM_USER_ROLES` set -- a genuinely different, unrelated vocabulary from the CSM-portal-access one, not something SCIM has any equivalent for) had disappeared for that person, and left the whole section looking empty for a target holding no configured Asgardeo role at all. Both vocabularies describe real, different things about the same person, so neither hides the other. Things worth knowing:
   - **Why `GetUserByID`, not `SearchUser`'s own `roles` field (which a search response does carry too).** A `/Users/.search` result only returns whichever attributes the caller requested, where a direct `GET /Users/{id}` is the canonical resource read and always returns the complete representation. The decisive reason to pay for the second round trip: matching a held role correctly needs each role's own Asgardeo ID, not just its display name, and two distinct roles can share a display name -- a name-based match can silently credit (or deny) the wrong one. `scim.scimUserByID`/`scimRoleAssignments` (`internal/scim/types.go`) decode the GET-by-id response keeping both `value` (ID) and `display` (name) per role, unlike the plain-search decoder `scimRoles`, which only ever kept `display`.
@@ -209,7 +210,7 @@ bridges read the identical config; they just project it onto two different, non-
 ## Time card totals (POST /time-cards/aggregate)
 
 `TimeCardHandler.AggregateTimeCards` forwards the body to entity-service's `POST /time-cards/aggregate`
-(counts and summed minutes per `state`, `user`, `project` or `day`; the rules are in entity-service's
+(counts and summed minutes per `state`, `user`, `project`, `day` or `team`; the rules are in entity-service's
 `CLAUDE.md`) and passes the response through unchanged. It needs `PermViewTimeCardTotals`, held by the CS engineer
 and admin only. That is narrower on purpose than `PermTimeCardsAndUpdates`, which every other time card
 route uses and which the time card approver also holds. Who may see totals per user is still to be
@@ -296,6 +297,47 @@ ever display or act on it again; a mistaken grant like that would have looked li
 from SCIM) while doing nothing anyone could observe. `CreateUser`'s own `grantRoles` field got the
 identical guard at the same time, for the same reason — it had none before either, despite sharing
 the exact same `GrantableRole`/SCIM mechanism.
+
+## Flipping an existing user to internal (`PATCH /users/{id}`'s `makeInternal` field)
+
+A different, unrelated gap from the two sections above: entity-service's `user_type` (internal vs.
+external/customer) is trigger-derived from `user_role` membership, not a plain settable column — a
+one-off manual fix (editing the column directly in the database) reverts the moment any role row
+for that user changes, found live chasing exactly that symptom. There was no admin action anywhere
+to fix it properly.
+
+This is `makeInternal` on the existing `PATCH /users/{id}` (`UsersHandler.UpdateUser`), not a
+dedicated route — a standalone `POST /users/{id}/internalize` was the first design, folded into
+this existing endpoint once it was clear it could serve the same request with no change to any
+other caller's behavior (`updateUserRequest.MakeInternal`, combinable with `timeZone`/`phone` in
+the same call or sent alone). The route stays `PermWrite` (cs_engineer or admin) like every other
+`PATCH /users/{id}` write, but `UpdateUser` narrows `makeInternal` specifically to admin in-handler
+— the same shape `ProjectHandler.UpdateProject` already uses to narrow `closureState`/
+`suspensionProcessOverridden` to `PermAdmin` on its own otherwise-`PermWrite` route (see "PATCH
+/projects/{id}" above): `h.access.Permits(PermAdmin, user.Roles)`, checked only when
+`payload.MakeInternal` is true, so a plain timezone/phone PATCH is unaffected. `true` forwards to
+entity-service's own `PATCH /users/{id}` with `{"makeInternal": true}` (see that repo's own
+`CLAUDE.md`), which does the actual grant (`internal`) and revoke
+(`external`/`customer`/`partner`/`customer_admin`/`partner_admin`) in one transaction.
+
+**Same `@wso2.com` pre-check as `GrantUserRoles`, for the same reason.** The target's email is
+resolved via `entity.GetUser(id)` first (identical identity-resolution step `GrantUserRoles` already
+takes), and a non-`@wso2.com` address is refused with a 400 before entity-service is ever called —
+a fast, friendly failure. This is **not** the real enforcement boundary: entity-service's own
+`userService.UpdateUser` runs the identical restriction on `req.MakeInternal` and is what actually
+protects the database, the same relationship `CreateUser`'s own wso2-email check already has to its
+entity-service-side twin (see "Creating a user" above).
+
+**Whether the caller is a CSM admin is decided once, by this handler's own in-body `PermAdmin`
+check — not a second time by entity-service.** entity-service re-checks only that the call came
+from this backend specifically (`CSM_PORTAL_BACKEND_CLIENT_ID` plus a forwarded signed-in person),
+the same posture `POST /case-escalation-access/deescalators/{userId}` already has (see
+"De-escalation: team leads and the admin-named list" above) — not a second, independently-configured
+admin-role list that could silently disagree with this backend's own `PermAdmin`.
+
+The response is passed through untouched — `userType` rides along inside the same
+`PatchUserMeResponse` shape (`{"id", "updatedBy", "updatedOn", "userType": "internal", ...}`), set
+only when this request's `makeInternal` was true.
 
 ## Provisioning a "user" row on demand (`ensureUserProvisioned`)
 
@@ -452,6 +494,25 @@ caller holding `PermWrite` (the onboarding fields, including the four dates, are
 `PermManageOnboarding`). A nil `access` (no guard wired) fails closed, same as every other
 in-handler permission check in this codebase.
 
+## PATCH /cases/{id}: reopening a closed case requires PermAdmin
+
+Closed is terminal for every other caller — `state.go`'s `nextStates(caseStateClosed)` returns
+`[]string{}`, matching entity-service's own `case_state_transitions.go` (neither table has an entry
+for closed). `CaseHandler.PatchCase` carves out one exception: when the current state (fetched via
+`GetCase`, same lookup the existing transition check already does) is closed and the requested
+`state` is anything else, it requires `PermAdmin` via `h.access` instead of running the ordinary
+`isValidStateTransition` check, which would always reject it. A caller without `PermAdmin` (or no
+access guard wired) gets 403, same as `ProjectHandler.UpdateProject`'s admin-only fields above.
+
+On success, `sanitizeAdminReopenAttrs` (`state.go`) rewrites the forwarded body itself rather than
+passing the client's own JSON through: it strips whatever the client sent for `adminReopen`
+unconditionally and re-adds it as the literal `true` only for this one, already-permission-checked
+transition — entity-service's `UpdateCaseRequest.AdminReopen` never sees a client-supplied value,
+regardless of what a raw API caller sends. `reopenReason` (optional, free text) rides along only in
+that same case and is otherwise stripped too; entity-service stores it write-only (never returned
+by any response, never shown in the UI — see its own `CLAUDE.md`, "Case state-transition legality").
+Reopening this way also skips the usual SLA recompute and `case.status_changed` email, by design.
+
 ## Stored attachments in Azure Blob Storage (`internal/handler/stored_attachments.go`, `stored_attachments_blob.go`)
 
 Azure Blob Storage is the only attachment storage. The routes below forward to entity-service's stored-attachment API (the request field is `type`: `work_item`, `comment` or `deployment`), next to `POST /attachments/search`, which lists a case's attachments. There is no base64 or ServiceNow attachment route: the older `POST /attachments`, `GET`/`PATCH`/`DELETE /attachments/{id}` and `GET /attachments/{id}/content` are removed, and a create-case body carries no file bytes (a security report's files are uploaded first as drafts of the project, `type: "work_item"` with `projectId`, and `POST /cases` names them in `attachmentIds`; entity-service refuses a security report with none, and this service forwards the create body untouched, so the ids reach it as sent). This service holds the Azure credentials and moves the bytes (`stored_attachments_blob.go`,
@@ -520,6 +581,17 @@ just submitted that exact content, so echoing it back leaks nothing new to them.
 This is the server-side half of a two-part fix — `apps/csm-portal/webapp`'s own `denyRawBase64`
 mitigation (added first, still in place) only ever hid the image *after* the bytes had already
 reached the browser; this is what stops them being sent at all to a caller who shouldn't see them.
+
+## A comment author's `isInternal` passes through untouched
+
+`POST /cases/{id}/comments/search` (and the incident / change-request comment
+searches) are raw `[]byte` passthroughs, so the `createdBy.isInternal` flag
+entity-service now sets on a comment author (true when the author's email
+resolves to an INTERNAL-type user; see that repo's own `CLAUDE.md`) reaches the
+webapp with no code change here — only `openapi.yaml`'s `UserReference` schema
+documents it. The webapp's comment bubble badges a staff author from it; it is
+deliberately not derived in this backend from the token or an extra user
+lookup.
 
 ## Change request tags go through the case tag routes
 
@@ -712,6 +784,57 @@ total}` untouched.
   `TestGetChangeRequestApprovals_PassesAssignmentGroupThrough` (`groups_test.go`) and
   `TestGetGroupSendsGetToGroupsID` (`internal/entity/customer_client_test.go`).
 
+## De-escalation: team leads and the admin-named list
+
+`POST /cases/{id}/escalations` is registered at `PermView`, not `PermEscalate`, and `CaseHandler.CreateCaseEscalation`
+checks `PermEscalate` itself (through the access guard; a nil guard fails closed): escalating needs it. De-escalating
+(`DEESCALATE`) is allowed for somebody an admin named (`deescalators`), who needs **no** escalation role, or for one of
+the case's ABT team leads (`teamLeads`), who still needs `PermEscalate`. Both lists come from entity-service's
+`GET /cases/{id}/escalations` (`deescalationStanding`); matched by platform id, else case-insensitive email when an id
+is missing. It fails closed on any lookup error. The admin names them through `CaseEscalationAccessHandler`
+(`GET /case-escalation-access/deescalators`, `PUT`/`DELETE .../{userId}`), all `PermAdmin`, forwarded to
+entity-service, which does not re-check the admin role: it trusts this backend's client id (the one admin check is `PermAdmin` here), refuses any other caller, and keeps its own refusal reason.
+
+## MTTR report (`GET /reports/mttr`) backs the dashboard builder's `mttr` resourceType
+
+A thin `PermView` proxy of entity-service's own `GET /reports/mttr` (`MTTRReportHandler`,
+`internal/entity/customer.go`'s `GetMTTRReport`) — mean time to resolution by severity band
+(S1-S4, S1-S3, S1, S2, S3, S4), over a trailing `months` window (1/3/6/12 only), optionally
+restricted to one or more CRE teams via a repeated `creTeamId` (each validated as a UUID here
+before the upstream call, same convention as `GetGroup`'s `id`). Response is passed through
+untouched.
+
+**The dashboard builder's one `resourceType` with no raw record at all.** Every other
+`WidgetTemplate.resourceType` resolves to a real search endpoint, even one with no standalone
+list page (`task`, `case_feedback`); `mttr` has none — `GET /reports/mttr` only ever returns
+the one fixed six-band aggregate, never a page of individual records. `internal/dashboard`'s
+`ResourceMTTR` rules (`generated_resources.go`) reflect that: shape `bar` only, never `pie` (the
+six bands overlap — S1-S4 and S1-S3 are sums of the individual ones — so they can never be wedges
+of one whole, and `DashboardPieChart`'s percentage, `slice.value / total`, would divide hours by a
+case count anyway, which is meaningless even setting the overlap aside), `groupBy` only
+(`noSlices: true` — a severity band isn't something a query filter can isolate, so there's
+no per-band slice to hand-author), and its one bucket, `"severity"`, is fixed rather than
+chosen (`buckets: []string{"severity"}`, `requiredFlat: []string{"months"}` — there is no default
+window). `registry.go`'s `validGroupByBuckets` carries `"severity"` alongside `case_feedback`'s own
+bucket names. A generated widget's `creTeamIds`
+(team keys/names, same vocabulary as a case's `creTeam` filter) are resolved to real CRE group
+ids once, right after generation, by `dashboardTeams.resolveMTTRTeams` (`dashboard_teams.go`) —
+the `mttr`-specific sibling of `resolveTimeCardTeams`; CRE-only, since an MTTR widget has no SRE
+equivalent and no `"__current_team__"` concept.
+
+The window is exactly one of `months` (1/3/6/12) or `days` (7, the trailing seven days; `GET /reports/mttr?days=7`). `S0` is its own band (the combined S1-S4/S1-S3 bars never include it). `shape: "count"` shows one band's number (`query.bands` names exactly one, no `groupBy`; the webapp reads the same report call and shows hours). The optional flat `bands` key (S0, S1..S4) only chooses which bars the webapp draws
+(`useMttrReportData` filters the one response client-side); with none named the webapp draws S1 to S4, each its own
+bar, and the generator is told to always name them and never use the combined `S1-S4`/`S1-S3` values (still accepted
+only so a dashboard saved earlier loads). The optional flat `unit` (`hours`, the default, or `days`) is display only:
+the webapp divides the report's hours by 24 and formats ("7.1d" on a bar, "7.08 d" in the tooltip and count tile). The
+request to `GET /reports/mttr` is unchanged.
+
+Tests: `TestGetMTTRReport` (`mttr_report_test.go`), `TestParseGenerated_MTTRBands`, `TestParseGenerated_AcceptsMTTRWidgets` /
+`_RejectsInvalidMTTRWidgets` / `_TheCatalogueMTTRExamplesAreValid` (`internal/dashboard/generated_mttr_test.go`
+— the last one runs the AI integration service's own catalogue section 5f examples through
+`ParseGenerated`, same "catalogue can't teach a widget the save would refuse" contract as the
+time-card-totals test above).
+
 ## Health endpoints
 
 Two, registered directly on the mux in `cmd/server/main.go` (not through `route()`) and both exempt
@@ -756,18 +879,18 @@ Each upstream service has its own client package under `internal/`:
 
 | Package | Upstream | Notes |
 |---------|----------|-------|
-| `entity` | Multiple entity services (see below) | Hosts `CustomerEntityClient` (this repo's entity-service; most case/account/project endpoints, raw `[]byte` passthrough) and `EngineeringEntityClient` (a separate internal engineering entity service; `CreateGitIssue`, typed request/response, plus `Health(ctx)` backing `GET /health/dependencies` — see "Health endpoints" above). `EngineeringEntityClient` is constructed in `cmd/server/main.go` only when `ENGINEERING_ENTITY_BASE_URL` is set, and then `CaseHandler.CreateCaseGithubIssue` uses it (via `WithEngineeringClient`) instead of the entity service: the target is the case product's `product_repo_mapping` row (looked up through the entity service's `GET /products/github-repo`; `repoOverride` is ignored), and after filing it writes the issue URL to the case as a best-effort work note. The issue body is the engineer's description, then the optional Hotfix Required line, then an automated footer of always the same seven lines, in this order and spelling (`Product`, `Update level`, `WSO2 case id`, `Case number`, `Public Git Issue`, `ABT Team`, `Opened by`; a value that is not known is written as `undefined`, a line is never dropped, and a value holding a newline is collapsed onto its line). **Do not change the spelling, order or the `undefined`: other things read this body.** The internal repositories' `ABT Team Notifications` workflow finds `WSO2 case id :`, `Case number :`, `ABT Team :` and `Opened by :` with a case-sensitive fixed-string match to build its Chat card (a different capital letter and the card loses the case id and the opener's name), `Patch Creation Tracker` does the same for `Case number :` / `WSO2 case id :`, the IAM repository's workflows read `Public Git Issue : <url>`, and the Git Internals dashboard reads the last `ABT Team`/`Opened by` line as the automated one (hence the footer goes last). `Opened by` is the signed-in engineer, `ABT Team` the case's account's CRE team (the assigned team only as a fallback), and `Product` is `<abbreviation>-<version>` (e.g. `wso2is-6.1.0`) from a best-effort `POST /deployed-products/search` by the case's deployment (5s timeout, at most four pages, every failure logged with its reason and falling back to the deployed product's display name, then the catalogue name, then the repository label) |
+| `entity` | Multiple entity services (see below) | Hosts `CustomerEntityClient` (this repo's entity-service; most case/account/project endpoints, raw `[]byte` passthrough) and `EngineeringEntityClient` (a separate internal engineering entity service; `CreateGitIssue`, typed request/response, plus `Health(ctx)` backing `GET /health/dependencies` — see "Health endpoints" above). `EngineeringEntityClient` is constructed in `cmd/server/main.go` only when `ENGINEERING_ENTITY_BASE_URL` is set, and then `CaseHandler.CreateCaseGithubIssue` uses it (via `WithEngineeringClient`) instead of the entity service: the target is the case product's `product_repo_mapping` row (looked up through the entity service's `GET /products/github-repo`; `repoOverride` is ignored), and after filing it writes the issue URL to the case as a best-effort work note. The issue body is the engineer's description, then the optional sections the dialog filled in (`Reproducing Steps :` and `Related Internal Issue(s) :` as free text keeping their line breaks, `Priority Justification : <text>` (free text, on one line) for a P0, P1 or P2, the `Hotfix Required : Yes` line with `Hotfix Reason : <option>` on the line after it; the hotfix reason is checked against a fixed list in `case_github_issue.go`, shared with the webapp's `githubIssueOptions.json`, but not required, since the dialog requires it). The priority label is the Internal Issue Handling Policy's: `Priority/Immediate(P0)`, `Priority/High(P1)`, `Priority/Medium(P2)`, `Priority/Low(P3)` (a P0/P1 also needs "Reviewed by CS Leadership" ticked in the dialog, which is not sent), then an automated footer of always the same seven lines, in this order and spelling (`Product`, `Update level`, `WSO2 case id`, `Case number`, `Public Git Issue`, `ABT Team`, `Opened by`; a value that is not known is written as `undefined`, a line is never dropped, and a value holding a newline is collapsed onto its line). **Do not change the spelling, order or the `undefined`: other things read this body.** The internal repositories' `ABT Team Notifications` workflow finds `WSO2 case id :`, `Case number :`, `ABT Team :` and `Opened by :` with a case-sensitive fixed-string match to build its Chat card (a different capital letter and the card loses the case id and the opener's name), `Patch Creation Tracker` does the same for `Case number :` / `WSO2 case id :`, the IAM repository's workflows read `Public Git Issue : <url>`, and the Git Internals dashboard reads the last `ABT Team`/`Opened by` line as the automated one (hence the footer goes last). `Opened by` is the signed-in engineer, `ABT Team` the case's account's CRE team (the assigned team only as a fallback), and `Product` is `<abbreviation>-<version>` (e.g. `wso2is-6.1.0`) from a best-effort `POST /deployed-products/search` by the case's deployment (5s timeout, at most four pages, every failure logged with its reason and falling back to the deployed product's display name, then the catalogue name, then the repository label). Without `ENGINEERING_ENTITY_BASE_URL` the request goes to the entity service, whose decoder refuses unknown fields: `entityGitHubIssueRequest` writes `reproducingSteps`, `priorityJustification`, `hotFixReason`, `relatedInternalIssues`, `businessUseCase` and `relatedGitIssues` into `description` as the same sections, removes them in any spelling, and forwards a request with none of them byte for byte. A Feature Request (`issueTypeLabel` `Type/Feature`) gets the `Type/Feature` label and no priority label, and adds free-text `Business Use Case :` and `Related Git Issue(s) :` sections; the dialog sends it with `updateLevel` `-`. A Patch (`Type/Patch`) gets `Type/Patch` and `patch` and no priority label. Fields of the other types are ignored (`scopedToIssueType`): a Feature Request's priority, justification, reproducing steps, hotfix, regression and related internal issues, a Patch's priority, justification, related internal issues, business use case and related Git issues, a Discussion's business use case and related Git issues; on the entity-service path only the sections written into `description` are scoped |
 | `scim` | SCIM service | User/group/role lookups. Two orgs: `SearchUser` queries the "internal" org (WSO2 staff — phone number, last password update, and the target's own Asgardeo user id for `GetUserByID`). `SearchExternalUser` queries the "external" org (customer/partner contacts — existence + lock status, mirroring `infra-operations/operations/asgardeo-user-check`'s `{exists, locked}` contract). `GetUser` calls the latter only when the entity response's `userType` isn't `internal`, and treats a lookup failure as best-effort — logged, response returned unchanged, never a failed request. `GetUserByID(ctx, userID)` fetches the full canonical SCIM user record (internal org only) via the SCIM operations service's `GET /organizations/internal/users/{id}` and returns its complete role assignment list AND group assignment list (one `UserAssignments{Roles, Groups}` struct, both off the same response, no second call), each entry keeping both the resource's Asgardeo id and its display name — used by `withPortalRoles` instead of trusting `SearchUser`'s own `roles` field, since a search response only returns whichever attributes were requested. `AccessGuard.RolesForIDsAndGroupNames` is what actually matches these: a role by its id (not just its name, since two roles can share one), but a group by its display NAME, not its id, by deliberate deployment choice — see "`GET /users/{id}` reports a target's CSM portal-role vocabulary" above for why the two are matched differently. `GetRole(ctx, roleID)` fetches an Asgardeo *role's* real member users (internal org only) via the SCIM operations service's `GET /organizations/internal/roles/{id}` — a plain get-by-id, not a search, so the caller supplies the role's own Asgardeo id directly (see `ASGARDEO_ROLE_IDS` below); a member's SCIM `display` (`"<domain>/<email>"`, e.g. `"DEFAULT/jane@wso2.com"`) is unwrapped to a bare email |
 | `updates` | Updates service | Product update levels; returns typed structs (not raw passthrough) |
 | `csmnotification` | `integrations/csm-notification-service` | Health check only today (`Health(ctx)`, backing `GET /health/dependencies` — see "Health endpoints" below). Optional: unconfigured (`CSM_NOTIFICATION_SERVICE_BASE_URL` unset) means this dependency reports `not_configured` |
 | `csmintegration` | `integrations/csm-integration-service` | Same shape and same one purpose as `csmnotification` above, for `integrations/csm-integration-service` |
-| `csmai` | `integrations/csm-ai-integration-service` | The dashboard generator's model calls (`POST /ai/dashboards/generate`) plus `Health(ctx)`. Each request carries the correlation id and the signed-in user's id as `X-CSM-User-ID` (never the email), which the service logs with the call's token usage. Optional (`CSM_AI_INTEGRATION_SERVICE_BASE_URL`, `_SCOPES`, `_TIMEOUT` default 55s; https, or http for a local host only). When set, `handler.NewServiceDashboardGenerator` (`dashboard_generator_service.go`) is the generator: the service builds the prompt and calls the model; this backend still converts the draft (`draftToDefinition`), sends the registry teams that have a group, keeps the last candidate `dashboard.ParseGenerated` accepts, swaps team keys for group ids (`WithDashboardTeams`) and maps the service's error `code` to the same statuses and messages (`serviceGenerateError`): `usage_limit` (the model gateway's 429) becomes 503 with "The AI assistant has reached its usage limit", never 429, which stays this backend's own per-user limit; `truncated` has its own message ("too large to create in one go"), apart from `unusable`. Unset: the sample. **This backend holds no model client or model SDK** (`cmd/server/no_model_sdk_test.go` fails if `go.mod` requires, or any file imports, one); the catalogue lives in the service, and `internal/dashboard`'s `TestParseGenerated_TheCatalogueExampleIsValid` reads the service's `catalogue.md` so its example keeps passing this backend's check |
+| `csmai` | `integrations/csm-ai-integration-service` | The dashboard generator's model calls (`POST /ai/dashboards/generate`) plus `Health(ctx)`. Each request carries the correlation id and the signed-in user's id as `X-CSM-User-ID` (never the email), which the service logs with the call's token usage. Optional (`CSM_AI_INTEGRATION_SERVICE_BASE_URL`, `_SCOPES`, `_TIMEOUT` default 55s; https, or http for a local host only). When set, `handler.NewServiceDashboardGenerator` (`dashboard_generator_service.go`) is the generator: the service builds the prompt and calls the model; this backend still converts the draft (`draftToDefinition`), sends the registry teams that have a group, keeps the last candidate `dashboard.ParseGenerated` accepts, sends the PLG playbook answers and checks their codes (`WithPlaybooks`, "PLG widgets"), swaps team keys for group ids (`WithDashboardTeams`) and maps the service's error `code` to the same statuses and messages (`serviceGenerateError`): `usage_limit` (the model gateway's 429) becomes 503 with "The AI assistant has reached its usage limit", never 429, which stays this backend's own per-user limit; `truncated` has its own message ("too large to create in one go"), apart from `unusable`. Unset: the sample. **This backend holds no model client or model SDK** (`cmd/server/no_model_sdk_test.go` fails if `go.mod` requires, or any file imports, one); the catalogue lives in the service, and `internal/dashboard`'s `TestParseGenerated_TheCatalogueExampleIsValid` reads the service's `catalogue.md` so its example keeps passing this backend's check |
 
 New upstream services get their own package under `internal/` following the same `Client` + `do()` pattern. `entity` is the exception: because it hosts multiple, separately-deployed/differently-authenticated services, it uses a `<Name>Config`/`<Name>Client` pair per service/file instead of one shared `Client` for the whole package — `CustomerEntityClient`/`EngineeringEntityClient`.
 
 **Notifications (email, Google Chat, and future channels like SMS/voice-Twilio) have moved out of this backend** into `integrations/csm-notification-service`, a standalone Go service invoked over HTTP. This backend no longer constructs or calls any notification client directly, and no longer publishes domain events to Azure Event Hub either — that responsibility (case.created/case.acknowledged/case.severity_changed/incident.created, and the like) now belongs entirely to `entity-service`, the one publisher of the `case-events` topic. This backend previously had its own producer-side pipeline (`internal/eventbus`/`internal/events`/`internal/eventpublisher`, publishing `case.comment_added`/`case.status_changed` from `CaseHandler`) — it was removed entirely to avoid two independent services writing to the same topic. Per-recipient portal-link resolution (which of the customer/CSM portal a given recipient's email lands on) **does not live in this backend** either — it's in `csm-notification-service`'s own `internal/recipientlinks`/`internal/entity`, since that's the service actually composing and sending the email.
 
-**Shared OAuth2 credentials**: `CustomerEntityClient` and `EngineeringEntityClient` (both in `entity`), `updates`, `scim`, and PLG's `internal/plg/entityclient` all authenticate as the same OAuth2 client-credentials app — `cmd/server/main.go` reads `OAUTH2_CLIENT_ID`/`OAUTH2_CLIENT_SECRET`/`OAUTH2_TOKEN_URL` once and passes them into every service's `Config`; only `<SERVICE>_BASE_URL`/`<SERVICE>_SCOPES` are per-service. `EngineeringEntityConfig` still has its own `ClientID`/`ClientSecret`/`TokenURL` fields (matching every other service's `Config` shape), but when it's wired into `main.go` those should be filled with the same shared `oauth2ClientID`/`oauth2ClientSecret`/`oauth2TokenURL` values, not new `ENGINEERING_ENTITY_*` env vars. Follow this pattern for any new upstream service client unless it genuinely uses a different OAuth2 app. PLG is the one client that **inherits** rather than being passed a `Config` per field: `main.go` hands `plg.Mount` a `plgconfig.EntityDefaults` carrying `CUSTOMER_ENTITY_BASE_URL` and the three shared `OAUTH2_*` values, because PLG reaches the same entity-service as `CustomerEntityClient` and a second copy of those settings is one that goes stale on the next secret rotation. `PLG_ENTITY_BASE_URL`/`PLG_ENTITY_OAUTH_*` exist as overrides and are normally unset.
+**Shared OAuth2 credentials**: `CustomerEntityClient` and `EngineeringEntityClient` (both in `entity`), `updates`, `scim`, and PLG's `internal/plg/entityclient` all authenticate as the same OAuth2 client-credentials app — `cmd/server/main.go` reads `OAUTH2_CLIENT_ID`/`OAUTH2_CLIENT_SECRET`/`OAUTH2_TOKEN_URL` once and passes them into every service's `Config`; only `<SERVICE>_BASE_URL`/`<SERVICE>_SCOPES` are per-service. `EngineeringEntityConfig` still has its own `ClientID`/`ClientSecret`/`TokenURL` fields (matching every other service's `Config` shape), but when it's wired into `main.go` those should be filled with the same shared `oauth2ClientID`/`oauth2ClientSecret`/`oauth2TokenURL` values, not new `ENGINEERING_ENTITY_*` env vars. Follow this pattern for any new upstream service client unless it genuinely uses a different OAuth2 app. PLG is the one client that **inherits** rather than being passed a `Config` per field: `main.go` hands `plg.Mount` a `plgconfig.EntityDefaults` carrying `CUSTOMER_ENTITY_BASE_URL` and the three shared `OAUTH2_*` values, because PLG reaches the same entity-service as `CustomerEntityClient` and a second copy of those settings is one that goes stale on the next secret rotation. `PLG_ENTITY_BASE_URL`/`PLG_ENTITY_OAUTH_*` exist as overrides and are normally unset. Exception: PLG's reveal (`internal/plg/cloudclient`) calls the WSO2 Cloud Directory API with its own client (`CSM_PORTAL`, `CLOUD_API_*`), never the shared app. Names and emails are never cached or stored.
 
 **Request timeouts**: `REST_READ_TIMEOUT` / `REST_WRITE_TIMEOUT` (default 60s) and `ENTITY_SERVICE_TIMEOUT` (default 60s, applied to `CustomerEntityClient` only) are parsed by the pure `loadTimeouts` in `cmd/server/timeouts.go`; all must be > 0, else startup fails; no ordering between them is enforced (client timeout < write timeout is advisable, not required). Defaults were raised from 30s/25s so slow upstream calls are not cut off; an attachment chunk or download extends its own deadline. Other upstream clients (engineering, updates, SCIM, notifications) keep their own fixed timeouts.
 
@@ -884,6 +1007,21 @@ draft, a save and a share never carry one, and `ParseGenerated` stays strict: a 
 `note` is refused like any unknown field. A note that is not a string or is over
 `generatedNoteMaxChars` (500) makes that candidate invalid.
 
+**Cases that moved to a state.** A case-family widget may filter on `stateEntered` (`in`, case states)
+and `stateEnteredOn` (`gte` / `lte`, one date): the cases whose logged state history has a change to one of
+those states in that window ("moved to Waiting on WSO2 today"), whatever their state now (entity-service's
+`CLAUDE.md` has the search side). Case queries are otherwise passed through unchecked, so
+`checkGeneratedStateEntered` (`internal/dashboard/generated_state_entered.go`) checks just these two at
+generation, where the model can retry, rather than leaving a tile to fail on load: `in` with case states,
+`gte` / `lte` with one date, a window only with a `stateEntered` in the widget (a slice's window may lean on
+the widget's own `stateEntered`, as the webapp merges slices by field), a window of two plain dates or
+instants that does not end before it starts (read as entity-service reads it: the last bound wins, a
+date-only `lte` covers its day; a relative date is not compared), and neither in an `anyOf` branch. A
+widget without them is not touched, so no saved dashboard changes. The catalogue (sections 5, 8 and 9)
+teaches the model these widgets, and `TestParseGenerated_TheCatalogueStateEnteredExamplesAreValid` runs
+every section 5 example that uses them through `ParseGenerated`. Deploy entity-service (which must accept
+the fields) before the catalogue that teaches them.
+
 **Time card totals widgets.** A time card widget may group on the server (`groupBy.field` `state`,
 `user`, `project` or `day`, through `POST /time-cards/aggregate`, see "Time card totals" above), and only
 a time card widget grouped by a field may set `groupBy.measure`: `count` (the default) or `hours`. The
@@ -902,6 +1040,23 @@ could not group before this, so no saved dashboard changes. The AI integration s
 (section 5a) teaches the model these widgets, and
 `TestParseGenerated_TheCatalogueTimeCardTotalsExamplesAreValid` runs every grouped time card example
 there through `ParseGenerated`, so the catalogue cannot teach a widget the save would refuse.
+
+**Time cards by team.** A generated time card widget may hold `query.teamIds`: 1 to 20 team keys or names
+(`valuesTeamNames`), or `["__current_team__"]`, the cards of those teams' current members. `groupBy.field`
+`team` (one bar per team) needs the widget's own `query.teamIds`. Right after generation `WithDashboardTeams`
+(`resolveTimeCardTeams` in `internal/handler/dashboard_teams.go`) swaps each key or name for the team's
+group id (a CRE team's CRE group id, an SRE team's SRE group id), which is the Team Schedule's team id
+that entity-service's `teamIds` matches; a group id already there is kept and `__current_team__` is left
+for the webapp. An unknown team, or a team with no group configured, is an `errDashboardTeam` (422 with
+the reason), as for a case's team filter. Only the generator checks these keys, so no saved dashboard
+changes.
+
+**Projects by team and by onboarding owner.** A generated project widget may hold `query.onboardingOwnerTeamIds`
+(team keys or names, resolved to group ids by `WithDashboardTeams` exactly like a time card's `teamIds`: entity-service
+matches the owner through `team_member`) and may group on the server (`groupBy.field` `onboardingOwner`,
+`onboardingStatus` or `region`, through `POST /projects/aggregate`). Unlike time cards, `__current_team__` is refused
+there (`errDashboardTeam`): it resolves only on a team-based dashboard with a team picker, and on a personal
+dashboard it would quietly count nothing, so the model is taught to name the team.
 
 **Line widgets: `series`.** A `line` widget may set `series` to `["opened"]` or `["closed"]` to draw only
 that line ("new cases per day", "cases closed per day", or an Edit with AI request such as "remove the closed
@@ -942,6 +1097,55 @@ widget saved before the field changes. The registry refuses an unknown value and
 The view and the draft carry it (`widgetViews` / `widgetTemplates`): `TestDraftToDefinition_KeepsLineWindow`.
 Deploy this backend before the catalogue that teaches it, as for `series`.
 
+**PLG widgets.** A widget's `resourceType` may be `plg_organization` (`POST /plg/organizations/search`)
+or `plg_registration` (`POST /plg/registrations/search`, one row per organisation and product). Both
+take the PLG searches' flat filters, and a generated one only those a prompt can name
+(`generatedResourceRules` in `internal/dashboard/generated_resources.go`): `productCodes`,
+`lifecycleStages`, `subscriptionTiers` (exact-case values from `plg/domain` and the products seeded in
+`plg_product`), `registeredFrom` / `registeredTo` (a date or a relative date token), `unowned` (a JSON
+boolean), `ownerIds` **only** as `["__current_user__"]` ("my PLG organisations": the webapp resolves it to
+the viewer's user id, which is what an owner is), `ownerEmails` (another person's organisations: 1 to 20
+email addresses, each with text on both sides of an `@` and at most 254 characters, never with `unowned`,
+in one query or a widget's and a slice's together; the catalogue uses only addresses the request gives
+and declines a name without one, as for a case's `createdBy`), `countryNames` (1 to 20 names as written, each 1 to 100
+characters) and `countryUnknown` (a JSON boolean, never with `countryNames`, in one query or a widget's
+and a slice's together), the playbook answer filter `playbookTask` (one task code) with `playbookAnswers`
+(1 to 20 option codes) or `playbookUnanswered` (a JSON boolean; each needs `playbookTask` in the query or
+the slice's, and the two never come together) and, on registrations only, `unacknowledgedOnly`. Never
+another owner id or free text. Shapes: `count`; `list` (an organisation list sorts by `name` or `registeredOn`, a registration
+list has one order and takes no `sortBy`); `pie` / `bar` with `slices` (each slice's query held to the
+same filters) or `groupBy` on the server, organisations by `owner` or `country`
+(`POST /plg/organizations/aggregate`) and registrations by `country` or `playbookAnswer` (with
+`playbookTask` in the widget's query; `POST /plg/registrations/aggregate`; a registration is counted in
+each answer it holds, a checklist's every ticked option and every answer its runs of several playbooks
+asking the same task gave, so the groups can add up to more than the registrations, while each group
+still matches its own click-through), on a pie or bar only; and, on registrations only, `line` (`POST /plg/registrations/volume-trend`: one
+line, "Registered", with the case line's `days` or fixed window and `chart`, never `series`; the
+registry allows a line on `case` or `plg_registration`). The three routes are `PermUsePlg` passthroughs in
+`internal/plg` that check the filters as the searches do and leave the grouping, `maxGroups` and the
+window to entity-service, whose 400 message comes back as it is (`trend_aggregate_wiring_test.go`).
+`generated_plg_test.go` pins the generator's rules. The playbook codes are checked against the live
+playbooks, not by `ParseGenerated`: `handler.WithPlaybooks` (`dashboard_playbook_answers.go`) makes the
+service generator read every PLG playbook on each message (`plg.NewPlaybookLister`, PLG's own
+entity-service configuration, which `cmd/server/main.go` shares with `plg.Mount`), send the AI service
+`playbookAnswers` (`playbookAnswerFields`: the active playbooks' active, non-bookend single choice and
+checklist tasks with options, one per code, sorted, table characters cleaned, a name or label cut at 100
+characters and a code over 100 left out, so an admin's wording cannot grow the prompt, at most the AI service's
+200 codes of 100 answers each; left out when none), and
+refuse a dashboard naming a task or an answer they do not have (`errDashboardPlaybook`: 422,
+`generate_playbook`, the reason and the known codes). A slice is checked as the webapp runs it, merged
+over its widget key by key: a slice that names its own `playbookTask` but no answers runs with the
+widget's `playbookAnswers`, so those are checked against the slice's task (an answer of another task
+would count nothing). When the playbooks cannot be read, none are sent
+and any playbook answer filter is refused. **Deploy the AI integration service first**: it refuses a
+request field it does not know. The AI integration service's catalogue (section 5e)
+teaches the model these widgets, and `TestParseGenerated_TheCataloguePlgExamplesAreValid` runs its
+examples through `ParseGenerated`. **Access:** the PLG routes need `PermUsePlg` (CS engineer and admin),
+narrower than `PermView`. Every role that can generate or save a dashboard (`PermWrite`) also holds it
+(`TestAccessGuard_DashboardWritersCanReadPlg`), so the author can always see what they built; a
+recipient of a shared dashboard without PLG access gets a 403 on those widgets alone, and the webapp's
+tile says so. PLG widgets are new resource types, so no saved dashboard changes.
+
 **Sharing by link** (entity-service's `CLAUDE.md`, "Saved custom dashboards: sharing by link", has the
 rules). The owner's routes `GET` / `PUT` / `DELETE /dashboards/custom/{id}/link` are `PermWrite` like
 the other share routes; `POST /dashboards/shared/link` (`OpenDashboardLink`) is `PermView`, for the same
@@ -953,6 +1157,54 @@ entity-service does not tell them apart) gets its own readable message (`errMsgD
 everything else goes through `mapUpstreamErrorGeneric`. `sharedViaLink` on both Shared responses says
 the caller has the dashboard only through its link. The routes are in
 `cmd/server/custom_dashboard_routes_test.go`'s must-exist list.
+
+**Why a dashboard cannot be generated.** A 422 carries a reason the webapp shows under its lead line.
+The model's own sentence (`{"error": ...}`, catalogue section 1: why, and what to ask instead) goes through
+`declineMessage` (`dashboard_generate_errors.go`): control characters dropped, whitespace collapsed, cut at
+`maxDeclineRunes` (300) on a word with "…", and `errMsgGenerateRefused` when nothing is left. The name
+resolvers below give their own reasons.
+
+**Names in a generated case filter become what the case search matches.** The model only knows what the
+user wrote, so wrappers around the generator (`cmd/server/main.go`, in this order) resolve it once, right
+after generation; from then on the dashboard holds what the search matches, so the reply, Save, a share
+and every read need nothing more:
+
+- `WithDashboardTeams`: a `creTeam` / `sreTeam` key or name becomes the team's group id.
+- `WithDashboardProducts` (`dashboard_products.go`): each `product` value (`in` or `notIn`) becomes the
+  product's catalog name ("API Manager" -> "WSO2 API Manager": the search matches it exactly), and a
+  `productVersion` value becomes that product's recorded versions ("4.3" every 4.3.x, "4.x" every 4.*).
+- `WithDashboardProjects` / `WithDashboardAccounts` (`dashboard_projects.go`, `dashboard_accounts.go`,
+  one shared `namedResolver` in `dashboard_named_filters.go`): a `project` (key or name) or `account`
+  (name or account number) filter becomes `projectId` / `accountId` with the same op, on the record's
+  id, so a renamed project still matches. An exact key / number wins, then one exact name, then the only
+  match of the caller's own search (`/projects/search`, `/accounts/search`, scoped to what they may see).
+  The search is read page by page, up to `namedSearchPages` (10 pages of 50): a key is taken as soon as
+  it is seen, but one exact name only once every page has been read, since another record of that name
+  (or the key) may be on a later page; a name matching more than those pages hold is "matches several".
+- `WithDashboardRegions` (`dashboard_regions.go`): a `region` filter stays `region` (entity-service
+  matches it trimmed and lower-cased), but each value is checked against the regions of the caller's
+  cases, read once per dashboard with `/cases/aggregate {groupBy: region}` and only when a region filter
+  is present, and becomes that region's label ("apac" -> "APAC"), duplicates dropped. A region no case's
+  account has is a 422 (`generate_region`) listing the regions there are; a failed read is a 502
+  (`generate_region_lookup`).
+
+A value that names nothing, or several, is a 422 (`generate_product`, `generate_project`,
+`generate_account`) naming the candidates, e.g. `"quartz labs" matches several projects (Quartz Labs
+(QRTZ-PROJ1), Quartz Labs (QRTZ-PROJ2)); name the one you mean.`; a search that fails is a 502 (`_lookup`).
+The 422 is logged as which filter it was only, never its reason: that names what the user typed and the
+records it matched, such as a customer's name. Never
+dropped: a `notIn` that left out nothing would count every product or project under a title that says
+otherwise. `ParseGenerated` checks the shapes first (`generated_product_version.go`,
+`generated_project.go`): `product`, `project`, `account` and `region` are `in` or `notIn` with names,
+the last three never in an `anyOf` branch; `productVersion` is `in`, never in an `anyOf` branch, and needs exactly one
+product kept (`in`) in the same search (a slice's product filter of any op replaces its widget's, as the
+webapp merges a slice by field); a grouping by `productVersion` needs it in the widget's own query.
+`TestParseGenerated_TheCatalogue{Product,ProductVersion,Project,Region}ExamplesAreValid` run the catalogue's
+section 7 examples through the same check. An edit sends the resolved ids back to the model; the
+catalogue tells it to keep `projectId` / `accountId` filters as they are. Nothing saved before these
+filters had them, so no saved dashboard changes. Deploy entity-service first (product `notIn`,
+`productVersion`, `region`, grouping by `project`, `productVersion` and `region`), then this backend,
+then the AI service.
 
 **What one user can spend on model calls.** Every `POST /dashboards/generate` that passes the prompt
 checks counts against the caller's `handler.GenerateRateLimiter` (keyed by the token's user id):
@@ -1012,8 +1264,10 @@ Follow these steps in order:
 - **Field naming**: case create/patch use bare names without `Key`/`Keys` suffix — `state`, `severity`, `workState`, `type`, `engagementType`, `catalogId`, `catalogItemId`, `variables` (PATCH — the latter four only meaningful transferring into `engagement`/`service_request` respectively), `type`, `severity`, `issueType` (POST); search filters use `states`, `severities`, `types`, `issueTypes`, `engagementTypes`; deployment search uses `deploymentTypes`; case comments use `type` (not `typeKey`); case create accepts `type: "case"`, `"service_request"`, or `"security_report_analysis"` (ServiceNow only for the latter two); case-type transfer via PATCH accepts `type: "case"`, `"engagement"`, `"security_report_analysis"`, or `"service_request"` (ServiceNow only)
 - **Deployment ID injection**: two helpers exist in `deployments.go` — `injectDeploymentID` (injects `deploymentIds: [id]` array, used by search) and `injectDeploymentIDField` (injects `deploymentId: id` string, used by create/update). Use the correct one for the endpoint's upstream contract.
 - **Upstream errors**: use `mapUpstreamErrorGeneric(w, err, "<fallback message>")` for every endpoint by default — never write custom status mappings inline. Only the ten PATCH/update handlers (`PatchCase`, `PatchCallRequest`, `PatchMe`, `UpdateProject`, `PatchDeployment`, `PatchDeployedProduct`, `PatchChangeRequest`, `UpdateTimeCard`, `UpdateTask`, `PatchIncident`), plus the customer-health lifecycle/mutation handlers (`OpenRisk`, `CloseRisk`, `MarkHealthy`, `RevertReview`, `CreateActionItem`, `UpdateActionItemStatus`, `UpdateActionItem`, `CreateActionItemComment` — `internal/handler/customer_health.go`/`customer_health_action_items.go`), and the custom dashboard writes (`SaveCustomDashboard`, `AddCustomDashboardShare`, `AddCustomDashboardTeamShare` — `internal/handler/custom_dashboards.go`: a duplicate dashboard name, the 50-dashboard limit, an unknown or non-staff user, sharing with yourself), use `mapUpstreamError` instead, which surfaces the upstream 400/409/422 reason (e.g. "Invalid state transition") — appropriate there because the request body just submitted is what's being rejected: entity-service's own lifecycle refusals on these endpoints (e.g. "action items can only be added to open risks", "resolutionComment is required when status is RESOLVED or CANCELLED") are caller-actionable, not internal detail to hide. Every other endpoint (search/create/get/delete) forwards a payload that's only partially validated at this layer, so a 4xx from upstream isn't reliably something the caller could have avoided; `mapUpstreamErrorGeneric` returns the fixed fallback message for those instead of echoing upstream detail. Both log the full reason via the caller's `slog.ErrorContext(ctx, ..., "err", err)` regardless of which is used.
-- **Adding a Team Schedule tag is a further documented exception** (`ScheduleHandler.CreateScheduleAbsenceKind`, `mapAbsenceKindWriteError` in `internal/handler/schedule.go`): a 400 from entity-service keeps its own `message`, as 403 and 409 already do through `mapScheduleWriteError`. Those texts are written for the lead typing the tag ("you run more than one family's rota: say which family the tag is for", a name too close to an existing tag, a leave tag that cannot exclude from the timesheet) and are the only way the New tag form can say why a tag was refused. A 400 for a body that does not decode names only the request's own fields or JSON position (entity-service's `decodeErrMsg`), never a host, path or stack, and the form always sends a well-formed body. The message is read only from the JSON envelope (`upstreamErrorMessageStrict`); 5xx and every other status still go through `mapUpstreamErrorGeneric`. Pinned by `TestCreateScheduleAbsenceKindPassesTheReason`.
+- **Adding a Team Schedule tag is a further documented exception** (`ScheduleHandler.CreateScheduleAbsenceKind`, `mapScheduleRefusalError` in `internal/handler/schedule.go`): a 400 from entity-service keeps its own `message`, as 403 and 409 already do through `mapScheduleWriteError`. Those texts are written for the lead typing the tag ("you run more than one family's rota: say which family the tag is for", a name too close to an existing tag, a leave tag that cannot exclude from the timesheet) and are the only way the New tag form can say why a tag was refused. A 400 for a body that does not decode names only the request's own fields or JSON position (entity-service's `decodeErrMsg`), never a host, path or stack, and the form always sends a well-formed body. The message is read only from the JSON envelope (`upstreamErrorMessageStrict`); 5xx and every other status still go through `mapUpstreamErrorGeneric`. Pinned by `TestCreateScheduleAbsenceKindPassesTheReason`. **Confirming or withdrawing a team's holiday availability** (`ScheduleHandler.ConfirmHolidayAvailability` / `WithdrawHolidayAvailability`) is the same exception through the same `mapScheduleRefusalError`: a 400 there means the day is not a date or the holiday has passed, and the lead needs to see which. Pinned by `TestHolidayAvailability`. **The public holiday editor** (`ListPublicHolidays`, `AddPublicHolidays`, `DeletePublicHoliday`: `GET`/`POST /team-schedule/public-holidays`, `DELETE /team-schedule/public-holidays/{country}/{date}`, `PermView` / `PermWrite` / `PermWrite`) is the same exception again: an add's 400 names the day that is wrong ("holiday 2: ... is not a YYYY-MM-DD date"), a list's 400 the window, and the 403 says only a portal admin or a rota admin may change the holidays, which entity-service decides (the route floor is only `PermWrite`). Pinned by `TestPublicHolidayEditor`.
+- **Product catalogue writes are a further documented exception** (`internal/handler/product_catalog.go`, the `write` helper: `POST /products`, `PATCH /products/{id}`, `POST /products/{id}/versions`, `PATCH /product-versions/{id}`, `POST /product-versions/{id}/retire`, and `POST`/`PATCH`/`retire` on `/release-lines`) use `mapUpstreamError`, so a catalogue manager sees why a save was refused ("version 4.6.0 already has a row for Gateway", "the EOL date is before the release date", "releaseLineId: no such release line"). entity-service writes those messages for the caller and never includes database detail (`changeError` maps each constraint to a request field instead of echoing `pgErr.Detail`). The catalogue reads use `mapUpstreamErrorGeneric`.
 - **Skills handlers are a further documented exception** (`internal/handler/skills.go`, `writeSkillError`): on all twelve `/skills/...` routes a 400, 403, 404 or 409 from entity-service keeps its own `message` (and `errorCode` when named). Those texts are written by entity-service's skills module for the caller (e.g. "level is not part of this skill's scale", "skill is already on your profile", "duplicate skill name") and are the only way a user can tell why an add or edit was refused; they carry no internal detail. 5xx and every other status still go through `mapUpstreamErrorGeneric`.
+- **Alert mute rule writes are a further documented exception** (`internal/handler/alert_mute_rules.go`: create, `PATCH`, `DELETE` on `/alert-mute-rules`) use `mapUpstreamError`. `PATCH` does edit, extend and end: entity-service decides by the rule's state (a scheduled rule takes any fields; an active rule takes `endOn` alone to extend or `state: "ended"` alone to end). Entity-service owns every rule (window at most 72h, `service` and `environment` conditions required, edit/delete only while scheduled, extend/end only while active) and its 400/409 messages are the only way the engineer learns why a save was refused. Search and get use `mapUpstreamErrorGeneric`. `GET /alert-mute-rules?status=active` is not exposed here; alert-core reads it through csm-integration-service.
 - **`GetMe` maps an upstream 404 to 403, not 404 — unless the caller's token already grants a portal role.** A 404 here means the caller's own authenticated identity has no backing user row — not a missing resource the caller asked for by ID — and the webapp's data-fetching hook for this endpoint has no handling for a bare 404, so it spun forever instead of showing anything. Since "you don't have permission" is already a handled UI state, `GetMe` treats this upstream 404 as 403 by default, while still logging the real cause at `ERROR` (without the caller's email, to stay off the PII list above). But a caller can hold a real `AUTH_<ROLE>_ROLES` grant via their token with no entity-service `"user"` row yet to show for it (the same provisioning gap `ensureUserProvisioned` exists for, just not yet hit for this caller) — 403ing them outright would lock out someone the access policy already decided should be in. So when `resp.Roles` (computed from the token before the entity-service call) is non-empty, `GetMe` answers 200 instead, built entirely from the token: `email`/`firstName`/`lastName`/`roles` (SCIM phone lookup still runs, best-effort as usual), with `id`/`timeZone`/`team` left `null` since those only ever come from the entity-service row that doesn't exist. Both `id` and `team` are `json:"id"`/`json:"team"` (no `omitempty`) specifically so this null is visible on the wire rather than silently absent. Follow this same substitution if another identity-bound "fetch my own X" endpoint hits the same failure mode.
 - **Response**: return raw `[]byte` with `writeJSON` for simple passthroughs; unmarshal into typed structs only when the response shape needs to change
 

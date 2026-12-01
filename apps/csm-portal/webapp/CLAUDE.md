@@ -50,6 +50,12 @@ permission (see `apps/csm-portal/backend`'s own `CLAUDE.md`, "PATCH /projects/{i
 requires PermAdmin") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
 would 403 for them.
 
+**Escalation access** (Settings > User management > Escalation access, `CsmEscalationAccessPage`) is admin only,
+gated on `usePortalAccess().isAdmin` (the nav node's `requires: "isAdmin"` hides the tile, the page also renders the
+403 page): an admin adds or removes the people who may de-escalate any case besides each case's ABT team leads. The
+backend enforces the same (`PermAdmin`). `CsmCaseDetailPage` shows De-escalate to a named person (`deescalators`) whatever their roles, and to a team lead
+(`teamLeads`) only with an escalation role (`canEscalate`), matching the backend (`useGetCsmCaseEscalations`), and the mutation hook refreshes those histories.
+
 **Skills** (`features/csm-skills`, `/skills`) has two more deliberate exceptions, both by explicit product
 decision and both on top of a real backend gate: the **Skill Manager** tab (`CsmSkillsPage.tsx`) is shown only
 when `useIsSkillManager` succeeds. That hook has no flag to read, so it calls `POST /skills/users/search` once
@@ -57,6 +63,27 @@ with `{pagination:{limit:1}}`, caches the answer for the session and treats a `4
 failure also hides the tab). And the All Skills tab's create/edit/(de)activate actions render only for
 `usePortalAccess().isAdmin`. The sidebar entry itself uses `canWrite`. Filtering and paging for the catalogue and the
 manager table are always sent to the backend, never done in the browser.
+
+**Product catalogue** (`features/csm-products`, Settings ▸ Product catalogue at `/admin/product-catalog`, tabs Products and Release lines; the old top-level `/products` links redirect there; the tab, its pages (`ProductCatalogRouteGuard`) and its help topic are shown only to `canManageProductCatalog`) is another deliberate exception, on top of a real backend
+gate: every edit control (Add product, Add product version and each product's Add version action, the Edit pencil,
+New release line, and the Retire action inside each edit dialog) renders only for `usePortalAccess().canManageProductCatalog` (`product_catalog_manager` or `admin`). The
+backend's `PermManageProductCatalog` refuses the catalogue write routes of the products API (`POST /products`,
+`POST /products/{id}/versions`, `PATCH`/`retire` on `/product-versions/{id}`, `/release-lines`) to anyone else, so for a
+reader each control would only ever 403. A save applies at once (there is no draft step): a PATCH carries only the
+changed keys (`utils/catalogChange.ts`), and the backend applies a version's listing-wide fields to every live
+deployment-profile row of the version (the rows sharing its `publicId`, or for an unpublished version the live rows
+with the same product and version), in one transaction, which the edit dialog spells out before saving. The edit
+dialog sends one PATCH with only the fields it changed (`buildVersionEditPayload`: support status and EOL dates up front, release date and publishing settings under a collapsed "Advanced"), and one retire call
+for the whole version; Add version creates every profile in one call. The API sends dates as RFC 3339 timestamps
+and the support status upper case; `utils/catalogWire.ts` turns them into the `YYYY-MM-DD` / lower-case shapes
+the feature works with, in the read hooks only. The Catalogue never lists cloud (SaaS)
+products or end-of-life products (every version retired or discontinued), nor retired or discontinued versions or
+retired release lines, so there is no Restore (`isListedProduct`, `listedVersions`, `utils/catalogProducts.ts`). Adding a version pre-fills
+its publishing settings from the product's latest live version (`listingFormFrom`), shown openly under "Publishing" (on a release-date tie the "All In One" row, then the lowest `publicId`, so a profile that
+is its own listing is not copied), and creates one row per deployment profile in a single
+`POST /products/{id}/versions` (`useAddCatalogVersion`); if the product's versions fail to load, the dialog warns
+instead of prefilling. A refusal's message is shown inside the
+dialog; a success closes it and goes to `useSuccessBanner`.
 
 **`AddUserDialog.tsx` only collects an email — there are no first/last name fields.** The backend
 (`apps/csm-portal/backend`'s own `CLAUDE.md`, "Creating a user") looks that email up in SCIM and fills
@@ -107,14 +134,15 @@ only ever renders inside `AddUserDialog`, which `CsmUsersPage.tsx`'s own `canCre
 keeps out of a non-admin's reach entirely (see the "Add User" exception at the top of this section) —
 no second, redundant permission check was added inside the dialog itself.
 
-**Granting a portal role to an already-existing user** (`UserProfilePage.tsx`'s "Grant role" button next
-to "CSM Platform roles", `GrantUserRoleDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal roles"
-machinery (`useGetGrantableRoles`, `grantableRoleLabel`) against `POST /users/{id}/roles`
+**Granting a portal role to an already-existing user** (`UserProfilePage.tsx`'s pencil icon button next
+to "CSM Platform roles" — a plain `aria-label="Grant role"` icon button, `<Pencil size={14} />`, not a
+text-labeled `Button` any more — `GrantUserRoleDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal
+roles" machinery (`useGetGrantableRoles`, `grantableRoleLabel`) against `POST /users/{id}/roles`
 (`usePostGrantUserRoles.ts`) instead of duplicating it — the backend's own `GrantableRole`/SCIM
 mechanism (see `apps/csm-portal/backend`'s `CLAUDE.md`) is shared between the two. Unlike `AddUserDialog`,
-this button is **shown unconditionally** rather than gated behind `usePortalAccess()` — the
-default "show the action, let the backend reject" norm from the top of this section, not a fourth
-deliberate hide-it exception: there's no reported reason yet to hide it from a non-admin the way
+this icon is **shown unconditionally** rather than gated behind `usePortalAccess()` — the
+default "show the action, let the backend reject" norm from the top of this section, not a deliberate
+hide-it exception: there's no reported reason yet to hide it from a non-admin the way
 `canCreateUser`/`canUpdateProjectClosureState` are. A role the target already holds
 (`user.csmPlatformRoles`) is rendered checked-and-disabled rather than left off the list, so an admin
 can see at a glance what's already granted instead of risking a duplicate grant. The backend reports
@@ -123,6 +151,34 @@ dialog reads the body to tell a partial failure from a full one), so a partial f
 failed role(s) still checked for a quick retry rather than clearing the whole form. This section only
 ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform roles"
 itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
+
+**Making an existing user internal** (`UserProfilePage.tsx`'s pencil icon button next to "Customer
+Portal roles"/"Platform roles", `aria-label="Make user internal"`, `MakeUserInternalDialog.tsx`) is a
+fourth deliberate hide-it exception, gated on `usePortalAccess().canMakeUserInternal` — `admin` only,
+same shape and same reasoning as `canCreateUser`/`canUpdateProjectClosureState`: the backend genuinely
+enforces it too (`makeInternal` on `PATCH /users/{id}` is narrowed to `PermAdmin` in-handler — see
+`apps/csm-portal/backend`'s own `CLAUDE.md`). Shown only for a `@wso2.com` target (`isWso2Email(user.email)`)
+that isn't already internal — there's nothing to do once a user already is, and a non-wso2.com address
+can never become internal regardless of who asks (entity-service's own enforcement, not this frontend's).
+The dialog is a plain confirm/cancel (no fields to fill): confirming calls `usePatchUser` (`PATCH
+/users/{id}` with `{makeInternal: true}` — the same hook/route the team-lead phone-number update
+already uses; a dedicated `POST /users/{id}/internalize` was the first design, folded into this existing
+endpoint once it was clear it could serve the same request), which grants the "internal" role and revokes
+the external-side role set (external/customer/partner/customer_admin/partner_admin) on the backend — the
+only way to actually change `userType`, which entity-service derives from role membership rather than a
+plain settable column (same `recompute_user_type` trigger `AddUserDialog.tsx`'s own "User type" selector
+already has to work around, see above). On success, invalidates the profile query so the "Customer
+Portal roles" chips refresh (Internal, External/Customer/Partner gone) without a manual reload.
+
+**`PermissionsCard` (the component that owns `makeInternalDialogOpen` and renders both
+`MakeUserInternalDialog`/`GrantUserRoleDialog`) is keyed by `user.id`** in `UserProfilePage.tsx` —
+found on review: the `people/:id` route doesn't remount on a param change alone, so without the key,
+navigating from one user's profile straight to another's (the cached-data case, no loading state in
+between) kept the previous user's dialog-open flag and mutation result. A success message could then
+read "`<other user's email>` is now internal" for a confirmation that only ever applied to the
+original user. Keying the component that owns the open state (not just the dialog itself) is what
+resets both together — keying only the dialog would leave the open flag set and have it reopen for
+the new user with no action taken.
 
 ## `visibleCaseTypes`'s eligibility flag must mirror the exact backend permission, not a related-but-narrower one
 
@@ -144,6 +200,25 @@ cs_engineer || admin || comment_updater || security_team`), used in place of the
 `visibleCaseTypes` is called. The lesson generalizes: when a frontend eligibility flag exists specifically to
 keep a multi-type/unfiltered search from being rejected, it must mirror the *exact* backend permission that
 search actually checks — not a nearby, semantically-similar one that happens to cover most of the same roles.
+
+**The same mismatch recurred one layer up, in the route guard.** The fix above made a `viewer` able to see a
+security report row in a project's Work Items list, but clicking it still bounced to the Dashboard — reported
+live. `caseTypeDetailBasePath` (`caseType.ts`) routes a `security_report_analysis` case's detail page to
+`/security-center/security-reports/:caseId`, and `csmNavItems.ts`'s `security-center.reports` node (the
+Security Reports tab) is what's supposed to own that path, but its `routes` array only listed
+`/security-center/reports` (its own create route) — a different literal segment, not a typo of it; nothing
+matched the detail path except the parent `security-center` node, gated by the section's own
+`canUseSecurityCenter`. Fixed by adding the missing route prefix *and* giving this node its own
+`requires: "canViewSecurityReportCases"` (the same broader flag the search fix above already established) —
+`FeatureRouteGuard` resolves a path's gate from the single most-specific matching node, not an AND of the
+whole ancestor chain, so this only widens the detail-page deep link; the section's own landing page and tab
+strip are reached through the bare `/security-center` pathname, which this child contributes no route prefix
+for, and stay gated by `canUseSecurityCenter` as before. The create route (`/security-center/reports/new`)
+shares the same node and is incidentally widened too, but stays correctly blocked by its own, separate
+`RequireWriteAccess` wrapper. The lesson generalizes once more: a frontend permission mismatch of this shape
+rarely lives in just one place — the list visibility, the route guard, and any other gate the same page passes
+through each need their own check against the *exact* backend permission, not an assumption that fixing one
+fixes the page.
 
 ## `useRouteTabs`: must read `PortalAccess`/Feature Preview itself, not rely on its caller to
 
@@ -289,6 +364,8 @@ Two knock-on rules:
 ## Table conventions
 
 Every paginated data table backed by a real MUI `<Table>` (`ProductVulnerabilitiesTab.tsx`, `DirectoryEntityTable.tsx`, `ChangeRequestsTab.tsx`, `IncidentsTab.tsx`, `ProblemsTab.tsx`) should match this shape — a new one should too. (`ConversationsTab.tsx` used to be listed here too, but it's actually a hand-rolled CSS Grid like `CasesList.tsx` below, not a real `<Table>` — it just has no long-text column today, so the gotcha two paragraphs down doesn't currently apply to it.)
+
+**A column picker lists every column, the default ones included.** `IncidentsTab.tsx`'s picker used to cover only the optional columns, so the seven it always showed (Number, Subject, Caller, State, Priority, Opened, Updated) could never be removed. All of them are now in `INCIDENT_COLUMNS` (`incidentListColumns.ts`), the original seven are the default visible set, and `useColumnPreferences` still keeps at least one on. Its saved choice is under its own view id (`INCIDENT_COLUMNS_VIEW_ID`) because the earlier one held only the optional ids, which read as the full list would put the defaults after them. A table that adds a picker should put every column in it, not just the extra ones. The CSV export follows the same chosen columns (`cellText`, mirroring `renderCell`), so a new column needs a case in both.
 
 - **Wrapper**: `<Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>` around `<TableContainer>`, not `<Paper variant="outlined">` (the two render visually differently; `Box` is the established one). `TablePagination` (when present) is a sibling of `TableContainer`, inside that same `Box`. `TableContainer`'s own built-in `overflow-x: auto` is what makes a wide table scroll horizontally instead of squishing its columns — don't strip or override it.
 - **`<Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>`**, with the header row as `<TableRow sx={{ bgcolor: "action.hover" }}>` — a plain `<TableRow>` header with no `sx` reads inconsistently against tables that do set it.
@@ -500,6 +577,8 @@ Both lists have a checkbox column (for `canWrite` only), a selection bar (`BulkS
   - State offers what every selected incident can move to (`bulkIncidentTargetStates`, the Edit dialog's table), never
     narrowed by one closed since it was picked (it is skipped). Resolved / Closed need a resolution code and notes,
     applied to all; the two can also be set alone.
+    Cancelled (terminal) confirms first with `CancelIncidentDialog`, as on the detail page (its action bar and Edit
+    save); New can't move to Cancelled, here or in the backend's `incidentNextStates`.
   - Subcategory follows the category being set, or the category every selected incident shares (else it is disabled
     with the reason). A new category needs a subcategory (the single Edit dialog's rule): a PATCH can't clear one, so
     on the ServiceNow paths the old category's subcategory would stay. Service offering is disabled until a service is
@@ -654,16 +733,27 @@ The fix is not to change the container but to clean the body before it is render
 
 `apps/customer-portal/webapp`'s comment cards (case Activity tab, service request comments, announcement comments) have the same helper in `features/support/utils/support.ts`, copied rather than shared because the two apps don't share a package; its card makes `<p>` `pre-wrap`, so a hand-wrapped paragraph printed its source line breaks there. Keep the two copies in step.
 
+## Generate chat: what can I ask about
+
+Under the greeting, `GenerateChatPanel`'s "What can I ask about?" opens a short list of what the chat can
+build (`ASK_ABOUT`: the data types and, in plain words, what each can be filtered or grouped by), for a new
+dashboard and for "Edit with AI". It is in the chat rather than a link to the Help page, which is not
+enabled on every server. The list is written by hand from the AI integration service's `catalogue.md`:
+a data type or filter added to the catalogue is added to the list in the same change.
+
 ## Generate chat: a failed message
 
 A failed `POST /dashboards/generate` turn keeps the draft and answers in the chat with
 `generateErrorMessage` (`features/csm-custom-dashboards/utils`), which says what actually went wrong and
 never that the user's input did not work when the failure was elsewhere:
 
-- **A 422 is the request itself not working** (the model declining it, a refusal, or a team it cannot
-  filter by): "The dashboard cannot be generated from the input." ("This dashboard cannot be modified
-  with your input." with a draft on screen), not the backend's sentence (the model's reason stays in the
-  backend's response and logs).
+- **A 422 is the request itself not working** (the model declining it, a refusal, or a team, product,
+  project or account it cannot filter by): "The dashboard cannot be generated from the input." ("This
+  dashboard cannot be modified with your input." with a draft on screen), then, on the next line, the
+  backend's reason when the body's `errorCode` starts with `generate_` and it has a `message` (the
+  model's own sentence, e.g. "Revenue isn't part of the case data. Try open cases by account instead.",
+  or the backend's, e.g. `"Quartz" matches several projects (...); name the one you mean.`). The chat
+  bubble is `pre-wrap`, so the line break shows. Without one, the lead line alone.
 - **The backend's own message** (its JSON body's `message`, `BackendApiError.payload.message`), only
   when the body's `errorCode` starts with `generate_` (the backend puts one on every generate failure it
   words; a proxy or gateway can answer JSON with a `message` of its own, which is never shown), for 400
@@ -824,7 +914,7 @@ Four of the five shapes do the same thing — issue that `resourceType`'s own `P
 - **`count`** (`useWidgetData`, shape `"count"`): one search, `pagination.limit: 1`, reads `total`. Renders a big number, the whole tile is a link to that resource's own tab (`WIDGET_RESOURCE_CONFIG[resourceType].buildHref(filters)`).
 - **`list`** (`useWidgetData`, shape `"list"`): one search, `pagination.limit: listLimit ?? 4`, reads the item array. Renders through `WIDGET_LIST_RENDERERS[resourceType]` (`widgetListConfig.tsx`) — reuses each resource's **own real tab component** where one exists (e.g. `case` renders through the identical `CasesList` the Cases tab uses, via the same `mapCaseSearchViewToRow` mapper), falling back to the generic `DashboardMiniTable` otherwise. A "View more" link (shown only once `total > (listLimit ?? 4)`) goes to a dedicated, real, bookmarkable preview route (`DashboardWidgetPreviewPage`, `/dashboard/:previewSlug`) with pagination and search — not directly to the resource's own tab.
 - **`pie`** / **`bar`** (`useWidgetPieData` for a hand-authored `slices` config, `useWidgetGroupByData` for a server-side `groupBy`): one search **per `slices` entry** (or one `POST /{resourceType}/aggregate` call for `groupBy`), each with `pagination.limit: 1`, merging that slice's own `filters` under the widget's base `filters` (slice keys win). Both hooks are shape-agnostic — they just resolve N labeled totals; `DashboardPieChart`/`DashboardBarChart` (both under `components/`) render the same resolved data as wedges or bars respectively. Each wedge/bar/legend row navigates to that slice's own filtered destination the same way a `count` tile does — **unless** `groupBy.linkResourceType` is set, in which case a named bucket's click-through goes instead to that OTHER `resourceType`'s own `detailHref`, keyed by the bucket's raw `key` (e.g. `groupBy: {field: "account", linkResourceType: "account"}` on a `case`-resourceType widget sends each bar to that account's own detail page — `/customers/accounts/{id}` — rather than the Cases list filtered to it). This only applies to a named `groupBy` bucket (never a hand-authored `slices` entry, and never the synthetic "Others" bucket, which carries no id of its own); backend-enforced at config-load time to only ever accompany `groupBy.field`, never `groupBy.bucket`. A total of `0` across every slice renders an empty state (inbox icon + "Nothing to show here right now"), not an all-grey chart.
-- **`line`** (`useCaseVolumeTrendData`, `resourceType: "case"` only — backend-enforced at config-load time, see `registry.go`'s own validation): one call to `POST /cases/volume-trend`, a dedicated case-volume-trend endpoint, **not** `/cases/search` — the widget's `filters` is forwarded verbatim as that request's own `filters`, alongside `days` (defaults to 30 when the widget omits it; the endpoint itself caps it at 90). The response is always exactly two named series ("Opened"/"Closed"), one point per day; the hook zips them by date into one `{date, opened, closed}` array for `DashboardLineChart` (`components/`, built on `@wso2/oxygen-ui-charts-react`'s own `LineChart`) to render as two lines, colored by this app's own semantic palette (`info` for Opened, `success` for Closed) rather than a chart-library hue rotation. A point is one day and one line, so it is a filter after all: with `linePointClickThrough` (a `DashboardWidgetGrid` prop that My Dashboards and Shared Dashboards set; system dashboards, the dashboard builder and the generate / Edit with AI preview leave it off, so a click there would not leave unsaved work) a click on a point opens that day's cases the way a pie slice opens its own: `linePointQuery` (`utils/linePointQuery.ts`) gives `createdOn` (Opened) or `closedOn` (Closed) `gte` and `lte` that `YYYY-MM-DD`, and `linePointFilters` merges them over the widget's filters, intersected with the widget's own bounds on that field (the later `gte`, the earlier `lte`; the tighter one keeps its own value, a placeholder staying a placeholder), because the trend counted the point with both and entity-service keeps only one `gte` and one `lte` per field; then the same `buildHref` and Back state. Date-only values are read by the case search as that whole UTC day, the trend's own bucket, on the same `created_on` / `closed_on` columns, so the list matches the point; it can differ when a case changed after the trend cached that day (a past day is cached for 120 days, today until UTC midnight). The point is clicked with the mouse only (the hovered dot is drawn by a function `activeDot`, the only form that knows both the row and the line). The `Card` itself stays plain, non-link chrome: the chart as a whole is not one selector. An all-zero trend (every point 0 across both series) renders the same empty state `pie`/`bar` do. A widget's `series` (`["opened"]` or `["closed"]`) draws only that line and its legend entry, and the empty state then counts only the drawn line; without `series` both lines are drawn, which is what every line widget saved before the field shows. Both lines keep the order Opened, Closed whatever the order `series` lists them in. The endpoint still returns both series either way. A widget's `startDate` / `endDate` / `bucket` replace `days` with a fixed window (a past period such as "December 2025", or "this year by month"): `DashboardWidgetGrid` passes them to the tile, and `useCaseVolumeTrendData` (its last argument) sends them instead of `days`, a relative date placeholder resolved first to a UTC calendar day (`resolveRelativeDatePlaceholderToUtcDate`: the endpoint counts by UTC day, so "this week" starts on the same Monday for every viewer and "today" is never a day the service has not reached yet, unlike a time card's bounds, which are the viewer's local days) and a plain date as it is. A week or month point carries `endDate`, its last day in the window, so `DashboardLineChart` labels it by the days it covers ("Dec 1-7", "Dec 29-Jan 4") or by month and year ("Dec 2025"), and a click passes that last day on, making `linePointQuery`'s `lte` the point's last day instead of its first. A line widget without these fields sends `days` exactly as before. A widget's `chart: "bar"` (`DashboardWidgetGrid` -> the tile -> `DashboardLineChart`) draws the same points as bars with the library's `BarChart` (`bars`, one per drawn series, Opened and Closed side by side, the lines' colors, labels, legend and empty state; an `XAxis` child thins the labels as the lines' `interval: "preserveStartEnd"` does): the same single request, so a relative window such as "this year by month" keeps moving with the date, which month slices on a `bar` widget could not. With `linePointClickThrough` a click on a bar opens its cases exactly as a click on a line's point does (the same `onPointClick`, `linePointFilters` and Back state). `"line"` or no `chart` draws lines.
+- **`line`** (`useCaseVolumeTrendData`, `resourceType: "case"`; a `plg_registration` line is under "PLG widgets" below — backend-enforced at config-load time, see `registry.go`'s own validation): one call to `POST /cases/volume-trend`, a dedicated case-volume-trend endpoint, **not** `/cases/search` — the widget's `filters` is forwarded verbatim as that request's own `filters`, alongside `days` (defaults to 30 when the widget omits it; the endpoint itself caps it at 90). The response is always exactly two named series ("Opened"/"Closed"), one point per day; the hook zips them by date into one `{date, opened, closed}` array for `DashboardLineChart` (`components/`, built on `@wso2/oxygen-ui-charts-react`'s own `LineChart`) to render as two lines, colored by this app's own semantic palette (`info` for Opened, `success` for Closed) rather than a chart-library hue rotation. A point is one day and one line, so it is a filter after all: with `linePointClickThrough` (a `DashboardWidgetGrid` prop that My Dashboards and Shared Dashboards set; system dashboards, the dashboard builder and the generate / Edit with AI preview leave it off, so a click there would not leave unsaved work) a click on a point opens that day's cases the way a pie slice opens its own: `linePointQuery` (`utils/linePointQuery.ts`) gives `createdOn` (Opened) or `closedOn` (Closed) `gte` and `lte` that `YYYY-MM-DD`, and `linePointFilters` merges them over the widget's filters, intersected with the widget's own bounds on that field (the later `gte`, the earlier `lte`; the tighter one keeps its own value, a placeholder staying a placeholder), because the trend counted the point with both and entity-service keeps only one `gte` and one `lte` per field; then the same `buildHref` and Back state. Date-only values are read by the case search as that whole UTC day, the trend's own bucket, on the same `created_on` / `closed_on` columns, so the list matches the point; it can differ when a case changed after the trend cached that day (a past day is cached for 120 days, today until UTC midnight). The point is clicked with the mouse only (the hovered dot is drawn by a function `activeDot`, the only form that knows both the row and the line). The `Card` itself stays plain, non-link chrome: the chart as a whole is not one selector. An all-zero trend (every point 0 across both series) renders the same empty state `pie`/`bar` do. A widget's `series` (`["opened"]` or `["closed"]`) draws only that line and its legend entry, and the empty state then counts only the drawn line; without `series` both lines are drawn, which is what every line widget saved before the field shows. Both lines keep the order Opened, Closed whatever the order `series` lists them in. The endpoint still returns both series either way. A widget's `startDate` / `endDate` / `bucket` replace `days` with a fixed window (a past period such as "December 2025", or "this year by month"): `DashboardWidgetGrid` passes them to the tile, and `useCaseVolumeTrendData` (its last argument) sends them instead of `days`, a relative date placeholder resolved first to a UTC calendar day (`resolveRelativeDatePlaceholderToUtcDate`: the endpoint counts by UTC day, so "this week" starts on the same Monday for every viewer and "today" is never a day the service has not reached yet, unlike a time card's bounds, which are the viewer's local days) and a plain date as it is. A week or month point carries `endDate`, its last day in the window, so `DashboardLineChart` labels it by the days it covers ("Dec 1-7", "Dec 29-Jan 4") or by month and year ("Dec 2025"), and a click passes that last day on, making `linePointQuery`'s `lte` the point's last day instead of its first. A line widget without these fields sends `days` exactly as before. A widget's `chart: "bar"` (`DashboardWidgetGrid` -> the tile -> `DashboardLineChart`) draws the same points as bars with the library's `BarChart` (`bars`, one per drawn series, Opened and Closed side by side, the lines' colors, labels, legend and empty state; an `XAxis` child thins the labels as the lines' `interval: "preserveStartEnd"` does): the same single request, so a relative window such as "this year by month" keeps moving with the date, which month slices on a `bar` widget could not. With `linePointClickThrough` a click on a bar opens its cases exactly as a click on a line's point does (the same `onPointClick`, `linePointFilters` and Back state). `"line"` or no `chart` draws lines.
 
 `DashboardWidgetTile.tsx` is the per-widget dispatcher: it reads `shape` and picks which of the above to render, plus the shared per-widget loading/error states.
 
@@ -840,8 +930,9 @@ Four of the five shapes do the same thing — issue that `resourceType`'s own `P
 
 **A tile and the list it opens must show the same records.** The tile counts with the widget's own filters; the list is rebuilt from the URL `buildHref` writes, and a filter the URL scheme or the list has no place for used to vanish without a trace, so the list held more than the tile counted (reported live: an "SLA violations" tile reading 739 opened a list of 836). The rule now is lossless-or-preview:
 
-- Case-family widgets: `translateCaseDashboardFiltersChecked(filters)` returns the `CasesFilters` it could build and `lossless`. `lossless` is false when any entry of the widget's `filters.filters` was not taken (a field with no `CasesFilters` home such as `accountEscalationActive`, a second `in` entry on one field, a bound given twice, an unknown severity), when another top-level key (an `anyOf` OR group, a flat legacy key) holds a value, or when the filters do not come back unchanged from `readCasesFiltersFromUrl(writeCasesFiltersToUrl(...))` (a state the list's URL reader does not know, a work state without the single in-progress state it needs). `caseFamilyBuildHref` then opens the generic preview page (`/dashboard/preview/...`), which sends the widget's own filters to the search endpoint verbatim, and `DashboardWidgetPreviewPage` skips the editable `CasesFilterBar` for the same widget. Never add a translation that quietly drops a predicate: add the field to the translator AND to the list (`CasesFilters`, or a row in `advancedFilters.ts`'s catalogue, which is what `slaBreached` and `resolvedOn` do) or leave it untranslated so the click goes to the preview page.
+- Case-family widgets: `translateCaseDashboardFiltersChecked(filters)` returns the `CasesFilters` it could build and `lossless`. `lossless` is false when any entry of the widget's `filters.filters` was not taken (a field with no `CasesFilters` home such as `accountEscalationActive` or `stateEntered` / `stateEnteredOn`, a second `in` entry on one field, a bound given twice, an unknown severity), when another top-level key (an `anyOf` OR group, a flat legacy key) holds a value, or when the filters do not come back unchanged from `readCasesFiltersFromUrl(writeCasesFiltersToUrl(...))` (a state the list's URL reader does not know, a work state without the single in-progress state it needs). `caseFamilyBuildHref` then opens the generic preview page (`/dashboard/preview/...`), which sends the widget's own filters to the search endpoint verbatim, and `DashboardWidgetPreviewPage` skips the editable `CasesFilterBar` for the same widget. Never add a translation that quietly drops a predicate: add the field to the translator AND to the list (`CasesFilters`, or a row in `advancedFilters.ts`'s catalogue, which is what `slaBreached` and `resolvedOn` do) or leave it untranslated so the click goes to the preview page.
 - Several `notIn` entries on one field are one exclusion (`tag notIn [patch]` plus `tag notIn [s_dip]` means neither); the translator and `buildWidgetPreviewHref` merge them. Repeated `in` entries are an intersection and cannot be merged, hence the fallback.
+- A case-family `groupBy` bar opens its bucket by the field the case search takes for it: an `account` or `project` bucket's key is an id, so `bucketQuery` (`useWidgetGroupByData.ts`, `CASE_GROUP_BY_FILTER_FIELD`) filters `accountId` / `projectId`, not the groupBy field (the search has no `account` filter: such a bar used to open a list that failed to load). The translator takes `projectId in` into the list's Projects filter, so a project bar or a generated project tile opens the cases list; `projectId notIn`, `accountId` and `product notIn` have no list home and open the preview page. An announcement tile is the exception: `/announcements` holds no filters, so its `projectId` tile opens the preview page too. A `region` bucket's key is the region itself, so its bar filters `region in [key]`; the cases list has no region filter, so a region bar or tile opens the preview page, whose chips show the filter as written (`region: APAC`, `region not in EMEA`).
 - `incident`, `change_request` and `problem` lists read only a few named filters from their URL (`INCIDENT_LIST_FILTER_KEYS`, `CHANGE_REQUEST_LIST_FILTER_KEYS`, none for problems); any other filter value sends the click to the preview page via `hasFiltersBeyond`. `buildHref`'s `ctx` (widget id and name) is what the preview link needs, so every caller passes it; without one the link gets a generic title instead of a dead end.
 - `reopened` is a real case state (cases carried over from the previous system hold it and the tiles count them), so it is in `PRIMARY_STATES` and the URL reader, not only a `nextStates` marker.
 - `widgetResourceConfig.clickThrough.test.ts` holds one fixture per widget shape of a real overview dashboard and asserts, for each, that the list sends the widget's own request or the click opens the preview page with every filter intact. Add a fixture there when a dashboard grows a new filter shape.
@@ -849,6 +940,48 @@ Four of the five shapes do the same thing — issue that `resourceType`'s own `P
 **`project`'s own `buildHref` used to ignore `filters` entirely and always return the bare `/customers/projects` path** — a real, reported bug, not a deliberate "no filter support" choice (unlike `problem`/`task`/`call_request`'s own entries, each of which documents why they have none): clicking a dashboard tile like "Active Onboarding" (`query: {onboardingStatus: ["In-Progress"]}`) landed on the plain, unfiltered Projects page with no way to tell which status it meant, and no URL-driven filtering existed on that page to apply one even if `buildHref` had sent it. Fixed on both ends: `project.buildHref` now encodes `filters.onboardingStatus` as a comma-joined `?onboardingStatus=` query param (the same array-as-comma-list encoding the preview page's own URL round-trip already uses), and `CsmProjectsPage.tsx` reads that param on mount into its own `onboardingStatus` filter state, keeps it synced to the URL via `useSearchParams` as the filter control changes, and sends it through to `POST /projects/search` (a field that endpoint already accepted — see `WIDGET_RESOURCE_CONFIG.project.buildSearchRequestBody`'s own comment on that request's flat shape — but `SearchProjectsRequest`/this page never had a way to set it before). Any other `resourceType` whose `buildHref` returns a bare, filter-ignoring path should be treated as a similar bug unless its own comment says otherwise. `onboardingStatus` is also the only key `PROJECT_LIST_FILTER_KEYS` lists as representable on that URL — a widget filtering by anything else `/projects/search` accepts (`accountId`, `subRegion`, ...) goes through `hasFiltersBeyond`/`widgetPreviewFallbackHref` to the preview page instead, the same lossless-or-preview shape `incident`/`change_request`/`problem` already use, rather than silently landing on a broader list than the tile counted.
 
 Separately, `CsmProjectsPage.tsx`'s `onboardingStatus` used to be seeded from the URL **only in a `useState` initializer**, which only ever runs once on mount — so a URL change that doesn't remount the page (the route stays `/customers/projects`, only the query string differs: browser back/forward across two different dashboard-tile click-throughs, or any other same-route navigation) left the filter control and the search request showing the first click's status instead of the URL's current one. Fixed by dropping the separate state entirely: `onboardingStatus` is now derived straight from `searchParams.get("onboardingStatus")` on every render (`useMemo`, keyed on that string so the array reference stays stable across unrelated re-renders), and `handleOnboardingStatusChange` writes directly to the URL instead of to local state — one source of truth, nothing to go stale. Pagination still needs resetting whenever the param changes, including from an external navigation `handleOnboardingStatusChange` didn't cause (and so didn't already reset itself for) — a small `useEffect` keyed on the param handles that one piece, with the same `eslint-disable-next-line react-hooks/set-state-in-effect` escape hatch (and the same justification: syncing state to an external source) `QuickNav.tsx`'s own initial-`q`/`goto`-param sync already uses.
+
+**PLG widgets (`plg_organization`, `plg_registration`).** Count, list, pie and bar, and a registration
+line. A list row shows the company id and a masked email (`CompanyName`, `MaskedEmail`), as the PLG
+pages do; the organisation page reveals them. Both searches take the same `filters` (`OrganizationSearchFilters`), so `plgSearchFilters` cleans
+them in one place: the single-valued keys (`playbookTask` among them), `unowned`, `countryUnknown` and `playbookUnanswered` are unwrapped after the preview
+page's URL round trip (which decodes every value as an array), View more's `searchQuery` is sent as
+`query`, and a plain `registeredFrom` / `registeredTo` date is sent as `T00:00:00Z` / `T23:59:59.999999Z` of that
+day, so both bounds include all of it (the searches take timestamps, entity-service compares `registeredTo`
+with `<=`, and Postgres keeps microseconds). Relative tokens in those two keys are
+resolved first, like any flat date key (`FLAT_DATE_FILTER_KEYS` in `resolveRelativeDateFilters.ts`), but
+against the UTC date (`UTC_DATE_FILTER_KEYS`), as the registration trend's window is (`windowDate`): the
+bounds are UTC days, so a local "today" east of UTC would be a day ahead of the trend before UTC midnight. And
+`ownerIds: ["__current_user__"]` ("my PLG organisations") is resolved to the viewer's user id like any
+flat key, the hook waiting for the user first. `ownerEmails` (named owners) is a list key and needs no
+cleaning: it stays a list through the round trip, and an owner bar's click adds `ownerIds` beside it. The organisation search sorts by `sortBy: "name"` or, by
+default, the registration date, with `sortOrder` beside it. The registration search takes a widget's
+`unacknowledgedOnly` **beside** `filters`, not in it, and refuses an unknown field, so
+`plgRegistrationSearchBody` moves it out and sends no `sortBy`. A pie or bar uses `slices` (one search
+each) or `groupBy` on the server through `useWidgetGroupByData`: `groupByEndpoint` is
+`/plg/organizations/aggregate` (by `owner` or `country`) or `/plg/registrations/aggregate` (by
+`country`, or `playbookAnswer`: the answers to the widget's `playbookTask`), and `buildGroupByBody` sends the search's own body apart from the page (registrations:
+`unacknowledgedOnly` beside `filters`, as `plgRegistrationTrendFilters` builds it for the trend).
+`bucketQuery` turns a bucket into its click's filter: an owner's id into `ownerIds: [id]` and "unowned"
+into `unowned: true`; a country into `countryNames: [key]` and "unknown" into `countryUnknown: true`; an
+answer into `playbookAnswers: [code]` and "unanswered" into `playbookUnanswered: true` (the widget's
+`playbookTask` comes with the merge). A
+country with a comma in its name ("Korea, Republic of") stays one country in the preview URL: a list
+param is its values joined by ",", with a comma inside a value written `\,` and a backslash `\\`
+(`joinParamValues` / `splitParamValues` in `widgetPreviewUrl.ts`, for every resource type and for a
+single string value too), so a URL written before, with nothing escaped, reads as it did. A registration `line` is `usePlgRegistrationTrendData` (`POST /plg/registrations/volume-trend`, the
+case line's `days` or fixed window and `chart`): one series drawn as "Registered", never `series`; with
+`linePointClickThrough`, a point opens that period's registrations (`plgLinePointFilters` in
+`utils/plgLinePointQuery.ts` sets `registeredFrom` / `registeredTo`, keeping a tighter plain-date bound
+the widget already has). A tile's click: the PLG pages read no filters from their URL, so an unfiltered
+organisation tile opens `/plg/organizations`, a registration tile counting exactly the unacknowledged ones
+opens `/plg/new-registrations`, and any other opens the preview page (lossless-or-preview, above). A list
+row opens the organisation's PLG page (a registration row, that product's tab) with the dashboard's
+return state, so its Back goes back to the dashboard. **No access:** the PLG routes are CS engineers and
+admins only; a PLG count, list, grouped chart or registration line whose fetch answers 403 says "You
+don't have access to PLG data." (`noAccessMessage` in `DashboardWidgetTile.tsx`; for the line,
+`usePlgRegistrationTrendData`'s `isForbidden`) instead of "Could not load this widget.", and its count
+links nowhere.
 
 ### Current-user placeholder
 
@@ -878,7 +1011,7 @@ everything past the cap rolls into a response `othersCount`).
   override, not something a widget's config can opt back into. `shape: "pie"` is unaffected and still
   honors `groupBy.hideOthers` as configured.
 - **Time card totals (`groupBy.measure`, `time_card` only).** A `time_card` widget groups through
-  `POST /time-cards/aggregate` (its `groupByEndpoint`) by `state`, `user`, `project` or `day`. With
+  `POST /time-cards/aggregate` (its `groupByEndpoint`) by `state`, `user`, `project`, `day` or `team`. With
   `groupBy.measure: "hours"`, `useWidgetGroupByData` sends `measure: "minutes"` and each slice's
   `value` is the bucket's `totalMinutes / 60`, with Others from `othersMinutes`. With `"count"` it sends
   `measure: "count"`, and with no measure it sends none; both show card counts. Every other widget's
@@ -891,8 +1024,16 @@ everything past the cap rolls into a response `othersCount`).
   legend, centre total, and the legend's accessible name in place of "N cases"), and uses it for the
   title's total badge. Without a `formatValue` both charts render exactly as before. A bucket's
   click-through (`bucketQuery`) opens the time card preview list filtered the way the time card search
-  takes it: `states`, `userIds` or `projectIds` as one-item lists, and a day as `startDate` = `endDate` =
-  that day (it wins over the widget's own window when merged). The route is CS engineer and admin
+  takes it: `states`, `userIds`, `projectIds` or `teamIds` as one-item lists, and a day as `startDate` =
+  `endDate` = that day (it wins over the widget's own window when merged). A user bar keeps the widget's
+  own `teamIds`, so it opens that engineer's cards within the teams. **Teams:** a time card widget's flat
+  `teamIds` (Team Schedule team ids: a CRE team's CRE group id, an SRE team's SRE group id) is sent as
+  it is; its `__current_team__` is resolved by `resolveTeamPlaceholder`
+  (`resolveTimeCardTeamIdsPlaceholder`) from `selectedTeamCreGroupId`, or `selectedTeamSreGroupId` when
+  that is empty (an SRE dashboard). Unlike the other team filters, "All ABTs" expands it to every team of the
+  family (a `team` grouping then shows one bar per ABT) instead of dropping it; with no team at all it becomes
+  `NO_TEAM_ID` (a nil UUID no team has), so the tile is empty rather than showing every engineer's
+  cards as the team's (and a `team` grouping gets no bars rather than a 400). The route is CS engineer and admin
   only (`PermViewTimeCardTotals`), so for any other role (time card approver and viewer included) the
   backend answers 403, `useWidgetGroupByData` reports it as `isForbidden`, and the tile says "You don't
   have access to time card totals." in place of the chart, not the error. Any other failure is still

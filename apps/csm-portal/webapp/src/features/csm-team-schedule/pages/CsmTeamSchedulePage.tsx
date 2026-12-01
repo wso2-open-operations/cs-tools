@@ -47,9 +47,11 @@ import MyWeekStrip from "../components/MyWeekStrip";
 import NextRotation from "../components/NextRotation";
 import RecentChanges from "../components/RecentChanges";
 import RosterFreezeBanner from "../components/RosterFreezeBanner";
+import HolidayAvailabilityPanel from "../components/HolidayAvailabilityPanel";
 import UndoToast, { type UndoOffer } from "../components/UndoToast";
 import { UndoIncomplete, applyRevertRuns, awayIsRevertible, rotaRevertRuns } from "../utils/undo";
 import { useEngagementAllocations } from "../api/useEngagementAllocations";
+import { usePublicHolidays } from "../api/usePublicHolidays";
 import { distinctUserIds, engagementUndoIsExact } from "../utils/engagementAllocations";
 import { weekClear } from "../utils/weekEdit";
 import WeekTable, { type WeekEditControls, type WeekPerson, type WeekTurn } from "../components/WeekTable";
@@ -104,7 +106,7 @@ import ScheduleSkeleton, { TabStripSkeleton } from "../components/ScheduleSkelet
 import { rotaIsLoading } from "../utils/rotaLoading";
 import "../teamSchedule.css";
 import { teamDisplayName } from "../utils/teamDisplayName";
-import { addKindRefusal } from "../utils/tagRefusal";
+import { addKindRefusal, deleteKindRefusal } from "../utils/tagRefusal";
 /** What the banner says when an edit is refused: the server's own reason where
  *  it gave one a lead can act on -- the person is not on that team, or already
  *  holds an overlapping window -- and that nothing moved either way. */
@@ -1193,19 +1195,13 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       },
     );
 
-  /** Delete a tag a lead added. The picker stays open and shows why when the
-   *  server refuses -- most often because the tag is still in use. */
+  /** Delete a tag a lead added. The picker stays open and shows the server's
+   *  reason when it refuses: still in use, or whose tag it is. */
   const removeKind = (code: string): Promise<void> =>
     deleteKind.mutateAsync(code).then(
       () => undefined,
       (err: unknown) => {
-        throw new Error(
-          err instanceof BackendApiError && err.status === 409
-            ? "That tag is still used on the rota. Remove those entries first."
-            : err instanceof BackendApiError && err.status === 403
-              ? "Only a team lead can delete a tag, and never a built-in one."
-              : "The tag was not deleted. Try again.",
-        );
+        throw new Error(deleteKindRefusal(err));
       },
     );
 
@@ -1506,6 +1502,14 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     engagementWindow.to,
     (view === "week" || view === "roster") && engagementUserIds.length > 0,
   );
+  // Public holidays over the same people and window: decoration only, like
+  // the allocations -- a failure just leaves the days unshaded.
+  const publicHolidays = usePublicHolidays(
+    engagementUserIds,
+    engagementWindow.from,
+    engagementWindow.to,
+    (view === "week" || view === "roster") && engagementUserIds.length > 0,
+  );
 
   /** This week is editable by a rota admin of the family on screen and by a
    *  CSM or portal admin; a lead keeps the roster. The server checks every
@@ -1554,6 +1558,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       <div className="wrap">
         <h1>Team Schedule</h1>
         <RosterFreezeBanner />
+        <HolidayAvailabilityPanel />
 
         <div className="tabrow">
           <div className="tabs" role="tablist" aria-busy={visibleTabs.length === 0}>
@@ -1880,6 +1885,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
               engagementAllocations={engagements.allocations}
               engagementPeople={engagementPeople}
               engagementsFailed={engagements.isError}
+              publicHolidays={publicHolidays.holidays}
               edit={
                 weekEditable && editing
                   ? ({
@@ -1929,6 +1935,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
               onSpanChange={setRosterSpan}
               engagementAllocations={engagements.allocations}
               engagementsFailed={engagements.isError}
+              publicHolidays={publicHolidays.holidays}
               assignments={rows}
               absences={absences.data?.absences ?? []}
               shifts={shifts}

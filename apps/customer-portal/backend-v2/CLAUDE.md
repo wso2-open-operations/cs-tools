@@ -832,7 +832,9 @@ What it covers, so a new endpoint that surfaces a case state should go through t
 `stateCount`, counts added), `expandInProgressStateIDs` (a filter on `10` also matches
 `waiting_on_wso2` cases, otherwise they would vanish from results) and the activity feed
 (`MapSearchCaseActivities` rewrites state changes to the merged label and drops a move between the
-two, which shows the customer nothing). `PATCH /cases/{id}` still accepts `1003`, because the
+two, which shows the customer nothing), and global search (`globalSearchCaseState` in `global.go`:
+`POST /search` feeds the Project Hub's case lists, search and export, and passed the state through
+as entity-service sent it until it was added here). `PATCH /cases/{id}` still accepts `1003`, because the
 "Wait on WSO2" and "Reject Solution" actions send it directly now that it is not in the state list.
 Not covered: emails to customers still carry the real status text.
 
@@ -874,6 +876,16 @@ description, watchList, resolutionCode, cause, closeNotes), and
 `dto.BuildEntityUpdateCaseRequest(id, req)` builds the full entity-service request from it, leaving
 every excluded field zero/nil — so even if a client sends `{"workState": "ongoing"}`, it's silently
 dropped (the portal struct has no such field) rather than forwarded.
+
+**`PATCH /cases/{id}` edits the watch list by delta (`addWatchers` / `removeWatchers`, emails), not by replacing it.**
+`watchList` replaces the whole stored list, so a page loaded before a colleague added a watcher
+overwrote it on save, and it can never be empty (so the last watcher could not be removed).
+`PatchCase` resolves each delta list's emails to user ids the same way as `watchList`
+(`resolveWatchListUserIDs`), forwards only the resolved delta, and entity-service applies it against
+the list stored at that moment. One of the three primary fields (`stateKey`, `watchList`, the delta
+pair) per request; a delta whose emails all fail to resolve is a 400, a remove-only request is valid,
+and unresolved emails are dropped with a count in the log, never the address. The webapp sends only
+what the user changed (`diffWatchList`). Postgres data source only upstream.
 
 **`PATCH /cases/{id}`'s `stateKey` carries no transition-legality check in this backend, on
 purpose.** An earlier version of this handler carried its own copy of the legacy ServiceNow
@@ -925,6 +937,14 @@ Two more examples, both in this same "restrict, don't mirror" category:
   own `SearchCaseActivitiesRequest.ExcludeWorkNotes`, nil/false everywhere else — see that repo's own
   CLAUDE.md) makes `totalRecords` agree with what's actually rendered, instead of recomputing a count
   client-side after the fact (which would only ever be correct for a single page, not across pages).
+  The same response carries `createdByIsInternal` per activity, mapped from entity-service's
+  `createdBy.isInternal` (true when the author's email resolves to an INTERNAL-type user) — the
+  webapp's `CommentBubble` badges a support engineer's avatar from it. It is a plain boolean, never
+  the author's user id or type, and never derived here from a name marker or an extra user lookup;
+  entity-service is the one place that decides it. A system/automation author gets no flag.
+  `GET /cases/{id}` carries the same signal as `createdByIsInternal` on the case and `isInternal` on
+  each `watchList` entry (from entity-service's `createdBy.isInternal` / `watchList[].user.isInternal`),
+  so the details panel can badge the creator and show customers and support engineers as two groups.
 
 **Not every field worth restricting is a security decision — some are just an entity-service scoping
 convenience, and the path (not the body) is the more reliable source for it.**

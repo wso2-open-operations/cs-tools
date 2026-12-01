@@ -305,6 +305,18 @@ func (s *scheduleService) requireRotaWriter(ctx context.Context, teamKey string)
 	return nil
 }
 
+// RotaWriterCheck is svc's own "may the caller change teamKey's rota" check
+// (its lead, its rota manager, a rota admin of its family, or an admin), for
+// another service that must allow exactly the same people. nil for a
+// ScheduleService it does not recognise.
+func RotaWriterCheck(svc ScheduleService) RotaWriterAuthorizer {
+	s, ok := svc.(*scheduleService)
+	if !ok {
+		return nil
+	}
+	return s.requireRotaWriter
+}
+
 // containsFold is a case-insensitive membership test over team keys.
 //
 // team.key is stored lowercase and both repository reads return it as stored,
@@ -678,17 +690,11 @@ func (s *scheduleService) DeleteAbsenceKind(ctx context.Context, code string) er
 	if err != nil {
 		return err
 	}
-	// A rota admin or lead deletes only their own family's tags; a portal
-	// admin who runs no rota (whether or not they lead a team) may delete any
-	// custom tag.
-	families, portalAdmin, err := s.tagFamilies(ctx)
+	families, allowShared, err := s.tagDeleteScope(ctx)
 	if err != nil {
 		return err
 	}
-	if len(families) == 0 && !portalAdmin {
-		return errNoTagFamily
-	}
-	return s.repo.DeleteAbsenceKind(ctx, code, email, families)
+	return s.repo.DeleteAbsenceKind(ctx, code, email, families, allowShared)
 }
 
 // requireAnyTeamLead is the gate for the shared tag catalogue: an internal

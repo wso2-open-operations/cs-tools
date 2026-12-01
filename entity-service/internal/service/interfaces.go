@@ -68,10 +68,18 @@ type UserService interface {
 	// resolving the caller from their own token the way PatchMe does -- an
 	// internal caller (RequireInternalCaller) acting on someone else's
 	// profile, e.g. a portal admin recording a newly-assigned team lead's
-	// paging number. Both fields are optional but at least one must be
-	// present. A ValidationError is returned for a malformed id, neither
-	// field present, or an over-long phone; a NotFoundError when no user has
+	// paging number. At least one of timeZone, phone or makeInternal must be
+	// present. A ValidationError is returned for a malformed id, none of the
+	// three present, or an over-long phone; a NotFoundError when no user has
 	// that id.
+	//
+	// req.MakeInternal true additionally grants the "internal" role and
+	// revokes the external-side role set (external/customer/partner/
+	// customer_admin/partner_admin) -- the only way to actually change
+	// user_type (trigger-derived, migration 0011) -- restricted further, to a
+	// @wso2.com target and to apps/csm-portal/backend as the caller
+	// (requireCSMPortalBackendCaller): a ForbiddenError for any other caller,
+	// a ValidationError for a non-@wso2.com target.
 	UpdateUser(ctx context.Context, userID string, req domain.UpdateUserRequest) (domain.PatchUserMeResponse, error)
 }
 
@@ -189,6 +197,29 @@ type PortalBannerService interface {
 	Update(ctx context.Context, id string, req domain.SavePortalBannerRequest) (domain.PortalBanner, error)
 }
 
+// ProductCatalogService reads the product catalogue (products, versions with
+// their EOL and public-feed fields, release lines, Carbon reference data) and
+// applies a catalogue manager's edits.
+type ProductCatalogService interface {
+	GetProduct(ctx context.Context, id string) (domain.Product, error)
+	CreateProduct(ctx context.Context, payload json.RawMessage) (domain.Product, error)
+	UpdateProduct(ctx context.Context, id string, payload json.RawMessage) (domain.Product, error)
+
+	SearchAllProductVersions(ctx context.Context, req domain.SearchAllProductVersionsRequest) (domain.SearchProductVersionsResponse, error)
+	GetProductVersion(ctx context.Context, id string) (domain.ProductVersion, error)
+	CreateProductVersions(ctx context.Context, productID string, payload json.RawMessage) (domain.ProductVersionList, error)
+	UpdateProductVersion(ctx context.Context, id string, payload json.RawMessage) (domain.ProductVersionList, error)
+	RetireProductVersion(ctx context.Context, id string) (domain.ProductVersionList, error)
+
+	ListReleaseLines(ctx context.Context, includeRetired bool) (domain.ReleaseLineList, error)
+	CreateReleaseLine(ctx context.Context, payload json.RawMessage) (domain.ReleaseLine, error)
+	UpdateReleaseLine(ctx context.Context, id string, payload json.RawMessage) (domain.ReleaseLine, error)
+	RetireReleaseLine(ctx context.Context, id string) (domain.ReleaseLine, error)
+
+	ListCarbonPlatformHistory(ctx context.Context) (domain.CarbonPlatformHistoryList, error)
+	ListCarbonKernelReleases(ctx context.Context) (domain.CarbonKernelReleaseList, error)
+}
+
 // RunbookService manages the runbook catalog (Operations > Runbooks): numbered, named runbook links and their alert names.
 type RunbookService interface {
 	List(ctx context.Context) (domain.RunbookList, error)
@@ -196,6 +227,22 @@ type RunbookService interface {
 	Update(ctx context.Context, id string, req domain.SaveRunbookRequest) (domain.Runbook, error)
 	Delete(ctx context.Context, id string) error
 	Import(ctx context.Context, req domain.ImportRunbooksRequest) (domain.ImportRunbooksResponse, error)
+}
+
+// AlertMuteRuleService manages alert mute rules (Operations > Alert mute rules): one-time windows during which SRE alerts matching every
+// condition are muted. Internal callers only (the routes are internalOnly). A write in the wrong state is a ConflictError.
+type AlertMuteRuleService interface {
+	Search(ctx context.Context, req domain.SearchAlertMuteRulesRequest) (domain.SearchAlertMuteRulesResponse, error)
+	Get(ctx context.Context, id string) (domain.AlertMuteRule, error)
+	// Active is every rule muting alerts now, for alert-core.
+	Active(ctx context.Context) (domain.ActiveAlertMuteRulesResponse, error)
+	Create(ctx context.Context, req domain.SaveAlertMuteRuleRequest) (domain.AlertMuteRule, error)
+	// Update is PATCH: on a scheduled rule a partial edit (only the fields present), validated as create does; on an
+	// active rule endOn alone extends it and state "ended" alone ends it now. A rule changed by another write after it
+	// was read is a 409.
+	Update(ctx context.Context, id string, req domain.PatchAlertMuteRuleRequest) (domain.AlertMuteRule, error)
+	// Delete removes a scheduled rule.
+	Delete(ctx context.Context, id string) error
 }
 
 // SNUserService defines the user operations backed by the ServiceNow data source.
@@ -343,9 +390,16 @@ type SLAStatusService interface {
 	// "active" -- unlike SearchActiveSLAStatuses, which only ever lists
 	// active rows. See domain.SLAClockState's own doc comment for why this
 	// distinction exists and who needs it. A ValidationError is returned
-	// for a malformed workItemId or an unrecognized target (must be
-	// "response"/"workaround"/"resolution", case-insensitive).
-	GetClockState(ctx context.Context, workItemID, target string) (domain.SLAClockState, error)
+	// for a malformed workItemId, an unrecognized target (must be
+	// "response"/"workaround"/"resolution", case-insensitive), or a
+	// non-empty slaID that isn't a valid UUID.
+	//
+	// slaID, when non-empty, narrows the lookup to that exact "sla" row
+	// (its own id, as previously returned on this same field) instead of
+	// the ambiguous "most recently started row for this target" -- see
+	// repository.SLAStatusRepository.GetClockState's own doc comment for
+	// why that disambiguation exists.
+	GetClockState(ctx context.Context, workItemID, target, slaID string) (domain.SLAClockState, error)
 
 	// RequestRecalculation publishes TypeSLARecalculationRequested so
 	// csm-notification-service rebuilds its Redis-held SLA tracking from
@@ -827,14 +881,15 @@ type CaseService interface {
 	// case there simply falls back to the account's default watchers, same
 	// as an empty real result.
 	ProjectContactEmailsByRole(ctx context.Context, projectID, role string) ([]string, error)
-	// AccountDefaultWatcherEmails returns the account owning projectID's four
+	// AccountDefaultWatcherEmails returns the account owning projectID's
 	// named stakeholders' email addresses (technical owner, secondary
-	// technical owner, account manager, renewal account manager) -- see
-	// CaseRepository.AccountDefaultWatcherEmails' own doc comment for why
-	// these are resolved fresh at publish time rather than read from a
-	// persisted watch list. A project with no linked account, or no Postgres
-	// access at all (a pure ServiceNow data source with no pgFallback
-	// configured), returns an empty slice and no error.
+	// technical owner, account manager, renewal account manager, customer
+	// success manager) plus, conditionally, projectID's own onboarding
+	// owner -- see CaseRepository.AccountDefaultWatcherEmails' own doc
+	// comment for why these are resolved fresh at publish time rather than
+	// read from a persisted watch list. A project with no linked account,
+	// or no Postgres access at all (a pure ServiceNow data source with no
+	// pgFallback configured), returns an empty slice and no error.
 	AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error)
 	// AccountSRETeam returns the SRE team of the account owning projectID; "" with no error when there is none or no Postgres access.
 	AccountSRETeam(ctx context.Context, projectID string) (id, name string, err error)

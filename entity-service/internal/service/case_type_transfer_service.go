@@ -72,6 +72,8 @@ func otherFieldsAlongsideType(req domain.UpdateCaseRequest) []string {
 	add("state", req.State != nil)
 	add("workState", req.WorkState != nil)
 	add("watchList", req.WatchList != nil)
+	add("addWatchers", len(req.AddWatchers) > 0)
+	add("removeWatchers", len(req.RemoveWatchers) > 0)
 	add("assigneeEmail", len(req.AssigneeEmail) > 0)
 	add("resolutionCode", req.ResolutionCode != nil)
 	add("cause", req.Cause != nil)
@@ -429,6 +431,7 @@ func (s *caseService) publishCaseTypeChanged(ctx context.Context, caseID string,
 		payload.CaseTitle = cv.Subject
 		payload.Product = caseProductName(cv)
 		payload.Team = caseTeamName(cv)
+		payload.NewEngagementType = derefString(cv.EngagementType)
 	} else {
 		slog.WarnContext(ctx, "update case: could not resolve display fields for case.type_changed, publishing without them", "caseId", caseID, "err", err)
 	}

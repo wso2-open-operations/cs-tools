@@ -37,7 +37,7 @@ import {
   TagsWidget,
   WatchersWidget,
 } from "@features/csm-cases/components/CaseDetailWidgets";
-import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
+import { useSearchUsersByName } from "@api/useSearchUsersByName";
 import type {
   DeletedAttachmentsTab,
   WatchListMember,
@@ -82,10 +82,10 @@ function AttachmentsWidgetHarness({
 }
 
 vi.mock("@api/useSearchUsersByName", () => ({
-  useSearchInternalUsersByName: vi.fn(),
+  useSearchUsersByName: vi.fn(),
 }));
 
-const mockUseSearchUsersByName = vi.mocked(useSearchInternalUsersByName);
+const mockUseSearchUsersByName = vi.mocked(useSearchUsersByName);
 
 /** Two searchable people, one of whom (`WATCHER_TWO_ID`) is already watching. */
 function mockCandidates(): void {
@@ -386,6 +386,28 @@ function removeButton(name: string): HTMLElement {
 }
 
 describe("WatchersWidget", () => {
+  it.each(["Jane Doe Ⓦ", "Jane ⓦ Doe", "Jane Doe Ⓦ\uFE0F\u200B"])("removes staff markers before adding the current-user suffix (%s)", (name) => {
+    renderWithRouter(<WatchersWidget entityKind="case" watchers={[
+      { id: "me", name, isMe: true },
+    ]} />);
+    expect(screen.getByText("Jane Doe (you)")).toBeInTheDocument();
+    expect(screen.queryByText(/[Ⓦⓦ]/u)).not.toBeInTheDocument();
+  });
+
+  it("alphabetizes one watch list and badges internal users using the backend flag", () => {
+    const watchers: WatchListMember[] = [
+      { id: "s-z", name: "Zara ⓦ", user: { id: "s-z", email: "z@example.com", name: "Zara", isInternal: true } },
+      { id: "e-z", name: "Zoe" },
+      { id: "s-a", name: "alice Ⓦ", user: { id: "s-a", email: "a@example.com", name: "alice", isInternal: true } },
+      { id: "e-a", name: "Amy" },
+    ];
+    renderWithRouter(<WatchersWidget entityKind="case" watchers={watchers} />);
+    const list = screen.getByRole("list", { name: "Watchers" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["alice", "Amy", "Zara", "Zoe"]);
+    expect(within(list).getAllByRole("img", { name: "Technical Team" })).toHaveLength(2);
+    expect(screen.queryByText("External Users")).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     mockCandidates();
   });
@@ -435,6 +457,43 @@ describe("WatchersWidget", () => {
       [WATCHER_ONE_ID, WATCHER_TWO_ID, CANDIDATE_ID],
       "add",
     );
+  });
+
+  it("with onChange, adds by sending only the new user so a concurrent watcher is never dropped", () => {
+    const onChange = vi.fn();
+    const onReplace = vi.fn();
+    renderWithRouter(
+      <WatchersWidget
+        entityKind="case"
+        watchers={WATCHERS}
+        onChange={onChange}
+        onReplace={onReplace}
+      />,
+    );
+    fireEvent.click(openWatcherPicker()[0]);
+    expect(onChange).toHaveBeenCalledWith({ userId: CANDIDATE_ID, action: "add" });
+    expect(onReplace).not.toHaveBeenCalled();
+  });
+
+  it("with onChange, removes by naming only that user", () => {
+    const onChange = vi.fn();
+    renderWithRouter(
+      <WatchersWidget entityKind="case" watchers={WATCHERS} onChange={onChange} />,
+    );
+    fireEvent.click(removeButton("Jane Doe"));
+    expect(onChange).toHaveBeenCalledWith({ userId: WATCHER_ONE_ID, action: "remove" });
+  });
+
+  it("with onChange, the last watcher of a case can be removed (a delta can empty the list)", () => {
+    const onChange = vi.fn();
+    renderWithRouter(
+      <WatchersWidget entityKind="case" watchers={ONE_WATCHER} onChange={onChange} />,
+    );
+    const btn = screen.getByRole("button", { name: /remove .* from the watch list/i });
+    expect(btn).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(btn);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].action).toBe("remove");
   });
 
   it("keeps people who are already watching out of the picker", () => {

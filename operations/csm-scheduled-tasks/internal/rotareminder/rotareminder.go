@@ -90,6 +90,12 @@ type ReminderStore interface {
 	RotaAdmins(ctx context.Context, family string) ([]teamschedule.RotaAdmin, error)
 }
 
+// AdminReader is the subset of *teamschedule.Client that says who the
+// family's rota admins are, for copying them on the weekday reminders.
+type AdminReader interface {
+	RotaAdmins(ctx context.Context, family string) ([]teamschedule.RotaAdmin, error)
+}
+
 // Config is what both tasks are built from. Everything about who is reminded
 // of what is configuration, set in cmd/server/main.go from the environment.
 type Config struct {
@@ -99,9 +105,17 @@ type Config struct {
 	// email shows for it ("CRE_MORNING_OC" -> "On-call"). A code that is not
 	// here is not announced.
 	Rotations map[string]string
-	// Copy is copied on every email (a lead who wants to see them). Empty by
+	// Copy is copied on the reminder emails (a lead who wants to see them):
+	// the weekday reminders, without their invitation, the weekend summary
+	// and the rota admins' email. Never on an email that carries an
+	// invitation or a cancellation, so it fills nobody's calendar. Empty by
 	// default: the emails go to the people on the shift.
 	Copy []string
+	// InviteCopy is copied on the emails that carry a calendar invitation or
+	// its cancellation (a weekday reminder with its invitation, a weekend
+	// invitation, a cancellation), and on no other. Never a guest of the
+	// event. Set on the Rota Access tab.
+	InviteCopy []string
 	// WeekendCopy is copied on the weekend summary email only, beside Copy:
 	// somebody who wants to know who is on the weekend, not every weekday
 	// reminder or invitation. Set on the Rota Access tab.
@@ -127,6 +141,19 @@ type Config struct {
 	// the weekend is announced ("CRE_WEEKEND" -> 3, "CRE_WEEKEND_NIGHT" -> 1).
 	// Only people on the shift itself count, not its on-call variant.
 	Required map[string]int
+	// WeekdayRequired is how many people each weekday shift needs
+	// ("CRE_EVENING" -> 7), checked the evening before the reminders by
+	// WeekdayMarkCheck. Only people on the shift itself count, not its
+	// on-call variant. Not changed by the saved settings.
+	WeekdayRequired map[string]int
+	// Admins, when set, is asked at every weekday reminder run who the
+	// family's rota admins are; they are copied (Cc) on every weekday
+	// reminder, the one carrying the invitation included, and are never a
+	// guest of the event. A failed read is logged and the reminders go
+	// without them.
+	Admins AdminReader
+	// AdminCopy is the rota admins' addresses Admins found for this run.
+	AdminCopy []string
 	// Support is another family's weekend turns the weekend summary also
 	// lists (the SRE people on the CRE weekend). They are added to the
 	// summary's recipients only: they are not counted for the minimums and
@@ -185,9 +212,28 @@ func WeekdayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx co
 		if err != nil || !on {
 			return err
 		}
+		cfg.AdminCopy = adminCopy(ctx, cfg)
 		day := dayOf(cfg.anchor(), cfg.Zone)
 		return announce(ctx, rota, email, cfg, []time.Time{NextWorkingDay(day)})
 	}
+}
+
+// adminCopy is the rota admins' addresses to copy on this run's weekday
+// reminders. None for a test (nothing is copied) or without cfg.Admins. A
+// failed read is logged and none are copied: the reminder matters more than
+// the copy, and failing would hold it back.
+func adminCopy(ctx context.Context, cfg Config) []string {
+	if cfg.Admins == nil || cfg.Test {
+		return nil
+	}
+	admins, err := cfg.Admins.RotaAdmins(ctx, cfg.Family)
+	if err != nil {
+		slog.ErrorContext(ctx, "rota reminder: could not read the rota admins; the reminders go without copying them",
+			"family", cfg.Family, "err", err)
+		return nil
+	}
+	to, _ := adminAddresses(admins)
+	return to
 }
 
 // anchor is the moment the run's rota days are counted from (Config.Anchor).
@@ -289,6 +335,10 @@ func announce(ctx context.Context, rota RotaReader, sender EmailSender, cfg Conf
 	type batch struct {
 		email   shiftEmail
 		windows []*window
+		// copy is the reminder for cfg.Copy without the invitation, sent
+		// after email when email carries one and went out (ok false: none).
+		copy   shiftEmail
+		copyOK bool
 	}
 	var batches []batch
 	for _, w := range pending {
@@ -299,11 +349,14 @@ func announce(ctx context.Context, rota RotaReader, sender EmailSender, cfg Conf
 			cfg.Tally.skipped("nobody on " + windowTitle(cfg, w.base) + " on " + longDay(w.day) + " has an email address")
 			continue
 		}
+		b := batch{email: email, windows: []*window{w}}
 		if cfg.invitesFor(w.base) {
 			inv := windowInvite(cfg, w, now)
-			email.attachments = []notify.Attachment{inviteAttachment(inv)}
+			b.email.attachments = []notify.Attachment{inviteAttachment(inv)}
+			// The reminder copies get the reminder, not the invitation.
+			b.copy, b.copyOK = buildReminderCopy(cfg, w, today)
 		}
-		batches = append(batches, batch{email, []*window{w}})
+		batches = append(batches, b)
 	}
 
 	var errs []error
@@ -328,6 +381,9 @@ func announce(ctx context.Context, rota RotaReader, sender EmailSender, cfg Conf
 			continue
 		}
 		sent++
+		if b.copyOK {
+			sendReminderCopy(ctx, sender, cfg, b.copy, b.windows)
+		}
 	}
 	slog.InfoContext(ctx, "rota reminder run complete",
 		"days", from+".."+to, "rostered", len(rostered), "windows", len(windows), "emails", len(batches), "sent", sent)
@@ -379,6 +435,23 @@ func sendWindowEmail(ctx context.Context, sender EmailSender, to, cc []string, e
 		return sender.SendEmail(ctx, to, cc, email.subject, email.body)
 	}
 	return err
+}
+
+// sendReminderCopy sends a window's reminder copy (buildReminderCopy) to
+// cfg.Copy. It is not counted and does not fail the run: the people on the
+// window already have their reminder, and a retry would send them it again
+// for the sake of a copy. A failure is logged with the window.
+func sendReminderCopy(ctx context.Context, sender EmailSender, cfg Config, email shiftEmail, windows []*window) {
+	to, cc := email.to, email.cc
+	if len(cfg.RedirectTo) > 0 {
+		to, cc = cfg.RedirectTo, nil
+	}
+	if err := sender.SendEmail(ctx, to, cc, cfg.subject(email.subject), email.body); err != nil {
+		for _, w := range windows {
+			slog.ErrorContext(ctx, "rota reminder: the copy of this window's reminder was not sent; its people got theirs",
+				"window", w.base, "day", w.date, "copies", len(email.to), "err", err)
+		}
+	}
 }
 
 // start is when the earliest person on the window starts.

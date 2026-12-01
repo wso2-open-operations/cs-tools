@@ -434,7 +434,8 @@ type CaseRepository interface {
 	SearchCases(ctx context.Context, req domain.SearchCasesRequest, scope SearchScope) ([]domain.SearchCaseView, int, error)
 	// AggregateCases counts the cases matching req's filters per value of
 	// groupBy (state, severity, type, engagementType, issueType, workState,
-	// account), largest bucket first. Rows with no value for the field are
+	// account, product, productVersion, project, region), largest bucket
+	// first. Rows with no value for the field are
 	// not counted. The caller applies any top-N cap.
 	AggregateCases(ctx context.Context, req domain.SearchCasesRequest, groupBy string, scope SearchScope) ([]domain.AggregateBucket, error)
 	// CaseVolumeTrend computes the opened and closed counts for each of the
@@ -573,6 +574,19 @@ type CaseRepository interface {
 	// caseID does not exist; a ValidationError if any userID does not
 	// exist.
 	SetCaseWatchList(ctx context.Context, caseID string, userIDs []string, callerEmail string) ([]domain.WatchListUser, time.Time, error)
+	// ChangeCaseWatchers adds addIDs to and removes removeIDs from the case's
+	// watch list in one transaction, against whatever is stored at that moment
+	// (a delta, unlike SetCaseWatchList's replace, so it cannot drop a watcher
+	// a concurrent writer added). Adding an existing watcher and removing a
+	// non-watcher are no-ops. Bumps updated_on/updated_by like SetCaseWatchList
+	// and returns the resulting watch list and the new updated_on. NotFoundError
+	// if caseID does not exist; ValidationError if an added user does not exist.
+	ChangeCaseWatchers(ctx context.Context, caseID string, addIDs, removeIDs []string, callerEmail string) ([]domain.WatchListUser, time.Time, error)
+	// CaseWatcherUserIDs returns the user ids stored as the case's watchers,
+	// all of them: unlike the resolved watch list it leaves out neither the
+	// stored watchers a portal hides nor the account's default stakeholders,
+	// which are never stored. It is what a ServiceNow whole-list mirror must send.
+	CaseWatcherUserIDs(ctx context.Context, caseID string) ([]string, error)
 	// AddCaseWatcherIfAbsent inserts one work_item_watcher row for
 	// (caseID, userID) unless one already exists -- a targeted add, unlike
 	// SetCaseWatchList's full delete+insert replace, so it can run from a
@@ -583,22 +597,36 @@ type CaseRepository interface {
 	// deeper, already-surfaced problem, not something to fail subscription
 	// over).
 	AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID string) error
+	// AddCaseWatcherByEmailIfAbsent is AddCaseWatcherIfAbsent for a caller
+	// that doesn't already have the watcher's resolved platform id -- only
+	// an identity string of unverified shape, matched as EITHER a user id
+	// or an email (see the implementation's own doc comment for why this
+	// can't assume one shape). work_item.created_by is exactly such a
+	// string: not reliably a platform id across every create path and
+	// deployment. A caseID or identity that resolves to no real row is a
+	// no-op, not an error -- never a guess, and never two round trips for
+	// something this cheap to resolve-and-insert in one.
+	AddCaseWatcherByEmailIfAbsent(ctx context.Context, caseID, identity string) error
 	// AccountDefaultWatcherEmails returns the account owning projectID's
-	// four named stakeholders' email addresses -- technical_owner_id,
+	// named stakeholders' email addresses -- technical_owner_id,
 	// secondary_technical_owner_id, account_manager_id,
-	// renewal_account_manager_id (migration 0012), whichever are set and
-	// have an email on file, deduplicated. customer_success_manager_id is
-	// deliberately excluded: unlike the other four, the CSM is not meant to
-	// receive these default case notifications. A project with no linked
+	// renewal_account_manager_id, customer_success_manager_id (all
+	// migration 0012) -- plus projectID's own onboarding_owner_id
+	// (migration 0104), but the latter only while the project's
+	// onboarding_status is IN_PROGRESS: an onboarding owner is only a
+	// default recipient during the onboarding window itself, not before it
+	// starts or after it finishes. Whichever of these are set and have an
+	// email on file are included, deduplicated. A project with no linked
 	// account, or a project id that does not exist, returns an empty slice
 	// rather than an error: this is a default watch list, not a
 	// requirement. Used to compute a case.* event's email
-	// Recipients fresh at publish time: these four are deliberately never
+	// Recipients fresh at publish time: these are deliberately never
 	// persisted into work_item_watcher (see SetCaseWatchList's own callers'
-	// doc comments) specifically so a later stakeholder reassignment is
-	// reflected on the very next notification, not stuck on whoever held the
-	// role when the case was created or last had its watch list edited. A
-	// stakeholder with no email on file is silently excluded, same as
+	// doc comments) specifically so a later stakeholder reassignment (or
+	// the project moving into or out of onboarding) is reflected on the
+	// very next notification, not stuck on whoever held the role when the
+	// case was created or last had its watch list edited. A stakeholder
+	// with no email on file is silently excluded, same as
 	// watchListUserEmails does for an explicit watcher.
 	AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error)
 	// AccountSRETeam returns the SRE team (account.sre_team_id) of the account owning projectID, "" for none or no such project.
@@ -1759,6 +1787,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		sreTeamID, sreTeamName                   *string
 		creatorEmail                             string
 		creatorID, creatorName                   *string
+		creatorInternal                          bool
 		bestCaseEta, mostLikelyEta, worstCaseEta *time.Time
 		etaSharedOn                              *time.Time
 		autoclosureStep                          *string
@@ -1784,6 +1813,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		        wi.best_case_eta, wi.most_likely_eta, wi.worst_case_eta, wi.eta_shared_on,
 		        `+caseLikeAutoclosureStepColumn+`, `+caseLikeAutoclosureStateOnColumn+`,
 		        wi.created_by, creator.id, COALESCE(creator.name, NULLIF(TRIM(CONCAT_WS(' ', creator.first_name, creator.last_name)), '')),
+		        COALESCE(creator.user_type = 'INTERNAL'::user_type_enum, false),
 		        p.id, p.name,
 		        d.id, d.name,
 		        dp.id, prod.name || COALESCE(' ' || pv.version, ''),
@@ -1826,7 +1856,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		&cv.Subject,
 		&bestCaseEta, &mostLikelyEta, &worstCaseEta, &etaSharedOn,
 		&autoclosureStep, &autoclosureStateOn,
-		&creatorEmail, &creatorID, &creatorName,
+		&creatorEmail, &creatorID, &creatorName, &creatorInternal,
 		&projID, &projName,
 		&depID, &depName,
 		&dpID, &dpDisplayName,
@@ -2019,6 +2049,9 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		id2 = *creatorID
 	}
 	cv.CreatedBy = domain.NewUserReference(id2, creatorEmail, name)
+	if cv.CreatedBy != nil {
+		cv.CreatedBy.IsInternal = creatorInternal
+	}
 	if aeID != nil {
 		aName := ""
 		if aeName != nil {
@@ -2354,7 +2387,8 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 	// available when it happens to match a known user's email.
 	dataQuery := fmt.Sprintf(`
 		SELECT cc.id, cc.work_item_id, cc.type, cc.content, cc.created_by, cc.created_on,
-		       u.id, COALESCE(u.name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''))
+		       u.id, COALESCE(u.name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')),
+		       COALESCE(u.user_type::text, '') = 'INTERNAL'
 		FROM comment cc
 		`+userByEmailJoin("u", "cc.created_by")+`
 		WHERE cc.work_item_id = $1%s
@@ -2387,9 +2421,10 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 			var c domain.CaseComment
 			var typeRaw, authorEmail string
 			var authorID, authorName *string
+			var authorInternal bool
 			if err := rows.Scan(
 				&c.ID, &c.CaseID, &typeRaw, &c.Content, &authorEmail, &c.CreatedOn,
-				&authorID, &authorName,
+				&authorID, &authorName, &authorInternal,
 			); err != nil {
 				return fmt.Errorf("scan case comment: %w", err)
 			}
@@ -2403,6 +2438,9 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 				c.CreatedBy = domain.NewUserReference(*authorID, authorEmail, name)
 			} else {
 				c.CreatedBy = domain.NewUserReference("", authorEmail, "")
+			}
+			if c.CreatedBy != nil {
+				c.CreatedBy.IsInternal = authorInternal
 			}
 			result = append(result, c)
 		}
@@ -2450,6 +2488,26 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 // labels by UpdateCase below (state/work_state upper-cased, severity mapped
 // through caseSeverityToEnum) -- case_state_enum's "CLOSED" is what $2 = ”
 // compares a non-empty state against here, not the domain value "closed".
+// reopen_reason ($9) is only ever non-nil when CaseService.UpdateCase has
+// already confirmed this is a genuine admin reopen (UpdateCaseRequest.
+// AdminReopen); the CASE WHEN here is the actual gate for when it gets
+// written, keyed off the row's own pre-statement state (same "state"
+// right-hand-side reference as closed_by_user_id above) rather than a
+// separate flag, since a transition OUT of closed can only happen through
+// that same admin-reopen path in the first place (every other caller's
+// state-transition table has no entry for closed at all). This column is
+// write-only -- see migration 0292's own comment -- so it is never in this
+// query's RETURNING list.
+// resolved_on's own fourth branch (admin reopen into anything but
+// CLOSED/SOLUTION_PROPOSED, both already handled by the branches above it)
+// clears a stale resolved_on left over from the PRIOR closure --
+// CodeRabbit-caught gap: without it, reopening into e.g. work_in_progress
+// fell through to the trailing ELSE and kept the old timestamp, which a
+// later re-close's own COALESCE(resolved_on, NOW()) branch would then
+// reuse instead of recording the new resolution. Same admin-reopen
+// detection condition as reopen_reason just below, for the same reason --
+// keyed off real state values, not a separate flag, since only the
+// admin-reopen path can ever produce a transition OUT of closed at all.
 // work_state is only meaningful while state is work_in_progress: an explicit
 // workState wins, otherwise a state change to awaiting_info pauses it and a
 // change to any other non-work_in_progress state clears it to NULL, in the
@@ -2477,11 +2535,13 @@ const updateCaseQuery = `
 		    resolved_on       = CASE WHEN $2 = 'SOLUTION_PROPOSED' AND COALESCE(state::TEXT, '') NOT IN ('WAITING_ON_WSO2', 'SOLUTION_PROPOSED') THEN NOW()
 		                          WHEN $2 = 'CLOSED' THEN COALESCE(resolved_on, NOW())
 		                          WHEN $2 = 'REOPENED' THEN NULL
+		                          WHEN $2 <> '' AND $2 <> 'CLOSED' AND state = 'CLOSED'::case_state_enum THEN NULL
 		                          ELSE resolved_on END,
 		    closed_by_user_id = CASE WHEN $2 = 'CLOSED' AND state IS DISTINCT FROM 'CLOSED'::case_state_enum THEN $8::uuid WHEN $2 <> '' AND $2 <> 'CLOSED' THEN NULL ELSE closed_by_user_id END,
 		    resolution_code   = CASE WHEN $5 <> '' THEN $5::case_resolution_code_enum ELSE resolution_code END,
 		    cause             = CASE WHEN $6 <> '' THEN $6::case_cause_enum ELSE cause END,
-		    close_notes       = COALESCE($7, close_notes)
+		    close_notes       = COALESCE($7, close_notes),
+		    reopen_reason     = CASE WHEN $2 <> '' AND $2 <> 'CLOSED' AND state = 'CLOSED'::case_state_enum THEN $9 ELSE reopen_reason END
 		WHERE id = $1
 		RETURNING id, severity, issue_type, state, work_state, closed_on, resolved_on
 	),
@@ -2872,7 +2932,7 @@ func (r *caseRepo) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest,
 		// race on — skip the transaction/lock overhead entirely.
 		if req.Severity == nil {
 			c, prevState, err := r.updateLockingPreviousState(ctx, req, func(q rowQuerier) (domain.Case, error) {
-				return scanUpdatedCaseWithResolvedOn(q.QueryRow(ctx, updateCaseQuery, req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID))
+				return scanUpdatedCaseWithResolvedOn(q.QueryRow(ctx, updateCaseQuery, req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID, req.ReopenReason))
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return domain.Case{}, nil, nil, &apierror.NotFoundError{Msg: "case not found"}
@@ -2893,7 +2953,7 @@ func (r *caseRepo) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest,
 				return err
 			}
 			var txErr error
-			c, txErr = scanUpdatedCaseWithResolvedOn(tx.QueryRow(ctx, updateCaseQuery, req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID))
+			c, txErr = scanUpdatedCaseWithResolvedOn(tx.QueryRow(ctx, updateCaseQuery, req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID, req.ReopenReason))
 			if txErr != nil {
 				return txErr
 			}
@@ -3398,6 +3458,16 @@ func lowerAll(values []string) []string {
 	return out
 }
 
+// lowerTrimmed returns a lower-cased copy of values without surrounding
+// spaces.
+func lowerTrimmed(values []string) []string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = strings.ToLower(strings.TrimSpace(v))
+	}
+	return out
+}
+
 var onboardingStatusKeyStripper = strings.NewReplacer("-", "", "_", "", " ", "")
 
 // onboardingStatusEnumLabels translates field's onboarding status filter values
@@ -3613,6 +3683,32 @@ func buildCaseSearchWhere(req domain.SearchCasesRequest, scope SearchScope) (str
 		filterArgs = append(filterArgs, req.Parsed.EndUpdatedDate)
 		argIdx++
 	}
+	// stateEntered / stateEnteredOn: the case's logged state history (the
+	// append-only work_item_activity, one "state" row per change, written by
+	// caseService.UpdateCase under the state's display label) has a change
+	// INTO one of the states, logged in the window. Whatever the case's state
+	// is now, and once however many such changes it has (EXISTS). Served by
+	// idx_work_item_activity_state_entered (migration 0283: the state rows by
+	// LOWER(new_value), created_on), or per case through
+	// idx_work_item_activity_work_item_id when other filters leave few. Top
+	// level only: rejectUnsupportedOrGroupFields refuses both inside an anyOf
+	// branch.
+	if len(req.Parsed.EnteredStateLabels) > 0 {
+		pred := fmt.Sprintf("EXISTS (SELECT 1 FROM work_item_activity sa WHERE sa.work_item_id = wi.id AND sa.field_name = 'state' AND LOWER(sa.new_value) = ANY($%d::text[])", argIdx)
+		filterArgs = append(filterArgs, req.Parsed.EnteredStateLabels)
+		argIdx++
+		if req.Parsed.EnteredStartDate != nil {
+			pred += fmt.Sprintf(" AND sa.created_on >= $%d", argIdx)
+			filterArgs = append(filterArgs, req.Parsed.EnteredStartDate)
+			argIdx++
+		}
+		if req.Parsed.EnteredEndDate != nil {
+			pred += fmt.Sprintf(" AND sa.created_on <= $%d", argIdx)
+			filterArgs = append(filterArgs, req.Parsed.EnteredEndDate)
+			argIdx++
+		}
+		where += " AND " + pred + ")"
+	}
 
 	// projectOnboardingStatus: the parent project's onboarding_status (p is
 	// the LEFT JOIN below). A case whose project has no status set (NULL)
@@ -3685,6 +3781,35 @@ func buildCaseSearchWhere(req domain.SearchCasesRequest, scope SearchScope) (str
 	if len(req.Parsed.ProductNames) > 0 {
 		where += fmt.Sprintf(" AND prod.name = ANY($%d::text[])", argIdx)
 		filterArgs = append(filterArgs, req.Parsed.ProductNames)
+		argIdx++
+	}
+	// product notIn: a case without a deployed product (prod.name NULL) has
+	// none of the named products, so it is kept, as for projectId notIn.
+	if len(req.Parsed.ExcludeProductNames) > 0 {
+		where += fmt.Sprintf(" AND (prod.name IS NULL OR prod.name <> ALL($%d::text[]))", argIdx)
+		filterArgs = append(filterArgs, req.Parsed.ExcludeProductNames)
+		argIdx++
+	}
+	// region: the account's region (a is the LEFT JOIN below), ignoring case
+	// and surrounding spaces, as people type it in the account record. notIn
+	// keeps a case without an account or a region, as product notIn does.
+	if len(req.Parsed.Regions) > 0 {
+		where += fmt.Sprintf(" AND LOWER(TRIM(a.region)) = ANY($%d::text[])", argIdx)
+		filterArgs = append(filterArgs, lowerTrimmed(req.Parsed.Regions))
+		argIdx++
+	}
+	if len(req.Parsed.ExcludeRegions) > 0 {
+		where += fmt.Sprintf(" AND (a.region IS NULL OR LOWER(TRIM(a.region)) <> ALL($%d::text[]))", argIdx)
+		filterArgs = append(filterArgs, lowerTrimmed(req.Parsed.ExcludeRegions))
+		argIdx++
+	}
+	// productVersion: the deployed product's version (pv is the LEFT JOIN
+	// below), exact match against the version the case detail shows beside
+	// the product name. The parser allows it only beside a product filter
+	// naming one product.
+	if len(req.Parsed.ProductVersions) > 0 {
+		where += fmt.Sprintf(" AND pv.version = ANY($%d::text[])", argIdx)
+		filterArgs = append(filterArgs, req.Parsed.ProductVersions)
 		argIdx++
 	}
 
@@ -4050,13 +4175,11 @@ type rowsQuerier interface {
 //     that floor was removed), but the product decision here is to still
 //     *display* them on this read, read-only, so a caller can see every
 //     stakeholder associated with the case without being able to remove
-//     one. This is a strictly larger set than AccountDefaultWatcherEmails'
-//     own four -- that function deliberately excludes
-//     customer_success_manager_id from the default email audience (see its
-//     own doc comment), which is a decision about who gets emailed by
-//     default, not about who the account's named stakeholders are; this
-//     display is the latter, so the CSM is included here even though they
-//     are not unioned into a case.* email's Recipients.
+//     one. AccountDefaultWatcherEmails' own set now includes these same
+//     five (see its own doc comment) plus, conditionally, the project's
+//     onboarding owner during active onboarding -- a project-level role,
+//     not an account stakeholder, so it is not synthesized into this
+//     display at all.
 //   - A user who is both a real persisted watcher AND one of those five
 //     stakeholders appears exactly once, as the locked (stakeholder) copy --
 //     the inner DISTINCT ON picks locked=true first on a duplicate id. The
@@ -4081,7 +4204,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 		),
 		persisted AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       false AS locked
+			       false AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
 			FROM work_item_watcher w
 			JOIN "user" u ON u.id = w.user_id
 			WHERE w.work_item_id = $1
@@ -4098,7 +4221,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 		),
 		stakeholders AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       true AS locked
+			       true AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
 			FROM case_context cc
 			JOIN "user" u ON u.id IN (
 			    cc.technical_owner_id, cc.secondary_technical_owner_id,
@@ -4107,7 +4230,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			)
 		),
 		deduped AS (
-			SELECT DISTINCT ON (id) id, user_name, name, email, locked
+			SELECT DISTINCT ON (id) id, user_name, name, email, locked, is_internal
 			FROM (
 			    SELECT * FROM persisted
 			    UNION ALL
@@ -4115,7 +4238,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			) combined
 			ORDER BY id, locked DESC
 		)
-		SELECT id, user_name, name, email, locked FROM deduped
+		SELECT id, user_name, name, email, locked, is_internal FROM deduped
 		ORDER BY user_name`, caseID)
 	if err != nil {
 		return nil, fmt.Errorf("query case watch list: %w", err)
@@ -4126,9 +4249,13 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 	for rows.Next() {
 		var id, userName, name string
 		var email *string
-		var locked bool
-		if err := rows.Scan(&id, &userName, &name, &email, &locked); err != nil {
+		var locked, isInternal bool
+		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal); err != nil {
 			return nil, fmt.Errorf("scan case watcher: %w", err)
+		}
+		user := domain.NewUserReference("", stringOrEmpty(email), name)
+		if user != nil {
+			user.IsInternal = isInternal
 		}
 		watchers = append(watchers, domain.WatchListUser{
 			ID:       id,
@@ -4141,7 +4268,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			// not guaranteed to point at a user record"). Pass "" rather
 			// than id so NewUserReference omits it, even though this
 			// particular row is known to resolve to a real user.
-			User: domain.NewUserReference("", stringOrEmpty(email), name),
+			User: user,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -4191,6 +4318,74 @@ func (r *caseRepo) SetCaseWatchList(ctx context.Context, caseID string, userIDs 
 	return watchers, updatedOn, nil
 }
 
+// ChangeCaseWatchers implements CaseRepository.
+func (r *caseRepo) ChangeCaseWatchers(ctx context.Context, caseID string, addIDs, removeIDs []string, callerEmail string) ([]domain.WatchListUser, time.Time, error) {
+	var updatedOn time.Time
+	var watchers []domain.WatchListUser
+	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+		if err := r.vis.rejectHiddenChangeRequest(ctx, tx, caseID, "case not found"); err != nil {
+			return err
+		}
+		// The row lock on work_item serialises this against another watch-list
+		// writer on the same case, and the touch is what a reader sees as the
+		// case having changed.
+		if err := tx.QueryRow(ctx, `UPDATE work_item SET updated_on = NOW(), updated_by = $2 WHERE id = $1 RETURNING updated_on`, caseID, callerEmail).Scan(&updatedOn); err != nil {
+			return fmt.Errorf("touch work_item for watch list change: %w", err)
+		}
+
+		if len(removeIDs) > 0 {
+			if _, err := tx.Exec(ctx,
+				`DELETE FROM work_item_watcher WHERE work_item_id = $1 AND user_id = ANY($2::uuid[])`,
+				caseID, removeIDs,
+			); err != nil {
+				return fmt.Errorf("remove case watchers: %w", err)
+			}
+		}
+		for _, userID := range addIDs {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO work_item_watcher (id, work_item_id, user_id) VALUES (gen_random_uuid(), $1, $2)
+				 ON CONFLICT (work_item_id, user_id) DO NOTHING`,
+				caseID, userID,
+			); err != nil {
+				if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23503" {
+					return &apierror.ValidationError{Msg: "one or more addWatchers user IDs do not exist"}
+				}
+				return fmt.Errorf("insert case watcher: %w", err)
+			}
+		}
+
+		var txErr error
+		watchers, txErr = fetchCaseWatchers(ctx, tx, caseID)
+		return txErr
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, time.Time{}, &apierror.NotFoundError{Msg: "case not found"}
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return watchers, updatedOn, nil
+}
+
+// CaseWatcherUserIDs implements CaseRepository.
+func (r *caseRepo) CaseWatcherUserIDs(ctx context.Context, caseID string) ([]string, error) {
+	rows, err := r.db.Query(ctx,
+		`SELECT user_id::text FROM work_item_watcher WHERE work_item_id = $1 ORDER BY user_id`, caseID)
+	if err != nil {
+		return nil, fmt.Errorf("query case watcher ids: %w", err)
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan case watcher id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // AddCaseWatcherIfAbsent implements CaseRepository.
 func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID string) error {
 	// ON CONFLICT DO NOTHING against work_item_watcher's own UNIQUE
@@ -4211,6 +4406,34 @@ func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID st
 		ON CONFLICT (work_item_id, user_id) DO NOTHING`, caseID, userID)
 	if err != nil {
 		return fmt.Errorf("add case watcher if absent: %w", err)
+	}
+	return nil
+}
+
+// AddCaseWatcherByEmailIfAbsent implements CaseRepository.
+func (r *caseRepo) AddCaseWatcherByEmailIfAbsent(ctx context.Context, caseID, identity string) error {
+	// Same ON CONFLICT DO NOTHING shape as AddCaseWatcherIfAbsent, with the
+	// identity-to-"user".id resolution folded into the same statement (a
+	// join, not a prior lookup). identity is matched as EITHER a user id
+	// (u.id::text, never cast the other way -- casting an arbitrary string
+	// to uuid raises rather than failing the WHERE, which a plain email
+	// would trip on every call) OR an email, case-insensitively: callers of
+	// this method pass whatever work_item.created_by actually holds for
+	// the case's own data source, which in practice is not consistently
+	// one shape or the other (confirmed live: a dual-write create's
+	// createdBy is ServiceNow's own raw actor string; a same-looking column
+	// on another path can already be a resolved id). Either way, an
+	// identity matching no user, like a caseID that doesn't exist, simply
+	// inserts zero rows rather than erroring or guessing.
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO work_item_watcher (id, work_item_id, user_id)
+		SELECT gen_random_uuid(), wi.id, u.id
+		FROM work_item wi
+		JOIN "user" u ON u.id::text = $2 OR LOWER(u.email) = LOWER($2)
+		WHERE wi.id = $1
+		ON CONFLICT (work_item_id, user_id) DO NOTHING`, caseID, identity)
+	if err != nil {
+		return fmt.Errorf("add case watcher by email if absent: %w", err)
 	}
 	return nil
 }
@@ -4236,17 +4459,20 @@ func (r *caseRepo) AccountSRETeam(ctx context.Context, projectID string) (string
 
 // AccountDefaultWatcherEmails implements CaseRepository.
 func (r *caseRepo) AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error) {
-	var towEmail, stowEmail, amEmail, ramEmail *string
+	var towEmail, stowEmail, amEmail, ramEmail, csmEmail, onboardingOwnerEmail *string
 	err := r.db.QueryRow(ctx, `
-		SELECT tow.email, stow.email, am.email, ram.email
+		SELECT tow.email, stow.email, am.email, ram.email, csm.email,
+			CASE WHEN p.onboarding_status = 'IN_PROGRESS' THEN oo.email END
 		FROM project p
 		JOIN account a ON a.id = p.account_id
 		LEFT JOIN "user" tow ON tow.id = a.technical_owner_id
 		LEFT JOIN "user" stow ON stow.id = a.secondary_technical_owner_id
 		LEFT JOIN "user" am ON am.id = a.account_manager_id
 		LEFT JOIN "user" ram ON ram.id = a.renewal_account_manager_id
+		LEFT JOIN "user" csm ON csm.id = a.customer_success_manager_id
+		LEFT JOIN "user" oo ON oo.id = p.onboarding_owner_id
 		WHERE p.id = $1`, projectID,
-	).Scan(&towEmail, &stowEmail, &amEmail, &ramEmail)
+	).Scan(&towEmail, &stowEmail, &amEmail, &ramEmail, &csmEmail, &onboardingOwnerEmail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -4254,9 +4480,9 @@ func (r *caseRepo) AccountDefaultWatcherEmails(ctx context.Context, projectID st
 		return nil, fmt.Errorf("account default watcher emails: %w", err)
 	}
 
-	emails := make([]string, 0, 4)
-	seen := make(map[string]struct{}, 4)
-	for _, email := range []*string{towEmail, stowEmail, amEmail, ramEmail} {
+	emails := make([]string, 0, 6)
+	seen := make(map[string]struct{}, 6)
+	for _, email := range []*string{towEmail, stowEmail, amEmail, ramEmail, csmEmail, onboardingOwnerEmail} {
 		if email == nil || *email == "" {
 			continue
 		}
@@ -5027,8 +5253,9 @@ func scanCaseActivity(row interface{ Scan(...any) error }) (domain.CaseActivity,
 		fileName, contentType            *string
 		sizeBytes                        *int64
 		fieldName, oldValue, newValue    *string
+		createdByInternal                bool
 	)
-	if err := row.Scan(&id, &kind, &content, &createdOn, &email, &firstName, &lastName, &name, &commentTypeRaw, &fileName, &contentType, &sizeBytes, &fieldName, &oldValue, &newValue); err != nil {
+	if err := row.Scan(&id, &kind, &content, &createdOn, &email, &firstName, &lastName, &name, &commentTypeRaw, &fileName, &contentType, &sizeBytes, &fieldName, &oldValue, &newValue, &createdByInternal); err != nil {
 		return domain.CaseActivity{}, err
 	}
 	a := domain.CaseActivity{
@@ -5043,6 +5270,9 @@ func scanCaseActivity(row interface{ Scan(...any) error }) (domain.CaseActivity,
 	// other read in this service does: "user".name first, falling back to
 	// first_name+last_name only if name is unset.
 	a.CreatedBy = domain.NewUserReference("", stringOrEmpty(email), stringOrEmpty(name))
+	if a.CreatedBy != nil {
+		a.CreatedBy.IsInternal = createdByInternal
+	}
 	switch kind {
 	case "comment":
 		a.Type = domain.ActivityTypeComment
@@ -5158,13 +5388,15 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 				c.id, 'comment' AS kind, c.content, c.created_on AS created_on,
 				c.email, c.first_name, c.last_name, c.name, c.type::text AS comment_type,
 				NULL::text AS file_name, NULL::text AS content_type, NULL::bigint AS size_bytes,
-				NULL::text AS field_name, NULL::text AS old_value, NULL::text AS new_value
+				NULL::text AS field_name, NULL::text AS old_value, NULL::text AS new_value,
+				c.created_by_internal
 			FROM (
 				SELECT
 					cm.id, cm.content, cm.created_on, cm.created_by AS email,
 					u1.first_name, u1.last_name,
 					COALESCE(u1.name, NULLIF(TRIM(CONCAT_WS(' ', u1.first_name, u1.last_name)), '')) AS name,
-					cm.type
+					cm.type,
+					COALESCE(u1.user_type::text, '') = 'INTERNAL' AS created_by_internal
 				FROM comment cm
 				` + userByEmailJoin("u1", "cm.created_by") + `
 				WHERE cm.work_item_id = $1` + commentWorkNoteDataFilter + `
@@ -5178,11 +5410,12 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 				COALESCE(u4.name, NULLIF(TRIM(CONCAT_WS(' ', u4.first_name, u4.last_name)), '')) AS name,
 				NULL::text AS comment_type,
 				COALESCE(wa.name, '')::text, COALESCE(wa.content_type, '')::text, COALESCE(wa.size_bytes, 0)::bigint,
-				NULL::text AS field_name, NULL::text AS old_value, NULL::text AS new_value
+				NULL::text AS field_name, NULL::text AS old_value, NULL::text AS new_value,
+				COALESCE(u4.user_type::text, '') = 'INTERNAL' AS created_by_internal
 			FROM work_item_attachment wa
 			JOIN work_item wi ON wi.id = wa.work_item_id
 			LEFT JOIN LATERAL (
-				SELECT u.email, u.first_name, u.last_name, u.name
+				SELECT u.email, u.first_name, u.last_name, u.name, u.user_type
 				FROM "user" u
 				WHERE LOWER(u.email) = LOWER(wa.created_by)
 				ORDER BY u.id
@@ -5199,13 +5432,15 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 				fc.email, fc.first_name, fc.last_name, fc.name,
 				NULL::text AS comment_type,
 				NULL::text AS file_name, NULL::text AS content_type, NULL::bigint AS size_bytes,
-				fc.field_name, fc.old_value, fc.new_value
+				fc.field_name, fc.old_value, fc.new_value,
+				fc.created_by_internal
 			FROM (
 				SELECT
 					wa.id, wa.created_on, wa.user_email AS email,
 					u3.first_name, u3.last_name,
 					COALESCE(u3.name, NULLIF(TRIM(CONCAT_WS(' ', u3.first_name, u3.last_name)), '')) AS name,
-					wa.field_name, wa.old_value, wa.new_value
+					wa.field_name, wa.old_value, wa.new_value,
+					COALESCE(u3.user_type::text, '') = 'INTERNAL' AS created_by_internal
 				FROM work_item_activity wa
 				` + userByEmailJoin("u3", "wa.user_email") + `
 				WHERE wa.work_item_id = $1
@@ -5213,7 +5448,7 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 	}
 	dataQuery += `
 		)
-		SELECT id, kind, content, created_on, email, first_name, last_name, name, comment_type, file_name, content_type, size_bytes, field_name, old_value, new_value
+		SELECT id, kind, content, created_on, email, first_name, last_name, name, comment_type, file_name, content_type, size_bytes, field_name, old_value, new_value, created_by_internal
 		FROM activity
 		ORDER BY created_on DESC, id
 		LIMIT $2 OFFSET $3`
@@ -5268,7 +5503,7 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 // same transaction. An unassigned work item has no engineer to conflict with
 // and proceeds.
 func (r *caseRepo) updateCaseEnforcingOneOngoing(ctx context.Context, req domain.UpdateCaseRequest, workItemType, state, severity, workState, resolutionCode, cause string, actorID *string) (domain.Case, *domain.CaseSeverity, error) {
-	query, args, label := updateCaseQuery, []any{req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID}, "case"
+	query, args, label := updateCaseQuery, []any{req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID, req.ReopenReason}, "case"
 	if workItemType != "CASE" {
 		var ok bool
 		query, args, label, ok = caseLikeExtensionUpdate(workItemType, req, state, workState, resolutionCode, cause, actorID)
@@ -5330,7 +5565,8 @@ func (r *caseRepo) updateCaseEnforcingOneOngoing(ctx context.Context, req domain
 
 // caseAggregateColumns maps an aggregate/group-by field to the SQL expression
 // buckets are keyed on (over caseSearchJoins) and the expression the bucket
-// label is read from.
+// label is read from (its MAX, unless caseAggregateLabels gives the label's
+// aggregate).
 var caseAggregateColumns = map[string]struct{ key, label string }{
 	"state":          {caseLikeStateColumn, caseLikeStateColumn},
 	"severity":       {"c.severity::TEXT", "c.severity::TEXT"},
@@ -5339,6 +5575,30 @@ var caseAggregateColumns = map[string]struct{ key, label string }{
 	"issueType":      {"c.issue_type::TEXT", "c.issue_type::TEXT"},
 	"workState":      {caseLikeWorkStateColumn, caseLikeWorkStateColumn},
 	"account":        {"wi.account_id::TEXT", "a.name"},
+	// product: the deployed product's catalog name, as the product filter
+	// matches it, so a bucket's count is that filter's total. Products that
+	// share a name are one bucket, as the filter matches them all.
+	"product": {"prod.name", "prod.name"},
+	// productVersion: the deployed product's version, as the productVersion
+	// filter matches it. Only within one product (caseService.AggregateCases),
+	// as a version is shared by several products.
+	"productVersion": {"pv.version", "pv.version"},
+	// project: keyed on the project's id, as the projectId filter takes it,
+	// and labelled with its name, else its key (the name is optional).
+	"project": {"wi.project_id::TEXT", "COALESCE(NULLIF(p.name, ''), p.key)"},
+	// region: the account's region as the region filter compares it (no
+	// surrounding spaces, lower-cased), so a bucket's count is that filter's
+	// total, labelled as most of its cases' accounts write it ("APAC" over
+	// " apac "). A blank region is in no bucket, as the filter takes no blank
+	// value.
+	"region": {"NULLIF(LOWER(TRIM(a.region)), '')", "TRIM(a.region)"},
+}
+
+// caseAggregateLabels is the label aggregate of a field whose bucket is not
+// labelled by its label expression's MAX: a region's by the spelling most of
+// its cases have.
+var caseAggregateLabels = map[string]string{
+	"region": "mode() WITHIN GROUP (ORDER BY TRIM(a.region))",
 }
 
 // AggregateCases implements CaseRepository. It shares buildCaseSearchWhere with
@@ -5355,11 +5615,15 @@ func (r *caseRepo) AggregateCases(ctx context.Context, req domain.SearchCasesReq
 	if err != nil {
 		return nil, err
 	}
+	labelAgg, ok := caseAggregateLabels[groupBy]
+	if !ok {
+		labelAgg = "MAX(" + col.label + ")"
+	}
 	query := fmt.Sprintf(`
-		SELECT %s AS bucket_key, MAX(%s) AS bucket_label, COUNT(*) AS bucket_count
+		SELECT %s AS bucket_key, %s AS bucket_label, COUNT(*) AS bucket_count
 		FROM work_item wi %s %s AND %s IS NOT NULL
 		GROUP BY bucket_key
-		ORDER BY bucket_count DESC, bucket_key`, col.key, col.label, caseSearchJoins, where, col.key)
+		ORDER BY bucket_count DESC, bucket_key`, col.key, labelAgg, caseSearchJoins, where, col.key)
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("aggregate cases: %w", err)
@@ -5375,7 +5639,7 @@ func (r *caseRepo) AggregateCases(ctx context.Context, req domain.SearchCasesReq
 			return nil, fmt.Errorf("scan case bucket: %w", err)
 		}
 		k, l := aggregateBucketKey(groupBy, key), stringOrEmpty(label)
-		if l == "" || groupBy != "account" {
+		if l == "" || (groupBy != "account" && groupBy != "project" && groupBy != "region") {
 			l = k
 		}
 		buckets = append(buckets, domain.AggregateBucket{Key: k, Label: l, Count: count})
@@ -5388,10 +5652,13 @@ func (r *caseRepo) AggregateCases(ctx context.Context, req domain.SearchCasesReq
 
 // aggregateBucketKey converts a stored enum label to the domain value the
 // case search contract uses (lower-case, severity via caseSeverityFromEnum);
-// account keys are UUIDs and pass through.
+// account and project keys (UUIDs), product keys (names, as the product
+// filter takes them), product version keys (as the productVersion filter
+// takes them) and region keys (already as the region filter compares them)
+// pass through.
 func aggregateBucketKey(groupBy, raw string) string {
 	switch groupBy {
-	case "account":
+	case "account", "project", "product", "productVersion", "region":
 		return raw
 	case "severity":
 		if v, ok := caseSeverityFromEnum[raw]; ok {

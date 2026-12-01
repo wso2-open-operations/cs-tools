@@ -74,6 +74,9 @@ import {
 } from "@features/csm-cases/utils/callRequestState";
 import { resolveAccountTier, type Account } from "@features/csm-accounts/types/csmAccounts";
 import AccountPreviewDrawer from "@features/csm-accounts/components/AccountPreviewDrawer";
+import { StatusChip } from "@features/plg/components/common";
+import { CompanyName, MaskedEmail } from "@features/plg/components/CompanyIdentity";
+import type { OrganizationSummary, RegistrationItem } from "@features/plg/api/types";
 import type { Project } from "@features/csm-projects/types/csmProjects";
 import ClosureStateChip from "@features/csm-projects/components/ClosureStateChip";
 import ProjectPreviewDrawer from "@features/csm-projects/components/ProjectPreviewDrawer";
@@ -83,6 +86,7 @@ import { vulnerabilityPriorityColor } from "@features/csm-security-center/utils/
 import ProductVulnerabilityPreviewDrawer from "@features/csm-security-center/components/ProductVulnerabilityPreviewDrawer";
 import type { BeProductVulnerabilityView } from "@api/backend/types";
 import type { BeCallRequestView } from "@api/backend/types";
+import { withoutStaffNameMarker } from "@utils/staffNameMarker";
 
 /** Raw item shape a dashboard widget's `/search` response resolves to —
  * matches `WidgetItem` in `widgetResourceConfig.ts` (kept loose there since
@@ -553,7 +557,7 @@ function ProblemWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.E
                 </Typography>
               ),
               <Typography key="assignedTo" variant="body2" noWrap>
-                {problem.assignedTo?.name || "—"}
+                {withoutStaffNameMarker(problem.assignedTo?.name) || "—"}
               </Typography>,
             ],
           };
@@ -613,7 +617,7 @@ function IncidentTaskWidgetList({ items, isLoading }: WidgetListRendererProps): 
               {task.assignmentGroup?.name || "—"}
             </Typography>,
             <Typography key="assignedTo" variant="body2" noWrap>
-              {task.assignedTo?.name || "—"}
+              {withoutStaffNameMarker(task.assignedTo?.name) || "—"}
             </Typography>,
           ],
         };
@@ -730,7 +734,7 @@ function UserWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Elem
           // is already the link (with state), matching every sibling widget's
           // "name" cell (see AccountWidgetList/ProjectWidgetList above).
           cells: [
-            previewCell(u.name || u.userName, () => setPreviewUser(u)),
+            previewCell(withoutStaffNameMarker(u.name) || u.userName, () => setPreviewUser(u)),
             <Typography key="user" variant="body2" noWrap>
               {u.userName}
             </Typography>,
@@ -745,6 +749,116 @@ function UserWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Elem
       />
       <UserPreviewDrawer user={previewUser} onClose={() => setPreviewUser(null)} />
     </>
+  );
+}
+
+/** PLG organisations (`POST /plg/organizations/search` rows), with the PLG
+ * Organizations page's own columns: each registered product with its
+ * lifecycle stage, and the owner ("Unassigned" when there is none). A row
+ * opens the organisation's PLG page with the dashboard's return state. */
+function PlgOrganizationWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
+  const organizations = items as unknown as OrganizationSummary[];
+  const dashboardReturnState = useDashboardReturnState();
+  const navigate = useNavTransition();
+  return (
+    <DashboardMiniTable
+      isLoading={isLoading}
+      emptyMessage="No organisations match this widget's filters."
+      columns={[
+        { label: "Organisation", width: "minmax(140px, 2fr)" },
+        { label: "Products", width: "minmax(160px, 2fr)" },
+        { label: "Owner", width: "minmax(100px, 1fr)" },
+        { label: "Registered", width: "minmax(90px, 1fr)" },
+      ]}
+      rows={organizations.map((org) => ({
+        key: org.id,
+        onClick: () =>
+          navigate(`/plg/organizations/${encodeURIComponent(org.id)}`, {
+            state: dashboardReturnState,
+          }),
+        cells: [
+          // Masked as on the PLG pages; the organisation page reveals them.
+          <Box key="name" sx={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <CompanyName organizationId={org.id} companyId={org.moesifCompanyId} />
+            <MaskedEmail organizationId={org.id} />
+          </Box>,
+          <Box key="products" sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+            {(org.platformStages ?? []).map((ps) => (
+              <Box key={ps.orgPlatformId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                <Chip size="small" variant="outlined" label={ps.product.name} />
+                <StatusChip value={ps.lifecycleStage} kind="lifecycle" />
+              </Box>
+            ))}
+          </Box>,
+          org.owner ? (
+            <Typography key="owner" variant="body2" noWrap>
+              {withoutStaffNameMarker(org.owner.name) || "—"}
+            </Typography>
+          ) : (
+            <Typography key="owner" variant="body2" color="warning.main">
+              Unassigned
+            </Typography>
+          ),
+          <Typography key="registered" variant="body2" noWrap>
+            {formatDate(org.registeredOn)}
+          </Typography>,
+        ],
+      }))}
+    />
+  );
+}
+
+/** PLG registrations (`POST /plg/registrations/search` rows): one row per
+ * organisation and product, with the product's lifecycle stage and the
+ * organisation's owner. A row opens that product's tab on the organisation's
+ * PLG page with the dashboard's return state. */
+function PlgRegistrationWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
+  const registrations = items as unknown as RegistrationItem[];
+  const dashboardReturnState = useDashboardReturnState();
+  const navigate = useNavTransition();
+  return (
+    <DashboardMiniTable
+      isLoading={isLoading}
+      emptyMessage="No registrations match this widget's filters."
+      columns={[
+        { label: "Organisation", width: "minmax(140px, 2fr)" },
+        { label: "Product", width: "minmax(120px, 1.5fr)" },
+        { label: "Stage", width: "minmax(100px, 1fr)" },
+        { label: "Owner", width: "minmax(100px, 1fr)" },
+        { label: "Registered", width: "minmax(90px, 1fr)" },
+      ]}
+      rows={registrations.map((r) => ({
+        key: r.orgPlatformId,
+        onClick: () =>
+          navigate(
+            `/plg/organizations/${encodeURIComponent(r.organizationId)}/${encodeURIComponent(r.product.code)}`,
+            { state: dashboardReturnState },
+          ),
+        cells: [
+          // Masked as on the PLG pages; the organisation page reveals them.
+          <Box key="name" sx={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <CompanyName organizationId={r.organizationId} companyId={r.moesifCompanyId} />
+            <MaskedEmail organizationId={r.organizationId} />
+          </Box>,
+          <Typography key="product" variant="body2" noWrap title={r.product.name}>
+            {r.product.name}
+          </Typography>,
+          <StatusChip key="stage" value={r.lifecycleStage} kind="lifecycle" />,
+          r.owner ? (
+            <Typography key="owner" variant="body2" noWrap>
+              {withoutStaffNameMarker(r.owner.name) || "—"}
+            </Typography>
+          ) : (
+            <Typography key="owner" variant="body2" color="warning.main">
+              Unassigned
+            </Typography>
+          ),
+          <Typography key="registered" variant="body2" noWrap>
+            {formatDate(r.registeredOn)}
+          </Typography>,
+        ],
+      }))}
+    />
   );
 }
 
@@ -847,7 +961,7 @@ function TaskWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Elem
               </Typography>
             ),
             <Typography key="assignedTo" variant="body2" noWrap>
-              {task.assignedTo?.name || "—"}
+              {withoutStaffNameMarker(task.assignedTo?.name) || "—"}
             </Typography>,
             <Typography key="updated" variant="caption" color="text.secondary" noWrap>
               {formatDate(task.updatedOn)}
@@ -996,6 +1110,23 @@ function CaseFeedbackWidgetList({ items, isLoading }: WidgetListRendererProps): 
   );
 }
 
+/**
+ * Structurally-required `shape: "list"` renderer for `resourceType: "mttr"`
+ * -- genuinely unreachable: `ParseGenerated` refuses every shape but
+ * `pie`/`bar` with `groupBy.bucket` for this resourceType (backend's own
+ * `noSlices`/`shapes` rule), so no saved dashboard can ever produce a
+ * `shape: "list"` mttr widget for this to render. Exists only because
+ * `WIDGET_LIST_RENDERERS` is a `Record<BeWidgetResourceType, ...>` -- every
+ * key needs an entry, or the map fails to compile.
+ */
+function MttrWidgetList(): JSX.Element {
+  return (
+    <Typography variant="body2" color="text.secondary">
+      MTTR has no list view.
+    </Typography>
+  );
+}
+
 /** Per-resourceType renderer for a `shape: "list"` dashboard widget. Every
  * resource type is covered — `WIDGET_RESOURCE_CONFIG` (in
  * `widgetResourceConfig.ts`) is keyed the same way, so a missing entry here
@@ -1025,4 +1156,7 @@ export const WIDGET_LIST_RENDERERS: Record<
   task: TaskWidgetList,
   call_request: CallRequestWidgetList,
   case_feedback: CaseFeedbackWidgetList,
+  plg_organization: PlgOrganizationWidgetList,
+  plg_registration: PlgRegistrationWidgetList,
+  mttr: MttrWidgetList,
 };

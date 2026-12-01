@@ -12,13 +12,12 @@ import {
 import {
   ArrowLeft as ArrowBackIcon,
 } from "@wso2/oxygen-ui-icons-react";
-import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
-
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
 
 
 import { useOrganization, useSetOrganizationOwner } from "@features/plg/api/hooks";
-import type { UserRef } from "@features/plg/api/types";
+import type { OrganizationDetail, UserRef } from "@features/plg/api/types";
 import {
   EmptyState,
   ErrorBlock,
@@ -28,7 +27,8 @@ import {
   SectionCard,
   StatusChip,
 } from "@features/plg/components/common";
-import { formatDate } from "@features/plg/utils/format";
+import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
+import { formatDate, humanizeEnum } from "@features/plg/utils/format";
 import { ProductTab } from "./ProductTab";
 import { CSUserSelect } from "@features/plg/components/CSUserSelect";
 import { AXIS_BUTTON_SX } from "@features/plg/components/controls";
@@ -104,10 +104,33 @@ function OwnerEditor({
   );
 }
 
+/** The URL id of an organisation: its Cloud organisation id, else the record id. */
+function organizationPathId(org: Pick<OrganizationDetail, "id" | "moesifCompanyId">): string {
+  return org.moesifCompanyId ?? org.id;
+}
+
+/** The page this one was opened from, when the caller says (a dashboard
+ * widget's row passes `from` and its own page's state as `parentState`). */
+interface BackState {
+  from?: string;
+  parentState?: unknown;
+}
+
 export default function OrganizationDetailPage() {
   const { organizationId, productCode } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { data: org, isPending, error } = useOrganization(organizationId);
+  const backState = location.state as BackState | null;
+
+  // A link by record id settles on the Cloud organisation id, the id people use.
+  const pathId = org ? organizationPathId(org) : undefined;
+  useEffect(() => {
+    if (pathId && organizationId !== pathId) {
+      const tab = productCode ? `/${productCode}` : "";
+      navigate(`/plg/organizations/${encodeURIComponent(pathId)}${tab}`, { replace: true, state: location.state });
+    }
+  }, [pathId, organizationId, productCode, navigate, location.state]);
 
   if (error) return <ErrorBlock error={error} />;
   if (isPending || !org) return <LoadingSpinner />;
@@ -122,20 +145,40 @@ export default function OrganizationDetailPage() {
           column flex box. A fragment made each child of this page its own flex item,
           and MUI Card is overflow:hidden — so flexbox shrank the filter card and it
           clipped instead of the page scrolling. */}
-      <Button startIcon={<ArrowBackIcon />} onClick={() => navigate("/plg/organizations")} sx={{ mb: 1 }}>
-        All organisations
+      {/* Back to the page this one was opened from, with that page's own state, so
+          its Back still works too; opened from the PLG pages (no `from`), to the
+          organisation list as before. */}
+      <Button
+        startIcon={<ArrowBackIcon />}
+        onClick={() =>
+          backState?.from
+            ? navigate(backState.from, { state: backState.parentState ?? undefined })
+            : navigate("/plg/organizations")
+        }
+        sx={{ mb: 1 }}
+      >
+        {backState?.from ? "Back" : "All organisations"}
       </Button>
 
+      {/* The company id, never the name: the name and email stay hidden until
+          an engineer reveals them, on the Registration details card below. */}
       <PageHeader
-        title={org.organizationName}
-        subtitle={`Registered ${formatDate(org.createdOn)} by ${org.registeredName ?? org.registeredEmail}`}
+        title={org.moesifCompanyId ?? "No company id"}
+        subtitle={`Registered ${formatDate(org.createdOn)}`}
       />
 
       <Box sx={{ borderBottom: 1, borderColor: "divider", mb: 2 }}>
         <Tabs
           value={selected}
+          // The page's state goes with a tab switch, so Back still knows where
+          // the page was opened from.
           onChange={(_, value: string) =>
-            navigate(value === "overview" ? `/plg/organizations/${org.id}` : `/plg/organizations/${org.id}/${value}`)
+            navigate(
+              value === "overview"
+                ? `/plg/organizations/${encodeURIComponent(organizationPathId(org))}`
+                : `/plg/organizations/${encodeURIComponent(organizationPathId(org))}/${value}`,
+              { state: location.state },
+            )
           }
           variant="scrollable"
           scrollButtons="auto"
@@ -157,7 +200,7 @@ export default function OrganizationDetailPage() {
       </Box>
 
       {selected === "overview" ? (
-        <OverviewTab organizationId={org.id} />
+        <OverviewTab org={org} />
       ) : (
         // Keyed on the product so switching tabs remounts the editors below it:
         // the stage picker, the use-case box and the note draft all hold local
@@ -175,23 +218,44 @@ export default function OrganizationDetailPage() {
  * on — the stage, the playbooks, the notes — belongs to a pairing, so it lives
  * on a product tab rather than here.
  */
-function OverviewTab({ organizationId }: { organizationId: string }) {
+function OverviewTab({ org }: { org: OrganizationDetail }) {
   const navigate = useNavigate();
-  const { data: org } = useOrganization(organizationId);
-  const setOwner = useSetOrganizationOwner(organizationId);
-
-  if (!org) return <LoadingSpinner />;
+  const location = useLocation();
+  const setOwner = useSetOrganizationOwner(org.id);
 
   return (
     <Grid container spacing={2}>
       <Grid size={{ xs: 12, md: 5 }}>
         <SectionCard fill title="Registration details">
-          <Field label="Registered email" value={org.registeredEmail} />
-          <Field label="Registered by" value={org.registeredName ?? "—"} />
+          {/* The company id with the eye; revealing replaces it with the
+              organisation's name and the stars with its email. The registrant's
+              name and the company name from the email domain identify the
+              customer just as the name does, so they are not shown at all. */}
+          <Field
+            label="Organisation"
+            value={
+              <Stack direction="row" spacing={1} alignItems="center">
+                <CompanyName organizationId={org.id} companyId={org.moesifCompanyId} />
+                <RevealButton organizationId={org.id} />
+              </Stack>
+            }
+          />
+          <Field label="Registered email" value={<MaskedEmail organizationId={org.id} />} />
+          <Field
+            label="Email classification"
+            value={humanizeEnum(org.emailClassification)}
+          />
+          <Field label="Cloud organisation id" value={org.moesifCompanyId ?? "—"} />
+          <Field label="Cloud user id" value={org.cloudUserId ?? "—"} />
           <Field label="Registered on" value={formatDate(org.createdOn)} />
-          <Field label="Company name from domain" value={org.companyNameFromDomain ?? "—"} />
           <Field label="Country" value={org.countryName ?? "—"} />
-          <Field label="Company id" value={org.moesifCompanyId ?? "—"} />
+          {/* UTM values are those of the signup's landing URL. First-visit UTM and sign-in method are stored, not shown. */}
+          <Field label="UTM campaign" value={org.registrationMetadata?.utmCampaign ?? "—"} />
+          <Field label="UTM source" value={org.registrationMetadata?.utmSource ?? "—"} />
+          <Field label="UTM medium" value={org.registrationMetadata?.utmMedium ?? "—"} />
+          <Field label="Referring domain" value={org.registrationMetadata?.referringDomain ?? "—"} />
+          <Field label="Language" value={org.registrationMetadata?.preferredLanguage ?? "—"} />
+          <Field label="Region" value={org.registrationMetadata?.region ?? "—"} />
 
           {org.fieldsInherited ? (
             <Tooltip title="The source sent only the mandatory fields for this organisation. The rest are shown from the same person's earlier registration and are not stored here.">
@@ -234,7 +298,11 @@ function OverviewTab({ organizationId }: { organizationId: string }) {
                 {org.platformCards.map((card) => (
                   <Box
                     key={card.orgPlatformId}
-                    onClick={() => navigate(`/plg/organizations/${org.id}/${card.product.code}`)}
+                    onClick={() =>
+                      navigate(`/plg/organizations/${encodeURIComponent(organizationPathId(org))}/${card.product.code}`, {
+                        state: location.state,
+                      })
+                    }
                     sx={{
                       p: 1.5,
                       border: "1px solid",

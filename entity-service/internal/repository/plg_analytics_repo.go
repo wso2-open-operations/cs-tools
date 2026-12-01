@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -108,20 +109,246 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		return nil, err
 	}
 
+	// One point per UTC day across the period, zeros included, counting each
+	// organisation once (its entry registration) and only those with a region. The
+	// first series is the day's total; then one per region (the busiest
+	// maxTrendRegions, the rest as one OTHER line).
 	if out.RegistrationsOverTime, err = r.timeSeries(ctx, `
-		SELECT TO_CHAR(DATE_TRUNC('week', v.registered_on), 'YYYY-MM-DD') AS bucket,
-		       v.product_name AS series, COUNT(*)::INT
-		FROM   plg_org_platform_v v
-		WHERE  v.registered_on BETWEEN $1 AND $2
-		GROUP  BY 1, 2 ORDER BY 1`, from, to); err != nil {
+		WITH days AS (
+		    SELECT d.day::date AS day
+		    FROM   generate_series(($1::timestamptz AT TIME ZONE 'UTC')::date,
+		                           ($2::timestamptz AT TIME ZONE 'UTC')::date,
+		                           INTERVAL '1 day') AS d (day)
+		), reg AS (
+		    SELECT (op.registered_on AT TIME ZONE 'UTC')::date AS day,
+		           LOWER(TRIM(m.region)) AS region
+		    FROM   plg_org_platform op
+		    JOIN   plg_registration_metadata m ON m.org_platform_id = op.id
+		    WHERE  op.registered_on BETWEEN $1 AND $2
+		      AND  NULLIF(TRIM(m.region), '') IS NOT NULL
+		           `+entryRegistrationOnly+`
+		), top AS (
+		    SELECT region, ROW_NUMBER() OVER (ORDER BY COUNT(*) DESC, region)::INT AS rank
+		    FROM   reg GROUP BY region ORDER BY 2 LIMIT $3::INT
+		), lines AS (
+		    SELECT region AS label, rank FROM top
+		    UNION ALL
+		    SELECT $4::TEXT, $3::INT + 1
+		    WHERE  EXISTS (SELECT 1 FROM reg WHERE region NOT IN (SELECT region FROM top))
+		), tagged AS (
+		    SELECT day, COALESCE((SELECT t.region FROM top t WHERE t.region = reg.region),
+		                         $4::TEXT) AS label
+		    FROM   reg
+		), per_line AS (
+		    SELECT day, label, COUNT(*)::INT AS n FROM tagged GROUP BY day, label
+		), per_day AS (
+		    SELECT day, COUNT(*)::INT AS n FROM reg GROUP BY day
+		)
+		SELECT bucket, label, n FROM (
+		    SELECT d.day, TO_CHAR(d.day, 'YYYY-MM-DD') AS bucket, 'Choreo Cloud Registrations' AS label,
+		           COALESCE(p.n, 0) AS n, 0 AS rank
+		    FROM   days d LEFT JOIN per_day p ON p.day = d.day
+		    UNION ALL
+		    SELECT d.day, TO_CHAR(d.day, 'YYYY-MM-DD'), l.label, COALESCE(p.n, 0), l.rank
+		    FROM   days d CROSS JOIN lines l
+		    LEFT   JOIN per_line p ON p.day = d.day AND p.label = l.label
+		) x ORDER BY rank, day`, from, to, maxTrendRegions, realOtherRegionLabel); err != nil {
+		return nil, err
+	}
+
+	// An organisation's entry product is its earliest registration's, whatever
+	// the period; it counts when that registration falls in the period.
+	if out.RegistrationsByEntryProduct, err = r.countBy(ctx, `
+		SELECT pr.name, COUNT(*)::INT
+		FROM  (SELECT DISTINCT ON (op.organization_id) op.product_id, op.registered_on
+		       FROM   plg_org_platform op
+		       ORDER  BY op.organization_id, op.registered_on, op.id) first
+		JOIN   plg_product pr ON pr.id = first.product_id
+		WHERE  first.registered_on BETWEEN $1 AND $2
+		GROUP  BY pr.name ORDER BY 2 DESC, 1`, from, to); err != nil {
+		return nil, err
+	}
+
+	// utm_source is free text a visitor sets in the landing URL, so the number of
+	// distinct values is unbounded: the busiest are kept and the rest folded into OTHER.
+	if out.UTMSources, err = r.countBy(ctx, `
+		SELECT COALESCE(LOWER(m.utm_source), 'NOT_RECORDED'), COUNT(*)::INT
+		FROM   plg_org_platform op
+		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
+		WHERE  op.registered_on BETWEEN $1 AND $2
+		  `+entryRegistrationOnly+`
+		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to); err != nil {
+		return nil, err
+	}
+	out.UTMSources = foldRemainder(out.UTMSources, maxUTMSources, realOtherLabel)
+
+	// region is free text from the feed too, so it is capped the same way; a
+	// registration with no region is left out.
+	if out.RegistrationsByRegion, err = r.countBy(ctx, `
+		SELECT LOWER(TRIM(m.region)), COUNT(*)::INT
+		FROM   plg_org_platform op
+		JOIN   plg_registration_metadata m ON m.org_platform_id = op.id
+		WHERE  op.registered_on BETWEEN $1 AND $2
+		  AND  NULLIF(TRIM(m.region), '') IS NOT NULL
+		  `+entryRegistrationOnly+`
+		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to); err != nil {
+		return nil, err
+	}
+	out.RegistrationsByRegion = foldRemainder(out.RegistrationsByRegion, maxRegions, realOtherRegionLabel)
+
+	if out.EmailClassification, err = r.countBy(ctx, `
+		SELECT COALESCE(x.value_text, 'NOT_CLASSIFIED'), COUNT(*)::INT
+		FROM   plg_org_platform op
+		`+registrationTaskValue+`
+		WHERE  op.registered_on BETWEEN $1 AND $2
+		  `+entryRegistrationOnly+`
+		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to, domain.TaskCodeEmailClassification); err != nil {
+		return nil, err
+	}
+
+	if out.QualificationOverview, err = r.countBy(ctx, `
+		SELECT COALESCE(x.value_text, 'NOT_ASSESSED'), COUNT(*)::INT
+		FROM   plg_org_platform op
+		`+registrationTaskValue+`
+		WHERE  op.registered_on BETWEEN $1 AND $2
+		  `+entryRegistrationOnly+`
+		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to, domain.TaskCodeEligibilityOutcome); err != nil {
+		return nil, err
+	}
+
+	if out.QualifiedByUTM, err = r.qualifiedByUTM(ctx, from, to); err != nil {
 		return nil, err
 	}
 
 	return out, nil
 }
 
-func (r *analyticsRepository) countBy(ctx context.Context, q string, from, to time.Time) ([]domain.CountByLabel, error) {
-	rows, err := r.db.Query(ctx, q, from, to)
+// entryRegistrationOnly keeps an organisation's earliest registration (its entry
+// registration, as in the entry-product chart) so one organisation counts once
+// across its products. It needs the pairing aliased as op.
+const entryRegistrationOnly = `AND  op.id IN (SELECT DISTINCT ON (e.organization_id) e.id
+		                 FROM   plg_org_platform e
+		                 ORDER  BY e.organization_id, e.registered_on, e.id)`
+
+// registrationTaskValue joins, as x, the value of the pairing's registration task
+// with code $3; NULL when there is no run or no answer. A pairing has one attached
+// run; should it ever have more, the oldest answers (registrationRunOrder).
+const registrationTaskValue = `LEFT JOIN LATERAL (
+		    SELECT t.value_text
+		    FROM   plg_playbook_run run
+		    JOIN   plg_playbook pb ON pb.id = run.playbook_id
+		    JOIN   plg_playbook_run_task t ON t.playbook_run_id = run.id
+		    WHERE  run.org_platform_id = op.id AND run.detached_on IS NULL
+		      AND  pb.lifecycle_stage = 'REGISTRATION' AND pb.playbook_type = 'PROGRESSIVE'
+		      AND  t.code = $3
+		    ` + registrationRunOrder + `
+		    LIMIT  1) x ON TRUE`
+
+// maxUTMSources bounds the UTM charts: both keep the busiest sources and fold the
+// rest into OTHER, so they stay readable and add up to the same cohort. Sources are
+// compared lower-cased ("Google" and "google" are one).
+const maxUTMSources = 10
+
+// maxRegions bounds the registrations-by-region chart the same way.
+const maxRegions = 10
+
+// maxTrendRegions is how many regions the registration trend draws as their own lines.
+const maxTrendRegions = 5
+
+// otherLabel is the label of the folded remainder of a capped breakdown. A real
+// value that a visitor named the same is kept apart under its breakdown's own
+// label (realOtherLabel for a UTM source, realOtherRegionLabel for a region), so
+// the two never share a label.
+const (
+	otherLabel           = "OTHER"
+	realOtherLabel       = "OTHER (utm_source)"
+	realOtherRegionLabel = "OTHER (region)"
+)
+
+// foldRemainder keeps the first n rows (the query orders them busiest first) and
+// adds the rest together as OTHER, so a breakdown's size stays bounded. A kept row
+// that is itself named OTHER is relabelled realOther, so it cannot be mistaken
+// for the folded remainder.
+func foldRemainder(rows []domain.CountByLabel, n int, realOther string) []domain.CountByLabel {
+	if len(rows) <= n {
+		return rows
+	}
+	kept := make([]domain.CountByLabel, n, n+1)
+	copy(kept, rows[:n])
+	for i := range kept {
+		if strings.EqualFold(kept[i].Label, otherLabel) {
+			kept[i].Label = realOther
+		}
+	}
+	rest := 0
+	for _, r := range rows[n:] {
+		rest += r.Count
+	}
+	return append(kept, domain.CountByLabel{Label: otherLabel, Count: rest})
+}
+
+// foldQualificationRemainder is foldRemainder for the outcomes per source: the
+// rows after the first n are added together, outcome by outcome, as OTHER.
+func foldQualificationRemainder(rows []domain.UTMQualification, n int) []domain.UTMQualification {
+	if len(rows) <= n {
+		return rows
+	}
+	kept := make([]domain.UTMQualification, n, n+1)
+	copy(kept, rows[:n])
+	for i := range kept {
+		if strings.EqualFold(kept[i].Label, otherLabel) {
+			kept[i].Label = realOtherLabel
+		}
+	}
+	rest := domain.UTMQualification{Label: otherLabel}
+	for _, r := range rows[n:] {
+		rest.Eligible += r.Eligible
+		rest.Monitor += r.Monitor
+		rest.Excluded += r.Excluded
+		rest.NotAssessed += r.NotAssessed
+		rest.Total += r.Total
+	}
+	return append(kept, rest)
+}
+
+// qualifiedByUTM counts eligibility outcomes per utm_source, over each
+// organisation's entry registration only (its earliest, as in the entry-product chart).
+func (r *analyticsRepository) qualifiedByUTM(ctx context.Context, from, to time.Time) ([]domain.UTMQualification, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT COALESCE(LOWER(m.utm_source), 'NOT_RECORDED'),
+		       COUNT(*) FILTER (WHERE x.value_text = 'ELIGIBLE')::INT,
+		       COUNT(*) FILTER (WHERE x.value_text = 'MONITOR')::INT,
+		       COUNT(*) FILTER (WHERE x.value_text = 'EXCLUDED')::INT,
+		       COUNT(*) FILTER (WHERE x.value_text IS NULL
+		                           OR x.value_text NOT IN ('ELIGIBLE', 'MONITOR', 'EXCLUDED'))::INT,
+		       COUNT(*)::INT
+		FROM   plg_org_platform op
+		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
+		`+registrationTaskValue+`
+		WHERE  op.registered_on BETWEEN $1 AND $2
+		  `+entryRegistrationOnly+`
+		GROUP  BY 1 ORDER BY 6 DESC, 1`, from, to, domain.TaskCodeEligibilityOutcome)
+	if err != nil {
+		return nil, fmt.Errorf("analytics qualified by utm: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.UTMQualification{}
+	for rows.Next() {
+		var q domain.UTMQualification
+		if err := rows.Scan(&q.Label, &q.Eligible, &q.Monitor, &q.Excluded, &q.NotAssessed, &q.Total); err != nil {
+			return nil, fmt.Errorf("scan qualified by utm: %w", err)
+		}
+		out = append(out, q)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return foldQualificationRemainder(out, maxUTMSources), nil
+}
+
+func (r *analyticsRepository) countBy(ctx context.Context, q string, from, to time.Time, extra ...any) ([]domain.CountByLabel, error) {
+	rows, err := r.db.Query(ctx, q, append([]any{from, to}, extra...)...)
 	if err != nil {
 		return nil, fmt.Errorf("analytics breakdown: %w", err)
 	}
@@ -140,8 +367,8 @@ func (r *analyticsRepository) countBy(ctx context.Context, q string, from, to ti
 
 // timeSeries runs a (bucket, series, count) query and pivots it onto the shared
 // bucket axis the charts expect.
-func (r *analyticsRepository) timeSeries(ctx context.Context, q string, from, to time.Time) (domain.TimeSeries, error) {
-	rows, err := r.db.Query(ctx, q, from, to)
+func (r *analyticsRepository) timeSeries(ctx context.Context, q string, from, to time.Time, extra ...any) (domain.TimeSeries, error) {
+	rows, err := r.db.Query(ctx, q, append([]any{from, to}, extra...)...)
 	if err != nil {
 		return domain.TimeSeries{}, fmt.Errorf("analytics time series: %w", err)
 	}
@@ -268,6 +495,7 @@ func (r *analyticsRepository) WorkQueue(ctx context.Context, f domain.WorkQueueF
 
 	q := `
 		SELECT w.org_platform_id::TEXT, w.organization_id::TEXT, w.organization_name,
+		       (SELECT o.moesif_company_id FROM plg_organization o WHERE o.id = w.organization_id),
 		       w.product_id::TEXT, w.product_code, w.product_name,
 		       w.lifecycle_stage::TEXT, w.lifecycle_stage_name, w.reason,
 		       w.run_active::INT, w.run_total::INT,
@@ -309,7 +537,7 @@ func (r *analyticsRepository) WorkQueue(ctx context.Context, f domain.WorkQueueF
 			ownerID, ownerEmail, ownerName *string
 			ackID, ackEmail, ackName       *string
 		)
-		if err := rows.Scan(&it.OrgPlatformID, &it.OrganizationID, &it.OrganizationName,
+		if err := rows.Scan(&it.OrgPlatformID, &it.OrganizationID, &it.OrganizationName, &it.MoesifCompanyID,
 			&prodID, &prodCode, &prodName,
 			&it.CurrentStage, &it.StageName, &it.Reason,
 			&it.RunActive, &it.RunTotal,

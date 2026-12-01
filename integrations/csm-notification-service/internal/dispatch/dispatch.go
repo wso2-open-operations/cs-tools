@@ -107,7 +107,7 @@ type escalationDetector interface {
 // already logs their failures and never returns an error to call sites, so
 // there is nothing for this dispatcher to join/propagate for them.
 type slaEngineService interface {
-	RegisterClocks(ctx context.Context, caseID, priority string, createdAt time.Time, caseNumber, wso2CaseID, caseTitle, caseType, product, team string)
+	RegisterClocks(ctx context.Context, caseID, priority string, createdAt time.Time, caseNumber, wso2CaseID, caseTitle, caseType, engagementType, product, team string)
 	ApplyStateEffects(ctx context.Context, caseID, newStatus string)
 	CompleteResponseClock(ctx context.Context, caseID string)
 	// PauseWorkaroundClock is called from handleWorkaroundProvided — the one
@@ -124,7 +124,10 @@ type slaEngineService interface {
 	RecalculateFromEntity(ctx context.Context) error
 	// ReviseClocks is called from handleSeverityChanged — see that method's
 	// own doc comment.
-	ReviseClocks(ctx context.Context, caseID, priority, caseNumber, wso2CaseID, caseTitle, product, team, newType string)
+	ReviseClocks(ctx context.Context, caseID, priority, caseNumber, wso2CaseID, caseTitle, product, team, newType, newEngagementType string)
+	// RegisterIncidentClocks is called from handleIncidentCreated and
+	// handleIncidentPriorityElevated -- see slaengine.Engine's own doc comment.
+	RegisterIncidentClocks(ctx context.Context, incidentID, priority string, createdAt time.Time, number, title, assignmentGroup, service string)
 }
 
 // callSender abstracts notifications.TwilioClient's MakeCall for testability.
@@ -323,10 +326,10 @@ type Dispatcher struct {
 	// state" email (project.reactivated); set via WithACPReactivation. Empty
 	// sends with no CC. Dropped in EMAIL_DEBUG_MODE, like defaultCSMEmailCC.
 	acpReactivationCC []string
-	// acpInternalDomain is the only domain the "Back to Open state" email is
-	// sent to ("@wso2.com" in production; set via WithACPReactivation): it
-	// is an internal notice. Empty means "@wso2.com".
-	acpInternalDomain string
+	// acpInternalDomains are the only domains the "Back to Open state" email
+	// is sent to (ACP_INTERNAL_EMAIL_DOMAINS, set via WithACPReactivation):
+	// it is an internal notice. Empty means "@wso2.com".
+	acpInternalDomains []string
 	// acpReactivationLedger, when set, records the "Back to Open state"
 	// emails already sent (Redis), so a redelivery never sends one twice.
 	acpReactivationLedger ReactivationLedger
@@ -453,11 +456,11 @@ func NewDispatcher(email emailSender, googleChat googleChatSender, call callSend
 }
 
 // WithACPReactivation sets the CC list of the "Back to Open state" email
-// (project.reactivated) and the only domain it may be sent to ("@wso2.com"
-// in production), and returns d for chaining.
-func (d *Dispatcher) WithACPReactivation(cc []string, internalDomain string) *Dispatcher {
+// (project.reactivated) and the only domains it may be sent to ("@wso2.com"
+// when none), and returns d for chaining.
+func (d *Dispatcher) WithACPReactivation(cc []string, internalDomains []string) *Dispatcher {
 	d.acpReactivationCC = cc
-	d.acpInternalDomain = internalDomain
+	d.acpInternalDomains = internalDomains
 	return d
 }
 
@@ -1209,9 +1212,14 @@ func (d *Dispatcher) dispatchByType(ctx context.Context, record eventbus.Record,
 		return d.handleIncidentCreated(ctx, record, env.EntityID, env.Payload)
 	case events.TypeIncidentAssigned:
 		return d.handleIncidentAssigned(ctx, record, env.EntityID, env.Payload)
-	case events.TypeIncidentAcknowledged, events.TypeIncidentPriorityElevated, events.TypeIncidentCommentAdded:
+	case events.TypeIncidentPriorityElevated:
+		// The call-escalation ladder (internal/paging) owns this event; the
+		// dispatcher only registers any SLA clock the raised priority started.
+		d.registerElevatedIncidentClocks(ctx, env.EntityID, env.Payload)
+		return nil
+	case events.TypeIncidentAcknowledged, events.TypeIncidentCommentAdded:
 		// The incident call-escalation ladder (internal/paging) owns
-		// these three; the notification dispatcher reacts to none of them. Same
+		// these two; the notification dispatcher reacts to neither. Same
 		// reasoning as the sla.* case below — erroring here would burn this
 		// consumer's retries and dead-letter a perfectly valid event that
 		// simply is not this consumer's concern.
@@ -1337,7 +1345,7 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 		if err != nil {
 			slog.WarnContext(ctx, "dispatch: case.created createdAt not RFC3339, sla clocks not registered", "caseId", p.CaseID, "createdAt", p.CreatedAt, "err", err)
 		} else {
-			d.slaEngine.RegisterClocks(ctx, p.CaseID, p.Priority, createdAt, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.CaseType, p.Product, p.Team)
+			d.slaEngine.RegisterClocks(ctx, p.CaseID, p.Priority, createdAt, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.CaseType, p.EngagementType, p.Product, p.Team)
 		}
 	}
 
@@ -1545,6 +1553,10 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 			// own case number.
 			return notifications.RenderInternalNoteEmail(p.Name, displayInternalRef(p.WSO2CaseID, p.CaseID), p.CaseTitle, caseComment(), commentLinkFor(caseLink, p.CommentID), caseLink, intendedFor)
 		}
+		if isAnnouncementCaseType(p.CaseType) {
+			// An announcement's author is not shown to its project contacts.
+			return notifications.RenderAnnouncementCommentAddedEmail(displayCaseRef(p.CaseNumber, p.CaseID), p.CaseTitle, caseComment(), commentLinkFor(caseLink, p.CommentID), caseLink, intendedFor)
+		}
 		return notifications.RenderCommentAddedEmail(p.Name, displayCaseRef(p.CaseNumber, p.CaseID), p.CaseTitle, caseComment(), commentLinkFor(caseLink, p.CommentID), caseLink, intendedFor)
 	})
 	if record.NoMoreRetries {
@@ -1565,10 +1577,11 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 // others (errors.Join, same as sendBreachAlert), each logged individually.
 //
 // One exception: isMigrationEngagementComment (case type "engagement",
-// engagement type "migration") routes to chataudience.Migration instead of
-// calling chataudience.Resolve at all — a migration engagement's frustration
-// alert always goes to the Migration audience alone, never the case's own
-// team/Incident Monitor, by explicit product direction.
+// engagement type "migration") ALSO adds chataudience.Migration on top of
+// chataudience.Resolve's own decision — a migration engagement's frustration
+// alert goes to both the case's own team/Incident Monitor (plus any
+// Onboarding/Evaluation/Americas/weekend overlay) and the Migration
+// audience, by explicit product direction.
 //
 // Deliberately best-effort and entirely independent of handleCommentAdded's
 // own email-sending return value: a failure here (entity-service's role
@@ -1645,16 +1658,24 @@ func (d *Dispatcher) checkFrustration(ctx context.Context, record eventbus.Recor
 	}
 
 	caseLink := d.links.CSMLink(p.CaseID)
-	var audiences []string
+	audiences := chataudience.Resolve(p.Team, p.IsEvaluationAccount, p.ProjectOnboardingStatus, d.clock(), d.googleChat.HasAudienceSpace)
 	if isMigrationEngagementComment(p) {
-		// A migration engagement's frustration alert goes to the Migration
-		// audience instead of the usual team/Incident Monitor routing --
-		// the one case this routes by engagement type rather than by team,
-		// so it replaces chataudience.Resolve's decision entirely rather
-		// than adding to it.
-		audiences = []string{chataudience.Migration}
-	} else {
-		audiences = chataudience.Resolve(p.Team, p.IsEvaluationAccount, p.ProjectOnboardingStatus, d.clock(), d.googleChat.HasAudienceSpace)
+		// A migration engagement's frustration alert ALSO goes to the
+		// Migration audience, on top of whatever chataudience.Resolve
+		// already decided (the case's own team/Incident Monitor, plus any
+		// Onboarding/Evaluation/Americas/weekend overlay) -- by explicit
+		// product direction, both the team actually working the case and
+		// whoever is watching migration engagements should see the alert.
+		found := false
+		for _, a := range audiences {
+			if a == chataudience.Migration {
+				found = true
+				break
+			}
+		}
+		if !found {
+			audiences = append(audiences, chataudience.Migration)
+		}
 	}
 	for _, audience := range audiences {
 		if err := d.googleChat.SendFrustrationAlert(ctx, audience, p.CaseNumber, p.WSO2CaseID, p.Product, result.Reason, result.FrustratedLevel, caseLink); err != nil {
@@ -1726,7 +1747,9 @@ func (d *Dispatcher) handleStatusChanged(ctx context.Context, record eventbus.Re
 // publishing: the audience comes from an approval group or a project's
 // contacts, and the subject reproduces ServiceNow's per-branch wording
 // verbatim. Re-deriving either here would mean maintaining a second copy of
-// logic that only exists to match a system being decommissioned.
+// logic that only exists to match a system being decommissioned. Only the
+// subject's "[WSO2 Support]" prefix is changed, to the configured company name
+// (crSubject).
 //
 // It also does not use groupByLink. That splits a case's recipients by which
 // portal each should be linked to, and needs a caseID to do it — a change
@@ -1801,7 +1824,7 @@ func (d *Dispatcher) handleCRApprovalRequested(ctx context.Context, record event
 	if p.Audience == crAudienceCustomer {
 		to, bcc = []string{d.email.FromAddress()}, recipients
 	}
-	if err := d.email.SendEmail(ctx, to, nil, bcc, nil, p.Subject, body, nil); err != nil {
+	if err := d.email.SendEmail(ctx, to, nil, bcc, nil, crSubject(p.Subject), body, nil); err != nil {
 		return fmt.Errorf("dispatch: send CR approval notice for %s: %w", p.ChangeRequestID, err)
 	}
 	slog.InfoContext(ctx, "dispatch: CR approval notice sent",
@@ -1950,7 +1973,7 @@ func (d *Dispatcher) handleCaseTypeChanged(ctx context.Context, raw json.RawMess
 		return fmt.Errorf("dispatch: decode case.type_changed payload: %w", err)
 	}
 	if d.slaEngine != nil {
-		d.slaEngine.ReviseClocks(ctx, p.CaseID, p.Priority, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.Product, p.Team, p.NewType)
+		d.slaEngine.ReviseClocks(ctx, p.CaseID, p.Priority, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.Product, p.Team, p.NewType, p.NewEngagementType)
 	}
 	return nil
 }
@@ -2034,7 +2057,7 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 	// indefinitely. ReviseClocks re-syncs all three clock types with
 	// entity-service's current, post-revision state.
 	if d.slaEngine != nil {
-		d.slaEngine.ReviseClocks(ctx, p.CaseID, p.NewSeverity, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.Product, p.Team, "")
+		d.slaEngine.ReviseClocks(ctx, p.CaseID, p.NewSeverity, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.Product, p.Team, "", "")
 	}
 
 	// Registered before anything is claimed (see handleCaseCreated).
@@ -2117,6 +2140,12 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 	}
 
 	return errors.Join(errs...)
+}
+
+// isAnnouncementCaseType reports whether caseType is an announcement
+// (case-insensitive, trimmed). An empty or unknown value is not.
+func isAnnouncementCaseType(caseType string) bool {
+	return strings.EqualFold(strings.TrimSpace(caseType), "ANNOUNCEMENT")
 }
 
 // groupByLink resolves each recipient's own case link (see
@@ -2349,7 +2378,23 @@ func displayInternalRef(wso2CaseID, caseID string) string {
 // carry one) — still a valid, if less descriptive, subject rather than a
 // missing one.
 func subjectLine(wso2CaseID, caseNumber, caseID, title string) string {
-	return fmt.Sprintf("[WSO2 Support] (%s/%s) %s", displayInternalRef(wso2CaseID, caseID), displayCaseRef(caseNumber, caseID), title)
+	return fmt.Sprintf("[%s Support] (%s/%s) %s", notifications.CompanyName(), displayInternalRef(wso2CaseID, caseID), displayCaseRef(caseNumber, caseID), title)
+}
+
+// crFlowSubjectPrefix is the prefix csm-flow-service writes at the start of
+// every change request subject it renders.
+const crFlowSubjectPrefix = "[WSO2 Support]"
+
+// crSubject is a change request notice's subject as the flow rendered it, with
+// its crFlowSubjectPrefix naming the configured company instead, the same
+// prefix subjectLine builds for a case email. The rest of the subject is the
+// flow's own wording and is sent unchanged, as is a subject without the prefix.
+func crSubject(subject string) string {
+	rest, ok := strings.CutPrefix(subject, crFlowSubjectPrefix)
+	if !ok {
+		return subject
+	}
+	return "[" + notifications.CompanyName() + " Support]" + rest
 }
 
 // maskPhone redacts all but the last 4 characters of an E.164 phone number
@@ -2615,6 +2660,15 @@ func (d *Dispatcher) handleIncidentCreated(ctx context.Context, record eventbus.
 		}
 	}
 
+	// After the call and the card: registration reads each clock from
+	// entity-service (with a short retry when none is found, the usual case
+	// for an incident outside the SLA policies), and that must not delay the
+	// page. Best effort and idempotent, so a redelivered record re-registering
+	// is harmless.
+	if d.slaEngine != nil {
+		d.slaEngine.RegisterIncidentClocks(ctx, incidentID, p.Priority, incidentEventTime(p.ReportedAt), p.Number, p.Title, p.Team, p.Service)
+	}
+
 	// endRecord runs exactly once per call, as in handleCaseCreated.
 	safeToRelease := endRecord(len(errs) > 0)
 	if record.NoMoreRetries || safeToRelease {
@@ -2622,6 +2676,35 @@ func (d *Dispatcher) handleIncidentCreated(ctx context.Context, record eventbus.
 		d.forget(chatKey)
 	}
 	return errors.Join(errs...)
+}
+
+// registerElevatedIncidentClocks registers the SLA clocks of an incident
+// whose priority was raised: entity-service's incident SLA policy starts on
+// Critical/High, so the raise may have started one. Best effort and never an
+// error -- the event belongs to the paging ladder, and a clock already
+// registered is left as it is (SetClock keeps the same incarnation's tiers).
+// The event carries no service, so the SLA card of a clock first registered
+// here shows none.
+func (d *Dispatcher) registerElevatedIncidentClocks(ctx context.Context, incidentID string, raw json.RawMessage) {
+	if d.slaEngine == nil {
+		return
+	}
+	var p events.IncidentPriorityElevatedPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		slog.WarnContext(ctx, "dispatch: incident.priority_elevated payload not decodable, sla clocks not registered", "incidentId", incidentID, "err", err)
+		return
+	}
+	d.slaEngine.RegisterIncidentClocks(ctx, incidentID, p.NewPriority, incidentEventTime(p.ElevatedAt), p.Number, p.Title, p.Team, "")
+}
+
+// incidentEventTime parses an incident event's RFC 3339 timestamp, falling
+// back to now: it only stands in for a clock's start when entity-service
+// reports none, which a registered clock always has.
+func incidentEventTime(s string) time.Time {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t
+	}
+	return time.Now()
 }
 
 // handleIncidentAssigned posts the "Incident Acknowledged." reply in the incident's Chat thread.
@@ -2746,7 +2829,7 @@ func (d *Dispatcher) handleCRPlanDateNotice(ctx context.Context, record eventbus
 	if p.Audience == crAudienceCustomer {
 		to, bcc = []string{d.email.FromAddress()}, recipients
 	}
-	if err := d.email.SendEmail(ctx, to, nil, bcc, nil, p.Subject, body, inlineAttachments(images)); err != nil {
+	if err := d.email.SendEmail(ctx, to, nil, bcc, nil, crSubject(p.Subject), body, inlineAttachments(images)); err != nil {
 		return fmt.Errorf("dispatch: send plan date notice for %s: %w", p.ChangeRequestID, err)
 	}
 	slog.InfoContext(ctx, "dispatch: plan date notice sent",
@@ -3027,7 +3110,7 @@ func (d *Dispatcher) handleProjectContactInvited(ctx context.Context, record eve
 
 // invitationSubject is the subject of the new and existing-account invitations.
 func invitationSubject(projectName string) string {
-	return "Invitation To Use WSO2 Support for " + projectName
+	return "Invitation To Use " + notifications.CompanyName() + " Support for " + projectName
 }
 
 // handleProjectContactRegistered sends the Welcome email after a contact's
@@ -3116,7 +3199,7 @@ func (d *Dispatcher) handleProjectContactRegistered(ctx context.Context, record 
 		PortalURL:   d.onboarding.PortalURL,
 		IntendedFor: intendedFor,
 	})
-	subject := "Welcome to WSO2 Support for " + projectName
+	subject := "Welcome to " + notifications.CompanyName() + " Support for " + projectName
 	if err := d.onboarding.Email.SendEmailFrom(ctx, d.onboarding.EmailFrom, to, nil, nil, d.onboarding.ReplyTo, subject, body, nil); err != nil {
 		return fail(fmt.Errorf("dispatch: send welcome email for membership %s: %w", p.MembershipSfID, err))
 	}

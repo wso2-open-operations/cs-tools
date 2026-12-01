@@ -66,12 +66,14 @@ type AccountRow struct {
 	SreTeamName                 *string
 	HasAgent                    *bool
 	HasKbReferences             *bool
-	// HasPartner approximates ServiceNow's primary partner: any partner link in
-	// account_relationship (there is no "primary" marker).
-	HasPartner bool
-	CreatedOn  time.Time
-	CreatedBy  string
-	UpdatedOn  time.Time
+	// LifeCycle is account.life_cycle (Salesforce's account status:
+	// Customer, Prospect, ...).
+	LifeCycle *string
+	// HasPrimaryPartner is whether account.primary_partner_sf_id is set.
+	HasPrimaryPartner bool
+	CreatedOn         time.Time
+	CreatedBy         string
+	UpdatedOn         time.Time
 	// Health is set only by a SearchAccounts call whose filters asked for the
 	// health summary (see AccountHealthRow); nil on every other path.
 	Health *AccountHealthRow
@@ -151,9 +153,7 @@ const accountSelectColumns = `
 	csm.id, COALESCE(csm.name, NULLIF(TRIM(CONCAT_WS(' ', csm.first_name, csm.last_name)), '')), csm.email,
 	cre.id, cre.name, sre.id, sre.name,
 	a.ai_gen_response_enabled, a.smart_knowledge_base_suggestions_enabled,
-	EXISTS (SELECT 1 FROM account_relationship ar
-	         WHERE (ar.to_account_id = a.id AND NOT ar.is_reverse_relationship AND ar.relationship_label = '` + relationshipLabelPartnerOf + `')
-	            OR (ar.from_account_id = a.id AND ar.is_reverse_relationship AND ar.relationship_label = '` + relationshipLabelCustomerOf + `')),
+	a.life_cycle, a.primary_partner_sf_id IS NOT NULL,
 	a.created_on, a.created_by, a.updated_on`
 
 // accountLeftJoins is every join accountSelectColumns and the search filters
@@ -182,7 +182,7 @@ func accountRowScanDests(a *AccountRow) []any {
 		&a.RenewalAccountManagerID, &a.RenewalAccountManagerName, &a.RenewalAccountManagerEmail,
 		&a.CustomerSuccessManagerID, &a.CustomerSuccessManagerName, &a.CustomerSuccessManagerEmail,
 		&a.CreTeamID, &a.CreTeamName, &a.SreTeamID, &a.SreTeamName,
-		&a.HasAgent, &a.HasKbReferences, &a.HasPartner,
+		&a.HasAgent, &a.HasKbReferences, &a.LifeCycle, &a.HasPrimaryPartner,
 		&a.CreatedOn, &a.CreatedBy, &a.UpdatedOn,
 	}
 }
@@ -335,7 +335,9 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 		row.AccountManagerID, row.ActivationDate, row.LostDate, row.LostReason,
 		row.CustomerSuccessManagerID, row.SecondaryTechnicalOwnerID, row.RenewalAccountManagerID,
 		row.AccountVertical, row.LostReasonCategory, row.DeactivationDate,
+		row.PrimaryPartnerSfID,
 		row.KeepExistingPhone,
+		row.KeepCustomerSuccessManager, row.KeepSecondaryTechnicalOwner, row.KeepRenewalAccountManager,
 	}
 	_, n, err := updateOneBySfID(ctx, q, updateAccountBySfIDQuery, "account", row.SfID, args...)
 	if err != nil {
@@ -356,7 +358,7 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 		linked = tag.RowsAffected()
 	}
 	if n == 0 && linked == 0 {
-		if _, err := q.Exec(ctx, insertAccountFromSalesforceQuery, args[:30]...); err != nil {
+		if _, err := q.Exec(ctx, insertAccountFromSalesforceQuery, args[:31]...); err != nil {
 			return fmt.Errorf("upsert account from salesforce: insert: %w", err)
 		}
 	}
@@ -378,14 +380,16 @@ func lockAccountSfID(ctx context.Context, q querier, sfID string) error {
 
 // updateAccountFromSalesforceQuery is completed with a WHERE clause by
 // upsertAccountFromSalesforce; its parameters match
-// insertAccountFromSalesforceQuery plus $31 (keep the existing phone).
+// insertAccountFromSalesforceQuery plus $32 (keep the existing phone) and
+// $33-$35 (keep the stored customer success manager, secondary technical
+// owner, renewal manager).
 //
-// $25-$30 are the SE-1 columns (customer success manager, secondary
-// technical owner, renewal manager, account vertical, lost reason category,
-// deactivation date). Sales Entity does not send them yet, so they are
-// COALESCEd with the stored value rather than assigned: a NULL keeps what the
-// ServiceNow sync loaded. Switch them to plain assignment once SE-1 is
-// deployed, so a value cleared in Salesforce clears here too.
+// $25-$30 (customer success manager, secondary technical owner, renewal
+// manager, account vertical, lost reason category, deactivation date) are
+// plain assignments like the rest: Sales Entity sends them, so a value cleared
+// in Salesforce (NULL) clears the column. The exception is the three person
+// columns: an email CSM cannot resolve to a user also arrives as NULL, so the
+// service sets $33-$35 and the stored value is kept; only an empty email clears.
 //
 // number keeps its stored value: it is NOT NULL, so the COALESCE always
 // picks account.number (ServiceNow's "ACC" auto-number, or the Salesforce Id
@@ -400,7 +404,7 @@ const updateAccountFromSalesforceQuery = `
 		industry = $5,
 		region = $6,
 		global_pod = $7,
-		phone = CASE WHEN $31 THEN account.phone ELSE $8 END,
+		phone = CASE WHEN $32 THEN account.phone ELSE $8 END,
 		sales_region = $9,
 		sub_region = $10,
 		life_cycle = $11,
@@ -417,12 +421,13 @@ const updateAccountFromSalesforceQuery = `
 		activation_date = $22,
 		lost_date = $23,
 		lost_reason = $24,
-		customer_success_manager_id = COALESCE($25, account.customer_success_manager_id),
-		secondary_technical_owner_id = COALESCE($26, account.secondary_technical_owner_id),
-		renewal_account_manager_id = COALESCE($27, account.renewal_account_manager_id),
-		account_vertical = COALESCE($28, account.account_vertical),
-		lost_reason_category = COALESCE($29, account.lost_reason_category),
-		deactivation_date = COALESCE($30, account.deactivation_date),
+		customer_success_manager_id = CASE WHEN $33::boolean THEN account.customer_success_manager_id ELSE $25 END,
+		secondary_technical_owner_id = CASE WHEN $34::boolean THEN account.secondary_technical_owner_id ELSE $26 END,
+		renewal_account_manager_id = CASE WHEN $35::boolean THEN account.renewal_account_manager_id ELSE $27 END,
+		account_vertical = $28,
+		lost_reason_category = $29,
+		deactivation_date = $30,
+		primary_partner_sf_id = $31,
 		deleted_on = NULL,
 		updated_on = now(),
 		updated_by = $1,
@@ -453,6 +458,7 @@ const insertAccountFromSalesforceQuery = `
 		account_manager_id, activation_date, lost_date, lost_reason,
 		customer_success_manager_id, secondary_technical_owner_id, renewal_account_manager_id,
 		account_vertical, lost_reason_category, deactivation_date,
+		primary_partner_sf_id,
 		sync_time_stamp
 	) VALUES (
 		gen_random_uuid(), now(), now(), $1, $1,
@@ -463,6 +469,7 @@ const insertAccountFromSalesforceQuery = `
 		$21, $22, $23, $24,
 		$25, $26, $27,
 		$28, $29, $30,
+		$31,
 		now()
 	)`
 

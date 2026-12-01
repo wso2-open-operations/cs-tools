@@ -67,15 +67,22 @@ declare global {
        */
       CSM_PORTAL_APP_NAME?: string;
       /**
-       * Optional. Header and tab-icon logo for the light colour scheme — a
+       * Optional. Company named in the sidebar footer's copyright line.
+       * Defaults to "WSO2 LLC" when unset — see `appearanceConfig.ts`'s
+       * `companyName`.
+       */
+      CSM_PORTAL_COMPANY_NAME?: string;
+      /**
+       * Optional. Header and tab-icon logo for the light colour scheme, and
+       * the avatar of every lifecycle row in a case's activity feed — a
        * path under `public/` or an absolute URL. Also used for dark mode when
        * `CSM_PORTAL_LOGO_DARK_MODE_URL` is unset. Defaults to "/logo-dark.svg"
        * — see `appearanceConfig.ts`'s `logoLightModeUrl`.
        */
       CSM_PORTAL_LOGO_LIGHT_MODE_URL?: string;
       /**
-       * Optional. Header and tab-icon logo for the dark colour scheme.
-       * Defaults to "/logo-white.svg" — see `appearanceConfig.ts`'s
+       * Optional. Header, tab-icon and lifecycle-row logo for the dark colour
+       * scheme. Defaults to "/logo-white.svg" — see `appearanceConfig.ts`'s
        * `logoDarkModeUrl`.
        */
       CSM_PORTAL_LOGO_DARK_MODE_URL?: string;
@@ -95,6 +102,12 @@ declare global {
       CSM_PORTAL_MAINTENANCE_BANNER_ACTION_LABEL?: string;
       CSM_PORTAL_MAINTENANCE_BANNER_ACTION_URL?: string;
       CSM_PORTAL_CHATBOT_WEBSOCKET_URL?: string;
+      /**
+       * Destination for the avatar menu's "Report an issue" control
+       * (UserProfile.tsx). Optional; unset hides the control entirely
+       * rather than offering a link with nowhere to go.
+       */
+      CSM_PORTAL_REPORT_ISSUE_URL?: string;
       CSM_PORTAL_FLOATING_NOVERA_ENABLED?: boolean;
       /** Legacy single banner: gates CSM_PORTAL_TOP_BANNER_HTML when it is a string. */
       CSM_PORTAL_TOP_BANNER_ENABLED?: boolean;

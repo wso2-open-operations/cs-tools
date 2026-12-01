@@ -5,7 +5,6 @@ import {
   Chip,
   FormControlLabel,
   Grid,
-  MenuItem,
   Stack,
   Switch,
   Table,
@@ -22,28 +21,30 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 
-import { useAcknowledge, useProducts, useRegistrations } from "@features/plg/api/hooks";
-import { EmptyState, ErrorBlock, LoadingBlock, PageHeader, StatusChip } from "@features/plg/components/common";
+import { useAcknowledge, useRegistrations } from "@features/plg/api/hooks";
+import type { RegistrationItem } from "@features/plg/api/types";
+import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
+import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
 import { formatDate, formatRelative } from "@features/plg/utils/format";
-import { selectLabelProps } from "@features/plg/components/selectLabelProps";
 
 const PAGE_SIZE = 25;
 
 /**
- * New registrations.
+ * New registrations, one row per organisation with a chip per platform.
  *
  * "New" is the absence of an acknowledgement, not a status somebody has to
- * remember to change: a pairing leaves this list the moment an engineer claims
- * it. Acknowledging also assigns the organisation's owner if it has none, since
+ * remember to change: a registration leaves this list the moment an engineer
+ * claims it. Acknowledging a row claims each of its unacknowledged
+ * registrations, and assigns the organisation's owner if it has none, since
  * ownership is per customer.
  */
 export default function NewRegistrationsPage() {
   const navigate = useNavigate();
-  const { data: products } = useProducts();
   const acknowledge = useAcknowledge();
+  const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  const [acknowledgeFailure, setAcknowledgeFailure] = useState<Error | null>(null);
 
   const [unacknowledgedOnly, setUnacknowledgedOnly] = useState(true);
-  const [productCode, setProductCode] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
 
@@ -52,14 +53,42 @@ export default function NewRegistrationsPage() {
       unacknowledgedOnly,
       filters: {
         query: query.trim() || undefined,
-        productCodes: productCode ? [productCode] : undefined,
       },
       pagination: { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
     }),
-    [unacknowledgedOnly, query, productCode, page],
+    [unacknowledgedOnly, query, page],
   );
 
   const { data, isPending, error } = useRegistrations(request);
+
+  const openOrganization = (item: RegistrationItem) =>
+    navigate(`/plg/organizations/${encodeURIComponent(item.moesifCompanyId ?? item.organizationId)}`);
+
+  // One call per registration: the route claims a single pairing. Every platform
+  // is attempted even if an earlier one fails, so a failure leaves as few
+  // half-claimed rows as possible; the failures are named in one message. Each
+  // successful claim already refreshes the lists (useAcknowledge), so a
+  // half-claimed row shows its remaining platforms as still new.
+  const acknowledgeAll = async (item: RegistrationItem) => {
+    setAcknowledging(item.organizationId);
+    setAcknowledgeFailure(null);
+    const failed: { name: string; error: unknown }[] = [];
+    for (const p of item.platforms.filter((p) => p.isNew)) {
+      try {
+        await acknowledge.mutateAsync({ orgPlatformId: p.orgPlatformId });
+      } catch (e) {
+        failed.push({ name: p.product.name, error: e });
+      }
+    }
+    if (failed.length > 0) {
+      // The first failure's own message says why (a refusal, a conflict, a rate limit).
+      const reason = failed.map((f) => f.error).find((e): e is Error => e instanceof Error && !!e.message)?.message;
+      setAcknowledgeFailure(
+        new Error(`Could not acknowledge ${failed.map((f) => f.name).join(", ")}: ${reason ?? "unknown error"}`),
+      );
+    }
+    setAcknowledging(null);
+  };
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column" }}>
@@ -78,34 +107,13 @@ export default function NewRegistrationsPage() {
             <TextField
               fullWidth
               size="small"
-              label="Search by organisation or email"
+              label="Search by organisation id"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setPage(0);
               }}
             />
-          </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-            <TextField
-              select
-              {...selectLabelProps(productCode)}
-              fullWidth
-              size="small"
-              label="Platform"
-              value={productCode}
-              onChange={(e) => {
-                setProductCode(e.target.value);
-                setPage(0);
-              }}
-            >
-              <MenuItem value="">All platforms</MenuItem>
-              {(products ?? []).map((p) => (
-                <MenuItem key={p.code} value={p.code}>
-                  {p.name}
-                </MenuItem>
-              ))}
-            </TextField>
           </Grid>
           <Grid size={{ xs: 12, sm: 6, md: 5 }}>
             <FormControlLabel
@@ -125,7 +133,7 @@ export default function NewRegistrationsPage() {
       </Card>
 
       {error ? <ErrorBlock error={error} /> : null}
-      {acknowledge.error ? <ErrorBlock error={acknowledge.error} /> : null}
+      {acknowledgeFailure ? <ErrorBlock error={acknowledgeFailure} /> : null}
       {isPending && !data ? <LoadingBlock height={360} /> : null}
 
       {data ? (
@@ -135,28 +143,37 @@ export default function NewRegistrationsPage() {
               <TableHead>
                 <TableRow>
                   <TableCell>Organisation</TableCell>
-                  <TableCell>Platform</TableCell>
+                  <TableCell>Entry Vector</TableCell>
                   <TableCell>Registered</TableCell>
-                  <TableCell>Stage</TableCell>
                   <TableCell align="right">Action</TableCell>
+                  <TableCell padding="checkbox" aria-label="Reveal" />
                 </TableRow>
               </TableHead>
               <TableBody>
                 {data.registrations.map((item) => (
-                  <TableRow key={item.orgPlatformId} hover>
-                    <TableCell
-                      sx={{ cursor: "pointer" }}
-                      onClick={() => navigate(`/plg/organizations/${item.organizationId}/${item.product.code}`)}
-                    >
-                      <Typography variant="body2" fontWeight={600}>
-                        {item.organizationName}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {item.registeredEmail}
-                      </Typography>
+                  <TableRow key={item.organizationId} hover>
+                    <TableCell sx={{ cursor: "pointer" }} onClick={() => openOrganization(item)}>
+                      <Stack>
+                        <CompanyName
+                          organizationId={item.organizationId}
+                          companyId={item.moesifCompanyId}
+                          fontWeight={600}
+                        />
+                        <MaskedEmail organizationId={item.organizationId} />
+                      </Stack>
                     </TableCell>
                     <TableCell>
-                      <Chip size="small" variant="outlined" label={item.product.name} />
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                        {item.platforms.map((p) => (
+                          <Chip
+                            key={p.orgPlatformId}
+                            size="small"
+                            variant="outlined"
+                            label={p.product.name}
+                            sx={{ fontWeight: 600 }}
+                          />
+                        ))}
+                      </Stack>
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2">{formatDate(item.registeredOn)}</Typography>
@@ -164,28 +181,23 @@ export default function NewRegistrationsPage() {
                         {formatRelative(item.registeredOn)}
                       </Typography>
                     </TableCell>
-                    <TableCell>
-                      <StatusChip value={item.lifecycleStage} kind="lifecycle" />
-                    </TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={1} justifyContent="flex-end">
                         <Button
                           size="small"
                           variant="contained"
-                          disabled={acknowledge.isPending}
-                          onClick={() => acknowledge.mutate({ orgPlatformId: item.orgPlatformId })}
+                          disabled={acknowledging !== null || !item.platforms.some((p) => p.isNew)}
+                          onClick={() => void acknowledgeAll(item)}
                         >
                           Acknowledge
                         </Button>
-                        <Button
-                          size="small"
-                          onClick={() =>
-                            navigate(`/plg/organizations/${item.organizationId}/${item.product.code}`)
-                          }
-                        >
+                        <Button size="small" onClick={() => openOrganization(item)}>
                           Open
                         </Button>
                       </Stack>
+                    </TableCell>
+                    <TableCell padding="checkbox">
+                      <RevealButton organizationId={item.organizationId} />
                     </TableCell>
                   </TableRow>
                 ))}

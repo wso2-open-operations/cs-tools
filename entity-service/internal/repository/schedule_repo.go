@@ -96,9 +96,10 @@ type ScheduleRepository interface {
 	DeleteAbsence(ctx context.Context, id, actorEmail string, note *string) error
 	// DeleteAbsenceKind removes a kind a lead added. The catalogue's own kinds
 	// are refused, and so is one still in use. With allowedFamilies, only a
-	// kind of one of those families may go: a shared kind (no family) or
-	// another family's is refused.
-	DeleteAbsenceKind(ctx context.Context, code, actorEmail string, allowedFamilies []string) error
+	// kind of one of those families may go, plus a shared kind (no family)
+	// when allowShared; another family's is refused. Nil allowedFamilies
+	// allows any custom kind.
+	DeleteAbsenceKind(ctx context.Context, code, actorEmail string, allowedFamilies []string, allowShared bool) error
 	// CreateAbsenceKind adds a kind to the catalogue under the given code: for
 	// one family when family is set, else shared by all. A code already taken
 	// is a ConflictError.
@@ -606,6 +607,8 @@ func absenceOn(exists, day string) string {
 // reminder. Leave and "excluded from rota" still count, and so does an
 // allocation that moves its person to another team (Brazil rotation,
 // Migration), with absenceOn's same exception for the team it moved them to.
+// So does the Public holiday tag (PH, migration 0283): it takes its person off
+// the rota that day, so they must not be reminded of a turn on it.
 // A moving tag whose destination is not set (no team matched when 0202 set
 // it, or the team was deleted: ON DELETE SET NULL) still counts as away: it is
 // told apart by works_rota_there, shows_as_shift_code or its built-in code,
@@ -618,7 +621,7 @@ func reminderAbsenceOn(day string) string {
 		          AND k.moves_to_team_key IS NULL
 		          AND NOT k.works_rota_there
 		          AND k.shows_as_shift_code IS NULL
-		          AND k.code NOT IN ('ALLO_BR', 'MIGRATION'))`)
+		          AND k.code NOT IN ('ALLO_BR', 'MIGRATION', 'PH'))`)
 }
 
 // awayOn is the shared body of absenceOn and reminderAbsenceOn; also is a
@@ -2386,7 +2389,7 @@ func (r *scheduleRepository) DeleteAbsence(ctx context.Context, id, actorEmail s
 // many absences use it, rather than retired quietly: a retired kind drops out
 // of the catalogue, and the absences marked with it would lose their label
 // and colour on every page that draws them.
-func (r *scheduleRepository) DeleteAbsenceKind(ctx context.Context, code, actorEmail string, allowedFamilies []string) error {
+func (r *scheduleRepository) DeleteAbsenceKind(ctx context.Context, code, actorEmail string, allowedFamilies []string, allowShared bool) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin delete absence kind: %w", err)
@@ -2412,8 +2415,13 @@ func (r *scheduleRepository) DeleteAbsenceKind(ctx context.Context, code, actorE
 	if builtIn {
 		return &apierror.ForbiddenError{Msg: "a built-in tag cannot be deleted; only tags added from the portal can"}
 	}
-	if allowedFamilies != nil && (family == nil || !hasFold(allowedFamilies, *family)) {
-		return &apierror.ForbiddenError{Msg: "you can only delete your own family's tags; this tag is shared or another family's"}
+	if allowedFamilies != nil {
+		switch {
+		case family == nil && !allowShared:
+			return &apierror.ForbiddenError{Msg: "this tag is shared by every family; only a rota admin or a portal admin can delete it"}
+		case family != nil && !hasFold(allowedFamilies, *family):
+			return &apierror.ForbiddenError{Msg: fmt.Sprintf("this tag is %s's; you can only delete your own family's tags", *family)}
+		}
 	}
 	var inUse int
 	if err := tx.QueryRow(ctx,

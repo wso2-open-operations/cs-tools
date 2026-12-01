@@ -627,6 +627,7 @@ type mockEntityProjectClient struct {
 	getProjectFn            func(ctx context.Context, id string) ([]byte, error)
 	getProjectMetadataFn    func(ctx context.Context, id string) ([]byte, error)
 	searchProjectsFn        func(ctx context.Context, body []byte) ([]byte, error)
+	aggregateProjectsFn     func(ctx context.Context, body []byte) ([]byte, error)
 	searchProjectContactsFn func(ctx context.Context, projectID string, body []byte) ([]byte, error)
 	getProjectContactFn     func(ctx context.Context, projectID, contactID string) ([]byte, error)
 	updateProjectFn         func(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -656,6 +657,13 @@ func (m *mockEntityProjectClient) GetProjectMetadata(ctx context.Context, id str
 func (m *mockEntityProjectClient) SearchProjects(ctx context.Context, body []byte) ([]byte, error) {
 	if m.searchProjectsFn != nil {
 		return m.searchProjectsFn(ctx, body)
+	}
+	return []byte(`{}`), nil
+}
+
+func (m *mockEntityProjectClient) AggregateProjects(ctx context.Context, body []byte) ([]byte, error) {
+	if m.aggregateProjectsFn != nil {
+		return m.aggregateProjectsFn(ctx, body)
 	}
 	return []byte(`{}`), nil
 }
@@ -1412,4 +1420,49 @@ func (m *mockEntityCommentClient) DeleteComment(ctx context.Context, id string) 
 		return m.deleteCommentFn(ctx, id)
 	}
 	return nil, nil
+}
+
+// ----- mockEntityAlertMuteRuleClient -----
+
+type mockEntityAlertMuteRuleClient struct {
+	searchFn func(ctx context.Context, body []byte) ([]byte, error)
+	getFn    func(ctx context.Context, id string) ([]byte, error)
+	createFn func(ctx context.Context, body []byte) ([]byte, error)
+	patchFn  func(ctx context.Context, id string, body []byte) ([]byte, error)
+	deleteFn func(ctx context.Context, id string) error
+}
+
+func (m *mockEntityAlertMuteRuleClient) SearchAlertMuteRules(ctx context.Context, body []byte) ([]byte, error) {
+	if m.searchFn != nil {
+		return m.searchFn(ctx, body)
+	}
+	return []byte(`{"alertMuteRules":[],"total":0,"offset":0,"limit":20}`), nil
+}
+
+func (m *mockEntityAlertMuteRuleClient) GetAlertMuteRule(ctx context.Context, id string) ([]byte, error) {
+	if m.getFn != nil {
+		return m.getFn(ctx, id)
+	}
+	return []byte(`{"id":"` + id + `"}`), nil
+}
+
+func (m *mockEntityAlertMuteRuleClient) CreateAlertMuteRule(ctx context.Context, body []byte) ([]byte, error) {
+	if m.createFn != nil {
+		return m.createFn(ctx, body)
+	}
+	return []byte(`{"id":"11111111-1111-1111-1111-111111111111","number":"AMR0000001"}`), nil
+}
+
+func (m *mockEntityAlertMuteRuleClient) PatchAlertMuteRule(ctx context.Context, id string, body []byte) ([]byte, error) {
+	if m.patchFn != nil {
+		return m.patchFn(ctx, id, body)
+	}
+	return []byte(`{"id":"` + id + `"}`), nil
+}
+
+func (m *mockEntityAlertMuteRuleClient) DeleteAlertMuteRule(ctx context.Context, id string) error {
+	if m.deleteFn != nil {
+		return m.deleteFn(ctx, id)
+	}
+	return nil
 }

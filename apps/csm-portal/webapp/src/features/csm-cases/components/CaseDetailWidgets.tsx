@@ -14,6 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import TechnicalTeamBadge from "@components/TechnicalTeamBadge";
+import { stripStaffNameMarker } from "@utils/staffNameMarker";
 import { AttachmentDownloadBar, AttachmentDownloadButton } from "@features/csm-cases/components/AttachmentDownloadProgress";
 import {
   Box,
@@ -67,7 +69,7 @@ import {
 import { Link as RouterLink } from "react-router";
 import { formatBytes } from "@utils/formatBytes";
 import DirectoryEntityChip from "@features/csm-admin/components/DirectoryEntityChip";
-import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
+import { useSearchUsersByName } from "@api/useSearchUsersByName";
 import { userLabel } from "@features/csm-operations/utils/incidentFormOptions";
 import AttachmentPreviewDialog from "@features/csm-cases/components/AttachmentPreviewDialog";
 import {
@@ -656,11 +658,20 @@ export type WatchedEntityKind = keyof typeof WATCH_LIST_RULES;
 /**
  * Watch list for a case or an incident, with add/remove.
  *
- * Neither backend has an add-one/remove-one endpoint: both take the **whole**
- * watch list as user UUIDs and replace what is stored. Sending only the user
- * that changed silently wipes everyone else. So this widget — not its callers
- * — computes the replacement list in {@link addWatcher}/{@link removeWatcher}
- * and hands the finished array to `onReplace`; a page can only forward it.
+ * Two write modes, chosen by which callback the page passes:
+ *
+ * - `onChange` (the case page): one user added or removed. The backend applies
+ *   it against the list stored at that moment, so a watcher another engineer
+ *   added after this page loaded is never dropped.
+ * - `onReplace` (the incident page, whose API only replaces): the **whole**
+ *   watch list as user UUIDs replaces what is stored. Sending only the user
+ *   that changed silently wipes everyone else, so this widget — not its
+ *   callers — computes the replacement list in
+ *   {@link addWatcher}/{@link removeWatcher} and hands the finished array over;
+ *   a page can only forward it. (It is also built from the list this page last
+ *   loaded, so a stale page can still overwrite a concurrent change.)
+ *
+ * `onChange` wins when both are given.
  *
  * `entityKind` selects the rules in {@link WATCH_LIST_RULES}; nothing else
  * about this component varies by record type.
@@ -669,6 +680,7 @@ export function WatchersWidget({
   entityKind,
   watchers,
   onReplace,
+  onChange,
   isSaving,
   onRefresh,
   isRefreshing,
@@ -684,6 +696,12 @@ export function WatchersWidget({
    * the full replacement list, never a delta. Omit to render read-only.
    */
   onReplace?: (nextWatcherIds: string[], action: "add" | "remove") => void;
+  /**
+   * Persist one user's addition to or removal from the watch list as a delta.
+   * Omit (and pass `onReplace`, or neither for read-only) when the record's
+   * API can only replace the whole list.
+   */
+  onChange?: (change: { userId: string; action: "add" | "remove" }) => void;
   /** True while a watch-list write is in flight; blocks add and remove so a
    * double-click can't fire two conflicting replacements. */
   isSaving?: boolean;
@@ -709,6 +727,10 @@ export function WatchersWidget({
   autoWatchingReason?: string;
 }): JSX.Element {
   const rules = WATCH_LIST_RULES[entityKind];
+  const canEdit = !!(onChange || onReplace);
+  // The one-watcher floor exists only because a replace with an empty list is
+  // not expressible for a case; a delta can remove the last watcher.
+  const minWatchers = onChange ? 0 : rules.minWatchers;
   const reasonId = useId();
   const followReasonId = useId();
   const watcherIds = useMemo(() => watchers.map((w) => w.id), [watchers]);
@@ -720,30 +742,45 @@ export function WatchersWidget({
   // Below the floor the record type allows, removal isn't expressible at all
   // (see WATCH_LIST_RULES), so the control is blocked with the reason rather
   // than firing a request that is known to be rejected.
-  const belowFloorAfterRemoval = watchers.length <= rules.minWatchers;
+  const belowFloorAfterRemoval = watchers.length <= minWatchers;
   const removalBlockedReason = belowFloorAfterRemoval ? rules.minWatchersReason : "";
   const unfollowBlockedReason = autoWatchingReason || removalBlockedReason;
 
+  // The single write path for add and remove: a delta when the page gave
+  // `onChange`, else the full replacement list built from the loaded one.
+  const writeChange = useCallback(
+    (userId: string, action: "add" | "remove") => {
+      if (onChange) {
+        onChange({ userId, action });
+        return;
+      }
+      onReplace?.(
+        action === "add"
+          ? [...watcherIds, userId]
+          : watcherIds.filter((id) => id !== userId),
+        action,
+      );
+    },
+    [onChange, onReplace, watcherIds],
+  );
+
   const addWatcher = useCallback(
     (userId: string) => {
-      if (!onReplace || !userId || isSaving) return;
+      if (!canEdit || !userId || isSaving) return;
       // Already watching: nothing to write, and resending the same list would
       // burn a request for no change.
       if (watcherIds.includes(userId)) return;
-      onReplace([...watcherIds, userId], "add");
+      writeChange(userId, "add");
     },
-    [onReplace, isSaving, watcherIds],
+    [canEdit, isSaving, watcherIds, writeChange],
   );
 
   const removeWatcher = useCallback(
     (watcher: WatchListMember) => {
-      if (!onReplace || isSaving || belowFloorAfterRemoval) return;
-      onReplace(
-        watcherIds.filter((id) => id !== watcher.id),
-        "remove",
-      );
+      if (!canEdit || isSaving || belowFloorAfterRemoval) return;
+      writeChange(watcher.id, "remove");
     },
-    [onReplace, isSaving, belowFloorAfterRemoval, watcherIds],
+    [canEdit, isSaving, belowFloorAfterRemoval, writeChange],
   );
 
   // Self-subscribe: the same add/remove path as the per-watcher controls
@@ -754,12 +791,9 @@ export function WatchersWidget({
   }, [addWatcher, currentUserId]);
   const onUnfollowClick = useCallback(() => {
     if (!currentUserId || unfollowBlockedReason) return;
-    if (!onReplace || isSaving) return;
-    onReplace(
-      watcherIds.filter((id) => id !== currentUserId),
-      "remove",
-    );
-  }, [currentUserId, unfollowBlockedReason, onReplace, isSaving, watcherIds]);
+    if (!canEdit || isSaving) return;
+    writeChange(currentUserId, "remove");
+  }, [currentUserId, unfollowBlockedReason, canEdit, isSaving, writeChange]);
 
   return (
     <WidgetCard
@@ -776,7 +810,7 @@ export function WatchersWidget({
         )
       }
     >
-      {onReplace && currentUserId && (
+      {canEdit && currentUserId && (
         <Box sx={{ mb: 1.5 }}>
           {isFollowing ? (
             <Tooltip title={unfollowBlockedReason}>
@@ -836,8 +870,9 @@ export function WatchersWidget({
           aria-label="Watchers"
           sx={{ listStyle: "none", m: 0, p: 0, display: "flex", flexDirection: "column" }}
         >
-          {watchers.map((w) => {
-            const label = w.isMe ? `${w.name} (you)` : w.name;
+          {[...watchers].sort((a, b) => stripStaffNameMarker(a.name).localeCompare(stripStaffNameMarker(b.name), undefined, { sensitivity: "base" })).map((w) => {
+            const name = stripStaffNameMarker(w.name) || w.email || w.id;
+            const label = w.isMe ? `${name} (you)` : name;
             return (
               <Box
                 component="li"
@@ -853,7 +888,7 @@ export function WatchersWidget({
                   "&:last-of-type": { borderBottom: 0 },
                 }}
               >
-                <User size={14} />
+                {w.user?.isInternal ? <TechnicalTeamBadge /> : <User size={14} />}
                 <Typography
                   variant="body2"
                   component="span"
@@ -865,7 +900,7 @@ export function WatchersWidget({
                     userId={w.user?.id}
                   />
                 </Typography>
-                {onReplace && (
+                {canEdit && (
                   <Tooltip title={removalBlockedReason}>
                     {/* aria-disabled, not disabled: a disabled button drops out
                         of the tab order, taking the reason for its own
@@ -892,7 +927,7 @@ export function WatchersWidget({
           })}
         </Box>
       )}
-      {onReplace && (
+      {canEdit && (
         <Box sx={{ mt: 1.5 }}>
           <AsyncEntitySelect<BeUser>
             id={`${entityKind}-watchers-add`}
@@ -903,8 +938,8 @@ export function WatchersWidget({
             value=""
             onChange={addWatcher}
             disabled={isSaving}
-            useSearch={useSearchInternalUsersByName}
-            // useSearchInternalUsersByName drops any user without an id, so every
+            useSearch={useSearchUsersByName}
+            // useSearchUsersByName drops any user without an id, so every
             // option here is guaranteed to have one.
             getId={(u) => u.id!}
             getLabel={userLabel}
@@ -913,7 +948,7 @@ export function WatchersWidget({
           />
         </Box>
       )}
-      {belowFloorAfterRemoval && onReplace && watchers.length > 0 && (
+      {belowFloorAfterRemoval && canEdit && watchers.length > 0 && (
         <Box
           component="span"
           id={reasonId}

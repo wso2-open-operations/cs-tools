@@ -264,6 +264,7 @@ export type EscalationSearchResponse = {
 
 // Response type for detailed case information.
 export type CaseDetails = AuditMetadata & {
+  createdByIsInternal?: boolean;
   id: string;
   internalId: string;
   number: string | null;
@@ -299,6 +300,7 @@ export type CaseDetails = AuditMetadata & {
   findingsResolved: number | null;
   findingsTotal: number | null;
   watchList?: Array<{
+    isInternal?: boolean;
     id?: string;
     userName?: string;
     name?: string;
@@ -329,6 +331,10 @@ export type CaseComment = AuditMetadata & {
   createdByFirstName?: string | null;
   createdByLastName?: string | null;
   createdByFullName?: string | null;
+  /** True when the backend resolved the author to an internal-type user
+   * (WSO2 staff). Absent means "not known to be internal", never "known
+   * external". */
+  createdByIsInternal?: boolean;
   isEscalated: boolean;
   hasInlineAttachments?: boolean;
   inlineAttachments?: CaseCommentInlineAttachment[];
@@ -348,6 +354,9 @@ export type CaseActivity = {
   createdByFirstName?: string | null;
   createdByLastName?: string | null;
   createdByFullName?: string | null;
+  /** True when the backend resolved the actor to an internal-type user
+   * (WSO2 staff); carried onto the mapped comment for its avatar badge. */
+  createdByIsInternal?: boolean;
   type: string;
   commentType?: string;
   fileName?: string;
@@ -470,12 +479,21 @@ export type CaseClassificationRequest = SharedEnvContext & {
 };
 
 // Request type for patching a case.
-// The backend requires exactly one of stateKey/watchList per request — there
-// is no comment field here at all; a comment goes through the separate
+// The backend requires exactly one of stateKey, watchList, or
+// addWatchers/removeWatchers (alone or together) per request — there is no
+// comment field here at all; a comment goes through the separate
 // POST /cases/:id/comments endpoint (see usePostComment).
+//
+// Edit the watch list with addWatchers/removeWatchers (emails): the backend
+// applies them against the list stored at that moment, so a watcher a colleague
+// added since this page loaded is kept. watchList replaces the whole stored list
+// and cannot be empty, so it can neither be stale-safe nor remove the last
+// watcher.
 export type PatchCaseRequest = {
   stateKey?: number;
   watchList?: string[];
+  addWatchers?: string[];
+  removeWatchers?: string[];
 };
 
 // Request type for creating a support case.

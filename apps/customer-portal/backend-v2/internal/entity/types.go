@@ -47,11 +47,11 @@ const UserTypeInternal = "internal"
 
 // GetUserMeResponse is entity-service's response for GET /users/me.
 type GetUserMeResponse struct {
-	ID        string   `json:"id"`
-	Email     string   `json:"email"`
-	FirstName *string  `json:"firstName,omitempty"`
-	LastName  string   `json:"lastName"`
-	TimeZone  *string  `json:"timeZone,omitempty"`
+	ID        string  `json:"id"`
+	Email     string  `json:"email"`
+	FirstName *string `json:"firstName,omitempty"`
+	LastName  string  `json:"lastName"`
+	TimeZone  *string `json:"timeZone,omitempty"`
 	// UserType is entity-service's own internal/customer/external/system
 	// classification (see UserTypeInternal). Used by
 	// middleware.CachedRoleResolver.IsInternalWriteBlocked and by
@@ -645,13 +645,17 @@ type UserReference struct {
 	ID    *string `json:"id"`
 	Email string  `json:"email"`
 	Name  string  `json:"name"`
+	// IsInternal is true when entity-service resolved the person to an
+	// INTERNAL-type user (WSO2 staff). Absent means "not known to be internal".
+	IsInternal bool `json:"isInternal,omitempty"`
 }
 
 type UserRef struct {
-	ID     string `json:"id,omitempty"`
-	Name   string `json:"name,omitempty"`
-	UserID string `json:"userId,omitempty"`
-	Email  string `json:"email"`
+	IsInternal bool   `json:"isInternal,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Name       string `json:"name,omitempty"`
+	UserID     string `json:"userId,omitempty"`
+	Email      string `json:"email"`
 }
 
 // Tag is a free-text label attached to a case.
@@ -708,21 +712,21 @@ type Variable struct {
 // serialized (json:"-") — entity-service derives the creator from its own
 // auth context, not the request body.
 type CreateCaseRequest struct {
-	CreatedBy         string           `json:"-"`
-	Type              string           `json:"type"`
-	ProjectID         string           `json:"projectId"`
-	DeploymentID      string           `json:"deploymentId"`
-	DeployedProductID string           `json:"deployedProductId,omitempty"`
-	Subject           string           `json:"subject"`
-	Description       string           `json:"description"`
-	Severity          string           `json:"severity"`
-	IssueType         string           `json:"issueType"`
-	CatalogID         string           `json:"catalogId,omitempty"`
-	CatalogItemID     string           `json:"catalogItemId,omitempty"`
-	Variables         []Variable       `json:"variables,omitempty"`
-	RelatedCaseID     string           `json:"relatedCaseId,omitempty"`
-	ConversationID    string           `json:"conversationId,omitempty"`
-	WatchList         []string         `json:"watchList,omitempty"`
+	CreatedBy         string     `json:"-"`
+	Type              string     `json:"type"`
+	ProjectID         string     `json:"projectId"`
+	DeploymentID      string     `json:"deploymentId"`
+	DeployedProductID string     `json:"deployedProductId,omitempty"`
+	Subject           string     `json:"subject"`
+	Description       string     `json:"description"`
+	Severity          string     `json:"severity"`
+	IssueType         string     `json:"issueType"`
+	CatalogID         string     `json:"catalogId,omitempty"`
+	CatalogItemID     string     `json:"catalogItemId,omitempty"`
+	Variables         []Variable `json:"variables,omitempty"`
+	RelatedCaseID     string     `json:"relatedCaseId,omitempty"`
+	ConversationID    string     `json:"conversationId,omitempty"`
+	WatchList         []string   `json:"watchList,omitempty"`
 	// AttachmentIDs: draft files uploaded to ProjectID before this request;
 	// entity-service validates and links them (required for a security report).
 	AttachmentIDs []string `json:"attachmentIds,omitempty"`
@@ -748,12 +752,19 @@ type CreateCaseResponse struct {
 // PATCH /cases/{id}. This is entity-service's raw contract — the portal only
 // exposes a customer-safe subset of these fields; see dto.UpdateCaseRequest
 // and dto.BuildEntityUpdateCaseRequest for which ones and why.
+//
+// AddWatchers/RemoveWatchers change the watch list by delta (platform user
+// ids): entity-service applies them against the list stored at that moment, so
+// they cannot drop a watcher added since the caller loaded the case, as a
+// WatchList replace can. Exclusive with every other field; Postgres only.
 type UpdateCaseRequest struct {
 	ID                 string     `json:"-"`
 	State              *string    `json:"state,omitempty"`
 	Severity           *string    `json:"severity,omitempty"`
 	WorkState          *string    `json:"workState,omitempty"`
 	WatchList          []string   `json:"watchList,omitempty"`
+	AddWatchers        []string   `json:"addWatchers,omitempty"`
+	RemoveWatchers     []string   `json:"removeWatchers,omitempty"`
 	AssigneeEmail      *string    `json:"assigneeEmail,omitempty"`
 	ResolutionCode     *string    `json:"resolutionCode,omitempty"`
 	Cause              *string    `json:"cause,omitempty"`
@@ -773,10 +784,11 @@ type UpdateCaseRequest struct {
 
 // WatchListUser is a user watching a case (ServiceNow data source only).
 type WatchListUser struct {
-	ID       string `json:"id"`
-	UserName string `json:"userName"`
-	Name     string `json:"name,omitempty"`
-	Email    string `json:"email,omitempty"`
+	User     *UserReference `json:"user"`
+	ID       string         `json:"id"`
+	UserName string         `json:"userName"`
+	Name     string         `json:"name,omitempty"`
+	Email    string         `json:"email,omitempty"`
 	// Locked mirrors entity-service's own domain.WatchListUser.Locked: true
 	// when this watcher is one of the case's account's four named
 	// stakeholders, which entity-service always re-adds on the next write

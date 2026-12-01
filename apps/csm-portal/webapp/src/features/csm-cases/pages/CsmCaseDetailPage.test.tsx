@@ -366,9 +366,25 @@ const postGithubIssueMutateMock = vi.fn();
 vi.mock("@features/csm-cases/api/useCsmCaseGithubIssue", () => ({
   usePostCaseGithubIssue: () => ({ mutate: postGithubIssueMutateMock, isPending: false }),
 }));
+// Mutable so the de-escalation tests below can name who may de-escalate.
+const { escalationHistory } = vi.hoisted(() => ({
+  escalationHistory: {
+    value: {
+      escalations: [],
+      currentNotifiedUsers: [],
+      teamLeads: [],
+      deescalators: [],
+    } as {
+      escalations: never[];
+      currentNotifiedUsers: never[];
+      teamLeads: { id: string; email: string }[];
+      deescalators: { id: string; email: string }[];
+    },
+  },
+}));
 vi.mock("@features/csm-cases/api/useGetCsmCaseEscalations", () => ({
   useGetCsmCaseEscalations: () => ({
-    data: { escalations: [], currentNotifiedUsers: [], teamLeads: [] },
+    data: escalationHistory.value,
     isLoading: false,
     isError: false,
   }),
@@ -613,11 +629,13 @@ vi.mock("@features/csm-cases/components/LinkedChangeRequestsWidget", () => ({
 // Captures the props the page hands the dialog so a test can submit it the way
 // the real dialog does (the dialog's own behaviour is covered in
 // CreateGithubIssueDialog.test.tsx).
-let githubDialogProps: { onSubmit: (payload: Record<string, unknown>) => void } | undefined;
+type GithubDialogProbeProps = {
+  onSubmit: (payload: Record<string, unknown>) => void;
+  [prop: string]: unknown;
+};
+let githubDialogProps: GithubDialogProbeProps | undefined;
 vi.mock("@features/csm-cases/components/CreateGithubIssueDialog", () => ({
-  CreateGithubIssueDialog: (props: {
-    onSubmit: (payload: Record<string, unknown>) => void;
-  }) => {
+  CreateGithubIssueDialog: (props: GithubDialogProbeProps) => {
     githubDialogProps = props;
     return <div data-testid="create-github-issue-dialog-probe" />;
   },
@@ -696,34 +714,39 @@ vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
     </div>
   ),
   CustomerContextWidget: () => null,
-  EscalationWidget: () => null,
+  EscalationWidget: ({ onDeescalate }: { onDeescalate?: () => void }) => (
+    <div data-testid="escalation-widget-probe" data-can-deescalate={String(!!onDeescalate)} />
+  ),
   ProductContextWidget: () => null,
   // Stubbed to a probe rather than `null`: the tests below assert only that
   // the page mounts it for a service request and not for a plain case. The
   // widget's own rendering is covered in CaseDetailWidgets.test.tsx.
   RequestDetailsWidget: () => <div data-testid="request-details-widget" />,
   TagsWidget: () => null,
-  // Probe, not `null`: the real widget computes the replacement watch list and
-  // enforces the per-record-type rules (covered in CaseDetailWidgets.test.tsx).
-  // Here it just hands the page a finished list so these tests can see what
-  // the page does with it.
+  // Probe, not `null`: the real widget enforces the per-record-type rules
+  // (covered in CaseDetailWidgets.test.tsx). Here it just hands the page the
+  // one-user change so these tests can see what the page does with it.
   WatchersWidget: ({
     entityKind,
     watchers,
-    onReplace,
+    onChange,
   }: {
     entityKind: string;
     watchers: Array<{ id: string; name: string }>;
-    onReplace?: (nextWatcherIds: string[], action: "add" | "remove") => void;
+    onChange?: (change: { userId: string; action: "add" | "remove" }) => void;
   }) => (
     <div data-testid="watchers-widget" data-entity-kind={entityKind}>
       <button
         type="button"
-        onClick={() =>
-          onReplace?.([...watchers.map((w) => w.id), NEW_WATCHER_ID], "add")
-        }
+        onClick={() => onChange?.({ userId: NEW_WATCHER_ID, action: "add" })}
       >
         stub add watcher
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange?.({ userId: watchers[0].id, action: "remove" })}
+      >
+        stub remove watcher
       </button>
     </div>
   ),
@@ -973,6 +996,21 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
     expect(screen.getByTestId("location-search-probe")).toHaveTextContent(
       "tab=watchers",
     );
+  });
+
+  it("shows the escalation widget in its own Escalation tab, not in Details", () => {
+    renderPageAt("/cases/case-1?tab=details");
+    expect(screen.queryByTestId("escalation-widget-probe")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /escalation/i }));
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=escalation");
+    expect(screen.getByTestId("escalation-widget-probe")).toBeInTheDocument();
+  });
+
+  it("opens the Escalation tab from a ?tab=escalation link", () => {
+    renderPageAt("/cases/case-1?tab=escalation");
+    expect(screen.getByRole("tab", { name: /escalation/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("escalation-widget-probe")).toBeInTheDocument();
   });
 
   it("falls back to Activities for ?tab=tasks, the hidden tab with no rendered <Tab>", () => {
@@ -1777,6 +1815,50 @@ describe("CsmCaseDetailPage — announcement comment composer", () => {
   });
 });
 
+describe("CsmCaseDetailPage — who may de-escalate", () => {
+  const empty = { escalations: [], currentNotifiedUsers: [], teamLeads: [], deescalators: [] };
+  afterEach(() => {
+    currentUserRoles.value = ["cs_engineer"];
+    escalationHistory.value = empty;
+  });
+
+  function showEscalatedCase(): void {
+    useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+      ...(defaultCaseDetailImpl(id) as object),
+      data: id ? { ...buildCase(id), escalationLevel: "2" } : undefined,
+    }));
+    renderPageAt("/cases/case-1?tab=escalation");
+  }
+  const canDeescalate = (): string | null =>
+    screen.getByTestId("escalation-widget-probe").getAttribute("data-can-deescalate");
+  const me = { id: CURRENT_USER_ID, email: "jane.doe@example.com" };
+
+  it("a team lead with an escalation role may de-escalate", () => {
+    escalationHistory.value = { ...empty, teamLeads: [me] };
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("true");
+  });
+
+  it("a team lead with no escalation role may not", () => {
+    currentUserRoles.value = ["viewer"];
+    escalationHistory.value = { ...empty, teamLeads: [me] };
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("false");
+  });
+
+  it("somebody an admin named may, with no escalation role", () => {
+    currentUserRoles.value = ["viewer"];
+    escalationHistory.value = { ...empty, deescalators: [me] };
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("true");
+  });
+
+  it("somebody who is neither a team lead nor named may not, even with an escalation role", () => {
+    showEscalatedCase();
+    expect(canDeescalate()).toBe("false");
+  });
+});
+
 describe("CsmCaseDetailPage — role-based controls", () => {
   afterEach(() => {
     currentUserRoles.value = ["cs_engineer"];
@@ -2101,12 +2183,26 @@ describe("CsmCaseDetailPage — Watchers tab", () => {
     );
   });
 
-  it("PATCHes the whole replacement list, keeping the watchers already on it", () => {
+  it("PATCHes only the added user, never a whole list that could drop a concurrent watcher", () => {
     openWatchers();
     fireEvent.click(screen.getByRole("button", { name: /stub add watcher/i }));
 
     expect(patchCaseMutateMock).toHaveBeenCalledWith(
-      { watchList: [WATCHER_ID, NEW_WATCHER_ID] },
+      { addWatchers: [NEW_WATCHER_ID] },
+      expect.anything(),
+    );
+    expect(patchCaseMutateMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ watchList: expect.anything() }),
+      expect.anything(),
+    );
+  });
+
+  it("PATCHes only the removed user", () => {
+    openWatchers();
+    fireEvent.click(screen.getByRole("button", { name: /stub remove watcher/i }));
+
+    expect(patchCaseMutateMock).toHaveBeenCalledWith(
+      { removeWatchers: [WATCHER_ID] },
       expect.anything(),
     );
   });
@@ -2862,6 +2958,14 @@ describe("CsmCaseDetailPage — case tags added once a Git issue is filed", () =
   };
 
   const addedTags = (): unknown[] => addTagMutateAsyncMock.mock.calls.map(([label]) => label);
+
+  it("does not prefill Subject or Description, and leaves Migration off for a non-migration case", () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /stub open raise git issue/i }));
+    expect(githubDialogProps).not.toHaveProperty("defaultTitle");
+    expect(githubDialogProps).not.toHaveProperty("defaultDescription");
+    expect(githubDialogProps?.defaultMigration).toBe(false);
+  });
 
   it("sends the submitted payload for this case, and adds no tag until the issue exists", () => {
     const { variables } = submitGithubIssue({

@@ -160,7 +160,7 @@ var githubLikelihoodByLabel = map[string]string{
 // emergency). This schema has neither: it has change_request_type, whose
 // values are INFRA and GENERAL. Scope maps onto it cleanly; the normal /
 // standard / emergency distinction has nowhere to go and is dropped, which is
-// recorded as an open question in docs/github-cr-sync-spec.md rather than
+// recorded as an open question in docs/specs/github-cr-sync-spec.md rather than
 // silently discarded.
 var githubTypeByScope = map[string]string{
 	labelScopeApp:   "GENERAL",
@@ -208,7 +208,7 @@ type githubSyncService struct {
 	// snCases creates a service request in ServiceNow first, under
 	// dual-write, so it takes ServiceNow's CS number and WSO2 Case ID as a
 	// portal-created one does (github_sn_case.go). Nil writes Postgres only
-	// and numbers the record SR-GH-<n>. Set with WithServiceNowGithubCases.
+	// and numbers the record natively (SR-GH-<n> when it has no project). Set with WithServiceNowGithubCases.
 	snCases snGithubCaseAPI
 	// slaEngine registers the CSM SLA clocks for a service request created
 	// from an issue, as caseService.CreateCase does for one created in the
