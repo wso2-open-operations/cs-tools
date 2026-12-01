@@ -381,6 +381,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// Skills: the catalogue and each engineer's profile. Postgres-only.
 	var skillHandler *handler.SkillHandler
 	var pagingChainHandler *handler.PagingChainHandler
+	var smeGitIssueAlertHandler *handler.SMEGitIssueAlertHandler
 	var caseAlertSettingsHandler *handler.CaseAlertSettingsHandler
 	var migrationCaseReportHandler *handler.MigrationCaseReportHandler
 	var deprecatedProductUsageReportHandler *handler.DeprecatedProductUsageReportHandler
@@ -1724,6 +1725,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewPagingChainService(repository.NewPagingChainRepository(db), repository.NewPagingContactRepository(db),
 				accessSvc, handoffConfig, eventPublisher),
 		)
+		// SME call alerts for P0 Git issues opened from CRE cases: the product
+		// SME teams, their leads and the settings (migration 0311).
+		smeGitIssueAlertHandler = handler.NewSMEGitIssueAlertHandler(
+			service.NewSMEGitIssueAlertService(repository.NewSMEGitIssueAlertRepository(db),
+				repository.NewPagingChainRepository(db), accessSvc),
+		)
 		// Case Alerts settings: the chat rooms and ServiceNow group routes the
 		// paging ladders use, changed on the Alert Settings tab instead of a
 		// Choreo secret. csm-notification-service reads them only when it runs
@@ -2314,6 +2321,14 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/paging-contacts/{userId}", pagingChainHandler.DeletePagingPhone)
 		mux.HandleFunc("POST /team-schedule/paging-contacts/{userId}/test", pagingChainHandler.RequestTestCall)
 		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}/test-result", pagingChainHandler.RecordTestResult)
+	}
+	if smeGitIssueAlertHandler != nil {
+		// The Alert Settings SME tab. Internal staff read it; an SME rota
+		// admin, the CS head or a portal admin changes it (the service checks).
+		mux.HandleFunc("GET /team-schedule/sme-git-issue-alerts", smeGitIssueAlertHandler.Get)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/settings", smeGitIssueAlertHandler.UpdateSettings)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.SetLead)
+		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.RemoveLead)
 	}
 	if migrationCaseReportHandler != nil {
 		// internalOnly: the scan names accounts, their owners and who is

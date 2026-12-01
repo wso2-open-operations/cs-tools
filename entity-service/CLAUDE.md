@@ -123,6 +123,19 @@ and the assignable-role allow-list are organisation vocabulary and live in the C
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
 
+## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
+
+Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".
+Two choices to keep:
+
+- **The three product SME teams are typed `git-sme-*`, never `sme-*`.** Every Team Schedule
+  read finds the SME family with `type LIKE 'sme%'` (catalogue, rotas, paging readiness, Alert
+  Settings options); these teams have no rota, so an `sme-*` type would add them everywhere and
+  report them as readiness gaps.
+- **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**
+  csm-notification-service decodes the saved ladder values strictly, so a key it does not know
+  yet would make it refuse every saved setting, CRE and SRE included.
+
 ## Team Schedule public holidays
 
 Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`,

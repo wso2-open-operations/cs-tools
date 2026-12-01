@@ -653,6 +653,39 @@ such as `staging`), `CASE_ALERTS_RUNTIME_CLIENT_IDS` (narrows who may read the
 URLs), and `CASE_ALERTS_SECRET_KEY` / `_KEY_ID` (only to open a URL sealed
 before 0237).
 
+## SME leads for CRE case Git issues (0311)
+
+The Alert Settings SME tab: who is called when a CRE engineer opens a **P0** Git
+issue from a case. Separate from the SRE -> SME incident page (which pages the
+SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
+
+- **Teams.** Integration, API Management and Identity & Access Management, keys
+  `integration`, `api-management`, `iam`, typed `git-sme-*` on purpose: every
+  Team Schedule read finds the SME family with `type LIKE 'sme%'` (catalogue,
+  rota views, readiness, Alert Settings options), and these teams have no rota,
+  so an `sme-*` type would add them there and report them as readiness gaps.
+- **Team by repository.** `sme_git_issue_team` maps each team to the one
+  repository it owns (`owner/repo`, unique ignoring case); its products are the
+  `product_repo_mapping` rows filed in that repository.
+- **Leads.** `sme_git_issue_lead` (team, user, `products`): empty `products` is
+  all of the team's products. Only an active internal user can be a lead; a
+  product must be one of the team's. For an issue's product, the leads named for
+  it are called, else the all-products leads, else nobody.
+- **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
+  `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
+  `interval_minutes` (1-30, default 10), `rounds` (1-10, default 3). Kept out of
+  `paging_ladder_value` on purpose: csm-notification-service decodes those
+  values strictly, and an unknown key there would make it refuse every saved
+  setting. That P0 is the only priority that calls, and what stops the calls,
+  are rules, not settings.
+- **API.** `GET /team-schedule/sme-git-issue-alerts` (internal staff: teams,
+  leads with `hasPhone`, settings, `canEdit`); `PUT .../settings` (every field
+  required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
+  for a portal admin, an SME rota admin or the CS head, with a user token. The
+  three tables are audited.
+- **Not built yet:** placing the calls. csm-notification-service does not read
+  these tables yet; recording the Git issue and its event are also to come.
+
 ## Rota import (SRE)
 
 A whole SRE rota for a period, written from one JSON file:
@@ -790,6 +823,10 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0311 SME leads for CRE case Git issues.** Adds the three `git-sme-*` teams
+  (only when no team holds the key), `sme_git_issue_team` (seeded with the three
+  repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,
+  all audited. Re-runnable; see "SME leads for CRE case Git issues".
 - **Rota import: replace cuts leave, template from the catalogue (no migration).** A `replace` also cuts the time away of each person in the file on the days their entries are worked (never a move); the response counts it as `leaveWrittenOver` and lists each cut in `leaveCuts`. `merge` is unchanged. The downloadable template is built from the catalogue for the rota on screen. `cutAbsencesTx` is the absence-cutting core `ApplyAbsence` and the import share.
 - **Rota import (no migration).** `POST /team-schedule/rotas/{code}/import` writes a whole SRE rota for a period from one JSON file (schema version 1, people by email), all or nothing, `?dryRun=true` to preview; see "Rota import (SRE)". `ApplyRange` / `ApplyAbsence` were split into a transaction-taking core and a begin/commit wrapper so the import reuses their rules unchanged.
 - **0238 Case Alerts: SME ladder values.** `paging_ladder_value` takes ladder

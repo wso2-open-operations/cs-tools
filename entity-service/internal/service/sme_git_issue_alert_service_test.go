@@ -1,0 +1,212 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package service
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
+)
+
+const smeLeadUser = "3f1c2b3a-1111-4c2d-9e8f-000000000001"
+
+type fakeSMERepo struct {
+	team      domain.SMEGitIssueTeam
+	upserted  []string
+	settings  domain.SMEGitIssueSettings
+	deleteHit bool
+}
+
+func (f *fakeSMERepo) ListTeams(context.Context) ([]domain.SMEGitIssueTeam, error) {
+	return []domain.SMEGitIssueTeam{f.team}, nil
+}
+func (f *fakeSMERepo) GetTeam(_ context.Context, key string) (domain.SMEGitIssueTeam, error) {
+	if !strings.EqualFold(key, f.team.Key) {
+		return domain.SMEGitIssueTeam{}, &apierror.NotFoundError{Msg: "no team"}
+	}
+	return f.team, nil
+}
+func (f *fakeSMERepo) UpsertLead(_ context.Context, _, _, _ string, products []string) error {
+	f.upserted = products
+	return nil
+}
+func (f *fakeSMERepo) DeleteLead(context.Context, string, string) (bool, error) {
+	return f.deleteHit, nil
+}
+func (f *fakeSMERepo) GetSettings(context.Context) (domain.SMEGitIssueSettings, error) {
+	return f.settings, nil
+}
+func (f *fakeSMERepo) UpdateSettings(_ context.Context, actor string, s domain.SMEGitIssueSettings) (domain.SMEGitIssueSettings, error) {
+	s.UpdatedBy = actor
+	f.settings = s
+	return s, nil
+}
+
+type fakeSMECallers map[string]repository.PagingCaller
+
+func (f fakeSMECallers) CallerAuthority(_ context.Context, email string) (repository.PagingCaller, error) {
+	return f[email], nil
+}
+
+func newSMEService(repo *fakeSMERepo) SMEGitIssueAlertService {
+	return NewSMEGitIssueAlertService(repo, fakeSMECallers{
+		"smeadmin@example.com": {GlobalRoles: []string{"sme_rota_admin"}},
+		"admin@example.com":    {GlobalRoles: []string{"admin"}},
+		"cshead@example.com":   {Memberships: []repository.PagingCallerMembership{{TeamKey: "cre-leadership", Role: "cs_head"}}},
+		"crerota@example.com":  {GlobalRoles: []string{"cre_rota_admin"}},
+		"eng@example.com":      {Memberships: []repository.PagingCallerMembership{{TeamKey: "vega", Role: "engineer"}}},
+	}, alwaysUnrestrictedAccess{})
+}
+
+func integrationTeam() domain.SMEGitIssueTeam {
+	return domain.SMEGitIssueTeam{
+		Key: "integration", Name: "Integration", Repository: "example-org/integration-repo",
+		Products: []string{"WSO2 Enterprise Integrator", "WSO2 Integrator", "WSO2 Integrator: BI"},
+		Leads:    []domain.SMEGitIssueLead{},
+	}
+}
+
+func TestSMEGitIssueAlerts_WhoMayEdit(t *testing.T) {
+	for _, tc := range []struct {
+		caller string
+		allow  bool
+	}{
+		{"smeadmin@example.com", true},
+		{"admin@example.com", true},
+		{"cshead@example.com", true},
+		{"crerota@example.com", false},
+		{"eng@example.com", false},
+	} {
+		t.Run(tc.caller, func(t *testing.T) {
+			svc := newSMEService(&fakeSMERepo{team: integrationTeam()})
+			got, err := svc.Get(pagingCaller(tc.caller))
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			if got.CanEdit != tc.allow {
+				t.Fatalf("canEdit = %v, want %v", got.CanEdit, tc.allow)
+			}
+			_, err = svc.SetLead(pagingCaller(tc.caller), "integration", smeLeadUser, domain.SetSMEGitIssueLeadRequest{})
+			var forbidden *apierror.ForbiddenError
+			if tc.allow && err != nil {
+				t.Fatalf("SetLead refused: %v", err)
+			}
+			if !tc.allow && !errors.As(err, &forbidden) {
+				t.Fatalf("SetLead err = %v, want ForbiddenError", err)
+			}
+		})
+	}
+}
+
+func TestSMEGitIssueAlerts_MachineCallerCannotEdit(t *testing.T) {
+	svc := newSMEService(&fakeSMERepo{team: integrationTeam()})
+	got, err := svc.Get(context.Background())
+	if err != nil || got.CanEdit {
+		t.Fatalf("Get = %+v, %v; want readable and not editable", got.CanEdit, err)
+	}
+	var forbidden *apierror.ForbiddenError
+	if _, err := svc.SetLead(context.Background(), "integration", smeLeadUser, domain.SetSMEGitIssueLeadRequest{}); !errors.As(err, &forbidden) {
+		t.Fatalf("SetLead err = %v, want ForbiddenError", err)
+	}
+}
+
+func TestSMEGitIssueAlerts_LeadProducts(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		in      []string
+		want    []string
+		invalid bool
+	}{
+		{"empty is all products", nil, []string{}, false},
+		{"team spelling, once each", []string{" wso2 integrator: bi ", "WSO2 Integrator: BI"}, []string{"WSO2 Integrator: BI"}, false},
+		{"blank entries ignored", []string{"", "WSO2 Integrator"}, []string{"WSO2 Integrator"}, false},
+		{"another team's product refused", []string{"WSO2 API Manager"}, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeSMERepo{team: integrationTeam()}
+			_, err := newSMEService(repo).SetLead(pagingCaller("smeadmin@example.com"), "integration", smeLeadUser,
+				domain.SetSMEGitIssueLeadRequest{Products: tc.in})
+			var invalid *apierror.ValidationError
+			if tc.invalid {
+				if !errors.As(err, &invalid) {
+					t.Fatalf("err = %v, want ValidationError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("SetLead: %v", err)
+			}
+			if !reflect.DeepEqual(repo.upserted, tc.want) {
+				t.Fatalf("stored %q, want %q", repo.upserted, tc.want)
+			}
+		})
+	}
+}
+
+func TestSMEGitIssueAlerts_BadIDsAndUnknownTeam(t *testing.T) {
+	svc := newSMEService(&fakeSMERepo{team: integrationTeam()})
+	var invalid *apierror.ValidationError
+	if _, err := svc.SetLead(pagingCaller("smeadmin@example.com"), "integration", "not-a-uuid", domain.SetSMEGitIssueLeadRequest{}); !errors.As(err, &invalid) {
+		t.Fatalf("bad user id: err = %v, want ValidationError", err)
+	}
+	var notFound *apierror.NotFoundError
+	if _, err := svc.SetLead(pagingCaller("smeadmin@example.com"), "moesif", smeLeadUser, domain.SetSMEGitIssueLeadRequest{}); !errors.As(err, &notFound) {
+		t.Fatalf("unknown team: err = %v, want NotFoundError", err)
+	}
+	if err := svc.RemoveLead(pagingCaller("smeadmin@example.com"), "integration", smeLeadUser); !errors.As(err, &notFound) {
+		t.Fatalf("remove a non-lead: err = %v, want NotFoundError", err)
+	}
+}
+
+func TestSMEGitIssueAlerts_Settings(t *testing.T) {
+	b := func(v bool) *bool { return &v }
+	s := func(v string) *string { return &v }
+	ok := domain.UpdateSMEGitIssueSettingsRequest{Enabled: b(true), Channel: s(" Both "), InitialWaitMinutes: intp(10), IntervalMinutes: intp(10), Rounds: intp(3)}
+	repo := &fakeSMERepo{team: integrationTeam()}
+	got, err := newSMEService(repo).UpdateSettings(pagingCaller("smeadmin@example.com"), ok)
+	if err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	want := domain.SMEGitIssueSettings{Enabled: true, Channel: "both", InitialWaitMinutes: 10, IntervalMinutes: 10, Rounds: 3, UpdatedBy: "smeadmin@example.com"}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for name, mutate := range map[string]func(*domain.UpdateSMEGitIssueSettingsRequest){
+		"missing field":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Rounds = nil },
+		"chat-only":        func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Channel = s("chat") },
+		"wait over 60":     func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.InitialWaitMinutes = intp(61) },
+		"interval zero":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = intp(0) },
+		"eleven rounds":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Rounds = intp(11) },
+		"negative wait":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.InitialWaitMinutes = intp(-1) },
+		"interval over 30": func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = intp(31) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := ok
+			mutate(&req)
+			var invalid *apierror.ValidationError
+			if _, err := newSMEService(&fakeSMERepo{}).UpdateSettings(pagingCaller("smeadmin@example.com"), req); !errors.As(err, &invalid) {
+				t.Fatalf("err = %v, want ValidationError", err)
+			}
+		})
+	}
+}

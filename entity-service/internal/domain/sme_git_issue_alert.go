@@ -1,0 +1,78 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package domain
+
+// SMEGitIssueAlerts is the Alert Settings SME tab: the product SME teams a P0
+// Git issue from a CRE case calls, their leads, and the settings.
+type SMEGitIssueAlerts struct {
+	Teams    []SMEGitIssueTeam   `json:"teams"`
+	Settings SMEGitIssueSettings `json:"settings"`
+	// CanEdit is whether the caller may change the leads and the settings: a
+	// portal admin, an SME rota admin or the CS head.
+	CanEdit bool `json:"canEdit"`
+}
+
+// SMEGitIssueTeam is one product SME team and the repository it owns.
+type SMEGitIssueTeam struct {
+	Key        string `json:"key"`
+	Name       string `json:"name"`
+	Repository string `json:"repository"`
+	// Products are the products whose Git issues go to Repository
+	// (product_repo_mapping), sorted by name.
+	Products []string          `json:"products"`
+	Leads    []SMEGitIssueLead `json:"leads"`
+}
+
+// SMEGitIssueLead is a person called for the team's P0 Git issues.
+type SMEGitIssueLead struct {
+	UserID string `json:"userId"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	// Products empty means all of the team's products.
+	Products []string `json:"products"`
+	// HasPhone is whether the person has a number a call can go to: one on
+	// their profile or a paging-only number.
+	HasPhone bool `json:"hasPhone"`
+}
+
+// SMEGitIssueSettings is the one row of settings.
+type SMEGitIssueSettings struct {
+	Enabled bool `json:"enabled"`
+	// Channel is call, both (a call and a Chat card) or log (calls nobody).
+	Channel            string `json:"channel"`
+	InitialWaitMinutes int    `json:"initialWaitMinutes"`
+	IntervalMinutes    int    `json:"intervalMinutes"`
+	Rounds             int    `json:"rounds"`
+	UpdatedOn          string `json:"updatedOn,omitempty"`
+	UpdatedBy          string `json:"updatedBy,omitempty"`
+}
+
+// SetSMEGitIssueLeadRequest is PUT .../teams/{teamKey}/leads/{userId}.
+type SetSMEGitIssueLeadRequest struct {
+	// Products empty or absent means all of the team's products.
+	Products []string `json:"products"`
+}
+
+// UpdateSMEGitIssueSettingsRequest is PUT .../settings; every field is
+// required, so the stored row is always exactly what was sent.
+type UpdateSMEGitIssueSettingsRequest struct {
+	Enabled            *bool   `json:"enabled"`
+	Channel            *string `json:"channel"`
+	InitialWaitMinutes *int    `json:"initialWaitMinutes"`
+	IntervalMinutes    *int    `json:"intervalMinutes"`
+	Rounds             *int    `json:"rounds"`
+}

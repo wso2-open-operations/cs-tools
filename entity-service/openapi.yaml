@@ -13204,6 +13204,147 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts:
+    get:
+      summary: The SME leads called for a P0 Git issue opened from a CRE case, and the settings.
+      description: >
+        The product SME teams (`teams[]`: key, name, the repository each owns,
+        its products from the product repo mapping, and `leads[]` of
+        `{userId, name, email, products[], hasPhone}`, where an empty
+        `products` means all of the team's products), the one row of
+        `settings` (`enabled`, `channel` call|both|log, `initialWaitMinutes`,
+        `intervalMinutes`, `rounds`, `updatedOn`, `updatedBy`) and `canEdit`
+        (a portal admin, an SME rota admin or the CS head, with a user token).
+        Internal callers only; PostgreSQL data source only.
+      operationId: getSMEGitIssueAlerts
+      responses:
+        "200":
+          description: The teams, their leads and the settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not internal staff.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/settings:
+    put:
+      summary: Change the SME Git issue alert settings.
+      description: >
+        Every field is required. A portal admin, an SME rota admin or the CS
+        head, with a user token.
+      operationId: putSMEGitIssueSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, channel, initialWaitMinutes, intervalMinutes, rounds]
+              properties:
+                enabled: {type: boolean}
+                channel: {type: string, enum: [call, both, log]}
+                initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
+                intervalMinutes: {type: integer, minimum: 1, maximum: 30}
+                rounds: {type: integer, minimum: 1, maximum: 10}
+      responses:
+        "200":
+          description: The stored settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A missing field or a value out of range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change these settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string}
+      - name: userId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      summary: Make a person an SME lead of the team, for all or some of its products.
+      operationId: putSMEGitIssueLead
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                products:
+                  type: array
+                  items: {type: string}
+                  description: Empty or absent means all of the team's products.
+      responses:
+        "200":
+          description: The team with its leads.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad user id, or a product the team does not have.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME leads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Remove an SME lead from the team.
+      operationId: deleteSMEGitIssueLead
+      responses:
+        "204":
+          description: Removed.
+        "403":
+          description: Not allowed to change SME leads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The person is not an SME lead of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/paging-chain:
     get:
       summary: Who is on each tier of a family's Case Paging chain, and what the caller may change.

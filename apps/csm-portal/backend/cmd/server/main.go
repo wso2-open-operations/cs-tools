@@ -804,6 +804,13 @@ func main() {
 	route("PATCH /team-schedule/paging-chain/members/{id}", handler.PermWrite, scheduleHandler.UpdatePagingMember)
 	pagingReadinessHandler := handler.NewPagingReadinessHandler(customerEntityClient, pagingPhones)
 	route("GET /team-schedule/paging-readiness", handler.PermView, pagingReadinessHandler.GetPagingReadiness)
+	// Alert Settings SME tab: the SME leads called for a P0 Git issue opened
+	// from a CRE case, and the settings. entity-service decides who may change it.
+	smeGitIssueAlertsHandler := handler.NewSMEGitIssueAlertsHandler(customerEntityClient)
+	route("GET /team-schedule/sme-git-issue-alerts", handler.PermView, smeGitIssueAlertsHandler.Get)
+	route("PUT /team-schedule/sme-git-issue-alerts/settings", handler.PermWrite, smeGitIssueAlertsHandler.PutSettings)
+	route("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.PutLead)
+	route("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.DeleteLead)
 	route("PUT /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.PutPagingContact)
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)

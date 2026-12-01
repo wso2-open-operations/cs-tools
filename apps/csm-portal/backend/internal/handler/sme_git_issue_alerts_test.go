@@ -1,0 +1,109 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package handler
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
+)
+
+type fakeSMEClient struct {
+	calls   []string
+	putBody string
+	err     error
+}
+
+func (f *fakeSMEClient) GetSMEGitIssueAlerts(context.Context) ([]byte, error) {
+	f.calls = append(f.calls, "get")
+	return []byte(`{"teams":[],"canEdit":true}`), f.err
+}
+func (f *fakeSMEClient) PutSMEGitIssueLead(_ context.Context, team, user string, body []byte) ([]byte, error) {
+	f.calls = append(f.calls, "put "+team+" "+user)
+	f.putBody = string(body)
+	return []byte(`{"key":"` + team + `"}`), f.err
+}
+func (f *fakeSMEClient) DeleteSMEGitIssueLead(_ context.Context, team, user string) error {
+	f.calls = append(f.calls, "delete "+team+" "+user)
+	return f.err
+}
+func (f *fakeSMEClient) PutSMEGitIssueSettings(_ context.Context, body []byte) ([]byte, error) {
+	f.calls = append(f.calls, "settings")
+	return body, f.err
+}
+
+func smeRequest(method, target, body string, teamKey, userID string) *http.Request {
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r.SetPathValue("teamKey", teamKey)
+	r.SetPathValue("userId", userID)
+	return r.WithContext(middleware.WithUserInfo(r.Context(), &middleware.UserInfo{UserID: "u1", Email: "smeadmin@example.com"}))
+}
+
+const smeUser = "3f1c2b3a-1111-4c2d-9e8f-000000000001"
+
+func TestSMEGitIssueAlerts_PassThrough(t *testing.T) {
+	c := &fakeSMEClient{}
+	h := NewSMEGitIssueAlertsHandler(c)
+
+	w := httptest.NewRecorder()
+	h.Get(w, smeRequest(http.MethodGet, "/team-schedule/sme-git-issue-alerts", "", "", ""))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"canEdit":true`) {
+		t.Fatalf("get: %d %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	h.PutLead(w, smeRequest(http.MethodPut, "/x", `{"products":["WSO2 Integrator: BI"]}`, "integration", smeUser))
+	if w.Code != http.StatusOK || c.putBody != `{"products":["WSO2 Integrator: BI"]}` {
+		t.Fatalf("put: %d %s (forwarded %q)", w.Code, w.Body.String(), c.putBody)
+	}
+
+	w = httptest.NewRecorder()
+	h.DeleteLead(w, smeRequest(http.MethodDelete, "/x", "", "integration", smeUser))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", w.Code)
+	}
+}
+
+func TestSMEGitIssueAlerts_RefusesBadPathsWithoutCallingUpstream(t *testing.T) {
+	for _, tc := range []struct{ team, user string }{
+		{"Integration", smeUser},      // upper case is not a key
+		{"../teams", smeUser},         // path tricks
+		{"integration", "not-a-uuid"}, // bad id
+	} {
+		c := &fakeSMEClient{}
+		w := httptest.NewRecorder()
+		NewSMEGitIssueAlertsHandler(c).PutLead(w, smeRequest(http.MethodPut, "/x", `{}`, tc.team, tc.user))
+		if w.Code != http.StatusBadRequest || len(c.calls) != 0 {
+			t.Fatalf("%q/%q: %d, calls %v", tc.team, tc.user, w.Code, c.calls)
+		}
+	}
+}
+
+func TestSMEGitIssueAlerts_ShowsTheEntityServicesRefusal(t *testing.T) {
+	c := &fakeSMEClient{err: &apierror.Error{StatusCode: http.StatusForbidden,
+		Body: `{"message":"only an SME rota admin, the CS head or a portal admin can change SME Git issue alerts"}`}}
+	w := httptest.NewRecorder()
+	NewSMEGitIssueAlertsHandler(c).PutSettings(w, smeRequest(http.MethodPut, "/x", `{"enabled":true}`, "", ""))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "SME rota admin") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
