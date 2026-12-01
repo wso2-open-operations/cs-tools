@@ -51,6 +51,22 @@ describe("OrganizationsPage", () => {
     expect(last.filters.productCodes).toBeUndefined();
   });
 
+  it("filters by lifecycle stage and Clear drops it", () => {
+    render(<OrganizationsPage />);
+    const lastFilters = () =>
+      (page.requests[page.requests.length - 1] as { filters: { lifecycleStages?: string[] } }).filters;
+    expect(lastFilters().lifecycleStages).toBeUndefined();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Lifecycle stage" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "All stages", "Registration", "PLG CS eligible", "First value achieved", "Activated", "Commercial", "Abandoned",
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: "PLG CS eligible" }));
+    expect(lastFilters().lifecycleStages).toEqual(["PLG_CS_ELIGIBLE"]);
+    expect((page.requests[page.requests.length - 1] as { pagination: { offset: number } }).pagination.offset).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(lastFilters().lifecycleStages).toBeUndefined();
+  });
+
   it("sends the typed organisation id and Clear drops it", () => {
     render(<OrganizationsPage />);
     const lastFilters = () =>
