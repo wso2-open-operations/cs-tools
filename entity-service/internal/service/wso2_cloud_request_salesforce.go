@@ -321,6 +321,7 @@ func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id string)
 		Region:         *r.Region,
 		CustomerID:     *r.SalesforceAccountID,
 		ProjectID:      derefString(r.SalesforceProjectID),
+		AllowMove:      s.moveAllowed(linkCtx, sf, r),
 	}, r.Number)
 	cancelLink()
 	if linkErr != nil {
@@ -349,6 +350,28 @@ func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id string)
 		return domain.WSO2CloudRequest{}, err
 	}
 	return *updated, nil
+}
+
+// moveAllowed says whether the link may move the org's Salesforce record from the account it is under to the
+// request's account. An org is created under a default account while the customer may pay through another, so a
+// record under an account with no active subscription is moved. One under an account that has a subscription is
+// not: that is more likely a wrong account id than a default account, and moving it would take the org from a
+// paying customer, so the link is refused (ORG_OTHER_ACCOUNT) and a person decides. A read that fails moves nothing.
+func (s *wso2CloudRequestService) moveAllowed(ctx context.Context, sf WSO2CloudSalesforce, r domain.WSO2CloudRequest) bool {
+	org, found, err := sf.FindOrganization(ctx, r.TargetID)
+	if err != nil {
+		slog.WarnContext(ctx, "wso2 cloud request: could not read the org's salesforce record before linking", "requestId", r.ID, "err", err)
+		return false
+	}
+	if !found || org.CustomerID == nil || salesentity.SalesforceIDEqual(*org.CustomerID, *r.SalesforceAccountID) {
+		return false
+	}
+	opps, err := sf.ActiveOpportunities(ctx, *org.CustomerID, 1)
+	if err != nil {
+		slog.WarnContext(ctx, "wso2 cloud request: could not read the current account's subscription before linking", "requestId", r.ID, "err", err)
+		return false
+	}
+	return len(opps) == 0
 }
 
 // linkTimeout is how long the link call may take: wso2CloudLinkTimeout, cut so wso2CloudLinkRecordTime of the
@@ -393,7 +416,7 @@ func salesforceLinkFailure(err error) string {
 	case errors.As(err, &refused):
 		switch refused.Code {
 		case "ORG_OTHER_ACCOUNT":
-			return "The organization's Salesforce record is under another account. Move it to this account in Salesforce, then retry."
+			return "The organization's Salesforce record is under another account that has an active subscription, so it was not moved. Check which account is right, move the record in Salesforce if needed, then retry."
 		case "ACCOUNT_NOT_FOUND":
 			return "Salesforce has no account with this request's account id."
 		case "HANDLE_TAKEN":

@@ -13592,7 +13592,10 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
 /wso2-cloud-requests/{id}/salesforce-account` (the CSM backend re-checks the subscription before applying an approval)
 and `PUT /wso2-cloud-requests/{id}/salesforce-link` (after approval: Sales Entity's `PUT /organizations/{organizationId}/link` with the
 org's UUID, handle, region, the account and the project, so the org goes under the account and is linked to the project,
-diagram steps ② and ③; `allowMove` is never sent). The link's outcome is stored
+diagram steps ② and ③). `allowMove` is sent only when the org's record sits under another account with no active
+subscription (`moveAllowed`: an org is created under a default account while the customer may pay through another);
+a record under an account that has one is left there and the link fails with `ORG_OTHER_ACCOUNT`, as a wrong account id
+is more likely than a default account, and a failed read moves nothing. The link's outcome is stored
 (`sf_link_status` linked/failed, `sf_link_error`), and a refusal or an unreachable Salesforce is a failed link with a
 reason, not an error, so the same PUT retries it. The Sales Entity client is optional (`SALES_ENTITY_*`): without it
 customer upgrades are a 503 and internal ones still work. The link path is built in one function

@@ -77,8 +77,7 @@ type accountSearchRequest struct {
 }
 
 // LinkOrganizationInput is a PUT /organizations/{organizationId}/link: the org
-// UUID goes in the path, the rest in the body. AllowMove is never sent: a
-// record under another account is refused, not moved.
+// UUID goes in the path, the rest in the body.
 type LinkOrganizationInput struct {
 	OrganizationID string `json:"-"`
 	Handle         string `json:"handle"`
@@ -87,6 +86,9 @@ type LinkOrganizationInput struct {
 	// ProjectID is the account's Project__c the org is linked to (one project has at most one org). Empty sends
 	// none, which links the org to the account only.
 	ProjectID string `json:"projectId,omitempty"`
+	// AllowMove lets Sales Entity move a record that sits under another account to CustomerID. It needs the
+	// correlationId header (the request's number), and a record linked to a project is never moved.
+	AllowMove bool `json:"allowMove,omitempty"`
 }
 
 // LinkRefusedError is Sales Entity refusing a link (a 4xx). Code is its stable

@@ -137,7 +137,7 @@ func TestLinkOrganization(t *testing.T) {
 				t.Errorf("organizationId belongs in the path, not the body")
 			}
 			if _, ok := body["allowMove"]; ok {
-				t.Errorf("allowMove must never be sent")
+				t.Errorf("allowMove is not sent unless asked for")
 			}
 			if _, ok := body["projectId"]; ok {
 				t.Errorf("no project was named, so none is sent")
@@ -197,6 +197,23 @@ func TestLinkOrganization_SendsTheProject(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "a0X1"})
 	})
 	if _, err := c.LinkOrganization(context.Background(), in, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinkOrganization_AllowMoveWithItsCorrelationID(t *testing.T) {
+	in := LinkOrganizationInput{OrganizationID: "o1", Handle: "acme", Region: "eu", CustomerID: "001A", AllowMove: true}
+	c := orgTestClient(t, "/organizations/o1/link", func(w http.ResponseWriter, r *http.Request) {
+		body, ok := decodeBody(t, w, r)
+		if !ok {
+			return
+		}
+		if body["allowMove"] != true || r.Header.Get("correlationId") != "WCR0000007" {
+			t.Errorf("body = %v, correlationId = %q", body, r.Header.Get("correlationId"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "a0X1"})
+	})
+	if _, err := c.LinkOrganization(context.Background(), in, "WCR0000007"); err != nil {
 		t.Fatal(err)
 	}
 }

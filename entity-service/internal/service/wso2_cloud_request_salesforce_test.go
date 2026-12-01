@@ -37,20 +37,27 @@ const (
 
 // fakeWCRSalesforce stands in for Sales Entity.
 type fakeWCRSalesforce struct {
-	org      *salesentity.Organization
-	customer *salesentity.Customer
-	opps     []salesentity.Opportunity
-	projects []salesentity.Project
+	org        *salesentity.Organization
+	findOrgErr error
+	customer   *salesentity.Customer
+	opps       []salesentity.Opportunity
+	// oppsByAccount, when it names an account, is that account's active opportunities instead of opps.
+	oppsByAccount map[string][]salesentity.Opportunity
+	oppsErr       error
+	projects      []salesentity.Project
 	// accountOrgs are the org records under the account (each may name a project).
 	accountOrgs []salesentity.Organization
 	linkErr     error
-	links    []salesentity.LinkOrganizationInput
-	linkCorr string
+	links       []salesentity.LinkOrganizationInput
+	linkCorr    string
 	// onLink runs during LinkOrganization, to change state while a link is in flight.
 	onLink func()
 }
 
 func (f *fakeWCRSalesforce) FindOrganization(context.Context, string) (salesentity.Organization, bool, error) {
+	if f.findOrgErr != nil {
+		return salesentity.Organization{}, false, f.findOrgErr
+	}
 	if f.org == nil {
 		return salesentity.Organization{}, false, nil
 	}
@@ -64,7 +71,13 @@ func (f *fakeWCRSalesforce) FindCustomer(context.Context, string) (salesentity.C
 	return *f.customer, true, nil
 }
 
-func (f *fakeWCRSalesforce) ActiveOpportunities(context.Context, string, int) ([]salesentity.Opportunity, error) {
+func (f *fakeWCRSalesforce) ActiveOpportunities(_ context.Context, accountID string, _ int) ([]salesentity.Opportunity, error) {
+	if f.oppsErr != nil {
+		return nil, f.oppsErr
+	}
+	if opps, ok := f.oppsByAccount[accountID]; ok {
+		return opps, nil
+	}
 	return f.opps, nil
 }
 
@@ -336,6 +349,39 @@ func TestWSO2CloudRequestService_LinkSalesforce(t *testing.T) {
 		}
 		if *got.SalesforceLinkStatus != domain.WSO2CloudSalesforceLinked || got.SalesforceLinkError != nil {
 			t.Fatalf("got %+v", got)
+		}
+	})
+	t.Run("moves the record only from an account with no active subscription", func(t *testing.T) {
+		const defaultAccount, payingAccount = "001000000000009AAA", "001000000000008AAA"
+		paying := []salesentity.Opportunity{{ID: "006B"}}
+		cases := []struct {
+			name     string
+			org      *salesentity.Organization
+			findErr  error
+			oppsErr  error
+			wantMove bool
+		}{
+			{"under a default account with no subscription", &salesentity.Organization{CustomerID: strp(defaultAccount)}, nil, nil, true},
+			{"under another account with a subscription", &salesentity.Organization{CustomerID: strp(payingAccount)}, nil, nil, false},
+			{"already under the request's account (15-character id)", &salesentity.Organization{CustomerID: strp(testSFAccount15)}, nil, nil, false},
+			{"no record yet", nil, nil, nil, false},
+			{"a record under no account", &salesentity.Organization{}, nil, nil, false},
+			{"the record cannot be read", nil, errors.New("salesentity down"), nil, false},
+			{"the current account's subscription cannot be read", &salesentity.Organization{CustomerID: strp(defaultAccount)}, nil, errors.New("salesentity down"), false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				sf := subscribedSF()
+				sf.org, sf.findOrgErr, sf.oppsErr = tc.org, tc.findErr, tc.oppsErr
+				sf.oppsByAccount = map[string][]salesentity.Opportunity{defaultAccount: nil, payingAccount: paying}
+				svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: storedCustomerUpgrade()}, internalAccess{}, sf, testWCRCSMClient)
+				if _, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID); err != nil {
+					t.Fatal(err)
+				}
+				if len(sf.links) != 1 || sf.links[0].AllowMove != tc.wantMove || sf.linkCorr != "WCR0000007" {
+					t.Fatalf("link %+v corr %q, want allowMove %v", sf.links, sf.linkCorr, tc.wantMove)
+				}
+			})
 		}
 	})
 	t.Run("an upgrade raised before projects were recorded links the account only", func(t *testing.T) {
