@@ -137,8 +137,13 @@ func (m message) ContentType() string {
 	return *m.m.ContentType
 }
 
-func (m message) Source() string {
-	v, ok := m.m.ApplicationProperties[alertqueue.SourceProperty]
+func (m message) Source() string { return m.stringProperty(alertqueue.SourceProperty) }
+
+func (m message) AlertID() string { return m.stringProperty(alertqueue.AlertIDProperty) }
+
+// stringProperty is an application property as text; empty when it is missing.
+func (m message) stringProperty(name string) string {
+	v, ok := m.m.ApplicationProperties[name]
 	if !ok || v == nil {
 		return ""
 	}

@@ -29,7 +29,7 @@
 # Usage:
 #   alert-e2e.sh            up, run, then down (ALERT_E2E_KEEP=1 keeps everything for a look afterwards)
 #   alert-e2e.sh up         build entity-service, copy the database, start the queues and the service
-#   alert-e2e.sh run        run the harness: v2 (E1-E5), then hybrid (E11)
+#   alert-e2e.sh run        run the harness: v2 (E1-E6), then hybrid (E11)
 #   alert-e2e.sh down       remove the containers, the database and the topic
 set -euo pipefail
 

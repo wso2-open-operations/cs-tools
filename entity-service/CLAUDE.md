@@ -451,7 +451,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   An SQS receive has a deadline (`receiveTimeout`, the 20 s poll plus 20 s), so a stalled connection gives its tokens
   back. A held message's lock (Service Bus) or visibility (SQS) is renewed every 20 s until it is settled. An alert's
   `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
-  survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
+  survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The gateway's
+  `alert_id` property (e.g. `cloud_gateway:GUID`) keys the message (see Store). The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
   retired). Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
   the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
@@ -468,8 +469,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
   and only if even that is refused is the message dead-lettered.
 - **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
-  writer uses the system identity. The stored message id is `<queue>/<message id>`, unique with the alert's index, so a
-  redelivery stores nothing.
+  writer uses the system identity. The stored message id is the gateway's `alert_id` when it set one (text, at most 255
+  bytes), else `<queue>/<message id>`, unique with the alert's index, so a redelivery stores nothing, and neither does a
+  request the gateway sent twice, even to the other tier's queue. The consumer asks `MessageStored` before it reserves
+  ids, so a redelivery leaves no gaps in the ALT numbers.
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
   (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
@@ -484,7 +487,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   published and older than a minute (a crash between the commit and the publish) and alerts whose retry is due. No
   LISTEN connection and no backpressure.
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
-  migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the
+  migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. Each joins only once
+  `ALERT_EVENT_HUB_TOPIC` exists (`eventbus.Consumer.Run` checks every 10 s and logs "topic has no partitions yet"): a
+  member that joined while the hub was missing was assigned nothing, and kafka-go's partition watcher never rebalanced
+  it once the hub appeared, so it consumed nothing until a restart (staging, 2026-11-30). An event claims the
   alert it names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and
   skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
   decided from the event's copy, not read back. An
@@ -529,7 +535,8 @@ Edge start with `ACCEPT_EULA=Y`), runs the build as `alert-entity-service` with 
 `internal/server/alert_e2e_harness_test.go` (`TestServeAlertE2EHarness`, skipped unless `ALERT_E2E=1`): in `v2` E1
 every source on both clouds and tiers (raw body byte for byte, one incident each), E2 duplicates, a resolve, three
 unreadable messages and the rolled-up note, E3 the related incident window, E4 a 440-alert storm (priority p95 under
-5 s), E5 Kafka paused during intake (nothing acknowledged or dead-lettered, all decided after); then in `hybrid` E11
+5 s), E5 Kafka paused during intake (nothing acknowledged or dead-lettered, all decided after), E6 one gateway
+`alert_id` sent through both tiers and both clouds (one row, one incident, every delivery completed); then in `hybrid` E11
 (SHADOWED, no incident or note). Every check is SQL against the alert, incident and comment tables. It sends the
 samples in `internal/alertsource/testdata/samples` (one per source, `e2e-svc` replaced per message), which
 `samples_test.go` keeps valid in the ordinary test run. `ALERT_E2E_KEEP=1` leaves everything up; `alert-e2e.sh down`

@@ -43,7 +43,7 @@ import (
 // TestServeAlertE2EHarness drives the SRE alert pipeline (v2) end to end on the local stack: it sends scrubbed sample
 // alerts of every source to SQS (LocalStack) and Service Bus (the emulator), and checks in the database what the
 // entity-service build under test did with them. scripts/csm-compose/alert-e2e.sh starts everything and runs it, once
-// with ALERT_E2E_MODE=v2 (E1-E5) and once with hybrid (E11). Skipped unless ALERT_E2E=1.
+// with ALERT_E2E_MODE=v2 (E1-E6) and once with hybrid (E11). Skipped unless ALERT_E2E=1.
 //
 // The harness reads the database as postgres (no RLS) and never writes to it, except E3, which resolves its own
 // incidents to test the related incident window.
@@ -59,6 +59,7 @@ func TestServeAlertE2EHarness(t *testing.T) {
 		t.Run("E3 a re-fire inside and outside the related incident window", h.relatedIncident)
 		t.Run("E4 storm of 400 standard and 40 priority alerts", h.storm)
 		t.Run("E5 Event Hub down during intake", h.eventHubDown)
+		t.Run("E6 one gateway alert id sent through both tiers and both clouds is stored once", h.gatewayAlertID)
 		t.Run("no alert FAILED", func(t *testing.T) { h.noneFailed(t) })
 	case "hybrid":
 		t.Run("E11 hybrid records decisions and raises nothing", h.hybrid)
@@ -95,9 +96,11 @@ type alertE2E struct {
 	sequence int
 }
 
-// e2eSent is one message the harness sent, and how to find its rows: the stored message id ends in "/<id>".
+// e2eSent is one message the harness sent, and how to find its rows: the stored message id is the gateway alert id
+// when one was sent, else it ends in "/<id>".
 type e2eSent struct {
 	cloud, tier, source, token, id string
+	alertID                        string
 	body                           []byte
 }
 
@@ -215,15 +218,24 @@ func (h *alertE2E) sample(t *testing.T, source string, resolved bool, token stri
 // send puts one message on a queue. An empty source sends no source property; contentType is left out when empty.
 func (h *alertE2E) send(t *testing.T, cloud, tier, source, token string, body []byte) e2eSent {
 	t.Helper()
+	return h.sendAs(t, cloud, tier, source, token, body, "")
+}
+
+// sendAs is send with the gateway's alert_id property set, unless alertID is empty.
+func (h *alertE2E) sendAs(t *testing.T, cloud, tier, source, token string, body []byte, alertID string) e2eSent {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	s := e2eSent{cloud: cloud, tier: tier, source: source, token: token, body: body}
+	s := e2eSent{cloud: cloud, tier: tier, source: source, token: token, body: body, alertID: alertID}
 	switch cloud {
 	case e2eCloudSQS:
 		in := &awssqs.SendMessageInput{QueueUrl: aws.String(h.sqsURL[tier]), MessageBody: aws.String(string(body)),
 			MessageAttributes: map[string]sqstypes.MessageAttributeValue{}}
 		if source != "" {
 			in.MessageAttributes["source"] = sqstypes.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(source)}
+		}
+		if alertID != "" {
+			in.MessageAttributes["alert_id"] = sqstypes.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(alertID)}
 		}
 		out, err := h.sqs.SendMessage(ctx, in)
 		if err != nil {
@@ -235,6 +247,9 @@ func (h *alertE2E) send(t *testing.T, cloud, tier, source, token string, body []
 		m := &azservicebus.Message{Body: body, MessageID: &s.id, ApplicationProperties: map[string]any{}}
 		if source != "" {
 			m.ApplicationProperties["source"] = source
+		}
+		if alertID != "" {
+			m.ApplicationProperties["alert_id"] = alertID
 		}
 		if err := h.senders[tier].SendMessage(ctx, m, nil); err != nil {
 			t.Fatalf("send to Service Bus %s: %v", tier, err)
@@ -250,8 +265,8 @@ func (h *alertE2E) rows(t *testing.T, s e2eSent) []e2eRow {
 	t.Helper()
 	q := `SELECT id, status, tier, message_index, raw_body, decision, incident_id::text, error_reason, shadow_decision,
 	             published_on, processed_on, noted_on, received_on
-	      FROM sre_alert WHERE message_id LIKE '%/' || $1 ORDER BY message_index`
-	rs, err := h.db.Query(context.Background(), q, s.id)
+	      FROM sre_alert WHERE CASE WHEN $2 <> '' THEN message_id = $2 ELSE message_id LIKE '%/' || $1 END ORDER BY message_index`
+	rs, err := h.db.Query(context.Background(), q, s.id, s.alertID)
 	if err != nil {
 		t.Fatalf("read alert rows: %v", err)
 	}
@@ -765,6 +780,31 @@ func (h *alertE2E) sbPeek(t *testing.T, queue string, deadLetter bool) int {
 		t.Fatalf("peek %s: %v", queue, err)
 	}
 	return len(msgs)
+}
+
+// gatewayAlertID sends one request three times under the gateway's alert id, through the priority and standard queues
+// of Service Bus and SQS: it must be stored once, raise one incident, and every delivery must be completed.
+func (h *alertE2E) gatewayAlertID(t *testing.T) {
+	token := h.token("e6")
+	alertID := "cloud_gateway:" + token
+	body := h.sample(t, "prometheus", false, token)
+	first := h.sendAs(t, e2eCloudServiceBus, e2eTierPriority, "prometheus", token, body, alertID)
+	h.sendAs(t, e2eCloudServiceBus, e2eTierStandard, "prometheus", token, body, alertID)
+	h.sendAs(t, e2eCloudSQS, e2eTierPriority, "prometheus", token, body, alertID)
+
+	rows := h.waitDecided(t, time.Minute, first)[first.id]
+	if len(rows) != 1 || str(rows[0].Decision) != "CREATED" || str(rows[0].IncidentID) == "" {
+		t.Fatalf("rows = %+v, want one CREATED row", rows)
+	}
+	h.checkQueuesEmpty(t)
+	var stored, incidents int
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM sre_alert WHERE message_id = $1`, alertID).Scan(&stored, &incidents); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 1 || incidents != 1 {
+		t.Errorf("%d rows and %d incidents for alert id %s after all three deliveries, want 1 and 1", stored, incidents, alertID)
+	}
+	t.Logf("E6: one alert id sent 3 times (Service Bus priority and standard, SQS priority): %d row, %d incident", stored, incidents)
 }
 
 func (h *alertE2E) checkQueuesEmpty(t *testing.T) {

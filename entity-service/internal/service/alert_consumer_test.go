@@ -39,11 +39,13 @@ import (
 
 type fakeQueueMessage struct {
 	id, source, contentType string
+	alertID                 string
 	body                    []byte
 	receivedAt, enqueuedOn  time.Time
 }
 
 func (m fakeQueueMessage) ID() string            { return m.id }
+func (m fakeQueueMessage) AlertID() string       { return m.alertID }
 func (m fakeQueueMessage) Body() []byte          { return m.body }
 func (m fakeQueueMessage) ContentType() string   { return m.contentType }
 func (m fakeQueueMessage) Source() string        { return m.source }
@@ -130,6 +132,15 @@ type fakeAlertStore struct {
 	block chan struct{}
 	// onInsert runs after each insert is recorded.
 	onInsert func(n int)
+	// stored holds the message ids of successful inserts; reserved counts the ids handed out.
+	stored   map[string]bool
+	reserved int
+}
+
+func (s *fakeAlertStore) MessageStored(_ context.Context, messageID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stored[messageID], nil
 }
 
 func (s *fakeAlertStore) ReserveAlertIDs(_ context.Context, n int) ([]string, error) {
@@ -138,6 +149,7 @@ func (s *fakeAlertStore) ReserveAlertIDs(_ context.Context, n int) ([]string, er
 	ids := make([]string, n)
 	for i := range ids {
 		s.next++
+		s.reserved++
 		ids[i] = fmt.Sprintf("ALT%09d", s.next)
 	}
 	return ids, nil
@@ -162,6 +174,14 @@ func (s *fakeAlertStore) InsertAlerts(_ context.Context, rows []domain.NewAlert)
 	if err != nil {
 		return 0, err
 	}
+	s.mu.Lock()
+	if s.stored == nil {
+		s.stored = map[string]bool{}
+	}
+	for _, r := range rows {
+		s.stored[r.MessageID] = true
+	}
+	s.mu.Unlock()
 	return int64(len(rows)), nil
 }
 
@@ -650,5 +670,61 @@ func TestAlertConsumer_EachTierHasItsOwnIntakeTokensWhenBothAreConfigured(t *tes
 	one := newTestConsumer(&fakeAlertStore{}, nil, []AlertQueue{s}, 3).intakeTokens()
 	if one.high != one.standard || len(one.standard) != 6 {
 		t.Fatalf("standard only: %d tokens, shared %v; want all 6 for the one tier", len(one.standard), one.high == one.standard)
+	}
+}
+
+// The gateway's alert id keys the stored message, so one request sent twice (a retry after a lost reply, even to the
+// other tier's queue, under a new queue message id) is stored once, and both deliveries are completed.
+func TestAlertConsumer_AGatewayAlertIDIsStoredOnceWhicheverQueueItCameThrough(t *testing.T) {
+	store := &fakeAlertStore{}
+	priority, standard := newFakeAlertQueue("priority-queue"), newFakeAlertQueue("standard-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+
+	handleOne(t, c, priority, domain.AlertTierHigh, fakeQueueMessage{id: "m1", alertID: " cloud_gateway:9f2c ", source: "prometheus", body: []byte("{}")})
+	handleOne(t, c, standard, domain.AlertTierDefault, fakeQueueMessage{id: "m2", alertID: "cloud_gateway:9f2c", source: "prometheus", body: []byte("{}")})
+
+	if len(store.inserts) != 1 {
+		t.Fatalf("inserts = %d, want the request stored once", len(store.inserts))
+	}
+	for _, r := range store.inserts[0] {
+		if r.MessageID != "cloud_gateway:9f2c" {
+			t.Errorf("message id = %q, want the gateway's alert id", r.MessageID)
+		}
+	}
+	if completed, _, _ := priority.snapshot(); !slices.Equal(completed, []string{"m1"}) {
+		t.Errorf("priority completed %v, want m1", completed)
+	}
+	if completed, _, _ := standard.snapshot(); !slices.Equal(completed, []string{"m2"}) {
+		t.Errorf("standard completed %v, want the duplicate m2 completed too", completed)
+	}
+}
+
+func TestAlertConsumer_KeysByQueueIDWithoutAUsableGatewayAlertID(t *testing.T) {
+	cases := map[string]string{"none": "", "blank": "   ", "too long": strings.Repeat("x", maxAlertMessageKey+1), "not text": "id\x00"}
+	for name, alertID := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
+			c := newTestConsumer(store, nil, nil, 1)
+			handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", alertID: alertID, source: "prometheus", body: []byte("{}")})
+			if len(store.inserts) != 1 || store.inserts[0][0].MessageID != "priority-queue/m1" {
+				t.Fatalf("inserts = %v, want the rows keyed priority-queue/m1", store.inserts)
+			}
+		})
+	}
+}
+
+// A redelivered message is already stored: it reserves no ids, so the ALT numbers have no gaps from redeliveries.
+func TestAlertConsumer_ARedeliveryReservesNoAlertIDs(t *testing.T) {
+	store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	m := fakeQueueMessage{id: "m1", source: "prometheus", body: []byte("{}")}
+	for range 5 {
+		handleOne(t, c, q, domain.AlertTierHigh, m)
+	}
+	if store.reserved != 2 || len(store.inserts) != 1 {
+		t.Errorf("reserved %d ids over %d inserts, want the message's 2 ids reserved once", store.reserved, len(store.inserts))
+	}
+	if completed, _, _ := q.snapshot(); len(completed) != 5 {
+		t.Errorf("completed %d deliveries, want all 5", len(completed))
 	}
 }

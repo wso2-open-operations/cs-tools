@@ -161,3 +161,10 @@ failure class turns up during review that isn't on this list, add it here in the
       it was processed: a redelivered fire stamped late sorts after the resolve that cleared it.
 - [ ] Text from an outside payload is cleaned of NUL characters and invalid UTF-8 before it reaches a `text` or `jsonb`
       column; otherwise one bad field makes the database refuse the whole batch, and the good alerts with it.
+- [ ] A kafka-go consumer group joins only once its topic exists (`eventbus.Consumer.Run` waits for it): a member that
+      joined while the Event Hub was missing was assigned nothing and never rebalanced, so the alert processor read
+      nothing until a restart, and `WatchPartitionChanges` did not cover it.
+- [ ] A redelivery checks whether its message is already stored before it takes ids from a sequence: `ON CONFLICT DO
+      NOTHING` still uses up the ids reserved for it, and the alert numbers had a gap per redelivery.
+- [ ] A message is deduplicated on the id its sender keeps across retries (the gateway's `alert_id`), not only on the
+      queue's message id, which a re-send to another queue does not keep.

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	kafka "github.com/segmentio/kafka-go"
@@ -131,36 +132,110 @@ type OnExhausted func(ctx context.Context, record Record, handleErr error) error
 // Consumer reads one topic as a member of a consumer group and commits
 // offsets explicitly, after the record has been handled (or given up on).
 type Consumer struct {
+	cfg     Config
+	groupID string
+	policy  RetryPolicy
+	// topicReady reports whether the topic exists with partitions; a test
+	// replaces it. topicWait is the pause between two checks.
+	topicReady func(ctx context.Context) (bool, error)
+	topicWait  time.Duration
+
+	mu     sync.Mutex
 	reader *kafka.Reader
-	policy RetryPolicy
+	closed bool
 }
 
-// NewConsumer joins groupID on cfg.Topic. StartOffset FirstOffset only applies
-// to a partition with no committed offset yet: a brand-new group reads the
-// backlog rather than skipping it.
+// consumerTopicWait is how often Run checks again for a topic that does not
+// exist yet.
+const consumerTopicWait = 10 * time.Second
+
+// NewConsumer returns a consumer of groupID on cfg.Topic; Run joins the group.
+// StartOffset FirstOffset only applies to a partition with no committed offset
+// yet: a brand-new group reads the backlog rather than skipping it.
 func NewConsumer(cfg Config, groupID string, policy RetryPolicy) *Consumer {
-	return &Consumer{
-		reader: kafka.NewReader(kafka.ReaderConfig{
-			Brokers: []string{cfg.Broker},
-			GroupID: groupID,
-			Topic:   cfg.Topic,
-			Dialer: &kafka.Dialer{
-				TLS:           &tls.Config{MinVersion: tls.VersionTLS12},
-				SASLMechanism: cfg.saslMechanism(),
-			},
-			StartOffset: kafka.FirstOffset,
-			// Without this a group that joins while its topic has no
-			// partitions yet (the hub created after the service started, or
-			// auto-created by the first publish) is assigned nothing and
-			// stays that way until the next rebalance, which may never
-			// come: the member looks healthy and consumes nothing. Watching
-			// re-triggers the rebalance when the partition set changes.
-			WatchPartitionChanges: true,
-			Logger:                kafka.LoggerFunc(logDebug),
-			ErrorLogger:           kafka.LoggerFunc(logError),
-		}),
-		policy: policy.normalized(),
+	c := &Consumer{cfg: cfg, groupID: groupID, policy: policy.normalized(), topicWait: consumerTopicWait}
+	c.topicReady = c.topicHasPartitions
+	return c
+}
+
+func (c *Consumer) dialer() *kafka.Dialer {
+	return &kafka.Dialer{
+		TLS:           &tls.Config{MinVersion: tls.VersionTLS12},
+		SASLMechanism: c.cfg.saslMechanism(),
 	}
+}
+
+// newReader joins the group: kafka-go starts the group's membership as soon as
+// the reader exists, so it is built only once the topic has partitions.
+func (c *Consumer) newReader() *kafka.Reader {
+	return kafka.NewReader(kafka.ReaderConfig{
+		Brokers:     []string{c.cfg.Broker},
+		GroupID:     c.groupID,
+		Topic:       c.cfg.Topic,
+		Dialer:      c.dialer(),
+		StartOffset: kafka.FirstOffset,
+		// A partition set that changes later (partitions added) re-triggers the
+		// rebalance. It does not cover a group that joined before the topic
+		// existed: kafka-go's watcher counts the partitions only after the
+		// assignment, so a member assigned nothing while the topic was missing
+		// sees no change once it appears, and consumes nothing until a restart.
+		// Run therefore joins only once the topic exists (waitForTopic).
+		WatchPartitionChanges: true,
+		Logger:                kafka.LoggerFunc(logDebug),
+		ErrorLogger:           kafka.LoggerFunc(logError),
+	})
+}
+
+// topicHasPartitions asks the broker for the topic's partitions.
+func (c *Consumer) topicHasPartitions(ctx context.Context) (bool, error) {
+	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	partitions, err := c.dialer().LookupPartitions(lookupCtx, "tcp", c.cfg.Broker, c.cfg.Topic)
+	if err != nil {
+		return false, err
+	}
+	return len(partitions) > 0, nil
+}
+
+// waitForTopic returns once the topic has partitions (true), or when ctx ends
+// first (false). Until then it checks every topicWait and logs what is missing,
+// so a hub created after the service started is joined as soon as it exists.
+func (c *Consumer) waitForTopic(ctx context.Context) bool {
+	for checks := 0; ; checks++ {
+		ready, err := c.topicReady(ctx)
+		if ready {
+			if checks > 0 {
+				slog.InfoContext(ctx, "eventbus: topic exists now; joining the consumer group", "topic", c.cfg.Topic, "group", c.groupID)
+			}
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		// Once at the start, then about every five minutes at the default pause.
+		if checks%30 == 0 {
+			slog.WarnContext(ctx, "eventbus: topic has no partitions yet (create the Event Hub); the consumer group joins once it does",
+				"topic", c.cfg.Topic, "group", c.groupID, "checkEvery", c.topicWait, "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(c.topicWait):
+		}
+	}
+}
+
+// start builds the reader; nil when Close came first.
+func (c *Consumer) start() *kafka.Reader {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	if c.reader == nil {
+		c.reader = c.newReader()
+	}
+	return c.reader
 }
 
 // Policy is the retry policy this consumer runs with.
@@ -171,8 +246,15 @@ func (c *Consumer) Policy() RetryPolicy { return c.policy }
 // of spinning: a broker that is down would otherwise be hammered in a hot
 // loop.
 func (c *Consumer) Run(ctx context.Context, handle Handle, onExhausted OnExhausted) {
+	if !c.waitForTopic(ctx) {
+		return
+	}
+	reader := c.start()
+	if reader == nil {
+		return
+	}
 	for {
-		msg, err := c.reader.FetchMessage(ctx)
+		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, io.EOF) {
 				return
@@ -197,7 +279,7 @@ func (c *Consumer) Run(ctx context.Context, handle Handle, onExhausted OnExhaust
 			// record is redelivered to whoever takes the partition next.
 			continue
 		}
-		if cerr := c.reader.CommitMessages(ctx, msg); cerr != nil {
+		if cerr := reader.CommitMessages(ctx, msg); cerr != nil {
 			slog.ErrorContext(ctx, "eventbus: commit failed", "topic", record.Topic, "partition", record.Partition, "offset", record.Offset, "err", cerr)
 		}
 	}
@@ -248,7 +330,13 @@ func processRecord(ctx context.Context, record Record, handle Handle, onExhauste
 	return true
 }
 
-// Close releases the reader; a Run in progress returns on its next fetch.
+// Close releases the reader; a Run in progress returns on its next fetch, and a
+// Run still waiting for its topic never joins.
 func (c *Consumer) Close() {
-	_ = c.reader.Close()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	if c.reader != nil {
+		_ = c.reader.Close()
+	}
 }

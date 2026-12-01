@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -109,7 +110,9 @@ func NewAlertConsumer(store repository.AlertRepository, outbox repository.AlertO
 
 // heldAlertMessage is a received message with the queue it came from and the renewal that keeps it locked.
 type heldAlertMessage struct {
-	queue       AlertQueue
+	queue AlertQueue
+	// key is the stored message id (messageKey).
+	key         string
 	tier        domain.AlertTier
 	msg         AlertQueueMessage
 	receivedOn  time.Time
@@ -275,7 +278,7 @@ func (c *AlertConsumer) receivedOn(m AlertQueueMessage) time.Time {
 // hold starts renewing a received message's lock until it is settled.
 func (c *AlertConsumer) hold(ctx context.Context, q AlertQueue, tier domain.AlertTier, m AlertQueueMessage) *heldAlertMessage {
 	renewCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	h := &heldAlertMessage{queue: q, tier: tier, msg: m, receivedOn: c.receivedOn(m), stopRenewal: stop, renewalDone: make(chan struct{})}
+	h := &heldAlertMessage{queue: q, key: c.messageKey(ctx, q, m), tier: tier, msg: m, receivedOn: c.receivedOn(m), stopRenewal: stop, renewalDone: make(chan struct{})}
 	go func() {
 		defer close(h.renewalDone)
 		interval := q.LockRenewInterval()
@@ -363,7 +366,7 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 // nothing new, and completes the message only when that worked. A failed publish gives the message back, so the queue
 // delivers it again; the alerts are already stored, and the sweep publishes them if the queue gives up first.
 func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *heldAlertMessage) {
-	marked, err := c.outbox.MarkMessageAlertsPublished(storeCtx, c.messageKey(h))
+	marked, err := c.outbox.MarkMessageAlertsPublished(storeCtx, h.key)
 	if err == nil {
 		_, err = publishAlertEvents(storeCtx, c.producer, c.outbox, marked)
 	}
@@ -381,8 +384,6 @@ func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *he
 	c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Complete(sctx, h.msg) }, "complete")
 }
 
-// store1 reserves ids for rows and stores them. Ids are reserved per attempt, so a retried message gets new ones; the
-// unique message key makes the second store a no-op.
 // alertStoreRetryDelays are the waits before each retry of a failed store, while the message is still held: a short
 // database blip then costs no delivery, which matters once a message is near its queue's delivery limit. They fit well
 // inside alertStoreTimeout.
@@ -402,7 +403,17 @@ func (c *AlertConsumer) storeWithRetry(ctx context.Context, h *heldAlertMessage,
 	return err
 }
 
+// store1 stores rows under new ids, unless the message is already stored: a redelivery then reserves no ids, so the
+// ALT numbers have no gaps from it. Two deliveries at once may both reserve; the unique message key keeps one.
 func (c *AlertConsumer) store1(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) error {
+	stored, err := c.store.MessageStored(ctx, h.key)
+	if err != nil {
+		return err
+	}
+	if stored {
+		slog.InfoContext(ctx, "alert consumer: message already stored; publishing its undecided alerts again", "queue", h.queue.Name(), "messageId", h.msg.ID(), "key", h.key)
+		return nil
+	}
 	ids, err := c.store.ReserveAlertIDs(ctx, len(rows))
 	if err != nil {
 		return err
@@ -467,7 +478,7 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) []domain.NewAlert {
 			Alert:        body,
 			Fingerprint:  model.Fingerprint(a),
 			Tier:         h.tier,
-			MessageID:    c.messageKey(h),
+			MessageID:    h.key,
 			MessageIndex: i,
 			ReceivedOn:   h.receivedOn,
 		})
@@ -480,7 +491,7 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) []domain.NewAlert {
 func (c *AlertConsumer) errorRow(h *heldAlertMessage, reason, text string) domain.NewAlert {
 	return domain.NewAlert{
 		Tier:        h.tier,
-		MessageID:   c.messageKey(h),
+		MessageID:   h.key,
 		RawBody:     c.rawBody(h),
 		ContentType: h.msg.ContentType(),
 		ErrorReason: reason,
@@ -489,9 +500,21 @@ func (c *AlertConsumer) errorRow(h *heldAlertMessage, reason, text string) domai
 	}
 }
 
-// messageKey is the stored message id: the queue's name and its message id, so two queues never share a key.
-func (c *AlertConsumer) messageKey(h *heldAlertMessage) string {
-	return h.queue.Name() + "/" + h.msg.ID()
+// maxAlertMessageKey bounds a gateway alert id used as the stored message id.
+const maxAlertMessageKey = 255
+
+// messageKey is the stored message id, which a message is stored once per: the gateway's alert id when it set one, so
+// a request the gateway sent twice (a retry after a lost reply, or to the other tier's queue) is stored once; else the
+// queue's name and its message id, so two queues never share a key.
+func (c *AlertConsumer) messageKey(ctx context.Context, q AlertQueue, m AlertQueueMessage) string {
+	if id := strings.TrimSpace(m.AlertID()); id != "" {
+		if len(id) <= maxAlertMessageKey && utf8.ValidString(id) && !strings.ContainsRune(id, 0) {
+			return id
+		}
+		slog.WarnContext(ctx, "alert consumer: the gateway's alert id is too long or not text; keying the message by its queue id",
+			"queue", q.Name(), "messageId", m.ID(), "alertIdBytes", len(id))
+	}
+	return q.Name() + "/" + m.ID()
 }
 
 // rawBody is the message body; an empty body is stored as an empty value, so the first row always has one.

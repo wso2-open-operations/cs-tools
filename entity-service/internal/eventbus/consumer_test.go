@@ -160,3 +160,61 @@ func TestProcessRecord_ShutdownMidWaitDoesNotCommit(t *testing.T) {
 		t.Fatal("a record interrupted by shutdown must not be committed")
 	}
 }
+
+// consumerWithTopic is a consumer whose topic check answers from ready, one answer per call (the last one repeats).
+func consumerWithTopic(ready ...bool) (*Consumer, *int) {
+	calls := 0
+	c := NewConsumer(Config{Broker: "broker:9093", Topic: "alerts"}, "group", RetryPolicy{})
+	c.topicWait = time.Millisecond
+	c.topicReady = func(context.Context) (bool, error) {
+		i := min(calls, len(ready)-1)
+		calls++
+		if !ready[i] {
+			return false, errors.New("[3] Unknown Topic Or Partition")
+		}
+		return true, nil
+	}
+	return c, &calls
+}
+
+// A group that joins before its topic exists is assigned nothing and never rebalances, so it must not join until the
+// topic has partitions.
+func TestWaitForTopic_JoinsOnlyOnceTheTopicExists(t *testing.T) {
+	c, calls := consumerWithTopic(false, false, true)
+	if !c.waitForTopic(context.Background()) {
+		t.Fatal("waitForTopic = false, want true once the topic exists")
+	}
+	if *calls != 3 {
+		t.Errorf("topic checked %d times, want 3", *calls)
+	}
+	if c.reader != nil {
+		t.Error("the reader (the group membership) exists before Run started it")
+	}
+}
+
+func TestWaitForTopic_ShutdownWhileWaitingReturnsFalse(t *testing.T) {
+	c, _ := consumerWithTopic(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if c.waitForTopic(ctx) {
+		t.Fatal("waitForTopic = true for a topic that never exists")
+	}
+}
+
+func TestRun_ClosedBeforeTheTopicExistedNeverJoins(t *testing.T) {
+	c, _ := consumerWithTopic(true)
+	c.Close()
+	done := make(chan struct{})
+	go func() {
+		c.Run(context.Background(), func(context.Context, Record) error { return nil }, nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Run kept going after Close")
+	}
+	if c.reader != nil {
+		t.Error("Run joined the group after Close")
+	}
+}

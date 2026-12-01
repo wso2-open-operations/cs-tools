@@ -130,9 +130,16 @@ func TestAlertRepositoryIntegration_RedeliveredMessageStoresNothingNew(t *testin
 		t.Fatalf("InsertAlerts = %d, %v", n, err)
 	}
 	again := first
-	again.ID = "ALT900000011" // a redelivery reserves new ids
+	again.ID = "ALT900000011" // two deliveries at once may both reserve ids
 	if n, err := repo.InsertAlerts(ctx, []domain.NewAlert{again}); err != nil || n != 0 {
 		t.Fatalf("redelivery = %d, %v; want nothing stored", n, err)
+	}
+	// The consumer asks first, so a redelivery normally reserves no ids at all.
+	if stored, err := repo.MessageStored(ctx, "it-alert-10"); err != nil || !stored {
+		t.Fatalf("MessageStored(stored message) = %v, %v; want true", stored, err)
+	}
+	if stored, err := repo.MessageStored(ctx, "it-alert-never-sent"); err != nil || stored {
+		t.Fatalf("MessageStored(unknown message) = %v, %v; want false", stored, err)
 	}
 }
 
