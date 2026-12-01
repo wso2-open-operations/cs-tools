@@ -1393,12 +1393,16 @@ func ParseSourceTime(raw string) (*SourceTime, error) {
 }
 
 // IngestResult reports what the portal did with one inbound payload.
+//
+// OrganizationID and PersonEmail are left out when unknown (a FAILED or skipped
+// record has no organisation; a Cloud organisation has no person), so the response
+// never carries an empty string where the schema promises a uuid or an email.
 type IngestResult struct {
 	Status           string  `json:"status"`
-	OrganizationID   string  `json:"organizationId"`
+	OrganizationID   string  `json:"organizationId,omitempty"`
 	OrganizationName string  `json:"organizationName"`
 	OrgPlatformID    *string `json:"orgPlatformId"`
-	PersonEmail      string  `json:"personEmail"`
+	PersonEmail      string  `json:"personEmail,omitempty"`
 	Message          string  `json:"message"`
 }
 

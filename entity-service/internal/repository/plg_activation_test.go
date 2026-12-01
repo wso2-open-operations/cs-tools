@@ -161,3 +161,54 @@ func TestActivationAfterTheTrialIsExpired(t *testing.T) {
 		t.Errorf("an activation on day 29 of a 30-day trial = %+v, want added", res)
 	}
 }
+
+// A console event that appears to come before the organisation registered must not make the
+// console product its entry product: the activation is placed just after the entry registration.
+func TestActivationBeforeRegistrationDoesNotChangeTheEntryProduct(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	company := "activation-early-" + runTag()
+	registered := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Millisecond)
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "identity-platform",
+		CreatedOn: &domain.SourceTime{Time: registered}}, nil); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	var createdOn time.Time
+	if err := pool.QueryRow(ctx, `SELECT created_on FROM plg_organization WHERE moesif_company_id = $1`, company).Scan(&createdOn); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, ago := range []time.Duration{time.Minute, 0} { // before, and exactly at, the registration
+		product := map[time.Duration]string{time.Minute: "api-platform", 0: "agent-manager"}[ago]
+		res, err := ingest.Register(ctx, domain.Registration{
+			CompanyID: company, InitiatingProduct: product, ExistingOrganizationOnly: true,
+			CreatedOn: &domain.SourceTime{Time: registered.Add(-ago)},
+		}, nil)
+		if err != nil || res.Status != "updated" {
+			t.Fatalf("activation %s: %+v, %v; want the product added", product, res, err)
+		}
+	}
+
+	var entry string
+	var after time.Time
+	var early int
+	if err := pool.QueryRow(ctx, `
+		SELECT (SELECT p.code FROM plg_org_platform op JOIN plg_product p ON p.id = op.product_id
+		        WHERE op.organization_id = o.id ORDER BY op.registered_on, op.id LIMIT 1),
+		       o.created_on,
+		       (SELECT COUNT(*) FROM plg_org_platform op JOIN plg_product p ON p.id = op.product_id
+		        WHERE op.organization_id = o.id AND p.code <> 'IAM' AND op.registered_on <= $2)
+		FROM plg_organization o WHERE o.moesif_company_id = $1`, company, createdOn).Scan(&entry, &after, &early); err != nil {
+		t.Fatal(err)
+	}
+	if entry != "IAM" {
+		t.Errorf("entry product = %s, want IAM (the registration's), not a console product", entry)
+	}
+	if !after.Equal(createdOn) {
+		t.Errorf("the organisation's created_on moved from %s to %s", createdOn, after)
+	}
+	if early != 0 {
+		t.Errorf("%d activated pairings are registered at or before the entry registration", early)
+	}
+}

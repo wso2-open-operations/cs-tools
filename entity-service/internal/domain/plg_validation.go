@@ -32,7 +32,9 @@ const TaskCodeEmailClassification = "REGISTERED_EMAIL_CLASSIFICATION"
 
 // ValidationQueueRequest is the body of POST /plg/registrations/validation-queue.
 type ValidationQueueRequest struct {
-	ProductCode     string    `json:"productCode"`
+	ProductCode string `json:"productCode"`
+	// RegisteredAfter keeps the pairings registered after it, or stored after it (a product
+	// activation is registered at its console visit, which can be older than the row).
 	RegisteredAfter time.Time `json:"registeredAfter"`
 	Limit           int       `json:"limit"`
 }

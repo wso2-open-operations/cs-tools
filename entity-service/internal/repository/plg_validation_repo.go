@@ -68,7 +68,9 @@ func (r *validationRepository) Queue(ctx context.Context, productCode string, re
 		LEFT   JOIN plg_activity_summary s ON s.org_platform_id = op.id
 		WHERE  p.code = $1
 		  AND  op.lifecycle_stage = 'REGISTRATION'
-		  AND  op.registered_on >= $2
+		  -- Registered recently, or recorded recently: a product activation carries the time of the
+		  -- console visit, which can be days old when the pairing is first stored, and would never be queued.
+		  AND  (op.registered_on >= $2 OR op.created_at >= $2)
 		  AND  o.moesif_company_id IS NOT NULL
 		ORDER  BY s.computed_on NULLS FIRST, op.registered_on, op.id
 		LIMIT  $3`, productCode, registeredAfter, limit, domain.TaskCodeEmailClassification)
@@ -258,15 +260,25 @@ func isManual(t runTaskState) bool {
 
 // effectiveClassification is the classification the run will hold after this
 // write: the engineer's when they set it, else the job's new value, else the
-// stored one; nil when there is none.
+// stored one; nil when there is none (including a request that clears it). Whether a
+// request that clears the classification may still promote is not decided here: a
+// cleared one counts as no excluding classification, as when the run has none.
 func effectiveClassification(req domain.ApplyValidationRequest, tasks map[string]runTaskState) *string {
 	task, ok := tasks[domain.TaskCodeEmailClassification]
 	if ok && isManual(task) {
 		return task.text
 	}
 	for _, v := range req.Values {
-		if v.Code == domain.TaskCodeEmailClassification && v.TextValue != nil {
+		if v.Code != domain.TaskCodeEmailClassification {
+			continue
+		}
+		if v.TextValue != nil {
 			return v.TextValue
+		}
+		// An entry with no value clears the task, so the run will hold no classification:
+		// the stored one must not decide this request.
+		if v.BoolValue == nil && v.NumberValue == nil && v.CheckedCodes == nil {
+			return nil
 		}
 	}
 	if ok {

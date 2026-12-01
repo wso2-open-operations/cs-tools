@@ -43915,13 +43915,17 @@ components:
                 type: string
                 description: >-
                   `created`, `updated` or `unchanged` when the registration
-                  landed; `FAILED` when it did not.
-                enum: [created, updated, unchanged, FAILED]
+                  landed; `FAILED` when it did not. A product activation
+                  (`existingOrganizationOnly`) can also be `skipped` (no such
+                  organisation yet: nothing stored) or `expired` (later than the
+                  organisation's trial: nothing stored).
+                enum: [created, updated, unchanged, skipped, expired, FAILED]
               organizationName:
                 type: string
               organizationId:
                 type: string
                 format: uuid
+                description: Absent when no organisation is known (a FAILED or skipped record).
               orgPlatformId:
                 type: string
                 format: uuid
@@ -43930,6 +43934,7 @@ components:
               personEmail:
                 type: string
                 format: email
+                description: Absent for a Cloud organisation, which has no person.
               message:
                 type: string
                 description: Why, in words — the reason for a FAILED record, or what changed for one that landed.

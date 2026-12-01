@@ -100,6 +100,13 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 				return &domain.IngestResult{Status: "expired", OrganizationID: act.orgID,
 					Message: "the organisation's trial had ended"}, nil
 			}
+			// A console event cannot come before the organisation registered: if it appears to
+			// (clock skew, or the event reached us before the registration did), the product is
+			// active from just after the entry registration. Left as it is, the new pairing would
+			// sort before the entry product and make the console product the organisation's entry.
+			if entry := act.entryOn; !entry.IsZero() && !registeredOn.After(entry) {
+				registeredOn = entry.Add(time.Millisecond)
+			}
 		}
 		orgID, orgCreated, err = upsertCloudOrganization(ctx, tx, in, registeredOn)
 		if err != nil {
@@ -203,6 +210,8 @@ func isCloudPlatform(ctx context.Context, tx pgx.Tx, platform string) (bool, err
 type activationState struct {
 	orgID, pairingID string    // "" when absent
 	registeredOn     time.Time // when the organisation registered (its earliest registration)
+	// entryOn is when its earliest pairing registered (the entry product's); the zero time when it has none.
+	entryOn time.Time
 }
 
 // lookupActivation finds the Cloud organisation stored under companyID, when it
@@ -213,14 +222,18 @@ func lookupActivation(ctx context.Context, tx pgx.Tx, companyID, platform string
 	if companyID == "" {
 		return out, &apierror.ValidationError{Msg: "companyId is required for a registration with no organisation name and email"}
 	}
-	var pairing *string
+	var (
+		pairing *string
+		entryOn *time.Time
+	)
 	err := tx.QueryRow(ctx, `
-		SELECT o.id::TEXT, op.id::TEXT, o.created_on
+		SELECT o.id::TEXT, op.id::TEXT, o.created_on,
+		       (SELECT MIN(e.registered_on) FROM plg_org_platform e WHERE e.organization_id = o.id)
 		FROM   plg_organization o
 		LEFT   JOIN plg_org_platform op
 		       ON op.organization_id = o.id
 		      AND op.product_id = (SELECT p.id FROM plg_product p WHERE p.code = $2)
-		WHERE  o.moesif_company_id = $1`, companyID, platform).Scan(&out.orgID, &pairing, &out.registeredOn)
+		WHERE  o.moesif_company_id = $1`, companyID, platform).Scan(&out.orgID, &pairing, &out.registeredOn, &entryOn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return activationState{}, nil
 	}
@@ -229,6 +242,9 @@ func lookupActivation(ctx context.Context, tx pgx.Tx, companyID, platform string
 	}
 	if pairing != nil {
 		out.pairingID = *pairing
+	}
+	if entryOn != nil {
+		out.entryOn = *entryOn
 	}
 	return out, nil
 }

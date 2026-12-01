@@ -81,7 +81,10 @@ func TestRegistrationValidationWritesOnlyWhatTheJobOwns(t *testing.T) {
 	if res2.Attached || res2.PlaybookRunID != res.PlaybookRunID || !skipped(res2, domain.TaskCodeEmailClassification, domain.SkipManual) {
 		t.Errorf("second apply = %+v; want same run, classification skipped as MANUAL", res2)
 	}
-	items, _ = repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 100)
+	items, err = repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 100)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
 	if it, ok := queued(items, company); !ok || it.EmailClassification == nil || *it.EmailClassification != "PERSONAL" || it.LastValidatedOn == nil {
 		t.Errorf("queue after writes = %+v; want PERSONAL and a last-validated time", it)
 	}
@@ -149,7 +152,10 @@ func TestRegistrationValidationWritesOnlyWhatTheJobOwns(t *testing.T) {
 	if stage != "ABANDONED" || !closedNow || !strings.Contains(reason, "EXCLUDED_DISPOSABLE_EMAIL_ADDRESS") {
 		t.Errorf("stage=%s closed=%v reason=%q; want ABANDONED, closed, the reason recorded", stage, closedNow, reason)
 	}
-	items, _ = repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 100)
+	items, err = repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 100)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
 	if _, ok := queued(items, excluded); ok {
 		t.Error("an abandoned pairing is still in the validation queue")
 	}
@@ -328,7 +334,10 @@ func TestEligibleRegistrationIsPromotedAndItsRegionIsQueued(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT reason FROM plg_lifecycle_history WHERE org_platform_id = $1::UUID AND to_stage = 'PLG_CS_ELIGIBLE'`, pairing).Scan(&reason); err != nil || !strings.Contains(reason, "ELIGIBLE_CORPORATE_EMAIL_ADDRESS") {
 		t.Errorf("history reason = %q, %v; want the eligibility reason recorded", reason, err)
 	}
-	items, _ = repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 1000)
+	items, err = repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 1000)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
 	if _, ok := queued(items, withRegion); ok {
 		t.Error("a promoted pairing is still in the validation queue")
 	}
@@ -375,5 +384,101 @@ func TestEligibleRegistrationIsPromotedAndItsRegionIsQueued(t *testing.T) {
 	}
 	if stage, _, _ := stageOf(other); stage != "REGISTRATION" {
 		t.Errorf("stage = %s, want REGISTRATION", stage)
+	}
+}
+
+// An exclusion stands only on the classification the run will hold. A request that clears the
+// classification in the same write leaves it with none, so it must not abandon on the old one.
+func TestExclusionIsWithdrawnWhenTheSameRequestClearsTheClassification(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	repo := NewValidationRepository(pool)
+	ingest := NewIngestRepository(pool)
+	registered := time.Now().Add(-time.Hour)
+	var have bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM plg_playbook pb JOIN plg_product p ON p.id = pb.product_id
+		               WHERE p.code = 'AGENT_PLATFORM' AND pb.lifecycle_stage = 'REGISTRATION' AND pb.active)`).Scan(&have); err != nil {
+		t.Fatalf("find playbook: %v", err)
+	}
+	if !have {
+		seedRegistrationPlaybook(t, "AGENT_PLATFORM")
+	}
+	company := "clear-class-" + runTag()
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "agent-manager",
+		CreatedOn: &domain.SourceTime{Time: registered}}, nil); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	var pairing string
+	if err := pool.QueryRow(ctx, `
+		SELECT op.id::TEXT FROM plg_org_platform op JOIN plg_organization o ON o.id = op.organization_id
+		WHERE o.moesif_company_id = $1`, company).Scan(&pairing); err != nil {
+		t.Fatalf("find pairing: %v", err)
+	}
+
+	// The job stores DISPOSABLE on the run (attaches the playbook), without abandoning.
+	disposable, excluded := "DISPOSABLE", domain.OutcomeExcluded
+	first := applyReq(pairing)
+	first.Values = []domain.ValidationValue{{Code: domain.TaskCodeEmailClassification, TextValue: &disposable}}
+	if res, err := repo.Apply(ctx, first); err != nil || res.Abandoned {
+		t.Fatalf("store the classification: %+v, %v", res, err)
+	}
+
+	// A later write clears it and asks to abandon: the exclusion has nothing left to stand on.
+	req := applyReq(pairing)
+	req.Values = []domain.ValidationValue{
+		{Code: domain.TaskCodeEmailClassification}, // no value field: clears the task
+		{Code: domain.TaskCodeEligibilityOutcome, TextValue: &excluded},
+	}
+	req.Abandon = true
+	res, err := repo.Apply(ctx, req)
+	if err != nil || !res.Stale || res.Abandoned {
+		t.Fatalf("abandon while clearing the classification = %+v, %v; want stale", res, err)
+	}
+	var stage string
+	if err := pool.QueryRow(ctx, `SELECT lifecycle_stage::TEXT FROM plg_org_platform WHERE id = $1::UUID`, pairing).Scan(&stage); err != nil || stage != "REGISTRATION" {
+		t.Errorf("stage = %q, %v; want REGISTRATION", stage, err)
+	}
+}
+
+// A product activation is registered at the time of the console visit, which can be days old when
+// the pairing is first stored. It is still validated: the queue reaches pairings recorded recently
+// as well as registered recently, while an old row stays out.
+func TestActivatedPairingIsQueuedWhateverTheAgeOfItsEvent(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	repo := NewValidationRepository(pool)
+	ingest := NewIngestRepository(pool)
+	tag := runTag()
+	old := time.Now().UTC().AddDate(0, 0, -10)
+	register := func(company string) string {
+		t.Helper()
+		if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "identity-platform",
+			CreatedOn: &domain.SourceTime{Time: old}}, nil); err != nil {
+			t.Fatalf("register %s: %v", company, err)
+		}
+		if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "integration-platform",
+			ExistingOrganizationOnly: true, CreatedOn: &domain.SourceTime{Time: old.Add(time.Hour)}}, nil); err != nil {
+			t.Fatalf("activate %s: %v", company, err)
+		}
+		return company
+	}
+	fresh, stale := register("queue-fresh-"+tag), register("queue-stale-"+tag)
+	// The second row was stored long ago too.
+	if _, err := pool.Exec(ctx, `
+		UPDATE plg_org_platform op SET created_at = $2
+		FROM plg_organization o WHERE o.id = op.organization_id AND o.moesif_company_id = $1`, stale, old); err != nil {
+		t.Fatalf("age the row: %v", err)
+	}
+
+	items, err := repo.Queue(ctx, "INTEGRATION_PLATFORM", time.Now().Add(-36*time.Hour), 1000)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if _, ok := queued(items, fresh); !ok {
+		t.Error("an activation stored just now, for a visit ten days ago, is not in the validation queue")
+	}
+	if _, ok := queued(items, stale); ok {
+		t.Error("a pairing registered and stored ten days ago is in the validation queue")
 	}
 }
