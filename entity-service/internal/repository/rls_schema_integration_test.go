@@ -70,7 +70,6 @@ var rlsProtectedTables = []string{
 	"deployed_product",
 	"change_request_deployment",
 	"change_request_deployed_product",
-	"alert_mute_rule",
 	"product_discussion",
 	"github_issue_link",
 	"work_item_link",
