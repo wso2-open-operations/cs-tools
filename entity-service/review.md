@@ -33,6 +33,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] A per-request context deadline longer than `REQUEST_TIMEOUT` / `SERVER_WRITE_TIMEOUT` (60 s by
+      default) never takes effect — the middleware and the server cut the request first; size it under them
+      (found reviewing the GitHub asset proxy).
 
 ## API design and naming
 
@@ -130,6 +133,10 @@ failure class turns up during review that isn't on this list, add it here in the
       call's own success alone — two in-flight calls for the same record is a real, recurring race
       in this codebase, and releasing too early lets a losing call's retry resend something a
       still-in-flight winner already sent.
+- [ ] An Idempotency-Key replay checks the stored command's *payload direction*, not just its kind
+      — a close and a re-open are both SET_STATE, so a key reused across them replayed the wrong
+      command until the repository and the service both compared the payload state (found reviewing
+      product discussion re-open).
 - [ ] JSON `null` decodes into a nil map or slice with no error, so a decoded map is checked for nil before
       anything writes to it; a write to a nil map panics, and in a background consumer one bad payload stops the service.
 - [ ] A Service Bus peek-lock consumer renews each message's lock from pickup through settlement; time spent in a

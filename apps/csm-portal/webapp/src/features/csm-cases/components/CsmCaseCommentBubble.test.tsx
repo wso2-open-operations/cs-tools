@@ -42,8 +42,9 @@ vi.mock("@features/csm-cases/api/useResolvedInlineImageHtml", () => ({
 // author name renders through `UserRefLink`, which resolves an unknown id
 // through `useResolvedUserId`, which calls this client.
 const searchUsersByEmail = vi.fn().mockResolvedValue({ users: [] });
+const getBlobMock = vi.fn();
 vi.mock("@api/backend/client", () => ({
-  useBackendApi: () => ({ post: searchUsersByEmail }),
+  useBackendApi: () => ({ post: searchUsersByEmail, getBlob: getBlobMock }),
 }));
 
 // The bubble's edit/delete affordances gate on the signed-in user via
@@ -857,5 +858,102 @@ describe("CsmCaseCommentBubble", () => {
         screen.queryByRole("button", { name: "Comment actions" }),
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("CsmCaseCommentBubble bodyStyle", () => {
+  const md = makeComment({ bodyFormat: "markdown", bodyHtml: "# Title\n\nBody text" });
+
+  it("github-markdown makes a markdown body wrap normally", () => {
+    const { container } = renderWithProviders(<CsmCaseCommentBubble comment={md} bodyStyle="github-markdown" />);
+    const inner = container.querySelector(".github-markdown-body") as HTMLElement;
+    expect(inner).not.toBeNull();
+    expect(getComputedStyle(inner.parentElement as HTMLElement).whiteSpace).toBe("normal");
+  });
+
+  it("keeps pre-wrap for the same markdown comment without the prop", () => {
+    const { container } = renderWithProviders(<CsmCaseCommentBubble comment={md} />);
+    expect(container.querySelector(".github-markdown-body")).toBeNull();
+    const body = screen.getByText("Body text").closest("div");
+    expect(getComputedStyle(body?.parentElement as HTMLElement).whiteSpace).toBe("pre-wrap");
+  });
+
+  it("ignores github-markdown for a non-markdown comment", () => {
+    const { container } = renderWithProviders(
+      <CsmCaseCommentBubble comment={makeComment({ bodyHtml: "<p>Plain</p>" })} bodyStyle="github-markdown" />,
+    );
+    expect(container.querySelector(".github-markdown-body")).toBeNull();
+    const body = screen.getByText("Plain").closest("div");
+    expect(getComputedStyle(body?.parentElement as HTMLElement).whiteSpace).toBe("pre-wrap");
+  });
+});
+
+describe("CsmCaseCommentBubble GitHub assets", () => {
+  const UUID = "0f15cbcc-c36b-4310-af2f-404599013196";
+  const URL_ = `https://github.com/user-attachments/assets/${UUID}`;
+  const body = makeComment({ bodyFormat: "markdown", bodyHtml: `<img alt="shot" src="${URL_}">\n\ntext` });
+
+  beforeEach(() => {
+    getBlobMock.mockReset();
+    mockCurrentUser.mockReturnValue({ email: "e@wso2.com", roles: ["cs_engineer"] });
+  });
+
+  it("renders a GitHub image as an img once fetched", async () => {
+    getBlobMock.mockResolvedValue(new Blob(["x"], { type: "image/png" }));
+    const { container } = renderWithProviders(
+      <CsmCaseCommentBubble comment={body} bodyStyle="github-markdown" githubAssets={{ workItemId: "wi-1" }} />,
+    );
+    await waitFor(() => expect(container.querySelector("img.gh-asset-img")).not.toBeNull());
+    expect(container.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/png/);
+    expect(getBlobMock).toHaveBeenCalledWith(expect.stringContaining("/product-work-items/wi-1/github-assets?url="));
+  });
+
+  it("shows Image unavailable with an Open on GitHub link when the fetch fails", async () => {
+    getBlobMock.mockRejectedValue(Object.assign(new Error("nope"), { status: 404 }));
+    renderWithProviders(
+      <CsmCaseCommentBubble comment={body} bodyStyle="github-markdown" githubAssets={{ workItemId: "wi-1" }} />,
+    );
+    expect(await screen.findByText(/Image unavailable/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", URL_);
+  });
+
+  it("never turns a '>' inside an attribute into markup (no linkify over the HTML string)", () => {
+    const evil = makeComment({
+      bodyFormat: "markdown",
+      bodyHtml: '<img src="https://invalid.invalid/x.png" alt="a>https://x/onerror=alert(1)//"> <span title="b>https://y/onmouseover=alert(2)//">t</span>',
+    });
+    const { container } = renderWithProviders(
+      <CsmCaseCommentBubble comment={evil} bodyStyle="github-markdown" githubAssets={{ workItemId: "wi-1" }} />,
+    );
+    const withHandler = Array.from(container.querySelectorAll("*")).filter((el) =>
+      Array.from(el.attributes).some((a) => a.name.startsWith("on")),
+    );
+    expect(withHandler).toEqual([]);
+  });
+
+  it("does not run the case inline-image resolver on a GitHub body", () => {
+    const iix = makeComment({
+      bodyFormat: "markdown",
+      bodyHtml: '<img src="https://x.example/0123456789abcdef0123456789abcdef.iix">',
+    });
+    vi.mocked(useResolvedInlineImageHtml).mockClear();
+    const { container } = renderWithProviders(
+      <CsmCaseCommentBubble comment={iix} bodyStyle="github-markdown" githubAssets={{ workItemId: "wi-1" }} />,
+    );
+    const calls = vi.mocked(useResolvedInlineImageHtml).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c[0]).toBe("");
+    expect(container.querySelector('img[src="https://x.example/0123456789abcdef0123456789abcdef.iix"]')).not.toBeNull();
+    expect(container.querySelector("[data-unresolved-reason]")).toBeNull();
+  });
+
+  it("still escapes raw HTML in a case markdown comment without githubAssets", () => {
+    const { container } = renderWithProviders(
+      <CsmCaseCommentBubble
+        comment={makeComment({ bodyFormat: "markdown", bodyHtml: "<img src=x onerror=alert(1)>" })}
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container).toHaveTextContent("<img src=x onerror=alert(1)>");
   });
 });

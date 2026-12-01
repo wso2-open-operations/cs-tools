@@ -34,6 +34,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/eolusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/incidentautoclose"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/productdiscussionscan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/registry"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/regressionscan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/slabreachscan"
@@ -496,7 +497,21 @@ func reportTaskNames() []string {
 		names = append(names, regressionscan.TaskName(v))
 	}
 	names = append(names, deprecatedusagescan.TaskName)
+	names = append(names, productdiscussionscan.WeeklyTaskName, productdiscussionscan.MonthlyTaskName)
 	return names
+}
+
+// reportTaskNamesFor is reportTaskNames for the startup check: the two product
+// discussion report tasks exist only when PRODUCT_DISCUSSION_REPORTS_ENABLED is true, so
+// they are expected only then.
+func reportTaskNamesFor(productDiscussionReports bool) []string {
+	names := reportTaskNames()
+	if productDiscussionReports {
+		return names
+	}
+	return slices.DeleteFunc(names, func(n string) bool {
+		return n == productdiscussionscan.WeeklyTaskName || n == productdiscussionscan.MonthlyTaskName
+	})
 }
 
 // tasksMissingReportRunNow names the tasks among want that are not registered

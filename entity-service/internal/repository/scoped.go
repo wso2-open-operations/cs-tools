@@ -268,6 +268,13 @@ type errRow struct{ err error }
 
 func (r errRow) Scan(...any) error { return r.err }
 
+// TryAdvisoryLock takes a session advisory lock on its own pooled connection without
+// waiting (see tryAdvisoryLock). It touches no table, so it sets no caller identity; it
+// lives here because the pool is unexported.
+func (s *Scoped) TryAdvisoryLock(ctx context.Context, key int64) (release func(), ok bool, err error) {
+	return tryAdvisoryLock(ctx, s.pool, key)
+}
+
 // Query implements a caller-scoped equivalent of (*pgxpool.Pool).Query.
 func (s *Scoped) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	scope, ok := CallerIdentityFromContext(ctx)

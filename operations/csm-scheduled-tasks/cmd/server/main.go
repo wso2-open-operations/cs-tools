@@ -66,6 +66,8 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/opencases"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgsignups"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgvalidation"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/productdiscussionreport"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/productdiscussions"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/queryhours"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/queryhoursreport"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/registry"
@@ -971,6 +973,38 @@ func main() {
 		})
 	}
 
+	productDiscussionReportsEnabled := envBool("PRODUCT_DISCUSSION_REPORTS_ENABLED", false)
+	// The weekly and monthly product discussion reports (git internals): one
+	// all-products mail to this task's SUB_CRON_RECIPIENTS plus one per product
+	// lead, from entity-service's GET /reports/product-discussions. OFF unless
+	// PRODUCT_DISCUSSION_REPORTS_ENABLED=true; it needs entity-service with
+	// GIT_INTERNALS_ENABLED=true (else the routes are a 404 and a run logs and
+	// does nothing). See this component's CLAUDE.md, "Product discussion reports".
+	if productDiscussionReportsEnabled {
+		linkBase := strings.TrimRight(os.Getenv("PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL"), "/")
+		if linkBase != "" {
+			if err := httpsec.RequireSecureURL(linkBase); err != nil {
+				slog.Error("invalid PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL", "err", err)
+				os.Exit(1)
+			}
+		}
+		productDiscussionReportClient, err := productdiscussionreport.NewClient(productdiscussionreport.Config{
+			BaseURL:      entityServiceBaseURL,
+			TokenURL:     oauthTokenURL,
+			ClientID:     oauthClientID,
+			ClientSecret: oauthClientSecret,
+			Scopes:       entityServiceScopes,
+		})
+		if err != nil {
+			slog.Error("failed to construct entity-service product-discussion-report client", "err", err)
+			os.Exit(1)
+		}
+		pdTasks, pdWithRecipients := productDiscussionReportTasks(productDiscussionReportClient, emailClient, linkBase, alertsEnabled,
+			scheduleOverrides, recipientOverrides)
+		regressionTasks = append(regressionTasks, pdTasks...)
+		regressionTasksWithRecipients = append(regressionTasksWithRecipients, pdWithRecipients...)
+	}
+
 	// The monthly time card report: each project in TIME_CARD_REPORT_PROJECT_KEYS
 	// gets last calendar month's approved effort per case, mailed to the
 	// project's contacts (one mail each, so customers never see one another's
@@ -1792,6 +1826,36 @@ func main() {
 		tasks = append(tasks, acpTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
 			entityServiceScopes, emailClient, emailBaseURL, alertsEnabled, scheduleOverrides, recipientOverrides))
 	}
+	// Redelivery of failed GitHub webhook deliveries (minute 50, ten minutes before the
+	// reconcile). OFF unless PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true. One short,
+	// bounded call (at most 2 minutes), so it is registered before the long reconcile.
+	if productDiscussionWebhookRedeliveryEnabled() {
+		tasks = append(tasks, productDiscussionWebhookRedeliveryTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, scheduleOverrides, recipientOverrides, driverInterval))
+	}
+
+	// Daily SLA snapshot of open product discussions (23:55 IST), for the product-lead
+	// dashboard's trends -- see this component's CLAUDE.md, "Product discussion SLA
+	// snapshot". ON unless PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false. One short, bounded call, so it is registered
+	// before the long reconcile and a reconcile in the same tick cannot delay it.
+	if productDiscussionSLASnapshotEnabled() {
+		tasks = append(tasks, productDiscussionSLASnapshotTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, scheduleOverrides, recipientOverrides))
+	}
+
+	// entity-service's hourly reconciliation of linked product discussions with GitHub
+	// (git internals) -- see internal/productdiscussions and this component's CLAUDE.md,
+	// "Product discussion reconcile". ON unless PRODUCT_DISCUSSION_RECONCILE_ENABLED=false; it
+	// needs entity-service with GIT_INTERNALS_ENABLED=true (else the route is a 404
+	// and the run logs it and succeeds, with no alert). A run can take most of an hour (it stops before
+	// the next slot), so it is registered last, after the short, bounded redelivery and SLA snapshot tasks: it does not delay the other tasks of the
+	// same tick, which run one after another. A run occupies the process until its
+	// deadline, so tasks due in later ticks of the same hour wait when DRIVER_INTERVAL is
+	// shorter than an hour.
+	if productDiscussionReconcileEnabled() {
+		tasks = append(tasks, productDiscussionReconcileTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, scheduleOverrides, recipientOverrides, driverInterval))
+	}
 
 	var tasksWithRecipients []string
 	for _, t := range tasks {
@@ -1826,7 +1890,7 @@ func main() {
 	// Every report task takes --recipients/--cc on --run-now. A report task
 	// added to reportTaskNames without the hook is a code error: stop rather
 	// than leave it out quietly.
-	if missing := tasksMissingReportRunNow(tasks, reportTaskNames()); len(missing) > 0 {
+	if missing := tasksMissingReportRunNow(tasks, reportTaskNamesFor(productDiscussionReportsEnabled)); len(missing) > 0 {
 		slog.Error("report tasks without the run-now recipient override", "tasks", missing)
 		os.Exit(1)
 	}
@@ -1916,6 +1980,122 @@ func acpReopenCheckTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oaut
 		MaxAttempts:  acpMaxAttempts,
 		To:           to,
 		Cc:           cc,
+	}
+}
+
+// productDiscussionReconcileEnabled: the reconcile is on unless
+// PRODUCT_DISCUSSION_RECONCILE_ENABLED is explicitly false (envBool's usual parsing; an
+// unparseable value keeps the default, on).
+func productDiscussionReconcileEnabled() bool {
+	return envBool("PRODUCT_DISCUSSION_RECONCILE_ENABLED", true)
+}
+
+// productDiscussionWebhookRedeliveryEnabled: off unless
+// PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED is true.
+func productDiscussionWebhookRedeliveryEnabled() bool {
+	return envBool("PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED", false)
+}
+
+// productDiscussionReconcileCallTimeout bounds one call of the reconciliation:
+// entity-service works up to its own request deadline per call (it stops short of
+// it and answers with a cursor), so a call can take most of a minute.
+const productDiscussionReconcileCallTimeout = 2 * time.Minute
+
+// productDiscussionReconcileTask builds the product_discussion_reconcile task. Called only
+// unless PRODUCT_DISCUSSION_RECONCILE_ENABLED=false.
+func productDiscussionReconcileTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients, driverInterval time.Duration) registry.Task {
+	// The shared OAUTH2_* client; its id must be in entity-service's M2M_CLIENT_IDS
+	// (the route is for a service credential only).
+	client, err := acpentity.NewClient(acpentity.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+		Timeout:      productDiscussionReconcileCallTimeout,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the product discussion reconcile; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	to, cc := recipientsFor(recipientOverrides, productdiscussions.TaskName)
+	sched := scheduleFor(scheduleOverrides, productdiscussions.TaskName, productdiscussions.DefaultSchedule)
+	return registry.Task{
+		Name:     productdiscussions.TaskName,
+		Schedule: sched,
+		Handler:  productdiscussions.RunReconcile(client, entityServiceBaseURL, sched, productDiscussionReconcileCallTimeout, engine.StaleClaimAfter(driverInterval)),
+		// No retry: a failed or cut-short run is not retried; the next hourly period's
+		// run starts from the beginning and does the same work (a retry could also
+		// overlap that run).
+		MaxAttempts: 1,
+		To:          to,
+		Cc:          cc,
+	}
+}
+
+// productDiscussionSLASnapshotEnabled: on unless
+// PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED is explicitly false.
+func productDiscussionSLASnapshotEnabled() bool {
+	return envBool("PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED", true)
+}
+
+// productDiscussionSLASnapshotTask builds the product_discussion_sla_snapshot task. Called
+// only unless PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false.
+func productDiscussionSLASnapshotTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) registry.Task {
+	client, err := acpentity.NewClient(acpentity.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+		Timeout:      productdiscussions.SLASnapshotCallTimeout,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the product discussion SLA snapshot; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	to, cc := recipientsFor(recipientOverrides, productdiscussions.SLASnapshotTaskName)
+	return registry.Task{
+		Name:     productdiscussions.SLASnapshotTaskName,
+		Schedule: scheduleFor(scheduleOverrides, productdiscussions.SLASnapshotTaskName, productdiscussions.SLASnapshotDefaultSchedule),
+		Handler:  productdiscussions.RunSLASnapshot(client, entityServiceBaseURL, productdiscussions.SLASnapshotCallTimeout),
+		// No retry: tomorrow's run takes the next snapshot.
+		MaxAttempts: 1,
+		To:          to,
+		Cc:          cc,
+	}
+}
+
+// productDiscussionWebhookRedeliveryTask builds the product_discussion_webhook_redelivery
+// task. Called only when PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true.
+func productDiscussionWebhookRedeliveryTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients, driverInterval time.Duration) registry.Task {
+	// One call bounds the run: at most 2 minutes, and within the ledger's stale-claim
+	// window less the reconcile's safety margin (see productdiscussions.RedeliveryTimeout).
+	timeout := productdiscussions.RedeliveryTimeout(engine.StaleClaimAfter(driverInterval))
+	client, err := acpentity.NewClient(acpentity.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+		Timeout:      timeout,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the product discussion webhook redelivery; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	to, cc := recipientsFor(recipientOverrides, productdiscussions.RedeliveryTaskName)
+	return registry.Task{
+		Name:     productdiscussions.RedeliveryTaskName,
+		Schedule: scheduleFor(scheduleOverrides, productdiscussions.RedeliveryTaskName, productdiscussions.RedeliveryDefaultSchedule),
+		Handler:  productdiscussions.RunWebhookRedelivery(client, entityServiceBaseURL, timeout),
+		// No retry: the next hourly run does the work again.
+		MaxAttempts: 1,
+		To:          to,
+		Cc:          cc,
 	}
 }
 

@@ -124,6 +124,7 @@ const Toolbar = ({
   enterToSubmit = false,
   enterInsertsLineBreak = false,
   imageUploader,
+  markdownMode = false,
 }: {
   onAttachmentClick?: () => void;
   /** Why attaching is off (the form is full): the button is disabled and says so. */
@@ -140,6 +141,11 @@ const Toolbar = ({
   enterInsertsLineBreak?: boolean;
   /** Stores a picked image instead of embedding it as base64; see {@link ImageUploadHandler}. */
   imageUploader?: ImageUploadHandler;
+  /**
+   * Markdown mode (see Editor `format`): hides what Markdown cannot express (underline, alignment,
+   * indent, images, attachments) and trims the block select to headings, paragraph and quote.
+   */
+  markdownMode?: boolean;
 }) => {
   const isDescribeIssue = variant === "describeIssue";
   const [editor] = useLexicalComposerContext();
@@ -612,7 +618,11 @@ const Toolbar = ({
                     }}
                   >
                     {[
-                      ...RICH_TEXT_BLOCK_TAGS,
+                      ...(markdownMode
+                        ? RICH_TEXT_BLOCK_TAGS.filter(
+                            ({ value }) => value.startsWith("h") || value === "body1",
+                          ).map((tag) => (tag.value === "body1" ? { ...tag, label: "Paragraph" } : tag))
+                        : RICH_TEXT_BLOCK_TAGS),
                       {
                         value: "quote",
                         label: "Quote",
@@ -660,16 +670,18 @@ const Toolbar = ({
             </ToggleButton>
           </Tooltip>
 
-          <Tooltip title="Underline">
-            <ToggleButton
-              size="small"
-              value="underline"
-              selected={isUnderline}
-              onClick={() => onFormatText("underline")}
-            >
-              <Underline size={16} />
-            </ToggleButton>
-          </Tooltip>
+          {!markdownMode && (
+            <Tooltip title="Underline">
+              <ToggleButton
+                size="small"
+                value="underline"
+                selected={isUnderline}
+                onClick={() => onFormatText("underline")}
+              >
+                <Underline size={16} />
+              </ToggleButton>
+            </Tooltip>
+          )}
 
           <Tooltip title="Strikethrough">
             <ToggleButton
@@ -682,6 +694,8 @@ const Toolbar = ({
             </ToggleButton>
           </Tooltip>
 
+          {!markdownMode && (
+            <>
           <Divider orientation="vertical" flexItem sx={{ mx: 1 }} />
 
           <Tooltip title="Align Left">
@@ -759,6 +773,9 @@ const Toolbar = ({
           </Tooltip>
 
           <Divider orientation="vertical" flexItem sx={{ mx: 1 }} />
+            </>
+          )}
+          {markdownMode && <Divider orientation="vertical" flexItem sx={{ mx: 1 }} />}
 
           <Tooltip title="Bullet List">
             <ToggleButton
@@ -887,7 +904,7 @@ const Toolbar = ({
             </ToggleButton>
           </Tooltip>
 
-          {!isDescribeIssue && (
+          {!isDescribeIssue && !markdownMode && (
             <>
               {imageUploader && (
                 <Tooltip title="Upload Image">

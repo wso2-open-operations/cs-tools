@@ -33,6 +33,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] A per-route `http.NewResponseController(w).SetWriteDeadline(...)` does nothing here: the logger's
+      response writer has no `Unwrap`, the error is ignored, and the 60 s REST write timeout still applies — keep a
+      route's own deadline under it (found reviewing the GitHub asset proxy).
 
 ## API design and naming
 

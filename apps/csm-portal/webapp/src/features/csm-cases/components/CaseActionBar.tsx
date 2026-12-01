@@ -52,6 +52,7 @@ import type {
   CsmCaseDetail,
 } from "@features/csm-cases/types/csmCases";
 import { canRequestCaseUpdate } from "@features/csm-cases/utils/caseUpdateRequests";
+import { raiseProductDiscussionDisabledReason } from "@features/csm-cases/utils/raiseProductDiscussion";
 import type {
   CaseState,
   SeverityOrUnset,
@@ -224,7 +225,7 @@ interface SecondaryItem {
  *                                       request…" below.
  *   - Link to incident               → ISSU-021 (PATCH /cases/{id} { parentId }, see
  *                                       LinkIncidentDialog.tsx)
- *   - Raise Git issue                → ISSU-020
+ *   - Open product discussion        → ISSU-020
  *   - Request update…                → nudge the customer for a response using a fixed
  *                                       reminder template or a custom message. Only offered
  *                                       while the case is Awaiting info or Solution proposed
@@ -244,9 +245,9 @@ interface SecondaryItem {
  * Intentionally NOT here (removed as duplicate entry points once their target
  * tab already exposes the same action directly, so there's one way to do each
  * thing rather than two):
- *   - Manage watchers   → the Watchers tab does inline add/remove already; the
- *                          menu item only ever jumped there with no dialog of
- *                          its own (ISSU-018).
+ *   - Manage watchers   → watchers are a card in the Details tab with inline
+ *                          add/remove; the menu item only ever jumped there with
+ *                          no dialog of its own (ISSU-018).
  *   - Link to another case → the Related tab's "Linked service requests" card
  *                          has its own "Link to another case…" button wired to
  *                          the same LinkCaseDialog.
@@ -270,6 +271,8 @@ interface SecondaryItem {
 function buildSecondaryItems(
   caseDetail: CsmCaseDetail,
   isAdmin: boolean,
+  showLinkGitIssue: boolean,
+  gitInternals: boolean,
 ): SecondaryItem[] {
   const items: SecondaryItem[] = [];
 
@@ -349,24 +352,8 @@ function buildSecondaryItems(
   // attachments, and time tracking (see CsmCaseDetailPage.tsx's isClosed).
   const caseClosed = caseDetail.state === "closed";
 
-  // Git issues may only be raised while the case is in a state SN's own
-  // gate allows — CaseGithubIssueUtils.isCaseActionable's ALLOWED_CASE_STATES
-  // ('1', '10', '1002', '1003', '1006': Open, Work in progress, [a legacy SN
-  // state id with no CSM-side equivalent], Waiting on WSO2, Reopened).
-  // Notably this does NOT include Awaiting info — anything outside this
-  // list (Awaiting info, Solution proposed, Closed) blocks the action.
-  // `caseDetail.state` is the normalized label (see `uiStateFromBe`) — this
-  // must match the real `CaseState` values (there is no "waiting_on_client"
-  // state).
-  const GIT_ISSUE_ALLOWED_STATES: readonly string[] = [
-    "open",
-    "work_in_progress",
-    "waiting_on_wso2",
-    "reopened",
-  ];
-  const gitIssueStateBlocked = !GIT_ISSUE_ALLOWED_STATES.includes(
-    caseDetail.state,
-  );
+  // Why raising a Git issue is blocked (closed, or a state SN's own gate rejects).
+  const gitIssueDisabledReason = raiseProductDiscussionDisabledReason(caseDetail, { gitInternals });
 
   // Opposite shape to the git-issue gate above: "Request update" is only
   // meaningful while the ball is meant to be in the customer's court, so it's
@@ -396,16 +383,24 @@ function buildSecondaryItems(
   items.push(
     {
       key: "raise_git_issue",
-      label: "Raise internal Git issue…",
+      label: "Open product discussion…",
       icon: <GitBranch size={16} />,
-      divider: true,
-      disabled: caseClosed || gitIssueStateBlocked,
-      tooltip: caseClosed
-        ? "This case is closed — it's read-only."
-        : gitIssueStateBlocked
-          ? "Git issues can only be raised while the case is Open, Work in progress, Waiting on WSO2, or Reopened."
-          : undefined,
+      divider: !showLinkGitIssue,
+      disabled: gitIssueDisabledReason !== null,
+      tooltip: gitIssueDisabledReason ?? undefined,
     },
+    ...(showLinkGitIssue
+      ? [
+          {
+            key: "link_git_issue",
+            label: "Link existing discussion…",
+            icon: <LinkIcon size={16} />,
+            divider: true,
+            disabled: caseClosed,
+            tooltip: caseClosed ? "This case is closed — it's read-only." : undefined,
+          } satisfies SecondaryItem,
+        ]
+      : []),
     {
       key: "request_update",
       label: "Request update…",
@@ -488,6 +483,8 @@ function buildSecondaryItems(
 }
 
 interface CaseActionBarProps {
+  /** True when git internals is on for this case: product discussions open only in Work in progress (Ongoing). */
+  gitInternals?: boolean;
   caseDetail: CsmCaseDetail;
   onAction: (
     action: CaseLifecycleAction | { secondary: string },
@@ -523,6 +520,8 @@ interface CaseActionBarProps {
    * case that actually has one, just not loaded yet.
    */
   commentsLoading?: boolean;
+  /** Offer "Link existing discussion…" (the product discussions feature is on for this case). */
+  showLinkGitIssue?: boolean;
   /** True when the signed-in user holds the admin role — gates the
    * admin-only "Reopen case…" secondary action on a closed case. Defaults to
    * false, so a caller that omits this prop never sees the control. */
@@ -572,7 +571,9 @@ export default function CaseActionBar({
   onAcknowledge,
   isAcknowledging = false,
   commentsLoading = false,
+  showLinkGitIssue = false,
   isAdmin = false,
+  gitInternals = false,
 }: CaseActionBarProps): JSX.Element {
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [stateMenuAnchor, setStateMenuAnchor] = useState<HTMLElement | null>(null);
@@ -586,7 +587,7 @@ export default function CaseActionBar({
     .sort((a, b) => orderRank(a) - orderRank(b))
     .map((target) => buttonFor(target, caseDetail));
   const primary = lifecycle;
-  const secondary = buildSecondaryItems(caseDetail, isAdmin);
+  const secondary = buildSecondaryItems(caseDetail, isAdmin, showLinkGitIssue, gitInternals);
 
   const runPrimary = (p: PrimaryButton): void => {
     if (blockedReason(p)) return;

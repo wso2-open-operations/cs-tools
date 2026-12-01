@@ -19,11 +19,12 @@ import type { CaseRouteKind } from "@context/case-tabs/caseTabsTypes";
 import CsmCaseDetailPage from "@features/csm-cases/pages/CsmCaseDetailPage";
 import CsmIncidentDetailPage from "@features/csm-operations/pages/CsmIncidentDetailPage";
 import CsmChangeRequestDetailPage from "@features/csm-operations/pages/CsmChangeRequestDetailPage";
+import ProductDiscussionDetailPage from "@features/csm-cases/pages/ProductDiscussionDetailPage";
 
 /**
  * Which page component renders for which open-tab kind. The five case-like
- * kinds all share `CsmCaseDetailPage`; `incident` and `change_request` each
- * have their own dedicated page. All three are plain eager imports — same
+ * kinds all share `CsmCaseDetailPage`; `incident`, `change_request` and
+ * `product_discussion` each have their own dedicated page. All are plain eager imports — same
  * module instance `App.tsx` also imports directly, so this registry adds no
  * extra copy of any of them.
  */
@@ -33,6 +34,8 @@ export function pageComponentForKind(kind: CaseRouteKind): ComponentType {
       return CsmIncidentDetailPage;
     case "change_request":
       return CsmChangeRequestDetailPage;
+    case "product_discussion":
+      return ProductDiscussionDetailPage;
     case "case":
     case "service_request":
     case "engagement":

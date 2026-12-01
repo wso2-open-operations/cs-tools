@@ -19,7 +19,7 @@ import { priorityFromSeverity } from "@api/backend/mappers";
 import type { Severity } from "@features/csm-dashboard/types/abtDashboard";
 import { STATE_LABEL } from "@features/csm-dashboard/utils/abtDashboard";
 import { beStateFromUi } from "@api/backend/mappers";
-import { ALL_CASE_TYPES, CASE_TYPE_LABEL } from "@features/csm-cases/utils/caseType";
+import { filterableCaseTypes, CASE_TYPE_LABEL } from "@features/csm-cases/utils/caseType";
 import { ALL_ISSUE_TYPES, ISSUE_TYPE_LABEL } from "@features/csm-cases/utils/caseIssueType";
 
 /**
@@ -71,7 +71,10 @@ export interface AnyOfFilterFieldMeta {
   placeholder?: string;
 }
 
-const ANY_OF_TYPE_OPTIONS = ALL_CASE_TYPES.map((v) => ({ value: v, label: CASE_TYPE_LABEL[v] }));
+// Call time, not module load: the offered types depend on the runtime flag.
+function anyOfTypeOptions() {
+  return filterableCaseTypes().map((v) => ({ value: v, label: CASE_TYPE_LABEL[v] }));
+}
 
 // `state` inside a branch is `in`-only. The same set as the bar's own
 // `PRIMARY_STATES` (`caseFilterOptions.ts`), `reopened` included: a case can
@@ -132,11 +135,13 @@ const ESCALATION_LEVEL_OPTIONS: { value: string; label: string }[] = [
 export const ANY_OF_FILTER_FIELDS: AnyOfFilterFieldMeta[] = [
   {
     field: "type",
-    label: "Case type",
+    label: "Type",
     op: "in",
     opLabel: "is one of",
     valueKind: "multiSelect",
-    options: ANY_OF_TYPE_OPTIONS,
+    get options() {
+      return anyOfTypeOptions();
+    },
   },
   {
     field: "state",

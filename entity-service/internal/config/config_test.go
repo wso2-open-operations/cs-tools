@@ -1751,3 +1751,215 @@ func TestLoad_AuditLogEnabled(t *testing.T) {
 		}
 	}
 }
+
+func TestConfig_Validate_EngineeringEntity(t *testing.T) {
+	tests := []struct {
+		name                          string
+		baseURL, tokenURL, id, secret string
+		scopes                        string
+		wantErr                       bool
+	}{
+		{name: "none set"},
+		{name: "base URL only (no auth, local use)", baseURL: "http://localhost:9090"},
+		{name: "all set", baseURL: "b", tokenURL: "t", id: "c", secret: "s3cr3t-value"},
+		{name: "all plus scopes", baseURL: "b", tokenURL: "t", id: "c", secret: "s3cr3t-value", scopes: "x"},
+		{name: "partial token settings", baseURL: "b", tokenURL: "t", id: "c", wantErr: true},
+		{name: "secret only", baseURL: "b", secret: "s3cr3t-value", wantErr: true},
+		{name: "token settings without base URL", tokenURL: "t", id: "c", secret: "s3cr3t-value", wantErr: true},
+		{name: "scopes without base URL", scopes: "x", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := baseValidConfig()
+			c.EngineeringEntityBaseURL = tt.baseURL
+			c.EngineeringEntityTokenURL = tt.tokenURL
+			c.EngineeringEntityClientID = tt.id
+			c.EngineeringEntityClientSecret = tt.secret
+			c.EngineeringEntityScopes = tt.scopes
+			err := c.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && tt.secret != "" && strings.Contains(err.Error(), tt.secret) {
+				t.Fatalf("error echoes the secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestConfig_GitInternalsActive(t *testing.T) {
+	for _, tc := range []struct {
+		enabled bool
+		base    string
+		want    bool
+	}{{false, "", false}, {false, "http://x", false}, {true, "", false}, {true, "http://x", true}} {
+		c := Config{GitInternalsEnabled: tc.enabled, EngineeringEntityBaseURL: tc.base}
+		if got := c.GitInternalsActive(); got != tc.want {
+			t.Errorf("%+v: got %v", tc, got)
+		}
+	}
+}
+
+func TestSplitLoginList(t *testing.T) {
+	got := splitLoginList(" a , ,b[bot],,c ")
+	if len(got) != 3 || got[0] != "a" || got[1] != "b[bot]" || got[2] != "c" {
+		t.Fatalf("got %q", got)
+	}
+	if splitLoginList("") != nil {
+		t.Error("empty must give none")
+	}
+}
+
+func TestConfig_Validate_RejectsAMalformedBotLogin(t *testing.T) {
+	c := baseValidConfig()
+	c.GitInternalsBotLogins = []string{"ok-bot", "not a login"}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "GIT_INTERNALS_BOT_LOGINS") {
+		t.Fatalf("err = %v", err)
+	}
+	c.GitInternalsBotLogins = []string{"ok-bot", "app[bot]"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid logins refused: %v", err)
+	}
+}
+
+func TestConfig_GitInternalsServed(t *testing.T) {
+	base := Config{GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://x", DataSource: DataSourcePostgres}
+	if !base.GitInternalsServed(true) {
+		t.Error("enabled, base URL, pool, postgres: want served")
+	}
+	if base.GitInternalsServed(false) {
+		t.Error("no pool: want not served")
+	}
+	sn := base
+	sn.DataSource = DataSourceServiceNow
+	if sn.GitInternalsServed(true) {
+		t.Error("servicenow data source: want not served")
+	}
+	off := base
+	off.GitInternalsEnabled = false
+	if off.GitInternalsServed(true) {
+		t.Error("flag off: want not served (neither routes nor worker)")
+	}
+}
+
+func TestConfig_GitInternalsCommandInterval(t *testing.T) {
+	t.Setenv("GIT_INTERNALS_COMMAND_INTERVAL", "")
+	if got := Load().GitInternalsCommandInterval; got != 10*time.Second {
+		t.Errorf("default = %v", got)
+	}
+	t.Setenv("GIT_INTERNALS_COMMAND_INTERVAL", "3s")
+	if got := Load().GitInternalsCommandInterval; got != 3*time.Second {
+		t.Errorf("set = %v", got)
+	}
+}
+
+func TestConfig_GitInternalsContentCacheTTL(t *testing.T) {
+	for _, c := range []struct {
+		name, env string
+		want      time.Duration
+	}{
+		{"unset", "", 15 * time.Minute},
+		{"set", "2m", 2 * time.Minute},
+		{"zero turns the cache off", "0", 0},
+		{"negative is the default", "-5s", 15 * time.Minute},
+		{"unparseable is the default", "soon", 15 * time.Minute},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("GIT_INTERNALS_CONTENT_CACHE_TTL", c.env)
+			if got := Load().GitInternalsContentCacheTTL; got != c.want {
+				t.Errorf("ttl = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestConfig_GitInternalsLeadDashboardCacheTTL(t *testing.T) {
+	for _, c := range []struct {
+		name, env string
+		want      time.Duration
+	}{
+		{"unset", "", 30 * time.Second},
+		{"set", "2m", 2 * time.Minute},
+		{"zero turns the cache off", "0", 0},
+		{"negative is the default", "-5s", 30 * time.Second},
+		{"unparseable is the default", "soon", 30 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL", c.env)
+			if got := Load().GitInternalsLeadDashboardCacheTTL; got != c.want {
+				t.Errorf("ttl = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// GIT_INTERNALS_ENABLED=true without ENGINEERING_ENTITY_BASE_URL would leave the
+// routes, worker and guard silently unregistered; Validate refuses it.
+func TestConfig_Validate_GitInternalsRequiresEngineeringBaseURL(t *testing.T) {
+	c := baseValidConfig()
+	c.GitInternalsEnabled = true
+	c.EngineeringEntityBaseURL = ""
+	err := c.Validate()
+	if err == nil || !strings.Contains(err.Error(), "ENGINEERING_ENTITY_BASE_URL") {
+		t.Fatalf("Validate() = %v, want an error naming ENGINEERING_ENTITY_BASE_URL", err)
+	}
+	c.EngineeringEntityBaseURL = "https://engineering.example.test"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate() with the base URL set = %v, want nil", err)
+	}
+}
+
+func TestParseWebhookHooks(t *testing.T) {
+	got, err := ParseWebhookHooks(splitLoginList(" wso2-enterprise/123456789 , ,my.org_1/7 "))
+	if err != nil || len(got) != 2 || got[0] != (WebhookHook{Org: "wso2-enterprise", HookID: 123456789}) || got[1] != (WebhookHook{Org: "my.org_1", HookID: 7}) {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+	if got, err := ParseWebhookHooks(nil); err != nil || got != nil {
+		t.Errorf("empty = %+v err=%v, want none", got, err)
+	}
+	for _, bad := range []string{"noslash", "org/abc", "/123", "org/", "org/0", "org/-5", "or g/1", "org$/1", "org/1/2", "org/12x", "a@b/1"} {
+		if _, err := ParseWebhookHooks([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestConfig_Validate_RejectsABadWebhookHook(t *testing.T) {
+	c := baseValidConfig()
+	c.GitInternalsEnabled = true
+	c.EngineeringEntityBaseURL = "https://engineering.example.com"
+	c.GitInternalsWebhookHooks = []string{"wso2-enterprise/1", "org/x"}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "GIT_INTERNALS_WEBHOOK_HOOKS") {
+		t.Fatalf("err = %v", err)
+	}
+	c.GitInternalsWebhookHooks = []string{"wso2-enterprise/1"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid hook refused: %v", err)
+	}
+	if h := c.WebhookHooks(); len(h) != 1 || h[0].Org != "wso2-enterprise" || h[0].HookID != 1 {
+		t.Errorf("hooks = %+v", h)
+	}
+}
+
+// With git internals off a webhook hook list is not validated (a bad one must not stop the
+// service) and is reported as ignored; the bot logins are still validated as before.
+func TestConfig_Validate_WebhookHooksIgnoredWhenGitInternalsIsOff(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	c := baseValidConfig()
+	c.GitInternalsEnabled = false
+	c.GitInternalsWebhookHooks = []string{"org/x"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("a bad hook with git internals off refused: %v", err)
+	}
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "GIT_INTERNALS_WEBHOOK_HOOKS") || !strings.Contains(out, "ignored") {
+		t.Errorf("log = %q, want a WARN that the hooks are ignored", out)
+	}
+	c.GitInternalsBotLogins = []string{"bad login"}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "GIT_INTERNALS_BOT_LOGINS") {
+		t.Fatalf("bot logins must still be validated while git internals is off: %v", err)
+	}
+}

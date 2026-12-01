@@ -95,8 +95,10 @@ import { useLogger } from "@hooks/useLogger";
 import { $generateHtmlFromNodes, $generateNodesFromDOM } from "@lexical/html";
 import { $createParagraphNode, $getNodeByKey, $getRoot, $setSelection, $isTextNode, type RangeSelection } from "lexical";
 import { OnChangePlugin } from "@lexical/react/LexicalOnChangePlugin";
+import { $exportEditorMarkdown, $importEditorMarkdown } from "@components/rich-text-editor/markdownTransformers";
 import {
   KEY_ENTER_COMMAND,
+  FORMAT_TEXT_COMMAND,
   COMMAND_PRIORITY_HIGH,
   $getSelection,
   $isRangeSelection,
@@ -104,6 +106,7 @@ import {
   INSERT_LINE_BREAK_COMMAND,
   $isParagraphNode,
   $isElementNode,
+  $isLineBreakNode,
   PASTE_COMMAND,
   PASTE_TAG,
   $createTabNode,
@@ -156,6 +159,56 @@ const InitialValuePlugin = ({ initialHtml }: { initialHtml?: string }) => {
   }, [editor, initialHtml]);
 
   return null;
+};
+
+/**
+ * Markdown mode: imports only the `markdown` present on mount. Later changes of the prop are
+ * ignored: in a controlled parent the value is fed back from onChange, and re-importing it would
+ * clear the root and move the caret (typing "Hello" gave "elloH"). To load a new value, remount
+ * the editor with a new `key`.
+ */
+const MarkdownInitialValuePlugin = ({ markdown }: { markdown?: string }) => {
+  const [editor] = useLexicalComposerContext();
+  const appliedRef = useRef(false);
+
+  useEffect(() => {
+    if (appliedRef.current) return;
+    appliedRef.current = true;
+    if (!markdown?.trim()) return;
+    editor.update(() => $importEditorMarkdown(markdown));
+  }, [editor, markdown]);
+
+  return null;
+};
+
+/** Markdown mode: swallows underline/highlight formatting (Ctrl/Cmd+U), which the export drops. */
+const MarkdownFormatGuardPlugin = () => {
+  const [editor] = useLexicalComposerContext();
+
+  useEffect(
+    () =>
+      editor.registerCommand(
+        FORMAT_TEXT_COMMAND,
+        (format) => format === "underline" || format === "highlight",
+        COMMAND_PRIORITY_HIGH,
+      ),
+    [editor],
+  );
+
+  return null;
+};
+
+/** Markdown mode: exports GitHub-flavoured Markdown on every change. */
+const MarkdownOnChangePlugin = ({ onChange }: { onChange?: (markdown: string) => void }) => {
+  return (
+    <OnChangePlugin
+      onChange={(editorState) => {
+        editorState.read(() => {
+          onChange?.($exportEditorMarkdown());
+        });
+      }}
+    />
+  );
 };
 
 /**
@@ -334,6 +387,95 @@ const EnterLineBreakPlugin = () => {
         $caretOnRootIntoBlock();
         if (!$selectionInPlainParagraphs()) return false;
         editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false);
+        return true;
+      },
+      COMMAND_PRIORITY_HIGH,
+    );
+
+    return () => {
+      unregKey();
+      unregParagraph();
+    };
+  }, [editor]);
+
+  return null;
+};
+
+/**
+ * Markdown mode Enter (GitHub-style): Enter inserts a line break inside the
+ * paragraph (exported as a single "\n"); Enter on an empty line (the second
+ * Enter in a row) starts a new paragraph (exported as "\n\n"). An empty line is
+ * a caret directly after a `<br>` that sits at the end of the paragraph or right
+ * before another `<br>`; the `<br>` just typed is removed again, so the blank
+ * line becomes the paragraph gap rather than an extra line.
+ *
+ * Like `EnterLineBreakPlugin`, only a selection entirely in plain paragraphs is
+ * handled; lists, quotes, headings, code blocks and table cells keep Lexical's
+ * own Enter. Shift/Ctrl/Cmd/Alt+Enter and IME composition are left alone, and
+ * Safari/iOS Enter arrives through INSERT_PARAGRAPH_COMMAND (also handled).
+ * Registered at COMMAND_PRIORITY_HIGH. It never dispatches
+ * INSERT_PARAGRAPH_COMMAND itself (it would recurse into this handler).
+ */
+function $markdownEnter(): void {
+  let selection = $getSelection();
+  if (!$isRangeSelection(selection)) return;
+  if (!selection.isCollapsed()) {
+    selection.removeText();
+    selection = $getSelection();
+    if (!$isRangeSelection(selection)) return;
+  }
+  const anchor = selection.anchor;
+  const node = anchor.getNode();
+  if (anchor.type === "element" && $isElementNode(node)) {
+    if (node.isEmpty()) {
+      selection.insertParagraph();
+      return;
+    }
+    const k = anchor.offset;
+    const prev = k > 0 ? node.getChildAtIndex(k - 1) : null;
+    const next = node.getChildAtIndex(k);
+    if (prev !== null && $isLineBreakNode(prev) && (next === null || $isLineBreakNode(next))) {
+      // A line break after the empty line too (`a<br>|<br>b`) is the new paragraph's
+      // leading break; drop it so the split gives `a` and `b`, not an empty first line.
+      if (next !== null) next.remove();
+      prev.remove();
+      node.select(k - 1, k - 1);
+      const fresh = $getSelection();
+      if ($isRangeSelection(fresh)) fresh.insertParagraph();
+      return;
+    }
+  }
+  selection.insertLineBreak();
+}
+
+const MarkdownEnterPlugin = () => {
+  const [editor] = useLexicalComposerContext();
+
+  useEffect(() => {
+    const unregKey = editor.registerCommand(
+      KEY_ENTER_COMMAND,
+      (event: KeyboardEvent | null) => {
+        if (event === null) return false;
+        if (event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
+          return false;
+        }
+        if ((IS_IOS || IS_SAFARI || IS_APPLE_WEBKIT) && CAN_USE_BEFORE_INPUT) return false;
+        $caretOnRootIntoBlock();
+        if (!$selectionInPlainParagraphs()) return false;
+        event.preventDefault();
+        $markdownEnter();
+        return true;
+      },
+      COMMAND_PRIORITY_HIGH,
+    );
+
+    const unregParagraph = editor.registerCommand(
+      INSERT_PARAGRAPH_COMMAND,
+      () => {
+        if (editor.isComposing()) return false;
+        $caretOnRootIntoBlock();
+        if (!$selectionInPlainParagraphs()) return false;
+        $markdownEnter();
         return true;
       },
       COMMAND_PRIORITY_HIGH,
@@ -1006,6 +1148,7 @@ const Editor = ({
   onPasteError,
   onImageUpload,
   ariaRequired = false,
+  format = "html",
 }: {
   onAttachmentClick?: () => void;
   attachments?: File[];
@@ -1066,9 +1209,16 @@ const Editor = ({
   onImageUpload?: ImageUploadHandler;
   /** Tells assistive tech the field is mandatory (`aria-required` on the editable area). */
   ariaRequired?: boolean;
+  /**
+   * `"html"` (default): `value` and `onChange` are HTML. `"markdown"`: `value` is GitHub-flavoured
+   * Markdown and `onChange` receives Markdown; Enter always starts a new paragraph
+   * (`enterInsertsLineBreak` is ignored) and the toolbar offers only what Markdown can express.
+   * Fixed for the editor's lifetime; to change it, mount a new editor (give `Editor` a different `key`).
+   */
+  format?: "html" | "markdown";
 }): JSX.Element => {
   const oxygenTheme = useTheme();
-  const lineBreakMode = enterInsertsLineBreak && !enterToSubmit;
+  const lineBreakMode = format !== "markdown" && enterInsertsLineBreak && !enterToSubmit;
   const logger = useLogger();
   // Without an `onPasteError` handler a refused pasted image is said right
   // below the editor, for a few seconds.
@@ -1173,6 +1323,7 @@ const Editor = ({
               enterToSubmit={enterToSubmit}
               enterInsertsLineBreak={lineBreakMode}
               imageUploader={onImageUpload}
+              markdownMode={format === "markdown"}
             />
             <Divider sx={{ my: 1 }} />
           </>
@@ -1326,8 +1477,19 @@ const Editor = ({
           />
           <LinkPlugin />
           <ClickableLinkPlugin />
-          <InitialValuePlugin initialHtml={value} />
-          <OnChangeHTMLPlugin onChange={onChange} />
+          {format === "markdown" ? (
+            <>
+              <MarkdownInitialValuePlugin markdown={value} />
+              <MarkdownFormatGuardPlugin />
+              <MarkdownOnChangePlugin onChange={onChange} />
+              {!enterToSubmit && <MarkdownEnterPlugin />}
+            </>
+          ) : (
+            <>
+              <InitialValuePlugin initialHtml={value} />
+              <OnChangeHTMLPlugin onChange={onChange} />
+            </>
+          )}
           <ResetPlugin resetTrigger={resetTrigger} />
           {lineBreakMode ? (
             <EnterLineBreakPlugin />

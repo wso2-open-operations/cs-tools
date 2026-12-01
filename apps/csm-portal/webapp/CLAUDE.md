@@ -41,6 +41,13 @@ gating on top of a real server-side gate, by explicit choice rather than by the 
 default. If a future admin-only action is added, default to the show-and-reject norm unless there's a
 specific reason (as here) to also hide it.
 
+**The Product discussions lead dashboard** (`/dashboard/product-discussions`, `ProductDiscussionDashboardPage.tsx`, nav node
+`dashboard.product-discussions`) is another such exception: hidden (nav tab and route, via the node's
+`requires: "canViewProductDiscussionDashboard"`) unless the caller holds `cs_lead` or `admin`. The backend
+enforces the same (`PermViewProductDiscussionDashboard`, 403 otherwise), so this is client-side hiding on top
+of a real server-side gate. `cs_lead` is deliberately not in `ROLES_THAT_GRANT_ACCESS`: it opens only
+this page and grants no view access of its own.
+
 **Editing a project's closure state** (`CsmProjectDetailPage.tsx`'s pencil icon next to the "State"
 chip, `EditProjectClosureStateDialog.tsx`) is a third such exception, gated on
 `usePortalAccess().canUpdateProjectClosureState` — `admin` only, same shape as `canCreateUser`. The
@@ -420,6 +427,26 @@ Every attachment (case, incident, change request, deployment, comment image) is 
 - **Comment images**: `useResolvedInlineImageHtml` reads `GET /attachments/inline/{id}/content` (a 410 shows the "removed" placeholder, a 404/400 leaves the image unresolved). A pasted image is kept in the editor as a local `blob:` preview and uploaded only when the comment is sent (`inlineImageUploads.ts`).
 - **Inline image limits (comments and descriptions)**: at most 5 images (`MAX_COMMENT_IMAGES`) and `inlineImageMaxBytes()` in total (`CSM_PORTAL_INLINE_IMAGE_MAX_MB`, default 1; also the largest single image). `components/rich-text-editor/inlineImageLimits.ts` totals the sizes of the images already in the draft (`rememberInlineImageSize` is called when the editor hands a file to its uploader) plus the new one and refuses the one that goes over, on both paste and the toolbar button, before anything is uploaded; the refusal reasons are `size`, `type`, `count`, `total` and `disabled`. An editor with no `onImageUpload` shows no image button and refuses a pasted image (`disabled`); **nothing is ever embedded as base64 any more**. Without an `onPasteError` handler the editor says why in a line under itself.
 - **Create forms upload description images before the record exists**: images stay local `blob:` previews while the person writes (`queueInlineImage`); on submit `usePreCreateInlineImages(projectId)` (`uploadImagesBeforeCreate` in `inlineImageUploads.ts`) first uploads them all in parallel as draft images of the project (`uploadEntityAttachment` with `projectId` in place of `parentId`, `type: "comment"`), rewrites each src to `/<attachment id>`, and only then is the single create request sent, followed by the separate attachments (`uploadAttachmentsToCase`). Entity-service links the referenced images to the new record and answers 400 with a message for a bad reference. If an image upload fails nothing is created, the message is shown and the form is kept; a retry re-sends only the images that failed (stored ones are remembered per blob URL and project). The hook returns `onImageUpload: undefined` until a project is chosen, which switches image insertion off. Wired on the case, security report and engagement create pages. Every other rich-text field (problem and change request forms, service request catalog variables, announcements, KB articles, time cards, edit dialogs such as `EditCaseDetailsDialog`, comment editing) has no project to scope to or no description-link support, so it passes no uploader and has image insertion disabled; turn one on by passing `usePreCreateInlineImages(projectId).onImageUpload` and calling `uploadImages` before the create call.
+
+## Product discussion bodies render raw GitHub HTML: never regex over that HTML
+
+`CsmCaseCommentBubble`'s `githubAssets` prop (passed only by `ProductDiscussionTimeline`) switches a body to
+`markdownToHtmlGitHub` (markdown-it with `html: true`) and `sanitizeGitHubHtml` (its own DOMPurify instance), then
+`useGitHubAssetHtml` loads GitHub images through `GET /product-work-items/{id}/github-assets` and turns file links
+into chips (`utils/githubAssets.ts`). On that path the bubble does **not** run `linkifyBareUrls`, `replaceSnLinks`
+or `replaceCallRequestLinks`: they match tags with `<[^>]*>` over the HTML string, so a `>` kept inside an
+attribute value of raw HTML (`alt="a>https://x/onerror=..."`) is rewritten into live markup after sanitizing
+(found in review; `CsmCaseCommentBubble.test.tsx` "never turns a '>' inside an attribute into markup"). Any
+transform added after `sanitizeGitHubHtml` must work on the DOM, not on the string. Without the prop (every case
+comment and description) nothing here runs and the old pipeline is unchanged.
+
+## The React Compiler memoises reads of the clock
+
+`vite.config.ts` runs `babel-plugin-react-compiler`, which caches any call whose arguments never change. A
+component that reads "today" or "now" in render (`new Date()` behind a helper) keeps the first value forever:
+the product discussion dashboard's date window stayed on yesterday after midnight until "now" became state
+(`ProductDiscussionDashboardPage.tsx`, refreshed on a timer and on Refresh). Keep the current time in state; an
+`eslint-disable` comment above the code also makes the compiler skip the component, which hid the bug once.
 
 ## Data fetching
 
@@ -1051,9 +1078,44 @@ sharing by link"); the webapp only shows them.
   <owner>" (`sharedViaLink`); a team share's wording wins when both are set. A dashboard whose owner was
   deleted names them "a former user"; it stays while somebody can still see it, its link included.
 
+## Product discussion page: GitHub Markdown in and out
+
+The description and comments are a separate query (`GET /product-work-items/{id}/content`, `useProductWorkItemContent`) that is enabled only for an ACTIVE link and has `retry: false`: a dead link (inaccessible, transferred, deleted) or a `link_not_active` / `github_issue_not_found` answer shows a neutral notice with Open on GitHub and no Retry, and only `github_unavailable` (or anything else) offers Retry; nothing refetches it automatically, and a caller must not `refetch()` it while the link is dead. `Retry-After` is not honoured: `BackendApiError` carries no response headers.
+
+The product discussion page (`ProductDiscussionDetailPage.tsx`) reads and writes GitHub-flavoured Markdown. Comments
+are not stored by the portal: the body and the comments are read live from GitHub through `/content` and comments are
+sent to GitHub as Markdown. Bodies and comments render through `CsmCaseCommentBubble` with the `githubAssets` prop
+(`markdownToHtmlGitHub`: markdown-it with `html: true`, `linkify: true`, `breaks: true`, then `sanitizeGitHubHtml`; see
+the section "Product discussion bodies render raw GitHub HTML" below), not through `markdownToHtml` / `html: false`. The
+composer (`MarkdownCommentInput`) uses `Editor` with `format="markdown"`: `value`/`onChange` are Markdown (converted
+with `@lexical/markdown`, transformers in `markdownTransformers.ts`; tables export as GFM tables), the toolbar hides
+what Markdown cannot express, and the initial value is imported once per mount, so give the editor a new `key` to
+load a different value (re-importing while typing moved the caret to the start). The default `format="html"` is
+unchanged for every other editor.
+
+A closed discussion takes no comments (server 409 `discussion_closed`; the composer shows the blocked box with Re-open
+and "Raise follow-up discussion"). The Re-open dialog lives in `ProductDiscussionActionsProvider`, so the menu and the
+box share it; the case tab's single-discussion card (`CaseProductDiscussionCard`) uses the same provider and hooks.
+"Waiting for GitHub" judges only the newest command of a kind (commands are newest first, SET_STATE carries
+`targetState`): judging every command let an older delivered close keep the page waiting after a confirmed re-open.
+The Git issue dialog is mounted only through `RaiseProductDiscussionDialog` (case page and follow-ups), never inline.
+
+The page's data comes from two queries. `useProductWorkItem` is the detail (database only, polled while a command is
+pending); `useProductWorkItemContent` is what lives on GitHub (description, issue facts, comments), read live, never
+polled, `staleTime` 30 s with `refetchOnMount: true`, and enabled only once the detail of that id has loaded. Polling or
+invalidating the detail must never fetch the content, and two things guarantee it: the content key has its own root
+(`CSM_PRODUCT_WORK_ITEM_CONTENT`, not under the detail's key) so no prefix invalidation of the detail reaches it, and
+the only code that invalidates the content from the detail side is the one check in the detail's `queryFn`
+(`commandDeliveredBetween`, skipped while a content read that is at least as new is already in flight). Do not add
+another invalidation or an `onSuccess` refetch. `pendingComments` (portal comments GitHub does not have yet:
+PENDING, FAILED or CANCELLED) come from the detail, not the content; `useDiscussionComments` merges them after the
+content's comments and keeps a just-delivered one until the content carries its command id.
+
 ## Testing
 
 - Runner: Vitest (`jsdom` environment), configured inline in `vite.config.ts` — no separate `vitest.config.ts`.
+- On Node 25+ run Vitest with `NODE_OPTIONS=--no-experimental-webstorage`: Node's own `localStorage` global
+  shadows jsdom's and every test that uses storage fails with "Cannot read properties of undefined".
 - **`@api/backend/client` and `@config/apiConfig` read `window.config` at module load time**, which doesn't exist under Vitest. Any test that transitively imports the real client/config (even through an unrelated import chain — e.g. a dashboard list-widget renderer pulling in a mapper that imports `@config/apiConfig`) must mock it first:
   ```ts
   vi.mock("@api/backend/client", () => ({ useBackendApi: () => ({ post: postMock }) }));

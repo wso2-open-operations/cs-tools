@@ -17,6 +17,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuthApiClient } from "@hooks/useAuthApiClient";
 import { apiConfig } from "@config/apiConfig";
+import { setGitInternalsFromBackend } from "@config/gitInternalsConfig";
 import { ApiError, parseApiResponseMessage } from "@utils/ApiError";
 
 // Matches csm-portal-backend openapi UserResponse. Identity fields
@@ -35,6 +36,9 @@ export interface UsersMeResponse {
   timeZone?: string;
   roles?: string[];
   phoneNumber?: string;
+  /** The backend's `GIT_INTERNALS_ENABLED`. Absent from a backend that
+   * predates the field. Applied through `setGitInternalsFromBackend`. */
+  gitInternalsEnabled?: boolean;
   /** The caller's ABT team membership, when resolvable; omitted/null when
    * the caller has no resolvable team membership. Consumed by the
    * team-based dashboards to default both the dashboard selection and its
@@ -70,7 +74,10 @@ export function useGetUsersMe() {
           parseApiResponseMessage(body, res.status, res.statusText),
         );
       }
-      return (await res.json()) as UsersMeResponse;
+      const me = (await res.json()) as UsersMeResponse;
+      // Before the result is published: pages only render once this settles.
+      setGitInternalsFromBackend(me.gitInternalsEnabled);
+      return me;
     },
     // The signed-in user's profile is effectively static for a session; this is
     // fetched once app-wide via CurrentUserProvider, so keep it fresh to avoid

@@ -9,7 +9,9 @@ How entity-service stores and drives SLA clocks. Breach *alerting* (Chat/email) 
   `RESOLUTION`), `duration`, `schedule` (a calendar name; `WSO2 Business days` skips weekends, anything else is
   wall-clock), and five condition columns: `start_condition`, `stop_condition`, `pause_condition`,
   `resume_condition`, `cancel_condition`. `when_to_cancel` / `when_to_resume` say how cancel/resume are decided
-  (see below).
+  (see below). `applies_to` (migration `0312`, nullable, only `PRODUCT_DISCUSSION` allowed) names an explicit policy
+  family: NULL rows (all today's) are classified by condition markers and are the only rows case and incident
+  resolution list; a tagged row is listed only by its family's resolver and never reaches a case or incident.
 - **`sla`** (migration `0048`) — one row per clock instance: `work_item_id`, `sla_policy_id`, `stage`
   (`IN_PROGRESS`, `PAUSED`, `ACHIEVED`, `BREACHED`, `CANCELLED`, `COMPLETED`), `is_active`, `start_on`, `duration`,
   `paused_on`, `pause_duration` (completed pause segments), `has_breached`, elapsed/remaining columns.
@@ -44,7 +46,44 @@ Resume rule (`when_to_resume`): `RESUME_CONDITIONS_ARE_MET` (default) resumes wh
 
 Pausing sets `stage = PAUSED` and `paused_on`. Resuming adds the finished segment to `pause_duration` and clears
 `paused_on`, so elapsed time = wall-clock since `start_on` minus pauses. Business-day clocks do the same
-arithmetic on the business calendar (`internal/businessdays`, `America/New_York`).
+arithmetic on the business calendar (`internal/businessdays`, `America/New_York`). Which calendar a
+schedule uses is decided in one place, `internal/slacalendar` (`For`, `NonFlat`); any schedule it does not
+know is flat wall-clock time.
+
+## Product discussions
+
+`PRODUCT_DISCUSSION` work items (internal GitHub issues raised from a case) run on the same engine through their own
+subject (`internal/service/sla_product_discussion.go`, repository `sla_product_discussion_repo.go`). Their policies are the
+seven rows of migration `0312` (`applies_to = 'PRODUCT_DISCUSSION'`, source `CSM`), two clocks per priority: an
+Acknowledgement/Response clock (target RESPONSE) and a Resolution clock (target RESOLUTION). P0: Response 1h on
+`CS 24x7`, no Resolution. P1: Acknowledgement 8h, Resolution 24h, both `CS 24x7`. P2: 12h / 24h and P3: 12h / 60h on
+`CS 12x5 IST` (Mon-Fri 09:00-21:00 Asia/Kolkata). No priority (a Feature Request), no clock.
+Facts:
+`priority`, `state` (CLOSED when the GitHub issue is closed; REOPENED when a GitHub reopen is newer than the board's
+last move to Resolved/Closed; else the board status; OPEN when not on a board), `waits_on` (CS only for
+WAITING_ON_CS), `github_state`, `category`, and `acknowledged` ("TRUE" once `github_issue_link.first_response_on` is set: the creation time of the
+first GitHub comment by a login outside `GIT_INTERNALS_BOT_LOGINS` that is not an echo of a portal comment, written by the
+webhook or the reconcile first-response phase; no comment is stored; a comment deleted on GitHub still counts). Only WAITING_ON_CS pauses; RESOLVED or CLOSED stops. The RESPONSE clock also stops when
+acknowledged (ACHIEVED at that comment's time) and its start condition carries `acknowledgedISEMPTY`, so a later
+recalculation cannot register a second one.
+
+- Status changes come from GitHub, so every write happens at the **event's** time (`*At` repository methods; the
+  case paths still use the current time). A newest event is applied inline and then the clock is rebuilt; an older
+  one only rebuilds. A rebuild replays `work_item_status_event` from the issue's creation (`github_created_on`) and
+  ends with the link's current state when the history lacks it (backfill writes no close events).
+- A reopen gets a new clock back-dated to creation; resolved/closed time does not count. A priority change cancels
+  the old clock and back-dates the new one. Rebuilds are serialised per work item (advisory lock).
+- A webhook `created` comment that sets or lowers `first_response_on` triggers the same asynchronous recalculate a status
+  change does. Edits and deletes trigger nothing. A resolved/closed discussion that already has any product-discussion
+  clock (retired policies included) is never given new ones by a recalculate (closed discussions keep their results);
+  a reopen still registers through the applicable path.
+- Product-discussion clocks are never published and never reach `/sla-status` (case-like types only).
+- **Product-lead dashboard** (`GET /product-work-items/lead-dashboard`, `/timeseries`, `/items`; `internal/service/product_lead_dashboard.go`)
+  reads both clocks of every open discussion through `computeProductDiscussionSLA` and buckets each one: `violated`
+  (breached, clock not finished), `atRisk`, `onTrack`, `paused`, `finished` (ACHIEVED or COMPLETED) or `none`. Priority tiers are
+  the `priority=X` terms of the active policies' `start_condition` (parsed with `internal/slacondition`), so a new tier is new
+  policy rows only. `POST /product-work-items/sla-snapshots` (daily, service credential) stores each open discussion's buckets in
+  `product_discussion_sla_snapshot` (0313; `?date=` may label it with today or yesterday in Asia/Kolkata, the state written is always the live one) for the trend; items and snapshots carry the effective state as `status`, and `options.statuses` lists the states an open discussion can have; rows older than 400 days are deleted. Nothing here changes a clock.
 
 ## Breach
 

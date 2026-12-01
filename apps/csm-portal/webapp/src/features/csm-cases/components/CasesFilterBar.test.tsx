@@ -16,7 +16,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
 import CasesFilterBar, {
@@ -570,7 +570,7 @@ describe("CasesFilterBar — 'Sales Region' control (opt-in)", () => {
 
 // The tri-state include/exclude toggle (digiops-cs#2907) was removed —
 // Simple mode's "State" control is now a plain include-only multi-select,
-// same as every other Simple-mode field (Severity, Case type, ...).
+// same as every other Simple-mode field (Severity, Type, ...).
 // Exclusion (`excludeStates`) is still expressible, just Advanced-mode-only
 // now (the "State"/"is not one of" row) — see `filterFieldAdapters.test.ts`.
 describe("CasesFilterBar — 'State' control (plain include-only multi-select)", () => {
@@ -900,13 +900,34 @@ describe("CasesFilterBar — saved views reordering", () => {
 });
 
 describe("CasesFilterBar — case-type control label", () => {
+  function setGitInternals(value: boolean | undefined): void {
+    window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: value } as Window["config"];
+  }
+
   beforeEach(() => {
     postMock.mockReset();
+    setGitInternals(true);
   });
 
-  it("defaults the case-type control's label to \"Case type\"", () => {
+  afterEach(() => setGitInternals(undefined));
+
+  it("defaults the case-type control's label to \"Type\" when git internals is on", () => {
     renderBar({ ...DEFAULT_CASES_FILTERS });
-    expect(screen.getByLabelText("Case type")).toBeInTheDocument();
+    expect(screen.getByLabelText("Type", { exact: true })).toBeInTheDocument();
+  });
+
+  it("offers Product discussion as a type option when git internals is on", () => {
+    renderBar({ ...DEFAULT_CASES_FILTERS });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Type" }));
+    expect(screen.getByRole("option", { name: "Product discussion" })).toBeInTheDocument();
+  });
+
+  it("when git internals is off, labels the control \"Case type\" and omits Product discussion", () => {
+    setGitInternals(undefined);
+    renderBar({ ...DEFAULT_CASES_FILTERS });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Case type" }));
+    expect(screen.getByRole("option", { name: "Service request" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Product discussion" })).not.toBeInTheDocument();
   });
 
   it("renders a caller-supplied typeFilterLabel instead (e.g. a project's mixed work-items view)", () => {
@@ -914,7 +935,7 @@ describe("CasesFilterBar — case-type control label", () => {
       typeFilterLabel: "Work item type",
     });
     expect(screen.getByLabelText("Work item type")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Case type")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Type", { exact: true })).not.toBeInTheDocument();
   });
 
   it("hides the control entirely when hideTypeFilter is set, regardless of typeFilterLabel", () => {
@@ -923,7 +944,7 @@ describe("CasesFilterBar — case-type control label", () => {
       typeFilterLabel: "Work item type",
     });
     expect(screen.queryByLabelText("Work item type")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Case type")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Type", { exact: true })).not.toBeInTheDocument();
   });
 });
 

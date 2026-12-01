@@ -22,17 +22,26 @@ its own; it does not mean 401/403 can't happen.
 
 ## Two APIs on one port
 
-`.choreo/component.yaml` declares two endpoints on port 8080: the CSM Integration Service
-API (`openapi.yaml`, every route) and the CSM Cloud Status API
-(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads).
+`.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
+API (`openapi.yaml`, every route), the CSM Cloud Status API
+(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads) and
+the CSM Product Dashboard API (`product-dashboard.openapi.yaml`: `GET /health` and the three
+`GET /product-dashboard/*` reads).
 Choreo publishes each endpoint as its own API with the operations of the contract it
 names, and a subscription admits an application to that API, so a consumer that needs
 only the public status reads (a status page) subscribes to the cloud status API.
 
-That contract is a copy: a cloud status read is changed in `openapi.yaml` first and
-copied across. Only public reads (GET) belong in it, under `openapi.yaml`'s top-level
+That contract is a copy: a cloud status or product dashboard read is changed in `openapi.yaml`
+first and copied across. Only public reads (GET) belong in it, under `openapi.yaml`'s top-level
 security requirement, and the endpoint keeps naming it: without a `schemaFilePath`,
 Choreo publishes the wildcard route.
+
+The product dashboard reads (`internal/handler/product_dashboard.go`) are raw passthroughs to
+entity-service's `/product-work-items/lead-dashboard*`: the query string is forwarded unchanged
+(`r.URL.RawQuery`, repeatable keys intact), and an upstream 400 reaches the caller through
+`mapUpstreamError`'s validation-message pass-through. This service has no per-user authorisation,
+so the dashboard's application must subscribe to this API only; priorities are open strings, never
+an enum, in the spec.
 
 ## This service is M2M-only — no end-user identity is ever forwarded
 

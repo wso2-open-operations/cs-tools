@@ -116,6 +116,27 @@ func (c *Client) ReopenCheck(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/acp/reopen-check", body)
 }
 
+// ProductDiscussionReconcile calls POST /product-work-items/reconcile, one call of
+// entity-service's hourly reconciliation of linked product discussions with GitHub.
+// Response is returned as raw JSON.
+func (c *Client) ProductDiscussionReconcile(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/product-work-items/reconcile", body)
+}
+
+// ProductDiscussionWebhookRedeliveries calls POST /product-work-items/webhook-redeliveries
+// (no request body): entity-service redelivers the GitHub webhook deliveries that failed.
+// Response is returned as raw JSON.
+func (c *Client) ProductDiscussionWebhookRedeliveries(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/product-work-items/webhook-redeliveries", nil)
+}
+
+// ProductDiscussionSLASnapshots calls POST /product-work-items/sla-snapshots?date=YYYY-MM-DD
+// (no request body): entity-service stores that day's SLA snapshot of open product
+// discussions. date is a YYYY-MM-DD calendar date. Response is returned as raw JSON.
+func (c *Client) ProductDiscussionSLASnapshots(ctx context.Context, date string) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/product-work-items/sla-snapshots?date="+url.QueryEscape(date), nil)
+}
+
 // SearchProjectOpportunityLinks calls POST /project-opportunity-links/search.
 // No by-id fetch exists for this resource — a project can link to more than
 // one opportunity, so the underlying data has no single-record shape.
