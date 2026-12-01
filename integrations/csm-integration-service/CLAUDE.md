@@ -20,11 +20,13 @@ validation here without confirming that assumption no longer holds.
 caller. "No app-level auth" means this service performs no authentication check of
 its own; it does not mean 401/403 can't happen.
 
-## Two APIs on one port
+## Three APIs on one port
 
-`.choreo/component.yaml` declares two endpoints on port 8080: the CSM Integration Service
-API (`openapi.yaml`, every route) and the CSM Cloud Status API
-(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads).
+`.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
+API (`openapi.yaml`, every route), the CSM Cloud Status API
+(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads), and
+the Product API (`product-api.openapi.yaml`, basePath `/product-api`; see "Product API"
+below).
 Choreo publishes each endpoint as its own API with the operations of the contract it
 names, and a subscription admits an application to that API, so a consumer that needs
 only the public status reads (a status page) subscribes to the cloud status API.
@@ -239,6 +241,10 @@ text — only those string values are rewritten in place. A body that is not a
 single JSON object (null, another type, or trailing data) is a 500. Request
 filters are not rewritten.
 
+(The Product API below is a separate API with its own contract and does reshape; that
+is deliberate and confined to `internal/productapi`. These catalog searches stay
+passthroughs.)
+
 An earlier revision exposed these as `GET` endpoints that reshaped entity-service
 responses into a legacy format (name ordering, in-memory version sorting, `sfIds`
 resolution, reformatted dates). That was removed on purpose; see git history if
@@ -247,6 +253,9 @@ the reshaping logic is needed again.
 ## Middleware chain
 
 `SecurityHeaders → CorrelationID → Logger → Mux`
+
+Requests under `/product-api/` then pass `Deadline` (20s, `productapi.RequestBudget`)
+and the Product API's own mux, with the prefix stripped (`productapi.Mount`).
 
 - `SecurityHeaders` (`internal/middleware/security_headers.go`): sets
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy:
@@ -355,3 +364,44 @@ also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
   caller; use the fixed `ErrMsg*` constants or a short fallback message
 - **Security fixes in PRs** — describe security-related changes in neutral
   functional terms only, not called out as security fixes in the title/description
+
+## Product API (`internal/productapi`)
+
+Read-only WSO2 product and EOL data (Support Matrix, Release Matrix, Carbon platform
+history and kernel releases) from the CSM product catalogue, served as its own Choreo
+endpoint `product-api` (display name "Product API", basePath `/product-api`, contract
+`product-api.openapi.yaml`). It replaced the separate `legacy-product-api` service.
+`productapi.Mount` registers it under `/product-api/` on the main mux, so its paths
+(`/products`, `/products/{id}`, `/searchProduct`, ...) never meet the integration API's
+routes (`POST /products/search`, ...). Do not register Product API routes at the root.
+
+**The v1 contract is frozen.** The output is what the retired `wso2-product-service`'s
+consumers parse (wso2.com Support/Release Matrix, security advisory automations, UMT):
+the same paths after the API's context, key names and order (encoded from struct field
+order; Jackson wrote them alphabetically), `yyyy-M-d` dates without zero padding,
+Title-case support status, one row per public listing (`publicId`) with a
+`deploymentProfile` list, no HTML escaping. Keep it byte-identical. A contract change is a
+new version, not an edit to v1. The deliberate differences from the retired service are
+listed in the file comment of `internal/productapi/product_api.go`; keep that list current.
+
+Unlike the rest of this service it reshapes upstream bodies, on purpose: entity-service
+sends RFC 3339 timestamps and an upper-case `currentSupportStatus`;
+`normalizeVersions` / `normalizeReleaseLines` turn them into date-only, lower-case values
+first, and the mapping works on those.
+
+**Errors differ from `mapUpstreamError`.** An entity-service failure answers 500, or 503
+when it is unavailable (502/503/504 or the request budget ran out), with a fixed message;
+never the upstream 401/403/404/400, as the retired service only ever failed on its own
+database (`legacyUpstreamError`). Path-parameter checks answer 400 with an empty body,
+and a missing row 404 with an empty body, as the retired service did. Writes answer 405.
+
+**Upstream** (`internal/entity/product_api.go`): `POST /product-versions/search` (paged by
+1000 until `hasMore` is false, `excludeRetired: true`, optional `feed`),
+`GET /release-lines?includeRetired=`, `GET /carbon-platform-history`,
+`GET /carbon-kernel-releases`. These are internal-only entity-service reads: this
+service's client id must be in entity-service's `M2M_CLIENT_IDS`.
+
+**Routes** are registered by `ProductAPIHandler.RegisterRoutes`, not one by one in
+`main.go`, so the tests exercise the real patterns: literal segments (`support-matrix`,
+`versions`, `latest`, `platforms`, `latest-by-platform`) must win over the `{id}` wildcard
+beside them. `mount_test.go` checks the prefix and the request budget.

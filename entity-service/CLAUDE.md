@@ -12324,7 +12324,7 @@ migration 0079 (`skill*`, `user_skill`, `user_skill_history`). Registered only w
 ## Product catalogue (products API, Postgres only)
 
 The product and EOL data the wso2.com Support Matrix and Release Matrix publish (it used to come from the
-retired wso2-product-service; `integrations/legacy-product-api` serves that old read contract from here) is
+retired wso2-product-service; csm-integration-service's Product API (`internal/productapi`) serves that old read contract from here) is
 part of the products API. `Product` and `ProductVersion` carry the catalogue fields, so
 `POST /products/search` and `POST /products/{id}/versions/search` return them (existing fields and behaviour
 unchanged: retired rows are still returned unless `excludeRetired`). The rest is `ProductCatalogService`

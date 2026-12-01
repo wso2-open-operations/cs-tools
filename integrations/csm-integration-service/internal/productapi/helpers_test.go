@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-package handler
+package productapi
 
 import (
 	"context"
@@ -29,7 +29,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/wso2-open-operations/cs-tools/integrations/legacy-product-api/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/apierror"
 )
 
 // decodeJSON decodes a recorded response body into T, failing the test on error.

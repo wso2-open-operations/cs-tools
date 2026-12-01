@@ -28,7 +28,7 @@ import (
 
 // ProductCatalogHandler serves the product catalogue routes of the products
 // API (Postgres data source only): reads for internal callers (the CSM Portal
-// and integrations/legacy-product-api) and writes for catalogue managers.
+// and csm-integration-service's Product API) and writes for catalogue managers.
 // POST /products/search and POST /products/{id}/versions/search stay on
 // ProductHandler and ProductVersionHandler.
 type ProductCatalogHandler struct {

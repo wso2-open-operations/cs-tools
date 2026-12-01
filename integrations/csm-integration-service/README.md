@@ -5,10 +5,16 @@ CSM platform data (accounts, projects, contacts, cases, incidents, opportunities
 invoices, vulnerabilities, cloud status) for third-party consumers. It forwards each
 request to the entity service and returns the upstream JSON unchanged.
 
+It also serves the **Product API**: the WSO2 product and EOL data (Support Matrix,
+Release Matrix, Carbon platform history) from the CSM product catalogue, in the
+contract of the retired `wso2-product-service`. Unlike the integration API, the
+Product API reshapes the upstream data; see [Product API](#product-api).
+
 - [Architecture](#architecture)
 - [Developer guide](#developer-guide)
 - [Configuration](#configuration)
 - [API endpoints](#api-endpoints)
+- [Product API](#product-api)
 
 ## Architecture
 
@@ -40,15 +46,16 @@ event backbone), see the
 
 This service stores nothing itself; all data lives behind the entity service.
 
-### Two APIs
+### Three APIs
 
-`.choreo/component.yaml` declares two endpoints on the same port, and Choreo publishes
+`.choreo/component.yaml` declares three endpoints on the same port, and Choreo publishes
 each as its own API from the contract it names:
 
-| API | Contract | Operations |
-|---|---|---|
-| CSM Integration Service API | `openapi.yaml` | every operation below |
-| CSM Cloud Status API | `cloud-status.openapi.yaml` | `GET /health` and the five `GET /cloud-status/*` reads |
+| API | Contract | Base path | Operations |
+|---|---|---|---|
+| CSM Integration Service API | `openapi.yaml` | `/` | every operation in [API endpoints](#api-endpoints) |
+| CSM Cloud Status API | `cloud-status.openapi.yaml` | `/` | `GET /health` and the five `GET /cloud-status/*` reads |
+| Product API | `product-api.openapi.yaml` | `/product-api` | the 20 product reads in [Product API](#product-api) |
 
 A subscription admits an application to every operation of its API. A consumer that
 needs only the cloud status reads, such as a status page, subscribes to the CSM Cloud
@@ -132,14 +139,18 @@ csm-integration-service/
 │   ├── entity/
 │   │   ├── client.go           # OAuth2 client-credentials HTTP client for the entity service
 │   │   └── entity.go           # One method per upstream operation
-│   ├── middleware/             # correlation.go, logger.go, security_headers.go
-│   └── handler/                # One file per resource (accounts, projects, cases, incidents,
-│                               #   it_services, alert_incident_mappings, opportunities,
-│                               #   invoices, project_opportunity_links, vulnerabilities,
-│                               #   cloud_status) plus response.go (shared helpers)
-├── .choreo/component.yaml      # Deployment descriptor (port 8080, two endpoints)
+│   ├── middleware/             # correlation.go, logger.go, security_headers.go,
+│   │                           #   deadline.go (Product API request budget)
+│   ├── handler/                # One file per resource (accounts, projects, cases, incidents,
+│   │                           #   it_services, alert_incident_mappings, opportunities,
+│   │                           #   invoices, project_opportunity_links, vulnerabilities,
+│   │                           #   cloud_status) plus response.go (shared helpers)
+│   └── productapi/             # The Product API: routes, mapping to its JSON, mount.go
+│                               #   (served under /product-api)
+├── .choreo/component.yaml      # Deployment descriptor (port 8080, three endpoints)
 ├── openapi.yaml                # Published contract of the main API
 ├── cloud-status.openapi.yaml   # Published contract of the cloud status API (copied reads)
+├── product-api.openapi.yaml    # Published contract of the Product API
 ├── Makefile
 └── .env.example
 ```
@@ -183,6 +194,7 @@ curl -X POST http://localhost:8080/projects/search -d '{}'
 curl -X POST http://localhost:8080/cases/search -d '{}'
 curl -X POST http://localhost:8080/vulnerabilities/sync -d '[]'   # full replace: sends an empty set
 curl "http://localhost:8080/cloud-status/monitors?cloud=<cloud>"
+curl http://localhost:8080/product-api/products/support-matrix
 ```
 
 Search bodies are passed through to the entity service, so consult `openapi.yaml` for
@@ -232,7 +244,8 @@ suppressing it. `#nosec` annotations in the code each carry a justification.
    service cannot supply one (see [Authentication model](#authentication-model)).
 
 Keep the service a pass-through: do not reshape upstream bodies, and keep
-data-source-specific vocabulary out of the contract.
+data-source-specific vocabulary out of the contract. The Product API is the one
+exception, on purpose; see [Product API](#product-api).
 
 ## Configuration
 
@@ -278,3 +291,67 @@ The authoritative contract is `openapi.yaml`; the CSM Cloud Status API's,
 | Cloud status | `GET /cloud-status/monitors`, `/incidents`, `/availabilities`, `/availability-history`, `/incidents/{id}`, each with a `cloud` query parameter |
 
 Alert-mapping endpoints are PostgreSQL-backed upstream and are expected to work over M2M.
+
+## Product API
+
+The read contract (v1) of the retired `wso2-product-service` (the "WSO2 Product API", a
+Spring Boot service on its own MySQL database), served from the CSM product catalogue.
+The catalogue is edited in the CSM Portal and stored by entity-service; the Product API
+reads it through entity-service's products API and reshapes it into that contract, so the
+old consumers move by changing only the base URL. Code: `internal/productapi`; contract:
+`product-api.openapi.yaml`; Choreo endpoint `product-api` (basePath `/product-api`).
+
+### Consumers
+
+| Consumer | Endpoints read |
+|---|---|
+| wso2.com Support Matrix and Release Matrix (Drupal module `wso2_marketing_services`) | `/products/support-matrix`, `/products/release-matrix`, `/carbon-platform-history`, `/carbon-kernel-releases` |
+| security-advisory-automations | `/products`, `/productNameForAbbreviation` |
+| UMT | not confirmed, so every read is kept |
+
+### Upstream calls
+
+```
+consumer ──(Choreo gateway: subscription + client credentials)──▶ Product API (/product-api/...)
+Product API ──(this service's OAuth2 client credentials, M2M)──▶ entity-service
+    POST /product-versions/search   (feed support-matrix / release-matrix, or every live row; pages of 1000)
+    GET  /release-lines?includeRetired=true
+    GET  /carbon-platform-history
+    GET  /carbon-kernel-releases
+```
+
+These are internal-only reads, so this service's client must be an internal M2M caller in
+entity-service (`M2M_CLIENT_IDS`). Each Product API request has a 20-second budget
+(`productapi.RequestBudget`), so a slow entity-service answers 503 instead of a cut-off
+body.
+
+### Contract
+
+Version 1 keeps the retired service's contract exactly: the same paths (after the API's
+context), field names and key order, `yyyy-M-d` dates without zero padding, Title-case
+support status, one row per public listing with a `deploymentProfile` list. Writes answer
+405. An upstream failure answers 500, or 503 when entity-service is unavailable, never the
+upstream 401/403/404/400. The deliberate differences from the retired service are listed in
+`internal/productapi/product_api.go`. Contract changes go into a new version, not v1.
+
+### Endpoints
+
+All `GET`, under `/product-api` on this service (right after the context on the gateway).
+
+| Path | Returns |
+|---|---|
+| `/products?inclusion=&exclusion=` | every live listing |
+| `/products/support-matrix` | listings shown on the Support Matrix |
+| `/products/release-matrix` | public listings |
+| `/products/{id}` | one listing |
+| `/searchProduct?key=` | listings whose product name starts with `key` |
+| `/getAllProductVersion?product=` | versions of one product |
+| `/productNameForAbbreviation?abbrList=` | abbreviation → product name |
+| `/deploymentProfile?id=` | a listing's deployment profiles |
+| `/release-line` | live release lines |
+| `/product-group` | `[]` (product groups were not migrated) |
+| `/carbon-platform-history[...]` | Carbon platform history (`/{id}`, `/versions`, `/version/{version}`, `/latest`) |
+| `/carbon-kernel-releases[...]` | Carbon kernel releases (`/{id}`, `/platforms`, `/platform/{platform}`, `/latest-by-platform`) |
+
+`POST /products`, `PUT`/`DELETE /products/{id}`, `POST /release-line` and
+`POST /product-group` answer 405: the catalogue is managed in the CSM Portal.

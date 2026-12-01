@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-package handler
+package productapi
 
 import (
 	"bytes"
@@ -34,15 +34,17 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/wso2-open-operations/cs-tools/integrations/legacy-product-api/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/apierror"
 )
 
-// This file is the Legacy Product API: the read contract (v1) of the retired
+// This file is the Product API, version 1: the read contract of the retired
 // Spring Boot product service (wso2-product-service, on its own MySQL
-// database), served from the CSM product
-// catalogue (entity-service's products API, edited in the CSM Portal). Every
-// legacy path is served at the root, exactly as before, so a consumer moves by
-// changing the base URL. The consumers are
+// database), served from the CSM product catalogue (entity-service's products
+// API, edited in the CSM Portal). It is its own Choreo endpoint ("Product
+// API", basePath BasePath; see mount.go), separate from the integration API
+// on the same service. Every path of the retired service is kept, right after
+// the API's context, so a consumer moves by changing the base URL. The
+// consumers are
 //
 //   - the wso2.com Support Matrix and Release Matrix (Drupal module
 //     wso2_marketing_services): /products/support-matrix,
@@ -374,7 +376,7 @@ func writeLegacyJSON(w http.ResponseWriter, r *http.Request, v any) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		slog.ErrorContext(r.Context(), "failed to encode legacy product API response", "err", err)
+		slog.ErrorContext(r.Context(), "failed to encode Product API response", "err", err)
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return
 	}
