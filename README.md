@@ -14,7 +14,7 @@ cs-tools/
 │   ├── csm-portal/                        # CSM Portal — Go BFF + React webapp + React microapp
 │   ├── customer-portal/                   # Customer Portal — Ballerina backend (v1, deprecated) +
 │   │                                       #   Go backend-v2 (in progress) + React webapp + React microapp
-│   ├── git-internals-dashboard/           # SLA monitor for GitHub issues — Go backend + React webapp
+│   ├── git-internals-dashboard/           # SLA dashboard for product team leads — React webapp
 │   ├── knowledge-portal/                  # Public knowledge base — Go backend + React webapp
 │   ├── mttr-application/                  # MTTR analytics for ServiceNow homepage widgets — Node.js
 │   ├── security-advisory-patches-portal/  # Gated advisory-PDF portal — Ballerina backend + React webapp
@@ -68,12 +68,7 @@ See the [Customer Portal README](./apps/customer-portal/README.md) for full setu
 
 ### Git Internals Dashboard (`apps/git-internals-dashboard/`)
 
-An open-source SLA monitor for GitHub issues. Ingests issues from GitHub's GraphQL API, classifies each status change against a configurable taxonomy, and reports SLA compliance per issue, per priority, and over time.
-
-| Component | Description |
-|-----------|-------------|
-| `backend` | Go service that ingests issues, classifies status changes, and computes SLA compliance |
-| `webapp` | React SPA visualizing issue volume, SLA breach risk, and compliance trends |
+An SLA dashboard for product team leads over the internal GitHub issues that CS raises as product discussions. It is a React single-page app that shows Acknowledgement SLA and Resolution SLA results from the CSM Product Dashboard API, and has no backend of its own.
 
 See the [Git Internals Dashboard README](./apps/git-internals-dashboard/README.md) for full setup and usage documentation.
 
