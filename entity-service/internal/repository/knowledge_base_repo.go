@@ -115,7 +115,7 @@ func (r *knowledgeBaseRepo) CreateKnowledgeBase(ctx context.Context, req domain.
 
 	var kb domain.KnowledgeBase
 	err := r.db.QueryRow(ctx, query, req.Name).Scan(
-		&kb.ID, &kb.Title, &kb.Active, &kb.CreatedOn, &kb.UpdatedOn,
+		&kb.ID, &kb.Title, &kb.Active, &kb.IsPublic, &kb.CreatedOn, &kb.UpdatedOn,
 	)
 	if err != nil {
 		return domain.KnowledgeBase{}, fmt.Errorf("create knowledge base: %w", err)
@@ -132,7 +132,7 @@ func (r *knowledgeBaseRepo) UpdateKnowledgeBaseName(ctx context.Context, id stri
 
 	var kb domain.KnowledgeBase
 	err := r.db.QueryRow(ctx, query, id, req.Name).Scan(
-		&kb.ID, &kb.Title, &kb.Active, &kb.CreatedOn, &kb.UpdatedOn,
+		&kb.ID, &kb.Title, &kb.Active, &kb.IsPublic, &kb.CreatedOn, &kb.UpdatedOn,
 	)
 	if err != nil {
 		return domain.KnowledgeBase{}, mapKnowledgeBaseByIDError("update knowledge base name", err)
@@ -149,7 +149,7 @@ func (r *knowledgeBaseRepo) SetKnowledgeBaseActive(ctx context.Context, id strin
 
 	var kb domain.KnowledgeBase
 	err := r.db.QueryRow(ctx, query, id, req.IsActive).Scan(
-		&kb.ID, &kb.Title, &kb.Active, &kb.CreatedOn, &kb.UpdatedOn,
+		&kb.ID, &kb.Title, &kb.Active, &kb.IsPublic, &kb.CreatedOn, &kb.UpdatedOn,
 	)
 	if err != nil {
 		return domain.KnowledgeBase{}, mapKnowledgeBaseByIDError("set knowledge base active", err)

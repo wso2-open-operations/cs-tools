@@ -103,4 +103,11 @@ func TestListKnowledgeBases_PublicOnlyQueryParam(t *testing.T) {
 			t.Fatalf("status = %d, calls = %d", rec.Code, svc.calls)
 		}
 	})
+	t.Run("undecodable query is 400, not the unfiltered list", func(t *testing.T) {
+		// url.Values would drop the pair and read it as absent.
+		rec, svc := get(t, "?publicOnly=%ZZ")
+		if rec.Code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("status = %d, calls = %d", rec.Code, svc.calls)
+		}
+	})
 }

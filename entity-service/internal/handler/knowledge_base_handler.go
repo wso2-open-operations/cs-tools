@@ -20,6 +20,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -41,12 +42,20 @@ func NewKnowledgeBaseHandler(svc service.KnowledgeBaseService) *KnowledgeBaseHan
 // bases for the public Knowledge Portal; absent or false lists every one,
 // as the Admin screen needs.
 func (h *KnowledgeBaseHandler) ListKnowledgeBases(w http.ResponseWriter, r *http.Request) {
-	if len(r.URL.Query()["publicOnly"]) > 1 {
+	// r.URL.Query() silently drops a pair it cannot decode (e.g. publicOnly=%ZZ),
+	// which would read as "absent" and return the unfiltered list; parse the raw
+	// query so a malformed one is rejected instead.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeServiceError(w, r, &apierror.ValidationError{Msg: "malformed query string"})
+		return
+	}
+	if len(query["publicOnly"]) > 1 {
 		writeServiceError(w, r, &apierror.ValidationError{Msg: "publicOnly must appear at most once"})
 		return
 	}
 	var publicOnly bool
-	switch r.URL.Query().Get("publicOnly") {
+	switch query.Get("publicOnly") {
 	case "", "false":
 		publicOnly = false
 	case "true":

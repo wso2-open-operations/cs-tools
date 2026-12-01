@@ -21936,8 +21936,10 @@ paths:
           required: false
           description: >-
             When true, only active knowledge bases marked public (isPublic)
-            are returned, for the public Knowledge Portal. Any value other
-            than true or false is a 400.
+            are returned, for the public Knowledge Portal. false, an empty
+            value and omitting the parameter all return every knowledge
+            base. Any other value, the parameter given more than once, or a
+            query string that cannot be decoded is a 400.
           schema:
             type: boolean
       responses:
