@@ -236,3 +236,70 @@ func TestNonPositiveTimeoutsAreDefaulted(t *testing.T) {
 		}
 	}
 }
+
+// The EU Cloud has its own base URL, token URL and secret and shares the US client id:
+// all three or none, and it needs the US Cloud (its fallback and client id) set too.
+func TestEUCloudNeedsItsSettingsTogether(t *testing.T) {
+	setUS := func() {
+		clearPLGEnv(t)
+		for _, k := range []string{"CLOUD_API_EU_BASE_URL", "CLOUD_API_EU_TOKEN_URL", "CLOUD_API_EU_CLIENT_SECRET"} {
+			t.Setenv(k, "")
+		}
+		t.Setenv("CLOUD_API_BASE_URL", "https://us.cloud.example/directory")
+		t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.us.cloud.example/oauth2/token")
+		t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
+		t.Setenv("CLOUD_API_CLIENT_SECRET", "us-secret")
+	}
+	load := func() (*Config, error) {
+		return LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+	}
+
+	setUS()
+	if cfg, err := load(); err != nil || cfg.Cloud.EU.Enabled() {
+		t.Fatalf("no EU settings: %+v, %v; want fine and off", cfg, err)
+	}
+
+	setUS()
+	t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	cfg, err := load()
+	if err != nil || !cfg.Cloud.EU.Enabled() {
+		t.Fatalf("full EU settings: %v; want accepted", err)
+	}
+	if g := cfg.Cloud.EUOAuth(); g.ClientID != "CSM_PORTAL" || g.ClientSecret != "eu-secret" || g.TokenURL != "https://accounts.eu.cloud.example/oauth2/token" {
+		t.Errorf("EU grant = %+v, want its own token URL and secret with the shared client id", g)
+	}
+	if red := cfg.Redacted(); red.Cloud.EU.ClientSecret != "********" || red.Cloud.OAuth.ClientSecret != "********" {
+		t.Errorf("a client secret survived redaction: %+v", red.Cloud)
+	}
+
+	for _, missing := range []string{"CLOUD_API_EU_BASE_URL", "CLOUD_API_EU_TOKEN_URL", "CLOUD_API_EU_CLIENT_SECRET"} {
+		setUS()
+		t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+		t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+		t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+		t.Setenv(missing, "")
+		if _, err := load(); err == nil || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "eu-secret") {
+			t.Errorf("without %s: err = %v, want a refusal naming it", missing, err)
+		}
+	}
+
+	setUS()
+	t.Setenv("CLOUD_API_EU_BASE_URL", "http://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	if _, err := load(); err == nil {
+		t.Error("a plaintext remote EU base URL was accepted")
+	}
+
+	// No US Cloud: the EU one has no fallback or client id to share.
+	setUS()
+	t.Setenv("CLOUD_API_BASE_URL", "")
+	t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	if _, err := load(); err == nil {
+		t.Error("an EU Cloud without the US one was accepted")
+	}
+}

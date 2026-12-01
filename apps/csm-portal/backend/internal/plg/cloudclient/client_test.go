@@ -68,3 +68,24 @@ func TestErrorsNeverCarryTheReplyBody(t *testing.T) {
 		t.Fatalf("error leaked the body or was nil: %v", err)
 	}
 }
+
+// Each lookup goes to the Cloud of the organisation's region; none or an unknown one uses the default.
+func TestRegionalSendsEachLookupToItsRegionsCloud(t *testing.T) {
+	serve := func(name string) *Client {
+		return newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"uuid":"` + name + `","friendlyName":"` + name + `","userUuid":"u","orgUuid":"` + name + `","email":"a@` + name + `.example"}`))
+		})
+	}
+	us, eu := serve("us"), serve("eu")
+	r := NewRegional(us, map[string]*Client{"us": us, "eu": eu})
+	for region, want := range map[string]string{"eu": "eu", " EU ": "eu", "us": "us", "": "us", "apac": "us"} {
+		org, err := r.GetOrg(context.Background(), region, "org-1")
+		if err != nil || org.FriendlyName != want {
+			t.Errorf("GetOrg(%q) = %+v, %v; want the %s Cloud", region, org, err, want)
+		}
+		user, err := r.GetUserEmail(context.Background(), region, "user-1")
+		if err != nil || user.Email != "a@"+want+".example" {
+			t.Errorf("GetUserEmail(%q) = %+v, %v; want the %s Cloud", region, user, err, want)
+		}
+	}
+}
