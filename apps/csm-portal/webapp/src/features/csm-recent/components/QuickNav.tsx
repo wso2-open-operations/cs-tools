@@ -25,13 +25,14 @@ import {
   Paper,
   Typography,
 } from "@wso2/oxygen-ui";
-import { MessageSquare, Search } from "@wso2/oxygen-ui-icons-react";
+import { GitPullRequest, MessageSquare, Search } from "@wso2/oxygen-ui-icons-react";
 import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useSearchParams } from "react-router";
 import { useAsgardeo } from "@asgardeo/react";
 
 import { featureStateForPath, navigableNavNodes } from "@config/featureFlags";
 import { useFeaturePreviewOverrides } from "@config/featurePreview";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import { usePortalAccess, useSafeCurrentUserId } from "@context/current-user/usePortalAccess";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import {
@@ -71,6 +72,12 @@ import {
   QUICK_CONVERSATION_MIN_QUERY_LEN,
   useQuickConversationSearch,
 } from "@features/csm-projects/api/useQuickConversationSearch";
+import {
+  classifyQuickProductDiscussionQuery,
+  QUICK_PRODUCT_DISCUSSION_MIN_QUERY_LEN,
+  useQuickProductDiscussionSearch,
+} from "@features/csm-cases/api/useQuickProductDiscussionSearch";
+import { productDiscussionStatusLabel } from "@features/csm-cases/utils/productWorkItems";
 
 type Section =
   | "Cases"
@@ -78,6 +85,7 @@ type Section =
   | "Change Requests"
   | "Problems"
   | "Conversations"
+  | "Product Discussions"
   | "Pinned"
   | "Recents"
   | "Pages";
@@ -100,7 +108,7 @@ interface Result {
   section: Section;
   /** Present only for "Cases" results — renders as a rich card instead of a plain row. */
   caseHit?: QuickCaseHit;
-  /** Present only for Incident/Change-request/Problem/Conversation results — see {@link EntityCardHit}. */
+  /** Present only for Incident/Change-request/Problem/Conversation/Product-discussion results — see {@link EntityCardHit}. */
   entityHit?: EntityCardHit;
 }
 
@@ -111,8 +119,8 @@ const RECENT_LIMIT = 8;
  * — drives the shared "showing an exact match" banner. A typed query only
  * ever matches one of these shapes (CS/INC/PRB/CHG are distinct prefixes,
  * all followed by exactly 7 digits; CHAT is its own distinct prefix, just
- * without a fixed digit count — see `classifyConversationQuery`), so at most
- * one is ever non-null.
+ * without a fixed digit count — see `classifyConversationQuery`; PD is its own
+ * prefix followed by exactly 7 digits), so at most one is ever non-null.
  */
 type ExactMatchKind =
   | "caseNumber"
@@ -121,6 +129,7 @@ type ExactMatchKind =
   | "problemNumber"
   | "changeRequestNumber"
   | "conversationNumber"
+  | "productDiscussionNumber"
   | null;
 
 const EXACT_MATCH_LABELS: Record<Exclude<ExactMatchKind, null>, string> = {
@@ -130,6 +139,7 @@ const EXACT_MATCH_LABELS: Record<Exclude<ExactMatchKind, null>, string> = {
   problemNumber: "problem number",
   changeRequestNumber: "change request number",
   conversationNumber: "conversation number",
+  productDiscussionNumber: "product discussion number",
 };
 
 const isMac =
@@ -154,14 +164,14 @@ export default function QuickNav(): JSX.Element | null {
   const [active, setActive] = useState(0);
   // Set only via the "Search in subject and description too" affordance below — opts a
   // query that matched one of the case/incident/problem/change-request/
-  // conversation exact-match number (or WSO2-id) patterns back into
-  // free-text search for all five entity searches at once. Cleared whenever
+  // conversation/product-discussion exact-match number (or WSO2-id) patterns
+  // back into free-text search for all six entity searches at once. Cleared whenever
   // the query text itself changes, so widening one search never silently
-  // sticks for the next one typed. Shared across all five rather than one
-  // flag per type: a typed query only ever matches one of the five
-  // exact-match shapes (they have distinct prefixes — CS/INC/PRB/CHG/CHAT —
+  // sticks for the next one typed. Shared across all six rather than one
+  // flag per type: a typed query only ever matches one of the six
+  // exact-match shapes (they have distinct prefixes — CS/INC/PRB/CHG/CHAT/PD —
   // so widening always targets exactly the one search that was actually
-  // scoped; passing it to the other four hooks is a no-op since they're
+  // scoped; passing it to the other five hooks is a no-op since they're
   // already on the free-text path).
   const [forceFreeText, setForceFreeText] = useState(false);
 
@@ -186,7 +196,7 @@ export default function QuickNav(): JSX.Element | null {
 
   // Whether the query the API actually ran (the debounced one) would be
   // routed as an exact-match filter rather than free-text search, for each
-  // of the five searchable entity kinds — drives the shared "showing an
+  // of the six searchable entity kinds — drives the shared "showing an
   // exact match" banner below. Computed off the debounced (not live) query
   // so the banner only reflects the search that actually ran, not what's
   // mid-typing.
@@ -199,11 +209,14 @@ export default function QuickNav(): JSX.Element | null {
   const conversationSearchScope = classifyQuickConversationQuery(
     debouncedQuery.trim(),
   );
+  const productDiscussionSearchScope = classifyQuickProductDiscussionQuery(
+    debouncedQuery.trim(),
+  );
 
-  // This picks whichever of the five searches would run in exact-match mode
+  // This picks whichever of the six searches would run in exact-match mode
   // (see {@link ExactMatchKind}), to drive both a single shared banner
-  // instead of one per entity kind (the palette is one search box, not five)
-  // and — below — which of the five hooks actually get to search at all.
+  // instead of one per entity kind (the palette is one search box, not six)
+  // and — below — which of the six hooks actually get to search at all.
   // Computed off the classifications above (themselves off the debounced
   // query), so this doesn't depend on any of the hooks' own results.
   const exactMatchKind: ExactMatchKind =
@@ -219,17 +232,19 @@ export default function QuickNav(): JSX.Element | null {
               ? "changeRequestNumber"
               : conversationSearchScope === "number"
                 ? "conversationNumber"
-                : null;
+                : productDiscussionSearchScope === "number"
+                  ? "productDiscussionNumber"
+                  : null;
 
-  // Whether each of the five searches should actually run for the current
+  // Whether each of the six searches should actually run for the current
   // debounced query. When the query matches exactly one entity kind's
   // exact-match shape (`exactMatchKind !== null`), only that one kind's hook
-  // runs — the other four would otherwise burn a free-text request against
+  // runs — the other five would otherwise burn a free-text request against
   // entity types the query obviously doesn't belong to (e.g. typing a CHG
-  // number shouldn't also run a case/incident/problem/conversation search for
+  // number shouldn't also run a case/incident/problem/conversation/PD search for
   // the literal string "CHG0038721"). `forceFreeText` (the "Search in
   // subject and description too" widen affordance) overrides this for all
-  // five at once, since widening is meant to broaden the search across every
+  // six at once, since widening is meant to broaden the search across every
   // entity kind, not just the one that was originally scoped.
   const caseSearchShouldRun =
     forceFreeText ||
@@ -248,6 +263,10 @@ export default function QuickNav(): JSX.Element | null {
     forceFreeText ||
     exactMatchKind === null ||
     exactMatchKind === "conversationNumber";
+  const productDiscussionSearchShouldRun =
+    forceFreeText ||
+    exactMatchKind === null ||
+    exactMatchKind === "productDiscussionNumber";
 
   // API-backed case lookup: a CS/WSO2 id (or any subject text) resolves to real
   // cases. Routed to an exact-match field filter when the debounced query
@@ -264,7 +283,7 @@ export default function QuickNav(): JSX.Element | null {
 
   // Same debounced query string fans out to the other searchable entity
   // kinds — one shared debounce (above) rather than each hook debouncing its
-  // own copy, so a keystroke costs at most one query-string change, not five.
+  // own copy, so a keystroke costs at most one query-string change, not six.
   // Each is routed to its own exact-match number filter the same way cases
   // are (see `classifyQuickIncidentQuery`/`classifyQuickProblemQuery`/
   // `classifyQuickChangeRequestQuery`/`classifyQuickConversationQuery`), also
@@ -295,6 +314,20 @@ export default function QuickNav(): JSX.Element | null {
     open && conversationSearchShouldRun ? debouncedQuery : "",
     { forceFreeText },
   );
+  // Product discussions are internal-only (Operations audience, same gate as
+  // incidents/CRs/problems). With git internals off (the backend's flag, see
+  // `gitInternalsConfig.ts`) the route does not exist, so no request is sent.
+  // Should one fail anyway, the hook doesn't retry and an errored search simply
+  // contributes no results (nothing here reads `.error`): no banner, no section.
+  const productDiscussionSearch = useQuickProductDiscussionSearch(
+    open &&
+      access.canUseOperations &&
+      isGitInternalsEnabled() &&
+      productDiscussionSearchShouldRun
+      ? debouncedQuery
+      : "",
+    { forceFreeText },
+  );
 
   // Only shown once every search this query feeds has actually settled (not
   // while any is still fetching) and hasn't already been widened by the
@@ -307,7 +340,8 @@ export default function QuickNav(): JSX.Element | null {
     !incidentSearch.isFetching &&
     !changeRequestSearch.isFetching &&
     !problemSearch.isFetching &&
-    !conversationSearch.isFetching;
+    !conversationSearch.isFetching &&
+    !productDiscussionSearch.isFetching;
   // True while a case search is in flight (or its result is for a stale
   // query) — drives the "Cases" section's skeleton independently of whether
   // Pinned/Recent/Pages already have matches to show.
@@ -320,7 +354,7 @@ export default function QuickNav(): JSX.Element | null {
   // `caseSearch.data` still holds the previous results. Without this,
   // the skeleton block and the real "Cases" section would render together.
   const showCasesSkeleton = casesLoading && !caseSearch.data;
-  // True while any of the five searches this query feeds is actually
+  // True while any of the six searches this query feeds is actually
   // in-flight — used below to show a quiet "didn't match a known number
   // pattern" hint only for the duration of the wait, not once results have
   // settled (settled-with-nothing already gets the "No matches." empty
@@ -334,14 +368,15 @@ export default function QuickNav(): JSX.Element | null {
     incidentSearch.isFetching ||
     changeRequestSearch.isFetching ||
     problemSearch.isFetching ||
-    conversationSearch.isFetching;
+    conversationSearch.isFetching ||
+    productDiscussionSearch.isFetching;
   // Gates the "No matches." empty state below. `casesLoading` alone isn't
   // enough here: it only reflects the case search, so when the query is
   // scoped to (say) a CHG number — case search suppressed entirely per
   // `caseSearchShouldRun` — `caseSearch.isFetching` goes false almost
   // immediately (it isn't even running), and "No matches." would render
   // while the change-request search that's actually relevant is still in
-  // flight. Reuses `anySearchFetching` (any of the five still fetching,
+  // flight. Reuses `anySearchFetching` (any of the six still fetching,
   // which for a suppressed hook is trivially false) alongside the shared
   // `caseHitsSettled` debounce check, so the empty state waits for BOTH
   // "the debounce settled" AND "nothing still fetching" before it can
@@ -350,7 +385,7 @@ export default function QuickNav(): JSX.Element | null {
     trimmedQuery.length >= QUICK_CASE_MIN_QUERY_LEN &&
     (!caseHitsSettled || anySearchFetching);
   // Passive, low-key heads-up shown for genuinely free-text queries (none of
-  // the five exact-match patterns matched) — mutually exclusive with
+  // the six exact-match patterns matched) — mutually exclusive with
   // `showExactMatchBanner` by construction: this requires
   // `exactMatchKind === null`, that requires `exactMatchKind !== null`.
   // Deliberately NOT gated on `anySearchFetching`/`resultsSettling`: it
@@ -360,7 +395,7 @@ export default function QuickNav(): JSX.Element | null {
   // which would leave "No matches." with no explanation of why a plain-
   // looking query didn't get the fast exact-match path.
   //
-  // Gated on the free-text path's minimum query length (all five hooks'
+  // Gated on the free-text path's minimum query length (all six hooks'
   // MIN_QUERY_LEN happen to be the same value, 2 — using the case one as
   // the representative constant), not just `> 0`: below that length every
   // hook is disabled (`enabled: q.length >= MIN_LEN`) and no search runs at
@@ -530,6 +565,27 @@ export default function QuickNav(): JSX.Element | null {
           })
         : [];
 
+    // Product discussions: PD number + title, status as the state chip. No
+    // assignee. The icon is the one the Product discussions dashboard nav uses.
+    const productDiscussions: Result[] =
+      caseHitsSettled &&
+      trimmedQuery.length >= QUICK_PRODUCT_DISCUSSION_MIN_QUERY_LEN
+        ? (productDiscussionSearch.data ?? []).map((pd) => ({
+            key: `product-discussion-${pd.id}`,
+            icon: <GitPullRequest size={16} />,
+            label: pd.number || pd.title,
+            sublabel: pd.number ? pd.title : undefined,
+            href: `/product-discussions/${encodeURIComponent(pd.id)}`,
+            section: "Product Discussions" as const,
+            entityHit: {
+              icon: <GitPullRequest size={16} />,
+              idLabel: pd.number,
+              subject: pd.title,
+              state: productDiscussionStatusLabel(pd),
+            },
+          }))
+        : [];
+
     // A pinned/recent entry for a case carries a severity/status snapshot
     // from when it was last visited — render it as the same rich card a live
     // case search hit gets, instead of a plain icon+label row.
@@ -596,6 +652,7 @@ export default function QuickNav(): JSX.Element | null {
       ...changeRequests,
       ...problems,
       ...conversations,
+      ...productDiscussions,
       ...pinned,
       ...recent,
       ...pages,
@@ -609,6 +666,7 @@ export default function QuickNav(): JSX.Element | null {
     changeRequestSearch.data,
     problemSearch.data,
     conversationSearch.data,
+    productDiscussionSearch.data,
     access,
     previewOverrides,
   ]);
@@ -655,7 +713,7 @@ export default function QuickNav(): JSX.Element | null {
   // auto-jump too), look for an exact (case-insensitive) match on whichever
   // identifier a person would actually paste into a link — a display number
   // (`CS0440883`/`INC0012345`/`CHAT0000012345`/...), the internal WSO2 case
-  // id, or a raw record id — across all five result sets combined. Exactly
+  // id, or a raw record id — across all six result sets combined. Exactly
   // one match navigates straight there; zero or multiple matches leave the
   // palette open on its normal search results so the user can pick, since a
   // forced jump would be wrong (or arbitrary) either way.
@@ -667,7 +725,8 @@ export default function QuickNav(): JSX.Element | null {
       !incidentSearch.isFetching &&
       !changeRequestSearch.isFetching &&
       !problemSearch.isFetching &&
-      !conversationSearch.isFetching;
+      !conversationSearch.isFetching &&
+      !productDiscussionSearch.isFetching;
     if (!allSettled) return;
 
     const target = gotoTarget.toLowerCase();
@@ -690,12 +749,18 @@ export default function QuickNav(): JSX.Element | null {
       matchesTarget(c.id, c.number),
     );
 
+    const productDiscussionHit = (productDiscussionSearch.data ?? []).find((pd) =>
+      matchesTarget(pd.id, pd.number),
+    );
+
     const matches = [
       caseHref && `/cases/${caseHref.id}`,
       incidentHref && `/operations/incidents/${incidentHref.id}`,
       crHref && `/operations/change-requests/${crHref.id}`,
       problemHref && `/operations/problems/${problemHref.id}`,
       conversationHref && `/conversations/${conversationHref.id}`,
+      productDiscussionHit &&
+        `/product-discussions/${encodeURIComponent(productDiscussionHit.id)}`,
     ].filter((href): href is string => !!href);
 
     /* eslint-disable react-hooks/set-state-in-effect -- syncs palette state to the external goto/search resolution outcome, a one-shot action once the search settles */
@@ -729,6 +794,8 @@ export default function QuickNav(): JSX.Element | null {
     problemSearch.data,
     conversationSearch.isFetching,
     conversationSearch.data,
+    productDiscussionSearch.isFetching,
+    productDiscussionSearch.data,
     navigate,
     setSearchParams,
   ]);
@@ -850,7 +917,7 @@ export default function QuickNav(): JSX.Element | null {
                 autoFocus
                 inputRef={inputRef}
                 fullWidth
-                placeholder="Search cases, incidents, change requests, problems, conversations, or jump to pinned, recent, pages…"
+                placeholder="Search cases, incidents, change requests, problems, conversations, product discussions, or jump to pinned, recent, pages…"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);

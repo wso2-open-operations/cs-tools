@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   CSM_NAV_ITEMS,
   flattenNavNodes,
@@ -24,7 +24,12 @@ import {
   navNodeRoutes,
   navSectionForPath,
 } from "@config/csmNavItems";
-import { enabledNavChildren, isFeatureVisible, visibleNavSections } from "@config/featureFlags";
+import {
+  enabledNavChildren,
+  isFeatureVisible,
+  resetFeatureStatesForTests,
+  visibleNavSections,
+} from "@config/featureFlags";
 import { getPortalAccess } from "@context/current-user/portalAccess";
 
 describe("nav tree invariants", () => {
@@ -267,5 +272,51 @@ describe("rendersOwnWipPage", () => {
       .filter((node) => node.rendersOwnWipPage)
       .map((node) => node.id);
     expect(flagged).toEqual(["admin.user-management.permissions"]);
+  });
+});
+
+describe("Product discussions lead dashboard", () => {
+  it("is a Dashboards tab at /dashboard/product-discussions, for the lead capability only", () => {
+    const node = navNodeById("dashboard.product-discussions");
+    expect(node).toMatchObject({
+      label: "Product discussions",
+      href: "/dashboard/product-discussions",
+      requires: "canViewProductDiscussionDashboard",
+    });
+    expect(navNodeById("dashboard")?.children?.map((tab) => tab.id)).toEqual([
+      "dashboard.system",
+      "dashboard.my",
+      "dashboard.shared",
+      "dashboard.product-discussions",
+    ]);
+  });
+
+  it("resolves its own path to the tab, not to a system dashboard", () => {
+    expect(navNodeMatchForPath("/dashboard/product-discussions")).toMatchObject({
+      node: { id: "dashboard.product-discussions" },
+    });
+  });
+
+  afterEach(() => {
+    window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: undefined } as Window["config"];
+    resetFeatureStatesForTests();
+  });
+
+  it("is hidden for everyone while git internals is off (the default)", () => {
+    resetFeatureStatesForTests();
+    expect(isFeatureVisible("dashboard.product-discussions", getPortalAccess(["admin"]))).toBe(false);
+  });
+
+  it("is visible to cs_lead and admin, not to cs_engineer or viewer, when git internals is on", () => {
+    window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: true } as Window["config"];
+    resetFeatureStatesForTests();
+    const sees = (roles: string[]): boolean =>
+      isFeatureVisible("dashboard.product-discussions", getPortalAccess(roles));
+    expect(sees(["cs_lead"])).toBe(true);
+    expect(sees(["cs_engineer", "cs_lead"])).toBe(true);
+    expect(sees(["admin"])).toBe(true);
+    expect(sees(["cs_engineer"])).toBe(false);
+    expect(sees(["viewer"])).toBe(false);
+    expect(sees([])).toBe(false);
   });
 });

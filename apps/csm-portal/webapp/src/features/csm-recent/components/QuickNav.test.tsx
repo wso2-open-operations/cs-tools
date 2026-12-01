@@ -100,6 +100,22 @@ vi.mock("@features/csm-projects/api/useQuickConversationSearch", () => ({
     /^CHAT\d+$/.test(query) ? "number" : "text",
 }));
 
+const quickProductDiscussionSearchMock = vi.fn();
+const gitInternalsEnabledMock = vi.fn(() => true);
+vi.mock("@config/gitInternalsConfig", () => ({
+  isGitInternalsEnabled: () => gitInternalsEnabledMock(),
+}));
+
+vi.mock("@features/csm-cases/api/useQuickProductDiscussionSearch", () => ({
+  QUICK_PRODUCT_DISCUSSION_MIN_QUERY_LEN: 2,
+  useQuickProductDiscussionSearch: (
+    q: string,
+    options?: { forceFreeText?: boolean },
+  ) => quickProductDiscussionSearchMock(q, options),
+  classifyQuickProductDiscussionQuery: (query: string): "number" | "text" =>
+    /^PD\d{7}$/i.test(query) ? "number" : "text",
+}));
+
 const navigateMock = vi.fn();
 vi.mock("@hooks/useNavTransition", () => ({
   useNavTransition: () => navigateMock,
@@ -130,6 +146,7 @@ function primaryMockFor(query: string) {
   if (/^PRB\d{7}$/.test(query)) return quickProblemSearchMock;
   if (/^CHG\d{7}$/.test(query)) return quickChangeRequestSearchMock;
   if (/^CHAT\d+$/.test(query)) return quickConversationSearchMock;
+  if (/^PD\d{7}$/i.test(query)) return quickProductDiscussionSearchMock;
   return quickCaseSearchMock;
 }
 
@@ -158,6 +175,96 @@ describe("QuickNav", () => {
     quickChangeRequestSearchMock.mockReturnValue(idleResult);
     quickProblemSearchMock.mockReturnValue(idleResult);
     quickConversationSearchMock.mockReturnValue(idleResult);
+    quickProductDiscussionSearchMock.mockReturnValue(idleResult);
+  });
+
+  it("renders a 'Product Discussions' section and links to the product discussion route", async () => {
+    quickProductDiscussionSearchMock.mockReturnValue({
+      data: [
+        {
+          id: "pd-1",
+          number: "PD0000003",
+          title: "Gateway drops websocket frames",
+          github: { owner: "wso2", repository: "apim", issueNumber: 12, state: "OPEN" },
+          boardStatus: "IN_PROGRESS",
+          linkState: "ACTIVE",
+        },
+      ],
+      isFetching: false,
+    });
+
+    await openAndType("websocket");
+
+    expect(await screen.findByText("Product Discussions")).toBeInTheDocument();
+    expect(screen.getByText("PD0000003")).toBeInTheDocument();
+    expect(screen.getByText("In Progress")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Gateway drops websocket frames"));
+    expect(navigateMock).toHaveBeenCalledWith("/product-discussions/pd-1");
+  });
+
+  it("shows no section and no error when the product discussion search fails (e.g. 404)", async () => {
+    quickProductDiscussionSearchMock.mockReturnValue({
+      data: undefined,
+      isFetching: false,
+      isError: true,
+      error: new Error("Not Found"),
+    });
+
+    await openAndType("websocket");
+
+    expect(screen.queryByText("Product Discussions")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Not Found/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("runs only the product discussion search for a PD number and names it in the banner", async () => {
+    await openAndType("PD0000003");
+
+    expect(quickProductDiscussionSearchMock).toHaveBeenLastCalledWith(
+      "PD0000003",
+      expect.objectContaining({ forceFreeText: false }),
+    );
+    for (const mock of [
+      quickCaseSearchMock,
+      quickIncidentSearchMock,
+      quickProblemSearchMock,
+      quickChangeRequestSearchMock,
+      quickConversationSearchMock,
+    ]) {
+      expect(mock).toHaveBeenLastCalledWith(
+        "",
+        expect.objectContaining({ forceFreeText: false }),
+      );
+    }
+    expect(
+      await screen.findByText(/Showing an exact match for product discussion number/),
+    ).toBeInTheDocument();
+  });
+
+  it("sends no product discussion search while git internals is off", async () => {
+    gitInternalsEnabledMock.mockReturnValue(false);
+    try {
+      await openAndType("websocket");
+      expect(quickProductDiscussionSearchMock).toHaveBeenLastCalledWith(
+        "",
+        expect.objectContaining({ forceFreeText: false }),
+      );
+      expect(quickCaseSearchMock).toHaveBeenLastCalledWith(
+        "websocket",
+        expect.objectContaining({ forceFreeText: false }),
+      );
+    } finally {
+      gitInternalsEnabledMock.mockReturnValue(true);
+    }
+  });
+
+  it("suppresses the product discussion search for another kind's exact number", async () => {
+    await openAndType("INC0090472");
+    expect(quickProductDiscussionSearchMock).toHaveBeenLastCalledWith(
+      "",
+      expect.objectContaining({ forceFreeText: false }),
+    );
   });
 
   it("renders an 'Incidents' section for a live incident hit and links to the incident route", async () => {
@@ -395,7 +502,7 @@ describe("QuickNav", () => {
     ["CS0441174", quickCaseSearchMock, "case"],
     ["CHAT0000012345", quickConversationSearchMock, "conversation"],
   ] as const)(
-    "routes a %s-shaped query only to the %s search, suppressing the other four entirely",
+    "routes a %s-shaped query only to the %s search, suppressing the others entirely",
     async (query, matchingMock, label) => {
       void label;
       await openAndType(query);
@@ -415,6 +522,7 @@ describe("QuickNav", () => {
         quickProblemSearchMock,
         quickChangeRequestSearchMock,
         quickConversationSearchMock,
+        quickProductDiscussionSearchMock,
       ];
       for (const mock of allMocks) {
         if (mock === matchingMock) continue;
@@ -435,6 +543,7 @@ describe("QuickNav", () => {
       quickProblemSearchMock,
       quickChangeRequestSearchMock,
       quickConversationSearchMock,
+      quickProductDiscussionSearchMock,
     ]) {
       expect(mock).toHaveBeenLastCalledWith(
         "printer jam",

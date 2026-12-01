@@ -245,6 +245,14 @@ window.config = {
   // reads "Unavailable". Off means no column and no request.
   CSM_MIGRATION_ONBOARDING_STATUS_ENABLED: true,
 
+  // Internal Git issues / product discussions. Normally leave this unset: the
+  // backend reports its GIT_INTERNALS_ENABLED in GET /users/me and the webapp
+  // follows it. This key only decides against a backend that does not send
+  // that field (only `true` or "true" turns it on); off hides the "Product
+  // discussions" dashboard page and the "Product discussion" option of the
+  // cases list Type filters.
+  // CSM_GIT_INTERNALS_ENABLED: true,
+
   // Early size checks for attachments (stored in Azure Blob Storage by the
   // portal backend), in megabytes. Optional:
   // leave unset for the defaults below (10 MB file, 1 MB images), which match the entity-service's own

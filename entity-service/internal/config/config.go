@@ -449,7 +449,8 @@ type Config struct {
 
 	// CSMPortalBaseURL builds the link back to a change request in comments
 	// posted to GitHub, and to the incident in a specialist handoff's GitHub
-	// issue. Empty omits the link rather than rendering a broken one.
+	// issue, and to a product discussion in the case work notes written when one
+	// is opened or linked. Empty omits the link rather than rendering a broken one.
 	CSMPortalBaseURL string
 	// GitHub label vocabulary overrides. Empty keeps .github/labels.yml's value.
 	GithubLabelTypeIncident       string
@@ -836,6 +837,46 @@ type Config struct {
 	SalesEntityClientSecret string
 	SalesEntityScopes       string
 
+	// GitInternalsEnabled is GIT_INTERNALS_ENABLED (default false): the internal
+	// Git issue management feature set. Off, none of its routes are registered.
+	// It needs EngineeringEntityBaseURL and a database pool (GitInternalsActive).
+	GitInternalsEnabled bool
+	// GitInternalsCommandInterval is GIT_INTERNALS_COMMAND_INTERVAL (default 10s): how
+	// often the write-back worker looks for queued portal actions (comment, move to
+	// WOW, close) to deliver to GitHub. Runs only when git internals is active.
+	GitInternalsCommandInterval time.Duration
+	// GitInternalsContentCacheTTL is GIT_INTERNALS_CONTENT_CACHE_TTL (default 15m): how
+	// long a product discussion's live GitHub content (issue body and comments) is
+	// kept in memory. 0 turns the cache off. A negative or unparseable value is the
+	// default, with a startup warning.
+	GitInternalsContentCacheTTL time.Duration
+	// GitInternalsLeadDashboardCacheTTL is GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL (default
+	// 30s): how long the product-lead dashboard reuses the product discussions it loaded
+	// (rows, mappings, SLA policies, status map). 0 turns the cache off. A negative or
+	// unparseable value is the default, with a startup warning.
+	GitInternalsLeadDashboardCacheTTL time.Duration
+	// GitInternalsBotLogins is GIT_INTERNALS_BOT_LOGINS (comma-separated): the
+	// portal's own GitHub accounts. A comment they post on a product discussion never
+	// counts as the product team's first response. github-project-automation[bot] is never
+	// ignored, even if listed (it sets every new issue's initial board status).
+	GitInternalsBotLogins []string
+	// GitInternalsWebhookHooks is GIT_INTERNALS_WEBHOOK_HOOKS: comma-separated
+	// "org/hookId" pairs of the GitHub organisation webhooks whose failed deliveries
+	// POST /product-work-items/webhook-redeliveries asks GitHub to deliver again.
+	// Empty: that route answers "not_configured". Validate refuses a bad entry;
+	// WebhookHooks parses them.
+	GitInternalsWebhookHooks []string
+	// EngineeringEntity* is the connection to the WSO2 engineering entity
+	// service (GitHub issues and projects). The three token fields are
+	// all-or-none; with none of them set the client sends no Authorization
+	// header (local use against http://localhost:9090). Scopes are optional.
+	// Any of them set requires EngineeringEntityBaseURL.
+	EngineeringEntityBaseURL      string
+	EngineeringEntityTokenURL     string
+	EngineeringEntityClientID     string
+	EngineeringEntityClientSecret string
+	EngineeringEntityScopes       string
+
 	// AttachmentMaxBytes caps one uploaded file (ATTACHMENT_MAX_MB, default 10, at most 100).
 	// The declared size is checked when an upload starts and the real size when
 	// it is confirmed. Provisional default, to be set from the real size
@@ -1072,6 +1113,17 @@ func Load() *Config {
 		SalesEntityClientID:                           os.Getenv("SALES_ENTITY_CLIENT_ID"),
 		SalesEntityClientSecret:                       os.Getenv("SALES_ENTITY_CLIENT_SECRET"),
 		SalesEntityScopes:                             os.Getenv("SALES_ENTITY_SCOPES"),
+		GitInternalsEnabled:                           os.Getenv("GIT_INTERNALS_ENABLED") == "true",
+		GitInternalsCommandInterval:                   envDuration("GIT_INTERNALS_COMMAND_INTERVAL", 10*time.Second),
+		GitInternalsContentCacheTTL:                   envDurationAllowZero("GIT_INTERNALS_CONTENT_CACHE_TTL", 15*time.Minute),
+		GitInternalsLeadDashboardCacheTTL:             envDurationAllowZero("GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL", 30*time.Second),
+		GitInternalsBotLogins:                         splitLoginList(os.Getenv("GIT_INTERNALS_BOT_LOGINS")),
+		GitInternalsWebhookHooks:                      splitLoginList(os.Getenv("GIT_INTERNALS_WEBHOOK_HOOKS")),
+		EngineeringEntityBaseURL:                      strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_BASE_URL")),
+		EngineeringEntityTokenURL:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_TOKEN_URL")),
+		EngineeringEntityClientID:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_CLIENT_ID")),
+		EngineeringEntityClientSecret:                 strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_CLIENT_SECRET")),
+		EngineeringEntityScopes:                       strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_SCOPES")),
 		SCIMBaseURL:                                   os.Getenv("SCIM_BASE_URL"),
 		SCIMTokenURL:                                  os.Getenv("SCIM_TOKEN_URL"),
 		SCIMClientID:                                  os.Getenv("SCIM_CLIENT_ID"),
@@ -1454,6 +1506,30 @@ func (c *Config) Validate() error {
 	if salesEntitySet && !c.SalesEntityConfigured() {
 		return fmt.Errorf("SALES_ENTITY_BASE_URL, SALES_ENTITY_TOKEN_URL, SALES_ENTITY_CLIENT_ID, and SALES_ENTITY_CLIENT_SECRET must be set together or not at all")
 	}
+	engTokenSet := c.EngineeringEntityTokenURL != "" || c.EngineeringEntityClientID != "" || c.EngineeringEntityClientSecret != ""
+	if engTokenSet && !c.EngineeringEntityAuthConfigured() {
+		return fmt.Errorf("ENGINEERING_ENTITY_TOKEN_URL, ENGINEERING_ENTITY_CLIENT_ID, and ENGINEERING_ENTITY_CLIENT_SECRET must be set together or not at all")
+	}
+	if (engTokenSet || c.EngineeringEntityScopes != "") && c.EngineeringEntityBaseURL == "" {
+		return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL is required when any ENGINEERING_ENTITY_* variable is set")
+	}
+	if c.GitInternalsEnabled && c.EngineeringEntityBaseURL == "" {
+		return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL is required when GIT_INTERNALS_ENABLED=true")
+	}
+	for _, login := range c.GitInternalsBotLogins {
+		if strings.ContainsAny(login, " \t\r\n\"'<>@/\\") {
+			return fmt.Errorf("GIT_INTERNALS_BOT_LOGINS must be a comma-separated list of GitHub logins; %q is not one", login)
+		}
+	}
+	// The webhook hooks matter only while git internals is on; off, a bad value must not
+	// stop the service, so it is only reported.
+	if c.GitInternalsEnabled {
+		if _, err := ParseWebhookHooks(c.GitInternalsWebhookHooks); err != nil {
+			return err
+		}
+	} else if len(c.GitInternalsWebhookHooks) > 0 {
+		slog.Warn("GIT_INTERNALS_WEBHOOK_HOOKS is set but GIT_INTERNALS_ENABLED is not true; it is ignored")
+	}
 	scimSet := c.SCIMBaseURL != "" || c.SCIMTokenURL != "" || c.SCIMClientID != "" || c.SCIMClientSecret != "" || c.SCIMScopes != ""
 	if scimSet && !c.SCIMConfigured() {
 		return fmt.Errorf("SCIM_BASE_URL, SCIM_TOKEN_URL, SCIM_CLIENT_ID, and SCIM_CLIENT_SECRET must be set together or not at all")
@@ -1643,6 +1719,29 @@ func (c *Config) SalesEntityConfigured() bool {
 		c.SalesEntityClientSecret != ""
 }
 
+// EngineeringEntityAuthConfigured reports whether the OAuth2 client-credentials
+// settings of the engineering entity are all set. False means the client sends
+// no Authorization header.
+func (c *Config) EngineeringEntityAuthConfigured() bool {
+	return c.EngineeringEntityTokenURL != "" &&
+		c.EngineeringEntityClientID != "" &&
+		c.EngineeringEntityClientSecret != ""
+}
+
+// GitInternalsActive reports whether the git-internals routes may be registered:
+// the flag is on and the engineering entity base URL is set. routes.go ANDs it
+// with db != nil.
+func (c *Config) GitInternalsActive() bool {
+	return c.GitInternalsEnabled && c.EngineeringEntityBaseURL != ""
+}
+
+// GitInternalsServed is the one predicate for everything git internals starts
+// (the routes and the write-back worker): active, a database pool, and not the
+// ServiceNow data source.
+func (c *Config) GitInternalsServed(havePool bool) bool {
+	return c.GitInternalsActive() && havePool && c.DataSource != DataSourceServiceNow
+}
+
 // SCIMConfigured reports whether every WSO2 internal-org SCIM search env var is set.
 func (c *Config) SCIMConfigured() bool {
 	return c.SCIMBaseURL != "" &&
@@ -1802,6 +1901,23 @@ func envDuration(key string, def time.Duration) time.Duration {
 	return d
 }
 
+// envDurationAllowZero reads a Go duration where 0 is a real value (here: the cache is
+// off). Unset gives def; a negative or unparseable value gives def with a warning
+// naming the variable.
+func envDurationAllowZero(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		slog.Warn("invalid duration configuration value, using the default",
+			"key", key, "value", v, "default", def.String())
+		return def
+	}
+	return d
+}
+
 // Hard ceilings on the attachment size settings, in megabytes. A value above one
 // is treated like a bad value (the default is used), so a mistyped setting can
 // never raise a limit past what the portals and the gateway are built for.
@@ -1878,4 +1994,48 @@ func (c *Config) applySREEventHubTopic() {
 	}
 	c.CREventHubTopic = c.SREEventHubTopic
 	c.OutageEventHubTopic = c.SREEventHubTopic
+}
+
+// WebhookHook is one organisation webhook named in GIT_INTERNALS_WEBHOOK_HOOKS.
+type WebhookHook struct {
+	Org    string
+	HookID int64
+}
+
+// WebhookHooks returns the configured webhooks (the entries are checked by Validate).
+func (c *Config) WebhookHooks() []WebhookHook {
+	hooks, _ := ParseWebhookHooks(c.GitInternalsWebhookHooks)
+	return hooks
+}
+
+// ParseWebhookHooks reads "org/hookId" entries: a non-empty organisation of
+// [A-Za-z0-9._-] only, and a positive numeric hook id. Blank entries are ignored
+// (splitLoginList drops them before). Any other entry is an error.
+func ParseWebhookHooks(entries []string) ([]WebhookHook, error) {
+	var out []WebhookHook
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		org, idText, ok := strings.Cut(e, "/")
+		id, err := strconv.ParseInt(idText, 10, 64)
+		if !ok || org == "" || err != nil || id <= 0 || strings.Trim(org, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
+			return nil, fmt.Errorf("GIT_INTERNALS_WEBHOOK_HOOKS must be a comma-separated list of org/hookId (for example wso2-enterprise/123456789); %q is not one", e)
+		}
+		out = append(out, WebhookHook{Org: org, HookID: id})
+	}
+	return out, nil
+}
+
+// splitLoginList splits a comma-separated list of logins, trimming each and
+// dropping empty entries.
+func splitLoginList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

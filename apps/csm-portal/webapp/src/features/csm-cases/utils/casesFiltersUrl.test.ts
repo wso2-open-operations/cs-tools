@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { CasesFilters } from "@features/csm-cases/components/CasesFilterBar";
 import type { AdvancedFilterRow } from "@features/csm-cases/utils/advancedFilters";
 import type { AnyOfBranch } from "@features/csm-cases/utils/anyOfFilters";
@@ -98,9 +98,39 @@ describe("readCasesFiltersFromUrl", () => {
   });
 });
 
+function setGitInternals(value: boolean | undefined): void {
+  window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: value } as Window["config"];
+}
+
+describe("?types=product_discussion and the git internals flag", () => {
+  afterEach(() => setGitInternals(undefined));
+
+  it("is dropped when git internals is off", () => {
+    setGitInternals(undefined);
+    const params = new URLSearchParams("types=product_discussion,service_request");
+    expect(readCasesFiltersFromUrl(params).caseTypes).toEqual(["service_request"]);
+  });
+
+  it("is kept when git internals is on", () => {
+    setGitInternals(true);
+    const params = new URLSearchParams("types=product_discussion,service_request");
+    expect(readCasesFiltersFromUrl(params).caseTypes).toEqual(["product_discussion", "service_request"]);
+  });
+});
+
 describe("writeCasesFiltersToUrl", () => {
   it("omits default-valued fields to keep the URL clean", () => {
     expect(writeCasesFiltersToUrl(DEFAULT_CASES_FILTERS).toString()).toBe("");
+  });
+
+  it("round-trips the product_discussion type when git internals is on", () => {
+    setGitInternals(true);
+    const filters: CasesFilters = {
+      ...DEFAULT_CASES_FILTERS,
+      caseTypes: ["product_discussion"],
+    };
+    const round = readCasesFiltersFromUrl(writeCasesFiltersToUrl(filters));
+    expect(round).toEqual(filters);
   });
 
   it("round-trips a non-default filter set", () => {

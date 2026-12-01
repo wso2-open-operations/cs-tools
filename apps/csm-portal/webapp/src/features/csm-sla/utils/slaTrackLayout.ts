@@ -31,8 +31,8 @@ export interface SlaTrackSegment {
   widthPct: number;
 }
 
-export interface SlaTrackMarker {
-  event: SlaTimelineEvent;
+export interface SlaTrackMarker<E extends SlaTimelineEvent = SlaTimelineEvent> {
+  event: E;
   /** Centre, as a percentage of the plot's width. */
   leftPct: number;
   /** 0 sits on the track; 1, 3, ... stack above it and 2, 4, ... below it. */
@@ -44,11 +44,11 @@ export interface SlaTrackTick {
   label: string;
 }
 
-export interface SlaTrackLayout {
+export interface SlaTrackLayout<E extends SlaTimelineEvent = SlaTimelineEvent> {
   /** Plot width, in pixels, at which every gap below is guaranteed. */
   baseWidthPx: number;
   segments: SlaTrackSegment[];
-  markers: SlaTrackMarker[];
+  markers: SlaTrackMarker<E>[];
   ticks: SlaTrackTick[];
   /** Highest lane in use, so the caller can size the plot. */
   maxLane: number;
@@ -69,9 +69,9 @@ function timeOf(at: string): number | null {
   return parseBackendTimestamp(at)?.getTime() ?? null;
 }
 
-export interface SlaTrackInput {
+export interface SlaTrackInput<E extends SlaTimelineEvent = SlaTimelineEvent> {
   /** Oldest first, as `buildSlaImpactTimeline` returns them. */
-  events: SlaTimelineEvent[];
+  events: E[];
   /** When the case was opened; falls back to the first event. */
   openedAt?: string;
   /** The case's current state, used for the track colour when no state event exists. */
@@ -79,20 +79,33 @@ export interface SlaTrackInput {
   nowMs: number;
   /** Label for a tick at the given time, given the whole track's span. */
   formatTick: (ms: number, spanMs: number) => string;
+  /** "time" (default): positions proportional to time. "even": markers equally spaced in event order. */
+  spacing?: "time" | "even";
 }
+
+/** Width of one slot between two markers in "even" spacing: room for one date+time caption. */
+export const EVEN_SLOT_PX = 136;
 
 /**
  * Place a case's SLA events on one horizontal track from open to now (or to
- * its closure). Positions are proportional to time, then spread so no two
+ * its closure). Two modes, chosen by `input.spacing`.
+ *
+ * "time" (default): positions are proportional to time, then spread so no two
  * markers in a lane are closer than {@link MARKER_MIN_GAP_PX} at
  * `baseWidthPx`: a crowded stretch spills into the lanes above and below the
  * track, and only as a last resort is a marker nudged sideways. Percentages are
  * returned, so a plot wider than `baseWidthPx` only ever adds room.
+ *
+ * "even": see {@link layoutEvenTrack}; markers are equally spaced in event
+ * order, all on lane 0.
  */
-export function layoutSlaTrack(input: SlaTrackInput): SlaTrackLayout {
+export function layoutSlaTrack<E extends SlaTimelineEvent = SlaTimelineEvent>(
+  input: SlaTrackInput<E>,
+): SlaTrackLayout<E> {
+  if (input.spacing === "even") return layoutEvenTrack(input);
   const timed = input.events
     .map((event) => ({ event, ms: timeOf(event.at) }))
-    .filter((e): e is { event: SlaTimelineEvent; ms: number } => e.ms !== null);
+    .filter((e): e is { event: E; ms: number } => e.ms !== null);
 
   const opened = input.openedAt ? timeOf(input.openedAt) : null;
   const startMs = Math.min(opened ?? Infinity, timed[0]?.ms ?? Infinity, input.nowMs);
@@ -136,7 +149,7 @@ export function layoutSlaTrack(input: SlaTrackInput): SlaTrackLayout {
 
   // Markers: lane 0 unless it is crowded.
   const lastX: number[] = Array.from({ length: MAX_LANE + 1 }, () => -Infinity);
-  const markers: SlaTrackMarker[] = [];
+  const markers: SlaTrackMarker<E>[] = [];
   let maxLane = 0;
   for (const { event, ms } of timed) {
     let x = (pct(ms) / 100) * baseWidthPx;
@@ -159,4 +172,72 @@ export function layoutSlaTrack(input: SlaTrackInput): SlaTrackLayout {
   }
 
   return { baseWidthPx, segments, markers, ticks, maxLane };
+}
+
+/**
+ * Equal spacing in event order: marker i sits at `i / slots` of the plot. An
+ * open track has one extra slot, ending at "Now"; a track that ends on a
+ * closure ends on that last marker. Every marker is on lane 0 and every marker
+ * gets a tick whose label is formatted with a span of 0, so the caller's
+ * formatter always includes the time of day (the label is the only time cue
+ * here). `openedAt` and `nowMs` are not used for positions in this mode.
+ */
+function layoutEvenTrack<E extends SlaTimelineEvent = SlaTimelineEvent>(
+  input: SlaTrackInput<E>,
+): SlaTrackLayout<E> {
+  const timed = input.events
+    .map((event) => ({ event, ms: timeOf(event.at) }))
+    .filter((e): e is { event: E; ms: number } => e.ms !== null);
+  if (timed.length === 0) {
+    return { baseWidthPx: MIN_WIDTH_PX, segments: [], markers: [], ticks: [], maxLane: 0 };
+  }
+
+  const n = timed.length;
+  const closedAtEnd = timed[n - 1].event.kind === "closed";
+  const slots = Math.max(closedAtEnd ? n - 1 : n, 1);
+  const pcts = timed.map((_, i) => (i / slots) * 100);
+
+  const isSideEvent = (e: SlaTimelineEvent): boolean =>
+    e.kind === "state" || e.kind === "closed" || e.kind === "reopened";
+  const firstState = timed.find((e) => isSideEvent(e.event));
+  let side: SlaTrackSide =
+    firstState === undefined
+      ? (sideOfState(input.currentState) ?? (input.currentState ? "closed" : "wso2"))
+      : firstState.event.kind === "reopened"
+        ? "closed"
+        : (firstState.event.previousSide ?? "wso2");
+  const segments: SlaTrackSegment[] = [];
+  let cursor = 0;
+  const push = (toPct: number): void => {
+    if (toPct - cursor > 0) {
+      segments.push({ side, leftPct: cursor, widthPct: toPct - cursor });
+      cursor = toPct;
+    }
+  };
+  timed.forEach(({ event }, i) => {
+    if (isSideEvent(event)) {
+      push(pcts[i]);
+      side = event.kind === "closed" ? "closed" : (event.side ?? "wso2");
+    }
+  });
+  push(100);
+
+  const markers: SlaTrackMarker<E>[] = timed.map(({ event }, i) => ({
+    event,
+    leftPct: pcts[i],
+    lane: 0,
+  }));
+  const ticks: SlaTrackTick[] = timed.map(({ ms }, i) => ({
+    leftPct: pcts[i],
+    label: input.formatTick(ms, 0),
+  }));
+  if (!closedAtEnd) ticks.push({ leftPct: 100, label: "Now" });
+
+  return {
+    baseWidthPx: Math.max(MIN_WIDTH_PX, slots * EVEN_SLOT_PX),
+    segments,
+    markers,
+    ticks,
+    maxLane: 0,
+  };
 }

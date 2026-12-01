@@ -165,6 +165,17 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/dashboard/shared",
         icon: UsersRound,
       },
+      {
+        // Lead-only: hidden unless cs_lead or admin (canViewProductDiscussionDashboard),
+        // and hidden for everyone unless the runtime flag CSM_GIT_INTERNALS_ENABLED
+        // is on (resolved in featureFlags.ts, so the nav and the route guard agree).
+        // The static path outranks /dashboard/:dashboardId.
+        id: "dashboard.product-discussions",
+        label: "Product discussions",
+        href: "/dashboard/product-discussions",
+        requires: "canViewProductDiscussionDashboard",
+        icon: GitPullRequest,
+      },
     ],
   },
   {

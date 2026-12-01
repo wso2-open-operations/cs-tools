@@ -813,6 +813,126 @@ both places.
   refusal every project would get stops the run before the first notice. The cost is one extra CSM
   write per notice.
 
+## Product discussion reports
+
+`productdiscussionscan.Send`, registered as **`product_discussion_weekly_report`** (`30 3 * * 1`, Monday 09:00 IST)
+and **`product_discussion_monthly_report`** (`30 3 1 * *`, the 1st 09:00 IST) by `productDiscussionReportTasks`
+(cmd/server/product_discussion_reports.go), **only when `PRODUCT_DISCUSSION_REPORTS_ENABLED=true`**. Data comes from
+entity-service (`internal/productdiscussionreport`): `GET /reports/product-discussions?period=week|month&date=YYYY-MM-DD&products=a,b`
+and `GET /reports/product-discussions/recipients` (`{"leads":[{"email","productNames"}]}`); all metrics are
+computed there, this component only renders (`notify.RenderProductDiscussionReport`).
+
+- The period is derived from the engine's period key (`schedule.PeriodFromContext`; `Options.Anchor` is the
+  fallback outside the engine), in Asia/Kolkata: weekly sends `date` = the Monday of the week before the
+  anchor's week, monthly the 1st of the previous month. A retry passes the same date.
+- Audiences: the task's `SUB_CRON_RECIPIENTS` `to`/`cc` get the all-products report (skipped when `to` is
+  empty, the leads are still mailed); each lead gets a report filtered to their products, `to` = the lead
+  only (a lead who is also in `to` gets both). Everything goes through `notify.ForReport(..., debugFor(task))`
+  and `ALERTS_ENABLED`. One audience failing does not stop the others. Every failure (network, timeout, any 4xx or 5xx from
+  entity-service or the email service, a failed send, a
+  response whose `products` echo is not the requested filter) is joined and returned after all audiences were
+  attempted, so the engine retries and alerts `ALERT_RECIPIENTS`; failures are logged without addresses. Known cost:
+  a retry re-mails the audiences already sent in the failed run. A lead with no product names, or with a product name
+  containing a comma, is a lasting data problem: logged and skipped, not returned, so it does not re-mail everyone on
+  every run. Only a 404 from entity-service on the report or
+  recipients route (git internals off) is logged and returns nil; an email-service error, a 404 included
+  (`sendError`), is never read as "feature off".
+- `MaxAttempts` is 2, and a retry re-sends the audiences that had already succeeded (no memory).
+- The `products` filter is comma-separated, so a product name containing a comma is refused for that lead
+  (logged and skipped, never a different filter). The recipients are in `regressionTasksWithRecipients` for the
+  EMAIL_BASE_URL startup check; `registry.Task.To/Cc` stay empty so failures alert `ALERT_RECIPIENTS` only.
+- `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` (optional, https): dashboard `{base}/dashboard/product-discussions`, case
+  `{base}/cases/{caseId}`; unset means plain text.
+- Both tasks are in `reportTaskNames()` (run-now `--recipients`/`--cc`); the startup check expects them only
+  when the flag is on (`reportTaskNamesFor`).
+
+## Product discussion reconcile
+
+`productdiscussions.RunReconcile`, registered as **`product_discussion_reconcile`** (default `0 * * * *`, hourly;
+override via `SUB_CRON_SCHEDULES`), drives entity-service's reconciliation of the product discussions linked to
+GitHub (git internals): `POST /product-work-items/reconcile`, `{cursor, limit: 200}`, call after call from the
+start while the answer says `more`, following `nextCursor`. entity-service reads each product's tracking
+board, corrects the linked issues' title, labels, state and board status (writing the missed status
+changes as events), refreshes the linked issues a board no longer lists, recovers missed board moves and inaccessible links,
+and records the first reply; see its CLAUDE.md, "Product discussions". This
+task decides nothing itself. **On unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=false`** (parsed by
+`envBool`; an unparseable value keeps the default, on), and it needs entity-service with
+`GIT_INTERNALS_ENABLED=true` and an engineering entity URL, and this client's id in `M2M_CLIENT_IDS`. When
+entity-service has the feature off the route is not registered and the first call answers 404: the run logs
+a warning (404 from entity-service, with the request path and the base URL's host, never its credentials) and succeeds, with
+no alert. Only a 404 on the first call is treated so; any other status, or a 404 later in a run, fails it.
+
+- **Single-flight by a deadline.** The engine does not stop a new period's run starting beside a still-running
+  one, so each run ends before the next slot: its deadline is the schedule's next firing after the run's
+  period (`schedule.PeriodFromContext`; a `--run-now` has none and uses the clock, skipping a slot closer than
+  a call plus the margin) minus 1 minute. No call and no rate-limit wait is started that could reach past it
+  (the 2-minute call timeout counts); a run that gets there fails with the position it reached and alerts.
+- **Stale-claim cap.** The ledger treats a claim as orphaned after 2 x `DRIVER_INTERVAL`, so a later tick could
+  re-claim the period while the run still goes; the deadline is therefore the earlier of the next slot - 1 minute
+  and claim + 2 x `DRIVER_INTERVAL` - 1 minute (`engine.StaleClaimAfter`).
+- **No retry.** `MaxAttempts` is 1: a failed or cut-short run is not retried. The next hourly run starts from
+  the beginning and does the same work (a retry could also overlap it).
+- **Registered last** in the tick (after the short, bounded redelivery task): a run can take most of an hour, and a tick's tasks run one after another,
+  so it does not delay the others of the same tick. A run occupies the process until its deadline, so tasks due in
+  later ticks of the same hour wait when `DRIVER_INTERVAL` is shorter than 1 hour.
+- A call that answers `retryAfterSeconds` (GitHub rate limit through the engineering entity): up to 900 s
+  is waited out (the wait respects the run's context) and the run continues from the returned cursor, at
+  most 3 waits a run, and only when the wait and the next call fit before the deadline. Otherwise the run
+  returns an error naming the board/cursor reached and the items checked. The per-call HTTP timeout is
+  2 minutes, above entity-service's default `REQUEST_TIMEOUT` of 60 s.
+- entity-service answers 409 `reconcile_in_progress` when another reconcile call is running; that fails the run.
+- A run in which boards or issues failed (`failed` summed over the calls) returns an error (entity-service's
+  log names each one). A call error, a call that makes no progress (`more` with a cursor that did not move)
+  or more than 5,000 calls also fail the run.
+- The response may carry `commandsFailed`, `commandsStuck` and `linksNeedingAttention` (running totals of
+  write-back commands, absent = 0; decoded tolerantly). They are read from the LAST response of the run, and
+  any non-zero value fails the run like `failed > 0` (same alert path); the error names each non-zero count in
+  words (portal actions not delivered to GitHub, waiting more than 2 hours, linked issues needing attention).
+- The `finished` log line carries `boards`, `itemsChecked`, `linksUpdated`, `statusEventsWritten`,
+  `notOnBoard`, `failed`, `commentsChecked`, `firstResponsesSet`, `linksRecovered`,
+  `statusHistoriesChecked`, `statusEventsRecovered`, `creationsRecovered`, `creationsAbandoned` (all summed over
+  the calls; absent = 0, no alerting), and the three last-response counts above.
+- Calls entity-service with the shared `OAUTH2_*` client through `acp/entity`, 2-minute timeout per call
+  (entity-service stops short of its own request deadline and answers with a cursor).
+- There is no backfill task: the one-off backfill of existing issues is an operator's tool (entity-service
+  `POST /product-work-items/backfill`, see its CLAUDE.md).
+
+## Product discussion webhook redelivery
+
+`productdiscussions.RunWebhookRedelivery` (internal/productdiscussions/redelivery.go), registered as
+**`product_discussion_webhook_redelivery`** (default `50 * * * *`, override via `SUB_CRON_SCHEDULES`) **only when
+`PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true`** (default `false`). One call of entity-service
+`POST /product-work-items/webhook-redeliveries` (no body, same client as the reconcile; timeout the smaller of 2 minutes and the stale-claim window, 2 x `DRIVER_INTERVAL`, less the reconcile's 1-minute margin) that
+redelivers failed GitHub webhook deliveries. Answer `{"checked","redelivered","skipped","failed"}` or
+`{"skipped":"not_configured"}` (`skipped` is a string there, so it is decoded raw by its first byte: absent or
+`null` = 0, a number = that count, exactly `"not_configured"` = log and succeed, any other string fails the run
+quoting it). A 404 (feature off in entity-service; logged as a warning with path and host) and `not_configured`
+succeed with no alert; `failed > 0` fails the run naming the counts (engine alert path); any other error fails it. `MaxAttempts` 1: the next hourly run does the work again.
+The answer may also carry `givenUp` (events that already had three redelivery attempts and are no longer retried;
+absent = 0): it never fails the run on its own, but when it is above 0 and the run otherwise succeeded one WARN line
+"N webhook deliveries were given up after three redelivery attempts" is logged. Counts (including `givenUp`) are logged on success.
+
+## Product discussion SLA snapshot
+
+`productdiscussions.RunSLASnapshot` (internal/productdiscussions/slasnapshot.go), registered as
+**`product_discussion_sla_snapshot`** (default `25 18 * * *`, 23:55 Asia/Kolkata every day; written in UTC
+because schedules are read in the process's own time zone, TZ=UTC caveat as above; override via
+`SUB_CRON_SCHEDULES`), **on unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false`** (`envBool`). One call of
+entity-service `POST /product-work-items/sla-snapshots?date=YYYY-MM-DD` (no body, same client as the reconcile, 2-minute
+timeout) that stores the day's SLA snapshot of open product discussions for the product-lead dashboard's
+trends. Answer `{"snapshotDate","written","deleted"}`, logged on success. A 404 (feature off in entity-service)
+is logged as a warning with path and host and succeeds, as in the reconcile; any other status, a transport
+error or an unreadable answer fails the run (engine alert). `MaxAttempts` 1: tomorrow's run takes the next
+snapshot. Needs entity-service with `GIT_INTERNALS_ENABLED=true` and this client's id in `M2M_CLIENT_IDS`.
+
+- **Day label.** With the default hourly `DRIVER_INTERVAL` the 18:25 UTC firing is executed at the next tick
+  (19:00 UTC, 00:30 IST), after IST midnight. The call therefore sends `date`: the Asia/Kolkata calendar
+  date of the run's period (`schedule.PeriodFromContext`, the scheduled firing instant; the current time
+  for a `--run-now`, which has none), so that run labels the snapshot with the scheduled day. entity-service
+  accepts today or yesterday (Asia/Kolkata); an older date (a run delayed by more than a day) is a 400,
+  which fails the run and alerts.
+- **Registered before the reconcile** (next to the short redelivery task), so a long reconcile in the same tick cannot delay it.
+
 ## ACP reopen check
 
 `acp.RunReopenCheck`, registered as **`acp_reopen_check`** (default `30 3 * * *`, 09:00 Colombo every
@@ -927,7 +1047,7 @@ reading the handlers' code and doc comments (a judgement, not a test):
 - **Idempotent (safe):** `case_autoclosure` (entity-service's per-ticket compare-and-set claim and its audit-table
   daily limit); `acp_closure` (each notice and suspension is recorded in CSM, so the scheduled run does not repeat
   them; it is a real run, sending real notices and suspending, with the configured `ACP_*` settings);
-  `acp_reopen_check` (entity-service records each reopen); `usage_rollup_daily`, `usage_rollup_monthly` (rebuild rows, documented idempotent);
+  `acp_reopen_check` (entity-service records each reopen); `product_discussion_reconcile` (writes only what differs from GitHub, deduplicated); `product_discussion_sla_snapshot` (one snapshot per day, replaced on a re-run by entity-service); `product_discussion_webhook_redelivery` (redelivers only deliveries still failed; a re-run finds fewer); `usage_rollup_daily`, `usage_rollup_monthly` (rebuild rows, documented idempotent);
   `housekeeping_cleanup` (deletes resolved rows older than retention); `publish_scheduled_announcements` and
   `cloud_status_webhooks` (a handled item leaves the due or pending set; documented idempotent per period);
   `rota_manual_reminder` (claims waiting requests, each reported once).
@@ -1261,6 +1381,11 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |
 | `ACP_REOPEN_CHECK_ENABLED` | No (default `false`) | Registers `acp_reopen_check`, entity-service's daily ACP reopen check — see "ACP reopen check" above |
+| `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED` | No (default `false`) | Registers `product_discussion_webhook_redelivery` (see "Product discussion webhook redelivery") |
+| `PRODUCT_DISCUSSION_RECONCILE_ENABLED` | No (default `true`) | Registers `product_discussion_reconcile` unless `false`, entity-service's hourly reconciliation of linked product discussions with GitHub; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reconcile" above |
+| `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED` | No (default `true`) | Registers `product_discussion_sla_snapshot` unless `false`, the daily SLA snapshot of open product discussions (`POST /product-work-items/sla-snapshots`); needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion SLA snapshot" above |
+| `PRODUCT_DISCUSSION_REPORTS_ENABLED` | No (default `false`) | Registers `product_discussion_weekly_report` and `product_discussion_monthly_report`; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reports" |
+| `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` | No | https base of the portal; links the dashboard and cases in those reports, plain text when unset |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the deprecated product usage report adds an account's manager or technical owner to To only when the address is in one of them. Unset applies no domain check; malformed addresses are always left out |
 | `HOUSEKEEPING_RETENTION_DAYS` | No (default `30`) | Plain integer number of days of resolved history the `housekeeping_cleanup` sub-cron keeps — see "Housekeeping" above |

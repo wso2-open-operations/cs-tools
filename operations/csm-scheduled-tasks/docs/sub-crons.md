@@ -38,7 +38,7 @@ What every task inherits from the engine:
 |---|---|
 | Period key | The task's most recent cron firing. Every tick between two firings derives the same key, so retries land on one ledger row |
 | Retry | A failed attempt is retried on the first tick after its retry time, which defaults to `DRIVER_INTERVAL` after the failure. There is no cap by default |
-| Attempt cap | `MaxAttempts` is set on three tasks only: `time_card_report`, `acp_reopen_check` and `acp_closure` (2 each: one retry, because a retry can repeat something outward). The cap is checked only after a handler returns an error: a crash, or a failure to record the result, leaves a stale claim that can run again beyond the cap and repeat emails |
+| Attempt cap | `MaxAttempts` is set on five tasks with 2 attempts: `time_card_report`, `product_discussion_weekly_report`, `product_discussion_monthly_report`, `acp_reopen_check` and `acp_closure` (one retry, because a retry can repeat something outward, or a lasting failure would alert every tick). `product_discussion_reconcile`, `product_discussion_sla_snapshot` and `product_discussion_webhook_redelivery` have 1 attempt (no retry: the next run does the same work). The cap is checked only after a handler returns an error: a crash, or a failure to record the result, leaves a stale claim that can run again beyond the cap and repeat emails |
 | Abandonment | When the next period comes due while the old one is still unresolved, entity-service marks the old row superseded and only the new period is chased |
 | Stale claims | The engine passes entity-service a stale-claim threshold of twice `DRIVER_INTERVAL`, after which a claimed attempt that never reported can be claimed again |
 | Failure alerts | Every failed attempt emails the task's own `to` plus `ALERT_RECIPIENTS`, with the task's `cc`. `ALERTS_ENABLED=false` silences it |
@@ -80,9 +80,14 @@ Colombo is UTC+5:30 with no daylight saving.
 | `rota_manual_reminder` | `*/5 * * * *` | Same | Fulfil "Send now" and "Send a test to me" requests |
 | `case_autoclosure` | `30 2 * * *` | `AUTOCLOSURE_ENABLED=true` | Remind and close cases idle in Awaiting Info or Solution Proposed |
 | `acp_reopen_check` | `30 3 * * *` | `ACP_REOPEN_CHECK_ENABLED=true` | Drive entity-service's daily ACP reopen check |
+| `product_discussion_reconcile` | `0 * * * *` | On unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=false` | Drive entity-service's hourly reconciliation of linked product discussions with GitHub |
+| `product_discussion_sla_snapshot` | `25 18 * * *` | On unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false` | Store the day's SLA snapshot of open product discussions through entity-service (23:55 IST) |
+| `product_discussion_webhook_redelivery` | `50 * * * *` | `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true` | Redeliver failed GitHub webhook deliveries through entity-service |
+| `product_discussion_weekly_report` | `30 3 * * 1` | `PRODUCT_DISCUSSION_REPORTS_ENABLED=true` | Weekly product discussion report: all-products mail plus one per product lead |
+| `product_discussion_monthly_report` | `30 3 1 * *` | `PRODUCT_DISCUSSION_REPORTS_ENABLED=true` | The same report for the previous month |
 | `acp_closure` | `0 4 * * 1-5` | `ACP_ENABLED=true` | Account Closure Process: notices and suspension |
 
-That is 26 registered names. Task names are API contracts: a rename orphans the
+That is 39 registered names in code when every enable flag is on (this table lists 31 of them: the SLA breach, EOL usage, deprecated usage, PLG, holiday reminder and incident autoclose tasks are not in it). Task names are API contracts: a rename orphans the
 task's ledger history and stops matching any schedule or recipient override.
 
 ### Who gets what
@@ -321,6 +326,48 @@ day (`MaxAttempts` 2).
 - **Triggers:** weekdays at 04:00 (09:30 in Colombo); the handler also succeeds without acting on a Colombo weekend.
 - **Does:** lists every Open project, and per project reads Salesforce data, runs the subscription end date cascade and the unpaid invoice cascade (windows at 90, 60, 30, 15, 7 and 0 days), sends the notice, records it in CSM, and suspends at day 0.
 - **Full detail:** [acp-closure.md](acp-closure.md), `CLAUDE.md` "ACP closure", `internal/acp/`.
+
+## 13a. Product discussion reconcile
+
+Three tasks: the reconcile (on unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=false`), the daily SLA snapshot (on unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false`) and the webhook redelivery (off unless `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true`).
+
+### `product_discussion_reconcile`
+
+- **Registered when:** `PRODUCT_DISCUSSION_RECONCILE_ENABLED` is not `false`. It needs entity-service with `GIT_INTERNALS_ENABLED=true` (and this client in `M2M_CLIENT_IDS`); a 404 (feature off there) is logged and the run succeeds, a 403 fails it.
+- **Triggers:** hourly, `0 * * * *`.
+- **Does:** `POST /product-work-items/reconcile` call after call (limit 200) while the answer says more remain. entity-service compares each tracking board with the linked product discussions, corrects title, labels, state and board status (recording missed status changes as events), refreshes linked issues a board does not list, recovers missed board moves and inaccessible links, and records the first reply. This task decides and writes nothing itself.
+- **Rate limit:** an answer with `retryAfterSeconds` of at most 900 s is waited out and the run continues from the returned cursor (at most 3 waits a run); a longer wait, or a fourth, fails the run with the position reached.
+- **Fails when:** boards or issues failed (entity-service's log names them), the last response reports `commandsFailed`, `commandsStuck` or `linksNeedingAttention` above 0, a call errors or makes no progress, or more than 5,000 calls are needed. Not retried (`MaxAttempts` 1).
+- **Detail:** `CLAUDE.md` "Product discussion reconcile", `internal/productdiscussions/`.
+
+### `product_discussion_sla_snapshot`
+
+- **Registered when:** `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED` is not `false`. It needs entity-service with `GIT_INTERNALS_ENABLED=true` (and this client in `M2M_CLIENT_IDS`); a 404 (feature off there) is logged and the run succeeds.
+- **Triggers:** daily, `25 18 * * *` (23:55 Asia/Kolkata). Override with `SUB_CRON_SCHEDULES`.
+- **Does:** one `POST /product-work-items/sla-snapshots?date=YYYY-MM-DD` call, with the Asia/Kolkata date of the scheduled firing; entity-service stores the day's SLA snapshot of open product discussions for the product-lead dashboard's trends and answers `snapshotDate`, `written` and `deleted` (logged).
+- **Fails when:** the call errors or answers 400 (a date older than yesterday). Not retried (`MaxAttempts` 1).
+- **Detail:** `CLAUDE.md` "Product discussion SLA snapshot", `internal/productdiscussions/slasnapshot.go`.
+
+### `product_discussion_webhook_redelivery`
+
+- **Registered when:** `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true`. **Triggers:** `50 * * * *`.
+- **Does:** `POST /product-work-items/webhook-redeliveries` (no body); entity-service redelivers failed GitHub webhook deliveries. A 404 or `{"skipped":"not_configured"}` is logged and succeeds. The answer's `givenUp` (events past three redelivery attempts) is logged and, when above 0, warned about; it does not fail the run.
+- **Fails when:** the answer's `failed` is above 0, or the call errors. Not retried.
+
+## 13b. Product discussion reports
+
+Two tasks, off unless `PRODUCT_DISCUSSION_REPORTS_ENABLED=true`.
+
+### `product_discussion_weekly_report` and `product_discussion_monthly_report`
+
+- **Registered when:** `PRODUCT_DISCUSSION_REPORTS_ENABLED=true`. They need entity-service with `GIT_INTERNALS_ENABLED=true`; with it off the routes answer 404, which is logged and the run succeeds without sending.
+- **Triggers:** weekly Monday 03:30 UTC (09:00 IST); monthly the 1st at 03:30 UTC. Override with `SUB_CRON_SCHEDULES`.
+- **Period:** from the run's period key, never the clock: weekly reports the Monday to Monday week before the anchor's week, monthly the calendar month before the anchor's month, both in Asia/Kolkata. The date is passed to `GET /reports/product-discussions?period=week|month&date=...`, so a retry reports the same period.
+- **Audiences:** (1) `SUB_CRON_RECIPIENTS[task].to/cc` get one all-products report (skipped when `to` is empty); (2) each lead from `GET /reports/product-discussions/recipients` gets one report filtered to their products, to the lead only, even if the lead is also in `to`. All mails go through the task's `debug` redirect and `ALERTS_ENABLED`. An audience that fails does not stop the others; the errors are joined and returned.
+- **Retries re-send:** the handler has no memory of what it mailed; `MaxAttempts` is 2.
+- **Product names with a comma** cannot be sent in the comma-separated `products` filter; such a lead is logged and skipped (a permanent failure, not retried) rather than mailed a different product set.
+- **Links:** `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` (https, optional) links the dashboard and cases.
+- **Detail:** `CLAUDE.md` "Product discussion reports", `internal/productdiscussionscan/`, `internal/productdiscussionreport/`, `internal/notify/product_discussion_report.go`.
 
 ## 14. Running a task outside the schedule
 

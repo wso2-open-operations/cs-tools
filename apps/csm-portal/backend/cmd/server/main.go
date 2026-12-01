@@ -145,6 +145,12 @@ func main() {
 	customerEntityClient := entity.NewCustomerEntityClient(customerEntityCfg)
 
 	caseHandler := handler.NewCaseHandler(customerEntityClient)
+	// Optional: GIT_INTERNALS_ENABLED=true makes POST /cases/{id}/github-issues
+	// forward to the entity service's product-work-items endpoint, and registers
+	// the product work item read and link routes. Off (the default) leaves the
+	// engineering and entity-service paths below exactly as they were.
+	gitInternalsOn := loadGitInternalsEnabled()
+	caseHandler.WithGitInternals(gitInternalsOn)
 	// Optional: with the engineering entity service configured, "Raise internal Git issue"
 	// (POST /cases/{id}/github-issues) files the issue through it rather than
 	// forwarding to the entity service. It authenticates as the same shared
@@ -411,7 +417,8 @@ func main() {
 	timecardApproverRoleIDs := handler.RoleIDsForKey(grantableRoles, "timecard_approver")
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
-		WithGrantableRoles(grantableRoles)
+		WithGrantableRoles(grantableRoles).
+		WithGitInternals(gitInternalsOn)
 	grantableRolesHandler := handler.NewGrantableRolesHandler(grantableRoles)
 	dashboardHandler := handler.NewDashboardHandler(accessGuard)
 	// The AI integration service makes the model calls when configured
@@ -543,6 +550,24 @@ func main() {
 	route("POST /call-requests/search", handler.PermView, caseHandler.SearchAllCallRequests)
 	route("PATCH /cases/{caseId}/call-requests/{callRequestId}", handler.PermWrite, caseHandler.PatchCallRequest)
 	route("POST /cases/{id}/github-issues", handler.PermWrite, caseHandler.CreateCaseGithubIssue)
+	// Product work items (git internals): registered only with
+	// GIT_INTERNALS_ENABLED=true, so with it off these paths 404 like any unknown
+	// one. The entity service re-checks that the caller is internal.
+	if gitInternalsOn {
+		productWorkItemHandler := handler.NewProductWorkItemHandler(customerEntityClient).WithAccessGuard(accessGuard)
+		route("GET /cases/{id}/product-work-items", handler.PermView, productWorkItemHandler.ListCaseProductWorkItems)
+		route("POST /cases/{id}/product-work-items/links", handler.PermWrite, productWorkItemHandler.LinkCaseProductWorkItem)
+		route("DELETE /cases/{id}/product-work-items/{workItemId}/link", handler.PermWrite, productWorkItemHandler.UnlinkCaseProductWorkItem)
+		route("GET /product-work-items/{id}", handler.PermView, productWorkItemHandler.GetProductWorkItem)
+		route("GET /product-work-items/{id}/content", handler.PermView, productWorkItemHandler.GetProductWorkItemContent)
+		route("GET /product-work-items/{id}/github-assets", handler.PermDownloadAttachment, productWorkItemHandler.GetProductWorkItemGitHubAsset)
+		route("POST /product-work-items/search", handler.PermView, productWorkItemHandler.SearchProductWorkItems)
+		route("GET /product-work-items/dashboard", handler.PermViewProductDiscussionDashboard, productWorkItemHandler.GetProductDiscussionDashboard)
+		route("POST /product-work-items/{id}/comments", handler.PermWrite, productWorkItemHandler.CommentProductWorkItem)
+		route("POST /product-work-items/{id}/board-status", handler.PermWrite, productWorkItemHandler.SetProductWorkItemBoardStatus)
+		route("POST /product-work-items/{id}/close", handler.PermWrite, productWorkItemHandler.CloseProductWorkItem)
+		route("POST /product-work-items/{id}/commands/{commandId}/retry", handler.PermWrite, productWorkItemHandler.RetryProductWorkItemCommand)
+	}
 	route("POST /cases/{id}/tags", handler.PermWrite, caseHandler.AddCaseTag)
 	route("DELETE /cases/{id}/tags/{tagId}", handler.PermWrite, caseHandler.RemoveCaseTag)
 	route("POST /tags/search", handler.PermView, caseHandler.SearchTags)
@@ -1286,7 +1311,7 @@ func loadDirectory() *directory.Directory {
 //	AUTH_SUPPORT_ENGINEER_ROLES, AUTH_ADMIN_ROLES, AUTH_TIMECARD_APPROVER_ROLES,
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES
+//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_CS_LEAD_ROLES, AUTH_SECURITY_TEAM_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1298,7 +1323,7 @@ func loadDirectory() *directory.Directory {
 //
 // AUTH_SALES_SOLUTIONS_ROLES, AUTH_WORKNOTE_CREATOR_ROLES,
 // AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES and
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES are unlike the rest:
+// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and AUTH_CS_LEAD_ROLES are unlike the rest:
 // leaving any of them unset
 // does not warn. sales_solutions is a normal, expected unconfigured state (CS
 // Portal alone still works fine) rather than a misconfiguration nobody can
@@ -1310,7 +1335,8 @@ func loadDirectory() *directory.Directory {
 // leaving either empty is purely "this extra role isn't provisioned yet,"
 // never a state that locks anyone out. onboarding_lead is the same: admin
 // already holds PermManageOnboarding regardless; and product_catalog_manager:
-// admin already holds PermManageProductCatalog regardless.
+// admin already holds PermManageProductCatalog regardless; and cs_lead: admin
+// already holds PermViewProductDiscussionDashboard regardless.
 func loadAccessConfig() handler.AccessConfig {
 	var unset []string
 	roles := func(name string) []string {
@@ -1344,15 +1370,17 @@ func loadAccessConfig() handler.AccessConfig {
 		SecurityTeam: roles("AUTH_SECURITY_TEAM_ROLES"),
 		// Unlike the roles above, an unset AUTH_SALES_SOLUTIONS_ROLES,
 		// AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES,
-		// AUTH_ONBOARDING_LEAD_ROLES or AUTH_PRODUCT_CATALOG_MANAGER_ROLES is a
+		// AUTH_ONBOARDING_LEAD_ROLES, AUTH_PRODUCT_CATALOG_MANAGER_ROLES or
+		// AUTH_CS_LEAD_ROLES is a
 		// normal, supported state (see this function's own doc comment for why
-		// each is), so all five deliberately bypass the roles() helper
+		// each is), so all six deliberately bypass the roles() helper
 		// to avoid adding themselves to the unset-variable warning below.
 		SalesSolutions:        splitComma(os.Getenv("AUTH_SALES_SOLUTIONS_ROLES")),
 		WorknoteCreator:       splitComma(os.Getenv("AUTH_WORKNOTE_CREATOR_ROLES")),
 		CommentUpdater:        splitComma(os.Getenv("AUTH_COMMENT_UPDATER_ROLES")),
 		OnboardingLead:        splitComma(os.Getenv("AUTH_ONBOARDING_LEAD_ROLES")),
 		ProductCatalogManager: splitComma(os.Getenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES")),
+		CsLead:                splitComma(os.Getenv("AUTH_CS_LEAD_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)
@@ -1471,6 +1499,25 @@ func validateAnnouncementDataSourceCompatibility(dataSource string, excludedProj
 		slog.Error(err.Error())
 		os.Exit(1)
 	}
+}
+
+// gitInternalsFlag is the env var for the git-internals feature.
+const gitInternalsFlag = "GIT_INTERNALS_ENABLED"
+
+// gitInternalsEnabled is the pure parse behind loadGitInternalsEnabled: exactly
+// "true" (after trimming whitespace) is on; unset, empty or anything else
+// ("TRUE", "1", "yes") is off, like the other cutover flags.
+func gitInternalsEnabled(raw string) bool {
+	return strings.TrimSpace(raw) == "true"
+}
+
+// loadGitInternalsEnabled reads GIT_INTERNALS_ENABLED. Off by default.
+func loadGitInternalsEnabled() bool {
+	enabled := gitInternalsEnabled(os.Getenv(gitInternalsFlag))
+	if enabled {
+		slog.Info(gitInternalsFlag + " is on: POST /cases/{id}/github-issues forwards to the entity service's product-work-items endpoint and the product work item routes are registered")
+	}
+	return enabled
 }
 
 // onboardingStatusFlag is the env var gating GET /projects/{id}/onboarding-steps.

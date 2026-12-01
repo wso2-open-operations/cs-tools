@@ -203,6 +203,8 @@ window.config.CSM_PORTAL_BACKEND_BASE_URL = window.location.origin + "/local-api
 // loops on sign-in. Same same-origin rationale as the backend URL above.
 window.config.CSM_PORTAL_AUTH_SIGN_IN_REDIRECT_URL = window.location.origin;
 window.config.CSM_PORTAL_AUTH_SIGN_OUT_REDIRECT_URL = window.location.origin;
+// The local stack runs the backend with git internals on, so show the feature.
+window.config.CSM_GIT_INTERNALS_ENABLED = true;
 `;
 
 function localGatewayConfigPlugin(): Plugin {

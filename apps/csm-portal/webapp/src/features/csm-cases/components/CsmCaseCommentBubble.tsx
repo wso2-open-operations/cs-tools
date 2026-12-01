@@ -32,9 +32,11 @@ import {
   Tooltip,
   Typography,
   useTheme,
+  type SxProps,
+  type Theme,
 } from "@wso2/oxygen-ui";
 import { Bot, Lock, MoreVertical, Pencil, Trash2 } from "@wso2/oxygen-ui-icons-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import TechnicalTeamBadge from "@components/TechnicalTeamBadge";
 import RelativeTime from "@components/RelativeTime";
 import SemanticChip from "@components/SemanticChip";
@@ -46,6 +48,12 @@ import { pickAccessibleText } from "@utils/contrastText";
 import { sanitizeRichTextHtml, stripLightModeInlineStyles } from "@utils/sanitizeHtml";
 import { useDarkMode } from "@utils/useDarkMode";
 import { initialsOf } from "@utils/userClaims";
+import { useBackendApi } from "@api/backend/client";
+import { markdownToHtmlGitHub } from "@utils/renderMarkdown";
+import { sanitizeGitHubHtml } from "@utils/sanitizeGitHubHtml";
+import { saveBlob } from "@utils/saveBlob";
+import { useGitHubAssetHtml } from "@features/csm-cases/api/useGitHubAssetHtml";
+import { githubAssetProxyPath } from "@features/csm-cases/utils/githubAssets";
 import { useResolvedInlineImageHtml } from "@features/csm-cases/api/useResolvedInlineImageHtml";
 import { replaceCallRequestLinks } from "@features/csm-cases/utils/callRequestLinks";
 import { replaceSnLinks, type SnLinkType } from "@features/csm-cases/utils/snLinkRegistry";
@@ -88,6 +96,151 @@ interface CsmCaseCommentBubbleProps {
    * omit-to-disable/author-or-admin visibility rule as `onEditComment`.
    */
   onDeleteComment?: () => Promise<unknown>;
+  /** Extra header content (e.g. a source chip), rendered right after the role
+   * chip and before the "Internal note" chip / timestamp. Absent = nothing. */
+  badge?: ReactNode;
+  /** Extra content rendered inside the bubble after the body (e.g. delivery
+   * status). Rendered only when provided. */
+  footer?: ReactNode;
+  /**
+   * Body styling. "github-markdown" gives a Markdown body (`bodyFormat ===
+   * "markdown"` only) GitHub-like spacing, headings, code and tables; any other
+   * comment is unaffected. Used by the product discussion timeline only.
+   * Default "default".
+   */
+  bodyStyle?: "default" | "github-markdown";
+  /**
+   * Enables GitHub-flavoured rendering (raw HTML kept, then sanitized with the
+   * GitHub policy) and GitHub asset display (images fetched through the
+   * backend proxy, file links as chips) for a `github-markdown` body. Product
+   * discussion timeline only; case comments never pass it.
+   */
+  githubAssets?: { workItemId: string };
+}
+
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+
+/** `attachment-<first 8 chars of the uuid>` plus an extension when the type is a known image. */
+function githubDownloadName(url: string, blobType: string): string {
+  const uuid = url.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/)?.[0];
+  const ext = IMAGE_EXTENSIONS[(blobType || "").split(";")[0].trim().toLowerCase()];
+  return `attachment-${uuid ? uuid.slice(0, 8) : "file"}${ext ? `.${ext}` : ""}`;
+}
+
+const MONO = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+/**
+ * GitHub-like rules for a Markdown body, applied on the inner content box. They sit under `&&`
+ * (the box's class twice), so they out-rank the outer body rules by specificity, not by
+ * stylesheet order.
+ */
+function githubMarkdownBodySx(clickableImages: boolean, isDeleted: boolean): SxProps<Theme> {
+  return { "&&": {
+    whiteSpace: "normal",
+    lineHeight: 1.5,
+    ...(isDeleted ? {} : { fontStyle: "normal" }),
+    "& p, & ul, & ol, & blockquote, & pre, & table, & .md-table-wrap, & dl": { mt: 0, mb: "12px", ml: 0 },
+    "& p + p": { mt: 0 },
+    "& :is(p, ul, ol, blockquote, pre, table, .md-table-wrap, dl):last-child": { mb: 0 },
+    "& ul, & ol": { pl: "2em" },
+    "& li + li": { mt: "4px" },
+    "& li > ul, & li > ol": { mt: "4px", mb: 0 },
+    "& li > p": { mb: 0 },
+    "& br": { display: "inline", content: "normal", mt: 0 },
+    "& h1, & h2, & h3, & h4, & h5, & h6": { mt: "24px", mb: "16px", fontWeight: 600, lineHeight: 1.25 },
+    "& :is(h1, h2, h3, h4, h5, h6):first-child": { mt: 0 },
+    "& h1": { fontSize: "2em", pb: "0.3em", borderBottom: 1, borderColor: "divider" },
+    "& h2": { fontSize: "1.5em", pb: "0.3em", borderBottom: 1, borderColor: "divider" },
+    "& h3": { fontSize: "1.25em" },
+    "& h4": { fontSize: "1em" },
+    "& h5": { fontSize: "0.875em" },
+    "& h6": { fontSize: "0.85em", color: "text.secondary" },
+    "& code": {
+      bgcolor: "action.hover",
+      px: "0.4em",
+      py: "0.2em",
+      borderRadius: "6px",
+      fontFamily: MONO,
+      fontSize: "85%",
+    },
+    "& pre": {
+      bgcolor: "action.hover",
+      p: 2,
+      borderRadius: "6px",
+      overflowX: "auto",
+      maxWidth: "100%",
+      fontFamily: MONO,
+      fontSize: "85%",
+      lineHeight: 1.45,
+      whiteSpace: "pre",
+    },
+    "& pre code": { bgcolor: "transparent", p: 0, borderRadius: 0, fontSize: "100%", whiteSpace: "pre", overflowWrap: "normal" },
+    "& blockquote": {
+      mx: 0,
+      px: "1em",
+      borderLeft: "0.25em solid",
+      borderColor: "divider",
+      color: "text.secondary",
+      fontStyle: "normal",
+    },
+    "& .md-table-wrap": { overflowX: "auto", maxWidth: "100%" },
+    "& table": {
+      borderCollapse: "collapse",
+      display: "block",
+      width: "max-content",
+      minWidth: 0,
+      maxWidth: "100%",
+      overflowX: "auto",
+    },
+    "& .md-table-wrap table": { display: "table", maxWidth: "none", minWidth: 0 },
+    "& th, & td": { border: 1, borderColor: "divider", px: "13px", py: "6px", textAlign: "left" },
+    "& th": { fontWeight: 600 },
+    "& tr:nth-of-type(2n)": { bgcolor: "action.hover" },
+    "& img": {
+      maxWidth: "100% !important",
+      maxHeight: "none",
+      height: "auto",
+      cursor: clickableImages ? "zoom-in" : "default",
+    },
+    "& hr": { border: 0, height: "1px", bgcolor: "divider", my: 3 },
+    "& a": { color: "primary.main" },
+    "& .gh-asset-placeholder": {
+      display: "inline-block",
+      minHeight: "48px",
+      p: 1.5,
+      border: "1px dashed",
+      borderColor: "divider",
+      borderRadius: "6px",
+      color: "text.secondary",
+      bgcolor: "action.hover",
+      fontSize: "0.85em",
+    },
+    "& .gh-asset-unavailable": { fontSize: "0.85em", color: "text.secondary" },
+    "& .gh-attachment-chip": {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+      border: 1,
+      borderColor: "divider",
+      borderRadius: "6px",
+      px: "8px",
+      py: "2px",
+      font: "inherit",
+      bgcolor: "background.paper",
+      color: "text.primary",
+      cursor: "pointer",
+      textDecoration: "none",
+      "&:hover": { bgcolor: "action.hover" },
+    },
+    "& .gh-attachment-chip-icon svg": { width: 14, height: 14 },
+    "& details": { mb: "12px" },
+    "& summary": { cursor: "pointer", mb: "4px" },
+  } };
 }
 
 const SAFE_PROTOCOLS = ["http:", "https:"];
@@ -127,10 +280,16 @@ export default function CsmCaseCommentBubble({
   compact = false,
   onEditComment,
   onDeleteComment,
+  badge,
+  footer,
+  bodyStyle = "default",
+  githubAssets,
 }: CsmCaseCommentBubbleProps): JSX.Element | null {
   const theme = useTheme();
+  const api = useBackendApi();
   const isDarkMode = useDarkMode();
   const contentRef = useRef<HTMLDivElement>(null);
+  const githubMarkdown = bodyStyle === "github-markdown" && comment.bodyFormat === "markdown";
   const { user: currentUser } = useCurrentUser();
   const portalAccess = usePortalAccess();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -159,12 +318,20 @@ export default function CsmCaseCommentBubble({
   const darkModeHtml = isDarkMode
     ? stripLightModeInlineStyles(preprocessed)
     : preprocessed;
+  const githubBody = githubMarkdown && !!githubAssets;
   const safeHtml = useMemo(
-    () => sanitizeRichTextHtml(darkModeHtml),
-    [darkModeHtml],
+    () =>
+      githubBody
+        ? sanitizeGitHubHtml(markdownToHtmlGitHub(comment.bodyHtml))
+        : sanitizeRichTextHtml(darkModeHtml),
+    [githubBody, comment.bodyHtml, darkModeHtml],
   );
-  const { resolvedHtml, isLoading: isImagesLoading } =
-    useResolvedInlineImageHtml(safeHtml);
+  // GitHub bodies never carry case attachment references (`.iix`), so they skip
+  // the case resolver: an empty input extracts no ids and issues no queries. The
+  // hook stays unconditional.
+  const { resolvedHtml: caseResolvedHtml, isLoading: isImagesLoading } =
+    useResolvedInlineImageHtml(githubBody ? "" : safeHtml);
+  const resolvedHtml = githubBody ? safeHtml : caseResolvedHtml;
   // All three run last, on the already-resolved/sanitized HTML — no
   // re-sanitize. `replaceCallRequestLinks`/`replaceSnLinks` must both run
   // before `linkifyBareUrls`: they swap their respective bare backing-store
@@ -174,9 +341,20 @@ export default function CsmCaseCommentBubble({
   // disjoint URL patterns. Their output is generated entirely by us from a
   // regex-validated hex sysid (never raw comment text passed through
   // unescaped), so running after sanitization is safe.
+  const { html: assetHtml } = useGitHubAssetHtml(
+    resolvedHtml,
+    githubMarkdown ? githubAssets?.workItemId : undefined,
+  );
+  // The GitHub path skips the three string-regex transforms: its HTML comes from raw
+  // GitHub HTML, and those regexes find tags with `<[^>]*>`, so a `>` kept inside an
+  // attribute value (`alt="a>https://x/onerror=…"`) would be rewritten into live markup
+  // after sanitizing. markdown-it's linkify already linked its bare URLs.
   const renderHtml = useMemo(
-    () => linkifyBareUrls(replaceSnLinks(replaceCallRequestLinks(resolvedHtml))),
-    [resolvedHtml],
+    () =>
+      githubBody
+        ? assetHtml
+        : linkifyBareUrls(replaceSnLinks(replaceCallRequestLinks(assetHtml))),
+    [assetHtml, githubBody],
   );
 
   const setImageA11yAttributes = useCallback(
@@ -211,6 +389,22 @@ export default function CsmCaseCommentBubble({
         }
         return;
       }
+      const downloadMarker = githubAssets
+        ? target.closest?.("[data-gh-asset-download]")
+        : null;
+      if (downloadMarker && githubAssets) {
+        const url = downloadMarker.getAttribute("data-gh-asset-download");
+        if (url) {
+          e.preventDefault();
+          void api
+            .getBlob(githubAssetProxyPath(githubAssets.workItemId, url))
+            .then((blob) => saveBlob(blob, githubDownloadName(url, blob.type)))
+            .catch(() => {
+              window.open(url, "_blank", "noopener,noreferrer");
+            });
+        }
+        return;
+      }
       const callRequestMarker = target.closest?.("[data-call-request-sysid]");
       if (callRequestMarker && onCallRequestClick) {
         const sysId = callRequestMarker.getAttribute("data-call-request-sysid");
@@ -230,7 +424,7 @@ export default function CsmCaseCommentBubble({
         }
       }
     },
-    [onImageClick, onCallRequestClick, onSnLinkClick],
+    [onImageClick, onCallRequestClick, onSnLinkClick, githubAssets, api],
   );
 
   const handleKeyDown = useCallback(
@@ -491,6 +685,7 @@ export default function CsmCaseCommentBubble({
               variant="outlined"
             />
           )}
+          {badge}
           {/* Filled + amber (not the neutral "default" role) so the marker
               still reads as "internal only" on its own, independent of the
               tinted background — e.g. if the bubble is copied out of
@@ -619,7 +814,7 @@ export default function CsmCaseCommentBubble({
             // leading/trailing spaces the user typed still aren't collapsed.
             // Older comments still carry their own inline style and are
             // unaffected either way.
-            whiteSpace: "pre-wrap",
+            whiteSpace: githubMarkdown ? "normal" : "pre-wrap",
             // Backend HTML can put an explicit pixel width on *any* element — a
             // Word/Excel paste arrives as `<div style="width:2400px">`, and a
             // `<pre>`/`<p>` can carry one just as easily — so the per-tag rules
@@ -727,10 +922,16 @@ export default function CsmCaseCommentBubble({
           {isImagesLoading ? (
             <Skeleton variant="rounded" width="100%" height={120} />
           ) : (
-            <Box ref={contentRef} dangerouslySetInnerHTML={{ __html: renderHtml }} />
+            <Box
+              ref={contentRef}
+              className={githubMarkdown ? "github-markdown-body" : undefined}
+              sx={githubMarkdown ? githubMarkdownBodySx(!!onImageClick, !!comment.isDeleted) : undefined}
+              dangerouslySetInnerHTML={{ __html: renderHtml }}
+            />
           )}
         </Box>
         )}
+        {footer}
       </Paper>
       {showDeleteAffordance && (
         <Dialog

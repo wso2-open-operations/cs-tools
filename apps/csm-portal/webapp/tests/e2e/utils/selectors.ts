@@ -130,6 +130,8 @@ export function e2eSecurityReportSubject(label: string): string {
  * appended once its widget has data (e.g. "Attachments (3)"), so specs should
  * match these as a prefix/regex, not an exact string.
  *
+ * Watchers are a card in the Details tab (there is no Watchers tab).
+ *
  * There is no `tasks` entry: the Tasks tab is currently `hidden: true` in
  * `TAB_DEFS` (review follow-up) — unreachable via tab navigation, though the
  * underlying feature (data, hooks, widget, "Create task…" action) is still
@@ -143,7 +145,8 @@ export const CASES = {
   detailTabs: {
     activities: "Activities",
     details: "Details",
-    related: "Related",
+    related: "Linked Items",
+    productDiscussions: "Discussions",
     sla: "SLAs",
     attachments: "Attachments",
     time: "Time tracking",

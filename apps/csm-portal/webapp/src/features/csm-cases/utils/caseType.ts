@@ -15,13 +15,16 @@
 // under the License.
 
 import type { BeCaseType } from "@api/backend/types";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 
 // Single source of truth for case-type ordering and labels. Lives in its own
 // (backend-client-free) module so both the filter bar and the pure URL
 // serializer can share it without dragging the API client into a unit test or
 // tripping the react-refresh "components-only export" rule.
 
-/** All case types, in the order they appear in the type dropdown. */
+/** The case-like types searched by default (unfiltered lists, quick search,
+ * the SLA engine dropdown), in dropdown order. Product discussions are not
+ * included; see {@link filterableCaseTypes}. */
 export const ALL_CASE_TYPES: BeCaseType[] = [
   "case",
   "service_request",
@@ -30,6 +33,14 @@ export const ALL_CASE_TYPES: BeCaseType[] = [
   "engagement",
 ];
 
+/** Every value the case type filters offer, in dropdown order: the case-like
+ * types plus, only when git internals is on (`CSM_GIT_INTERNALS_ENABLED`),
+ * product discussions. Product discussions are only listed when a caller picks
+ * them explicitly, so they are not in {@link ALL_CASE_TYPES}. Read at call time. */
+export function filterableCaseTypes(): BeCaseType[] {
+  return isGitInternalsEnabled() ? [...ALL_CASE_TYPES, "product_discussion"] : ALL_CASE_TYPES;
+}
+
 /** Human-readable label per case type. */
 export const CASE_TYPE_LABEL: Record<BeCaseType, string> = {
   case: "Case",
@@ -37,6 +48,7 @@ export const CASE_TYPE_LABEL: Record<BeCaseType, string> = {
   security_report_analysis: "Security report",
   announcement: "Announcement",
   engagement: "Engagement",
+  product_discussion: "Product discussion",
 };
 
 type ChipColor = "default" | "info" | "warning" | "success" | "error";
@@ -49,6 +61,7 @@ export const CASE_TYPE_COLOR: Record<BeCaseType, ChipColor> = {
   security_report_analysis: "warning",
   announcement: "success",
   engagement: "default",
+  product_discussion: "default",
 };
 
 /**
@@ -108,6 +121,8 @@ export function caseTypeDetailBasePath(caseType: BeCaseType | undefined): string
       return "/engagements";
     case "announcement":
       return "/announcements";
+    case "product_discussion":
+      return "/product-discussions";
     case "case":
     default:
       return "/cases";

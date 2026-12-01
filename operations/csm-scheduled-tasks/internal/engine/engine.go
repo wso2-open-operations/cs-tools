@@ -106,6 +106,13 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) {
 // in progress.
 const staleClaimMargin = 2
 
+// StaleClaimAfter is how long after a claim the ledger may hand the same period to
+// another tick (staleClaimMargin driver intervals). A handler that can run long
+// must end within it, or a later tick runs it a second time.
+func StaleClaimAfter(driverInterval time.Duration) time.Duration {
+	return staleClaimMargin * driverInterval
+}
+
 // noRetryDelay is the retry time given to a period that used its
 // registry.Task.MaxAttempts: later than any period lasts, so it is never
 // retried and the next period supersedes it.
@@ -119,7 +126,7 @@ func (e *Engine) attempt(ctx context.Context, task registry.Task, now time.Time)
 		return false
 	}
 
-	claim, err := e.Ledger.Attempt(ctx, task.Name, period, staleClaimMargin*e.DriverInterval)
+	claim, err := e.Ledger.Attempt(ctx, task.Name, period, StaleClaimAfter(e.DriverInterval))
 	if err != nil {
 		slog.ErrorContext(ctx, "csm-scheduled-tasks: claim attempt failed", "task", task.Name, "period", period, "err", err)
 		return false

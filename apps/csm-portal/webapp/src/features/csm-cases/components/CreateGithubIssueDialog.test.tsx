@@ -16,10 +16,12 @@
 
 import type React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { CreateGithubIssueDialog } from "@features/csm-cases/components/CreateGithubIssueDialog";
 import { useGetProductRepoMapping } from "@features/csm-cases/api/useGetProductRepoMapping";
+import { useSearchProductDiscussionsForLink } from "@features/csm-cases/api/useProductDiscussionLinks";
 
 // CreateGithubIssueDialog consumes this hook directly; mock the hook module
 // itself (per this app's testing convention — mock the hook when testing a
@@ -29,7 +31,28 @@ vi.mock("@features/csm-cases/api/useGetProductRepoMapping", () => ({
   useGetProductRepoMapping: vi.fn(),
 }));
 
+vi.mock("@features/csm-cases/api/useProductDiscussionLinks", () => ({
+  useSearchProductDiscussionsForLink: vi.fn(),
+}));
+
 const mockUseGetProductRepoMapping = vi.mocked(useGetProductRepoMapping);
+const mockSearch = vi.mocked(useSearchProductDiscussionsForLink);
+
+function discussion(over: { owner?: string; repository?: string; issueNumber: number; title: string; htmlUrl?: string; state?: "OPEN" | "CLOSED" }) {
+  return {
+    id: `wi-${over.issueNumber}`,
+    number: `PD${over.issueNumber}`,
+    title: over.title,
+    github: {
+      owner: over.owner ?? "wso2",
+      repository: over.repository ?? "product-is",
+      issueNumber: over.issueNumber,
+      htmlUrl: over.htmlUrl,
+      state: over.state ?? "OPEN",
+    },
+    linkState: "ACTIVE",
+  };
+}
 
 const MAPPING_FIXTURE = {
   productName: "Alpha",
@@ -39,6 +62,11 @@ const MAPPING_FIXTURE = {
 };
 
 beforeEach(() => {
+  mockSearch.mockReturnValue({
+    data: [],
+    isFetching: false,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
   mockUseGetProductRepoMapping.mockReturnValue({
     data: MAPPING_FIXTURE,
     isLoading: false,
@@ -124,15 +152,32 @@ function renderDialog(
   return result;
 }
 
-/** The form's "Raise issue…" button. */
-function createButton(): HTMLElement {
-  return screen.getByRole("button", { name: /^raise issue…$/i });
+/** The Related Internal Issue(s) input. */
+function relatedInput(): HTMLElement {
+  return screen.getByRole("combobox", { name: /related internal issue/i });
 }
 
-/** Clicks "Raise issue…", then "Raise issue" on the confirm step. */
+/** Types `text` into Related Internal Issue(s) and presses Enter to commit it as a free entry. */
+function addFreeEntry(text: string): void {
+  fireEvent.change(relatedInput(), { target: { value: text } });
+  fireEvent.keyDown(relatedInput(), { key: "Enter" });
+}
+
+/** Types into Related Internal Issue(s) and chooses the search result matching `option`. */
+function pickDiscussion(option: RegExp): void {
+  fireEvent.change(relatedInput(), { target: { value: "login" } });
+  fireEvent.click(screen.getByRole("option", { name: option }));
+}
+
+/** The form's "Open discussion…" button. */
+function createButton(): HTMLElement {
+  return screen.getByRole("button", { name: /^open discussion…$/i });
+}
+
+/** Clicks "Open discussion…", then "Open discussion" on the confirm step. */
 function submit(): void {
   fireEvent.click(createButton());
-  fireEvent.click(screen.getByRole("button", { name: /^raise issue$/i }));
+  fireEvent.click(screen.getByRole("button", { name: /^open discussion$/i }));
 }
 
 describe("CreateGithubIssueDialog — fields", () => {
@@ -162,7 +207,7 @@ describe("CreateGithubIssueDialog — fields", () => {
         "Public Git Issue",
         screen.getByRole("textbox", { name: /^public git issue or security internal jira/i }),
       ],
-      ["Related Internal Issue(s)", screen.getByRole("textbox", { name: /^related internal issue\(s\)/i })],
+      ["Related Internal Issue(s)", screen.getByRole("combobox", { name: /^related internal issue\(s\)/i })],
       ["Hotfix Required", screen.getByRole("switch", { name: /^hotfix required/i })],
       ["Hotfix Reason", screen.getByRole("combobox", { name: /^hotfix reason/i })],
       ["Regression", screen.getByRole("switch", { name: /^regression/i })],
@@ -201,13 +246,13 @@ describe("CreateGithubIssueDialog — required fields gate submission", () => {
     ["Subject", [fillDescription, pickP3], "Discussion"],
     ["Description", [fillSubject, pickP3], "Discussion"],
     ["Priority", [fillSubject, fillDescription], "Discussion"],
-  ] as const)("disables Raise issue while only %s is empty", (_, fills, type) => {
+  ] as const)("disables Open discussion while only %s is empty", (_, fills, type) => {
     renderDialog({}, type);
     fills.forEach((fill) => fill());
     expect(createButton()).toBeDisabled();
   });
 
-  it("enables Raise issue once Type, Subject, Description and Priority are filled", () => {
+  it("enables Open discussion once Type, Subject, Description and Priority are filled", () => {
     renderDialog({}, null);
     expect(createButton()).toBeDisabled();
     chooseType("Discussion");
@@ -435,9 +480,7 @@ describe("CreateGithubIssueDialog — payload", () => {
     fireEvent.click(screen.getByRole("switch", { name: /hotfix required/i }));
     pick(/hotfix reason/i, "Unable to Upgrade to Latest U2");
     fireEvent.click(screen.getByRole("switch", { name: /regression/i }));
-    fireEvent.change(screen.getByLabelText(/related internal issue/i), {
-      target: { value: "example/internal#12" },
-    });
+    addFreeEntry("example/internal#12");
     submit();
     expect(onSubmit).toHaveBeenCalledWith({
       reason: "default",
@@ -456,6 +499,28 @@ describe("CreateGithubIssueDialog — payload", () => {
       relatedInternalIssues: "example/internal#12",
       repoOverride: { owner: "example-org", repo: "example-repo" },
     });
+  });
+
+  it("sends text typed in Related Internal Issue(s) but not committed, once", () => {
+    const onSubmit = vi.fn();
+    renderDialog({ onSubmit });
+    fillRequiredFields();
+    addFreeEntry("example/internal#12");
+    fireEvent.change(relatedInput(), { target: { value: "  https://github.com/example/internal/issues/9  " } });
+    submit();
+    expect(onSubmit.mock.calls[0][0].relatedInternalIssues).toBe(
+      "example/internal#12\nhttps://github.com/example/internal/issues/9",
+    );
+  });
+
+  it("does not repeat an uncommitted entry equal to an existing free chip", () => {
+    const onSubmit = vi.fn();
+    renderDialog({ onSubmit });
+    fillRequiredFields();
+    addFreeEntry("example/internal#12");
+    fireEvent.change(relatedInput(), { target: { value: "example/internal#12" } });
+    submit();
+    expect(onSubmit.mock.calls[0][0].relatedInternalIssues).toBe("example/internal#12");
   });
 
   it("omits the optional fields when they are left empty", () => {
@@ -486,7 +551,7 @@ describe("CreateGithubIssueDialog — payload", () => {
 });
 
 describe("CreateGithubIssueDialog — Type", () => {
-  it("offers Patch, Discussion and Feature Request, and keeps Raise issue disabled until one is chosen", () => {
+  it("offers Patch, Discussion and Feature Request, and keeps Open discussion disabled until one is chosen", () => {
     renderDialog({}, null);
     fillSubjectAndDescription();
     expect(createButton()).toBeDisabled();
@@ -632,7 +697,7 @@ describe("CreateGithubIssueDialog — Patch", () => {
     fireEvent.click(screen.getByRole("switch", { name: /regression/i }));
     fireEvent.click(createButton());
     expect(onSubmit).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion$/i }));
     expect(onSubmit).toHaveBeenCalledWith({
       ...PATCH_PAYLOAD,
       reproducingSteps: "1. Log in\n2. Request a token",
@@ -756,7 +821,7 @@ describe("CreateGithubIssueDialog — Feature Request", () => {
     });
     fireEvent.click(createButton());
     expect(onSubmit).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion$/i }));
     expect(onSubmit).toHaveBeenCalledWith({
       ...FEATURE_PAYLOAD,
       businessUseCase: "Customer needs SSO",
@@ -841,8 +906,8 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion$/i }));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         repoOverride: { owner: "example-org", repo: "example-repo" },
@@ -863,13 +928,12 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
     const confirmDialog = screen.getByRole("dialog", {
-      name: /raise this git issue/i,
+      name: /open this product discussion/i,
     });
-    expect(
-      within(confirmDialog).getByText(/example-org\/example-repo \(Alpha\)/),
-    ).toBeInTheDocument();
+    expect(within(confirmDialog).getAllByText(/example-org\/example-repo/)).toHaveLength(1);
+    expect(within(confirmDialog).getByText("example-org/example-repo")).toBeInTheDocument();
   });
 
   it("disables the repo select while options are loading, instead of rendering broken values", () => {
@@ -891,10 +955,10 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
     );
     expect(screen.queryByRole("combobox", { name: /choose repository/i })).not.toBeInTheDocument();
     expect(screen.getByText(/looking up the github repository/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^raise issue…$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^open discussion…$/i })).toBeDisabled();
   });
 
-  it("keeps Raise issue disabled while repo options are still loading, even with every other field filled", () => {
+  it("keeps Open discussion disabled while repo options are still loading, even with every other field filled", () => {
     mockUseGetProductRepoMapping.mockReturnValue({
       data: undefined,
       isLoading: true,
@@ -915,10 +979,10 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
     fillRequiredFields();
     // No repo can be selected yet — the select itself is disabled — so
     // submitting now would silently omit repoOverride for a cloud case.
-    expect(screen.getByRole("button", { name: /^raise issue…$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^open discussion…$/i })).toBeDisabled();
   });
 
-  it("keeps Raise issue disabled when the repo options fetch has failed", () => {
+  it("keeps Open discussion disabled when the repo options fetch has failed", () => {
     mockUseGetProductRepoMapping.mockReturnValue({
       data: undefined,
       isLoading: false,
@@ -937,10 +1001,10 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
       />,
     );
     fillRequiredFields();
-    expect(screen.getByRole("button", { name: /^raise issue…$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^open discussion…$/i })).toBeDisabled();
   });
 
-  it("keeps Raise issue disabled when the lookup finds no mapping", () => {
+  it("keeps Open discussion disabled when the lookup finds no mapping", () => {
     mockUseGetProductRepoMapping.mockReturnValue({
       data: null,
       isLoading: false,
@@ -959,7 +1023,7 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
     );
     fillRequiredFields();
     expect(screen.getByText(/no github repository is mapped/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^raise issue…$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^open discussion…$/i })).toBeDisabled();
   });
 
   it("shows the repository the lookup returned", () => {
@@ -989,7 +1053,7 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps Raise issue disabled while a linked project's status is still loading", () => {
+  it("keeps Open discussion disabled while a linked project's status is still loading", () => {
     render(
       <CreateGithubIssueDialog
         open
@@ -1003,10 +1067,10 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
     );
     fillRequiredFields();
     expect(screen.getByText(/waiting for this case's project status/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^raise issue…$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^open discussion…$/i })).toBeDisabled();
   });
 
-  it("keeps Raise issue disabled when the project lookup failed, until retry", () => {
+  it("keeps Open discussion disabled when the project lookup failed, until retry", () => {
     const onRetryProjectStatus = vi.fn();
     render(
       <CreateGithubIssueDialog
@@ -1022,7 +1086,7 @@ describe("CreateGithubIssueDialog — repo options (showRepoField)", () => {
     );
     fillRequiredFields();
     expect(screen.getByText(/could not load this case's project status/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^raise issue…$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^open discussion…$/i })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /try again/i }));
     expect(onRetryProjectStatus).toHaveBeenCalledOnce();
   });
@@ -1044,10 +1108,10 @@ describe("CreateGithubIssueDialog — confirm step before filing a real issue", 
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
     expect(onSubmit).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("heading", { name: /raise this git issue/i }),
+      screen.getByRole("heading", { name: /open this product discussion/i }),
     ).toBeInTheDocument();
   });
 
@@ -1064,8 +1128,8 @@ describe("CreateGithubIssueDialog — confirm step before filing a real issue", 
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion$/i }));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         reason: "default",
@@ -1091,18 +1155,18 @@ describe("CreateGithubIssueDialog — confirm step before filing a real issue", 
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
     fireEvent.click(screen.getByRole("button", { name: /^back$/i }));
     expect(onSubmit).not.toHaveBeenCalled();
     // MUI's Dialog exit is animated, so the node lingers briefly after Back
     // is clicked — wait for the unmount rather than asserting synchronously.
     await waitFor(() =>
       expect(
-        screen.queryByRole("heading", { name: /raise this git issue/i }),
+        screen.queryByRole("heading", { name: /open this product discussion/i }),
       ).not.toBeInTheDocument(),
     );
     // The form itself is still open/usable, not reset or closed.
-    expect(screen.getByRole("button", { name: /^raise issue…$/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^open discussion…$/i })).toBeEnabled();
   });
 
   it("surfaces the error inside the confirm step, not just the form behind it", () => {
@@ -1117,16 +1181,16 @@ describe("CreateGithubIssueDialog — confirm step before filing a real issue", 
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
     const confirmDialog = screen.getByRole("dialog", {
-      name: /raise this git issue/i,
+      name: /open this product discussion/i,
     });
     expect(
       within(confirmDialog).getByText("Something went wrong filing the issue."),
     ).toBeInTheDocument();
   });
 
-  it("disables Back and Raise issue while a submit is in flight", () => {
+  it("disables Back and Open discussion while a submit is in flight", () => {
     const onSubmit = vi.fn();
     const { rerender } = render(
       <CreateGithubIssueDialog
@@ -1139,7 +1203,7 @@ describe("CreateGithubIssueDialog — confirm step before filing a real issue", 
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
 
     rerender(
       <CreateGithubIssueDialog
@@ -1152,14 +1216,74 @@ describe("CreateGithubIssueDialog — confirm step before filing a real issue", 
       />,
     );
     const confirmDialog = screen.getByRole("dialog", {
-      name: /raise this git issue/i,
+      name: /open this product discussion/i,
     });
     expect(within(confirmDialog).getByRole("button", { name: /^back$/i })).toBeDisabled();
-    expect(within(confirmDialog).getByRole("button", { name: /^raise issue$/i })).toBeDisabled();
+    expect(within(confirmDialog).getByRole("button", { name: /^open discussion$/i })).toBeDisabled();
+  });
+});
+
+describe("CreateGithubIssueDialog — confirm step", () => {
+  it("says it opens a GitHub issue and lists the case details with the update level sent", () => {
+    renderDialog({
+      confirmDetails: { account: "Acme Corp", product: "WSO2 Identity Server", productVersion: "7.0.0" },
+      defaultUpdateLevel: "42",
+    });
+    fillRequiredFields();
+    fireEvent.click(createButton());
+    const dlg = screen.getByRole("dialog", { name: /open this product discussion/i });
+    expect(within(dlg).getByText(/This opens a GitHub issue with the details below\. Make sure no sensitive information is included\./)).toBeInTheDocument();
+    expect(within(dlg).queryByText(/real GitHub issue/)).toBeNull();
+    for (const [label, value] of [
+      ["Account", "Acme Corp"],
+      ["Product", "WSO2 Identity Server"],
+      ["Product version", "7.0.0"],
+      ["Update level", "42"],
+    ]) {
+      expect(within(dlg).getByText(label)).toBeInTheDocument();
+      expect(within(dlg).getByText(value)).toBeInTheDocument();
+    }
+    expect(within(dlg).getByText("Repo")).toBeInTheDocument();
+    expect(within(dlg).getByText("Check these details before you open the discussion.")).toBeInTheDocument();
+  });
+
+  it("shows a dash for details that are missing", () => {
+    renderDialog({ defaultUpdateLevel: "" });
+    fillRequiredFields();
+    fireEvent.click(createButton());
+    const dlg = screen.getByRole("dialog", { name: /open this product discussion/i });
+    expect(within(dlg).getAllByText("—").length).toBeGreaterThanOrEqual(3);
   });
 });
 
 describe("CreateGithubIssueDialog — success view", () => {
+  it("links to the in-app product discussion when a work item came back, and closes on click", () => {
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter>
+        <CreateGithubIssueDialog
+          open
+          productName="Alpha"
+          submitting={false}
+          error={null}
+          createdIssue={{
+            message: "Issue created.",
+            issue: { url: "https://github.com/example-org/example/issues/42", number: 42, repo: "example" },
+            workItem: { id: "wi 1", number: "PD-7" },
+          }}
+          onClose={onClose}
+          onSubmit={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    fillRequiredFields();
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
+    const link = screen.getByRole("link", { name: "PD-7" });
+    expect(link).toHaveAttribute("href", "/product-discussions/wi%201");
+    fireEvent.click(link);
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it("shows a clickable link to the created issue instead of closing", () => {
     const onClose = vi.fn();
     render(
@@ -1177,7 +1301,7 @@ describe("CreateGithubIssueDialog — success view", () => {
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
 
     const link = screen.getByRole("link", { name: /example#42/i });
     expect(link).toHaveAttribute(
@@ -1203,7 +1327,7 @@ describe("CreateGithubIssueDialog — success view", () => {
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
     expect(screen.getByText("Filed, awaiting SN sync.")).toBeInTheDocument();
   });
 
@@ -1221,7 +1345,7 @@ describe("CreateGithubIssueDialog — success view", () => {
       />,
     );
     fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: /^raise issue…$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^open discussion…$/i }));
     fireEvent.keyDown(screen.getByText("Issue created."), { key: "Escape", code: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -1231,8 +1355,94 @@ describe("CreateGithubIssueDialog — success view", () => {
     renderDialog({ onClose });
     fillRequiredFields();
     fireEvent.click(createButton());
-    fireEvent.keyDown(screen.getByText(/raise this git issue\?/i), { key: "Escape", code: "Escape" });
+    fireEvent.keyDown(screen.getByText(/open this product discussion\?/i), { key: "Escape", code: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/subject/i)).toHaveValue("Token issuance is slow");
+  });
+});
+
+describe("CreateGithubIssueDialog — Related Internal Issue(s) search", () => {
+  const OPEN_ONE = discussion({ issueNumber: 12, title: "Login fails", htmlUrl: "https://github.com/wso2/product-is/issues/12" });
+  const CLOSED_ONE = discussion({ issueNumber: 7, title: "Old token bug", state: "CLOSED", htmlUrl: "https://github.com/wso2/product-is/issues/7" });
+  const NO_URL = discussion({ owner: "acme", repository: "svc", issueNumber: 3, title: "No url here" });
+
+  function withResults(...items: ReturnType<typeof discussion>[]): void {
+    mockSearch.mockReturnValue({
+      data: items,
+      isFetching: false,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+  }
+
+  function raise(onSubmit: ReturnType<typeof vi.fn>): Record<string, unknown> {
+    fillRequiredFields();
+    submit();
+    return onSubmit.mock.calls[0][0] as Record<string, unknown>;
+  }
+
+  it("sends one line per chip in order, a closed discussion staying selectable", () => {
+    withResults(OPEN_ONE, CLOSED_ONE);
+    const onSubmit = vi.fn();
+    renderDialog({ onSubmit });
+    pickDiscussion(/#12/);
+    pickDiscussion(/#7/);
+    // Text that matches nothing, so Enter commits it rather than a highlighted result.
+    withResults();
+    addFreeEntry("see also PD-99");
+    expect(raise(onSubmit).relatedInternalIssues).toBe(
+      [
+        "https://github.com/wso2/product-is/issues/12",
+        "https://github.com/wso2/product-is/issues/7",
+        "see also PD-99",
+      ].join("\n"),
+    );
+  });
+
+  it("builds the github.com URL for a discussion without htmlUrl", () => {
+    withResults(NO_URL);
+    const onSubmit = vi.fn();
+    renderDialog({ onSubmit });
+    pickDiscussion(/#3/);
+    expect(raise(onSubmit).relatedInternalIssues).toBe("https://github.com/acme/svc/issues/3");
+  });
+
+  it("omits the field when nothing is chosen", () => {
+    const onSubmit = vi.fn();
+    renderDialog({ onSubmit });
+    expect(raise(onSubmit)).not.toHaveProperty("relatedInternalIssues");
+  });
+
+  it("starts from initialValues, and the pre-selected discussion reaches the payload", () => {
+    const onSubmit = vi.fn();
+    renderDialog(
+      {
+        onSubmit,
+        initialValues: {
+          issueTypeLabel: "Type/Discussion",
+          title: "Follow-up: login fails",
+          priorityLevel: "Priority/Low(P3)",
+          relatedInternalIssues: [{ owner: "wso2", repository: "product-is", issueNumber: 12, title: "Login fails" }],
+        },
+      },
+      null,
+    );
+    expect(screen.getByLabelText(/subject/i)).toHaveValue("Follow-up: login fails");
+    expect(screen.getByText("wso2/product-is#12 — Login fails")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^description/i), { target: { value: "More detail." } });
+    submit();
+    expect(onSubmit).toHaveBeenCalledWith({
+      reason: "default",
+      title: "Follow-up: login fails",
+      description: "More detail.",
+      issueTypeLabel: "Type/Discussion",
+      priorityLevel: "Priority/Low(P3)",
+      relatedInternalIssues: "https://github.com/wso2/product-is/issues/12",
+      repoOverride: { owner: "example-org", repo: "example-repo" },
+    });
+  });
+
+  it("ignores a priority that is not an option", () => {
+    renderDialog({ initialValues: { issueTypeLabel: "Type/Discussion", priorityLevel: "Priority/Bogus" } }, null);
+    expect(screen.getByRole("combobox", { name: /^priority$/i })).toHaveTextContent("-- Select --");
   });
 });

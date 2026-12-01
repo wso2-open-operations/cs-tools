@@ -687,7 +687,10 @@ export function WatchersWidget({
   refreshedAt,
   currentUserId,
   autoWatchingReason,
+  showCount = false,
 }: {
+  /** Show the number of watchers in the header ("Watchers (3)"). Off by default. */
+  showCount?: boolean;
   /** Which record's watch list this is. Drives the copy and the rules. */
   entityKind: WatchedEntityKind;
   watchers: WatchListMember[];
@@ -797,7 +800,7 @@ export function WatchersWidget({
 
   return (
     <WidgetCard
-      title="Watchers"
+      title={showCount ? `Watchers (${watchers.length})` : "Watchers"}
       icon={<Users size={16} />}
       action={
         onRefresh && (

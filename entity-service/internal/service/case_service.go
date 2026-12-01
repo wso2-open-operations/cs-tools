@@ -400,6 +400,17 @@ var validCaseType = map[string]bool{
 	"engagement":               true,
 }
 
+// validCaseSearchType is the type filter allow-list of case search, aggregate and
+// volume trend: every validCaseType plus product_discussion, which is a work item
+// a search may list but not a type a case can be created as or transferred to.
+var validCaseSearchType = func() map[string]bool {
+	m := map[string]bool{"product_discussion": true}
+	for t := range validCaseType {
+		m[t] = true
+	}
+	return m
+}()
+
 // caseTypeAliases maps caller-supplied case type values this API does not
 // consider canonical to the value it actually recognises. "default_case" is
 // the real, currently-in-production customer-portal frontend's value for
@@ -3668,7 +3679,7 @@ func validateCaseFieldValues(g domain.CaseFilterGroup) error {
 		return err
 	}
 	for _, t := range g.Types {
-		if !validCaseType[t] {
+		if !validCaseSearchType[t] {
 			return &apierror.ValidationError{Msg: "type contains invalid value: " + t}
 		}
 	}
@@ -4610,6 +4621,26 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 	if err != nil {
 		return err
 	}
+	return s.removeCaseTagAs(ctx, caseID, tagID, actor.Email)
+}
+
+// RemoveCaseTagAs implements CaseService for a caller that already knows the
+// acting email and has no x-user-id-token to resolve one from (the mirror
+// image of AddCaseTagAs). Everything but the actor is RemoveCaseTag: the same
+// validation, the same delete and the same ServiceNow mirror.
+func (s *caseService) RemoveCaseTagAs(ctx context.Context, caseID, tagID, actorEmail string) error {
+	if err := validateUUIDs("caseId", []string{caseID}); err != nil {
+		return err
+	}
+	if err := validateUUIDs("tagId", []string{tagID}); err != nil {
+		return err
+	}
+	return s.removeCaseTagAs(ctx, caseID, tagID, actorEmail)
+}
+
+// removeCaseTagAs is the shared body behind RemoveCaseTag (token-resolved
+// actor) and RemoveCaseTagAs (caller-supplied actor); the ids are validated.
+func (s *caseService) removeCaseTagAs(ctx context.Context, caseID, tagID, actorEmail string) error {
 
 	// Whether this attachment is mirrored at all: dual-write mode, and a
 	// case-like work item (a change request's tags are Postgres-only -- see
@@ -4623,7 +4654,7 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 		snSysID, snLookupErr = s.repo.GetCaseTagSNSysID(ctx, caseID, tagID)
 	}
 
-	if err := s.repo.RemoveCaseTag(ctx, caseID, tagID, actor.Email); err != nil {
+	if err := s.repo.RemoveCaseTag(ctx, caseID, tagID, actorEmail); err != nil {
 		return err
 	}
 

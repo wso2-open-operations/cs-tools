@@ -3084,6 +3084,10 @@ func (r *caseRepo) SearchCaseAttachments(ctx context.Context, caseID string, pag
 	if err := r.vis.rejectHiddenChangeRequest(ctx, r.db, caseID, "case not found"); err != nil {
 		return nil, 0, err
 	}
+	// And one of an internal-only type (a product discussion) does not exist here at all.
+	if err := rejectInternalOnlyWorkItem(WithSystemIdentity(ctx), r.db, caseID, "case not found"); err != nil {
+		return nil, 0, err
+	}
 
 	var total int
 	var attachments []domain.Attachment
@@ -3965,7 +3969,7 @@ func (r *caseRepo) SearchCases(ctx context.Context, req domain.SearchCasesReques
 	}
 	dataQuery := fmt.Sprintf(
 		`SELECT wi.id, wi.number, wi.wso2_id,
-		        wi.type::TEXT, wi.subject, `+descriptionColumn+`, c.severity::TEXT, c.issue_type::TEXT, `+caseLikeStateColumn+`,
+		        wi.type::TEXT, wi.subject, `+descriptionColumn+`, c.severity::TEXT, c.issue_type::TEXT, COALESCE(`+caseLikeStateColumn+`, CASE WHEN wi.type = 'PRODUCT_DISCUSSION' THEN (CASE WHEN `+productDiscussionEffectiveOpenSQL("wi", "pdg")+` THEN 'OPEN' ELSE 'CLOSED' END) END),
 		        eng.type::TEXT, `+caseLikeWorkStateColumn+`, c.current_escalation_level::TEXT, wi.created_on, wi.updated_on,
 		        wi.created_by,
 		        wi.best_case_eta, wi.most_likely_eta, wi.worst_case_eta,
@@ -3985,7 +3989,7 @@ func (r *caseRepo) SearchCases(ctx context.Context, req domain.SearchCasesReques
 		 JOIN work_item wi ON wi.id = page.id %s
 		 ORDER BY %s %s NULLS LAST, wi.id`,
 		joins, where, sortCol, sortDir, argIdx, argIdx+1,
-		joins, sortCol, sortDir,
+		joins+" LEFT JOIN github_issue_link pdg ON pdg.work_item_id = wi.id", sortCol, sortDir,
 	)
 	dataArgs := append(append([]any{}, filterArgs...), req.Pagination.Limit, req.Pagination.Offset)
 

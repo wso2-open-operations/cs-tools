@@ -111,7 +111,8 @@ export type BeCaseType =
   | "service_request"
   | "security_report_analysis"
   | "announcement"
-  | "engagement";
+  | "engagement"
+  | "product_discussion";
 
 export type BeCaseState =
   | "open"
@@ -2447,7 +2448,7 @@ export interface BeCreateCaseGithubIssuePayload {
   hotFixReason?: string;
   /** Related internal issue links or numbers, written to the issue body. */
   relatedInternalIssues?: string;
-  /** Project onboarding status is In-Progress. Adds Onboarding/affected. */
+  /** Project onboarding status is In-Progress. Adds Affected/Onboarding. */
   onboardingInProgress?: boolean;
   /** Feature Request: business use case, written to the issue body. */
   businessUseCase?: string;
@@ -2466,6 +2467,10 @@ export interface BeCreateCaseGithubIssueResponse {
     /** Repo the issue was created in. */
     repo: string;
   };
+  /** Present only with GIT_INTERNALS_ENABLED=true. */
+  kind?: "PRODUCT_DISCUSSION" | "UNTRACKED_PATCH";
+  /** The registered product discussion; null for an untracked patch. Present only with GIT_INTERNALS_ENABLED=true. */
+  workItem?: { id: string; number: string } | null;
 }
 
 /** `GET /products/github-repo` — the repository an issue for this product is filed in. */
@@ -4531,6 +4536,7 @@ export type BeWidgetResourceType =
   | "case_feedback"
   | "plg_organization"
   | "plg_registration"
+  | "product_discussion"
   | "mttr";
 
 /**

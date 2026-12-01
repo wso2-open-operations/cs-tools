@@ -40,7 +40,7 @@ import {
   ArrowUpRight,
   CheckSquare,
   Clock,
-  Eye,
+  GitBranch,
   Layers,
   Link as LinkIcon,
   ListChecks,
@@ -71,7 +71,6 @@ import type {
   BeCaseResolutionCode,
   BeCaseState,
   BeCaseUpdatePayload,
-  BeCreateCaseGithubIssueResponse,
   BeCreateCaseTaskPayload,
 } from "@api/backend/types";
 import { beStateFromUi, priorityFromSeverity } from "@api/backend/mappers";
@@ -100,6 +99,7 @@ import CsmCaseCommentInput, {
 import { canDeleteAttachment } from "@features/csm-cases/utils/canDeleteAttachment";
 import { commentUploadProgress } from "@features/csm-cases/utils/commentUploadProgress";
 import { sendCommentWithAttachments } from "@features/csm-cases/utils/sendCommentWithAttachments";
+import LinkProductDiscussionDialog from "@features/csm-cases/components/LinkProductDiscussionDialog";
 import CaseActionBar, {
   canAcknowledge,
 } from "@features/csm-cases/components/CaseActionBar";
@@ -131,10 +131,7 @@ import RequestUpdateDialog, {
   type RequestUpdateSavePayload,
 } from "@features/csm-cases/components/RequestUpdateDialog";
 import { useRequestCaseUpdate } from "@features/csm-cases/api/useRequestCaseUpdate";
-import {
-  deriveCaseUpdateRequestCategory,
-  isMigrationEngagement,
-} from "@features/csm-cases/utils/caseUpdateRequests";
+import { deriveCaseUpdateRequestCategory } from "@features/csm-cases/utils/caseUpdateRequests";
 import CreateTaskDialog from "@features/csm-cases/components/CreateTaskDialog";
 import AddTagDialog from "@features/csm-cases/components/AddTagDialog";
 import EscalateCaseDialog from "@features/csm-cases/components/EscalateCaseDialog";
@@ -152,10 +149,11 @@ import { LinkedServiceRequestsWidget } from "@features/csm-cases/components/Link
 import { LinkedChangeRequestsWidget } from "@features/csm-cases/components/LinkedChangeRequestsWidget";
 import { LinkedIncidentWidget } from "@features/csm-cases/components/LinkedIncidentWidget";
 import { LinkedIncidentsListWidget } from "@features/csm-cases/components/LinkedIncidentsListWidget";
+import { useCaseProductWorkItems } from "@features/csm-cases/api/useCaseProductWorkItems";
+import { CaseProductDiscussionsTab } from "@features/csm-cases/components/CaseProductDiscussionsTab";
+import { raiseProductDiscussionDisabledReason } from "@features/csm-cases/utils/raiseProductDiscussion";
 import { useSearchLinkedIncidents } from "@features/csm-cases/api/useSearchLinkedIncidents";
-import { CreateGithubIssueDialog } from "@features/csm-cases/components/CreateGithubIssueDialog";
-import { isCloudSupportSubscription } from "@features/csm-projects/utils/subscriptionType";
-import { usePostCaseGithubIssue } from "@features/csm-cases/api/useCsmCaseGithubIssue";
+import { RaiseProductDiscussionDialog } from "@features/csm-cases/components/RaiseProductDiscussionDialog";
 import CaseActivitiesFeed from "@features/csm-cases/components/CaseActivitiesFeed";
 import { ACTIVITY_PAGE_SIZE } from "@features/csm-cases/utils/caseActivityFeed";
 import { scrollToFragmentWithRetry } from "@features/csm-cases/utils/permalinkScroll";
@@ -190,7 +188,6 @@ import {
 } from "@features/csm-timecards/api/useTimeCards";
 import type { CsmTimeCard } from "@features/csm-timecards/types/timeCards";
 import { caseIdLabel } from "@features/csm-cases/utils/caseIdentity";
-import { githubIssueCaseTags } from "@features/csm-cases/utils/githubIssueCaseTags";
 import { useReportCaseTabDraft } from "@features/case-tabs/hooks/useReportCaseTabDraft";
 import { useReportCaseTabMeta } from "@features/case-tabs/hooks/useReportCaseTabMeta";
 import { useCaseRouteOverride } from "@context/case-tabs/CaseRouteOverrideContext";
@@ -328,8 +325,8 @@ const SECONDARY_TOAST: Record<string, string> = {};
 type CaseTabId =
   | "activities"
   | "details"
+  | "product-discussions"
   | "related"
-  | "watchers"
   | "sla"
   | "escalation"
   | "attachments"
@@ -356,13 +353,13 @@ const TAB_DEFS: Array<{
 }> = [
   { id: "activities", label: "Activities", icon: <Activity size={16} /> },
   { id: "details", label: "Details", icon: <ListChecks size={16} /> },
+  { id: "product-discussions", label: "Discussions", icon: <GitBranch size={16} /> },
   // Label is "Linked Items", not "Related" — "related" is also a distinct
   // link type (LinkCaseDialog's CaseLinkType) shown inside this same tab,
   // and reusing the word for the tab name too was confusing the two. Same
   // chain-link icon as "Link to another case"/"Linked service requests"
   // inside this tab, not the people icon "Related" used.
   { id: "related", label: "Linked Items", icon: <LinkIcon size={16} /> },
-  { id: "watchers", label: "Watchers", icon: <Eye size={16} /> },
   { id: "sla", label: "SLAs", icon: <Clock size={16} /> },
   { id: "escalation", label: "Escalation", icon: <ArrowUpRight size={16} /> },
   { id: "attachments", label: "Attachments", icon: <Paperclip size={16} /> },
@@ -428,7 +425,10 @@ function buildFixEtaShareComment(fields: {
  * an open case tab. Back goes to `state.from` with `state.parentState` (the
  * list the case was opened from, with that list's own state), else to the
  * record type's list; a case reached on another type's route is redirected to
- * its own route with that state kept.
+ * its own route with that state kept. It shows the header, its action bar
+ * (including Open product discussion), tabs and side widgets, and owns the
+ * dialogs those actions open and the follow-up writes they trigger, such as
+ * the case tags added after a Git issue is filed.
  */
 export default function CsmCaseDetailPage(): JSX.Element {
   // Real router hooks — called unconditionally regardless of `routeOverride`
@@ -446,7 +446,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // tab's `useParams`/`useLocation` would resolve to whatever route is
   // CURRENTLY on-screen, not the case this particular instance represents.
   // The signed-in engineer's platform UUID — the id the watch list's write
-  // side is keyed by — so the Watchers tab can self-subscribe/unsubscribe.
+  // side is keyed by — so the Watchers card (in Details) can self-subscribe/unsubscribe.
   const { user: currentUser } = useCurrentUser();
   // What this user's roles let them do. UX only — the backend 403s the same
   // actions regardless, so hiding a control here is never the enforcement.
@@ -719,7 +719,6 @@ export default function CsmCaseDetailPage(): JSX.Element {
   const {
     data: caseProject,
     isLoading: isCaseProjectLoading,
-    isError: isCaseProjectError,
     refetch: refetchCaseProject,
     isFetching: isFetchingCaseProject,
   } = useGetProject(data?.projectId);
@@ -876,14 +875,26 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // (create); LogTimeCardDialog is rendered once for whichever is set.
   const [editTimeCard, setEditTimeCard] = useState<CsmTimeCard | null>(null);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
-  // Inline error shown inside the Git-issue dialog (e.g. the SN routing 422 /
-  // state 409). Cleared when the dialog opens or a submit is retried.
-  const [githubIssueError, setGithubIssueError] = useState<string | null>(null);
-  // Set on a successful submit so the dialog can show its own "created" view
-  // with a clickable link instead of closing itself immediately.
-  const [githubIssueResult, setGithubIssueResult] =
-    useState<BeCreateCaseGithubIssueResponse | null>(null);
-  const postGithubIssue = usePostCaseGithubIssue();
+  const [linkGitIssueOpen, setLinkGitIssueOpen] = useState(false);
+  // Same query (same key) as the Product discussions card, so react-query shares
+  // the request. The routes exist only when git internals is on, and then the
+  // server writes s_dip / patch itself. Only a succeeded query with a list
+  // (not the 404 -> null "feature off" answer) counts; loading or any other
+  // error falls back to the browser adding them, which is harmless if doubled.
+  const productWorkItems = useCaseProductWorkItems(isAnnouncement ? undefined : data?.id);
+  const serverManagesIssueTags =
+    productWorkItems.isSuccess && productWorkItems.data != null;
+  const gitInternalsOn = productWorkItems.isSuccess && productWorkItems.data != null;
+  // "Link existing discussion…" is offered only while the feature is on for this case.
+  const productDiscussionsFeatureOn = serverManagesIssueTags && canWrite;
+  // The Product discussions tab is hidden once it is known to be unavailable: an
+  // announcement, the feature off (404 -> null) or not an internal caller (403).
+  // While the list is loading it is NOT hidden, so a `?tab=product-discussions`
+  // deep link survives loading.
+  const pdHidden =
+    isAnnouncement ||
+    productWorkItems.data === null ||
+    (productWorkItems.error as { status?: number } | null)?.status === 403;
   const postTimeCard = usePostTimeCard();
   const updateTimeCard = useUpdateTimeCard();
   // Attachment pending delete confirmation (drives the confirm dialog).
@@ -937,8 +948,6 @@ export default function CsmCaseDetailPage(): JSX.Element {
     // a PATCH for the *previous* case's card.
     setEditTimeCard(null);
     setGithubIssueOpen(false);
-    setGithubIssueError(null);
-    setGithubIssueResult(null);
     setPendingDelete(null);
     setPreviewTarget(null);
     setPauseConflict(null);
@@ -979,17 +988,39 @@ export default function CsmCaseDetailPage(): JSX.Element {
     if (
       (isAnnouncement &&
         (activeTab === "related" ||
-          activeTab === "watchers" ||
           activeTab === "sla" ||
           activeTab === "time" ||
           activeTab === "call-requests" ||
           activeTab === "tasks")) ||
       (activeTab === "time" && !canUseTimeCardsAndUpdates) ||
-      (activeTab === "sla" && !canViewSlaTab)
+      (activeTab === "sla" && !canViewSlaTab) ||
+      (activeTab === "product-discussions" && pdHidden)
     ) {
       setActiveTab("activities");
     }
-  }, [isAnnouncement, activeTab, setActiveTab, canUseTimeCardsAndUpdates, canViewSlaTab]);
+  }, [isAnnouncement, activeTab, setActiveTab, canUseTimeCardsAndUpdates, canViewSlaTab, pdHidden]);
+
+  // Watchers used to be a tab. An old `?tab=watchers` link opens Details and
+  // scrolls to the Watchers card, which is the last card there. The raw `tab`
+  // param is read the same way `useQueryParamTabs` reads it (it would fall
+  // back to Activities for an id it does not know).
+  const [scrollToWatchers, setScrollToWatchers] = useState(false);
+  const watchersCardRef = useRef<HTMLDivElement | null>(null);
+  const rawTabParam = new URLSearchParams(location.search).get("tab");
+  useEffect(() => {
+    if (rawTabParam !== "watchers") return;
+    setActiveTab("details");
+    setScrollToWatchers(true);
+  }, [rawTabParam, setActiveTab]);
+  const watchersCardRendered = activeTab === "details" && !!data;
+  useEffect(() => {
+    if (!scrollToWatchers || !watchersCardRendered) return;
+    const el = watchersCardRef.current;
+    if (!el) return;
+    el.scrollIntoView({ block: "start" });
+    el.focus({ preventScroll: true });
+    setScrollToWatchers(false);
+  }, [scrollToWatchers, watchersCardRendered]);
 
   // Twitter-style permalinks: when the URL has a fragment matching an entry id,
   // jump to the Activities tab and hand off to `scrollToFragmentWithRetry`,
@@ -1661,8 +1692,14 @@ export default function CsmCaseDetailPage(): JSX.Element {
       // product and may reject other states we don't otherwise pre-gate, so
       // any backend rejection still surfaces inline in the dialog.
       if (action.secondary === "raise_git_issue") {
-        setGithubIssueError(null);
         setGithubIssueOpen(true);
+        return;
+      }
+
+      // Link an existing product discussion to this case. Offered only while the
+      // product discussions feature is on (CaseActionBar's `showLinkGitIssue`).
+      if (action.secondary === "link_git_issue") {
+        setLinkGitIssueOpen(true);
         return;
       }
 
@@ -1926,7 +1963,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
     [patchCase, showError],
   );
 
-  // Watchers are edited inline in the Watchers tab. Each add or remove goes
+  // Watchers are edited inline in the Watchers card (Details tab). Each add or remove goes
   // as a delta (`addWatchers` / `removeWatchers`), which the backend applies
   // against the list stored at that moment: sending the whole `watchList`
   // instead would overwrite a watcher another engineer added after this page
@@ -2745,12 +2782,14 @@ export default function CsmCaseDetailPage(): JSX.Element {
           >
             <CaseActionBar
               caseDetail={c}
+              gitInternals={gitInternalsOn}
               onAction={onAction}
               closeBlockedReason={closeBlockedReason}
               isPending={patchCase.isPending && !isAcknowledging}
               onAcknowledge={onAcknowledge}
               isAcknowledging={isAcknowledging}
               commentsLoading={isCommentsLoading}
+              showLinkGitIssue={productDiscussionsFeatureOn}
               isAdmin={isAdmin}
             />
           </Box>
@@ -2820,7 +2859,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
 
       <Box className="csm-print-hide" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tabs
-          value={activeTab}
+          value={activeTab === "product-discussions" && pdHidden ? false : activeTab}
           onChange={(_, v) => setActiveTab(v as CaseTabId)}
           variant="scrollable"
           scrollButtons="auto"
@@ -2830,9 +2869,9 @@ export default function CsmCaseDetailPage(): JSX.Element {
               !t.hidden &&
               (t.id !== "time" || canUseTimeCardsAndUpdates) &&
               (t.id !== "sla" || canViewSlaTab) &&
+              (t.id !== "product-discussions" || !pdHidden) &&
               (!isAnnouncement ||
                 (t.id !== "related" &&
-                  t.id !== "watchers" &&
                   t.id !== "sla" &&
                   t.id !== "time" &&
                   t.id !== "call-requests")),
@@ -2842,11 +2881,12 @@ export default function CsmCaseDetailPage(): JSX.Element {
             // hand. "related" sums linkedChangeRequests + linkedServiceRequests
             // (both already present on `c`) plus linkedIncidents' own total,
             // fetched unconditionally above (see that hook call's comment) so
-            // its widget's tab mount doesn't refetch. ChildCasesWidget is
+            // its widget's tab mount doesn't refetch. The Product discussions
+            // tab counts its own list, also fetched at page level. ChildCasesWidget is
             // still excluded since nothing above already fetches it.
             const count =
-              t.id === "watchers"
-                ? c.watchers.length
+              t.id === "product-discussions"
+                ? productWorkItems.data?.length
                 : t.id === "sla"
                   ? slaList?.count
                   : t.id === "escalation"
@@ -3183,6 +3223,32 @@ export default function CsmCaseDetailPage(): JSX.Element {
             onRemove={isClosed || !canWrite ? undefined : (t) => onRemoveTag(t.id)}
             removingId={removeTag.isPending ? removeTag.variables : null}
           />
+          {/* Announcements never had watchers (they had no Watchers tab either). */}
+          {!isAnnouncement && (
+          <Box ref={watchersCardRef} id="case-watchers" tabIndex={-1} sx={{ outline: "none" }}>
+            <WatchersWidget
+              entityKind="case"
+              watchers={c.watchers}
+              showCount
+              onChange={canWrite ? onChangeWatchers : undefined}
+              isSaving={patchCase.isPending}
+              onRefresh={() => void refetchCaseDetail()}
+              isRefreshing={isFetchingCaseDetail}
+              refreshedAt={caseDetailUpdatedAt}
+              currentUserId={currentUser?.id}
+              // The account manager / technical owner are also auto-added to a
+              // case's watch list, but that data isn't on this response (see
+              // detailFromBeCase's account-ref comment) — only the assignee
+              // check is expressible without a new fetch, so Unfollow stays
+              // available to an AM/TO watcher until that's plumbed through.
+              autoWatchingReason={
+                c.assigneeIsMe
+                  ? "You're on this case's watch list as its assigned engineer."
+                  : undefined
+              }
+            />
+          </Box>
+          )}
         </Box>
       )}
 
@@ -3296,34 +3362,23 @@ export default function CsmCaseDetailPage(): JSX.Element {
         </Box>
       )}
 
-      {activeTab === "watchers" && (
-        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "1fr" }}>
-          {/* Watchers list — moved off the (single-line) overview Cell so a
-              long watch list has room to wrap as chips, and given its own
-              tab (split out of "Linked Items") since it's not actually a
-              linked record. Add/remove are inline here (no separate dialog);
-              "Manage watchers…" in the action bar just jumps to this tab. */}
-          <WatchersWidget
-            entityKind="case"
-            watchers={c.watchers}
-            onChange={canWrite ? onChangeWatchers : undefined}
-            isSaving={patchCase.isPending}
-            onRefresh={() => void refetchCaseDetail()}
-            isRefreshing={isFetchingCaseDetail}
-            refreshedAt={caseDetailUpdatedAt}
-            currentUserId={currentUser?.id}
-            // The account manager / technical owner are also auto-added to a
-            // case's watch list, but that data isn't on this response (see
-            // detailFromBeCase's account-ref comment) — only the assignee
-            // check is expressible without a new fetch, so Unfollow stays
-            // available to an AM/TO watcher until that's plumbed through.
-            autoWatchingReason={
-              c.assigneeIsMe
-                ? "You're on this case's watch list as its assigned engineer."
-                : undefined
-            }
-          />
-        </Box>
+      {activeTab === "product-discussions" && !pdHidden && (
+        <CaseProductDiscussionsTab
+          key={c.id}
+          caseId={c.id}
+          caseNumber={c.caseNumber}
+          productName={c.productCatalogueName || c.product}
+          canWrite={canWrite && !isClosed}
+          readOnlyReason={
+            isClosed
+              ? "This case is closed — it's read-only."
+              : !canWrite
+                ? "You have read-only access."
+                : null
+          }
+          raiseDisabledReason={raiseProductDiscussionDisabledReason(c, { gitInternals: gitInternalsOn })}
+          onRaise={() => setGithubIssueOpen(true)}
+        />
       )}
 
       {activeTab === "sla" && canViewSlaTab && caseId && (
@@ -3710,76 +3765,21 @@ export default function CsmCaseDetailPage(): JSX.Element {
         />
       )}
 
-      {githubIssueOpen && (
-        <CreateGithubIssueDialog
-          open={githubIssueOpen}
-          submitting={postGithubIssue.isPending}
-          error={githubIssueError}
-          createdIssue={githubIssueResult}
-          defaultUpdateLevel={c.productContext.updateLevel}
-          defaultMigration={isMigrationEngagement(c)}
-          showRepoField={isCloudSupportSubscription(caseProject?.subscriptionType)}
+      {linkGitIssueOpen && (
+        <LinkProductDiscussionDialog
+          caseId={c.id}
+          caseNumber={c.caseNumber}
           productName={c.productCatalogueName || c.product}
-          onboardingInProgress={caseProject?.onboardingStatus === "In-Progress"}
-          projectStatusPending={Boolean(c.projectId) && caseProject === undefined && !isCaseProjectError}
-          projectStatusFailed={Boolean(c.projectId) && isCaseProjectError}
-          onRetryProjectStatus={() => {
-            void refetchCaseProject();
-          }}
-          onClose={() => {
-            setGithubIssueOpen(false);
-            setGithubIssueError(null);
-            setGithubIssueResult(null);
-          }}
-          onOpenConfirm={() => setGithubIssueError(null)}
-          onSubmit={(payload) => {
-            setGithubIssueError(null);
-            postGithubIssue.mutate(
-              { caseId: c.id, ...payload },
-              {
-                onSuccess: (res) => {
-                  // Dialog shows its own "created" view with a clickable
-                  // link (see createdIssue) instead of closing immediately —
-                  // still switch to the activities feed in the background so
-                  // the SN-written work-note entry is visible once they're
-                  // done reading the confirmation.
-                  setActiveTab("activities");
-                  setGithubIssueResult(res);
-                  const tagLabels = githubIssueCaseTags(payload);
-                  // Each mutateAsync promise is handled on its own. Per-call
-                  // callbacks on mutate are replaced by the next call.
-                  void Promise.all(
-                    tagLabels.map(async (label) => {
-                      try {
-                        await addTag.mutateAsync(label);
-                      } catch (err) {
-                        showError(
-                          `The GitHub issue was created, but the case tag "${label}" could not be added.`,
-                          err,
-                        );
-                      }
-                    }),
-                  );
-                },
-                onError: (err) => {
-                  // Surface the backend's own message on 4xx (invalid state,
-                  // product not routable) inline in the dialog; fall back to a
-                  // generic banner for 5xx.
-                  if (
-                    err instanceof BackendApiError &&
-                    err.status < 500 &&
-                    err.message
-                  ) {
-                    setGithubIssueError(err.message);
-                  } else {
-                    showError("Could not raise the Git issue.", err);
-                  }
-                },
-              },
-            );
-          }}
+          onClose={() => setLinkGitIssueOpen(false)}
         />
       )}
+
+      <RaiseProductDiscussionDialog
+        caseId={c.id}
+        open={githubIssueOpen}
+        onClose={() => setGithubIssueOpen(false)}
+        onRaised={() => setActiveTab("activities")}
+      />
 
       <Dialog
         open={!!pendingDelete}

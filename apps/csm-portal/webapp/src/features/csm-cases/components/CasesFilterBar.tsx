@@ -52,8 +52,9 @@ import type {
   BeCaseWorkState,
   BeEngagementType,
 } from "@api/backend/types";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import {
-  ALL_CASE_TYPES,
+  filterableCaseTypes,
   CASE_TYPE_LABEL,
 } from "@features/csm-cases/utils/caseType";
 import AsyncProjectMultiSelect from "@features/csm-cases/components/AsyncProjectMultiSelect";
@@ -225,7 +226,7 @@ interface CasesFilterBarProps {
   /** Hide the case-type control when the surrounding view locks the type. */
   hideTypeFilter?: boolean;
   /**
-   * Label for the case-type control. Defaults to "Case type"; a view that
+   * Label for the case-type control. Defaults to "Type" (or "Case type" while git internals is off); a view that
    * mixes every record type under a broader umbrella term (e.g. a project's
    * Work items tab, which spans cases/service requests/security reports/
    * engagements/announcements) can override it to "Work item type" so the
@@ -509,7 +510,7 @@ export default function CasesFilterBar({
   hideOnboardingStatusFilter = false,
   hideCreTeamFilter = false,
   hideSreTeamFilter = false,
-  typeFilterLabel = "Case type",
+  typeFilterLabel,
   hideProjectFilter = false,
   showEngagementTypeFilter = false,
 }: CasesFilterBarProps): JSX.Element {
@@ -669,7 +670,7 @@ export default function CasesFilterBar({
   const severityOptions = SEVERITY_OPTIONS;
   const stateOptions = STATE_OPTIONS;
   const caseTypeOptions = useMemo(
-    () => ALL_CASE_TYPES.map((t) => ({ value: t, label: CASE_TYPE_LABEL[t] })),
+    () => filterableCaseTypes().map((t) => ({ value: t, label: CASE_TYPE_LABEL[t] })),
     [],
   );
   const engagementTypeOptions = ENGAGEMENT_TYPE_OPTIONS;
@@ -909,7 +910,7 @@ export default function CasesFilterBar({
               <Grid size={{ xs: 12, sm: 6, md: 4, lg: 2 }}>
                 <MultiSelectField
                   id="cases-filter-type"
-                  label={typeFilterLabel}
+                  label={typeFilterLabel ?? (isGitInternalsEnabled() ? "Type" : "Case type")}
                   values={filters.caseTypes}
                   options={caseTypeOptions}
                   onChange={(next) => handleSimpleFieldChange({ ...filters, caseTypes: next })}

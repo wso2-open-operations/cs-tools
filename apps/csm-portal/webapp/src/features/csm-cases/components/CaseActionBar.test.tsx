@@ -447,14 +447,14 @@ describe("CaseActionBar — Create incident from case / Create service request (
   });
 });
 
-describe("CaseActionBar — Raise internal Git issue is blocked on a closed case", () => {
+describe("CaseActionBar — Open product discussion is blocked on a closed case", () => {
   it("disables the menu item once the case is closed", () => {
     const onAction = vi.fn();
     render(
       <CaseActionBar caseDetail={caseInState("closed", [])} onAction={onAction} />,
     );
     fireEvent.click(screen.getByRole("button", { name: /more/i }));
-    const item = screen.getByRole("menuitem", { name: /raise internal git issue/i });
+    const item = screen.getByRole("menuitem", { name: /open product discussion/i });
     expect(item).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(item);
     expect(onAction).not.toHaveBeenCalled();
@@ -469,10 +469,38 @@ describe("CaseActionBar — Raise internal Git issue is blocked on a closed case
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /more/i }));
-    const item = screen.getByRole("menuitem", { name: /raise internal git issue/i });
+    const item = screen.getByRole("menuitem", { name: /open product discussion/i });
     expect(item).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(item);
     expect(onAction).toHaveBeenCalledWith({ secondary: "raise_git_issue" });
+  });
+
+  it("with git internals on, enables it only for Work in progress + Ongoing", () => {
+    const first = render(
+      <CaseActionBar
+        gitInternals
+        caseDetail={{ ...caseInState("work_in_progress", ["awaiting_info"]), workState: "paused" }}
+        onAction={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /more/i }));
+    expect(screen.getByRole("menuitem", { name: /open product discussion/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    first.unmount();
+    render(
+      <CaseActionBar
+        gitInternals
+        caseDetail={{ ...caseInState("work_in_progress", ["awaiting_info"]), workState: "ongoing" }}
+        onAction={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /more/i }));
+    expect(screen.getByRole("menuitem", { name: /open product discussion/i })).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   // SN's own gate (CaseGithubIssueUtils.isCaseActionable) does not include
@@ -487,7 +515,7 @@ describe("CaseActionBar — Raise internal Git issue is blocked on a closed case
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /more/i }));
-    const item = screen.getByRole("menuitem", { name: /raise internal git issue/i });
+    const item = screen.getByRole("menuitem", { name: /open product discussion/i });
     expect(item).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(item);
     expect(onAction).not.toHaveBeenCalled();
@@ -925,6 +953,75 @@ describe("CaseActionBar — Provide / Recall workaround", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /more/i }));
     const item = screen.getByRole("menuitem", { name: /provide workaround/i });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(item);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("CaseActionBar — Link existing discussion", () => {
+  it("is not offered without showLinkGitIssue", () => {
+    render(
+      <CaseActionBar caseDetail={caseInState("waiting_on_wso2", [])} onAction={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /more/i }));
+    expect(screen.queryByRole("menuitem", { name: /link existing discussion/i })).not.toBeInTheDocument();
+  });
+
+  it("is offered and fires its action with showLinkGitIssue", () => {
+    const onAction = vi.fn();
+    render(
+      <CaseActionBar
+        caseDetail={caseInState("waiting_on_wso2", [])}
+        onAction={onAction}
+        showLinkGitIssue
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /more/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /link existing discussion/i }));
+    expect(onAction).toHaveBeenCalledWith({ secondary: "link_git_issue" });
+  });
+
+  /** The menu's direct children (items, tooltip wrappers, divider Boxes) and where an item sits among them. */
+  function menuChildren(item: HTMLElement) {
+    const list = item.closest("ul") as HTMLElement;
+    const children = Array.from(list.children) as HTMLElement[];
+    const indexOf = (el: HTMLElement) => children.findIndex((c) => c === el || c.contains(el));
+    const isDivider = (c: HTMLElement) => c.querySelector('[role="menuitem"]') === null && c.getAttribute("role") !== "menuitem";
+    return { children, indexOf, isDivider };
+  }
+
+  it("sits right after Open product discussion with no divider between them, and one divider after the pair", () => {
+    render(
+      <CaseActionBar caseDetail={caseInState("waiting_on_wso2", [])} onAction={vi.fn()} showLinkGitIssue />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /more/i }));
+    const open = screen.getByRole("menuitem", { name: /open product discussion/i });
+    const link = screen.getByRole("menuitem", { name: /link existing discussion/i });
+    const { children, indexOf, isDivider } = menuChildren(open);
+    // A divider is a bordered Box sibling rendered after its item (not a role=separator).
+    expect(indexOf(link)).toBe(indexOf(open) + 1);
+    expect(isDivider(children[indexOf(link) + 1])).toBe(true);
+    expect(children[indexOf(link) + 2].contains(screen.getByRole("menuitem", { name: /request update/i }))).toBe(true);
+  });
+
+  it("keeps a single divider after Open product discussion when Link is not offered", () => {
+    render(
+      <CaseActionBar caseDetail={caseInState("waiting_on_wso2", [])} onAction={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /more/i }));
+    const open = screen.getByRole("menuitem", { name: /open product discussion/i });
+    const { children, indexOf, isDivider } = menuChildren(open);
+    expect(isDivider(children[indexOf(open) + 1])).toBe(true);
+  });
+
+  it("is disabled on a closed case", () => {
+    const onAction = vi.fn();
+    render(
+      <CaseActionBar caseDetail={caseInState("closed", [])} onAction={onAction} showLinkGitIssue />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /more/i }));
+    const item = screen.getByRole("menuitem", { name: /link existing discussion/i });
     expect(item).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(item);
     expect(onAction).not.toHaveBeenCalled();

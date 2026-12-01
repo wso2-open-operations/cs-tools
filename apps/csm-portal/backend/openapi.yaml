@@ -15,7 +15,7 @@ info:
     | `time_cards_and_updates` | every `/time-cards` route and `GET /updates/product-update-levels`, `POST /updates/levels/search` | cs-engineer, time-card-approver, admin |
     | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state` (approve/reject) | time-card-approver, admin |
     | `escalate` | `POST /cases/{id}/escalations` | cs_engineer, escalator, admin (de-escalating also requires being one of the case's ABT team leads) |
-    | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content` | attachment-downloader, cs-engineer, admin |
+    | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content`, `GET /product-work-items/{id}/github-assets` | attachment-downloader, cs-engineer, admin |
     | `create_work_note` | `POST /cases/{id}/comments` with `type=work_note` (internal note) — and nothing else | worknote-creator, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
     | `write` | every other `POST`/`PATCH`/`DELETE`, including incident and change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
@@ -7247,7 +7247,14 @@ paths:
     post:
       summary: Create a GitHub issue from a case.
       description: |
-        By default the request is forwarded to the entity service (ServiceNow data source only).
+        With `GIT_INTERNALS_ENABLED=true` the request is forwarded to the entity service's
+        product-work-items endpoint, which builds the issue body and labels, writes the work note
+        and, for a Type/Patch issue, the `patch` case tag. The response then also carries `kind`
+        (`PRODUCT_DISCUSSION` or `UNTRACKED_PATCH`) and `workItem` (null for a patch), and a replay of
+        an earlier identical request answers 201 as well. A 400 or 409 carries the reason in
+        `message`.
+
+        Otherwise, by default the request is forwarded to the entity service (ServiceNow data source only).
         When the backend is configured with an engineering entity service, the issue is filed
         through it. The repository and product label are resolved from the case product via
         product_repo_mapping (`GET /products/github-repo`). A product with no mapping returns
@@ -7257,6 +7264,21 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Only used when `GIT_INTERNALS_ENABLED=true`: 1 to 200 printable characters naming this
+            request. Repeating the request with the same key never files a second issue. When
+            absent, the backend derives the key from the signed-in user, the case id and the
+            validated request body, so an identical repeat of the request (same user, case and
+            fields) replays the first result (201 with the first issue) instead of filing a second
+            issue; filing a second identical issue requires a different Idempotency-Key or a
+            changed title or description.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: id
           in: path
           required: true
@@ -7301,6 +7323,174 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: >-
+            Only with GIT_INTERNALS_ENABLED=true: the request conflicts with the current state
+            (an identical request is still in progress, the Idempotency-Key was reused with a
+            different body, or the case state does not allow it). The reason is in `message`,
+            with `errorCode` when the entity service gives one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request entity too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "422":
+          description: >-
+            Only with GIT_INTERNALS_ENABLED=true: the entity service could not process the
+            request; the reason is in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: >-
+            The entity service or GitHub is unavailable (upstream 502/503/504); retry with the
+            same Idempotency-Key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /cases/{id}/product-work-items:
+    get:
+      summary: List the product discussions linked to a case.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. Untracked patches (Type/Patch issues) are not listed.
+        Every issue carries `sla` (the RESOLUTION clock: P1 24 h CS 24x7, P2 24 h CS 12x5 IST, P3 60 h CS 12x5 IST; P0 has none, so `sla.state` is `NONE` for P0), `responseSla` (the acknowledgement/response clock, always present, same shape as `sla`, `state` `NONE` when the issue has no response clock: P0 "Product Discussion P0 Response" 1 h CS 24x7; P1-P3 "Product Discussion Pn Acknowledgement" 8 h CS 24x7 / 12 h CS 12x5 IST / 12 h CS 12x5 IST; met by the first comment written on GitHub by a non-bot login) and `nonStandardColumn`. `priority` is P0, P1, P2 or P3 (an unrecognised label is kept as written); a Feature Request has no priority, so both clocks are `NONE`. `sla` has `state` (`NONE` no clock: no priority or not measured, numbers 0 and `pausedSince`, `policyName`, `schedule` null; `OK`; `AT_RISK` at 75% or more consumed; `PAUSED` waiting on CS, the clock is paused; `MET`; `BREACHED`), `budgetSeconds`, `consumedSeconds`, `remainingSeconds`, `percentage`, `running`, `pausedSince`, `priority`, `policyName` and `schedule`. `nonStandardColumn` is true when the issue sits in a board column outside the standard set (`boardStatus` OTHER, the column name in `boardStatusRaw`).
+        Also, every issue carries `linkedCases` (the active links, the originating case first, each `{id, number, linkSource, linkedOn, originating}`) and `resolvedOrClosed`; `case`, `linkSource` and `linkedOn` are the originating link.
+      operationId: listCaseProductWorkItems
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the case.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The linked product discussions, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /cases/{id}/product-work-items/links:
+    post:
+      summary: Link a product discussion to a case.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. The body gives exactly one of `workItemId`, or `owner`, `repository` and
+        `issueNumber`. An issue may be linked to many cases. Answers 201 when a link was created (a work note on the case is written and one GitHub comment naming the case number is queued) and 200 when the case was already linked (nothing is written). A 409 carries
+        `errorCode` `case_closed`, `issue_resolved`, `link_inactive` or `request_in_progress` with the reason in `message`. A patch issue, a pull request or an unmapped repository is a 400 with the reason in `message`.
+      operationId: linkCaseProductWorkItem
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the case.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductWorkItemPassthrough'
+      responses:
+        "200":
+          description: The case was already linked. The product discussion summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "201":
+          description: A link was created. The product discussion summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request, or the issue cannot be linked (a patch issue, a pull request, or a repository not in the product mapping); the reason is in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict. The message carries the reason and `errorCode` its stable name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "413":
           description: Request entity too large.
           content:
@@ -7309,6 +7499,839 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /cases/{id}/product-work-items/{workItemId}/link:
+    delete:
+      summary: Unlink a product discussion from a case.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. The link of the case the issue was raised from is refused with 409 `errorCode` `originating_link`. Otherwise a work note is written on the case and nothing is posted to GitHub. The product discussion appears among the unmatched issues of
+        POST /product-work-items/search only when no active link remains.
+      operationId: unlinkCaseProductWorkItem
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the case.
+          schema:
+            type: string
+            format: uuid
+        - name: workItemId
+          in: path
+          required: true
+          description: UUID of the product discussion work item.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Unlinked. No response body.
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict. The message carries the reason and `errorCode` its stable name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/{id}:
+    get:
+      summary: Get one product discussion with its status history and pending comments.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. Raw base64 inline images in the response (the `pendingComments` bodies) are redacted for a caller
+        without the attachment download permission. The GitHub issue body and conversation are not part of this response; read them with `GET /product-work-items/{id}/content`.
+        The issue carries `sla`, `responseSla` and `nonStandardColumn` as in `GET /cases/{id}/product-work-items`.
+        It carries `pendingComments[]` (comments written in the portal and not yet on GitHub, each `{commandId, body, author, createdOn, status}` with `status` one of `PENDING`, `FAILED` or `CANCELLED`); their bodies are redacted for a caller without the attachment download permission.
+        Each entry of `commands[]` may carry `githubCommentId` (number, optional: the GitHub comment the command produced or targets). There is no `commentId` on a command.
+        Also, every issue carries `linkedCases` (the active links, the originating case first, each `{id, number, linkSource, linkedOn, originating}`) and `resolvedOrClosed`; `case`, `linkSource` and `linkedOn` are the originating link.
+      operationId: getProductWorkItem
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the product discussion work item.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The product discussion.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/{id}/content:
+    get:
+      summary: Get the GitHub issue body and conversation of a product discussion, read live from GitHub.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). Needs the same permission as `GET /product-work-items/{id}`; the entity service re-checks that the caller is internal.
+        The body is passed through from the entity service. Raw base64 inline images in `description` and in every `conversation[].body` are redacted for a caller without the attachment download permission.
+        When GitHub cannot be reached the entity service answers 503; the backend passes the 503 through and forwards the upstream `Retry-After` header when it is a whole number of seconds (0 or more; a value above 3600 is sent as 3600) and omits it otherwise. A 409 means the discussion's link is not active.
+        Errors from the entity service pass through with their `errorCode` (see `ErrorPayload`) on three statuses: 404 `github_issue_not_found` (the issue no longer exists on GitHub), 409 `link_not_active` (the discussion's GitHub link is not active; `message` names the link state) and 503 `github_unavailable`. A 404 or 503 carries a fixed `message`; a 409 carries the upstream `message` only when it is a proper error envelope. Any other status keeps the generic message and no `errorCode`.
+      operationId: getProductWorkItemContent
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the product discussion work item.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The issue body and conversation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemContent'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found. `errorCode` `github_issue_not_found` when the issue no longer exists on GitHub; without it, the discussion itself was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The discussion's GitHub link is not active (`errorCode` `link_not_active`; `message` names the link state).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: GitHub or the upstream is unavailable (`errorCode` `github_unavailable` when the entity service names it).
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, when the entity service sent one.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/{id}/github-assets:
+    get:
+      summary: Stream one GitHub-hosted asset (image, video, file) of a product discussion.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404).
+        Needs the `download_attachment` permission. The entity service re-checks that the caller is internal and that the
+        `url` occurs in the discussion's description or comments (else 404); the owner and repository of a
+        `github.com/<owner>/<repo>/assets/...` URL must be the discussion's.
+        The `url` must be one of: `https://github.com/user-attachments/assets/<uuid>`,
+        `https://github.com/<owner>/<repo>/assets/<digits>/<uuid>`,
+        `https://private-user-images.githubusercontent.com/<digits>/<digits>-<uuid>.<ext>` (signed; a query string is allowed) or
+        `https://user-images.githubusercontent.com/<digits>/<digits>-<uuid>.<ext>`: https only, no userinfo or port, at most
+        2048 characters. `/files/` URLs and anything else are refused with 400, before any upstream call. The `url` is never logged.
+        Assets over 25 MB (26214400 bytes) are refused with 413 before any body is written.
+        Response headers: `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`,
+        `Cache-Control: private, max-age=3600`, and `Content-Length` when known. Only `image/png`, `image/jpeg`,
+        `image/gif` and `image/webp` (the upstream media type, lowercased, parameters dropped) are sent with their own
+        `Content-Type` and `Content-Disposition: inline`; anything else (SVG, video, HTML, unknown) is sent as
+        `application/octet-stream` with `Content-Disposition: attachment; filename=...` (sanitised).
+      operationId: getProductWorkItemGitHubAsset
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the product discussion work item.
+          schema:
+            type: string
+            format: uuid
+        - name: url
+          in: query
+          required: true
+          description: The GitHub asset URL, as it appears in the discussion (URL-encoded).
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: The asset bytes.
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Invalid id, or the url is not a supported GitHub asset URL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (no download permission, or not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found (discussion not visible, or the url is not in it).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The asset is larger than 25 MB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: Too many requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/search:
+    post:
+      summary: Search product discussions.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. The body is one JSON object of filters (it may be empty); the entity
+        service validates them.
+
+        Filters (under `filters`, with `pagination` `limit` and `offset`): `boardStatuses` (array of normalised board statuses, for example `["WAITING_ON_CS"]`); `mine` (boolean: issues the signed-in user opened, or whose case is assigned to them; `true` without a resolvable user is a 400); `sort` (`created`, the default and newest first; `pausedSince`, oldest pause first and the default when `mine` is true; `slaPercentage`, highest first). Each returned issue carries `sla`, `responseSla` and `nonStandardColumn` as in `GET /cases/{id}/product-work-items`.
+        Also, every issue carries `linkedCases` (the active links, the originating case first, each `{id, number, linkSource, linkedOn, originating}`) and `resolvedOrClosed`; `case`, `linkSource` and `linkedOn` are the originating link. Each issue is returned once whatever its number of linked cases, and the `caseId` filter matches any linked case.
+      operationId: searchProductWorkItems
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductWorkItemPassthrough'
+      responses:
+        "200":
+          description: A page of product discussions, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request entity too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/dashboard:
+    get:
+      summary: Product discussion dashboard (cs_lead and admin).
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). Needs the `cs_lead` or `admin` role (`cs_lead` grants nothing else, not even viewing); anyone else gets 403. The entity service re-checks that the caller is internal.
+
+        Forwards only `from`, `to`, `bucket` and `products` to the entity service and returns its aggregate as is: totals, a per-bucket trend, per-product counts, waiting-on-CS ageing, cases blocked by open product discussions (every linked case of an issue is listed), and the breached open issues. Each item carries `linkedCases` (`[{id, number}]`), and each issue is counted once whatever its number of linked cases. Counts are over the filtered products; the open and waiting counts are as of the time of the call, while the opened, resolved and SLA outcome counts and the trend use the period. Not cached.
+      operationId: getProductDiscussionDashboard
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: Period start, `YYYY-MM-DD`. Defaults to the Monday 12 weeks before the Monday of the current week (Asia/Kolkata).
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Period end (exclusive), `YYYY-MM-DD`. Must be after `from`; the range is at most 400 days. Defaults to tomorrow (Asia/Kolkata).
+          schema:
+            type: string
+            format: date
+        - name: bucket
+          in: query
+          required: false
+          description: Trend bucket size; weeks start on Monday. Defaults to `week`.
+          schema:
+            type: string
+            enum: [week, month]
+        - name: products
+          in: query
+          required: false
+          description: Comma-separated product names (case-insensitive); the literal `Unmapped` selects issues with no product. Empty means all.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The dashboard, as the entity service built it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: An invalid `from`, `to`, `bucket` or `products` value; the message names it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (needs the `cs_lead` or `admin` role, and an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/{id}/comments:
+    post:
+      summary: Add a portal comment to a product discussion.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. The body is `{"body":"text"}` (1 to 60000 characters after trimming). Answers `{pendingComment, command}` (`pendingComment` is optional and absent when the command has none). 409 `link_inactive` or `discussion_closed` (the issue is closed). Stored issue state is not changed by this call; it changes when GitHub confirms. A 409 carries the reason in `message` and its stable name in `errorCode`.
+      operationId: commentProductWorkItem
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the product discussion.
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional, 1 to 200 printable characters. A repeat with the same key on the same item returns the first command (200 instead of 202).
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductWorkItemPassthrough'
+      responses:
+        "200":
+          description: A repeat of an earlier request with the same Idempotency-Key; the first result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "202":
+          description: Accepted. The command is queued for delivery to GitHub.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict. The message carries the reason and `errorCode` its stable name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request entity too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/{id}/board-status:
+    post:
+      summary: Move a product discussion from Waiting on CS to Waiting on Product Team.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. The body is `{"status":"WAITING_ON_PRODUCT_TEAM"}`; any other value is a 400 `unsupported_status`. Answers `{command}`. 409 `not_waiting_on_cs`, `command_pending`, `link_inactive` or `no_tracking_board`. Stored issue state is not changed by this call; it changes when GitHub confirms. A 409 carries the reason in `message` and its stable name in `errorCode`.
+      operationId: setProductWorkItemBoardStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the product discussion.
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional, 1 to 200 printable characters. A repeat with the same key on the same item returns the first command (200 instead of 202).
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductWorkItemPassthrough'
+      responses:
+        "200":
+          description: A repeat of an earlier request with the same Idempotency-Key; the first result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "202":
+          description: Accepted. The command is queued for delivery to GitHub.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict. The message carries the reason and `errorCode` its stable name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request entity too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /product-work-items/{id}/close:
+    post:
+      summary: Close a product discussion on GitHub.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. The body is `{}` (may be omitted). Answers `{command}`; a SET_STATE command carries `targetState` (`CLOSED` here). 409 `already_closed`, `command_pending` or `link_inactive`. Stored issue state is not changed by this call; it changes when GitHub confirms. A 409 carries the reason in `message` and its stable name in `errorCode`.
+      operationId: closeProductWorkItem
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the product discussion.
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional, 1 to 200 printable characters. A repeat with the same key on the same item returns the first command (200 instead of 202).
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductWorkItemPassthrough'
+      responses:
+        "200":
+          description: A repeat of an earlier request with the same Idempotency-Key; the first result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "202":
+          description: Accepted. The command is queued for delivery to GitHub.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict. The message carries the reason and `errorCode` its stable name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request entity too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /product-work-items/{id}/commands/{commandId}/retry:
+    post:
+      summary: Retry a failed write-back command.
+      description: |
+        Registered only when the backend runs with `GIT_INTERNALS_ENABLED=true`; otherwise the path does not exist (404). The entity service re-checks that the caller is internal. The body is `{}` (may be omitted). Answers `{command}`. 409 `not_failed`, or the refusals of the original action. Stored issue state is not changed by this call; it changes when GitHub confirms. A 409 carries the reason in `message` and its stable name in `errorCode`.
+      operationId: retryProductWorkItemCommand
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the product discussion.
+          schema:
+            type: string
+            format: uuid
+        - name: commandId
+          in: path
+          required: true
+          description: UUID of the failed command.
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional, 1 to 200 printable characters. A repeat with the same key on the same item returns the first command (200 instead of 202).
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductWorkItemPassthrough'
+      responses:
+        "200":
+          description: A repeat of an earlier request with the same Idempotency-Key; the first result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "202":
+          description: Accepted. The command is queued for delivery to GitHub.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductWorkItemPassthrough'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (not an internal caller).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict. The message carries the reason and `errorCode` its stable name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request entity too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Upstream unavailable.
           content:
             application/json:
               schema:
@@ -23285,7 +24308,9 @@ components:
         field with an incompatible op, is rejected with a validation error.
 
         - **type** (in): case type, one of case/service_request/
-          security_report_analysis/announcement/engagement.
+          security_report_analysis/announcement/engagement, or
+          product_discussion (search only, internal callers only; its state
+          is open or closed).
         - **state** (in / notIn): one of open/work_in_progress/
           waiting_on_wso2/awaiting_info/reopened/solution_proposed/closed. in
           matches cases in any of the given states; notIn matches cases in
@@ -23848,6 +24873,7 @@ components:
             - case_feedback
             - plg_organization
             - plg_registration
+            - product_discussion
           description: >
             Which resource's /search endpoint this widget's filters target.
             service_request, security_report_analysis, announcement and
@@ -23864,7 +24890,11 @@ components:
             searched with POST /plg/organizations/search, which only PLG
             users may call. plg_registration is PLG registrations (one per
             organisation and product), searched with POST
-            /plg/registrations/search, PLG users only as well.
+            /plg/registrations/search, PLG users only as well. product_discussion
+            is product discussions (internal GitHub issues linked to support
+            cases), searched with POST /product-work-items/search; only the
+            count and list shapes apply, and it is not offered to generated
+            dashboards.
         shape:
           type: string
           enum:
@@ -24923,11 +25953,17 @@ components:
           type: array
           items:
             type: string
-            enum: [viewer, escalator, attachment_downloader, cs_engineer, usage_metrics_viewer, timecard_approver, dashboard_designer, onboarding_lead, product_catalog_manager, admin]
+            enum: [viewer, escalator, attachment_downloader, cs_engineer, usage_metrics_viewer, timecard_approver, dashboard_designer, onboarding_lead, product_catalog_manager, cs_lead, admin]
           description: >
             The portal roles the caller holds, decided from the roles on their token. A caller can
             hold several. Always present; empty when they hold none. This is not the entity
             service's own role data, which is no longer returned here.
+        gitInternalsEnabled:
+          type: boolean
+          description: >
+            Whether git internals (product discussions) is on for this backend
+            (`GIT_INTERNALS_ENABLED`). Always present. The webapp shows the product discussion
+            dashboard page and the "Product discussion" type filter from this value.
         phoneNumber:
           type: string
           description: >
@@ -29063,12 +30099,16 @@ components:
           description: >
             GitHub label for the issue type: Type/Discussion (filed with Type/Incident and the
             priority label), Type/Feature (filed with Type/Feature, no priority label) or
-            Type/Patch (filed with Type/Patch and patch, no priority label). Fields of the other
+            Type/Patch (filed with Type/Patch, no priority label). Fields of the other
             types are ignored: a Feature Request's priority, justification, reproducing steps,
             hotfix, regression and related internal issues; a Patch's priority, justification,
             related internal issues, business use case and related Git issues; and a
             Discussion's business use case and related Git issues. The dialog
             sends updateLevel "-" with a Feature Request.
+            On the git-internals path (GIT_INTERNALS_ENABLED=true) the six optional fields
+            priorityJustification, reproducingSteps, hotFixReason, relatedInternalIssues,
+            businessUseCase and relatedGitIssues are forwarded to the entity service, which writes
+            them into the issue; an unknown hotFixReason is a 400 on every path.
         priorityLevel:
           type: string
           description: GitHub priority label for a Discussion, per the Internal Issue Handling Policy. Sent as Priority/Immediate(P0), Priority/High(P1), Priority/Medium(P2) or Priority/Low(P3). Bare Priority/Immediate (etc.) is rewritten to the (Pn) form; any other value is applied as sent. Discussion also gets Type/Incident.
@@ -29097,7 +30137,72 @@ components:
           description: Related Git issues of a Feature Request, written to the issue body under "Related Git Issue(s) :".
         onboardingInProgress:
           type: boolean
-          description: The case's project is onboarding. Adds Onboarding/affected.
+          description: The case's project is onboarding. Adds Affected/Onboarding.
+
+    ProductWorkItemContent:
+      type: object
+      description: The GitHub issue body and conversation of a product discussion, read live from GitHub and passed through from the entity service.
+      properties:
+        description:
+          type: string
+          nullable: true
+          description: The issue body as markdown (untrusted text).
+        descriptionEditedOn:
+          type: string
+          format: date-time
+          nullable: true
+        issueInfo:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: The footer fields parsed from the issue body (product, updateLevel, wso2CaseId, caseNumber, publicGitIssue, abtTeam, openedBy).
+        conversation:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductWorkItemContentComment'
+        conversationTotal:
+          type: integer
+        conversationTruncated:
+          type: boolean
+        fetchedOn:
+          type: string
+          format: date-time
+        stale:
+          type: boolean
+
+    ProductWorkItemContentComment:
+      type: object
+      properties:
+        githubCommentId:
+          type: integer
+          format: int64
+        body:
+          type: string
+        createdOn:
+          type: string
+          format: date-time
+        lastEditedOn:
+          type: string
+          format: date-time
+          nullable: true
+        origin:
+          type: string
+          enum: [PORTAL, GITHUB]
+        authorLogin:
+          type: string
+          nullable: true
+        author:
+          type: string
+          nullable: true
+        commandId:
+          type: string
+          format: uuid
+          nullable: true
+
+    ProductWorkItemPassthrough:
+      type: object
+      additionalProperties: true
+      description: A JSON object passed through unchanged from the entity service's product work item routes (see its openapi.yaml for the fields).
 
     CreateCaseGithubIssueResponse:
       type: object
@@ -29117,6 +30222,20 @@ components:
             repo:
               type: string
               description: Repository where the issue was created. "owner/repo" when the backend files the issue through the engineering entity service.
+        kind:
+          type: string
+          enum: [PRODUCT_DISCUSSION, UNTRACKED_PATCH]
+          description: Present only with GIT_INTERNALS_ENABLED=true.
+        workItem:
+          type: object
+          nullable: true
+          description: The registered product discussion (`id`, `number`); null for an untracked patch. Present only with GIT_INTERNALS_ENABLED=true.
+          properties:
+            id:
+              type: string
+              format: uuid
+            number:
+              type: string
 
     ConversationMessage:
       type: object

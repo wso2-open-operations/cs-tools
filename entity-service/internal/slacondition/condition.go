@@ -154,11 +154,13 @@ type Condition []AndGroup
 // has no idea which entity a given Condition came from.
 var knownFields = []string{
 	"account",
+	"acknowledged",
 	"business_service",
 	"case_type",
 	"category",
 	"cs_engineer_response_comment",
 	"fix_eta_shared",
+	"github_state",
 	"opened_at",
 	"priority",
 	"product",
@@ -166,6 +168,7 @@ var knownFields = []string{
 	"state",
 	"sys_created_on",
 	"u_workaround_provided",
+	"waits_on",
 }
 
 // Parse parses raw sla_policy condition text into a Condition. Never

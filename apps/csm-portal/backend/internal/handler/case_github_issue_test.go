@@ -179,7 +179,7 @@ func TestCreateCaseGithubIssue_ViaEngineering(t *testing.T) {
 		if c.body != wantBody {
 			t.Errorf("body = %q, want %q", c.body, wantBody)
 		}
-		if want := []string{"Origin/CS", "Alpha", "Type/Incident", "Priority/High(P1)", "Require/Hotfix", "regression", "Affected/Migration", "Onboarding/affected"}; !slices.Equal(c.labels, want) {
+		if want := []string{"Origin/CS", "Alpha", "Type/Incident", "Priority/High(P1)", "Require/Hotfix", "regression", "Affected/Migration", "Affected/Onboarding"}; !slices.Equal(c.labels, want) {
 			t.Errorf("labels = %v, want %v", c.labels, want)
 		}
 	})
@@ -215,7 +215,7 @@ func TestCreateCaseGithubIssue_ViaEngineering(t *testing.T) {
 		if c.body != wantBody {
 			t.Errorf("body = %q, want %q", c.body, wantBody)
 		}
-		if want := []string{"Origin/CS", "Alpha", "Type/Patch", "patch", "Require/Hotfix", "regression", "Affected/Migration"}; !slices.Equal(c.labels, want) {
+		if want := []string{"Origin/CS", "Alpha", "Type/Patch", "Require/Hotfix", "regression", "Affected/Migration"}; !slices.Equal(c.labels, want) {
 			t.Errorf("labels = %v, want %v", c.labels, want)
 		}
 	})
@@ -289,7 +289,7 @@ func TestCreateCaseGithubIssue_ViaEngineering(t *testing.T) {
 		post(t, newHandler(eng, &mockEntityCaseClient{}), "{"+base+`,"issueTypeLabel":"Type/Patch","priorityLevel":"Priority/High","regression":true}`)
 		post(t, newHandler(eng, &mockEntityCaseClient{}), "{"+base+`,"issueTypeLabel":"Type/Discussion","priorityLevel":"Priority/Immediate"}`)
 		post(t, newHandler(eng, &mockEntityCaseClient{}), "{"+base+`,"issueTypeLabel":"Type/Discussion","priorityLevel":"Priority/Low(P3)"}`)
-		if want := []string{"Origin/CS", "Alpha", "Type/Patch", "patch", "regression"}; !slices.Equal(eng.calls[0].labels, want) {
+		if want := []string{"Origin/CS", "Alpha", "Type/Patch", "regression"}; !slices.Equal(eng.calls[0].labels, want) {
 			t.Errorf("labels = %v, want %v", eng.calls[0].labels, want)
 		}
 		if want := []string{"Origin/CS", "Alpha", "Type/Incident", "Priority/Immediate(P0)"}; !slices.Equal(eng.calls[1].labels, want) {
@@ -708,7 +708,7 @@ func TestCreateCaseGithubIssue_ViaEngineering(t *testing.T) {
 	t.Run("a priority string in the update level is not applied as a label", func(t *testing.T) {
 		eng := &mockEngineeringClient{issue: entity.GitHubIssue{Number: 1}}
 		post(t, newHandler(eng, &mockEntityCaseClient{}), "{"+base+`,"issueTypeLabel":"Type/Patch","updateLevel":"Priority/Critical"}`)
-		if want := []string{"Origin/CS", "Alpha", "Type/Patch", "patch"}; !slices.Equal(eng.calls[0].labels, want) {
+		if want := []string{"Origin/CS", "Alpha", "Type/Patch"}; !slices.Equal(eng.calls[0].labels, want) {
 			t.Errorf("labels = %v, want %v", eng.calls[0].labels, want)
 		}
 	})
@@ -1055,7 +1055,7 @@ func TestCaseGitHubIssueRequest_ScopedToIssueType(t *testing.T) {
 	patch := all
 	patch.IssueTypeLabel = "Type/Patch"
 	patch = patch.scopedToIssueType()
-	if got, want := buildGitHubIssueLabels("product/is", patch), []string{"Origin/CS", "product/is", "Type/Patch", "patch", "Require/Hotfix", "regression", "Affected/Migration"}; !slices.Equal(got, want) {
+	if got, want := buildGitHubIssueLabels("product/is", patch), []string{"Origin/CS", "product/is", "Type/Patch", "Require/Hotfix", "regression", "Affected/Migration"}; !slices.Equal(got, want) {
 		t.Errorf("patch labels = %v, want %v", got, want)
 	}
 	if got, want := gitHubIssueSections(patch), []string{"Reproducing Steps :\n1. Log in", "Hotfix Required : Yes\nHotfix Reason : Customer-Requested Hotfix"}; !slices.Equal(got, want) {

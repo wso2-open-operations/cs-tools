@@ -309,6 +309,31 @@ vi.mock("@features/csm-cases/api/useSearchCaseTasks", () => ({
 vi.mock("@features/csm-cases/api/useSearchLinkedIncidents", () => ({
   useSearchLinkedIncidents: () => ({ data: undefined }),
 }));
+// Default: feature off (the route answered 404 -> data null, query succeeded).
+const { productWorkItemsResult } = vi.hoisted(() => ({
+  productWorkItemsResult: {
+    value: { data: null, isSuccess: true } as { data: unknown; isSuccess: boolean },
+  },
+}));
+vi.mock("@features/csm-cases/api/useCaseProductWorkItems", () => ({
+  useCaseProductWorkItems: () => productWorkItemsResult.value,
+}));
+// Probe: the tab's own behaviour is covered in CaseProductDiscussionsTab.test.tsx.
+vi.mock("@features/csm-cases/components/CaseProductDiscussionsTab", () => ({
+  CaseProductDiscussionsTab: (props: {
+    caseId: string;
+    canWrite: boolean;
+    readOnlyReason: string | null;
+    onRaise: () => void;
+  }) => (
+    <div
+      data-testid="product-discussions-tab-probe"
+      data-case-id={props.caseId}
+      data-can-write={String(props.canWrite)}
+      data-read-only-reason={props.readOnlyReason ?? ""}
+    />
+  ),
+}));
 vi.mock("@features/csm-cases/api/useSearchDeployments", () => ({
   useSearchDeployments: () => ({
     data: undefined,
@@ -631,6 +656,7 @@ vi.mock("@features/csm-cases/components/LinkedChangeRequestsWidget", () => ({
 // CreateGithubIssueDialog.test.tsx).
 type GithubDialogProbeProps = {
   onSubmit: (payload: Record<string, unknown>) => void;
+  onClose: () => void;
   [prop: string]: unknown;
 };
 let githubDialogProps: GithubDialogProbeProps | undefined;
@@ -991,10 +1017,10 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
   it("writes the selected tab to ?tab= when switching tabs, replacing rather than pushing a new history entry", () => {
     renderPageAt("/cases/case-1");
 
-    fireEvent.click(screen.getByRole("tab", { name: /watchers/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /details/i }));
 
     expect(screen.getByTestId("location-search-probe")).toHaveTextContent(
-      "tab=watchers",
+      "tab=details",
     );
   });
 
@@ -1029,7 +1055,7 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
   it.each(CASE_ROUTE_MOUNTS)(
     // "Attachments" (not e.g. "SLAs") since it's the one tab every case type
     // in this list renders, including an announcement — which hides
-    // related/watchers/sla/time/call-requests entirely (see the TAB_DEFS
+    // related/sla/time/call-requests entirely (see the TAB_DEFS
     // filter and the isAnnouncement force-to-Activities effect).
     "syncs ?tab= the same way under the $name mount point",
     ({ path, caseId, caseType }) => {
@@ -1193,6 +1219,132 @@ describe("CsmCaseDetailPage — tab label counts", () => {
     expect(
       screen.getByRole("tab", { name: /time tracking \(9\)/i }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("CsmCaseDetailPage — Product discussions tab", () => {
+  afterEach(() => {
+    productWorkItemsResult.value = { data: null, isSuccess: true };
+  });
+
+  function tabNames(): string[] {
+    return screen.getAllByRole("tab").map((t) => t.textContent ?? "");
+  }
+
+  it("lists the tabs in order, with Product discussions after Details and no Watchers tab", () => {
+    productWorkItemsResult.value = { data: [{ id: "a" }], isSuccess: true };
+    renderPage();
+    const names = tabNames();
+    const order = ["Activities", "Details", "Discussions", "Linked Items", "SLAs"];
+    const positions = order.map((label) => names.findIndex((n) => n.startsWith(label)));
+    expect(positions.every((i) => i >= 0)).toBe(true);
+    expect([...positions].sort((x, y) => x - y)).toEqual(positions);
+    expect(names.some((n) => /watchers/i.test(n))).toBe(false);
+  });
+
+  it("shows the count with two discussions, and the Linked Items count excludes them", () => {
+    productWorkItemsResult.value = { data: [{ id: "a" }, { id: "b" }], isSuccess: true };
+    renderPage();
+    expect(screen.getByRole("tab", { name: "Discussions (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Linked Items" })).toBeInTheDocument();
+  });
+
+  it("shows no count for an empty list", () => {
+    productWorkItemsResult.value = { data: [], isSuccess: true };
+    renderPage();
+    expect(screen.getByRole("tab", { name: "Discussions" })).toBeInTheDocument();
+  });
+
+  it("is hidden when the feature is off (the list answers null)", () => {
+    productWorkItemsResult.value = { data: null, isSuccess: true };
+    renderPage();
+    expect(screen.queryByRole("tab", { name: /^discussions/i })).toBeNull();
+  });
+
+  it("is hidden for a 403", () => {
+    productWorkItemsResult.value = {
+      data: undefined,
+      isSuccess: false,
+      error: Object.assign(new Error("forbidden"), { status: 403 }),
+    } as never;
+    renderPage();
+    expect(screen.queryByRole("tab", { name: /^discussions/i })).toBeNull();
+  });
+
+  it("stays visible for another error", () => {
+    productWorkItemsResult.value = {
+      data: undefined,
+      isSuccess: false,
+      error: Object.assign(new Error("boom"), { status: 500 }),
+    } as never;
+    renderPage();
+    expect(screen.getByRole("tab", { name: "Discussions" })).toBeInTheDocument();
+  });
+
+  it("is shown without a count while the list loads, and a deep link survives loading", () => {
+    productWorkItemsResult.value = { data: undefined, isSuccess: false };
+    renderPageAt("/cases/case-1?tab=product-discussions");
+    expect(screen.getByRole("tab", { name: "Discussions" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByTestId("product-discussions-tab-probe")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=product-discussions");
+  });
+
+  it("opens from ?tab=product-discussions and hands the case's write state to the tab", () => {
+    productWorkItemsResult.value = { data: [{ id: "a" }], isSuccess: true };
+    renderPageAt("/cases/case-1?tab=product-discussions");
+    expect(screen.getByRole("tab", { name: /^discussions/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByTestId("product-discussions-tab-probe")).toHaveAttribute("data-case-id", "case-1");
+  });
+
+  it("falls back to Activities for ?tab=product-discussions once the feature is known to be off", async () => {
+    productWorkItemsResult.value = { data: null, isSuccess: true };
+    renderPageAt("/cases/case-1?tab=product-discussions");
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+    expect(screen.queryByTestId("product-discussions-tab-probe")).toBeNull();
+  });
+
+  it("puts no product discussions or Patches under Linked Items", () => {
+    productWorkItemsResult.value = { data: [{ id: "a" }, { id: "b" }], isSuccess: true };
+    renderPageAt("/cases/case-1?tab=related");
+    expect(screen.getByRole("tab", { name: /linked items/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("product-discussions-tab-probe")).toBeNull();
+    expect(screen.queryByText("No product discussions linked to this case.")).toBeNull();
+    expect(screen.queryByText(/^Patches/)).toBeNull();
+  });
+
+  it("an announcement has no Product discussions tab", () => {
+    productWorkItemsResult.value = { data: [{ id: "a" }], isSuccess: true };
+    useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+      data: id ? { ...buildCase(id), caseType: "announcement" } : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    }));
+    renderPageAt("/announcements/case-1", "/announcements/:caseId");
+    expect(screen.queryByRole("tab", { name: /^discussions/i })).toBeNull();
+    // Announcements had no Watchers tab, so Details shows no Watchers card either.
+    fireEvent.click(screen.getByRole("tab", { name: /^details/i }));
+    expect(screen.queryByTestId("watchers-widget")).toBeNull();
+    useGetCsmCaseDetailMock.mockImplementation((defaultId: string | undefined) => ({
+      data: defaultId ? buildCase(defaultId) : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    }));
   });
 });
 
@@ -2153,7 +2305,7 @@ describe("CsmCaseDetailPage — Request details card", () => {
   // page computes it once (route || caseType) and this card reuses it.
 });
 
-describe("CsmCaseDetailPage — Watchers tab", () => {
+describe("CsmCaseDetailPage — Watchers card in Details", () => {
   function openWatchers(): void {
     useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
       data: id
@@ -2172,8 +2324,36 @@ describe("CsmCaseDetailPage — Watchers tab", () => {
       isError: false,
     }));
     renderPage();
-    fireEvent.click(screen.getByRole("tab", { name: /watchers/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /^details$/i }));
   }
+
+  describe("?tab=watchers", () => {
+    const scrollIntoViewMock = vi.fn();
+    let original: typeof Element.prototype.scrollIntoView;
+    beforeEach(() => {
+      original = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = scrollIntoViewMock;
+      scrollIntoViewMock.mockReset();
+    });
+    afterEach(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+
+    it("opens Details, renders the watchers card there and scrolls to it once", async () => {
+      renderPageAt("/cases/case-1?tab=watchers");
+      expect(await screen.findByTestId("watchers-widget")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /^details$/i })).toHaveAttribute("aria-selected", "true");
+      await waitFor(() => expect(scrollIntoViewMock).toHaveBeenCalledTimes(1));
+      expect(scrollIntoViewMock.mock.instances[0]).toBe(document.getElementById("case-watchers"));
+      expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=details");
+    });
+
+    it("does not scroll when Details is opened normally", () => {
+      renderPageAt("/cases/case-1?tab=details");
+      expect(screen.getByTestId("watchers-widget")).toBeInTheDocument();
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
+    });
+  });
 
   it("renders the watch list as a case's, so the last-watcher rule applies", () => {
     openWatchers();
@@ -2931,6 +3111,7 @@ describe("CsmCaseDetailPage — case tags added once a Git issue is filed", () =
     addTagMutateAsyncMock.mockResolvedValue(undefined);
     showErrorMock.mockClear();
     githubDialogProps = undefined;
+    productWorkItemsResult.value = { data: null, isSuccess: true };
   });
 
   /** Opens the dialog, submits `payload`, and returns what the page sent to the Git issue request. */
@@ -2976,11 +3157,36 @@ describe("CsmCaseDetailPage — case tags added once a Git issue is filed", () =
 
     expect(variables).toEqual({
       caseId: expect.any(String),
+      idempotencyKey: expect.any(String),
       reason: "default",
       title: "A title",
       description: "A description",
     });
     expect(addTagMutateAsyncMock).not.toHaveBeenCalled();
+  });
+
+  it("reuses the key for an identical payload, mints a new one when edited, and a new one per opening", () => {
+    const payload = { reason: "default", title: "t", description: "d" };
+    renderPage();
+    const open = (): void =>
+      void fireEvent.click(screen.getByRole("button", { name: /stub open raise git issue/i }));
+    const keys = (): unknown[] =>
+      postGithubIssueMutateMock.mock.calls.map(([v]) => (v as { idempotencyKey: string }).idempotencyKey);
+
+    open();
+    act(() => githubDialogProps?.onSubmit(payload));
+    act(() => githubDialogProps?.onSubmit({ ...payload }));
+    act(() => githubDialogProps?.onSubmit({ ...payload, title: "edited" }));
+    const [first, second, third] = keys();
+    expect(typeof first).toBe("string");
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+
+    act(() => githubDialogProps?.onClose());
+    open();
+    act(() => githubDialogProps?.onSubmit(payload));
+    expect(keys()[3]).not.toBe(first);
+    expect(keys()[3]).not.toBe(third);
   });
 
   it("tags the case s_dip, and nothing else, for a plain Git issue", async () => {
@@ -3060,6 +3266,72 @@ describe("CsmCaseDetailPage — case tags added once a Git issue is filed", () =
     });
 
     expect(addedTags()).toEqual(["s_dip", "s_rg", "migration"]);
+  });
+
+  describe("when the backend serves the product-discussion routes (git internals on)", () => {
+    const featureOn = (): void => {
+      productWorkItemsResult.value = { data: [], isSuccess: true };
+    };
+
+    it("adds no s_dip for a discussion issue", async () => {
+      featureOn();
+      const { options } = submitGithubIssue({ reason: "default", title: "t", description: "d" });
+      await act(async () => {
+        options.onSuccess(issueCreated);
+        await Promise.resolve();
+      });
+      expect(addedTags()).toEqual([]);
+    });
+
+    it("adds no patch for a patch issue, but keeps s_rg and migration", async () => {
+      featureOn();
+      const { options } = submitGithubIssue({
+        reason: "migration",
+        regression: true,
+        issueTypeLabel: "Type/Patch",
+        title: "t",
+        description: "d",
+      });
+      await act(async () => {
+        options.onSuccess(issueCreated);
+        await Promise.resolve();
+      });
+      expect(addedTags()).toEqual(["s_rg", "migration"]);
+    });
+
+    it.each([
+      ["still loading", { data: undefined, isSuccess: false }],
+      ["failed with another error", { data: undefined, isSuccess: false }],
+    ])("falls back to the browser adding s_dip while the query is %s", async (_n, result) => {
+      productWorkItemsResult.value = result;
+      const { options } = submitGithubIssue({ reason: "default", title: "t", description: "d" });
+      await act(async () => {
+        options.onSuccess(issueCreated);
+        await Promise.resolve();
+      });
+      expect(addedTags()).toEqual(["s_dip"]);
+    });
+  });
+
+  it("shows the server's 503 message in the Git issue dialog", async () => {
+    const message =
+      "The issue was created on GitHub but could not be recorded yet. Please retry the same request.";
+    const { options } = submitGithubIssue({ reason: "default", title: "t", description: "d" });
+    await act(async () => {
+      options.onError(new BackendApiError(503, message));
+      await Promise.resolve();
+    });
+    expect(githubDialogProps?.error).toBe(message);
+    expect(showErrorMock).not.toHaveBeenCalledWith("Could not raise the Git issue.", expect.anything());
+    cleanup();
+
+    postGithubIssueMutateMock.mockReset();
+    const second = submitGithubIssue({ reason: "default", title: "t", description: "d" });
+    await act(async () => {
+      second.options.onError(new BackendApiError(500, "pq: boom"));
+      await Promise.resolve();
+    });
+    expect(showErrorMock).toHaveBeenCalledWith("Could not raise the Git issue.", expect.anything());
   });
 
   it("adds no tag when the Git issue could not be created", async () => {

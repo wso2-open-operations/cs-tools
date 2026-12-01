@@ -527,3 +527,27 @@ describe("Customer Health under Customers for a viewer", () => {
     expect(visibleShortcutTo("customer-health", access)).toBeUndefined();
   });
 });
+
+describe("Product discussions lead dashboard route", () => {
+  beforeEach(() => {
+    window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: true } as Window["config"];
+    resetFeatureStatesForTests();
+  });
+
+  afterEach(() => {
+    window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: undefined } as Window["config"];
+    resetFeatureStatesForTests();
+  });
+
+  it("is enabled for cs_lead and admin and hidden for everyone else", () => {
+    expect(featureStateForPath("/dashboard/product-discussions", getPortalAccess(["cs_lead"]))).toBe("enabled");
+    expect(featureStateForPath("/dashboard/product-discussions", getPortalAccess(["admin"]))).toBe("enabled");
+    expect(featureStateForPath("/dashboard/product-discussions", csEngineer)).toBe("hidden");
+    expect(featureStateForPath("/dashboard/product-discussions", viewer)).toBe("hidden");
+  });
+
+  it("leaves the system dashboards alone for a CS engineer", () => {
+    expect(featureStateForPath("/dashboard", csEngineer)).toBe("enabled");
+    expect(featureStateForPath("/dashboard/cs-overview", csEngineer)).toBe("enabled");
+  });
+});
