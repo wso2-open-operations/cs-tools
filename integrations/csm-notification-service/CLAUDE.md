@@ -1104,8 +1104,10 @@ both engines one `CallOutcomeWatcher`, and every call `placeVia` places (a
 is -- after 60 s, every 20 s, up to 3 min -- then logged once as
 `escalation: call outcome` with `callSid`, `result`
 (`completed`/`no-answer`/`busy`/`failed`/`canceled`, or `unresolved` with the
-last `twilioStatus`), at info when answered and warn otherwise. Logging only:
-the ladder never reads it. Not a `StatusCallback` on purpose -- that needs a
+last `twilioStatus`), at info when answered and warn otherwise. Logging only
+for the CRE, SRE and SME ladders, which never read it; the product-internal
+page is the one exception (`watchedCall.onCompleted`, `internalAnswerStop`:
+an answered call ends its remaining rungs). Not a `StatusCallback` on purpose -- that needs a
 public route this service does not have. `completed` means Twilio connected
 the call; a voicemail pickup is `completed` too. A restart during the wait
 loses that line.
