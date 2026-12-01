@@ -55,14 +55,17 @@ import {
   catalogListings,
   DEFAULT_LISTING_FILTERS,
   DEFAULT_LISTING_SORT,
+  defaultFiltersInUse,
   filterCatalogListings,
-  isDefaultListingView,
+  isClearedListingView,
+  NO_LISTING_FILTERS,
   isListedProduct,
   sortListings,
   type CatalogDateField,
   type CatalogEolFilter,
   type CatalogListing,
   type CatalogListingFilters,
+  type CatalogPublishedFilter,
 } from "@features/csm-products/utils/catalogProducts";
 
 const SKELETON_ROWS = 8;
@@ -91,6 +94,28 @@ const EOL_OPTIONS: { value: CatalogEolFilter; label: string }[] = [
   { value: "none", label: "No EOL date" },
 ];
 
+/** The "Published on" filter: the wso2.com feeds a version is listed on. */
+const PUBLISHED_OPTIONS: { value: CatalogPublishedFilter; label: string }[] = [
+  { value: "all", label: "Any" },
+  { value: "supportMatrix", label: "Support Matrix" },
+  { value: "releaseMatrix", label: "Release Matrix" },
+  { value: "notPublished", label: "Not published" },
+];
+
+/**
+ * Marks a filter that still holds its default value: a primary-coloured,
+ * thicker outline and label, so it is clear the list is narrowed by default.
+ * Applied to the field's wrapper; theme tokens only, so both schemes work.
+ */
+function defaultFilterSx(isDefault: boolean) {
+  return isDefault
+    ? {
+        "& .MuiOutlinedInput-notchedOutline": { borderColor: "primary.main", borderWidth: 2 },
+        "& .MuiInputLabel-root": { color: "primary.main" },
+      }
+    : {};
+}
+
 /** Today as "YYYY-MM-DD" in the viewer's own time zone. */
 function todayLocal(): string {
   const now = new Date();
@@ -101,9 +126,10 @@ function todayLocal(): string {
 /**
  * Products tab: one table of product versions, starting with the product name
  * and its release date (the product code, an internal reference, on hover),
- * searchable by code, name or version and filterable by product, status and
- * EOL; the date columns sort on a click. It opens on Available versions,
- * newest release first, and Reset returns there. Clicking a row opens a
+ * searchable by code, name or version and filterable by product, status, EOL
+ * and the public feed it is published on; the date columns sort on a click.
+ * It opens on Available versions shown on the Support Matrix, newest release
+ * first; Reset clears every filter and the search. Clicking a row opens a
  * read-only view of the version; a catalogue manager can edit from it. Each row
  * is one version, its deployment profiles folded together since they share
  * their status and dates. Cloud (SaaS) products, end-of-life products and
@@ -143,10 +169,16 @@ export default function ProductCatalogPage(): JSX.Element {
     for (const { product } of listings) seen.set(product.id, product.name);
     return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [listings]);
-  // Reset shows whenever the view differs from the default (Available,
-  // newest release first, no search). Header clicks only flip asc/desc, so
-  // Reset is the way back to the default view.
-  const showReset = !isDefaultListingView(search, filters, sort);
+  // Reset clears everything: every filter (the default ones included), the
+  // search and the sort, so the list shows every version, newest release
+  // first. It shows whenever there is something to clear, so also on the
+  // default view, which opens filtered.
+  const showReset = !isClearedListingView(search, filters, sort);
+  // The default filters still in force are outlined on their fields, so a
+  // narrowed list never looks like the whole catalogue.
+  const defaultFilters = defaultFiltersInUse(filters);
+  const defaultStatus = defaultFilters.includes("status");
+  const defaultPublished = defaultFilters.includes("published");
   // A version can only be added to a listed (on-premise, not end-of-life) product.
   const versionTargets = useMemo(() => (products.data ?? []).filter(isListedProduct), [products.data]);
   const loading = products.isLoading || versions.isLoading;
@@ -203,7 +235,7 @@ export default function ProductCatalogPage(): JSX.Element {
             onChange={(productIds) => setFilters((f) => ({ ...f, productIds }))}
           />
         </Box>
-        <Box sx={{ width: 180 }}>
+        <Box sx={{ width: 180, ...defaultFilterSx(defaultStatus) }}>
           <MultiSelectField
             id="catalog-filter-status"
             label="Status"
@@ -227,12 +259,29 @@ export default function ProductCatalogPage(): JSX.Element {
             </MenuItem>
           ))}
         </TextField>
+        <TextField
+          select
+          size="small"
+          id="catalog-filter-published"
+          label="Published on"
+          value={filters.published}
+          onChange={(event) =>
+            setFilters((f) => ({ ...f, published: event.target.value as CatalogPublishedFilter }))
+          }
+          sx={{ width: 190, ...defaultFilterSx(defaultPublished) }}
+        >
+          {PUBLISHED_OPTIONS.map((option) => (
+            <MenuItem key={option.value} value={option.value}>
+              {option.label}
+            </MenuItem>
+          ))}
+        </TextField>
         {showReset && (
           <Button
             size="small"
             onClick={() => {
               setSearch("");
-              setFilters(DEFAULT_LISTING_FILTERS);
+              setFilters(NO_LISTING_FILTERS);
               setSort(DEFAULT_LISTING_SORT);
             }}
           >

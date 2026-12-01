@@ -98,6 +98,18 @@ describe("ProductCatalogPage read-only view", () => {
     expect(within(dialog).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
+  it("opens filtered on Available and Support Matrix, and Reset clears every filter", () => {
+    render(<ProductCatalogPage />);
+    expect(screen.getByRole("combobox", { name: "Published on" })).toHaveTextContent("Support Matrix");
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveTextContent("Available");
+
+    // The default view opens filtered, so Reset is offered at once.
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByRole("combobox", { name: "Published on" })).toHaveTextContent("Any");
+    expect(screen.getByRole("combobox", { name: "Status" })).not.toHaveTextContent("Available");
+    expect(screen.queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
+  });
+
   it("offers Edit in the read-only view to a catalogue manager", () => {
     canManage = true;
     render(<ProductCatalogPage />);

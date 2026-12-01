@@ -22,7 +22,9 @@ import {
   sortListings,
   DEFAULT_LISTING_FILTERS,
   DEFAULT_LISTING_SORT,
-  isDefaultListingView,
+  defaultFiltersInUse,
+  isClearedListingView,
+  isPublishedOn,
   NO_LISTING_FILTERS,
   type CatalogListing,
   buildProductCreatePayload,
@@ -378,6 +380,36 @@ describe("listing filters and date sort", () => {
     expect(keys(applyListingFilters(rows, { ...NO_LISTING_FILTERS, eol: "within1Month" }, "2027-01-31"))).toEqual(["feb28"]);
   });
 
+  it("filters by the public feed a version is published on", () => {
+    const feed = (id: string, publicId: number | null, showInSupportMatrix: boolean, isPublic: boolean): CatalogListing => {
+      const row = version({ id, publicId, showInSupportMatrix, isPublic });
+      return { key: id, product: product(), version: row, rows: [row], named: false };
+    };
+    const rows = [
+      feed("both", 1, true, true),
+      feed("sm", 2, true, false),
+      feed("rm", 3, false, true),
+      feed("neither", 4, false, false),
+      feed("unlisted", null, true, true), // flags without a public listing reach no feed
+    ];
+    const on = (published: "all" | "supportMatrix" | "releaseMatrix" | "notPublished") =>
+      keys(applyListingFilters(rows, { ...NO_LISTING_FILTERS, published }, "2026-11-06"));
+    expect(on("all")).toEqual(["both", "sm", "rm", "neither", "unlisted"]);
+    expect(on("supportMatrix")).toEqual(["both", "sm"]);
+    expect(on("releaseMatrix")).toEqual(["both", "rm"]);
+    expect(on("notPublished")).toEqual(["neither", "unlisted"]);
+  });
+
+  it("combines the feed with the other filters, as the default view does", () => {
+    const row = (id: string, status: "available" | "extended", showInSupportMatrix: boolean): CatalogListing => {
+      const v = version({ id, currentSupportStatus: status, showInSupportMatrix });
+      return { key: id, product: product(), version: v, rows: [v], named: false };
+    };
+    const rows = [row("a-sm", "available", true), row("a-off", "available", false), row("e-sm", "extended", true)];
+    expect(keys(applyListingFilters(rows, DEFAULT_LISTING_FILTERS, "2026-11-06"))).toEqual(["a-sm"]);
+    expect(isPublishedOn(version({ publicId: null }), "supportMatrix")).toBe(false);
+  });
+
   it("sorts a date column either way, empty dates last", () => {
     expect(keys(sortListings(all, { field: "releaseDate", order: "desc" }))).toEqual(["v4", "v1", "v2", "v3"]);
     expect(keys(sortListings(all, { field: "releaseDate", order: "asc" }))).toEqual(["v2", "v1", "v4", "v3"]);
@@ -387,24 +419,39 @@ describe("listing filters and date sort", () => {
 });
 
 describe("default listing view", () => {
-  it("opens on Available versions, newest release first", () => {
-    expect(DEFAULT_LISTING_FILTERS).toEqual({ productIds: [], statuses: ["available"], eol: "all" });
+  it("opens on Available versions shown on the Support Matrix, newest release first", () => {
+    expect(DEFAULT_LISTING_FILTERS).toEqual({
+      productIds: [],
+      statuses: ["available"],
+      eol: "all",
+      published: "supportMatrix",
+    });
     expect(DEFAULT_LISTING_SORT).toEqual({ field: "releaseDate", order: "desc" });
-    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(true);
   });
 
-  it("is not the default once searched, filtered or re-sorted", () => {
-    expect(isDefaultListingView("api", DEFAULT_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(false);
-    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, statuses: [] }, DEFAULT_LISTING_SORT)).toBe(false);
-    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, statuses: ["available", "extended"] }, DEFAULT_LISTING_SORT)).toBe(false);
-    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, productIds: ["p1"] }, DEFAULT_LISTING_SORT)).toBe(false);
-    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, eol: "past" }, DEFAULT_LISTING_SORT)).toBe(false);
-    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, { field: "releaseDate", order: "asc" })).toBe(false);
-    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, { field: "supportEolDate", order: "desc" })).toBe(false);
-    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, null)).toBe(false);
+  it("is cleared only with no search, no filter and the default order", () => {
+    expect(isClearedListingView("", NO_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(true);
+    // The default view opens filtered, so Reset has something to clear.
+    expect(isClearedListingView("", DEFAULT_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isClearedListingView("api", NO_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isClearedListingView("", { ...NO_LISTING_FILTERS, statuses: ["available"] }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isClearedListingView("", { ...NO_LISTING_FILTERS, productIds: ["p1"] }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isClearedListingView("", { ...NO_LISTING_FILTERS, eol: "past" }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isClearedListingView("", { ...NO_LISTING_FILTERS, published: "supportMatrix" }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isClearedListingView("", NO_LISTING_FILTERS, { field: "releaseDate", order: "asc" })).toBe(false);
+    expect(isClearedListingView("", NO_LISTING_FILTERS, { field: "supportEolDate", order: "desc" })).toBe(false);
+    expect(isClearedListingView("", NO_LISTING_FILTERS, null)).toBe(false);
+  });
+
+  it("names the default filters still in force, each on its own", () => {
+    expect(defaultFiltersInUse(DEFAULT_LISTING_FILTERS)).toEqual(["status", "published"]);
+    expect(defaultFiltersInUse({ ...DEFAULT_LISTING_FILTERS, eol: "past" })).toEqual(["status", "published"]);
+    expect(defaultFiltersInUse({ ...DEFAULT_LISTING_FILTERS, published: "all" })).toEqual(["status"]);
+    expect(defaultFiltersInUse({ ...DEFAULT_LISTING_FILTERS, statuses: ["available", "extended"] })).toEqual(["published"]);
+    expect(defaultFiltersInUse(NO_LISTING_FILTERS)).toEqual([]);
   });
 
   it("ignores surrounding space in the search", () => {
-    expect(isDefaultListingView("   ", DEFAULT_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(true);
+    expect(isClearedListingView("   ", NO_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(true);
   });
 });
