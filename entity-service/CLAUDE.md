@@ -726,7 +726,7 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. Also `arr` / `arr_synced_on` (`arrNow`, Account.ARR_Now__c,
+  `deactivation_date`. Also `arr` (`arrNow`, Account.ARR_Now__c,
   migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
   (`writeAccountArrQuery`), so the shared column lists stay as they are. `arrNow`
   is unconverted and its currency is unconfirmed, so it is read as a bare number.

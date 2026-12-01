@@ -388,7 +388,7 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 // writeAccountArrQuery stores Salesforce's current ARR on every copy of the
 // sf_id (a duplicate sf_id row is possible, see upsertAccountFromSalesforce).
 const writeAccountArrQuery = `
-	UPDATE account SET arr = $2, arr_synced_on = now()
+	UPDATE account SET arr = $2
 	WHERE sf_id = $1 AND deleted_on IS NULL`
 
 // lockAccountSfID takes the per-sf_id transaction lock the upsert and the
