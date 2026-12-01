@@ -1236,6 +1236,12 @@ func (c *CustomerEntityClient) UpdatePagingMember(ctx context.Context, id string
 	return c.do(ctx, http.MethodPatch, "/team-schedule/paging-chain/members/"+url.PathEscape(id), body)
 }
 
+// RecordCaseGitIssue calls POST /cases/{caseId}/github-issue-records: records
+// a Git issue just filed from the case, with the engineer's token.
+func (c *CustomerEntityClient) RecordCaseGitIssue(ctx context.Context, caseID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/cases/"+url.PathEscape(caseID)+"/github-issue-records", body)
+}
+
 // GetSMEGitIssueAlerts calls GET /team-schedule/sme-git-issue-alerts: the
 // product SME teams a P0 Git issue from a CRE case calls, their leads, the
 // settings, and whether the caller may change them.

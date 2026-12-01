@@ -382,6 +382,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var skillHandler *handler.SkillHandler
 	var pagingChainHandler *handler.PagingChainHandler
 	var smeGitIssueAlertHandler *handler.SMEGitIssueAlertHandler
+	var caseGitIssueRecordHandler *handler.CaseGitIssueRecordHandler
 	var caseAlertSettingsHandler *handler.CaseAlertSettingsHandler
 	var migrationCaseReportHandler *handler.MigrationCaseReportHandler
 	var deprecatedProductUsageReportHandler *handler.DeprecatedProductUsageReportHandler
@@ -1731,6 +1732,13 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewSMEGitIssueAlertService(repository.NewSMEGitIssueAlertRepository(db),
 				repository.NewPagingChainRepository(db), accessSvc),
 		)
+		// The Git issues filed from a case (migration 0312), recorded by the
+		// CSM portal backend; each new one is published on the operations
+		// topic for csm-notification-service, which calls the SME leads for a
+		// P0. srEventPublisher is nil without that topic: recorded, not sent.
+		caseGitIssueRecordHandler = handler.NewCaseGitIssueRecordHandler(
+			service.NewCaseGitIssueRecordService(repository.NewCaseGitIssueRecordRepository(repository.NewScoped(db)), accessSvc, srEventPublisher),
+		)
 		// Case Alerts settings: the chat rooms and ServiceNow group routes the
 		// paging ladders use, changed on the Alert Settings tab instead of a
 		// Choreo secret. csm-notification-service reads them only when it runs
@@ -2329,6 +2337,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/settings", smeGitIssueAlertHandler.UpdateSettings)
 		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.SetLead)
 		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.RemoveLead)
+	}
+	if caseGitIssueRecordHandler != nil {
+		// Recording a Git issue filed from a case: the engineer's own token,
+		// forwarded by the CSM portal backend (the service checks).
+		mux.HandleFunc("POST /cases/{caseId}/github-issue-records", caseGitIssueRecordHandler.Record)
 	}
 	if migrationCaseReportHandler != nil {
 		// internalOnly: the scan names accounts, their owners and who is

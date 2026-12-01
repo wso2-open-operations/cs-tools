@@ -162,6 +162,13 @@ func (c *EntityClient) AppendCaseWorkNote(ctx context.Context, caseID, note stri
 	return err
 }
 
+// SMEGitIssueAlerts calls GET /team-schedule/sme-git-issue-alerts: the
+// product SME teams, their leads and the saved settings of the SME calls for
+// a P0 Git issue from a case. Returned raw; internal/smegitissue decodes it.
+func (c *EntityClient) SMEGitIssueAlerts(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/team-schedule/sme-git-issue-alerts", nil)
+}
+
 // teamMember is one row of GET /team-schedule/members.
 type teamMember struct {
 	TeamKey string `json:"teamKey"`

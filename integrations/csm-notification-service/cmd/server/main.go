@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/dispatch"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
@@ -47,6 +48,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/recipientlinks"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/slaengine"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/smegitissue"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/statuspage"
 )
 
@@ -961,6 +963,40 @@ func main() {
 			go mailPaging.RunTicker(ctx, envDuration("MAIL_ESCALATION_TICK_INTERVAL", 5*time.Second))
 			slog.Info("mail alert paging is enabled", "rules", len(mailCfg.Rules), "sending", callSendingEnabled)
 		}
+	}
+
+	// SME calls for a P0 Git issue opened from a case (case.github_issue_opened,
+	// sre-events): rules from flows/sme.flow.yaml, teams, leads and saved
+	// settings from entity-service's Alert Settings SME tab. Needs Redis and
+	// CUSTOMER_ENTITY_BASE_URL; otherwise the event is logged and acknowledged.
+	// Without SME_GIT_ISSUE_GITHUB_TOKEN there is no stop check and every
+	// round is called. Wired before the consumers start, like mail paging.
+	if redisClient != nil && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
+		if flow, err := flows.LoadCaseGitIssues(); err != nil {
+			slog.Error("invalid flows/sme.flow.yaml; SME calls for case Git issues are off", "err", err)
+		} else {
+			var checker smegitissue.IssueChecker
+			if token := os.Getenv("SME_GIT_ISSUE_GITHUB_TOKEN"); token != "" {
+				checker = smegitissue.NewGitHubClient(os.Getenv("SME_GIT_ISSUE_GITHUB_API_BASE_URL"), token,
+					splitComma(os.Getenv("SME_GIT_ISSUE_GITHUB_IGNORED_LOGINS")))
+			} else {
+				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is not set; SME calls for case Git issues run every round with no GitHub stop check")
+			}
+			gitIssuePager := smegitissue.New(redisClient, paging.NewEntityClient(paging.EntityConfig{
+				BaseURL:        os.Getenv("CUSTOMER_ENTITY_BASE_URL"),
+				TokenURL:       os.Getenv("OAUTH2_TOKEN_URL"),
+				ClientID:       os.Getenv("OAUTH2_CLIENT_ID"),
+				ClientSecret:   os.Getenv("OAUTH2_CLIENT_SECRET"),
+				Scopes:         splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
+				NoteActorEmail: os.Getenv("INCIDENT_ESCALATION_NOTE_ACTOR"),
+			}), twilioClient, checker, flow, callSendingEnabled)
+			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
+			go gitIssuePager.RunTicker(ctx, envDuration("SME_GIT_ISSUE_TICK_INTERVAL", 15*time.Second))
+			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
+				"githubCheck", checker != nil, "sending", callSendingEnabled)
+		}
+	} else {
+		slog.Warn("SME calls for case Git issues need Redis and CUSTOMER_ENTITY_BASE_URL; case.github_issue_opened will be ignored")
 	}
 
 	// incident.special_ops_alert (sre-events) pages the SME through the SRE

@@ -1067,3 +1067,69 @@ func TestCaseGitHubIssueRequest_ScopedToIssueType(t *testing.T) {
 		t.Errorf("untyped request changed: %+v", got)
 	}
 }
+
+// recordingEntityClient is the case client plus the Git issue record call.
+type recordingEntityClient struct {
+	*mockEntityCaseClient
+	recordedCase string
+	recorded     []byte
+	err          error
+}
+
+func (c *recordingEntityClient) RecordCaseGitIssue(_ context.Context, caseID string, body []byte) ([]byte, error) {
+	c.recordedCase, c.recorded = caseID, body
+	return []byte(`{"created":true}`), c.err
+}
+
+// TestCreateCaseGithubIssue_RecordsTheIssue: once filed, the issue is
+// recorded in the entity service (which publishes it for the SME call); a
+// failed record never fails the create.
+func TestCreateCaseGithubIssue_RecordsTheIssue(t *testing.T) {
+	const caseID = "11111111-1111-1111-1111-111111111111"
+	run := func(t *testing.T, client *recordingEntityClient, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		client.getCaseFn = func(context.Context, string) ([]byte, error) {
+			return []byte(`{"deployedProduct":{"product":{"name":"Alpha"}}}`), nil
+		}
+		client.getProductRepoMappingFn = func(context.Context, string) ([]byte, error) {
+			return []byte(`{"productName":"Alpha","owner":"example-org","repository":"alpha-repo","githubLabel":"Alpha"}`), nil
+		}
+		h := NewCaseHandler(client).WithEngineeringClient(&mockEngineeringClient{issue: entity.GitHubIssue{Number: 7}})
+		r := withUser(httptest.NewRequest(http.MethodPost, "/cases/"+caseID+"/github-issues", strings.NewReader(body)))
+		r.SetPathValue("id", caseID)
+		w := httptest.NewRecorder()
+		h.CreateCaseGithubIssue(w, r)
+		return w
+	}
+
+	t.Run("a P0 incident issue is recorded with its priority", func(t *testing.T) {
+		c := &recordingEntityClient{mockEntityCaseClient: &mockEntityCaseClient{}}
+		w := run(t, c, `{"title":"Down","description":"d","issueTypeLabel":"Type/Discussion","priorityLevel":"Priority/Immediate"}`)
+		assertStatus(t, w, http.StatusCreated)
+		var got gitIssueRecord
+		if err := json.Unmarshal(c.recorded, &got); err != nil || c.recordedCase != caseID {
+			t.Fatalf("recorded %q for case %q: %v", c.recorded, c.recordedCase, err)
+		}
+		want := gitIssueRecord{Repository: "example-org/alpha-repo", IssueNumber: 7,
+			IssueURL: "https://github.com/example-org/alpha-repo/issues/7", IssueType: "Type/Discussion",
+			Priority: "Priority/Immediate(P0)", ProductName: "Alpha"}
+		if got != want {
+			t.Fatalf("record = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("a feature request is recorded without a priority", func(t *testing.T) {
+		c := &recordingEntityClient{mockEntityCaseClient: &mockEntityCaseClient{}}
+		w := run(t, c, `{"title":"Add","description":"d","issueTypeLabel":"Type/Feature","priorityLevel":"Priority/Immediate","updateLevel":"-"}`)
+		assertStatus(t, w, http.StatusCreated)
+		if strings.Contains(string(c.recorded), "priority") {
+			t.Fatalf("record carries a priority: %s", c.recorded)
+		}
+	})
+
+	t.Run("a failed record does not fail the create", func(t *testing.T) {
+		c := &recordingEntityClient{mockEntityCaseClient: &mockEntityCaseClient{}, err: errors.New("down")}
+		w := run(t, c, `{"title":"Down","description":"d"}`)
+		assertStatus(t, w, http.StatusCreated)
+	})
+}

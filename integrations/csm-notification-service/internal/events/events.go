@@ -189,6 +189,7 @@ var KnownTypes = []Type{
 	TypeCaseEscalated,
 	TypeMailAlertReceived,
 	TypeCaseTypeChanged,
+	TypeCaseGitHubIssueOpened,
 }
 
 // Envelope is the wire shape of every record on the event bus: Payload's

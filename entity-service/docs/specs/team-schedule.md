@@ -683,8 +683,17 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
   for a portal admin, an SME rota admin or the CS head, with a user token. The
   three tables are audited.
-- **Not built yet:** placing the calls. csm-notification-service does not read
-  these tables yet; recording the Git issue and its event are also to come.
+- **The Git issues (0312).** The CSM portal backend records each issue it
+  files from a case with `POST /cases/{caseId}/github-issue-records` (the
+  engineer's own token; `case_github_issue`, one row per repository and number,
+  a repeat answers 200 and changes nothing). A new record is published as
+  `case.github_issue_opened` on the operations topic (`SRE_EVENT_HUB_TOPIC`),
+  right after the insert and best effort, like the `case.*` events: a failed
+  publish is recorded in `event_publish_failures` and nobody is called for that
+  issue. csm-notification-service reads the GET above and calls the leads for a
+  P0 (its `flows/sme.flow.yaml`). Only the backend's engineering-service path
+  records issues; this service's own `POST /cases/{id}/github-issues` (customer
+  repository sync) does not.
 
 ## Rota import (SRE)
 
@@ -823,6 +832,10 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0312 Git issues filed from a case.** `case_github_issue` (one row per
+  repository and number, audited), recorded by the CSM portal backend; a new
+  row publishes `case.github_issue_opened` on the operations topic. Additive and
+  re-runnable.
 - **0311 SME leads for CRE case Git issues.** Adds the three `git-sme-*` teams
   (only when no team holds the key), `sme_git_issue_team` (seeded with the three
   repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,

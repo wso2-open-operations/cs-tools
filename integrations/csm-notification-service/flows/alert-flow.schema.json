@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "alert-flow.schema.json",
+  "title": "Scheduled call alert flow file",
+  "description": "The shape of every flows/*.flow.yaml file. internal/flows decodes the files with unknown keys refused; a test keeps this schema and the decoder in step.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["family", "version", "flows"],
+  "properties": {
+    "family": {"enum": ["CRE", "SRE", "SME"]},
+    "version": {"type": "integer", "minimum": 1},
+    "workbookTab": {"type": "string"},
+    "flows": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/flow"}
+    }
+  },
+  "$defs": {
+    "duration": {"type": "string", "pattern": "^[0-9]+(s|m|h)$"},
+    "flow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "trigger", "schedule", "calls", "observe", "settings"],
+      "properties": {
+        "title": {"type": "string"},
+        "owner": {"type": "string"},
+        "trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["event", "when"],
+          "properties": {
+            "event": {"type": "string"},
+            "topic": {"type": "string"},
+            "when": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "priority": {"type": "array", "items": {"enum": ["P0", "P1", "P2", "P3"]}, "minItems": 1}
+              }
+            },
+            "dedupBy": {"enum": ["issue"]}
+          }
+        },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["initialWait", "interval", "rounds"],
+          "properties": {
+            "initialWait": {"$ref": "#/$defs/duration"},
+            "interval": {"$ref": "#/$defs/duration"},
+            "rounds": {"type": "integer", "minimum": 1}
+          }
+        },
+        "calls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["who", "channel"],
+          "properties": {
+            "who": {"enum": ["smeLeads"]},
+            "team": {"enum": ["byRepository"]},
+            "resolve": {"type": "array", "items": {"enum": ["productLeads", "teamLeads"]}},
+            "ifNone": {"enum": ["noCall"]},
+            "together": {"type": "boolean"},
+            "channel": {"enum": ["call", "both", "log"]}
+          }
+        },
+        "observe": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["checkEvery", "stopWhen"],
+          "properties": {
+            "checkEvery": {"$ref": "#/$defs/duration"},
+            "stopWhen": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {"enum": ["issueClosed"]},
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["allOf"],
+                    "properties": {"allOf": {"type": "array", "items": {"enum": ["issueAssigned", "humanComment"]}}}
+                  }
+                ]
+              }
+            },
+            "afterLastRound": {"enum": ["summaryNote"]}
+          }
+        },
+        "records": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "caseWorkNote": {"type": "array", "items": {"enum": ["start", "summary"]}}
+          }
+        },
+        "settings": {
+          "type": "object",
+          "description": "The only values that may be changed outside the file, with their limits.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "object", "additionalProperties": false, "properties": {"default": {"type": "boolean"}}},
+            "channel": {"type": "object", "additionalProperties": false, "properties": {"allowed": {"type": "array", "items": {"enum": ["call", "both", "log"]}}}},
+            "schedule.initialWait": {"$ref": "#/$defs/durationLimit"},
+            "schedule.interval": {"$ref": "#/$defs/durationLimit"},
+            "schedule.rounds": {"$ref": "#/$defs/intLimit"}
+          }
+        }
+      }
+    },
+    "durationLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {"min": {"$ref": "#/$defs/duration"}, "max": {"$ref": "#/$defs/duration"}}
+    },
+    "intLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {"min": {"type": "integer"}, "max": {"type": "integer"}}
+    }
+  }
+}

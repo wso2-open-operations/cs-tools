@@ -154,6 +154,46 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 - **Dead-letter queue** — a record whose `Handle` call fails on all `handleAttempts` attempts is published to `EVENT_HUB_DLQ_TOPIC` (see `cmd/server/main.go`'s `toDeadLetter` func, `eventbus.OnExhausted`) instead of being dropped. This service also runs a second, independent consumer group against that DLQ topic, using the *same* `dispatcher.Handle` — so a dead-lettered record gets its own fresh `handleAttempts` retry pass — but with `onExhausted=nil`, so a record that fails there too is logged at ERROR and dropped for good; there is deliberately no third tier. If `EVENT_HUB_DLQ_TOPIC`'s Event Hub doesn't exist yet in Azure, provision it before deploying — this service does not create topics itself.
 - **`cmd/server/main.go`** — constructs `eventBusCfg`/`dlqCfg` from `mustEnv` (not `os.Getenv`): unlike the notification channels, broken event bus config should fail startup loudly since consuming (and dead-lettering) events is this service's core job. `startConsumers(ctx, name, cfg, group, count, handle, onExhausted)` first calls `eventbus.PartitionCount` and logs a warning (never fails startup) if `count` exceeds the topic's real partition count — Kafka just leaves the excess consumers idle rather than erroring, so a warning is the right severity — then starts `count` independent `eventbus.Consumer` instances, each in its own goroutine, all joining the same consumer group; Kafka's own rebalancing splits the topic's partitions across however many are actually running. Called once per topic: the main topic (`MAIN_CONSUMER_COUNT`, `toDeadLetter` as `onExhausted`), its DLQ (`DLQ_CONSUMER_COUNT`, `onExhausted=nil`), and the same main/DLQ pairing again for the change-request topics (`CR_EVENT_HUB_TOPIC`/`CR_EVENT_HUB_DLQ_TOPIC`) and the onboarding topics (`PROJECT_EVENT_HUB_TOPIC`/`PROJECT_EVENT_HUB_DLQ_TOPIC`) — each pair with its own consumer groups, counts, dead-letter producer and `onExhausted`, all handled by the one `dispatcher.Handle`. Both sets of consumers are closed explicitly on shutdown (after `ctx` is canceled, before the HTTP server's own `Shutdown`) so each instance leaves its consumer group gracefully rather than waiting out the session timeout.
 
+### SME calls for a P0 Git issue from a case (`case.github_issue_opened`)
+
+`internal/smegitissue` calls the SME leads of a product team when a CRE engineer opens a **P0** Git issue
+from a case. Separate from `internal/paging` and `internal/mailpaging`; it shares the Twilio client and
+`paging.EntityClient` (`DialNumbers`, `AppendCaseWorkNote`, and `SMEGitIssueAlerts`, added for it).
+
+- **Rules from a flow file.** `flows/sme.flow.yaml` (package `flows`, embedded, decoded with unknown keys
+  refused, documented by `flows/alert-flow.schema.json`, which `flows_test.go` keeps in step with the
+  decoder) holds the trigger (only P0 calls: a rule, not a setting), the default schedule (first call at
+  10 min, then every 10 min, 3 rounds), the stop rule and the limits the saved settings must keep within.
+  A saved value outside them is ignored with a WARN and the file's value used (`CaseGitIssues.Effective`).
+  A broken file turns the flow off at startup (logged), never the service.
+- **Teams, leads, settings from entity-service** (`GET /team-schedule/sme-git-issue-alerts`, read on
+  every event, the Alert Settings SME tab): the team is the one whose `repository` is the issue's; the
+  leads are those named for the issue's product, else the team's all-products leads. Off unless the saved
+  `enabled` is on. No team: a `NO_SME_TEAM` work note; no lead: a work note; nobody is called either way.
+- **Schedule** (Redis): `smegi:page:<repo>#<n>` (SETNX, 7 days) so a repeated event schedules once;
+  `smegi:state:<id>` (the schedule as JSON, 48 h) and one sorted set `smegi:wake`. `RunTicker`
+  (`SME_GIT_ISSUE_TICK_INTERVAL`, default 15s) claims a due entry with `ZREM` (one replica acts on it),
+  checks GitHub, calls the round when its time has come, and reschedules. **At most once**: a process
+  that dies between the claim and the reschedule loses that schedule (unlike mail paging's lease).
+- **Stop check** (`GitHubClient`, `SME_GIT_ISSUE_GITHUB_TOKEN`, a read-only token with Issues: read;
+  `SME_GIT_ISSUE_GITHUB_API_BASE_URL` for a test server; `SME_GIT_ISSUE_GITHUB_IGNORED_LOGINS`) every
+  `observe.checkEvery` (1 min): closed stops it; so does an assignee plus a comment since the issue was
+  opened by a `User` that is not the issue's author, not a `[bot]` and not an ignored login. **The issue is
+  filed by the engineering service's identity, so "not the author" excludes that filing identity, not the
+  engineer who pressed the button** (whose GitHub login is unknown here): an engineer's own comment can
+  still stop the calls. A failed check never stops them. Without the token there is no check and every
+  round is called (logged at startup).
+- **Calls**: each round calls every matched lead (their CSM number from `DialNumbers`); `channel: log`
+  or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls; the Chat card
+  is not built yet. The case gets a work note when calls are scheduled and a summary when they end.
+- **Logs** carry case id, repository, issue number, counts, never emails or numbers.
+- **Not covered yet**: a closed or resolved case does not stop the calls (only the issue's own state does).
+- **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the
+  entity-service that publishes it (`HandleShared` would otherwise skip an unknown type on sre-events,
+  so a P0 issue filed in between calls nobody).
+- Tests: `internal/smegitissue/pager_test.go` (miniredis, fake GitHub), `flows/flows_test.go`,
+  `internal/events/case_github_issue_test.go`.
+
 ### Alert-email phone escalation (`mail.alert.received`)
 
 `internal/mailpaging` calls people by phone for an alert email that csm-mail-paging-service matched, one level at a time. It is **separate from `internal/paging`** (whose ladders are driven by cases and incidents): what it shares is `TwilioClient.MakeCall` and `paging.EntityClient.DialNumbers`, and nothing existing is changed for it. Off unless `MAIL_ESCALATION_CONFIG` names the ladder file *and* Redis and `CUSTOMER_ENTITY_BASE_URL` are configured; otherwise `mail.alert.received` is acknowledged and ignored (a bad file logs an error and leaves it off, it never stops the service). The mail service publishes to the topic this service already reads (its `EVENT_BUS_TOPIC` = this service's `EVENT_HUB_TOPIC`), so the main consumer, its dedupe and its DLQ handle the event like any other; there is no consumer of its own.

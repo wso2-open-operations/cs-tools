@@ -13204,6 +13204,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /cases/{caseId}/github-issue-records:
+    parameters:
+      - name: caseId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      summary: Record a Git issue just filed from the case.
+      description: >
+        Called by the CSM portal backend once it has filed the issue, with the
+        engineer's own user token (a service credential alone is refused). A
+        new record is published as `case.github_issue_opened` on the
+        operations topic; csm-notification-service calls the SME leads of the
+        team that owns the repository when the issue is P0. Recording the
+        same issue again (same repository and number) changes nothing and
+        answers 200 with `created: false`.
+      operationId: recordCaseGitIssue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repository, issueNumber, issueUrl]
+              properties:
+                repository: {type: string, description: "owner/repo"}
+                issueNumber: {type: integer, minimum: 1}
+                issueUrl: {type: string, description: "An https://github.com/ link."}
+                issueType: {type: string, maxLength: 64}
+                priority: {type: string, description: "P0-P3, or a label that carries one (Priority/Immediate(P0))."}
+                productName: {type: string, maxLength: 255}
+      responses:
+        "201":
+          description: Recorded (and published when the operations topic is set).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "200":
+          description: Already recorded; nothing changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad id, repository, number, link or priority.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not internal staff, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/sme-git-issue-alerts:
     get:
       summary: The SME leads called for a P0 Git issue opened from a CRE case, and the settings.
