@@ -273,20 +273,20 @@ describe("document title and headings on the article page", () => {
     vi.mocked(getArticle).mockRejectedValue(new BackendApiError(404, "missing"));
     renderAt("/knowledge-articles/abc");
     await screen.findByRole("heading", { level: 1, name: "Article not found" });
-    await waitFor(() => expect(document.title).toBe("Article not found - WSO2 Knowledge Base"));
+    await waitFor(() => expect(document.title).toBe("Article not found - Choreo Labs Knowledge Base"));
   });
 
   it("titles an invalid id as not found without calling the backend", async () => {
     renderAt("/knowledge-articles/bad%20id");
     await screen.findByRole("heading", { level: 1, name: "Article not found" });
-    expect(document.title).toBe("Article not found - WSO2 Knowledge Base");
+    expect(document.title).toBe("Article not found - Choreo Labs Knowledge Base");
   });
 
   it("titles the load-failure state itself", async () => {
     vi.mocked(getArticle).mockRejectedValue(new BackendApiError(400, "bad"));
     renderAt("/knowledge-articles/abc");
     await screen.findByText("The article could not be loaded.");
-    await waitFor(() => expect(document.title).toBe("Article could not be loaded - WSO2 Knowledge Base"));
+    await waitFor(() => expect(document.title).toBe("Article could not be loaded - Choreo Labs Knowledge Base"));
   });
 
   it("keeps a single h1 when the body contains its own h1", async () => {
