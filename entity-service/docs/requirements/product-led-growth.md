@@ -206,7 +206,9 @@ one pairing per organisation under its **entry product**; a later registration f
 adds a pairing, and an organisation is counted once, under its earliest one.
 A product activation, the first time an existing organisation opens another product's console during
 its trial (30 days, then access is read-only), adds that product's pairing too, at the time of the
-first visit; it never creates an organisation, and a product already marked is left untouched.
+first visit; it never creates an organisation, and a product already marked is left untouched. A visit
+that appears to precede the organisation's registration is placed just after it (at it, when the
+organisation has no pairing yet), so the activated product never becomes the entry product.
 
 **CUS-785** A pairing's registration shall be validated against all four platforms. The job posts an
 **eligibility outcome** and the supporting values; a value an engineer set is never overwritten, and
