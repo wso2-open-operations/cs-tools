@@ -80,6 +80,14 @@ func (h *KBHandler) ListKnowledgeBases(w http.ResponseWriter, r *http.Request) {
 // filtered to published and to active knowledge bases on the way out, so an
 // upstream that ignored the filter still cannot leak a draft.
 //
+// The public-only restriction is never sent in the search body, which
+// entity-service decodes strictly: an entity-service that does not know the
+// field would reject the whole search with 400. Instead the active set is
+// loaded with publicOnly=true as a query parameter, drops any knowledge base
+// entity-service marks non-public (see kbSet), and every result is filtered
+// against that set below. An entity-service without the flag ignores the
+// parameter and sends no flag; it has no non-public knowledge bases to hide.
+//
 // Pagination tradeoff: entity-service can filter by one knowledge base or by
 // none, not by "all active ones". With a knowledgeBaseId the request is checked
 // against the active set (404 if inactive or unknown) and pagination is exact.

@@ -13,7 +13,7 @@ authenticated as a service (OAuth2 client credentials), never as an end user.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness probe |
-| GET | `/public/knowledge-bases` | Active knowledge bases |
+| GET | `/public/knowledge-bases` | Active knowledge bases, minus any entity-service marks non-public |
 | POST | `/public/kb-articles/search` | Search published articles, newest first |
 | GET | `/public/kb-articles/{id}` | One published article |
 | GET | `/public/kb-articles/{id}/related` | Related published articles |
