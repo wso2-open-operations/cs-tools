@@ -24,13 +24,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// accountArrByIDQuery reads the current ARR synced onto one account.
-const accountArrByIDQuery = `SELECT arr::float8 FROM account WHERE id = $1::uuid`
+// accountArrTodayByIDQuery reads the current ARR synced onto one account.
+const accountArrTodayByIDQuery = `SELECT arr_today::float8 FROM account WHERE id = $1::uuid`
 
-// readAccountArrByID returns the account's ARR, nil when it has not been synced.
-func readAccountArrByID(ctx context.Context, q querier, accountID string) (*float64, error) {
+// readAccountArrTodayByID returns the account's ARR today, nil when it has not been synced.
+func readAccountArrTodayByID(ctx context.Context, q querier, accountID string) (*float64, error) {
 	var arr *float64
-	err := q.QueryRow(ctx, accountArrByIDQuery, accountID).Scan(&arr)
+	err := q.QueryRow(ctx, accountArrTodayByIDQuery, accountID).Scan(&arr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
