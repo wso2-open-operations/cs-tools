@@ -24,7 +24,7 @@
 -- environment (the CSM portal backend is configured with the item id) and the
 -- migration is safe to re-run.
 --
--- Staff only (csm_only, migration 0297): customers never see it, and a
+-- Staff only (csm_only, migration 0311): customers never see it, and a
 -- request raised from it by anyone but CSM-portal staff is refused.
 --
 -- Listed under the existing "Information Request" category, next to
@@ -46,7 +46,7 @@
 -- multi-select of internal users and submits their emails comma-separated.
 -- A portal without that type shows a text box, which takes the same value.
 --
--- Routing rules (who sees the item) are in migration 0299.
+-- Routing rules (who sees the item) are in migration 0313.
 
 INSERT INTO catalog_item (id, created_on, updated_on, created_by, updated_by, name, owner_id, csm_only)
 SELECT '9d48f18f-0ae3-466b-b0ab-fdd14038864b', now(), now(), 'system', 'system',
