@@ -78,13 +78,14 @@ func (o OAuth2Config) validateNamed(what string) error {
 
 	u, err := url.Parse(o.TokenURL)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("%s.tokenUrl %q must be an absolute http(s) URL", what, o.TokenURL)
+		// The URL is never quoted: it can carry credentials, and this error reaches the startup log.
+		return fmt.Errorf("%s.tokenUrl must be an absolute http(s) URL", what)
 	}
 	// A client secret over plaintext HTTP is readable by anything on the path.
 	// Permitted against loopback, because that is how this gets tested.
 	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		return fmt.Errorf("%s.tokenUrl %q is plaintext http to a remote host — "+
-			"the client secret would travel in the clear", what, o.TokenURL)
+		return fmt.Errorf("%s.tokenUrl is plaintext http to a remote host — "+
+			"the client secret would travel in the clear", what)
 	}
 	return nil
 }

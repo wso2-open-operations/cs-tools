@@ -303,3 +303,39 @@ func TestEUCloudNeedsItsSettingsTogether(t *testing.T) {
 		t.Error("an EU Cloud without the US one was accepted")
 	}
 }
+
+// A token URL can carry credentials (userinfo, a query token), and a configuration
+// error reaches the startup log, so no token URL error may quote the URL, for the US
+// and the EU Cloud alike.
+func TestTokenURLErrorsNeverQuoteTheURL(t *testing.T) {
+	clearPLGEnv(t)
+	for _, k := range []string{"CLOUD_API_EU_BASE_URL", "CLOUD_API_EU_TOKEN_URL", "CLOUD_API_EU_CLIENT_SECRET"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLOUD_API_BASE_URL", "https://us.cloud.example/directory")
+	t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
+	t.Setenv("CLOUD_API_CLIENT_SECRET", "us-secret")
+	load := func() error {
+		_, err := LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+		return err
+	}
+
+	// Plaintext to a remote host, and a URL that cannot be parsed, each carrying a credential.
+	for _, bad := range []string{"http://user:hunter2@accounts.cloud.example/oauth2/token", "ht tp://x:hunter2@%zz"} {
+		t.Setenv("CLOUD_API_TOKEN_URL", bad)
+		t.Setenv("CLOUD_API_EU_BASE_URL", "")
+		if err := load(); err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "accounts.cloud") {
+			t.Errorf("US token URL %q: err = %v, want a refusal that does not quote it", bad, err)
+		}
+	}
+
+	t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.us.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	for _, bad := range []string{"http://user:hunter2@accounts.eu.example/oauth2/token", "ht tp://x:hunter2@%zz"} {
+		t.Setenv("CLOUD_API_EU_TOKEN_URL", bad)
+		if err := load(); err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "accounts.eu") {
+			t.Errorf("EU token URL %q: err = %v, want a refusal that does not quote it", bad, err)
+		}
+	}
+}
