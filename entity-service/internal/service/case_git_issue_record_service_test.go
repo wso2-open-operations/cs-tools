@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -125,5 +126,105 @@ func TestRecordCaseGitIssue_Refusals(t *testing.T) {
 				t.Fatalf("err = %v, want ValidationError", err)
 			}
 		})
+	}
+}
+
+type downGitIssuePublisher struct{ calls int }
+
+func (f *downGitIssuePublisher) Publish(context.Context, events.Type, string, json.RawMessage) error {
+	f.calls++
+	return errors.New("event hub down")
+}
+
+func (f *downGitIssuePublisher) Close() {}
+
+// Scenario: only internal staff may record an issue; a customer token is refused
+// before anything is read or written.
+func TestRecordCaseGitIssue_CustomerCallerRefused(t *testing.T) {
+	repo := &fakeGitIssueRepo{}
+	svc := NewCaseGitIssueRecordService(repo, restrictedAccess{}, &capturePublisher{})
+	var forbidden *apierror.ForbiddenError
+	if _, err := svc.Record(pagingCaller("customer@example.com"), gitIssueCaseID, gitIssueReq()); !errors.As(err, &forbidden) {
+		t.Fatalf("err = %v, want ForbiddenError", err)
+	}
+	if repo.recorded != nil {
+		t.Fatal("recorded for a caller who may not")
+	}
+}
+
+// Scenario: every priority label the button can send maps to P0-P3; an empty
+// one is recorded with no priority (and so never calls).
+func TestRecordCaseGitIssue_PriorityLabels(t *testing.T) {
+	for label, want := range map[string]string{
+		"P0": "P0", "p1": "P1", " P2 ": "P2", "Priority/Immediate(P0)": "P0",
+		"Priority/High (P1)": "P1", "Priority/Low(P3)": "P3", "": "",
+		// The four labels the CSM portal backend sends, exactly.
+		"Priority/High(P1)": "P1", "Priority/Medium(P2)": "P2",
+	} {
+		t.Run(label, func(t *testing.T) {
+			repo := &fakeGitIssueRepo{}
+			svc := NewCaseGitIssueRecordService(repo, alwaysUnrestrictedAccess{}, nil)
+			req := gitIssueReq()
+			req.Priority = label
+			if _, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, req); err != nil {
+				t.Fatal(err)
+			}
+			if repo.recorded.Priority != want {
+				t.Fatalf("priority %q stored as %q, want %q", label, repo.recorded.Priority, want)
+			}
+		})
+	}
+}
+
+// Scenario: the remaining input checks (case id, field lengths).
+func TestRecordCaseGitIssue_MoreRefusals(t *testing.T) {
+	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, nil)
+	var invalid *apierror.ValidationError
+	if _, err := svc.Record(pagingCaller("engineer@example.com"), "not-a-uuid", gitIssueReq()); !errors.As(err, &invalid) {
+		t.Fatalf("bad case id: err = %v, want ValidationError", err)
+	}
+	long := gitIssueReq()
+	long.IssueType = strings.Repeat("x", 65)
+	if _, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, long); !errors.As(err, &invalid) {
+		t.Fatalf("issueType 65: err = %v, want ValidationError", err)
+	}
+	long = gitIssueReq()
+	long.ProductName = strings.Repeat("x", 256)
+	if _, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, long); !errors.As(err, &invalid) {
+		t.Fatalf("productName 256: err = %v, want ValidationError", err)
+	}
+}
+
+// Scenario: the event carries everything the notification service needs,
+// trimmed: case number, WSO2 id, subject, severity, product, who and when.
+func TestRecordCaseGitIssue_EventCarriesTheCaseFacts(t *testing.T) {
+	pub := &capturePublisher{}
+	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, pub)
+	req := gitIssueReq()
+	req.Repository, req.ProductName, req.IssueType = "  example-org/integration-repo ", " Product B ", " Bug "
+	if _, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, req); err != nil {
+		t.Fatal(err)
+	}
+	var p events.CaseGitHubIssueOpenedPayload
+	if err := json.Unmarshal(pub.payloads[0], &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.CaseID != gitIssueCaseID || p.CaseTitle != "Gateway down" || p.Severity != "CRITICAL" ||
+		p.Repository != "example-org/integration-repo" || p.OpenedBy != "engineer@example.com" || p.OpenedOn == "" {
+		t.Fatalf("payload = %+v", p)
+	}
+}
+
+// Scenario: Event Hub down, or no operations topic: the issue is still
+// recorded and the engineer gets a success; nothing is retried here.
+func TestRecordCaseGitIssue_PublishIsBestEffort(t *testing.T) {
+	pub := &downGitIssuePublisher{}
+	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, pub)
+	if g, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, gitIssueReq()); err != nil || !g.Created || pub.calls != 1 {
+		t.Fatalf("failed publish: %+v, %v, calls %d", g, err, pub.calls)
+	}
+	svc = NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, nil)
+	if g, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, gitIssueReq()); err != nil || !g.Created {
+		t.Fatalf("no publisher: %+v, %v", g, err)
 	}
 }

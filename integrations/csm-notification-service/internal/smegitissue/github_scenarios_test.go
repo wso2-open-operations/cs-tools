@@ -1,0 +1,159 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package smegitissue
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeGitHub serves one issue and its comments, and records what was asked.
+type fakeGitHub struct {
+	mu        sync.Mutex
+	state     string
+	author    string
+	assignees string
+	comments  string
+	status    int // non-zero: answer every request with it
+	paths     []string
+	queries   []string
+	auth      []string
+}
+
+func (f *fakeGitHub) start(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.paths, f.queries, f.auth = append(f.paths, r.URL.Path), append(f.queries, r.URL.RawQuery), append(f.auth, r.Header.Get("Authorization"))
+		f.mu.Unlock()
+		if f.status != 0 {
+			w.WriteHeader(f.status)
+			fmt.Fprint(w, `{"message":"secret issue title"}`)
+			return
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/comments"):
+			fmt.Fprint(w, f.comments)
+		default:
+			fmt.Fprintf(w, `{"state":%q,"user":{"login":%q,"type":"User"},"assignees":%s}`, f.state, f.author, f.assignees)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newFakeGitHub() *fakeGitHub {
+	return &fakeGitHub{state: "open", author: "Filing-Bot", assignees: `[]`, comments: `[]`}
+}
+
+// Scenario: a closed issue is Closed, without reading its comments.
+func TestGitHubScenario_ClosedIssue(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.state = "closed"
+	st, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened)
+	if err != nil || !st.Closed || st.Taken {
+		t.Fatalf("status %+v, %v", st, err)
+	}
+	if len(gh.paths) != 1 {
+		t.Fatalf("requests %v, want only the issue", gh.paths)
+	}
+}
+
+// Scenario: assigned but nobody commented yet: not taken.
+func TestGitHubScenario_AssignedWithoutAComment(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.assignees = `[{"login":"sme-person","type":"User"}]`
+	st, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened)
+	if err != nil || st.Taken || st.Closed {
+		t.Fatalf("status %+v, %v", st, err)
+	}
+}
+
+// Scenario: only comments since the issue was opened are read, 100 a page.
+func TestGitHubScenario_CommentsSinceTheIssueWasOpened(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.assignees = `[{"login":"sme-person","type":"User"}]`
+	if _, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
+		t.Fatal(err)
+	}
+	want := "per_page=100&since=" + strings.ReplaceAll(opened.Format(time.RFC3339), ":", "%3A")
+	if len(gh.queries) != 2 || gh.queries[1] != want || gh.paths[1] != "/repos/example-org/integration-repo/issues/42/comments" {
+		t.Fatalf("comment request %v ? %v, want ?%s", gh.paths, gh.queries, want)
+	}
+}
+
+// Scenario: the author (any letter case), a bot account, a [bot] login and an
+// ignored login (any letter case) never count; a person does.
+func TestGitHubScenario_WhoseCommentCounts(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.assignees = `[{"login":"sme-person","type":"User"}]`
+	g := NewGitHubClient(gh.start(t).URL, "tkn", []string{" CI-Helper "})
+	for name, tc := range map[string]struct {
+		comment string
+		taken   bool
+	}{
+		"author, other case": {`{"login":"filing-bot","type":"User"}`, false},
+		"bot type":           {`{"login":"dependabot","type":"Bot"}`, false},
+		"[bot] login":        {`{"login":"helper[bot]","type":"User"}`, false},
+		"ignored login":      {`{"login":"ci-helper","type":"User"}`, false},
+		"a person":           {`{"login":"sme-person","type":"User"}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh.comments = `[{"user":` + tc.comment + `}]`
+			st, err := g.Check(context.Background(), "example-org/integration-repo", 42, opened)
+			if err != nil || st.Taken != tc.taken {
+				t.Fatalf("status %+v, %v; want taken=%v", st, err, tc.taken)
+			}
+		})
+	}
+}
+
+// Scenario: GitHub refuses: an error with the status only, never the body
+// (it can carry the issue's content).
+func TestGitHubScenario_RefusalDoesNotEchoTheBody(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.status = http.StatusForbidden
+	_, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "example-org/integration-repo", 42, opened)
+	if err == nil || !strings.Contains(err.Error(), "403") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Scenario: a repository that is not owner/repo is an error, not a request.
+func TestGitHubScenario_BadRepository(t *testing.T) {
+	gh := newFakeGitHub()
+	if _, err := NewGitHubClient(gh.start(t).URL, "tkn", nil).Check(context.Background(), "integration-repo", 42, opened); err == nil || len(gh.paths) != 0 {
+		t.Fatalf("err %v, requests %v", err, gh.paths)
+	}
+}
+
+// Scenario: with no token the request carries no Authorization header.
+func TestGitHubScenario_NoTokenNoHeader(t *testing.T) {
+	gh := newFakeGitHub()
+	if _, err := NewGitHubClient(gh.start(t).URL, "", nil).Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
+		t.Fatal(err)
+	}
+	if gh.auth[0] != "" {
+		t.Fatalf("Authorization = %q, want none", gh.auth[0])
+	}
+}

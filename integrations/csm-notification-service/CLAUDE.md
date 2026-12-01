@@ -191,8 +191,11 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
 - **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the
   entity-service that publishes it (`HandleShared` would otherwise skip an unknown type on sre-events,
   so a P0 issue filed in between calls nobody).
-- Tests: `internal/smegitissue/pager_test.go` (miniredis, fake GitHub), `flows/flows_test.go`,
-  `internal/events/case_github_issue_test.go`.
+- Tests: one per scenario (`TestScenario_*`, `TestGitHubScenario_*`, `TestCaseGitIssueScenario_*`):
+  `internal/smegitissue/pager_test.go` and `pager_scenarios_test.go` (miniredis; stop rules, channels,
+  failures, retries, two replicas), `github_scenarios_test.go` (whose comment counts, `since`, no body in
+  errors), `internal/dispatch/case_github_issue_test.go`, `flows/flows_test.go`,
+  `internal/events/case_github_issue_test.go`. A new rule gets its scenario test first.
 
 ### Alert-email phone escalation (`mail.alert.received`)
 

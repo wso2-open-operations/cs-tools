@@ -1133,3 +1133,61 @@ func TestCreateCaseGithubIssue_RecordsTheIssue(t *testing.T) {
 		assertStatus(t, w, http.StatusCreated)
 	})
 }
+
+// TestCreateCaseGithubIssue_RecordScenarios: the remaining record scenarios --
+// each priority level reaches the entity service as its label, nothing is
+// recorded when GitHub refused the issue, and a client without the record
+// call still files the issue.
+func TestCreateCaseGithubIssue_RecordScenarios(t *testing.T) {
+	const caseID = "11111111-1111-1111-1111-111111111111"
+	setup := func(c *mockEntityCaseClient) {
+		c.getCaseFn = func(context.Context, string) ([]byte, error) {
+			return []byte(`{"deployedProduct":{"product":{"name":"Alpha"}}}`), nil
+		}
+		c.getProductRepoMappingFn = func(context.Context, string) ([]byte, error) {
+			return []byte(`{"productName":"Alpha","owner":"example-org","repository":"alpha-repo","githubLabel":"Alpha"}`), nil
+		}
+	}
+	post := func(h *CaseHandler, body string) *httptest.ResponseRecorder {
+		r := withUser(httptest.NewRequest(http.MethodPost, "/cases/"+caseID+"/github-issues", strings.NewReader(body)))
+		r.SetPathValue("id", caseID)
+		w := httptest.NewRecorder()
+		h.CreateCaseGithubIssue(w, r)
+		return w
+	}
+
+	for level, want := range map[string]string{
+		"Priority/Immediate": "Priority/Immediate(P0)", "Priority/High": "Priority/High(P1)",
+		"Priority/Medium": "Priority/Medium(P2)", "Priority/Low": "Priority/Low(P3)",
+	} {
+		t.Run("level "+level, func(t *testing.T) {
+			c := &recordingEntityClient{mockEntityCaseClient: &mockEntityCaseClient{}}
+			setup(c.mockEntityCaseClient)
+			h := NewCaseHandler(c).WithEngineeringClient(&mockEngineeringClient{issue: entity.GitHubIssue{Number: 7}})
+			assertStatus(t, post(h, `{"title":"Down","description":"d","issueTypeLabel":"Type/Bug","priorityLevel":"`+level+`"}`), http.StatusCreated)
+			var got gitIssueRecord
+			if err := json.Unmarshal(c.recorded, &got); err != nil || got.Priority != want {
+				t.Fatalf("priority = %q (%v), want %q", got.Priority, err, want)
+			}
+		})
+	}
+
+	t.Run("GitHub refused the issue: nothing recorded", func(t *testing.T) {
+		c := &recordingEntityClient{mockEntityCaseClient: &mockEntityCaseClient{}}
+		setup(c.mockEntityCaseClient)
+		h := NewCaseHandler(c).WithEngineeringClient(&mockEngineeringClient{err: errors.New("github down")})
+		if w := post(h, `{"title":"Down","description":"d","priorityLevel":"Priority/Immediate"}`); w.Code < 400 {
+			t.Fatalf("status = %d, want an error", w.Code)
+		}
+		if c.recorded != nil {
+			t.Fatalf("recorded an issue GitHub never created: %s", c.recorded)
+		}
+	})
+
+	t.Run("a client without the record call still files the issue", func(t *testing.T) {
+		c := &mockEntityCaseClient{}
+		setup(c)
+		h := NewCaseHandler(c).WithEngineeringClient(&mockEngineeringClient{issue: entity.GitHubIssue{Number: 7}})
+		assertStatus(t, post(h, `{"title":"Down","description":"d","priorityLevel":"Priority/Immediate"}`), http.StatusCreated)
+	})
+}

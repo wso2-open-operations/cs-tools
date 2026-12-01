@@ -312,8 +312,7 @@ func (p *Pager) Tick(ctx context.Context) error {
 		return fmt.Errorf("sme git issue: read due schedules: %w", err)
 	}
 	for _, id := range due {
-		n, err := p.rdb.ZRem(ctx, wakeKey, id).Result()
-		if err != nil || n == 0 {
+		if !p.claim(ctx, id) {
 			continue
 		}
 		sctx, cancel := context.WithTimeout(ctx, stepDeadline)
@@ -321,6 +320,13 @@ func (p *Pager) Tick(ctx context.Context) error {
 		cancel()
 	}
 	return nil
+}
+
+// claim takes a due schedule for this replica: true only for the one ZREM
+// that removed it, so two replicas reading the same due list never both act.
+func (p *Pager) claim(ctx context.Context, id string) bool {
+	n, err := p.rdb.ZRem(ctx, wakeKey, id).Result()
+	return err == nil && n == 1
 }
 
 func (p *Pager) step(ctx context.Context, id string) {
