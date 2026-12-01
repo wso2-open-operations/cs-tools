@@ -12038,6 +12038,24 @@ The other old-style KB pairs (`000020`–`000027`) are the same trap and are **n
 touched here; `000027_replace_kb_tables_with_real_schema.down.sql` drops
 `knowledge_article` and `knowledge_base`. They need their own change.
 
+## Knowledge bases have a public flag the public Knowledge Portal filters on
+
+`knowledge_base.is_public` (`BOOLEAN NOT NULL DEFAULT false`) marks a knowledge base the public
+Knowledge Portal (`apps/knowledge-portal`) may serve; every base is private until an operator sets
+it. The column is not created by this repo's migrations: it already exists in the shared staging and
+production databases, so a database built from this repo's `migrations/` alone needs it added by
+hand (`ALTER TABLE knowledge_base ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false`)
+before the knowledge base reads work. It is returned as `isPublic` on every knowledge base read. `GET /knowledge-bases?publicOnly=true`
+returns only active public bases (`true`/`false`/absent only, once; anything else is a 400), and
+`publicOnly: true` in the `POST /kb-articles/search` body restricts to published articles of those
+bases whatever `states` says. The CSM Portal never sends either and sees every base as before.
+
+The portal sends the list filter as a **query parameter, never a body field**: request bodies are
+decoded strictly here, so a body field an older build does not know fails the whole call with 400,
+which is exactly what happened when a portal build carrying `publicOnly` in the search body ran
+against an entity-service without it, and every active base, internal ones included, was listed.
+Keep a new portal-facing filter on the list route a query parameter for the same reason.
+
 ## Case feedback silently 404'd on the Postgres data source instead of a documented 503
 
 Reported live: a case's Activity timeline always showed "Could not load Case

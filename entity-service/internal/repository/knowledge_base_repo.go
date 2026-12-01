@@ -35,7 +35,7 @@ import (
 // active is nullable in the table (migration 0044) and NULL on some real rows;
 // pgx cannot scan NULL into the plain bool domain.KnowledgeBase.Active, which
 // failed the whole list call, so NULL is read as false in SQL.
-const knowledgeBaseColumns = "id, title, COALESCE(active, false) AS active, created_on, updated_on"
+const knowledgeBaseColumns = "id, title, COALESCE(active, false) AS active, COALESCE(is_public, false) AS is_public, created_on, updated_on"
 
 // KnowledgeBaseRepository defines the persistence operations for the real
 // knowledge_base table. NOTE: the request structs below (Create/Update...)
@@ -48,8 +48,9 @@ type KnowledgeBaseRepository interface {
 	// ListKnowledgeBases returns every knowledge base, ordered by title.
 	// Includes deactivated ones -- the Admin screen needs to see and
 	// reactivate them; article-creation pickers filter active themselves
-	// on the frontend/consumer side.
-	ListKnowledgeBases(ctx context.Context) ([]domain.KnowledgeBase, error)
+	// on the frontend/consumer side. With publicOnly it returns only the
+	// active ones marked is_public, for the public Knowledge Portal.
+	ListKnowledgeBases(ctx context.Context, publicOnly bool) ([]domain.KnowledgeBase, error)
 
 	// CreateKnowledgeBase creates a new, active knowledge base.
 	CreateKnowledgeBase(ctx context.Context, req domain.CreateKnowledgeBaseRequest) (domain.KnowledgeBase, error)
@@ -74,8 +75,13 @@ func NewKnowledgeBaseRepository(db *pgxpool.Pool) KnowledgeBaseRepository {
 }
 
 // ListKnowledgeBases implements KnowledgeBaseRepository.
-func (r *knowledgeBaseRepo) ListKnowledgeBases(ctx context.Context) ([]domain.KnowledgeBase, error) {
-	rows, err := r.db.Query(ctx, "SELECT "+knowledgeBaseColumns+" FROM knowledge_base ORDER BY title")
+func (r *knowledgeBaseRepo) ListKnowledgeBases(ctx context.Context, publicOnly bool) ([]domain.KnowledgeBase, error) {
+	query := "SELECT " + knowledgeBaseColumns + " FROM knowledge_base"
+	if publicOnly {
+		query += " WHERE active = true AND is_public = true"
+	}
+	query += " ORDER BY title"
+	rows, err := r.db.Query(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list knowledge bases: %w", err)
 	}
@@ -84,7 +90,7 @@ func (r *knowledgeBaseRepo) ListKnowledgeBases(ctx context.Context) ([]domain.Kn
 	kbs := make([]domain.KnowledgeBase, 0)
 	for rows.Next() {
 		var kb domain.KnowledgeBase
-		if err := rows.Scan(&kb.ID, &kb.Title, &kb.Active, &kb.CreatedOn, &kb.UpdatedOn); err != nil {
+		if err := rows.Scan(&kb.ID, &kb.Title, &kb.Active, &kb.IsPublic, &kb.CreatedOn, &kb.UpdatedOn); err != nil {
 			return nil, fmt.Errorf("scan knowledge base: %w", err)
 		}
 		kbs = append(kbs, kb)

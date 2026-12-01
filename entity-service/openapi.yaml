@@ -21928,8 +21928,18 @@ paths:
 
   /knowledge-bases:
     get:
-      summary: List active knowledge bases.
+      summary: List knowledge bases, deactivated ones included.
       operationId: listKnowledgeBases
+      parameters:
+        - name: publicOnly
+          in: query
+          required: false
+          description: >-
+            When true, only active knowledge bases marked public (isPublic)
+            are returned, for the public Knowledge Portal. Any value other
+            than true or false is a 400.
+          schema:
+            type: boolean
       responses:
         "200":
           description: Knowledge bases.
@@ -21937,6 +21947,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "400":
+          description: Invalid publicOnly value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "500":
           description: Internal server error.
           content:
