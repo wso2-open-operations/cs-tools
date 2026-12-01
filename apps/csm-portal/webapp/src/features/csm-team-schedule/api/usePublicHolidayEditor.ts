@@ -29,14 +29,10 @@ import type { AddPublicHolidaysPayload, PublicHolidaysList } from "../types";
 
 const listKey = (from: string, to: string) => ["team-schedule", "public-holiday-editor", from, to] as const;
 
-/**
- * After a change, the editor's list, the roster's shading and the holiday
- * availability panel all read the holidays again.
- */
+/** After a change, the editor's list and the roster's shading read the holidays again. */
 function refreshHolidays(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["team-schedule", "public-holiday-editor"] });
   void qc.invalidateQueries({ queryKey: ["team-schedule", "public-holidays"] });
-  void qc.invalidateQueries({ queryKey: ["team-schedule", "holiday-availability"] });
 }
 
 /** The stored holidays in a window (every country), with canEdit and the countries in use. */
