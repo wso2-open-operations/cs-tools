@@ -36048,7 +36048,7 @@ components:
       type: object
       properties:
         githubCommentId: {type: integer, format: int64}
-        body: {type: string, description: For a PORTAL comment, the user's own text without the attribution line.}
+        body: {type: string, description: "For a PORTAL comment, the user's own text without the attribution line."}
         createdOn: {type: string, format: date-time}
         lastEditedOn: {type: string, format: date-time, nullable: true}
         origin: {type: string, enum: [PORTAL, GITHUB]}
