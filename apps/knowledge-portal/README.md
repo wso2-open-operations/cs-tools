@@ -1,6 +1,6 @@
-# WSO2 Knowledge Portal
+# Choreo Labs Knowledge Portal
 
-A standalone, fully public knowledge base for WSO2 products.
+A standalone, fully public knowledge base for Choreo Labs products.
 Replaces the legacy knowledge site.
 Read-only, no authentication.
 
