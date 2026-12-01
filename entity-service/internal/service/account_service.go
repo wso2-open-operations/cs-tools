@@ -20,6 +20,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,7 +97,10 @@ func (s *accountService) GetAccountByID(ctx context.Context, id string) (domain.
 	}
 	detail := accountRowToDetail(row)
 	if s.callerMaySeeCommercialData(ctx) {
-		detail.Arr = row.Arr
+		if row.ArrToday != nil {
+			v := strconv.FormatFloat(*row.ArrToday, 'f', -1, 64)
+			detail.ArrToday = &v
+		}
 	}
 	return detail, nil
 }
@@ -192,8 +196,8 @@ func accountIsPartner(classification *string) *bool {
 }
 
 // accountRowCommonFields maps the fields shared between the search view and
-// the account detail response. SupportTier and ArrToday are not available
-// in the Postgres schema and are always nil.
+// the account detail response. SupportTier is not available in the Postgres
+// schema and is always nil; ArrToday is set separately by GetAccountByID.
 func accountRowCommonFields(row repository.AccountRow) (classification string, technicalOwner, accountManager, renewalAccountManager, customerSuccessManager *domain.PersonRef, creTeam, sreTeam *domain.EntityRef) {
 	if row.Classification != nil {
 		classification = *row.Classification
