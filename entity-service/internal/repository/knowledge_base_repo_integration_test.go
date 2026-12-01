@@ -59,7 +59,7 @@ func TestKnowledgeBaseListNullActive(t *testing.T) {
 	}
 
 	repo := repository.NewKnowledgeBaseRepository(pool)
-	kbs, err := repo.ListKnowledgeBases(ctx)
+	kbs, err := repo.ListKnowledgeBases(ctx, false)
 	if err != nil {
 		t.Fatalf("ListKnowledgeBases with a NULL active row: %v", err)
 	}
@@ -102,5 +102,66 @@ func TestKnowledgeBaseByIDMissingAndMalformed(t *testing.T) {
 	}
 	if _, err := repo.SetKnowledgeBaseActive(ctx, "not-a-uuid", domain.UpdateKnowledgeBaseActiveRequest{IsActive: true}); !errors.As(err, &ve) {
 		t.Errorf("set active malformed id: err = %#v, want ValidationError", err)
+	}
+}
+
+const (
+	kbPublicActiveID   = "3b111111-0000-0000-0000-000000000011" // active, public
+	kbPublicInactiveID = "3b111111-0000-0000-0000-000000000012" // inactive, public
+	kbPrivateActiveID  = "3b111111-0000-0000-0000-000000000013" // active, private
+	kbPublicNullActive = "3b111111-0000-0000-0000-000000000014" // active NULL, public
+)
+
+// TestKnowledgeBaseListPublicOnly: publicOnly narrows the list to knowledge
+// bases that are both active and public, and the plain list still returns
+// every row with its flag.
+func TestKnowledgeBaseListPublicOnly(t *testing.T) {
+	pool := caseStatsPool(t)
+	ctx := context.Background()
+	ids := []any{kbPublicActiveID, kbPublicInactiveID, kbPrivateActiveID, kbPublicNullActive}
+
+	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM knowledge_base WHERE id IN ($1, $2, $3, $4)`, ids...)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	if _, err := pool.Exec(ctx, `INSERT INTO knowledge_base (id, created_on, updated_on, created_by, updated_by, title, active, is_public)
+	          VALUES ($1, now(), now(), 'kb-public-test', 'kb-public-test', 'KB public active', true, true),
+	                 ($2, now(), now(), 'kb-public-test', 'kb-public-test', 'KB public inactive', false, true),
+	                 ($3, now(), now(), 'kb-public-test', 'kb-public-test', 'KB private active', true, false),
+	                 ($4, now(), now(), 'kb-public-test', 'kb-public-test', 'KB public active NULL', NULL, true)`, ids...); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	repo := repository.NewKnowledgeBaseRepository(pool)
+
+	public, err := repo.ListKnowledgeBases(ctx, true)
+	if err != nil {
+		t.Fatalf("ListKnowledgeBases(publicOnly): %v", err)
+	}
+	seen := map[string]bool{}
+	for _, kb := range public {
+		seen[kb.ID] = true
+	}
+	if !seen[kbPublicActiveID] || seen[kbPublicInactiveID] || seen[kbPrivateActiveID] || seen[kbPublicNullActive] {
+		t.Errorf("publicOnly returned %v, want only the active public row", seen)
+	}
+
+	all, err := repo.ListKnowledgeBases(ctx, false)
+	if err != nil {
+		t.Fatalf("ListKnowledgeBases: %v", err)
+	}
+	byID := map[string]domain.KnowledgeBase{}
+	for _, kb := range all {
+		byID[kb.ID] = kb
+	}
+	for _, id := range []string{kbPublicActiveID, kbPublicInactiveID, kbPrivateActiveID, kbPublicNullActive} {
+		if _, ok := byID[id]; !ok {
+			t.Errorf("plain list is missing %s", id)
+		}
+	}
+	if !byID[kbPublicActiveID].IsPublic || byID[kbPrivateActiveID].IsPublic {
+		t.Errorf("isPublic flags: public=%v private=%v", byID[kbPublicActiveID].IsPublic, byID[kbPrivateActiveID].IsPublic)
 	}
 }
