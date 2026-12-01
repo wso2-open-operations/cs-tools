@@ -716,6 +716,9 @@ type AccountDetail struct {
 	City                   *string           `json:"city"`
 	DriveLocation          *string           `json:"driveLocation"`
 	SupportTier            *SNSupportTierRef `json:"supportTier"`
+	// ArrToday is the account's current ARR (Salesforce Account.ARR_Now__c) as a
+	// decimal string, no currency. On Postgres: set only for internal callers on
+	// an internal portal, null for everyone else and until synced.
 	ArrToday               *string           `json:"arrToday"`
 	TechnicalOwner         *PersonRef        `json:"technicalOwner"`
 	AccountManager         *PersonRef        `json:"accountManager"`
@@ -744,11 +747,6 @@ type AccountDetail struct {
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle mirrors AccountView.LifeCycle.
 	LifeCycle *string `json:"lifeCycle"`
-	// Arr is the account's current ARR (Salesforce Account.ARR_Now__c), no
-	// currency attached. Commercial data: set only for internal callers reading
-	// through an internal portal, null for everyone else and when the account has
-	// not been synced. Postgres data source only.
-	Arr *float64 `json:"arr"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres

@@ -26473,7 +26473,13 @@ components:
         arrToday:
           type: string
           nullable: true
-          description: ServiceNow data source only.
+          description: >-
+            The account's current annual recurring revenue (Salesforce
+            Account.ARR_Now__c) as a decimal string, as last synced. On Postgres it
+            is returned to internal callers on an internal portal only (null for a
+            customer, WSO2 staff reading through the customer portal, and machine
+            clients) and is null until synced. A bare number: its currency is not
+            yet confirmed.
         technicalOwner:
           nullable: true
           allOf:
@@ -26526,15 +26532,6 @@ components:
           description: >-
             The account's life cycle (Salesforce account status), e.g. Customer, Prospect,
             Partner, Lost Customer, Lost Prospect. Always null on the ServiceNow data source.
-        arr:
-          type: number
-          nullable: true
-          description: >-
-            The account's current annual recurring revenue (Salesforce
-            Account.ARR_Now__c), as last synced. Internal callers only (null for a
-            customer, including WSO2 staff reading through the customer portal).
-            Null when not synced, and always null on the ServiceNow data source. A
-            bare number: its currency is not yet confirmed.
 
     SearchAccountsResponse:
       type: object
