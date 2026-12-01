@@ -394,41 +394,17 @@ func (s *holidayAvailabilityService) Withdraw(ctx context.Context, teamKey, date
 	return s.one(ctx, teamKey, date)
 }
 
-// workingDaysBefore is the day n working days (Monday to Friday) before d.
-func workingDaysBefore(d time.Time, n int) time.Time {
-	for n > 0 {
-		d = d.AddDate(0, 0, -1)
-		if !isWeekend(d) {
-			n--
-		}
-	}
-	return d
-}
-
 // holidayReminderStage is the reminder stage due on today for a holiday on
-// day: the latest one whose day has come, "" before the 14-day notice and
-// from the holiday on. A stage whose day passed unsent is not caught up; the
-// one due now says everything it would have.
+// day: the one notice, from holidayReminderLeadDays before the holiday until
+// the day before it, "" otherwise. A holiday stored later than 14 days ahead
+// still gets its notice; once it is recorded nothing more is sent. There are
+// no follow-ups: leads remove the Public holiday tag from whoever works, and
+// nothing has to be confirmed.
 func holidayReminderStage(today, day time.Time) string {
-	if !today.Before(day) {
+	if !today.Before(day) || today.Before(day.AddDate(0, 0, -holidayReminderLeadDays)) {
 		return ""
 	}
-	stages := []struct {
-		name string
-		on   time.Time
-	}{
-		{domain.HolidayReminderNotice, day.AddDate(0, 0, -holidayReminderLeadDays)},
-		{domain.HolidayReminderWeek, day.AddDate(0, 0, -7)},
-		{domain.HolidayReminderTwoDays, workingDaysBefore(day, 2)},
-		{domain.HolidayReminderOneDay, workingDaysBefore(day, 1)},
-	}
-	due := ""
-	for _, st := range stages {
-		if !st.on.After(today) {
-			due = st.name
-		}
-	}
-	return due
+	return domain.HolidayReminderNotice
 }
 
 // validHolidayStage reports whether stage is one of the known reminder stages.
@@ -440,9 +416,9 @@ func validHolidayStage(stage string) bool {
 	return false
 }
 
-// DueReminders lists the holiday reminders due today that have not been sent,
-// with each team's recipients. The notice always goes; follow-ups only while
-// the team is not fully marked.
+// DueReminders lists the holiday notices due today that have not been sent,
+// with each team's recipients: one notice per team and holiday, whether or not
+// the team is marked.
 func (s *holidayAvailabilityService) DueReminders(ctx context.Context, req domain.DueHolidayRemindersRequest) (domain.DueHolidayRemindersResponse, error) {
 	resp := domain.DueHolidayRemindersResponse{Reminders: []domain.DueHolidayReminder{}}
 	if err := RequireInternalCaller(ctx, s.access, "the team schedule is only available to internal staff"); err != nil {
@@ -474,11 +450,6 @@ func (s *holidayAvailabilityService) DueReminders(ctx context.Context, req domai
 		}
 		stage := holidayReminderStage(today, day)
 		if stage == "" {
-			continue
-		}
-		// The notice always goes; the follow-ups only while the team is
-		// not fully marked.
-		if stage != domain.HolidayReminderNotice && h.FullyMarked {
 			continue
 		}
 		if containsFold(sent[repository.HolidayStageKey(h.TeamKey, h.Date)], stage) {

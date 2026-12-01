@@ -199,19 +199,22 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
     (`DELETE`) need a user token of whoever may change the team's rota (`RotaWriterCheck`: its
     lead, its rota manager, a CRE rota admin or the CRE/CS head, a portal or CSM admin); a
     confirm is refused with 409 `holiday_turns_uncovered`, naming the turns, while a turn has
-    nobody. A turn that loses its person after the confirm reads `NEEDS_ATTENTION` and the
-    reminders resume. Statuses: `NEEDS_MARKING`, `AWAITING_CONFIRMATION`, `CONFIRMED`,
-    `NEEDS_ATTENTION`.
+    nobody. Statuses: `NEEDS_MARKING`, `AWAITING_CONFIRMATION`, `CONFIRMED`,
+    `NEEDS_ATTENTION`. **Nothing uses the confirmation any more**: the portal dropped the
+    "Public holidays coming up" card that offered it (adding the holiday places the tags, and a
+    lead removes the tag from whoever works), and it no longer decides any reminder. The routes
+    and the table stay until they are removed on purpose.
   - **Reads.** `POST /team-schedule/holiday-availability/search` (internal staff, at most 70
     days): one entry per team and day with each member's status (TAGGED / AVAILABLE / AWAY),
     the uncovered turns, the confirmation and `canConfirm` for the caller.
   - **Reminders** (service credential only, for csm-scheduled-tasks'
     `holiday_availability_reminder`): `POST .../reminders/due {today}` lists, per team and
-    holiday in the next 14 days, the latest stage whose day has come -- `notice` (14 days
-    before, always), `week` (7 days), `two_days` / `one_day` (working days; a Monday holiday:
-    Thursday and Friday) only while not fully marked -- not yet recorded, with the team's
-    leads and rota managers; `PUT .../reminders/{teamKey}/{date}/{stage}` records one
-    (`team_schedule_holiday_reminder_sent`). A stage whose day passed unsent is not caught up.
+    holiday in the next 14 days, the one `notice` not yet recorded (whether or not the team is
+    marked; a holiday stored within 14 days still gets it), with the team's leads and rota
+    managers; `PUT .../reminders/{teamKey}/{date}/{stage}` records it
+    (`team_schedule_holiday_reminder_sent`). The `week` / `two_days` / `one_day` follow-ups are
+    no longer due; they stay valid to record, as older rows carry them. The task copies the
+    CRE rota admins on each notice.
 
 ## Audit log maintenance
 

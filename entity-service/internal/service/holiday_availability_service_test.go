@@ -394,37 +394,33 @@ func TestConfirm_Refusals(t *testing.T) {
 	}
 }
 
-// TestHolidayReminderStage checks which reminder stage is due on each day before a holiday,
-// including the working-day rule for the two-day and one-day stages.
+// TestHolidayReminderStage checks that the one notice is due from 14 days before a holiday until the day
+// before it, and that nothing is due before that or from the holiday on.
 func TestHolidayReminderStage(t *testing.T) {
 	d := func(s string) time.Time { v, _ := time.Parse(time.DateOnly, s); return v }
-	// Monday 2026-11-30: notice Mon 16th, week Mon 23rd, two days Thu 26th,
-	// one day Fri 27th.
+	// Monday 2026-11-30: the notice is due from Monday the 16th; the old week,
+	// two-day and one-day follow-ups (the 23rd, 26th, 27th) are gone.
 	cases := map[string]string{
 		"2026-11-15": "",
 		"2026-11-16": domain.HolidayReminderNotice,
-		"2026-11-22": domain.HolidayReminderNotice,
-		"2026-11-23": domain.HolidayReminderWeek,
-		"2026-11-25": domain.HolidayReminderWeek,
-		"2026-11-26": domain.HolidayReminderTwoDays,
-		"2026-11-27": domain.HolidayReminderOneDay,
-		"2026-11-29": domain.HolidayReminderOneDay,
+		"2026-11-23": domain.HolidayReminderNotice,
+		"2026-11-26": domain.HolidayReminderNotice,
+		"2026-11-27": domain.HolidayReminderNotice,
+		"2026-11-29": domain.HolidayReminderNotice,
 		"2026-11-30": "",
+		"2026-12-01": "",
 	}
 	for today, want := range cases {
 		if got := holidayReminderStage(d(today), d("2026-11-30")); got != want {
 			t.Errorf("%s: %q, want %q", today, got, want)
 		}
 	}
-	// A Wednesday holiday: two days is Monday, one day Tuesday.
-	if got := holidayReminderStage(d("2026-12-07"), d("2026-12-09")); got != domain.HolidayReminderTwoDays {
-		t.Errorf("Monday before a Wednesday: %q", got)
-	}
 }
 
-// TestDueReminders_NoticeAlwaysFollowUpsOnlyUntilFullyMarked checks that the notice is sent once,
-// follow-ups stop when the team is fully marked, and an unknown stage cannot be recorded.
-func TestDueReminders_NoticeAlwaysFollowUpsOnlyUntilFullyMarked(t *testing.T) {
+// TestDueReminders_OneNoticePerTeamAndHoliday checks that a team gets one notice per holiday and nothing
+// after it, even while its turns are uncovered and it is not confirmed; that a holiday added within 14 days
+// still gets its notice; and that an unknown stage cannot be recorded.
+func TestDueReminders_OneNoticePerTeamAndHoliday(t *testing.T) {
 	repo := atlasOnPoya()
 	svc := newHolidaySvc(repo, &fakePublicHolidayRepo{}, time.Date(2026, 11, 2, 3, 30, 0, 0, time.UTC))
 
@@ -439,24 +435,28 @@ func TestDueReminders_NoticeAlwaysFollowUpsOnlyUntilFullyMarked(t *testing.T) {
 	if err := svc.RecordReminder(context.Background(), "atlas", "2026-11-16", domain.HolidayReminderNotice); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := svc.DueReminders(context.Background(), domain.DueHolidayRemindersRequest{Today: "2026-11-03"})
-	if len(again.Reminders) != 0 {
-		t.Fatalf("the notice went twice: %+v", again.Reminders)
-	}
-	week, _ := svc.DueReminders(context.Background(), domain.DueHolidayRemindersRequest{Today: "2026-11-09"})
-	if len(week.Reminders) != 1 || week.Reminders[0].Stage != domain.HolidayReminderWeek {
-		t.Fatalf("got %+v, want the week reminder", week.Reminders)
+	// The team is not marked (a turn has nobody, nobody confirmed), yet
+	// nothing follows the notice: not a week before, nor 2 or 1 working days.
+	for _, today := range []string{"2026-11-03", "2026-11-09", "2026-11-12", "2026-11-13"} {
+		got, err := svc.DueReminders(context.Background(), domain.DueHolidayRemindersRequest{Today: today})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Reminders) != 0 {
+			t.Fatalf("%s: got %+v, want nothing after the notice", today, got.Reminders)
+		}
 	}
 
-	// Fully marked: no follow-up.
-	repo.turns[0].Away = false
-	if _, err := svc.Confirm(asUser(leadEmail), "atlas", "2026-11-16"); err != nil {
+	// A holiday stored late (3 days ahead) still gets its one notice.
+	late := newHolidaySvc(atlasOnPoya(), &fakePublicHolidayRepo{}, time.Date(2026, 11, 13, 3, 30, 0, 0, time.UTC))
+	lateDue, err := late.DueReminders(context.Background(), domain.DueHolidayRemindersRequest{Today: "2026-11-13"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	done, _ := svc.DueReminders(context.Background(), domain.DueHolidayRemindersRequest{Today: "2026-11-13"})
-	if len(done.Reminders) != 0 {
-		t.Fatalf("a fully marked team was reminded: %+v", done.Reminders)
+	if len(lateDue.Reminders) != 1 || lateDue.Reminders[0].Stage != domain.HolidayReminderNotice || lateDue.Reminders[0].DaysBefore != 3 {
+		t.Fatalf("got %+v, want the notice 3 days before", lateDue.Reminders)
 	}
+
 	if err := svc.RecordReminder(context.Background(), "atlas", "2026-11-16", "monthly"); err == nil {
 		t.Error("an unknown stage was recorded")
 	}

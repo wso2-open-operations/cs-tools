@@ -10688,9 +10688,9 @@ paths:
         A user token of the team's lead, its rota manager, a CRE rota admin or
         an admin (the same people who may change the team's rota). Refused
         with 409 while a rota turn the team holds that day has nobody
-        available. Confirmed and every turn covered is "fully marked": the
-        reminders stop. A turn that later loses its person shows
-        NEEDS_ATTENTION and the reminders resume.
+        available. Confirmed and every turn covered is "fully marked". A turn
+        that later loses its person shows NEEDS_ATTENTION. The portal no
+        longer offers it, and it decides no reminder.
       operationId: confirmHolidayAvailability
       responses:
         "200":
@@ -10779,10 +10779,11 @@ paths:
     post:
       summary: The holiday availability reminders due today (service credential only).
       description: >
-        For the daily reminder task. Each team is reminded 14 days before a
-        holiday (always), then 7 days, 2 working days and 1 working day before
-        while it is not fully marked (a Monday holiday: Thursday and Friday).
-        Only the latest stage whose day has come is due, and only once.
+        For the daily reminder task. Each team gets one notice per holiday,
+        due from 14 days before it until the day before (a holiday stored
+        later still gets it), whether or not the team is marked, and only
+        once. The week, two_days and one_day stages are no longer due; they
+        stay valid to record.
       operationId: dueHolidayReminders
       requestBody:
         required: true
