@@ -35,7 +35,8 @@ var ErrAlertClaimLost = errors.New("alert claim lost")
 // records what was decided.
 type AlertProcessorRepository interface {
 	// ClaimAlert claims alert id for owner, for lease, when it is still waiting, published, due and not claimed by
-	// anyone else; false (and no error) when the event has nothing left to decide.
+	// anyone else; false (and no error) when the event has nothing left to decide. The claimed alert has its
+	// fingerprint, tier, receive time and attempts, read back by the claim itself; its alert body comes with the event.
 	ClaimAlert(ctx context.Context, id, owner string, lease time.Duration) (domain.ClaimedAlert, bool, error)
 	// WithFingerprintLock runs fn in one transaction holding a lock on the fingerprint, so one fingerprint is decided by one worker at a time.
 	WithFingerprintLock(ctx context.Context, fingerprint string, fn func(AlertFingerprintTx) error) error
@@ -78,7 +79,7 @@ const claimAlertQuery = `UPDATE sre_alert SET claimed_by = $2, claim_expires_on 
 WHERE id = $1 AND processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL
   AND (next_attempt_on IS NULL OR next_attempt_on <= now())
   AND (claim_expires_on IS NULL OR claim_expires_on < now())
-RETURNING id, source, alert, fingerprint, tier, received_on, attempts`
+RETURNING id, fingerprint, tier, received_on, attempts`
 
 // openIncidentByTagPrefixQuery repeats idx_incident_open_alert_correlation's predicate (migration 0309) word for word,
 // so the planner reads the small partial index instead of the incident table.
@@ -182,18 +183,16 @@ func NewAlertProcessorRepository(db *Scoped) AlertProcessorRepository {
 
 func (r *alertProcessorRepository) ClaimAlert(ctx context.Context, id, owner string, lease time.Duration) (domain.ClaimedAlert, bool, error) {
 	var a domain.ClaimedAlert
-	var body []byte
 	var fingerprint *string
 	var tier string
 	err := r.db.QueryRow(ctx, claimAlertQuery, id, owner, lease.Seconds()).
-		Scan(&a.ID, &a.Source, &body, &fingerprint, &tier, &a.ReceivedOn, &a.Attempts)
+		Scan(&a.ID, &fingerprint, &tier, &a.ReceivedOn, &a.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ClaimedAlert{}, false, nil
 	}
 	if err != nil {
 		return domain.ClaimedAlert{}, false, fmt.Errorf("claim alert: %w", err)
 	}
-	a.Alert = body
 	if fingerprint != nil {
 		a.Fingerprint = *fingerprint
 	}

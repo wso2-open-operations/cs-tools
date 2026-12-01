@@ -718,14 +718,5 @@ type IncidentPriorityElevatedPayload struct {
 	ElevatedAt string `json:"elevatedAt,omitempty"`
 }
 
-// AlertCreatedPayload is alert.created's payload. It names the stored alert
-// and carries no alert body: the processor decides from the alert row, which
-// stays the record, and an alert can carry customer details that the topic
-// would otherwise keep for its retention period.
-type AlertCreatedPayload struct {
-	AlertID     string `json:"alertId"`
-	Fingerprint string `json:"fingerprint"`
-	// Tier is the queue tier the alert arrived on: "high" (priority) or "default" (standard).
-	Tier       string `json:"tier"`
-	ReceivedOn string `json:"receivedOn"`
-}
+// alert.created's payload is the transformed alert itself (alertsource/model.Alert), raw_payload included; the alert's
+// id is the envelope's EntityID. The topic keeps these payloads for its retention period, customer details included.

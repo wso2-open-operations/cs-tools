@@ -96,8 +96,7 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 	if err := jsonnum.Unmarshal([]byte(messageRaw), &messageObj); err != nil {
 		// SNS Message isn't valid JSON; still produces a real alert, matching the reference script's own fallback.
 		base.MetricName = "SNS Message Parse Error"
-		// A non-JSON SNS Message is the human-readable text itself; the raw body is kept in raw_alerts.
-		base.Description = strings.TrimSpace(messageRaw)
+		// A non-JSON SNS Message is the human-readable text itself, which the alert's raw payload carries.
 		return base, nil
 	}
 
@@ -125,7 +124,6 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		Source:           base.Source,
 		UniqueIdentifier: utils.Str(messageObj, "AlarmArn"),
 		// The alarm's state reason, never the payload; the raw body is kept in raw_alerts.
-		Description: utils.Str(messageObj, "NewStateReason"),
 		// An alarm may name its own CSM assignment group in AlarmDescription; it beats every
 		// other routing signal the core has.
 		AssignmentGroup: strings.TrimSpace(utils.Str(alarmDesc, "assignment_group")),

@@ -137,9 +137,12 @@ type AlertNoteDue struct {
 	Fingerprint string
 }
 
-// AlertToPublish is one waiting alert the consumer or the sweep took to publish as alert.created.
+// AlertToPublish is one waiting alert the consumer or the sweep took to publish as alert.created, with what the event
+// carries: the transformed alert as stored and its message's raw body.
 type AlertToPublish struct {
 	ID          string
+	Alert       json.RawMessage
+	RawBody     []byte
 	Fingerprint string
 	Tier        AlertTier
 	ReceivedOn  time.Time

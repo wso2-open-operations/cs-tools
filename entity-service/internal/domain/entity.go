@@ -742,6 +742,11 @@ type AccountDetail struct {
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle mirrors AccountView.LifeCycle.
 	LifeCycle *string `json:"lifeCycle"`
+	// Arr is the account's current ARR (Salesforce Account.ARR_Now__c), no
+	// currency attached. Commercial data: set only for internal callers reading
+	// through an internal portal, null for everyone else and when the account has
+	// not been synced. Postgres data source only.
+	Arr *float64 `json:"arr"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
@@ -874,6 +879,8 @@ type SalesforceAccountUpsert struct {
 	AccountVertical             *string
 	LostReasonCategory          *string
 	DeactivationDate            *time.Time
+	// ArrNow is the account's current ARR (Account.ARR_Now__c); nil clears it.
+	ArrNow *float64
 }
 
 // Salesforce Project_Contact__c states, as stored in Salesforce State__c and
@@ -1591,6 +1598,12 @@ type ProjectDetailsView struct {
 	// onboarding. Nil when no owner is assigned — most projects, since only
 	// onboarding-enabled projects have one. Populated by every data source.
 	OnboardingOwner *PersonRef `json:"onboardingOwner"`
+	// OnboardingPackagePrice is what the customer paid for the project's
+	// onboarding (the total price of its "WSO2 Onboarding Services" opportunity
+	// line). Internal callers only: it is nil for a customer, and for a project
+	// with no priced onboarding line. It is a bare number because the stored
+	// line has no currency. Postgres data sources only; nil on ServiceNow.
+	OnboardingPackagePrice *float64 `json:"onboardingPackagePrice"`
 	// VerificationEnabled gates the Pending Verification feature for this
 	// project -- see domain.Project.VerificationEnabled's own doc comment.
 	VerificationEnabled bool `json:"verificationEnabled"`

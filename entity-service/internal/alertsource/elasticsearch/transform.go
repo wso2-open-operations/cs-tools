@@ -102,7 +102,6 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		Source:           source,
 		UniqueIdentifier: utils.Str(payload, "alert_id"),
 		// The trigger's message text, never the payload; the raw body is kept in raw_alerts.
-		Description: utils.FirstNonEmpty(utils.Str(payload, "message"), utils.Str(payload, "description")),
 	}
 	return alert, nil
 }

@@ -119,6 +119,12 @@ func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *tes
 	if err != nil || !slices.Equal(alertIDs(marked), []string{"ALT900000040", "ALT900000041"}) || marked[0].Fingerprint != "fp-it" {
 		t.Fatalf("marked = %v (%v), want the message's two alerts in message order, and not the other message's", alertIDs(marked), err)
 	}
+	// Each comes with what alert.created carries: its alert JSON and its message's raw body, which only the first row stores.
+	for _, m := range marked {
+		if len(m.Alert) == 0 || len(m.RawBody) == 0 || string(m.RawBody) != string(marked[0].RawBody) {
+			t.Fatalf("marked %s = alert %s, raw body %q; want both, the raw body being the message's", m.ID, m.Alert, m.RawBody)
+		}
+	}
 	// A redelivery of a message whose alerts were already published (a lost ACK) publishes them again.
 	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || len(again) != 2 {
 		t.Fatalf("marked again = %v (%v), want both again: the processor skips an event for an alert it already decided", alertIDs(again), err)
@@ -131,6 +137,20 @@ func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *tes
 	}
 	if none, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-unknown"); err != nil || len(none) != 0 {
 		t.Fatalf("unknown message = %v (%v), want nothing", alertIDs(none), err)
+	}
+	// The sweep's batch carries the same: the second row gets its message's raw body too.
+	if err := outbox.UnmarkPublished(ctx, []string{"ALT900000041"}); err != nil {
+		t.Fatal(err)
+	}
+	swept, err := outbox.MarkAlertsToPublish(ctx, 0, 1000)
+	var found bool
+	for _, a := range swept {
+		if a.ID == "ALT900000041" {
+			found = len(a.Alert) > 0 && string(a.RawBody) == string(marked[0].RawBody)
+		}
+	}
+	if err != nil || !found {
+		t.Fatalf("swept = %v (%v), want ALT900000041 with its alert and its message's raw body", alertIDs(swept), err)
 	}
 }
 
@@ -186,8 +206,9 @@ func TestAlertProcessorRepositoryIntegration_ClaimsOnlyAPublishedWaitingAlertOnc
 	}
 	publishAll(t, pool)
 	claimed, ok, err := repo.ClaimAlert(ctx, "ALT900000005", "worker-a", time.Minute)
-	if err != nil || !ok || claimed.ID != "ALT900000005" || claimed.Fingerprint != "fp-it" || string(claimed.Alert) == "" || claimed.Tier != domain.AlertTierHigh {
-		t.Fatalf("claim = %+v, %v, %v; want the alert with its body", claimed, ok, err)
+	if err != nil || !ok || claimed.ID != "ALT900000005" || claimed.Fingerprint != "fp-it" || claimed.Tier != domain.AlertTierHigh ||
+		claimed.ReceivedOn.IsZero() || claimed.Attempts != 0 || claimed.Alert != nil {
+		t.Fatalf("claim = %+v, %v, %v; want its fingerprint, tier, receive time and attempts, and no body", claimed, ok, err)
 	}
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000005", "worker-b", time.Minute); err != nil || ok {
 		t.Fatalf("second claim while the first holds = %v, %v; want nothing (a redelivered event)", ok, err)

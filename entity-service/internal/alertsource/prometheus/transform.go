@@ -144,7 +144,6 @@ func transformOne(alert map[string]any, cfg Config, receiver, batchStatus string
 		Source:           alertSource,
 		UniqueIdentifier: utils.Str(alert, "fingerprint"),
 		// The alert's own annotation text, never the payload; the raw body is kept in raw_alerts.
-		Description: utils.FirstNonEmpty(utils.Str(annotations, "description"), utils.Str(annotations, "summary")),
 	}
 }
 

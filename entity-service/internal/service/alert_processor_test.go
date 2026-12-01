@@ -101,6 +101,8 @@ func (r *fakeProcessorRepo) ClaimAlert(_ context.Context, id, _ string, _ time.D
 	}
 	a, ok := r.claimable[id]
 	delete(r.claimable, id)
+	// The claim reads back everything but the alert body, which comes with the event.
+	a.Alert = nil
 	return a, ok, nil
 }
 
@@ -223,7 +225,7 @@ func claimedAlert(t *testing.T, id string, a model.Alert) domain.ClaimedAlert {
 	return domain.ClaimedAlert{ID: id, Source: "azure", Alert: body, Fingerprint: testAlertFingerprint, Tier: domain.AlertTierHigh, ReceivedOn: testAlertReceivedOn}
 }
 
-var firingAlert = model.Alert{Service: "", MetricName: "High CPU", Severity: "major", Category: "", Environment: "prod", Source: "Azure", UniqueIdentifier: "vm-1", Description: "cpu <b>95%</b>"}
+var firingAlert = model.Alert{Service: "", MetricName: "High CPU", Severity: "major", Category: "", Environment: "prod", Source: "Azure", UniqueIdentifier: "vm-1", RawPayload: `{"text":"cpu <b>95%</b>"}`}
 
 func TestAlertProcessor_RaisesAnIncidentAsAlertCoreDoes(t *testing.T) {
 	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
@@ -488,10 +490,16 @@ func TestAlertIncidentRules(t *testing.T) {
 	}
 }
 
-// alertCreatedEvent is the record the consumer publishes for alert id.
+// alertCreatedEvent is the record the consumer publishes for alert id: its payload is firingAlert.
 func alertCreatedEvent(t *testing.T, id string) []byte {
 	t.Helper()
-	payload, err := json.Marshal(events.AlertCreatedPayload{AlertID: id, Fingerprint: testAlertFingerprint, Tier: "high"})
+	return alertCreatedEventFor(t, id, firingAlert)
+}
+
+// alertCreatedEventFor wraps payload as the alert.created record for alert id.
+func alertCreatedEventFor(t *testing.T, id string, p any) []byte {
+	t.Helper()
+	payload, err := json.Marshal(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,6 +522,34 @@ func TestAlertProcessor_HandleEventDecidesTheAlertItNames(t *testing.T) {
 	}
 	if o, ok := repo.outcomes["ALT000000050"]; !ok || o.Status != domain.AlertStatusProcessed || len(creator.requests) != 1 {
 		t.Errorf("outcome = %+v (recorded %v), creates %d; want PROCESSED with one incident", o, ok, len(creator.requests))
+	}
+}
+
+// The event carries the alert, so the processor decides from it; the claim only locks the alert and counts attempts.
+func TestAlertProcessor_HandleEventDecidesFromTheEventsAlert(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.claimable = map[string]domain.ClaimedAlert{"ALT000000053": claimedAlert(t, "ALT000000053", model.Alert{MetricName: "not this one"})}
+	p := newTestProcessor(true, repo, creator)
+	if err := p.HandleEvent(context.Background(), alertCreatedEvent(t, "ALT000000053")); err != nil {
+		t.Fatalf("HandleEvent = %v, want nil", err)
+	}
+	if len(creator.requests) != 1 || creator.requests[0].WorkNotes == nil || !strings.Contains(*creator.requests[0].WorkNotes, "High CPU") ||
+		!strings.Contains(*creator.requests[0].WorkNotes, "raw_payload") || !strings.Contains(*creator.requests[0].WorkNotes, "cpu &lt;b&gt;95%&lt;/b&gt;") {
+		t.Fatalf("creates = %+v, want one incident raised from the event's alert with its raw payload in the note", creator.requests)
+	}
+}
+
+// An event from an older build names the alert without carrying it: nothing is claimed, so the sweep sends it again.
+func TestAlertProcessor_HandleEventSkipsAnEventWithoutTheAlert(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.claimable = map[string]domain.ClaimedAlert{"ALT000000054": claimedAlert(t, "ALT000000054", firingAlert)}
+	p := newTestProcessor(true, repo, creator)
+	old := alertCreatedEventFor(t, "ALT000000054", map[string]string{"alertId": "ALT000000054", "fingerprint": testAlertFingerprint, "tier": "high"})
+	if err := p.HandleEvent(context.Background(), old); err != nil {
+		t.Fatalf("HandleEvent = %v, want nil", err)
+	}
+	if len(repo.claims) != 0 || len(creator.requests) != 0 {
+		t.Fatalf("claims %v, creates %d; want neither", repo.claims, len(creator.requests))
 	}
 }
 

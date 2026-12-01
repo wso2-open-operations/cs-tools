@@ -19,7 +19,6 @@ package servicenow
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -81,7 +80,6 @@ func fromMap(m map[string]any) (model.Alert, error) {
 		Environment:      utils.Str(m, "environment"),
 		Source:           utils.Str(m, "source"),
 		UniqueIdentifier: utils.Str(m, "unique_identifier"),
-		Description:      description(m["description"]),
 	}, nil
 }
 
@@ -92,22 +90,4 @@ func hasCanonicalField(m map[string]any) bool {
 		}
 	}
 	return false
-}
-
-// description keeps a string as sent; an object or array becomes compact JSON.
-func description(v any) string {
-	switch t := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return t
-	case json.Number:
-		return t.String()
-	default:
-		b, err := json.Marshal(t)
-		if err != nil {
-			return fmt.Sprintf("%v", t)
-		}
-		return string(b)
-	}
 }

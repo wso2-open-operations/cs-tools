@@ -108,7 +108,6 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		Source:           utils.FirstNonEmpty(cfg["source"], source),
 		UniqueIdentifier: utils.Str(essentials, "alertId"),
 		// The rule's own text, never the payload; the raw body is kept in raw_alerts.
-		Description: utils.Str(essentials, "description"),
 	}
 	return alert, nil
 }

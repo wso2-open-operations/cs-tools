@@ -17,12 +17,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -144,12 +147,20 @@ func (s *AlertSweep) publish(ctx context.Context) {
 	}
 }
 
-// publishAlertEvents publishes alert.created for alerts already marked published, in order. At the first failure it
-// clears published_on on the failed alert and the rest, so they are taken again in the same order, and returns how
-// many were published with the error.
+// publishAlertEvents publishes alert.created for alerts already marked published, in order. An alert whose event cannot
+// be built is logged and skipped, so it never holds up the alerts after it; it stays marked, and the stale sweep tries it
+// again later. At the first failed publish it clears published_on on the failed alert and the rest, so they are taken
+// again in the same order, and returns how many were published with the error.
 func publishAlertEvents(ctx context.Context, producer AlertEventProducer, outbox repository.AlertOutboxRepository, alerts []domain.AlertToPublish) (int, error) {
+	published := 0
 	for i, alert := range alerts {
-		if err := publishAlertCreated(ctx, producer, alert); err != nil {
+		value, err := alertEventValue(alert)
+		if err != nil {
+			slog.ErrorContext(ctx, "alert outbox: alert.created cannot be built for this alert; skipping it so the others are published",
+				"alertId", alert.ID, "err", err)
+			continue
+		}
+		if err := publishAlertCreated(ctx, producer, alert, value); err != nil {
 			rest := make([]string, 0, len(alerts)-i)
 			for _, a := range alerts[i:] {
 				rest = append(rest, a.ID)
@@ -160,28 +171,15 @@ func publishAlertEvents(ctx context.Context, producer AlertEventProducer, outbox
 				slog.ErrorContext(ctx, "alert outbox: could not clear published_on on unpublished alerts; the stale sweep publishes them",
 					"alerts", len(rest), "err", uerr)
 			}
-			return i, fmt.Errorf("publish alert.created for %s: %w", alert.ID, err)
+			return published, fmt.Errorf("publish alert.created for %s: %w", alert.ID, err)
 		}
+		published++
 	}
-	return len(alerts), nil
+	return published, nil
 }
 
-// publishAlertCreated sends one alert.created, keyed by fingerprint. The payload names the alert and carries no alert
-// body: the processor decides from the row, and an alert can hold customer details the topic would keep.
-func publishAlertCreated(ctx context.Context, producer AlertEventProducer, alert domain.AlertToPublish) error {
-	payload, err := json.Marshal(events.AlertCreatedPayload{
-		AlertID:     alert.ID,
-		Fingerprint: alert.Fingerprint,
-		Tier:        string(alert.Tier),
-		ReceivedOn:  alert.ReceivedOn.UTC().Format(time.RFC3339Nano),
-	})
-	if err != nil {
-		return err
-	}
-	value, err := json.Marshal(events.Envelope{Type: events.TypeAlertCreated, EntityID: alert.ID, Payload: payload})
-	if err != nil {
-		return err
-	}
+// publishAlertCreated sends one alert.created value, keyed by fingerprint.
+func publishAlertCreated(ctx context.Context, producer AlertEventProducer, alert domain.AlertToPublish, value []byte) error {
 	// The fingerprint keeps one fingerprint's alerts on one partition; an alert without one goes by its own id.
 	key := alert.Fingerprint
 	if key == "" {
@@ -190,4 +188,58 @@ func publishAlertCreated(ctx context.Context, producer AlertEventProducer, alert
 	publishCtx, cancel := context.WithTimeout(ctx, alertPublishTimeout)
 	defer cancel()
 	return producer.Publish(publishCtx, []byte(key), value)
+}
+
+// maxAlertEventBytes bounds an alert.created value below Event Hubs' 1 MiB event limit, leaving room for the key and
+// the record's headers.
+const maxAlertEventBytes = 900 * 1024
+
+// alertEventValue is the alert.created record value: an envelope whose payload is the stored alert with its message's
+// raw body put back as raw_payload (the row keeps the body once per message in raw_body). It is encoded without HTML
+// escaping, which would turn each <, > and & into six bytes, and when it is still over maxAlertEventBytes raw_payload is
+// cut, on a character boundary, until it fits; the whole body stays in raw_body. An event that cannot fit even so, or a
+// stored alert that cannot be read, is an error the caller skips.
+func alertEventValue(alert domain.AlertToPublish) ([]byte, error) {
+	var a model.Alert
+	if err := json.Unmarshal(alert.Alert, &a); err != nil {
+		return nil, fmt.Errorf("read alert %s: %w", alert.ID, err)
+	}
+	raw := string(alert.RawBody)
+	for {
+		a.RawPayload = raw
+		value, err := encodeAlertEvent(alert.ID, a)
+		if err != nil {
+			return nil, err
+		}
+		if len(value) <= maxAlertEventBytes {
+			return value, nil
+		}
+		// Each byte of raw payload encodes to at least one byte, so cutting the overflow from it brings the value under the bound.
+		keep := len(raw) - (len(value) - maxAlertEventBytes)
+		for keep > 0 && !utf8.RuneStart(raw[keep]) {
+			keep--
+		}
+		if keep <= 0 {
+			return nil, fmt.Errorf("alert %s: alert.created is %d bytes even without its raw payload, over the %d byte limit", alert.ID, len(value), maxAlertEventBytes)
+		}
+		raw = raw[:keep]
+	}
+}
+
+// encodeAlertEvent encodes the alert.created envelope for alert id without HTML escaping, payload included.
+func encodeAlertEvent(id string, a model.Alert) ([]byte, error) {
+	encode := func(v any) ([]byte, error) {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(v); err != nil {
+			return nil, err
+		}
+		return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+	}
+	payload, err := encode(a)
+	if err != nil {
+		return nil, err
+	}
+	return encode(events.Envelope{Type: events.TypeAlertCreated, EntityID: id, Payload: payload})
 }

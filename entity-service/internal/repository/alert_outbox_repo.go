@@ -49,11 +49,17 @@ type AlertOutboxRepository interface {
 
 // markMessageAlertsPublishedQuery reads the message through its unique key (message_id, message_index). A row whose
 // retry is not due yet, or that a processor holds, is left alone: the sweep or the processor finishes it.
-const markMessageAlertsPublishedQuery = `UPDATE sre_alert SET published_on = now()
-WHERE message_id = $1 AND processed_on IS NULL AND error_reason IS NULL
-  AND (next_attempt_on IS NULL OR next_attempt_on <= now())
-  AND (claim_expires_on IS NULL OR claim_expires_on < now())
-RETURNING id, fingerprint, tier, received_on, message_index`
+const markMessageAlertsPublishedQuery = `WITH marked AS (
+    UPDATE sre_alert SET published_on = now()
+    WHERE message_id = $1 AND processed_on IS NULL AND error_reason IS NULL
+      AND (next_attempt_on IS NULL OR next_attempt_on <= now())
+      AND (claim_expires_on IS NULL OR claim_expires_on < now())
+    RETURNING id, alert, fingerprint, tier, received_on, message_id, message_index
+)
+SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.message_index FROM marked m`
+
+// alertMessageRawBody is the raw body of marked alert m's message, kept on the message's first row only.
+const alertMessageRawBody = `(SELECT f.raw_body FROM sre_alert f WHERE f.message_id = m.message_id AND f.message_index = 0)`
 
 // markAlertsToPublishQuery reads sre_alert_unpublished_idx (migration 0308). The grace keeps the sweep off rows the consumer
 // is publishing right now. SKIP LOCKED lets every replica's sweep run at once.
@@ -65,10 +71,12 @@ const markAlertsToPublishQuery = `WITH picked AS (
     ORDER BY tier DESC, id
     LIMIT $2
     FOR UPDATE SKIP LOCKED
+), marked AS (
+    UPDATE sre_alert a SET published_on = now()
+    FROM picked WHERE a.id = picked.id
+    RETURNING a.id, a.alert, a.fingerprint, a.tier, a.received_on, a.message_id
 )
-UPDATE sre_alert a SET published_on = now()
-FROM picked WHERE a.id = picked.id
-RETURNING a.id, a.fingerprint, a.tier, a.received_on`
+SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on FROM marked m`
 
 const unmarkPublishedQuery = `UPDATE sre_alert SET published_on = NULL
 WHERE id = ANY($1::text[]) AND processed_on IS NULL`
@@ -101,7 +109,7 @@ func (r *alertOutboxRepository) MarkMessageAlertsPublished(ctx context.Context, 
 		var m indexed
 		var fingerprint *string
 		var tier string
-		if err := row.Scan(&m.alert.ID, &fingerprint, &tier, &m.alert.ReceivedOn, &m.index); err != nil {
+		if err := row.Scan(&m.alert.ID, &m.alert.Alert, &m.alert.RawBody, &fingerprint, &tier, &m.alert.ReceivedOn, &m.index); err != nil {
 			return m, err
 		}
 		if fingerprint != nil {
@@ -134,7 +142,7 @@ func (r *alertOutboxRepository) MarkAlertsToPublish(ctx context.Context, grace t
 		var a domain.AlertToPublish
 		var fingerprint *string
 		var tier string
-		if err := row.Scan(&a.ID, &fingerprint, &tier, &a.ReceivedOn); err != nil {
+		if err := row.Scan(&a.ID, &a.Alert, &a.RawBody, &fingerprint, &tier, &a.ReceivedOn); err != nil {
 			return a, err
 		}
 		if fingerprint != nil {
