@@ -47,6 +47,9 @@ type ValidationQueueItem struct {
 	EmailClassification *string `json:"emailClassification"`
 	// When the job last wrote this pairing's summary; nil when never.
 	LastValidatedOn *time.Time `json:"lastValidatedOn"`
+	// The organisation's signup region, which picks the Cloud endpoint that
+	// resolves the owner's email; nil when none is recorded.
+	Region *string `json:"region"`
 }
 
 // ValidationQueueResult answers POST /plg/registrations/validation-queue.
@@ -85,6 +88,10 @@ type ApplyValidationRequest struct {
 	// excluded registration leaves the engineers' lists. Needs
 	// ELIGIBILITY_ASSESSMENT_OUTCOME = EXCLUDED among the values.
 	Abandon bool `json:"abandon"`
+	// Promote closes the run and moves the pairing to PLG_CS_ELIGIBLE, so a
+	// qualified registration leaves the registration queue. Needs
+	// ELIGIBILITY_ASSESSMENT_OUTCOME = ELIGIBLE among the values; never with Abandon.
+	Promote bool `json:"promote"`
 }
 
 // Eligibility outcome the job may abandon on.
@@ -92,6 +99,7 @@ const (
 	TaskCodeEligibilityOutcome = "ELIGIBILITY_ASSESSMENT_OUTCOME"
 	TaskCodeEligibilityReason  = "ELIGIBILITY_ASSESSMENT_REASON"
 	OutcomeExcluded            = "EXCLUDED"
+	OutcomeEligible            = "ELIGIBLE"
 )
 
 // Why a value was not written.
@@ -115,7 +123,9 @@ type ApplyValidationResult struct {
 	Skipped       []SkippedValue `json:"skipped"`
 	// Abandoned is true when this call closed the run and moved the pairing to ABANDONED.
 	Abandoned bool `json:"abandoned"`
-	// Stale is true when the exclusion no longer matched the run's
+	// Promoted is true when this call closed the run and moved the pairing to PLG_CS_ELIGIBLE.
+	Promoted bool `json:"promoted"`
+	// Stale is true when the exclusion or promotion no longer matched the run's
 	// classification; nothing was written and the next run decides again.
 	Stale bool `json:"stale"`
 }

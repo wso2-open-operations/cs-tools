@@ -61,7 +61,7 @@ func (r *validationRepository) Queue(ctx context.Context, productCode string, re
 		          AND  t.code = $4
 		        `+registrationRunOrder+`
 		        LIMIT  1),
-		       s.computed_on
+		       s.computed_on, `+organizationRegionSQL+`
 		FROM   plg_org_platform op
 		JOIN   plg_organization o ON o.id = op.organization_id
 		JOIN   plg_product p      ON p.id = op.product_id
@@ -81,7 +81,7 @@ func (r *validationRepository) Queue(ctx context.Context, productCode string, re
 	for rows.Next() {
 		var it domain.ValidationQueueItem
 		if err := rows.Scan(&it.OrgPlatformID, &it.CompanyID, &it.OwnerUserID, &it.RegisteredOn,
-			&it.EmailClassification, &it.LastValidatedOn); err != nil {
+			&it.EmailClassification, &it.LastValidatedOn, &it.Region); err != nil {
 			return nil, fmt.Errorf("scan validation queue: %w", err)
 		}
 		items = append(items, it)
@@ -156,6 +156,13 @@ func (r *validationRepository) Apply(ctx context.Context, req domain.ApplyValida
 		return res, nil
 	}
 
+	// Likewise a promotion: a classification an engineer has since set to an
+	// excluding one withdraws it.
+	if req.Promote && !closed && excludedClassification(effectiveClassification(req, tasks)) {
+		res.Stale = true
+		return res, nil
+	}
+
 	for _, v := range req.Values {
 		task, ok := tasks[v.Code]
 		switch {
@@ -178,19 +185,25 @@ func (r *validationRepository) Apply(ctx context.Context, req domain.ApplyValida
 		res.Written = append(res.Written, v.Code)
 	}
 
-	// Only when the job's own EXCLUDED outcome landed: an engineer's outcome
-	// (MANUAL) or a closed run keeps the pairing where it is.
+	// Only when the job's own EXCLUDED (abandon) or ELIGIBLE (promote) outcome
+	// landed: an engineer's outcome (MANUAL) or a closed run keeps the pairing
+	// where it is.
 	closeTask, hasClose := tasks[domain.TaskCodeClose]
 	switch {
-	case !req.Abandon || closed || !wrote(res.Written, domain.TaskCodeEligibilityOutcome):
+	case !(req.Abandon || req.Promote) || closed || !wrote(res.Written, domain.TaskCodeEligibilityOutcome):
 	case hasClose && isManual(closeTask):
 		// An engineer reopened the run; they decide whether it closes.
 		res.Skipped = append(res.Skipped, domain.SkippedValue{Code: domain.TaskCodeClose, Reason: domain.SkipManual})
-	default:
-		if err := abandonPairing(ctx, tx, req.OrgPlatformID, runID, tasks); err != nil {
+	case req.Abandon:
+		if err := leaveRegistration(ctx, tx, req.OrgPlatformID, runID, tasks, domain.StageAbandoned, "Excluded by registration validation"); err != nil {
 			return res, err
 		}
 		res.Abandoned = true
+	default:
+		if err := leaveRegistration(ctx, tx, req.OrgPlatformID, runID, tasks, domain.StagePlgCsEligible, "Qualified by registration validation"); err != nil {
+			return res, err
+		}
+		res.Promoted = true
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -199,9 +212,10 @@ func (r *validationRepository) Apply(ctx context.Context, req domain.ApplyValida
 	return res, nil
 }
 
-// abandonPairing closes the run and moves the pairing out of REGISTRATION, with
-// the history row every stage change carries (changed_by NULL: no user).
-func abandonPairing(ctx context.Context, tx pgx.Tx, pairingID, runID string, tasks map[string]runTaskState) error {
+// leaveRegistration closes the run and moves the pairing out of REGISTRATION to
+// stage (ABANDONED or PLG_CS_ELIGIBLE), with the history row every stage change
+// carries (changed_by NULL: no user).
+func leaveRegistration(ctx context.Context, tx pgx.Tx, pairingID, runID string, tasks map[string]runTaskState, stage domain.LifecycleStage, reasonPrefix string) error {
 	if task, ok := tasks[domain.TaskCodeClose]; ok {
 		yes := true
 		if err := writeValidationValue(ctx, tx, task.id, domain.ValidationValue{Code: domain.TaskCodeClose, BoolValue: &yes}); err != nil {
@@ -210,10 +224,10 @@ func abandonPairing(ctx context.Context, tx pgx.Tx, pairingID, runID string, tas
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE plg_org_platform
-		SET    lifecycle_stage = 'ABANDONED', stage_entered_on = NOW(), stage_updated_by = NULL
-		WHERE  id::TEXT = $1 AND lifecycle_stage = 'REGISTRATION'`, pairingID)
+		SET    lifecycle_stage = $2::plg_lifecycle_stage_enum, stage_entered_on = NOW(), stage_updated_by = NULL
+		WHERE  id::TEXT = $1 AND lifecycle_stage = 'REGISTRATION'`, pairingID, string(stage))
 	if err != nil {
-		return fmt.Errorf("abandon pairing: %w", err)
+		return fmt.Errorf("move pairing to %s: %w", stage, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return &apierror.ConflictError{Msg: "pairing has left REGISTRATION"}
@@ -226,13 +240,13 @@ func abandonPairing(ctx context.Context, tx pgx.Tx, pairingID, runID string, tas
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("read eligibility reason: %w", err)
 	}
-	reason := "Excluded by registration validation"
+	reason := reasonPrefix
 	if len(codes) > 0 {
 		reason += ": " + strings.Join(codes, ", ")
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO plg_lifecycle_history (org_platform_id, from_stage, to_stage, reason, changed_by)
-		VALUES ($1::UUID, 'REGISTRATION', 'ABANDONED', $2, NULL)`, pairingID, reason); err != nil {
+		VALUES ($1::UUID, 'REGISTRATION', $2::plg_lifecycle_stage_enum, $3, NULL)`, pairingID, string(stage), reason); err != nil {
 		return fmt.Errorf("record lifecycle history: %w", err)
 	}
 	return nil
@@ -242,30 +256,38 @@ func isManual(t runTaskState) bool {
 	return t.source != nil && *t.source == domain.ValueSourceManual
 }
 
-// excludingClassification reports whether the classification the run will hold
-// after this write is one that excludes: the engineer's when they set it, else
-// the job's new value, else the stored one. A run with no such task trusts the job.
+// effectiveClassification is the classification the run will hold after this
+// write: the engineer's when they set it, else the job's new value, else the
+// stored one; nil when there is none.
+func effectiveClassification(req domain.ApplyValidationRequest, tasks map[string]runTaskState) *string {
+	task, ok := tasks[domain.TaskCodeEmailClassification]
+	if ok && isManual(task) {
+		return task.text
+	}
+	for _, v := range req.Values {
+		if v.Code == domain.TaskCodeEmailClassification && v.TextValue != nil {
+			return v.TextValue
+		}
+	}
+	if ok {
+		return task.text
+	}
+	return nil
+}
+
+func excludedClassification(class *string) bool {
+	return class != nil && (*class == "INTERNAL" || *class == "DISPOSABLE")
+}
+
+// excludingClassification reports whether an exclusion still stands on the
+// classification the run will hold. A run with no classification task trusts the job.
 func excludingClassification(req domain.ApplyValidationRequest, tasks map[string]runTaskState) bool {
-	effective := func() *string {
-		task, ok := tasks[domain.TaskCodeEmailClassification]
-		if ok && isManual(task) {
-			return task.text
-		}
-		for _, v := range req.Values {
-			if v.Code == domain.TaskCodeEmailClassification && v.TextValue != nil {
-				return v.TextValue
-			}
-		}
-		if ok {
-			return task.text
-		}
-		return nil
-	}()
-	_, hasTask := tasks[domain.TaskCodeEmailClassification]
+	effective := effectiveClassification(req, tasks)
 	if effective == nil {
+		_, hasTask := tasks[domain.TaskCodeEmailClassification]
 		return !hasTask
 	}
-	return *effective == "INTERNAL" || *effective == "DISPOSABLE"
+	return excludedClassification(effective)
 }
 
 func wrote(written []string, code string) bool {

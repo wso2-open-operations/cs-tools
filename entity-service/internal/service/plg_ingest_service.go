@@ -99,7 +99,24 @@ func (s *ingestService) registerOne(ctx context.Context, reg domain.IngestRegist
 			return nil, err
 		}
 	}
+	if err := validateActivation(reg.Registration); err != nil {
+		return nil, err
+	}
 	return s.repo.Register(ctx, reg.Registration, reg.Attributes)
+}
+
+// validateActivation checks the product-activation fields: they only make sense on a
+// Cloud registration (one that names its product), and a trial length is a number of days.
+func validateActivation(reg domain.Registration) error {
+	switch {
+	case reg.ActivationTrialDays < 0:
+		return invalidField("activationTrialDays must not be negative")
+	case reg.ActivationTrialDays > 0 && !reg.ExistingOrganizationOnly:
+		return invalidField("activationTrialDays needs existingOrganizationOnly")
+	case reg.ExistingOrganizationOnly && strings.TrimSpace(reg.InitiatingProduct) == "":
+		return invalidField("existingOrganizationOnly needs initiatingProduct")
+	}
+	return nil
 }
 
 func (s *ingestService) RecordFailure(ctx context.Context, req domain.RecordIngestFailureRequest) (domain.RecordIngestFailureResult, error) {

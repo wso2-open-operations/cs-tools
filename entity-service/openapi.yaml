@@ -43064,6 +43064,10 @@ components:
                 type: string
                 format: date-time
                 nullable: true
+              region:
+                type: string
+                nullable: true
+                description: The organisation's signup region (lower-cased; its earliest registration that has one), which picks the Cloud endpoint that resolves the owner's email. Null when none is recorded.
     PlgApplyValidationRequest:
       type: object
       required: [summary]
@@ -43118,6 +43122,9 @@ components:
         abandon:
           type: boolean
           description: Close the run and move the pairing to ABANDONED. Needs ELIGIBILITY_ASSESSMENT_OUTCOME = EXCLUDED among the values.
+        promote:
+          type: boolean
+          description: Close the run and move the pairing to PLG_CS_ELIGIBLE, so a qualified registration leaves the validation queue. Needs ELIGIBILITY_ASSESSMENT_OUTCOME = ELIGIBLE among the values; never with abandon. Applied only when the job's own outcome was written (an engineer's outcome or close keeps the pairing where it is) and the classification the run holds does not exclude.
     PlgApplyValidationResult:
       type: object
       properties:
@@ -43144,12 +43151,15 @@ components:
         abandoned:
           type: boolean
           description: True when this call closed the run and moved the pairing to ABANDONED.
+        promoted:
+          type: boolean
+          description: True when this call closed the run and moved the pairing to PLG_CS_ELIGIBLE.
         stale:
           type: boolean
           description: >
-            True when the exclusion no longer matched the classification the run
-            holds (an engineer changed it); nothing was written and the next run
-            decides again.
+            True when the exclusion or promotion no longer matched the classification
+            the run holds (an engineer changed it); nothing was written and the next
+            run decides again.
     PlgRunTaskShape:
       type: object
       properties:
@@ -43281,6 +43291,10 @@ components:
                 type: string
                 format: uuid
                 description: The owner's WSO2 Cloud user id; resolves a cloud organisation's email.
+              region:
+                nullable: true
+                type: string
+                description: The organisation's signup region (lower-cased; its earliest registration that has one), which picks the Cloud that resolves its name and email. Null when none is recorded.
     PlgPatchOrganizationRequest:
       type: object
       required:
@@ -43789,6 +43803,19 @@ components:
             agent-manager, api-platform, integration-platform or identity-platform. Makes the registration a Cloud
             one. Unknown, or naming another product than initiatedPlatform, fails it.
           example: api-platform
+        existingOrganizationOnly:
+          type: boolean
+          description: >-
+            Add the product to an organisation that already registered and never create one (a product
+            activation seen in its console, not a registration). A company with no organisation is answered
+            with status "skipped" and nothing is stored; a product that already has a pairing is answered "unchanged" and nothing is written; an activation later than the
+            organisation's registration plus activationTrialDays is answered "expired" and nothing is stored.
+        activationTrialDays:
+          type: integer
+          minimum: 0
+          description: >-
+            With existingOrganizationOnly: how many days after the organisation registered a product can still be
+            activated (the trial gives access to every product, then access is read-only). 0 or absent means no limit. Only for a Cloud registration (initiatingProduct).
         metadata:
           type: object
           description: >-

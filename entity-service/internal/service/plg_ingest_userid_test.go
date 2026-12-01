@@ -125,3 +125,24 @@ func TestIngestConflictMessagesCarryNoIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+// The product-activation fields only make sense together, on a Cloud registration.
+func TestIngestRefusesInconsistentActivationFields(t *testing.T) {
+	repo := &recordingIngestRepo{}
+	svc := &ingestService{repo: repo}
+	reg := func(r domain.Registration) domain.IngestRegistration {
+		return domain.IngestRegistration{Registration: r}
+	}
+	res, err := svc.Register(context.Background(), domain.IngestRegistrationsRequest{Registrations: []domain.IngestRegistration{
+		reg(domain.Registration{CompanyID: "c-1", InitiatingProduct: "api-platform", ExistingOrganizationOnly: true, ActivationTrialDays: 30}), // fine
+		reg(domain.Registration{CompanyID: "c-2", ExistingOrganizationOnly: true}),                                                             // no product
+		reg(domain.Registration{CompanyID: "c-3", InitiatingProduct: "api-platform", ActivationTrialDays: 30}),                                 // trial without the flag
+		reg(domain.Registration{CompanyID: "c-4", InitiatingProduct: "api-platform", ExistingOrganizationOnly: true, ActivationTrialDays: -1}), // negative
+	}})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if res.Accepted != 1 || res.Failed != 3 || len(repo.got) != 1 || repo.got[0].CompanyID != "c-1" {
+		t.Errorf("accepted %d, failed %d, repository saw %+v; want only the consistent one", res.Accepted, res.Failed, repo.got)
+	}
+}

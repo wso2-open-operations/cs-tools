@@ -82,6 +82,25 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 		res        *domain.IngestResult
 	)
 	if idOnly {
+		if in.ExistingOrganizationOnly {
+			act, err := lookupActivation(ctx, tx, in.CompanyID, platform)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case act.orgID == "":
+				return &domain.IngestResult{Status: "skipped", Message: "organisation has not registered yet"}, nil
+			case act.pairingID != "":
+				// Already marked: nothing is written, not even a timestamp.
+				return &domain.IngestResult{Status: "unchanged", OrganizationID: act.orgID, OrgPlatformID: &act.pairingID,
+					Message: "product is already marked as activated"}, nil
+			case in.ActivationTrialDays > 0 && registeredOn.After(act.registeredOn.AddDate(0, 0, in.ActivationTrialDays)):
+				// The trial gives access to every product for a while, then turns read-only: a console
+				// event after that is not an activation.
+				return &domain.IngestResult{Status: "expired", OrganizationID: act.orgID,
+					Message: "the organisation's trial had ended"}, nil
+			}
+		}
 		orgID, orgCreated, err = upsertCloudOrganization(ctx, tx, in, registeredOn)
 		if err != nil {
 			return nil, err
@@ -178,6 +197,40 @@ func isCloudPlatform(ctx context.Context, tx pgx.Tx, platform string) (bool, err
 		return false, fmt.Errorf("read identity source: %w", err)
 	}
 	return cloud, nil
+}
+
+// activationState is what is stored for a company's activation of one platform.
+type activationState struct {
+	orgID, pairingID string    // "" when absent
+	registeredOn     time.Time // when the organisation registered (its earliest registration)
+}
+
+// lookupActivation finds the Cloud organisation stored under companyID, when it
+// registered and, when it has one, its pairing for the platform.
+func lookupActivation(ctx context.Context, tx pgx.Tx, companyID, platform string) (activationState, error) {
+	var out activationState
+	companyID = strings.TrimSpace(companyID)
+	if companyID == "" {
+		return out, &apierror.ValidationError{Msg: "companyId is required for a registration with no organisation name and email"}
+	}
+	var pairing *string
+	err := tx.QueryRow(ctx, `
+		SELECT o.id::TEXT, op.id::TEXT, o.created_on
+		FROM   plg_organization o
+		LEFT   JOIN plg_org_platform op
+		       ON op.organization_id = o.id
+		      AND op.product_id = (SELECT p.id FROM plg_product p WHERE p.code = $2)
+		WHERE  o.moesif_company_id = $1`, companyID, platform).Scan(&out.orgID, &pairing, &out.registeredOn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return activationState{}, nil
+	}
+	if err != nil {
+		return activationState{}, fmt.Errorf("look up activation: %w", err)
+	}
+	if pairing != nil {
+		out.pairingID = *pairing
+	}
+	return out, nil
 }
 
 // upsertCloudOrganization lands a registration keyed on the company id. No name,

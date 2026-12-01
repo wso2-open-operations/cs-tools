@@ -580,6 +580,10 @@ type OrganizationIdentity struct {
 	RegisteredEmail  *string `json:"registeredEmail"`
 	// OwnerUserID resolves a cloud organisation's email.
 	OwnerUserID *string `json:"ownerUserId"`
+	// Region is the signup region (metadata.region, lower-cased) of the
+	// organisation's earliest registration that has one; nil when none. It picks
+	// which Cloud endpoint resolves the name and email.
+	Region *string `json:"region"`
 }
 
 // OrganizationIdentitiesResponse lists the organisations that exist; unknown ids are absent.
@@ -1282,6 +1286,17 @@ type Registration struct {
 	UserID    string `json:"userId"`
 	FirstName string `json:"firstName"`
 	LastName  string `json:"lastName"`
+
+	// ExistingOrganizationOnly adds the product to an organisation that is already
+	// registered and never creates one: an activation seen in a product's console is
+	// not the organisation's registration, so a company this service has not seen
+	// register is answered "skipped" and left alone (its entry product would be wrong).
+	ExistingOrganizationOnly bool `json:"existingOrganizationOnly,omitempty"`
+	// ActivationTrialDays is how long after the organisation registered a product can
+	// still be activated (the trial gives access to every product, then access turns
+	// read-only); an activation later than that is answered "expired". 0 means no limit.
+	// Only with ExistingOrganizationOnly.
+	ActivationTrialDays int `json:"activationTrialDays,omitempty"`
 
 	// Metadata is a Cloud signup's visit and UTM context; nil when none.
 	Metadata *RegistrationMetadata `json:"metadata,omitempty"`

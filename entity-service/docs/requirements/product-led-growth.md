@@ -204,10 +204,17 @@ type and time are optional) and the dashboard shall count the unresolved ones.
 **CUS-784** The Moesif registration sync shall send the **registration** event only. The service keeps
 one pairing per organisation under its **entry product**; a later registration for another platform
 adds a pairing, and an organisation is counted once, under its earliest one.
+A product activation, the first time an existing organisation opens another product's console during
+its trial (30 days, then access is read-only), adds that product's pairing too, at the time of the
+first visit; it never creates an organisation, and a product already marked is left untouched.
 
 **CUS-785** A pairing's registration shall be validated against all four platforms. The job posts an
 **eligibility outcome** and the supporting values; a value an engineer set is never overwritten, and
 the pairing is abandoned only when the job's own outcome is EXCLUDED (and the run is still open).
+An ELIGIBLE outcome closes the run and moves the pairing to the PLG CS Eligible stage (so it leaves
+the registration queue), unless an engineer set the outcome or the close, or the classification
+excludes. The job reads the owner's email from the Cloud of the organisation's signup region (US or
+EU; US when there is none), and the reveal does the same.
 
 **CUS-786** A Cloud signup's UTM parameters and referrer are stored with the registration. The
 dashboard counts entry registrations by utm_source (case-insensitive, NOT_RECORDED when none) and breaks

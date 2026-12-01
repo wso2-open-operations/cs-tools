@@ -238,3 +238,142 @@ func seedRegistrationPlaybook(t *testing.T, product string) {
 		t.Fatalf("seed tasks: %v", err)
 	}
 }
+
+// An eligible registration is closed and moved to PLG_CS_ELIGIBLE, leaves the queue, and
+// carries its organisation's region; an engineer's outcome or an excluding
+// classification keeps it where it is.
+func TestEligibleRegistrationIsPromotedAndItsRegionIsQueued(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	repo := NewValidationRepository(pool)
+	ingest := NewIngestRepository(pool)
+	tag := runTag()
+	registered := time.Now().Add(-time.Hour)
+	var have bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM plg_playbook pb JOIN plg_product p ON p.id = pb.product_id
+		               WHERE p.code = 'AGENT_PLATFORM' AND pb.lifecycle_stage = 'REGISTRATION' AND pb.active)`).Scan(&have); err != nil {
+		t.Fatalf("find playbook: %v", err)
+	}
+	if !have {
+		seedRegistrationPlaybook(t, "AGENT_PLATFORM")
+	}
+
+	register := func(company, region string) string {
+		t.Helper()
+		in := domain.Registration{CompanyID: company, InitiatingProduct: "agent-manager", CreatedOn: &domain.SourceTime{Time: registered}}
+		if region != "" {
+			in.Metadata = &domain.RegistrationMetadata{Region: region}
+		}
+		if _, err := ingest.Register(ctx, in, nil); err != nil {
+			t.Fatalf("register %s: %v", company, err)
+		}
+		var id string
+		if err := pool.QueryRow(ctx, `
+			SELECT op.id::TEXT FROM plg_org_platform op JOIN plg_organization o ON o.id = op.organization_id
+			WHERE o.moesif_company_id = $1`, company).Scan(&id); err != nil {
+			t.Fatalf("find pairing %s: %v", company, err)
+		}
+		return id
+	}
+	eligibleReq := func(pairing, class string) domain.ApplyValidationRequest {
+		req := applyReq(pairing)
+		outcome := domain.OutcomeEligible
+		reasons := []string{"ELIGIBLE_CORPORATE_EMAIL_ADDRESS"}
+		req.Values = []domain.ValidationValue{
+			{Code: domain.TaskCodeEmailClassification, TextValue: &class},
+			{Code: domain.TaskCodeEligibilityOutcome, TextValue: &outcome},
+			{Code: domain.TaskCodeEligibilityReason, CheckedCodes: &reasons},
+		}
+		req.Promote = true
+		return req
+	}
+	stageOf := func(pairing string) (stage string, closed bool, history int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `
+			SELECT op.lifecycle_stage::TEXT,
+			       EXISTS (SELECT 1 FROM plg_playbook_run_task t JOIN plg_playbook_run r ON r.id = t.playbook_run_id
+			               WHERE r.org_platform_id = op.id AND t.code = $2 AND t.is_completed),
+			       (SELECT COUNT(*) FROM plg_lifecycle_history h WHERE h.org_platform_id = op.id AND h.to_stage = 'PLG_CS_ELIGIBLE')
+			FROM plg_org_platform op WHERE op.id = $1::UUID`, pairing, domain.TaskCodeClose).Scan(&stage, &closed, &history); err != nil {
+			t.Fatalf("read stage: %v", err)
+		}
+		return
+	}
+
+	// The queue carries the organisation's region; none is nil.
+	withRegion, noRegion := "promote-eu-"+tag, "promote-none-"+tag
+	pairing := register(withRegion, "EU ")
+	other := register(noRegion, "")
+	items, err := repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 1000)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if it, ok := queued(items, withRegion); !ok || it.Region == nil || *it.Region != "eu" {
+		t.Errorf("queue region = %+v, want eu", it.Region)
+	}
+	if it, ok := queued(items, noRegion); !ok || it.Region != nil {
+		t.Errorf("queue region without one = %+v, want nil", it.Region)
+	}
+
+	// Eligible: the run closes, the pairing moves to PLG_CS_ELIGIBLE with a history row, and it leaves the queue.
+	res, err := repo.Apply(ctx, eligibleReq(pairing, "CORPORATE"))
+	if err != nil || !res.Promoted || res.Abandoned {
+		t.Fatalf("promote = %+v, %v; want promoted", res, err)
+	}
+	if stage, closed, history := stageOf(pairing); stage != "PLG_CS_ELIGIBLE" || !closed || history != 1 {
+		t.Errorf("after promote: stage=%s closed=%v history=%d; want PLG_CS_ELIGIBLE, closed, one history row", stage, closed, history)
+	}
+	var reason string
+	if err := pool.QueryRow(ctx, `SELECT reason FROM plg_lifecycle_history WHERE org_platform_id = $1::UUID AND to_stage = 'PLG_CS_ELIGIBLE'`, pairing).Scan(&reason); err != nil || !strings.Contains(reason, "ELIGIBLE_CORPORATE_EMAIL_ADDRESS") {
+		t.Errorf("history reason = %q, %v; want the eligibility reason recorded", reason, err)
+	}
+	items, _ = repo.Queue(ctx, "AGENT_PLATFORM", registered.Add(-time.Minute), 1000)
+	if _, ok := queued(items, withRegion); ok {
+		t.Error("a promoted pairing is still in the validation queue")
+	}
+	// Once moved, a later write can no longer promote it again.
+	var conflict *apierror.ConflictError
+	if _, err := repo.Apply(ctx, eligibleReq(pairing, "CORPORATE")); !errors.As(err, &conflict) {
+		t.Errorf("second promote: err = %v, want a conflict (left REGISTRATION)", err)
+	}
+
+	// An excluding classification an engineer has since set withdraws the promotion: nothing moves.
+	if _, err := repo.Apply(ctx, applyReq(other)); err != nil {
+		t.Fatalf("attach run: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE plg_playbook_run_task t SET value_text = 'DISPOSABLE', value_source = 'MANUAL'
+		FROM plg_playbook_run r WHERE r.id = t.playbook_run_id AND r.org_platform_id = $1::UUID AND t.code = $2`,
+		other, domain.TaskCodeEmailClassification); err != nil {
+		t.Fatalf("engineer classification: %v", err)
+	}
+	res, err = repo.Apply(ctx, eligibleReq(other, "CORPORATE"))
+	if err != nil || !res.Stale || res.Promoted {
+		t.Fatalf("promote on an excluded classification = %+v, %v; want stale", res, err)
+	}
+	if stage, _, _ := stageOf(other); stage != "REGISTRATION" {
+		t.Errorf("stage = %s, want REGISTRATION", stage)
+	}
+
+	// An engineer's own outcome keeps the pairing where it is.
+	if _, err := pool.Exec(ctx, `
+		UPDATE plg_playbook_run_task t SET value_text = 'CORPORATE', value_source = 'MANUAL'
+		FROM plg_playbook_run r WHERE r.id = t.playbook_run_id AND r.org_platform_id = $1::UUID AND t.code = $2`,
+		other, domain.TaskCodeEmailClassification); err != nil {
+		t.Fatalf("engineer classification: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE plg_playbook_run_task t SET value_text = 'MONITOR', value_source = 'MANUAL'
+		FROM plg_playbook_run r WHERE r.id = t.playbook_run_id AND r.org_platform_id = $1::UUID AND t.code = $2`,
+		other, domain.TaskCodeEligibilityOutcome); err != nil {
+		t.Fatalf("engineer outcome: %v", err)
+	}
+	res, err = repo.Apply(ctx, eligibleReq(other, "CORPORATE"))
+	if err != nil || res.Promoted || !skipped(res, domain.TaskCodeEligibilityOutcome, domain.SkipManual) {
+		t.Errorf("promote over an engineer's outcome = %+v, %v; want skipped as MANUAL, not promoted", res, err)
+	}
+	if stage, _, _ := stageOf(other); stage != "REGISTRATION" {
+		t.Errorf("stage = %s, want REGISTRATION", stage)
+	}
+}
