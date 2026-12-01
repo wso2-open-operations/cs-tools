@@ -177,6 +177,32 @@ export function hasListingFilters(filters: CatalogListingFilters): boolean {
   return filters.productIds.length > 0 || filters.statuses.length > 0 || filters.eol !== "all";
 }
 
+/** The filters the Products tab opens with, and Reset returns to: Available versions only. */
+export const DEFAULT_LISTING_FILTERS: CatalogListingFilters = { productIds: [], statuses: ["available"], eol: "all" };
+
+/** The order the Products tab opens with, and Reset returns to: newest release first. */
+export const DEFAULT_LISTING_SORT: { field: CatalogDateField; order: "asc" | "desc" } = {
+  field: "releaseDate",
+  order: "desc",
+};
+
+/** Whether the view is the default one (no search, the default filters and sort), so Reset has nothing to do. */
+export function isDefaultListingView(
+  search: string,
+  filters: CatalogListingFilters,
+  sort: { field: CatalogDateField; order: "asc" | "desc" } | null,
+): boolean {
+  const statuses = [...filters.statuses].sort().join(",");
+  return (
+    search.trim() === "" &&
+    filters.productIds.length === 0 &&
+    filters.eol === DEFAULT_LISTING_FILTERS.eol &&
+    statuses === [...DEFAULT_LISTING_FILTERS.statuses].sort().join(",") &&
+    sort?.field === DEFAULT_LISTING_SORT.field &&
+    sort.order === DEFAULT_LISTING_SORT.order
+  );
+}
+
 /**
  * `date` ("YYYY-MM-DD") moved by `months` calendar months, in UTC, with the
  * day clamped to the target month's last day: 31 January plus one month is

@@ -20,6 +20,9 @@ import {
   addMonthsClamped,
   applyListingFilters,
   sortListings,
+  DEFAULT_LISTING_FILTERS,
+  DEFAULT_LISTING_SORT,
+  isDefaultListingView,
   NO_LISTING_FILTERS,
   type CatalogListing,
   buildProductCreatePayload,
@@ -380,5 +383,28 @@ describe("listing filters and date sort", () => {
     expect(keys(sortListings(all, { field: "releaseDate", order: "asc" }))).toEqual(["v2", "v1", "v4", "v3"]);
     expect(keys(sortListings(all, { field: "supportEolDate", order: "asc" }))).toEqual(["v2", "v3", "v1", "v4"]);
     expect(keys(sortListings(all, null))).toEqual(["v1", "v2", "v3", "v4"]);
+  });
+});
+
+describe("default listing view", () => {
+  it("opens on Available versions, newest release first", () => {
+    expect(DEFAULT_LISTING_FILTERS).toEqual({ productIds: [], statuses: ["available"], eol: "all" });
+    expect(DEFAULT_LISTING_SORT).toEqual({ field: "releaseDate", order: "desc" });
+    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(true);
+  });
+
+  it("is not the default once searched, filtered or re-sorted", () => {
+    expect(isDefaultListingView("api", DEFAULT_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, statuses: [] }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, statuses: ["available", "extended"] }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, productIds: ["p1"] }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isDefaultListingView("", { ...DEFAULT_LISTING_FILTERS, eol: "past" }, DEFAULT_LISTING_SORT)).toBe(false);
+    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, { field: "releaseDate", order: "asc" })).toBe(false);
+    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, { field: "supportEolDate", order: "desc" })).toBe(false);
+    expect(isDefaultListingView("", DEFAULT_LISTING_FILTERS, null)).toBe(false);
+  });
+
+  it("ignores surrounding space in the search", () => {
+    expect(isDefaultListingView("   ", DEFAULT_LISTING_FILTERS, DEFAULT_LISTING_SORT)).toBe(true);
   });
 });

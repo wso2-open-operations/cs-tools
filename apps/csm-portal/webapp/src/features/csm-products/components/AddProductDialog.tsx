@@ -67,12 +67,13 @@ export default function AddProductDialog({ onClose, onSaved }: AddProductDialogP
     }
   };
 
-  const text = (key: keyof ProductFormValues, label: string) => ({
+  // example is the hint shown under a field until it has an error to show.
+  const text = (key: keyof ProductFormValues, label: string, example?: string) => ({
     label,
     value: form[key],
     onChange: (event: { target: { value: string } }) => setForm((prev) => ({ ...prev, [key]: event.target.value })),
     error: submitted && Boolean(errors[key]),
-    helperText: submitted ? errors[key] : undefined,
+    helperText: (submitted && errors[key]) || example,
     size: "small" as const,
     fullWidth: true,
   });
@@ -90,22 +91,27 @@ export default function AddProductDialog({ onClose, onSaved }: AddProductDialogP
       <DialogTitle>Add product</DialogTitle>
       <DialogContent>
         <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, pt: 1 }}>
-          <TextField required {...text("name", "Name")} sx={{ gridColumn: { sm: "1 / -1" } }} />
-          <TextField {...text("code", "Code")} />
-          <TextField select required {...text("class", "Class")}>
+          <TextField required {...text("name", "Name", "e.g. WSO2 API Manager")} sx={{ gridColumn: { sm: "1 / -1" } }} />
+          <TextField {...text("code", "Code", "e.g. wso2am (internal reference)")} />
+          <TextField select required {...text("class", "Class", "e.g. Software (Service for a SaaS product)")}>
             <MenuItem value="software">Software</MenuItem>
             <MenuItem value="service">Service</MenuItem>
           </TextField>
-          <TextField select {...text("unit", "Unit")}>
+          <TextField select {...text("unit", "Unit", "e.g. API Management")}>
             {options(PRODUCT_UNIT_OPTIONS, "Not set")}
           </TextField>
-          <TextField select {...text("businessUnit", "Business unit")}>
+          <TextField select {...text("businessUnit", "Business unit", "e.g. Integration software")}>
             {options(PRODUCT_BUSINESS_UNIT_OPTIONS, "Not set")}
           </TextField>
-          <TextField select {...text("manufacturer", "Manufacturer")}>
+          <TextField select {...text("manufacturer", "Manufacturer", "e.g. WSO2")}>
             {options(PRODUCT_MANUFACTURER_OPTIONS, "Not set")}
           </TextField>
-          <TextField {...text("description", "Description")} multiline minRows={2} sx={{ gridColumn: { sm: "1 / -1" } }} />
+          <TextField
+            {...text("description", "Description", "e.g. Full lifecycle API management: design, publish, secure and monitor APIs")}
+            multiline
+            minRows={2}
+            sx={{ gridColumn: { sm: "1 / -1" } }}
+          />
           {error && (
             <Alert severity="error" sx={{ gridColumn: "1 / -1" }}>
               {error}

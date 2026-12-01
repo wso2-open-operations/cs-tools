@@ -161,7 +161,7 @@ export default function AddVersionDialog({ products, initialProductId, onClose, 
             value={form.version}
             onChange={(event) => setForm((prev) => ({ ...prev, version: event.target.value }))}
             error={submitted && Boolean(errors.version)}
-            helperText={submitted ? errors.version : undefined}
+            helperText={(submitted && errors.version) || "e.g. 4.5.0"}
           />
           <Autocomplete
             multiple

@@ -20,6 +20,7 @@ import {
   Button,
   IconButton,
   InputAdornment,
+  Link,
   MenuItem,
   Skeleton,
   Table,
@@ -44,6 +45,7 @@ import { useGetAllCatalogVersions } from "@features/csm-products/api/useGetCatal
 import AddProductDialog from "@features/csm-products/components/AddProductDialog";
 import AddVersionDialog from "@features/csm-products/components/AddVersionDialog";
 import CatalogStatusChip from "@features/csm-products/components/CatalogStatusChip";
+import VersionDetailsDialog from "@features/csm-products/components/VersionDetailsDialog";
 import VersionEditDialog from "@features/csm-products/components/VersionEditDialog";
 import { nextSort, type ListSort } from "@features/csm-operations/utils/listSort";
 import type { CatalogSupportStatus } from "@features/csm-products/types/productCatalog";
@@ -51,11 +53,11 @@ import { formatCatalogDate, SUPPORT_STATUS_LABEL } from "@features/csm-products/
 import {
   applyListingFilters,
   catalogListings,
+  DEFAULT_LISTING_FILTERS,
+  DEFAULT_LISTING_SORT,
   filterCatalogListings,
-  hasListingFilters,
+  isDefaultListingView,
   isListedProduct,
-  NO_LISTING_FILTERS,
-  productDisplayCode,
   sortListings,
   type CatalogDateField,
   type CatalogEolFilter,
@@ -70,8 +72,11 @@ const STATUS_OPTIONS: { value: CatalogSupportStatus; label: string }[] = (
   ["available", "extended", "deprecated"] as const
 ).map((value) => ({ value, label: SUPPORT_STATUS_LABEL[value] }));
 
-const DATE_COLUMNS: { field: CatalogDateField; label: string }[] = [
-  { field: "releaseDate", label: "Released" },
+/** The release date column, right after the product name. */
+const RELEASED_COLUMN: { field: CatalogDateField; label: string } = { field: "releaseDate", label: "Released" };
+
+/** The EOL date columns, after the status. */
+const EOL_COLUMNS: { field: CatalogDateField; label: string }[] = [
   { field: "earliestPossibleSupportEolDate", label: "Earliest EOL" },
   { field: "supportEolAnnouncementDate", label: "EOL announced" },
   { field: "supportEolDate", label: "EOL" },
@@ -94,9 +99,12 @@ function todayLocal(): string {
 }
 
 /**
- * Products tab: one table of product versions, starting with the product
- * code (the full name on hover), searchable by code, name or version and
- * filterable by product, status and EOL; the date columns sort on a click. Each row
+ * Products tab: one table of product versions, starting with the product name
+ * and its release date (the product code, an internal reference, on hover),
+ * searchable by code, name or version and filterable by product, status and
+ * EOL; the date columns sort on a click. It opens on Available versions,
+ * newest release first, and Reset returns there. Clicking a row opens a
+ * read-only view of the version; a catalogue manager can edit from it. Each row
  * is one version, its deployment profiles folded together since they share
  * their status and dates. Cloud (SaaS) products, end-of-life products and
  * retired or discontinued versions are never listed. A catalogue manager can
@@ -107,9 +115,11 @@ export default function ProductCatalogPage(): JSX.Element {
   const canManage = usePortalAccess().canManageProductCatalog;
   const { showSuccess } = useSuccessBanner();
   const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<CatalogListingFilters>(NO_LISTING_FILTERS);
-  // Null keeps the default order: product code, newest release first.
-  const [sort, setSort] = useState<ListSort<CatalogDateField> | null>(null);
+  const [filters, setFilters] = useState<CatalogListingFilters>(DEFAULT_LISTING_FILTERS);
+  // Null is the list's own order (product, newest release first); the tab
+  // opens on DEFAULT_LISTING_SORT.
+  const [sort, setSort] = useState<ListSort<CatalogDateField> | null>(DEFAULT_LISTING_SORT);
+  const [viewing, setViewing] = useState<CatalogListing | null>(null);
   const [addingProduct, setAddingProduct] = useState(false);
   const [addingVersion, setAddingVersion] = useState(false);
   const [editing, setEditing] = useState<CatalogListing | null>(null);
@@ -127,21 +137,36 @@ export default function ProductCatalogPage(): JSX.Element {
     () => sortListings(applyListingFilters(filterCatalogListings(listings, search), filters, today), sort),
     [listings, search, filters, sort, today],
   );
-  // The products that have a listed version, by code, for the Product filter.
+  // The products that have a listed version, by name, for the Product filter.
   const productOptions = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const { product } of listings) seen.set(product.id, productDisplayCode(product));
+    for (const { product } of listings) seen.set(product.id, product.name);
     return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [listings]);
-  // Clear shows whenever the view differs from the default: a search, a
-  // filter or a column sort. Header clicks only flip asc/desc, so Clear is the
-  // way back to the default order.
-  const showClear = hasListingFilters(filters) || search.trim() !== "" || sort !== null;
+  // Reset shows whenever the view differs from the default (Available,
+  // newest release first, no search). Header clicks only flip asc/desc, so
+  // Reset is the way back to the default view.
+  const showReset = !isDefaultListingView(search, filters, sort);
   // A version can only be added to a listed (on-premise, not end-of-life) product.
   const versionTargets = useMemo(() => (products.data ?? []).filter(isListedProduct), [products.data]);
   const loading = products.isLoading || versions.isLoading;
   const failed = products.isError ? products : versions.isError ? versions : null;
   const columnCount = canManage ? 8 : 7;
+
+  const sortHeader = (column: { field: CatalogDateField; label: string }): JSX.Element => {
+    const active = sort?.field === column.field;
+    return (
+      <TableCell key={column.field} sortDirection={active ? sort.order : false}>
+        <TableSortLabel
+          active={active}
+          direction={active ? sort.order : "desc"}
+          onClick={() => setSort(sort ? nextSort(sort, column.field) : { field: column.field, order: "desc" })}
+        >
+          {column.label}
+        </TableSortLabel>
+      </TableCell>
+    );
+  };
 
   const saved = (message: string): void => {
     setAddingProduct(false);
@@ -202,16 +227,16 @@ export default function ProductCatalogPage(): JSX.Element {
             </MenuItem>
           ))}
         </TextField>
-        {showClear && (
+        {showReset && (
           <Button
             size="small"
             onClick={() => {
               setSearch("");
-              setFilters(NO_LISTING_FILTERS);
-              setSort(null);
+              setFilters(DEFAULT_LISTING_FILTERS);
+              setSort(DEFAULT_LISTING_SORT);
             }}
           >
-            Clear
+            Reset
           </Button>
         )}
         {!loading && !failed && (
@@ -246,25 +271,11 @@ export default function ProductCatalogPage(): JSX.Element {
             <Table size="small" stickyHeader sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
               <TableHead>
                 <TableRow>
-                  <TableCell>Product code</TableCell>
+                  <TableCell>Product</TableCell>
+                  {sortHeader(RELEASED_COLUMN)}
                   <TableCell>Version</TableCell>
                   <TableCell>Status</TableCell>
-                  {DATE_COLUMNS.map((column) => {
-                    const active = sort?.field === column.field;
-                    return (
-                      <TableCell key={column.field} sortDirection={active ? sort.order : false}>
-                        <TableSortLabel
-                          active={active}
-                          direction={active ? sort.order : "desc"}
-                          onClick={() =>
-                            setSort(sort ? nextSort(sort, column.field) : { field: column.field, order: "desc" })
-                          }
-                        >
-                          {column.label}
-                        </TableSortLabel>
-                      </TableCell>
-                    );
-                  })}
+                  {EOL_COLUMNS.map(sortHeader)}
                   {canManage && <TableCell align="right">Actions</TableCell>}
                 </TableRow>
               </TableHead>
@@ -291,16 +302,31 @@ export default function ProductCatalogPage(): JSX.Element {
                 {!loading &&
                   visible.map((listing) => {
                     const { product, version } = listing;
-                    const label = `${productDisplayCode(product)} ${version.version}${listing.named && version.publicName ? ` ${version.publicName}` : ""}`;
+                    const label = `${product.name} ${version.version}${listing.named && version.publicName ? ` ${version.publicName}` : ""}`;
                     return (
-                      <TableRow key={listing.key} hover>
-                        <TableCell sx={{ maxWidth: 240 }}>
-                          <Tooltip title={product.name}>
-                            <Typography variant="body2" component="span" sx={{ fontWeight: 600 }}>
-                              {productDisplayCode(product)}
-                            </Typography>
+                      <TableRow key={listing.key} hover onClick={() => setViewing(listing)} sx={{ cursor: "pointer" }}>
+                        <TableCell sx={{ maxWidth: 280 }}>
+                          {/* A real button, so the read-only view also opens from the keyboard (Tab, then
+                              Enter or Space); the row's own click is the mouse shortcut. */}
+                          <Tooltip title={product.code ? `Product code: ${product.code}` : ""}>
+                            <Link
+                              component="button"
+                              type="button"
+                              variant="body2"
+                              underline="hover"
+                              color="inherit"
+                              aria-label={`View ${label}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setViewing(listing);
+                              }}
+                              sx={{ fontWeight: 600, textAlign: "left" }}
+                            >
+                              {product.name}
+                            </Link>
                           </Tooltip>
                         </TableCell>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>{formatCatalogDate(version.releaseDate)}</TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>
                           {version.version}
                           {listing.named && version.publicName && (
@@ -312,7 +338,6 @@ export default function ProductCatalogPage(): JSX.Element {
                         <TableCell>
                           <CatalogStatusChip status={version.currentSupportStatus} />
                         </TableCell>
-                        <TableCell sx={{ whiteSpace: "nowrap" }}>{formatCatalogDate(version.releaseDate)}</TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>
                           {formatCatalogDate(version.earliestPossibleSupportEolDate)}
                         </TableCell>
@@ -323,7 +348,15 @@ export default function ProductCatalogPage(): JSX.Element {
                         {canManage && (
                           <TableCell align="right">
                             <Tooltip title="Edit">
-                              <IconButton size="small" aria-label={`Edit ${label}`} onClick={() => setEditing(listing)}>
+                              <IconButton
+                                size="small"
+                                aria-label={`Edit ${label}`}
+                                onClick={(event) => {
+                                  // Edit opens directly; the row's own click opens the read-only view.
+                                  event.stopPropagation();
+                                  setEditing(listing);
+                                }}
+                              >
                                 <Pencil size={16} />
                               </IconButton>
                             </Tooltip>
@@ -341,6 +374,17 @@ export default function ProductCatalogPage(): JSX.Element {
       {addingProduct && <AddProductDialog onClose={() => setAddingProduct(false)} onSaved={saved} />}
       {addingVersion && (
         <AddVersionDialog products={versionTargets} onClose={() => setAddingVersion(false)} onSaved={saved} />
+      )}
+      {viewing && (
+        <VersionDetailsDialog
+          listing={viewing}
+          canEdit={canManage}
+          onClose={() => setViewing(null)}
+          onEdit={() => {
+            setEditing(viewing);
+            setViewing(null);
+          }}
+        />
       )}
       {editing && (
         <VersionEditDialog
