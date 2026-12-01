@@ -28,6 +28,10 @@ import (
 // defaultMaxCompanies bounds the organisations FirstSeen reads per group.
 const defaultMaxCompanies = 5000
 
+// maxGroups bounds the groups (platforms) FirstSeen reads. Moesif orders them by event
+// count, so a group past the limit is reported as truncated rather than silently missing.
+const maxGroups = 100
+
 // FirstSeenQuery asks when each company was first seen, per group, among the
 // events of the named actions in [From, To).
 type FirstSeenQuery struct {
@@ -50,7 +54,8 @@ type FirstSeen struct {
 
 // FirstSeen returns one row per (group, company): the time of its earliest event,
 // so the caller reads one record for each pair instead of every event. truncated
-// is true when a group holds more companies than MaxCompanies, so rows are missing.
+// is true when a group holds more companies than MaxCompanies, or there are more groups
+// than maxGroups, so rows are missing.
 func (c *Client) FirstSeen(ctx context.Context, q FirstSeenQuery) (rows []FirstSeen, truncated bool, err error) {
 	if q.ActionField == "" || len(q.Actions) == 0 || q.GroupField == "" || q.CompanyField == "" {
 		return nil, false, errors.New("moesif: a first-seen query needs the action, group and company fields and the actions")
@@ -66,7 +71,7 @@ func (c *Client) FirstSeen(ctx context.Context, q FirstSeenQuery) (rows []FirstS
 			{"terms": map[string]any{q.ActionField: q.Actions}},
 		}}},
 		"aggs": map[string]any{"group": map[string]any{
-			"terms": map[string]any{"field": q.GroupField, "size": 100},
+			"terms": map[string]any{"field": q.GroupField, "size": maxGroups},
 			"aggs": map[string]any{"company": map[string]any{
 				"terms": map[string]any{"field": q.CompanyField, "size": size},
 				"aggs":  map[string]any{"first": map[string]any{"min": map[string]any{"field": "request.time"}}},
@@ -81,6 +86,8 @@ func (c *Client) FirstSeen(ctx context.Context, q FirstSeenQuery) (rows []FirstS
 	var parsed struct {
 		Aggregations struct {
 			Group struct {
+				// Events in the groups past maxGroups: a platform may be missing.
+				Other   json.Number `json:"sum_other_doc_count"`
 				Buckets []struct {
 					Key     string `json:"key"`
 					Company struct {
@@ -100,6 +107,9 @@ func (c *Client) FirstSeen(ctx context.Context, q FirstSeenQuery) (rows []FirstS
 	dec.UseNumber()
 	if err := dec.Decode(&parsed); err != nil {
 		return nil, false, errors.New("moesif: first-seen response is unreadable")
+	}
+	if n, err := parsed.Aggregations.Group.Other.Int64(); err == nil && n > 0 {
+		truncated = true
 	}
 	for _, g := range parsed.Aggregations.Group.Buckets {
 		if n, err := g.Company.Other.Int64(); err == nil && n > 0 {

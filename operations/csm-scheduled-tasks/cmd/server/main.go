@@ -1411,6 +1411,9 @@ func main() {
 	// failed run is covered by the next; ingest is idempotent, so the overlap
 	// is harmless. The handler reads the wall clock, not the period start: the
 	// window must end now to catch the newest signups.
+	if !plgMoesifSyncEnabled && envBool("PLG_MOESIF_SYNC_ACTIVATION_ENABLED", false) {
+		slog.Warn("PLG_MOESIF_SYNC_ACTIVATION_ENABLED has no effect: plg_product_activation also needs PLG_MOESIF_SYNC_ENABLED=true")
+	}
 	if plgMoesifSyncEnabled {
 		window := max(2*driverInterval, 2*time.Hour)
 		if minutes := envInt("PLG_MOESIF_SYNC_WINDOW_MINUTES", 0); minutes > 0 {

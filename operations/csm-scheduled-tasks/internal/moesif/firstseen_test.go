@@ -128,3 +128,18 @@ func toJSONString(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+// More platforms than one read holds: a configured product may be the one cut off, so the read
+// reports itself truncated instead of looking complete.
+func TestFirstSeenReportsTruncatedGroups(t *testing.T) {
+	c := serveRaw(t, 200, `{"aggregations":{"group":{"sum_other_doc_count":12,"buckets":[
+		{"key":"Agent Manager","company":{"sum_other_doc_count":0,"buckets":[{"key":"a","first":{"value":1795523388812}}]}}]}}}`, nil)
+	rows, truncated, err := c.FirstSeen(context.Background(), firstSeenQuery())
+	if err != nil || !truncated || len(rows) != 1 {
+		t.Errorf("rows %d, truncated %v, err %v; want the rows read and truncated", len(rows), truncated, err)
+	}
+	complete := serveRaw(t, 200, `{"aggregations":{"group":{"sum_other_doc_count":0,"buckets":[]}}}`, nil)
+	if _, truncated, err := complete.FirstSeen(context.Background(), firstSeenQuery()); err != nil || truncated {
+		t.Errorf("a complete read: truncated %v, err %v", truncated, err)
+	}
+}

@@ -246,7 +246,7 @@ func syncActivations(ctx context.Context, src FirstSeenSearcher, ent Entity, opt
 		return fmt.Errorf("plg activations: record %d of %d failures: %w", len(recordErrs), len(failures), errors.Join(recordErrs...))
 	}
 	if truncated {
-		return errors.New("plg activations: a product has more organisations in the window than one run reads; " +
+		return errors.New("plg activations: the trial holds more organisations (or more platforms) than one run reads; " +
 			"raise PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS or shorten PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS")
 	}
 	return nil

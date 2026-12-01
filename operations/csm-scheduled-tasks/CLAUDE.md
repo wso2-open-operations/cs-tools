@@ -1048,7 +1048,7 @@ summary total, registrations by product, lifecycle stage and subscription mix co
   plus that, so a read-only visit after the trial never activates anything. There is no cursor, so startup refuses a trial shorter than the
   schedule's longest gap plus `DRIVER_INTERVAL` (a missed run would lose activations; a week is far inside 30 days, so one missed run is covered).
   The "done" line counts `added`, `alreadyMarked`, `skippedNotRegistered` and `afterTheTrial`; an unmapped platform is warned about by name. A
-  product with more organisations in the window than `PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS` (5000) fails the run after sending what it read.
+  product with more organisations in the window than `PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS` (5000), or more than 100 distinct platform names in it, fails the run after sending what it read (Moesif reports the cut-off groups, so a configured product is never silently skipped). A pairing an activation adds is validated like any other (the entity-service queue also reaches recently stored rows).
 - **Visit and UTM metadata.** Each registration also carries the event's `utm_source` / `utm_medium` /
   `utm_campaign` (the landing URL of the visit that led to the signup), `initial_utm_*` (the first visit,
   kept across visits only with Targeting cookie consent), `referring_domain`, `initial_referring_domain`,
