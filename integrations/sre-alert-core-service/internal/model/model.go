@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"math"
 	"os"
 	"sort"
@@ -335,7 +336,11 @@ func descriptionValue(desc string) any {
 	dec := json.NewDecoder(strings.NewReader(trimmed))
 	dec.UseNumber() // keep large ids and timestamps exact instead of float notation
 	var v any
-	if err := dec.Decode(&v); err != nil || dec.More() {
+	if err := dec.Decode(&v); err != nil {
+		return desc
+	}
+	// More() only checks for another array/object element, so require end of input to keep trailing text intact.
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		return desc
 	}
 	return v

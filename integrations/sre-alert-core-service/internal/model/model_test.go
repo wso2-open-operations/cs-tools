@@ -103,3 +103,21 @@ func TestBuildCreationNote_EscapesHTMLInsideAJSONPayload(t *testing.T) {
 		t.Fatalf("expected payload values HTML-escaped, got: %s", got)
 	}
 }
+
+func TestBuildCreationNote_KeepsJSONWithTrailingTextAsEscapedText(t *testing.T) {
+	a := Alert{Service: "svc", Description: `{"message":"disk full"}] operator context`}
+	got := BuildCreationNote("ALT1", a)
+
+	if !strings.Contains(got, "] operator context") {
+		t.Fatalf("expected the whole malformed description kept as text, got: %s", got)
+	}
+}
+
+func TestBuildCreationNote_RendersJSONFollowedByWhitespace(t *testing.T) {
+	a := Alert{Service: "svc", Description: "{\"message\":\"disk full\"}\n  "}
+	got := BuildCreationNote("ALT1", a)
+
+	if !strings.Contains(got, ">message<") {
+		t.Fatalf("expected JSON with trailing whitespace rendered as a table, got: %s", got)
+	}
+}
