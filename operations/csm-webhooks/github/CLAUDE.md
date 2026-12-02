@@ -7,6 +7,12 @@ The public endpoint GitHub posts issue and issue-comment webhooks to. It
 verifies the HMAC signature and forwards the delivery to entity-service.
 Nothing else.
 
+entity-service reads two things from those deliveries: the change-request /
+service-request issue sync, and the SME calls for a P0 issue in an SME team's
+repository (entity-service `CLAUDE.md`, "SME leads for CRE case Git issues").
+An SME team's repository calls nobody for a P0 issue opened on GitHub until its
+webhook (Issues events, this endpoint, the same secret) is set up.
+
 ```
 GitHub ──POST /webhooks/github──▶ this component (Public)
                                       │  verify X-Hub-Signature-256
