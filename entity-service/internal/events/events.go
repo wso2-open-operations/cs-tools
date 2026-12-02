@@ -127,6 +127,12 @@ const (
 	// TypeProjectContactRegistered is published when a membership moves into
 	// REGISTERED; csm-notification-service sends the Welcome email.
 	TypeProjectContactRegistered Type = "project_contact.registered"
+	// TypeAlertCreated is published by the alert consumer (or its sweep) for each stored SRE
+	// alert, to this service's own alert processor, on ALERT_EVENT_HUB_TOPIC,
+	// never on a topic csm-notification-service reads. The key is the
+	// alert's fingerprint, so one fingerprint's alerts stay on one partition.
+	// EntityID is the alert id.
+	TypeAlertCreated Type = "alert.created"
 )
 
 // Envelope is the wire shape of every record on the case-events topic.
@@ -711,3 +717,6 @@ type IncidentPriorityElevatedPayload struct {
 	// ElevatedAt is when the priority actually changed, RFC3339.
 	ElevatedAt string `json:"elevatedAt,omitempty"`
 }
+
+// alert.created's payload is the transformed alert itself (alertsource/model.Alert), raw_payload included; the alert's
+// id is the envelope's EntityID. The topic keeps these payloads for its retention period, customer details included.

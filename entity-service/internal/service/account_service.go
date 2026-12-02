@@ -20,6 +20,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,11 +31,32 @@ import (
 
 type accountService struct {
 	repo repository.AccountRepository
+	// access decides who may see the account's ARR. Nil means nobody does.
+	access AccessService
 }
 
 // NewAccountService constructs an AccountService backed by the given repository.
-func NewAccountService(repo repository.AccountRepository) AccountService {
-	return &accountService{repo: repo}
+// access may be nil, in which case commercial fields (the account's ARR) are
+// never returned.
+func NewAccountService(repo repository.AccountRepository, access AccessService) AccountService {
+	return &accountService{repo: repo, access: access}
+}
+
+// callerMaySeeCommercialData is true for internal staff on an internal portal.
+// A customer, WSO2 staff looking at a customer's view through the customer
+// portal's backend, and machine-to-machine clients (M2M_CLIENT_IDS: unrestricted
+// but not a person, so no HasInternalAccess) never see commercial data; an
+// identity that cannot be resolved is not trusted. Nothing but the CSM portal
+// reads the ARR, so a service that needs it later is a deliberate change here.
+func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
+	if s.access == nil {
+		return false
+	}
+	scope, err := s.access.ResolveScope(ctx)
+	if err != nil {
+		return false
+	}
+	return scope.Unrestricted && scope.HasInternalAccess && !scope.ViaCustomerPortal
 }
 
 // SearchAccounts implements AccountService.
@@ -73,7 +95,14 @@ func (s *accountService) GetAccountByID(ctx context.Context, id string) (domain.
 	if err != nil {
 		return domain.AccountDetail{}, err
 	}
-	return accountRowToDetail(row), nil
+	detail := accountRowToDetail(row)
+	if s.callerMaySeeCommercialData(ctx) {
+		if row.ArrToday != nil {
+			v := strconv.FormatFloat(*row.ArrToday, 'f', -1, 64)
+			detail.ArrToday = &v
+		}
+	}
+	return detail, nil
 }
 
 // GetAccountHealthDetail implements AccountService.
@@ -167,8 +196,8 @@ func accountIsPartner(classification *string) *bool {
 }
 
 // accountRowCommonFields maps the fields shared between the search view and
-// the account detail response. SupportTier and ArrToday are not available
-// in the Postgres schema and are always nil.
+// the account detail response. SupportTier is not available in the Postgres
+// schema and is always nil; ArrToday is set separately by GetAccountByID.
 func accountRowCommonFields(row repository.AccountRow) (classification string, technicalOwner, accountManager, renewalAccountManager, customerSuccessManager *domain.PersonRef, creTeam, sreTeam *domain.EntityRef) {
 	if row.Classification != nil {
 		classification = *row.Classification

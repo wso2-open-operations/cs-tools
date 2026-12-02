@@ -99,6 +99,23 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS` | no | — | Comma-separated `"group"` UUIDs an incident may be created in although they support no service (e.g. the security operations group). Trimmed, empty entries ignored; a non-UUID entry refuses to start. Joins the incident-assignable set (create check + `supportGroupsOnly` picker); never case-alert route options. See "Incident assignment group on create" |
 | `SERVICE_REQUEST_DEFAULT_SEVERITY` | no | `S4` | Internal severity (`S1`..`S4`, case-insensitive) a service request gets when created without one; unset = `S4`; any other value (`S0` included) refuses to start. Internal-only field (customers neither set nor see it), Postgres only, never sent to the backing data source, no SLA or event effect. A customer's or customer-portal-routed caller's explicit severity on create is dropped, on update it is a 403. Set via `PATCH /cases/{id}` `{severity}` by internal users and integration clients only; a case moved to a service request keeps it (`S0` is stored as `S1` with a `SEVERITY_DOWNGRADED` entry in the response's `warnings`; none becomes `S4`) |
 | `INCIDENT_DEFAULT_SERVICE_ID` | no | — | UUID of the service whose support group a new incident gets when no `assignmentGroupId` is sent and its own service has no support group (logged WARN each time). Unset / missing / groupless: such incidents are created unassigned (logged ERROR). A non-UUID refuses to start; checked at startup, log only. See "Incident assignment group on create" |
+| `ALERTING_VERSION` | no | `v1` | The SRE alert pipeline: `v1` off (the v1 alert services only); `hybrid` stores and decides every alert and records the decision (SHADOWED), raising nothing; `v2` raises incidents. `hybrid` and `v2` need the database, `INCIDENT_DEFAULT_SERVICE_ID`, `EVENT_HUB_BROKER`, `EVENT_HUB_CONNECTION_STRING` and at least one cloud below; `v2` also `ALERT_PROCESSOR_CALLER_ID`. Any other value refuses to start. See "SRE alert pipeline (v2)". Under `v1` with alert queues configured, startup logs `alert pipeline off`: the queues are not read and nothing reaches `ALERT_EVENT_HUB_TOPIC` |
+| `ALERT_SERVICEBUS_CONNECTION_STRING` | no | none | A shared access policy's connection string (Listen) for the Azure gateway's Service Bus namespace; never logged. Unset leaves Azure out |
+| `ALERT_SERVICEBUS_PRIORITY_QUEUES` / `ALERT_SERVICEBUS_STANDARD_QUEUES` | with Service Bus | none | Comma-separated queue names per tier; at least one each, no name twice (names ignore case) |
+| `ALERT_SQS_PRIORITY_QUEUE_URLS` / `ALERT_SQS_STANDARD_QUEUE_URLS` | with SQS | none | Comma-separated SQS standard queue URLs per tier; at least one each, all in one region. None leaves AWS out |
+| `ALERT_SQS_REGION` | no | from the first URL | The queues' region, for URLs that name none (a local stand-in) |
+| `ALERT_SQS_ACCESS_KEY_ID` / `ALERT_SQS_SECRET_ACCESS_KEY` | no | default chain | An IAM user's keys, set together, with `sqs:ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility`, and `SendMessage` on the dead-letter queue |
+| `ALERT_SQS_DEAD_LETTER_QUEUE_URL` | no | none | Where a message that can never be stored goes, with its reason; unset leaves it to the queue's redrive policy |
+| `ALERT_CONSUMER_CONCURRENCY` | no | `8` | Queue messages stored at once (1-64) |
+| `ALERT_EVENT_HUB_TOPIC` | no | `alert-events` | The Event Hub `alert.created` goes over; must differ from every other topic setting (csm-notification-service dead-letters unknown types) |
+| `ALERT_PROCESSOR_CONSUMER_GROUP` | no | `entity-service-alert-processor` | The processor's consumer group on it |
+| `ALERT_SWEEP_INTERVAL` | no | `1m` | How often the sweep publishes alerts the consumer could not (unpublished for over a minute), retries that are due and alerts published but undecided for 5 minutes; it also runs at start |
+| `ALERT_PROCESSOR_CALLER_ID` | v2 | none | The `"user"` UUID alert-born incidents are raised by (alert-core's `CALLER_ID`) |
+| `ALERT_PROCESSOR_CONCURRENCY` | no | `4` | `alert.created` consumers per replica (1-16). `ALERT_CONSUMER_CONCURRENCY` + 2 (the sweep) + twice this must stay below `DB_POOL_MAX_CONNS` |
+| `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `24h` | How old an open incident may be and still take new alerts of its fingerprint; `0` is no limit |
+| `ALERT_RELATED_INCIDENT_WINDOW` | no | `2m` | How long after an incident of a fingerprint is resolved (or closed) a firing alert of it opens a new incident linked to it as its parent; it pages like any other. `0` links nothing; at most 7 days; a value that does not parse keeps the default |
+| `ALERT_WORK_NOTE_ROLLUP_INTERVAL` | no | `5m` | The least time between two work notes repeat alerts add to one open incident; the alerts in between are summed up in the next note. `0` writes a note for every alert; at most 24h; a value that does not parse keeps the default |
+| `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
 | `CR_STRICT_VISIBILITY_FROM` | no | — | RFC 3339 instant **with a zone**: change requests created at or after it are visible to a customer only when designated to them; earlier ones are "legacy" and keep today's visibility. Unset/empty = no cutover, every change request is legacy (the safe default and the rollback; a WARN is logged at startup). An unparsable value refuses to start. Set once per environment at release and never move it — see "Customer visibility and the cutover" |
 | `MIGRATION_CASE_REPORT_HOLD_TAG` | no | `s_mig_hold` | Tag (ignoring case) for the weekly migration scan's "customer requested to hold" table |
 | `MIGRATION_CASE_REPORT_ACCOUNTS_TAG` | no | `s_acc` | Tag (ignoring case) for its "waiting on accounts team" table |
@@ -367,8 +384,9 @@ cannot be merged without two different payloads sharing one name.
 
 **"SRE incident" is not a third thing.** `integrations/sre-alert-ingestion-service`
 turns a vendor alert (Azure, Grafana, Site24x7, OpenSearch) into a platform
-incident by calling the same `POST /incidents` through csm-integration-service,
-so an alert-born incident is exactly the entity the `incident.*` events
+incident by calling the same `POST /incidents` through csm-integration-service
+(and, in v2, this service's own alert processor calls the same incident service
+in-process; see "SRE alert pipeline (v2)"), so an alert-born incident is exactly the entity the `incident.*` events
 describe. csm-notification-service's call-escalation ladder escalates it like
 any other.
 
@@ -386,7 +404,9 @@ two are kept in sync by hand, same as `csm-notification-service`'s own copy.
 wraps a `kafkaProducer` (satisfied by `*eventbus.Producer`) and publishes a
 domain event via `Publish(ctx, eventType, entityID, payload)`, keyed by
 `entityID` so every event about the same case/incident stays ordered on the
-same partition. If Event Hub doesn't acknowledge the publish, it durably
+same partition. The case/incident producers set `BatchTimeout: eventbus.PromptBatchTimeout`
+(5 ms): `Publish` is synchronous and sits inside requests and the alert processor's decisions, and
+kafka-go's default would hold each lone record for a second. If Event Hub doesn't acknowledge the publish, it durably
 records the failure via `EventPublishFailureService.CreateEventPublishFailure`
 — called directly, in-process, unlike `apps/csm-portal/backend`'s own
 `eventpublisher.Publisher`, which has to reach this same table over HTTP
@@ -417,6 +437,103 @@ just a bool, either `"true"` or not. `NewRouter` returns the constructed
 `EventPublisherService` (nil if unconfigured) alongside the `http.Handler`,
 threaded through `server.New` to `cmd/api/main.go`, which calls `Close()` on
 it during shutdown, after `srv.Shutdown`.
+
+## SRE alert pipeline (v2)
+
+Turns SRE alerts from the alerting gateways' queues into incidents, in `hybrid` (shadow) or `v2` (live); off in `v1`.
+Design, decisions, limits and phase 2: `docs/specs/sre-alerts-v2.md`. Wired in `server/alert_pipeline.go`, started
+from `routes.go` after the incident service is fully built, and stopped first in `closePublishers`.
+
+- **Consumer** (`service/alert_consumer.go`; adapters `internal/alertqueue/servicebus`, `internal/alertqueue/sqs`).
+  Receivers long-poll every configured queue; a free worker takes a priority message before a standard one. Intake
+  is bounded by 2 × `ALERT_CONSUMER_CONCURRENCY` tokens; with queues in both tiers each tier has its own half
+  (`alertIntakeTokens`), so a standard long poll on an empty queue never holds the capacity a priority message needs.
+  An SQS receive has a deadline (`receiveTimeout`, the 20 s poll plus 20 s), so a stalled connection gives its tokens
+  back. A held message's lock (Service Bus) or visibility (SQS) is renewed every 20 s until it is settled. An alert's
+  `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
+  survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
+  property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
+  retired). Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
+  the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
+  first row is written from that raw payload, which the stored `alert` JSON leaves out. A message
+  with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The
+  message is completed only after its rows commit **and** their `alert.created` is published (`publishThenComplete`:
+  mark the message's undecided alerts published, publish them in message order, then complete); a database outage or
+  a failed publish gives it back for redelivery, which stores nothing new and publishes again. After 3 failed
+  publishes in a row the breaker (`alertPublishBreaker`) pauses every receiver, 1 s doubling to 30 s, so an Event Hub
+  outage keeps messages in the queues instead of using up their delivery count; a success closes it. An error row
+  needs no publish and is completed at once. A failed store is retried while the message is held (0.5 s, 1 s, 2 s,
+  `alertStoreRetryDelays`), so a database blip costs no delivery; a refusal is not retried. Stored text is cleaned of
+  NUL characters and invalid UTF-8 (`storableAlert`; the fingerprint and raw body are taken as received), so one bad
+  field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
+  and only if even that is refused is the message dead-lettered.
+- **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
+  writer uses the system identity. The stored message id is `<queue>/<message id>`, unique with the alert's index, so a
+  redelivery stores nothing.
+- **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
+  (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
+  failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
+  5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the transformed alert itself with its message's raw
+  body as `raw_payload`, and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
+  retention). A message of N alerts sends its raw body N times. The value is encoded without HTML escaping and kept
+  within 900 KiB (`maxAlertEventBytes`, under Event Hubs' 1 MiB): a larger one has `raw_payload` cut on a character
+  boundary, the whole body staying in `raw_body`. An alert whose event cannot be built is logged and skipped, never
+  holding up the alerts after it; only a failed publish stops the batch. The sweep is the safety net
+  behind the consumer: at start and every `ALERT_SWEEP_INTERVAL` it returns to the outbox alerts published over 5
+  minutes ago that are undecided and unclaimed, then publishes, 50 at a time and priority first, alerts never
+  published and older than a minute (a crash between the commit and the publish) and alerts whose retry is due. No
+  LISTEN connection and no backpressure.
+- **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
+  migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the
+  alert it names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and
+  skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
+  decided from the event's copy, not read back. An
+  event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
+  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
+  1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
+     the alert (ATTACHED);
+  2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
+  3. so does a firing alert when a resolving alert of the fingerprint was received after it (IGNORED): the resolve was
+     decided first;
+  4. otherwise `CreateIncident` (alert-core's request mapping, correlation id `[fp:<12>:<ms>]`, looked up first so a
+     lost create is found, not repeated). When an incident of the fingerprint was resolved or closed within
+     `ALERT_RELATED_INCIDENT_WINDOW` (`resolved_on`, set on entering RESOLVED), the new one gets it as
+     `parentIncidentId` (RELATED), like related cases; the resolved one is never reopened or changed. Else CREATED.
+
+  `hybrid` records `WOULD_CREATE` / `WOULD_ATTACH` / `WOULD_RELATE` / `WOULD_IGNORE` (SHADOWED) and writes no notes. A
+  failure clears `published_on` and sets `next_attempt_on` (5 s doubling to 5 min); the next sweep after that
+  republishes it; the 8th attempt, an unreadable alert or a create refused as invalid is FAILED (logged at ERROR).
+  `processed_on` is `clock_timestamp()`, the decision's real end. No mute rules yet.
+- **Rolled-up work notes.** An ATTACHED alert waits (`noted_on` NULL) for a note. When the incident's last note from
+  its alerts (the creation note counts: the creating alert is recorded noted) is older than
+  `ALERT_WORK_NOTE_ROLLUP_INTERVAL`, one note sums up every waiting alert: alert-core's `BuildWorkNote` text word for
+  word for one alert ("Duplicate" / "OK"), else the counts, first and last arrival and the newest alert. It is written
+  through `UpdateIncident{WorkNotes}` (the system actor) and its alerts are marked noted in the same fingerprint-locked
+  transaction, by the decision that makes it due or, for the alerts after a burst, by the sweep
+  (`AlertProcessor.FlushWorkNotes`, every pass, 50 incidents at most). A failed write leaves them for the next sweep;
+  a note the incident refuses (gone, invalid) is dropped. The note commits in the incident service's own transaction,
+  so a crash between it and the alert transaction's commit writes it again on the next pass.
+- **Not audited.** 0308 excludes `sre_alert` from the audit log; its rows carry their own outcome.
+
+Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`
+(service, fakes),
+`internal/alertqueue/*/queue_test.go`, `internal/alertsource/...` (the ported transform tests),
+`config/alerting_test.go`, and against real Postgres (skipped without `ENTITY_TEST_DATABASE_URL`; run as a role
+without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go` (the processor and the outbox).
+
+**End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` (repo root; needs the base stack's `postgres` and
+`kafka` running). It builds this service, copies `csm_platform` to a throwaway `csm_alert_e2e` with the alert
+migrations, starts LocalStack SQS and the Azure Service Bus emulator (`alert-e2e.compose.yml`; the emulator and its SQL
+Edge start with `ACCEPT_EULA=Y`), runs the build as `alert-entity-service` with short windows, and runs
+`internal/server/alert_e2e_harness_test.go` (`TestServeAlertE2EHarness`, skipped unless `ALERT_E2E=1`): in `v2` E1
+every source on both clouds and tiers (raw body byte for byte, one incident each), E2 duplicates, a resolve, three
+unreadable messages and the rolled-up note, E3 the related incident window, E4 a 440-alert storm (priority p95 under
+5 s), E5 Kafka paused during intake (nothing acknowledged or dead-lettered, all decided after); then in `hybrid` E11
+(SHADOWED, no incident or note). Every check is SQL against the alert, incident and comment tables. It sends the
+samples in `internal/alertsource/testdata/samples` (one per source, `e2e-svc` replaced per message), which
+`samples_test.go` keeps valid in the ordinary test run. `ALERT_E2E_KEEP=1` leaves everything up; `alert-e2e.sh down`
+removes it. Not covered yet: a crash between commit and publish, a crash mid-decision, a database outage, two
+replicas, graceful shutdown mid-burst (plan E6-E10, E12).
 
 ## Service request events (`sr.*`)
 
@@ -718,7 +835,17 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. A NULL cleared in Salesforce clears the column. For the
+  `deactivation_date`. Also `arr_today` (`arrNow`, Account.ARR_Now__c,
+  migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
+  (`writeAccountArrQuery`), so the shared column lists stay as they are. `arrNow`
+  is unconverted and its currency is unconfirmed, so it is read as a bare number.
+  It is realtime-only
+  in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
+  roll-up it fires no event and the duplicate guard skips an unmoved
+  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.
+  It is returned as `arrToday` (a decimal string) on `GET /accounts/{id}` only, never on a project
+  (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
+  A NULL cleared in Salesforce clears the column. For the
   three person columns only, an empty email clears but an email CSM cannot resolve
   to a user (no match, provisioning off or failed) keeps the stored value
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.

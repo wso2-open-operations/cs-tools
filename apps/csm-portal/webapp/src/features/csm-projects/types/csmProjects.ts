@@ -159,6 +159,12 @@ export interface ProjectDetails {
   /** See {@link ProjectOnboardingOwnerRef}. Only meaningful when
    *  {@link onboardingStatus} indicates onboarding is enabled. */
   onboardingOwner?: ProjectOnboardingOwnerRef | null;
+  /** What the customer paid for the project's onboarding. A bare number: the
+   *  stored line has no currency, so show no symbol. `null`/absent when no
+   *  priced onboarding line is linked, and for callers the backend withholds it
+   *  from. Only meaningful when {@link onboardingStatus} indicates onboarding
+   *  is enabled. Format with `formatOnboardingPackagePrice`. */
+  onboardingPackagePrice?: number | null;
   /** Onboarding calendar dates. Each is a date with no time of day, returned
    *  as an RFC 3339 timestamp at midnight UTC (or `null`/absent when not set).
    *  Render and edit the UTC calendar day, never the viewer's local day -- see

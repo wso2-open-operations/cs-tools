@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -71,9 +72,12 @@ type AccountRow struct {
 	LifeCycle *string
 	// HasPrimaryPartner is whether account.primary_partner_sf_id is set.
 	HasPrimaryPartner bool
-	CreatedOn         time.Time
-	CreatedBy         string
-	UpdatedOn         time.Time
+	// ArrToday is account.arr_today, filled only by GetAccountByID (the search reads leave it
+	// nil); the service decides whether the caller may see it.
+	ArrToday  *float64
+	CreatedOn time.Time
+	CreatedBy string
+	UpdatedOn time.Time
 	// Health is set only by a SearchAccounts call whose filters asked for the
 	// health summary (see AccountHealthRow); nil on every other path.
 	Health *AccountHealthRow
@@ -261,6 +265,13 @@ func (r *accountRepo) GetAccountByID(ctx context.Context, id string) (AccountRow
 	if err != nil {
 		return AccountRow{}, fmt.Errorf("get account by id: %w", err)
 	}
+	// A failed ARR read leaves it empty instead of failing the account: every
+	// other field is still correct.
+	arr, arrErr := readAccountArrTodayByID(ctx, r.db, id)
+	if arrErr != nil {
+		slog.WarnContext(ctx, "get account by id: arr unavailable", "accountId", id, "error", arrErr)
+	}
+	a.ArrToday = arr
 	return a, nil
 }
 
@@ -362,11 +373,23 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 			return fmt.Errorf("upsert account from salesforce: insert: %w", err)
 		}
 	}
+	// ARR is written apart from the big upsert so all three paths (update,
+	// link by number, insert) share one statement and the column lists above
+	// stay as they are. It is a plain assignment: nil clears it.
+	if _, err := q.Exec(ctx, writeAccountArrQuery, row.SfID, row.ArrNow); err != nil {
+		return fmt.Errorf("upsert account from salesforce: write arr: %w", err)
+	}
 	if _, err := upsertSalesforceIngestState(ctx, q, state); err != nil {
 		return fmt.Errorf("upsert account from salesforce: %w", err)
 	}
 	return nil
 }
+
+// writeAccountArrQuery stores Salesforce's current ARR on every copy of the
+// sf_id (a duplicate sf_id row is possible, see upsertAccountFromSalesforce).
+const writeAccountArrQuery = `
+	UPDATE account SET arr_today = $2
+	WHERE sf_id = $1 AND deleted_on IS NULL`
 
 // lockAccountSfID takes the per-sf_id transaction lock the upsert and the
 // soft delete share, so a DELETED and an UPDATED for the same account apply

@@ -80,6 +80,11 @@ export interface Account {
   updatedOn: string;
   /** Google Drive folder URL for the account's shared documents, when set. */
   driveLocation?: string | null;
+  /**
+   * Current ARR (Salesforce Account.ARR_Now__c) as a decimal string: its
+   * currency is not confirmed, so no symbol is shown. Null when not synced.
+   */
+  arrToday?: string | null;
 }
 
 /**
