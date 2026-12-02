@@ -148,9 +148,9 @@ func portalAdminTagFamily(requested string) ([]string, error) {
 	switch f := strings.ToUpper(strings.TrimSpace(requested)); f {
 	case "":
 		return nil, nil
-	case "CRE", "SRE", "SME":
+	case "CRE", "SRE", "SME", "INTERNAL":
 		return []string{f}, nil
 	default:
-		return nil, &apierror.ValidationError{Msg: fmt.Sprintf("family must be CRE, SRE or SME, not %s", strings.TrimSpace(requested))}
+		return nil, &apierror.ValidationError{Msg: fmt.Sprintf("family must be CRE, SRE, SME or INTERNAL, not %s", strings.TrimSpace(requested))}
 	}
 }

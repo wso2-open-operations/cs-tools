@@ -17,7 +17,7 @@
 // SLA display formatting shared by SlaBadge, IssueTimelineRow, and every
 // card that shows a bucket or a budget.
 import type { Item, PriorityTier, Sla, SlaBucket, SlaClock } from "@api/types";
-import { formatShortDate } from "@lib/time";
+import { formatShortInstant } from "@lib/time";
 
 export const SLA_BUCKETS: SlaBucket[] = ["violated", "atRisk", "onTrack", "paused", "finished", "none"];
 
@@ -105,7 +105,7 @@ export function fmtSlaTime(bucket: string, sla: Sla): string {
     case "onTrack":
       return `${fmtDuration(sla.remainingSeconds)} left`;
     case "paused":
-      return sla.pausedSince ? `since ${formatShortDate(sla.pausedSince)}` : "";
+      return sla.pausedSince ? `since ${formatShortInstant(sla.pausedSince)}` : "";
     default:
       return "";
   }

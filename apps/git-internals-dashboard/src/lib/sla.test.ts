@@ -112,7 +112,7 @@ describe("SLA time wording", () => {
   });
 
   it("words a paused clock by the day it paused, or nothing without one", () => {
-    expect(fmtSlaTime("paused", slaOf(24, 5, { pausedSince: "2026-11-26T09:30:00Z" }))).toBe("since Nov 26");
+    expect(fmtSlaTime("paused", slaOf(24, 5, { pausedSince: "2026-11-26T12:00:00Z" }))).toBe("since Nov 26");
     expect(fmtSlaTime("paused", slaOf(24, 5))).toBe("");
   });
 

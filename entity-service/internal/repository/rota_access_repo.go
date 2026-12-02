@@ -104,7 +104,7 @@ func (r *rotaAccessRepository) ListRotaAdmins(ctx context.Context) ([]domain.Rot
 		  FROM user_role ur
 		  JOIN role ro   ON ro.id = ur.role_id
 		  JOIN "user" u  ON u.id = ur.user_id
-		 WHERE ro.name IN ('cre_rota_admin', 'sre_rota_admin', 'sme_rota_admin')
+		 WHERE ro.name IN (`+rotaAdminRoleNames+`)
 		 ORDER BY u.id, ro.name, ur.created_on`)
 	if err != nil {
 		return nil, fmt.Errorf("list rota admins: %w", err)

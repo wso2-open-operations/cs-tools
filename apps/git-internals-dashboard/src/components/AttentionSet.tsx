@@ -19,8 +19,10 @@ import { Link } from "react-router";
 import { Box, Skeleton } from "@mui/material";
 import { useItems } from "@api/hooks";
 import type { Item, PriorityTier } from "@api/types";
+import { ErrorState } from "@components/ErrorState";
 import { IssueList } from "@components/IssueList";
 import { IssueTimelineRow } from "@components/IssueTimelineRow";
+import { errorMessage } from "@lib/apiError";
 import { isAckOnly, tiersWithoutResolution } from "@lib/sla";
 import { acrylicSurfaceSx } from "@lib/surfaces";
 
@@ -59,7 +61,7 @@ export function AttentionSet({ tiers, products, priorities }: AttentionSetProps)
   // own, just a bounded top-N by SLA consumption. Fetches more than MAX_ROWS
   // because the chip filter below runs client-side and can drop rows. The full, paginated list
   // lives on the Issues page (bucket=attention).
-  const { data } = useItems({
+  const { data, isError, error, refetch } = useItems({
     bucket: "attention",
     sort: "slaPercentage",
     limit: FETCH_LIMIT,
@@ -76,7 +78,8 @@ export function AttentionSet({ tiers, products, priorities }: AttentionSetProps)
       return next;
     });
 
-  const loading = data === undefined;
+  const failed = isError && data === undefined;
+  const loading = data === undefined && !failed;
   const matching = (data?.items ?? []).filter((i) => CHIPS.some((ch) => active.has(ch.key) && inCategory(i, ch.key)));
   const rows = matching.slice(0, MAX_ROWS);
 
@@ -166,7 +169,9 @@ export function AttentionSet({ tiers, products, priorities }: AttentionSetProps)
         ))}
       </IssueList>
 
-      {loading ? (
+      {failed ? (
+        <ErrorState compact message={errorMessage(error, "Failed to load issues")} onRetry={() => void refetch()} />
+      ) : loading ? (
         <Box aria-busy sx={{ display: "flex", flexDirection: "column", gap: 1, px: "22px", py: 1.5 }}>
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} variant="rounded" data-testid="attention-skeleton" sx={{ height: 36, width: "100%" }} />

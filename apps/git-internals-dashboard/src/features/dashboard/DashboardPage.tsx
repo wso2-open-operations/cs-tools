@@ -131,6 +131,9 @@ export default function DashboardPage() {
 
   const tiers = overview.options.priorities;
   const colorOf = makeTierColorOf(tiers);
+  // byProduct has every product (the server applies only the priority filter), so
+  // with a product selected the strip's on-track/paused sum only that product's row.
+  const ackRows = product ? overview.byProduct.filter((row) => productFilterValue(row) === product) : overview.byProduct;
   const allClear = CLOCKS.every((c) => overview.hero.violated[c].n + overview.hero.atRisk[c].n === 0);
   const volMax = Math.max(1, ...overview.volume.flatMap((v) => v.weeks.map((w) => w.total)));
   const hasUnprioritisedVolume = overview.volume.some((v) => v.weeks.some((w) => w.byPriority.some((b) => b.priority == null && b.n > 0)));
@@ -195,8 +198,8 @@ export default function DashboardPage() {
         <AcknowledgementStrip
           overdue={overview.hero.violated.acknowledgement.n}
           dueSoon={overview.hero.atRisk.acknowledgement.n}
-          onTrack={overview.byProduct.reduce((sum, row) => sum + row.sla.acknowledgement.onTrack, 0)}
-          paused={overview.byProduct.reduce((sum, row) => sum + row.sla.acknowledgement.paused, 0)}
+          onTrack={ackRows.reduce((sum, row) => sum + row.sla.acknowledgement.onTrack, 0)}
+          paused={ackRows.reduce((sum, row) => sum + row.sla.acknowledgement.paused, 0)}
           onDrill={(bucket) => drill({ bucket, clock: "acknowledgement" })}
         />
       </Box>

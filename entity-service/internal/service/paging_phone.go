@@ -56,8 +56,9 @@ import (
 // the service that pages, and internal staff.
 
 const (
-	roleNameSRERotaAdmin = "sre_rota_admin"
-	roleNameSMERotaAdmin = "sme_rota_admin"
+	roleNameSRERotaAdmin      = "sre_rota_admin"
+	roleNameSMERotaAdmin      = "sme_rota_admin"
+	roleNameInternalRotaAdmin = "internal_rota_admin"
 
 	// pagingTestCooldown is how long after one test call another may be asked.
 	pagingTestCooldown = 2 * time.Minute
@@ -97,6 +98,10 @@ func (a pagingAuthority) canEditPhone(teams []repository.PagingTeamRef) bool {
 			if a.smeRotaAdmin {
 				return true
 			}
+		case familyInternal:
+			if a.internalRotaAdmin {
+				return true
+			}
 		}
 	}
 	return false
@@ -121,6 +126,10 @@ func (a pagingAuthority) canTestCall(teams []repository.PagingTeamRef) bool {
 			}
 		case familySME:
 			if a.smeRotaAdmin {
+				return true
+			}
+		case familyInternal:
+			if a.internalRotaAdmin {
 				return true
 			}
 		}

@@ -15,7 +15,7 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { formatAbsoluteTimestamp, formatRelativeTime, formatShortDate } from "./time";
+import { formatAbsoluteTimestamp, formatRelativeTime, formatShortDate, formatShortInstant } from "./time";
 
 const NOW = Date.parse("2026-01-01T12:00:00Z");
 
@@ -96,5 +96,28 @@ describe("formatShortDate", () => {
     expect(formatShortDate(null)).toBe("—");
     expect(formatShortDate("")).toBe("—");
     expect(formatShortDate("not-a-date")).toBe("—");
+  });
+});
+
+describe("formatShortInstant", () => {
+  it("formats an instant in the viewer's local time zone, not UTC", () => {
+    const iso = "2026-11-26T23:30:00Z";
+    const expected = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(iso));
+    expect(formatShortInstant(iso)).toBe(expected);
+  });
+
+  it("differs from the UTC label when the local day differs from the UTC day", () => {
+    const iso = "2026-11-26T23:30:00Z";
+    const local = new Date(iso);
+    const utcDay = local.getUTCDate();
+    const expectedDay = local.getDate();
+    expect(formatShortInstant(iso)).toBe(`Nov ${expectedDay}`);
+    if (expectedDay !== utcDay) expect(formatShortInstant(iso)).not.toBe(formatShortDate(iso));
+  });
+
+  it("returns a dash for null, empty, or unparseable input", () => {
+    expect(formatShortInstant(null)).toBe("—");
+    expect(formatShortInstant("")).toBe("—");
+    expect(formatShortInstant("not-a-date")).toBe("—");
   });
 });

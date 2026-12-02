@@ -36,7 +36,9 @@ const items = [
 
 const tiers = tiersOf(["P0", "P1"]);
 
-const useItems = vi.fn<(filters: unknown) => { data: { items: Item[]; total: number } | undefined }>(() => ({ data: { items, total: items.length } }));
+const useItems = vi.fn<
+  (filters: unknown) => { data: { items: Item[]; total: number } | undefined; isError?: boolean; error?: unknown; refetch?: () => void }
+>(() => ({ data: { items, total: items.length } }));
 vi.mock("@api/hooks", () => ({ useItems: (filters: unknown) => useItems(filters) }));
 vi.mock("@components/IssueTimelineRow", () => ({
   IssueTimelineRow: ({ item, ackOnly }: { item: { issueNumber: number }; ackOnly?: boolean }) => (
@@ -49,6 +51,16 @@ vi.mock("@components/IssueTimelineRow", () => ({
 const renderSet = (ui: ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
 describe("AttentionSet", () => {
+  it("shows the error message and a Retry button, not skeletons, when the first request fails", () => {
+    const refetch = vi.fn();
+    useItems.mockReturnValueOnce({ data: undefined, isError: true, error: new Error("boom"), refetch });
+    renderSet(<AttentionSet tiers={tiers} />);
+    expect(screen.queryAllByTestId("attention-skeleton")).toHaveLength(0);
+    expect(screen.getByText(/boom|Failed to load issues/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
   it("requests the attention bucket sorted by slaPercentage, scoped to the filters", () => {
     renderSet(<AttentionSet tiers={tiers} products={["Alpha"]} priorities={["P1"]} />);
     expect(useItems).toHaveBeenCalledWith({

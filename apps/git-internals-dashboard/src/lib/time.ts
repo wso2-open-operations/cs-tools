@@ -59,6 +59,14 @@ export function formatAbsoluteTimestamp(iso: string | null | undefined): string 
   }).format(new Date(t));
 }
 
+/** Formats an instant (ISO timestamp) as a short "Nov 1" label in the viewer's local time zone. Returns "—" for null, empty, or unparseable input. Use formatShortDate for calendar dates. */
+export function formatShortInstant(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "—";
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(t));
+}
+
 /** Formats a calendar date ("YYYY-MM-DD") or an ISO timestamp as a short "Nov 1" label in UTC. Returns "—" for null, empty, or unparseable input. */
 export function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return "—";

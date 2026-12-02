@@ -167,6 +167,21 @@ describe("DashboardPage", () => {
       expect((await drilledSearch(router)).getAll("acknowledgementBuckets")).toEqual(["onTrack"]);
     });
 
+    it("with a product selected, sums on-track and paused over that product's byProduct row only", async () => {
+      const overview = makeOverview(FIVE_TIERS);
+      overview.byProduct[0].sla.acknowledgement.paused = 3;
+      overview.byProduct[1].sla.acknowledgement.paused = 5;
+      const base = fetchMockFor(FIVE_TIERS);
+      const fetchMock = vi.fn((input: RequestInfo | URL) =>
+        new URL(String(input)).pathname.endsWith("/product-dashboard/overview") ? Promise.resolve(jsonResponse(overview)) : base(input),
+      );
+      renderDashboardPage(fetchMock, ["/?products=Alpha"]);
+
+      const strip = await screen.findByRole("region", { name: "Acknowledgement" });
+      expect(within(strip).getByRole("button", { name: "8 on track" })).toBeInTheDocument();
+      expect(within(strip).getByRole("button", { name: "3 paused" })).toBeInTheDocument();
+    });
+
     it("orders the page: hero, acknowledgement strip, Needs attention, matrix and trend, product breakdown, volume", async () => {
       renderDashboardPage(fetchMockFor(FIVE_TIERS));
 

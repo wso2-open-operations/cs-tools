@@ -246,7 +246,7 @@ When a pull request is opened, the workflow automatically:
 | `apps/csm-portal/**` | `App/CSM Portal` |
 | `apps/customer-portal/**` | `App/Customer Portal` |
 | `apps/*/backend/**` or `apps/*/backend-v2/**` | `Area/Backend` |
-| `apps/*/webapp/**` | `Area/Frontend`, `Platform/Web` |
+| `apps/*/webapp/**`, `apps/git-internals-dashboard/**` | `Area/Frontend`, `Platform/Web` |
 | `apps/*/microapp/**` | `Platform/Microapp` |
 | `entity-service/**` | `Entity Service` |
 | `integrations/csm-integration-service/**` | `Int/CSM Integration Service` |

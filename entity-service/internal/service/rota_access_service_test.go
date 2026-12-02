@@ -210,7 +210,7 @@ func TestCSMPortalAdminMayChangeEveryFamily(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if !got.CanManage.RotaAdmins || !reflect.DeepEqual(got.CanManage.MarkerFamilies, []string{"CRE", "SRE", "SME"}) {
+	if !got.CanManage.RotaAdmins || !reflect.DeepEqual(got.CanManage.MarkerFamilies, []string{"CRE", "SRE", "SME", "INTERNAL"}) {
 		t.Fatalf("CanManage = %+v, want everything", got.CanManage)
 	}
 	if err := svc.GrantRotaAdmin(ctx, "sre", someoneID); err != nil {

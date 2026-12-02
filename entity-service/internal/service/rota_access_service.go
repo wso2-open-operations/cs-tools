@@ -81,13 +81,14 @@ func NewRotaAccessService(repo repository.RotaAccessRepository, schedule reposit
 
 // rotaAdminRoleOf is the stored role behind each family's rota admin.
 var rotaAdminRoleOf = map[string]string{
-	familyCRE: "cre_rota_admin",
-	familySRE: "sre_rota_admin",
-	familySME: "sme_rota_admin",
+	familyCRE:      "cre_rota_admin",
+	familySRE:      "sre_rota_admin",
+	familySME:      "sme_rota_admin",
+	familyInternal: "internal_rota_admin",
 }
 
 // rotaFamilies is every family, in the order the tab lists them.
-var rotaFamilies = []string{familyCRE, familySRE, familySME}
+var rotaFamilies = []string{familyCRE, familySRE, familySME, familyInternal}
 
 // caller is who is asking and what they may change.
 type rotaAccessCaller struct {
@@ -209,7 +210,7 @@ func (s *rotaAccessService) requireCSMAdminFor(ctx context.Context, refusal stri
 func rotaAdminRole(family string) (string, error) {
 	role, ok := rotaAdminRoleOf[strings.ToUpper(strings.TrimSpace(family))]
 	if !ok {
-		return "", &apierror.ValidationError{Msg: fmt.Sprintf("family %q is not CRE, SRE or SME", family)}
+		return "", &apierror.ValidationError{Msg: fmt.Sprintf("family %q is not CRE, SRE, SME or INTERNAL", family)}
 	}
 	return role, nil
 }
