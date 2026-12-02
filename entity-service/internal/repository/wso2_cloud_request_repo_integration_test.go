@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// This is an integration test: it applies migrations 0287 and 0306 (with 0180's number series) in a private schema and runs
+// This is an integration test: it applies migrations 0311 and 0312 (with 0180's number series) in a private schema and runs
 // WSO2CloudRequestRepository against it. Skipped without a DSN:
 //
 //	WSO2_CLOUD_REQUEST_TEST_DSN=postgres://... go test ./internal/repository/ -run WSO2CloudRequest
@@ -66,7 +66,7 @@ func wso2CloudRequestTestPool(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 
-	// 0180's number_series table and next_series_number function, which 0287's number default needs.
+	// 0180's number_series table and next_series_number function, which 0311's number default needs.
 	numbering, err := os.ReadFile("../../migrations/0180_native_number_series.sql")
 	if err != nil {
 		t.Fatalf("read 0180: %v", err)
@@ -88,7 +88,7 @@ func wso2CloudRequestTestPool(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply 0180 part %q: %v", part.from, err)
 		}
 	}
-	for _, name := range []string{"0287_wso2_cloud_request.sql", "0306_wso2_cloud_request_salesforce.sql"} {
+	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)

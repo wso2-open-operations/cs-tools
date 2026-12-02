@@ -13679,9 +13679,9 @@ and the ServiceNow-backed `SearchCases` call. Default (field absent) is byte-for
 clause is untouched. The ServiceNow service cannot ask upstream to omit it, so it drops the value in Go.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
 
-## WSO2 Cloud requests: the Salesforce side of an upgrade (migration 0306)
+## WSO2 Cloud requests: the Salesforce side of an upgrade (migration 0312)
 
-`wso2_cloud_request` (migration 0287) stores the CSM portal's WSO2 Cloud tab requests; the CSM backend applies an
+`wso2_cloud_request` (migration 0311) stores the CSM portal's WSO2 Cloud tab requests; the CSM backend applies an
 approved change in WSO2 Cloud. An `upgrade_organization` request now carries `upgradeKind` (required on create):
 
 - Both kinds name `region` (`us`/`eu`, the Organization__c picklist): WSO2 Cloud runs a billing API per region and
@@ -13693,7 +13693,7 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   other org linked to it (409 `wso2_cloud_project_taken`; read from the org records under the account). Both Ids are
   stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
   projects were recorded has no project and its link names the account only.
-- Upgrades raised before 0306 have a NULL kind and are treated as internal.
+- Upgrades raised before 0312 have a NULL kind and are treated as internal.
 - A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
   soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
   stay refused.
@@ -13703,7 +13703,7 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   admin) and the cancel rule are checked there only; this service has no role list. Unset refuses them all, so set
   it locally too.
 - **A claim holds a request while its approval is applied** (`apply_claimed_by` / `apply_claimed_until`, migration
-  0287): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
+  0311): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
   included, holds one that has not lapsed), `Resolve` drops it, and while it holds only the holder approving is
   let through (a rejection is refused for everyone, the holder too),
   `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied

@@ -1809,7 +1809,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// Runbooks: the alert-name to runbook catalog, matched against every new incident's subject.
 		runbookRepo = repository.NewRunbookRepository(db)
 		runbookHandler = handler.NewRunbookHandler(service.NewRunbookService(runbookRepo))
-		// WSO2 Cloud tab requests: internal callers only (migration 0287).
+		// WSO2 Cloud tab requests: internal callers only (migration 0311).
 		// A customer upgrade is checked and linked in Salesforce through Sales Entity; without it only internal
 		// upgrades can be raised.
 		var wso2CloudSalesforce service.WSO2CloudSalesforce

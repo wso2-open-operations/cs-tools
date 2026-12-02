@@ -584,7 +584,7 @@ lookup.
 ## WSO2 Cloud requests (`internal/handler/wso2_cloud_requests.go`, `internal/wso2cloud`)
 
 The WSO2 Cloud tab's requests (upgrade or delete an organization; lock, unlock, disable, enable or
-delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0287). Same paths here:
+delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311). Same paths here:
 
 | Route | Permission | Notes |
 |---|---|---|

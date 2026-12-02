@@ -14,7 +14,7 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- The Salesforce side of an organization upgrade (migration 0287).
+-- The Salesforce side of an organization upgrade (migration 0311).
 --
 -- An upgrade is a customer upgrade or an internal one. A customer upgrade names
 -- the customer's Salesforce Account, which must have an active opportunity when

@@ -32,7 +32,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// WSO2CloudRequestRepository reads and writes the WSO2 Cloud tab's requests (migration 0287).
+// WSO2CloudRequestRepository reads and writes the WSO2 Cloud tab's requests (migration 0311).
 type WSO2CloudRequestRepository interface {
 	// Create stores a pending request raised by requestedBy; a ConflictError when a request of the same type for the
 	// same target is already pending.

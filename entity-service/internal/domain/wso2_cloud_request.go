@@ -61,7 +61,7 @@ const (
 	WSO2CloudSalesforceFailed WSO2CloudSalesforceLinkStatus = "failed"
 )
 
-// WSO2CloudRequest is one request raised from the CSM portal's WSO2 Cloud tab (migration 0287).
+// WSO2CloudRequest is one request raised from the CSM portal's WSO2 Cloud tab (migration 0311).
 type WSO2CloudRequest struct {
 	ID string `json:"id"`
 	// Number is the request's own number (WCR0000001), given when it is raised and never reused.
