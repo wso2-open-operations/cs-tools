@@ -202,7 +202,8 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, st 
 			counts[outcome]++
 			slog.InfoContext(ctx, "plg registration validation: dry run", "product", product,
 				"orgPlatformId", it.OrgPlatformID, "events", act.EventCount, "actions", act.Actions,
-				"classification", deref(class), "classificationAttempted", false, "outcome", outcome, "abandon", abandon)
+				"classification", deref(class), "classificationAttempted", false, "outcome", outcome, "abandon", abandon,
+				"promote", shouldPromote(opts, it, outcome, class))
 			continue
 		}
 		// UNKNOWN is the model's own answer (a failed call is an error, not UNKNOWN) and the AI service
@@ -236,7 +237,10 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, st 
 			values = append(values, Value{Code: codeClass, TextValue: newClass})
 		}
 		counts[outcome]++
-		res, err := ent.Apply(ctx, it.OrgPlatformID, ApplyRequest{Summary: summary(act, it.RegisteredOn, end), Values: values, Abandon: abandon})
+		res, err := ent.Apply(ctx, it.OrgPlatformID, ApplyRequest{
+			Summary: summary(act, it.RegisteredOn, end), Values: values, Abandon: abandon,
+			Promote: shouldPromote(opts, it, outcome, class),
+		})
 		var ae *apierror.Error
 		if errors.As(err, &ae) && ae.StatusCode == http.StatusNotFound && strings.Contains(ae.Body, "playbook") {
 			slog.WarnContext(ctx, "plg registration validation: no active registration playbook; product skipped", "product", product)
@@ -257,10 +261,13 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, st 
 		if res.Abandoned {
 			counts["abandoned"]++
 		}
+		if res.Promoted {
+			counts["promoted"]++
+		}
 	}
 	slog.InfoContext(ctx, "plg registration validation: done", "product", product, "dryRun", opts.DryRun,
 		"pairings", len(items), "eligible", counts[OutcomeEligible], "monitor", counts[OutcomeMonitor],
-		"excluded", counts[OutcomeExcluded], "abandoned", counts["abandoned"], "stale", counts["stale"], "classified", counts["classified"],
+		"excluded", counts[OutcomeExcluded], "abandoned", counts["abandoned"], "promoted", counts["promoted"], "stale", counts["stale"], "classified", counts["classified"],
 		"classifyAttempts", counts["classifyAttempts"], "classifySkipped", counts["classifySkipped"],
 		"partial", counts["partial"],
 		"valuesWritten", counts["written"],
@@ -269,6 +276,14 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, st 
 }
 
 const classUnknown = "UNKNOWN"
+
+// shouldPromote says whether an ELIGIBLE pairing is closed and moved to PLG_CS_ELIGIBLE
+// now. Not while its owner's email is still to be classified (a failed or capped
+// lookup, retried next run): an internal or disposable one would be excluded, and a
+// promoted pairing leaves the queue, so it would never be looked at again.
+func shouldPromote(opts Options, it QueueItem, outcome string, class *string) bool {
+	return outcome == OutcomeEligible && (deref(class) != "" || !canClassify(opts, it))
+}
 
 // canClassify says whether classification is on and the pairing has an owner, so
 // classify will read the Directory.
@@ -284,7 +299,7 @@ func classify(ctx context.Context, opts Options, it QueueItem) (class string, ok
 	if !canClassify(opts, it) {
 		return "", false, false
 	}
-	email, err := opts.Directory.UserEmail(ctx, *it.OwnerUserID)
+	email, err := opts.Directory.UserEmail(ctx, deref(it.Region), *it.OwnerUserID)
 	if err != nil {
 		if errors.Is(err, ErrThrottled) {
 			return "", false, true

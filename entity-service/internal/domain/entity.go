@@ -10021,7 +10021,11 @@ type SearchKBArticlesRequest struct {
 	AuthorID        string           `json:"authorId,omitempty"`
 	TeamKeys        []string         `json:"teamKeys,omitempty"`
 	SearchQuery     string           `json:"searchQuery,omitempty"`
-	Pagination      Pagination       `json:"pagination"`
+	// PublicOnly restricts results to published articles of active, public
+	// knowledge bases (knowledge_base.is_public), whatever States says. Set
+	// by the public Knowledge Portal; staff callers leave it false.
+	PublicOnly bool       `json:"publicOnly,omitempty"`
+	Pagination Pagination `json:"pagination"`
 }
 
 type SearchKBArticlesResponse struct {
@@ -10083,9 +10087,12 @@ type UpdateKBArticleContentRequest struct {
 }
 
 type KnowledgeBase struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Active    bool      `json:"active"`
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Active bool   `json:"active"`
+	// IsPublic marks a knowledge base the public Knowledge Portal may serve.
+	// False by default; the CSM Portal ignores it.
+	IsPublic  bool      `json:"isPublic"`
 	CreatedOn time.Time `json:"createdOn"`
 	UpdatedOn time.Time `json:"updatedOn"`
 }

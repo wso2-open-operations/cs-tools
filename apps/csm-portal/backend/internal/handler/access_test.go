@@ -715,6 +715,46 @@ func TestAccessGuard_PlgIsForCsEngineersAndAdmins(t *testing.T) {
 	}
 }
 
+// TestAccessGuard_PlgOverviewIsOpenToEveryPermViewHolder pins PermViewPlgOverview
+// to exactly the roles that hold PermView: any internal portal role may read the
+// PLG Overview, and a role that grants no read access (a narrow write, a catalogue
+// or onboarding role, sales_solutions) may not. Every role in testAccessConfig is
+// checked, so a role added to PermView later fails here until it is decided.
+func TestAccessGuard_PlgOverviewIsOpenToEveryPermViewHolder(t *testing.T) {
+	cfg := testAccessConfig()
+	g := NewAccessGuard(cfg)
+	v := reflect.ValueOf(cfg)
+	holders, others := 0, 0
+	for i := range v.NumField() {
+		roles, ok := v.Field(i).Interface().([]string)
+		if !ok {
+			continue
+		}
+		for _, role := range roles {
+			viewStatus, _ := serveWithRoles(g, PermView, []string{role})
+			overviewStatus, _ := serveWithRoles(g, PermViewPlgOverview, []string{role})
+			if viewStatus == http.StatusNoContent {
+				holders++
+			} else {
+				others++
+			}
+			if viewStatus != overviewStatus {
+				t.Errorf("%s: PermView status %d but PermViewPlgOverview status %d; want the same audience", role, viewStatus, overviewStatus)
+			}
+		}
+	}
+	if holders == 0 || others == 0 {
+		t.Fatalf("holders %d, others %d: the check above ran on nothing", holders, others)
+	}
+	// The rest of PLG is still the narrower PermUsePlg.
+	if status, _ := serveWithRoles(g, PermUsePlg, []string{"test-viewer"}); status != http.StatusForbidden {
+		t.Errorf("viewer on PermUsePlg: status = %d, want 403", status)
+	}
+	if status, _ := serveWithRoles(g, PermViewPlgOverview, nil); status != http.StatusForbidden {
+		t.Errorf("no roles on PermViewPlgOverview: status = %d, want 403", status)
+	}
+}
+
 // TestAccessGuard_DashboardWritersCanReadPlg: generating and saving a
 // dashboard is PermWrite, and a generated dashboard may hold PLG widgets,
 // whose data is PermUsePlg. Every role that holds PermWrite must also hold

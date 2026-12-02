@@ -83,16 +83,27 @@ func (s *validationService) Apply(ctx context.Context, req domain.ApplyValidatio
 		return domain.ApplyValidationResult{}, invalidField(
 			"abandon needs " + domain.TaskCodeEligibilityOutcome + " = " + domain.OutcomeExcluded)
 	}
+	if req.Promote && req.Abandon {
+		return domain.ApplyValidationResult{}, invalidField("abandon and promote cannot both be set")
+	}
+	if req.Promote && !sendsOutcome(req.Values, domain.OutcomeEligible) {
+		return domain.ApplyValidationResult{}, invalidField(
+			"promote needs " + domain.TaskCodeEligibilityOutcome + " = " + domain.OutcomeEligible)
+	}
 	res, err := s.repo.Apply(ctx, req)
 	plgAudit(ctx, "apply registration validation", "", err,
 		"orgPlatformId", req.OrgPlatformID, "attached", res.Attached,
-		"written", len(res.Written), "skipped", len(res.Skipped), "abandoned", res.Abandoned)
+		"written", len(res.Written), "skipped", len(res.Skipped), "abandoned", res.Abandoned, "promoted", res.Promoted)
 	return res, err
 }
 
 func sendsExcluded(values []domain.ValidationValue) bool {
+	return sendsOutcome(values, domain.OutcomeExcluded)
+}
+
+func sendsOutcome(values []domain.ValidationValue, outcome string) bool {
 	for _, v := range values {
-		if v.Code == domain.TaskCodeEligibilityOutcome && v.TextValue != nil && *v.TextValue == domain.OutcomeExcluded {
+		if v.Code == domain.TaskCodeEligibilityOutcome && v.TextValue != nil && *v.TextValue == outcome {
 			return true
 		}
 	}

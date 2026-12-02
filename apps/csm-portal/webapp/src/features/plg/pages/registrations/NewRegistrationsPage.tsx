@@ -22,9 +22,10 @@ import { useNavigate } from "react-router";
 
 
 import { useAcknowledge, useRegistrations } from "@features/plg/api/hooks";
-import type { RegistrationItem } from "@features/plg/api/types";
+import type { LifecycleStage, RegistrationItem } from "@features/plg/api/types";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
+import { StageSelect } from "@features/plg/components/StageSelect";
 import { formatDate, formatRelative } from "@features/plg/utils/format";
 
 const PAGE_SIZE = 25;
@@ -46,6 +47,7 @@ export default function NewRegistrationsPage() {
 
   const [unacknowledgedOnly, setUnacknowledgedOnly] = useState(true);
   const [query, setQuery] = useState("");
+  const [stage, setStage] = useState<LifecycleStage | "">("");
   const [page, setPage] = useState(0);
 
   const request = useMemo(
@@ -53,10 +55,11 @@ export default function NewRegistrationsPage() {
       unacknowledgedOnly,
       filters: {
         query: query.trim() || undefined,
+        lifecycleStages: stage ? [stage] : undefined,
       },
       pagination: { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
     }),
-    [unacknowledgedOnly, query, page],
+    [unacknowledgedOnly, query, stage, page],
   );
 
   const { data, isPending, error } = useRegistrations(request);
@@ -111,6 +114,15 @@ export default function NewRegistrationsPage() {
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
+                setPage(0);
+              }}
+            />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+            <StageSelect
+              value={stage}
+              onChange={(s) => {
+                setStage(s);
                 setPage(0);
               }}
             />

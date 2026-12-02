@@ -81,6 +81,12 @@ type Registration struct {
 	CompanyID         string `json:"companyId"`
 	UserID            string `json:"userId,omitempty"`
 	InitiatingProduct string `json:"initiatingProduct"`
+	// ExistingOrganizationOnly adds the product to an organisation that already
+	// registered and never creates one (an activation, not a registration).
+	ExistingOrganizationOnly bool `json:"existingOrganizationOnly,omitempty"`
+	// ActivationTrialDays is how long after registering a product can still be
+	// activated: an activation later than that is answered "expired".
+	ActivationTrialDays int `json:"activationTrialDays,omitempty"`
 	// Metadata is the signup's visit context; nil when the event had none.
 	Metadata *Metadata `json:"metadata,omitempty"`
 }

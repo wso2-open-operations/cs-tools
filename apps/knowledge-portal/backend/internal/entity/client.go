@@ -76,6 +76,10 @@ type KnowledgeBase struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Active bool   `json:"active"`
+	// IsPublic is nil when entity-service does not send the field, i.e. it has
+	// no notion of public and non-public knowledge bases; every active one is
+	// then servable. A pointer keeps "absent" distinct from an explicit false.
+	IsPublic *bool `json:"isPublic"`
 }
 
 // KBArticle is the subset of an entity-service KB article this API serves.
@@ -172,7 +176,10 @@ func (c *Client) ListKnowledgeBases(ctx context.Context) ([]KnowledgeBase, error
 	var out struct {
 		KnowledgeBases []KnowledgeBase `json:"knowledgeBases"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/knowledge-bases", nil, &out); err != nil {
+	// publicOnly is a query parameter, not a body field, so an entity-service
+	// that does not know it ignores it instead of rejecting the request; one
+	// that knows it returns public knowledge bases only.
+	if err := c.do(ctx, http.MethodGet, "/knowledge-bases?publicOnly=true", nil, &out); err != nil {
 		return nil, err
 	}
 	return out.KnowledgeBases, nil

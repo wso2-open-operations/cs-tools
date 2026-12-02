@@ -423,6 +423,7 @@ func TestListKnowledgeBasesOnlyActive(t *testing.T) {
 	f := &fakeEntity{kbs: []entity.KnowledgeBase{
 		{ID: kbOne, Title: "One", Active: true},
 		{ID: "bbbbbbbb-0000-4000-8000-000000000002", Title: "Hidden", Active: false},
+		{ID: "bbbbbbbb-0000-4000-8000-000000000003", Title: "Private", Active: true, IsPublic: ptr(false)},
 		{ID: "bad/id", Title: "Weird", Active: true},
 		{ID: "kb-slug", Title: "Slug", Active: true},
 	}}
@@ -451,6 +452,56 @@ func TestListKnowledgeBasesOnlyActive(t *testing.T) {
 	if rec.Code != 502 || strings.Contains(rec.Body.String(), "pg down") {
 		t.Errorf("status %d body %s", rec.Code, rec.Body)
 	}
+}
+
+// TestNonPublicKnowledgeBaseIsNotServed covers an entity-service that marks
+// knowledge bases public or not: an active but non-public one is treated like
+// an inactive one, while an absent flag (older entity-service) allows the base.
+func TestNonPublicKnowledgeBaseIsNotServed(t *testing.T) {
+	newEntity := func() *fakeEntity {
+		priv := article(uuidB, "published")
+		priv.KnowledgeBaseID = kbOff
+		return &fakeEntity{
+			kbs: []entity.KnowledgeBase{
+				{ID: kbOne, Title: "One", Active: true},
+				{ID: kbOff, Title: "Private", Active: true, IsPublic: ptr(false)},
+			},
+			articles: map[string]entity.KBArticle{uuidA: article(uuidA, "published"), uuidB: priv},
+		}
+	}
+	t.Run("list omits the non-public kb", func(t *testing.T) {
+		rec := do(newMux(newEntity(), nil), http.MethodGet, "/public/knowledge-bases", "")
+		var got listKnowledgeBasesDTO
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		if rec.Code != 200 || len(got.KnowledgeBases) != 1 || got.KnowledgeBases[0].ID != kbOne {
+			t.Fatalf("status = %d body = %s", rec.Code, rec.Body)
+		}
+	})
+	t.Run("get article in non-public kb is 404", func(t *testing.T) {
+		rec := do(newMux(newEntity(), nil), http.MethodGet, "/public/kb-articles/"+uuidB, "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", rec.Code)
+		}
+	})
+	t.Run("search with non-public knowledgeBaseId is 404 without calling search", func(t *testing.T) {
+		f := newEntity()
+		rec := do(newMux(f, nil), http.MethodPost, "/public/kb-articles/search", `{"knowledgeBaseId":"`+kbOff+`"}`)
+		if rec.Code != http.StatusNotFound || len(f.searchCalls) != 0 {
+			t.Fatalf("status = %d, searchCalls = %d", rec.Code, len(f.searchCalls))
+		}
+	})
+	t.Run("search without knowledgeBaseId drops non-public-kb articles", func(t *testing.T) {
+		f := newEntity()
+		f.search = entity.SearchResponse{Articles: []entity.KBArticle{article(uuidA, "published"), f.articles[uuidB]}, Total: 2, Limit: 20}
+		rec := do(newMux(f, nil), http.MethodPost, "/public/kb-articles/search", `{}`)
+		var got struct {
+			Articles []map[string]any `json:"articles"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		if rec.Code != 200 || len(got.Articles) != 1 || got.Articles[0]["id"] != uuidA {
+			t.Fatalf("status = %d articles = %s", rec.Code, rec.Body)
+		}
+	})
 }
 
 func TestRelatedRequiresPublishedSource(t *testing.T) {

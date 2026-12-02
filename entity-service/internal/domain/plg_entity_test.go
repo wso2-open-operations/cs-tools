@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // The rules in this file are the ones written down in more than one place — in
 // Go here, in SQL in migration 0021, and in TypeScript in the webapp. These
@@ -193,5 +196,36 @@ func TestWriteResultApplied(t *testing.T) {
 	}
 	if !(WriteResult{RowsAffected: 1}).Applied() {
 		t.Error("a write that affected a row reported itself as not applied")
+	}
+}
+
+// A record with no organisation (FAILED, skipped) leaves organizationId out, and a Cloud
+// organisation leaves personEmail out, instead of sending an empty string where the schema
+// promises a uuid or an email. A known one still carries both.
+func TestIngestResultOmitsWhatIsUnknown(t *testing.T) {
+	encode := func(r IngestResult) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, status := range []string{"skipped", "FAILED"} {
+		got := encode(IngestResult{Status: status, Message: "m"})
+		if _, ok := got["organizationId"]; ok {
+			t.Errorf("%s: organizationId present in %v", status, got)
+		}
+	}
+	got := encode(IngestResult{Status: "unchanged", OrganizationID: "0198f0d4-0000-7000-8000-000000000001", PersonEmail: "a@b.example"})
+	if got["organizationId"] == nil || got["personEmail"] == nil {
+		t.Errorf("a known organisation lost its id or email: %v", got)
+	}
+	if _, ok := encode(IngestResult{Status: "created", OrganizationID: "x"})["personEmail"]; ok {
+		t.Error("an empty personEmail is sent")
 	}
 }

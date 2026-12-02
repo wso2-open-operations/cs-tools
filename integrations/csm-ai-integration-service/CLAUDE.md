@@ -65,7 +65,7 @@ of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
 
 | Rule | `classification` | `source` |
 |---|---|---|
-| `wso2.com` or a subdomain | `INTERNAL` | `rules` |
+| `wso2.com` or `choreolabs.com`, or a subdomain of either | `INTERNAL` | `rules` |
 | On the disposable list, or a subdomain of a listed domain | `DISPOSABLE` | `rules` |
 | A free provider (`gmail.com`, ...) | `PERSONAL` | `rules` |
 | Answered by the model in the last 24 hours | the cached answer | `cache` |

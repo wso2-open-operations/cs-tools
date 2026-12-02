@@ -118,12 +118,14 @@ func TestClassifyRules(t *testing.T) {
 	model := &fakeModel{category: "corporate"}
 	c := newTestClassifier(t, fakeDNS{mx: map[string]bool{"acme.example": true}}, model)
 	for domain, want := range map[string]Classification{
-		"wso2.com":       Internal,
-		"Mail.WSO2.com.": Internal,
-		"mailinator.com": Disposable,
-		"gmail.com":      Personal,
-		"21cn.com":       Personal,   // on the upstream list, but a real provider
-		"gone.example":   Disposable, // no mail server and no address
+		"wso2.com":            Internal,
+		"Mail.WSO2.com.":      Internal,
+		"choreolabs.com":      Internal,
+		"dev.ChoreoLabs.com.": Internal,
+		"mailinator.com":      Disposable,
+		"gmail.com":           Personal,
+		"21cn.com":            Personal,   // on the upstream list, but a real provider
+		"gone.example":        Disposable, // no mail server and no address
 	} {
 		res, err := c.Classify(context.Background(), domain)
 		if err != nil || res.Classification != want || res.Source != SourceRules {

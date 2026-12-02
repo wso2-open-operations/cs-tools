@@ -82,6 +82,10 @@ func testAccessConfig() csmhandler.AccessConfig {
 		Admin:                []string{"test-admin"},
 		TimecardApprover:     []string{"test-timecard-approver"},
 		DashboardDesigner:    []string{"test-dashboard-designer"},
+		SecurityTeam:         []string{"test-security-team"},
+		AnnouncementCreator:  []string{"test-announcement-creator"},
+		CommentUpdater:       []string{"test-comment-updater"},
+		OnboardingLead:       []string{"test-onboarding-lead"},
 	}
 }
 
@@ -159,21 +163,48 @@ func TestRoutes_AdminReachesEverything(t *testing.T) {
 	}
 }
 
+// isOverview is the one PLG route every PermView holder may read: the Overview
+// dashboard, counts only.
+func isOverview(method, path string) bool {
+	return method == http.MethodGet && path == "/plg/analytics/dashboard"
+}
+
 // PLG is narrower than PermView. Every role below holds PermView and so can read
-// cases and customers, but none of them may open PLG: a section where every
+// cases and customers, but may open only the Overview dashboard: every other
+// PLG route is a worklist they have no use for, and a section where every
 // control 403s is worse than one that is not offered.
-func TestRoutes_ViewOnlyRolesAreShutOutEntirely(t *testing.T) {
+func TestRoutes_ViewOnlyRolesReachOnlyTheOverview(t *testing.T) {
 	mux := plgMux(t)
 	all := append(append([]struct{ method, path string }{}, everydayRoutes...), playbookManagementRoutes...)
 
 	for _, role := range []string{
 		"test-viewer", "test-escalator", "test-attachment-downloader",
 		"test-usage-metrics-viewer", "test-timecard-approver", "test-dashboard-designer",
+		"test-security-team",
 	} {
+		sawOverview := false
 		for _, r := range all {
-			if got := statusAs(t, mux, r.method, r.path, []string{role}); got != http.StatusForbidden {
-				t.Errorf("%s %s as %s: status = %d, want 403", r.method, r.path, role, got)
+			want := http.StatusForbidden
+			if isOverview(r.method, r.path) {
+				want, sawOverview = http.StatusNoContent, true
 			}
+			if got := statusAs(t, mux, r.method, r.path, []string{role}); got != want {
+				t.Errorf("%s %s as %s: status = %d, want %d", r.method, r.path, role, got, want)
+			}
+		}
+		if !sawOverview {
+			t.Fatal("the Overview route is not in the route lists, so the assertion above proved nothing")
+		}
+	}
+}
+
+// A role with no portal read access at all (it grants nothing but a narrow write
+// or a catalogue role) reaches nothing in PLG, the Overview included.
+func TestRoutes_RolesWithoutViewAccessReachNothing(t *testing.T) {
+	mux := plgMux(t)
+	for _, role := range []string{"test-announcement-creator", "test-comment-updater", "test-onboarding-lead"} {
+		if got := statusAs(t, mux, http.MethodGet, "/plg/analytics/dashboard", []string{role}); got != http.StatusForbidden {
+			t.Errorf("GET /plg/analytics/dashboard as %s: status = %d, want 403", role, got)
 		}
 	}
 }

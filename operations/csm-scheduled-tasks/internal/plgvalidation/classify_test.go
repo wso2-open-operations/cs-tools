@@ -18,6 +18,7 @@ package plgvalidation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -111,5 +112,30 @@ func TestClassifyValidatesTheReply(t *testing.T) {
 	status = http.StatusTooManyRequests
 	if _, err := ai.Classify(context.Background(), "acme.example"); !errors.Is(err, ErrThrottled) {
 		t.Errorf("429: err = %v, want ErrThrottled", err)
+	}
+}
+
+// Each lookup goes to the Cloud of the organisation's region; none or an unknown one uses the default.
+func TestRegionalDirectoryPicksTheCloudOfTheRegion(t *testing.T) {
+	serve := func(email string) *httptest.Server {
+		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"email": email})
+		}))
+	}
+	us, eu := serve("a@us.example"), serve("a@eu.example")
+	defer us.Close()
+	defer eu.Close()
+	client := func(srv *httptest.Server) *DirectoryClient {
+		c := &DirectoryClient{http: srv.Client(), baseURL: srv.URL, path: "/users/{userId}/email"}
+		return c
+	}
+	dir := NewRegionalDirectory(client(us), map[string]*DirectoryClient{"us": client(us), "eu": client(eu)})
+	for region, want := range map[string]string{
+		"eu": "a@eu.example", " EU ": "a@eu.example", "us": "a@us.example",
+		"": "a@us.example", "apac": "a@us.example",
+	} {
+		if email, err := dir.UserEmail(context.Background(), region, "u-1"); err != nil || email != want {
+			t.Errorf("region %q: %q, %v; want %q", region, email, err, want)
+		}
 	}
 }

@@ -147,9 +147,9 @@ func TestOversizedAndMalformedResponses(t *testing.T) {
 }
 
 func TestClientCredentialsTokenIsSentAndTrailingSlashTrimmed(t *testing.T) {
-	var gotAuth, gotPath string
+	var gotAuth, gotPath, gotPublicOnly string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.Path
+		gotAuth, gotPath, gotPublicOnly = r.Header.Get("Authorization"), r.URL.Path, r.URL.Query().Get("publicOnly")
 		_, _ = w.Write([]byte(`{"knowledgeBases":[{"id":"kb-1","title":"One","active":true}]}`))
 	}))
 	defer api.Close()
@@ -167,10 +167,11 @@ func TestClientCredentialsTokenIsSentAndTrailingSlashTrimmed(t *testing.T) {
 	if gotAuth != "Bearer svc-token" {
 		t.Errorf("Authorization = %q", gotAuth)
 	}
-	if gotPath != "/knowledge-bases" {
-		t.Errorf("path = %q", gotPath)
+	if gotPath != "/knowledge-bases" || gotPublicOnly != "true" {
+		t.Errorf("path = %q publicOnly = %q", gotPath, gotPublicOnly)
 	}
-	if len(kbs) != 1 || kbs[0].ID != "kb-1" || !kbs[0].Active {
+	// No isPublic in the payload: an entity-service without the flag leaves it nil.
+	if len(kbs) != 1 || kbs[0].ID != "kb-1" || !kbs[0].Active || kbs[0].IsPublic != nil {
 		t.Errorf("kbs = %+v", kbs)
 	}
 }

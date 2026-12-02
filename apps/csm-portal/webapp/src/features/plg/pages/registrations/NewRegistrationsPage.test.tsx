@@ -97,6 +97,19 @@ describe("NewRegistrationsPage", () => {
     expect(last.filters.productCodes).toBeUndefined();
   });
 
+  it("filters by lifecycle stage", () => {
+    render(<NewRegistrationsPage />);
+    const lastFilters = () =>
+      (page.requests[page.requests.length - 1] as { filters: { lifecycleStages?: string[] } }).filters;
+    expect(lastFilters().lifecycleStages).toBeUndefined();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Lifecycle stage" }));
+    fireEvent.click(screen.getByRole("option", { name: "Registration" }));
+    expect(lastFilters().lifecycleStages).toEqual(["REGISTRATION"]);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Lifecycle stage" }));
+    fireEvent.click(screen.getByRole("option", { name: "All stages" }));
+    expect(lastFilters().lifecycleStages).toBeUndefined();
+  });
+
   it("shows each organisation once, with a chip per platform", () => {
     render(<NewRegistrationsPage />);
     expect(screen.getAllByText("cloud-1")).toHaveLength(1);

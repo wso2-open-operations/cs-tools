@@ -245,7 +245,6 @@ function OverviewTab({ org }: { org: OrganizationDetail }) {
             label="Email classification"
             value={humanizeEnum(org.emailClassification)}
           />
-          <Field label="Cloud organisation id" value={org.moesifCompanyId ?? "—"} />
           <Field label="Cloud user id" value={org.cloudUserId ?? "—"} />
           <Field label="Registered on" value={formatDate(org.createdOn)} />
           <Field label="Country" value={org.countryName ?? "—"} />

@@ -43,12 +43,14 @@ type fakeCloud struct {
 	userErr   error
 	org       cloudclient.Org
 	user      cloudclient.UserEmail
+	regions   []string // the region of each call, org then user
 }
 
-func (f *fakeCloud) GetOrg(context.Context, string) (*cloudclient.Org, error) {
+func (f *fakeCloud) GetOrg(_ context.Context, region, _ string) (*cloudclient.Org, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.orgCalls++
+	f.regions = append(f.regions, region)
 	if f.orgErr != nil {
 		return nil, f.orgErr
 	}
@@ -56,10 +58,11 @@ func (f *fakeCloud) GetOrg(context.Context, string) (*cloudclient.Org, error) {
 	return &o, nil
 }
 
-func (f *fakeCloud) GetUserEmail(context.Context, string) (*cloudclient.UserEmail, error) {
+func (f *fakeCloud) GetUserEmail(_ context.Context, region, _ string) (*cloudclient.UserEmail, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.userCalls++
+	f.regions = append(f.regions, region)
 	if f.userErr != nil {
 		return nil, f.userErr
 	}
@@ -267,5 +270,30 @@ func TestCompanyResolver_LogLevels(t *testing.T) {
 	resolveOne(t, NewCompanyResolver(identities(), cloud), orgCloud)
 	if strings.Contains(buf.String(), "level=ERROR") || !strings.Contains(buf.String(), "level=WARN") {
 		t.Errorf("an unconfirmed owner should be a Warn: %s", buf)
+	}
+}
+
+// Both Cloud calls of a reveal go to the Cloud of the organisation's region.
+func TestRevealSendsTheOrganisationsRegionToTheCloud(t *testing.T) {
+	ids := fakeIdentities{
+		orgCloud:   {OrganizationID: orgCloud, MoesifCompanyID: strp("cloud-1"), OwnerUserID: strp("user-1"), Region: strp(" EU ")},
+		orgNoOwner: {OrganizationID: orgNoOwner, MoesifCompanyID: strp("cloud-2"), OwnerUserID: strp("user-2")},
+	}
+	cloud := goodCloud()
+	cloud.user.OrgUUID = "cloud-1"
+	res, err := NewCompanyResolver(ids, cloud).Resolve(context.Background(), domain.ResolveCompaniesRequest{OrganizationIDs: []string{orgCloud}})
+	if err != nil || len(res.Identities) != 1 {
+		t.Fatalf("resolve: %v, %v", res, err)
+	}
+	if len(cloud.regions) != 2 || cloud.regions[0] != "EU" || cloud.regions[1] != "EU" {
+		t.Errorf("regions sent = %q, want the trimmed region on both calls", cloud.regions)
+	}
+
+	none := goodCloud()
+	if _, err := NewCompanyResolver(ids, none).Resolve(context.Background(), domain.ResolveCompaniesRequest{OrganizationIDs: []string{orgNoOwner}}); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if len(none.regions) == 0 || none.regions[0] != "" {
+		t.Errorf("regions sent for an organisation with none = %q, want empty (the default Cloud)", none.regions)
 	}
 }

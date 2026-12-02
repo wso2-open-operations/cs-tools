@@ -106,13 +106,25 @@ func Mount(
 	var cloud service.CloudLookup
 	if cfg.Cloud.Enabled() {
 		cloudTimeout := time.Duration(cfg.Cloud.TimeoutSeconds) * time.Second
-		cloud = cloudclient.New(cloudclient.Config{
-			BaseURL:       cfg.Cloud.BaseURL,
-			OrgPath:       cfg.Cloud.OrgPath,
-			UserEmailPath: cfg.Cloud.UserEmailPath,
-			Timeout:       cloudTimeout,
-			HTTPClient:    entityHTTPClient(cfg.Cloud.OAuth, cloudTimeout),
-		})
+		newClient := func(baseURL string, oauth config.OAuth2Config) *cloudclient.Client {
+			return cloudclient.New(cloudclient.Config{
+				BaseURL:       baseURL,
+				OrgPath:       cfg.Cloud.OrgPath,
+				UserEmailPath: cfg.Cloud.UserEmailPath,
+				Timeout:       cloudTimeout,
+				HTTPClient:    entityHTTPClient(oauth, cloudTimeout),
+			})
+		}
+		// The CLOUD_API_* settings are the US Cloud, the default for an organisation
+		// with no region or one that is neither us nor eu; the EU Cloud has its own.
+		us := newClient(cfg.Cloud.BaseURL, cfg.Cloud.OAuth)
+		byRegion := map[string]*cloudclient.Client{"us": us}
+		if cfg.Cloud.EU.Enabled() {
+			byRegion["eu"] = newClient(cfg.Cloud.EU.BaseURL, cfg.Cloud.EUOAuth())
+		} else {
+			slog.Warn("plg: CLOUD_API_EU_* is not set; EU organisations are looked up on the US Cloud")
+		}
+		cloud = cloudclient.NewRegional(us, byRegion)
 	} else {
 		slog.Warn("plg: CLOUD_API_BASE_URL is not set; cloud-platform organisations cannot be revealed")
 	}
@@ -183,8 +195,9 @@ func NewPlaybookLister(cfgPath string, entityDefaults config.EntityDefaults) (Pl
 // caller who fails the role check costs nothing upstream.
 //
 // THE POLICY. PermUsePlg — CS engineer and admin — covers every route except
-// the four that author a playbook template, which are PermManagePlaybooks and
-// admin-only. Within PermUsePlg there is deliberately no view/write split: the
+// the Overview dashboard (PermViewPlgOverview, every PermView holder: counts
+// only) and the four that author a playbook template, which are
+// PermManagePlaybooks and admin-only. Within PermUsePlg there is deliberately no view/write split: the
 // queue is a shared worklist, and an engineer who can see a pairing is expected
 // to act on it. Note that playbook *assignment* is PermUsePlg, not
 // PermManagePlaybooks — an engineer runs playbooks, they just cannot edit the
@@ -257,7 +270,7 @@ func register(
 	add("DELETE /plg/playbooks/{playbookId}", csmhandler.PermManagePlaybooks, h.DeletePlaybook)
 
 	// Analytics.
-	add("GET /plg/analytics/dashboard", csmhandler.PermUsePlg, h.Dashboard)
+	add("GET /plg/analytics/dashboard", csmhandler.PermViewPlgOverview, h.Dashboard)
 	add("GET /plg/work-queue", csmhandler.PermUsePlg, h.WorkQueue)
 }
 

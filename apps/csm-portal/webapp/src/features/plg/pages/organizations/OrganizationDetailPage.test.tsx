@@ -160,12 +160,12 @@ describe("OrganizationDetailPage: Cloud ids", () => {
     expect(screen.getByTestId("path").textContent).toBe("/plg/organizations/org-1");
   });
 
-  it("shows the Cloud ids and the email classification", () => {
+  it("shows the Cloud user id and the email classification, but no separate Cloud organisation id row in the overview", () => {
     page.current = cloud;
     renderAt("/plg/organizations/org-1", null);
     expect(screen.getByText("01a1ba70-b85b-703a-81f9-85f219c4456f")).toBeInTheDocument();
     expect(screen.getByText("Personal")).toBeInTheDocument();
-    expect(screen.getByText("Cloud organisation id")).toBeInTheDocument();
+    expect(screen.queryByText("Cloud organisation id")).not.toBeInTheDocument();
   });
 });
 

@@ -545,11 +545,20 @@ func (r *organizationRepository) Patch(ctx context.Context, req domain.PatchOrga
 	return nil
 }
 
+// organizationRegionSQL is an organisation's signup region, lower-cased: that of its
+// earliest registration that has one. It needs plg_organization aliased as o.
+const organizationRegionSQL = `(SELECT LOWER(TRIM(m.region))
+		        FROM   plg_org_platform e
+		        JOIN   plg_registration_metadata m ON m.org_platform_id = e.id
+		        WHERE  e.organization_id = o.id AND m.region IS NOT NULL
+		        ORDER  BY e.registered_on, e.id
+		        LIMIT  1)`
+
 // Identities returns what is stored to identify each existing organisation in ids.
 func (r *organizationRepository) Identities(ctx context.Context, ids []string) ([]domain.OrganizationIdentity, error) {
 	const q = `
 		SELECT v.organization_id::TEXT, v.moesif_company_id, v.organization_name, v.registered_email,
-		       o.owner_user_id::TEXT
+		       o.owner_user_id::TEXT, ` + organizationRegionSQL + `
 		FROM   plg_organization_v v
 		JOIN   plg_organization o ON o.id = v.organization_id
 		WHERE  v.organization_id::TEXT = ANY($1::TEXT[])`
@@ -564,7 +573,7 @@ func (r *organizationRepository) Identities(ctx context.Context, ids []string) (
 	for rows.Next() {
 		var it domain.OrganizationIdentity
 		if err := rows.Scan(&it.OrganizationID, &it.MoesifCompanyID, &it.OrganizationName, &it.RegisteredEmail,
-			&it.OwnerUserID); err != nil {
+			&it.OwnerUserID, &it.Region); err != nil {
 			return nil, fmt.Errorf("scan organization identity: %w", err)
 		}
 		out = append(out, it)

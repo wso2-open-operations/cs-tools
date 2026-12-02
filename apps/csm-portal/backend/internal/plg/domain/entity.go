@@ -592,6 +592,8 @@ type OrganizationIdentity struct {
 	RegisteredEmail  *string `json:"registeredEmail"`
 	// OwnerUserID resolves a cloud organisation's email.
 	OwnerUserID *string `json:"ownerUserId"`
+	// Region is the signup region (us, eu), which picks the Cloud that answers; nil when none.
+	Region *string `json:"region"`
 }
 
 // OrganizationIdentitiesResponse lists the organisations that exist; unknown ids are absent.

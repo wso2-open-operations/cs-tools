@@ -78,13 +78,14 @@ func (o OAuth2Config) validateNamed(what string) error {
 
 	u, err := url.Parse(o.TokenURL)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("%s.tokenUrl %q must be an absolute http(s) URL", what, o.TokenURL)
+		// The URL is never quoted: it can carry credentials, and this error reaches the startup log.
+		return fmt.Errorf("%s.tokenUrl must be an absolute http(s) URL", what)
 	}
 	// A client secret over plaintext HTTP is readable by anything on the path.
 	// Permitted against loopback, because that is how this gets tested.
 	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		return fmt.Errorf("%s.tokenUrl %q is plaintext http to a remote host — "+
-			"the client secret would travel in the clear", what, o.TokenURL)
+		return fmt.Errorf("%s.tokenUrl is plaintext http to a remote host — "+
+			"the client secret would travel in the clear", what)
 	}
 	return nil
 }
@@ -118,6 +119,32 @@ type CloudConfig struct {
 	OAuth OAuth2Config `json:"oauth2"`
 	// TimeoutSeconds bounds one call. Defaults to 10.
 	TimeoutSeconds int `json:"timeoutSeconds"`
+	// EU is the EU Cloud, used for an organisation whose signup region is eu; the
+	// settings above are the US (default) Cloud, which also answers an organisation
+	// with no region or another one. Its client id, scopes and paths are shared.
+	EU CloudRegionConfig `json:"eu"`
+}
+
+// CloudRegionConfig is what differs for one more region's Cloud: its own base URL,
+// token URL and client secret. CLOUD_API_EU_BASE_URL, _TOKEN_URL and _CLIENT_SECRET.
+type CloudRegionConfig struct {
+	BaseURL      string `json:"baseUrl"`
+	TokenURL     string `json:"tokenUrl"`
+	ClientSecret string `json:"clientSecret"`
+}
+
+// Enabled reports whether any of the region's settings is present, so a partial set
+// is caught by validation rather than ignored.
+func (r CloudRegionConfig) Enabled() bool {
+	return r.BaseURL != "" || r.TokenURL != "" || r.ClientSecret != ""
+}
+
+// EUOAuth is the EU Cloud's grant: its own token URL and secret with the shared client id and scope.
+func (c CloudConfig) EUOAuth() OAuth2Config {
+	return OAuth2Config{
+		TokenURL: c.EU.TokenURL, ClientID: c.OAuth.ClientID,
+		ClientSecret: c.EU.ClientSecret, Scope: c.OAuth.Scope,
+	}
 }
 
 // RevealConfig caps reveals per user: PLG_REVEAL_LIMIT_PER_MINUTE (default 20)
@@ -309,6 +336,9 @@ func applyEnvOverrides(c *Config) {
 	setString(&c.Cloud.OrgPath, "CLOUD_API_ORG_PATH")
 	setString(&c.Cloud.UserEmailPath, "CLOUD_API_USER_EMAIL_PATH")
 	setInt(&c.Cloud.TimeoutSeconds, "CLOUD_API_TIMEOUT_SECONDS")
+	setString(&c.Cloud.EU.BaseURL, "CLOUD_API_EU_BASE_URL")
+	setString(&c.Cloud.EU.TokenURL, "CLOUD_API_EU_TOKEN_URL")
+	setString(&c.Cloud.EU.ClientSecret, "CLOUD_API_EU_CLIENT_SECRET")
 	setInt(&c.Reveal.PerMinute, "PLG_REVEAL_LIMIT_PER_MINUTE")
 	setInt(&c.Reveal.PerDay, "PLG_REVEAL_LIMIT_PER_DAY")
 	setInt(&c.Server.Port, "PLG_SERVER_PORT")
@@ -378,6 +408,35 @@ func (c *Config) Validate() error {
 				"CLOUD_API_TOKEN_URL, CLOUD_API_CLIENT_ID and CLOUD_API_CLIENT_SECRET")
 		}
 	}
+	if c.Cloud.EU.Enabled() {
+		eu := c.Cloud.EU
+		var missing []string
+		if eu.BaseURL == "" {
+			missing = append(missing, "CLOUD_API_EU_BASE_URL")
+		}
+		if eu.TokenURL == "" {
+			missing = append(missing, "CLOUD_API_EU_TOKEN_URL")
+		}
+		if eu.ClientSecret == "" {
+			missing = append(missing, "CLOUD_API_EU_CLIENT_SECRET")
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("the EU Cloud needs all of its settings together; missing %s", strings.Join(missing, ", "))
+		}
+		if !c.Cloud.Enabled() || c.Cloud.OAuth.ClientID == "" {
+			return errors.New("the EU Cloud shares the US Cloud's client id: set CLOUD_API_BASE_URL and CLOUD_API_CLIENT_ID too")
+		}
+		u, err := url.Parse(eu.BaseURL)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return errors.New("cloud.eu.baseUrl must be an absolute http(s) URL")
+		}
+		if u.Scheme == "http" && !isLoopback(u.Hostname()) {
+			return errors.New("cloud.eu.baseUrl is plaintext http to a remote host; use https")
+		}
+		if err := c.Cloud.EUOAuth().validateNamed("cloud.eu"); err != nil {
+			return err
+		}
+	}
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port %d is out of range", c.Server.Port)
 	}
@@ -410,6 +469,9 @@ func (c *Config) Redacted() Config {
 	}
 	if cp.Cloud.OAuth.ClientSecret != "" {
 		cp.Cloud.OAuth.ClientSecret = "********"
+	}
+	if cp.Cloud.EU.ClientSecret != "" {
+		cp.Cloud.EU.ClientSecret = "********"
 	}
 	return cp
 }

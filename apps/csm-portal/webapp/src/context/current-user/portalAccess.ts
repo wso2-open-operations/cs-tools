@@ -217,6 +217,15 @@ export interface PortalAccess {
    */
   canUsePlg: boolean;
   /**
+   * The PLG Overview dashboard, and only that page of PLG: read-only charts of
+   * registrations (counts, no organisation, name or email). Every role that
+   * holds the backend's `PermView` has it, so any internal portal role can see
+   * the Overview; the rest of PLG stays {@link canUsePlg}. Mirrors the
+   * backend's `PermViewPlgOverview`. The backend still refuses anyone who is
+   * not an active internal staff member.
+   */
+  canViewPlgOverview: boolean;
+  /**
    * Authoring a PLG playbook template: creating one, editing it, changing its
    * tasks, deleting it. `admin` only, mirroring the backend's
    * `PermManagePlaybooks`.
@@ -406,6 +415,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canUseSecurityCenter: true,
       canViewSecurityReportCases: true,
       canUsePlg: true,
+      canViewPlgOverview: true,
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
       canUpdateDeleteAnyComment: true,
@@ -452,6 +462,16 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       has(PORTAL_ROLE.commentUpdater) ||
       has(PORTAL_ROLE.viewer),
     canUsePlg: full,
+    // Every PermView holder (the backend's PermViewPlgOverview).
+    canViewPlgOverview:
+      full ||
+      has(PORTAL_ROLE.viewer) ||
+      has(PORTAL_ROLE.escalator) ||
+      has(PORTAL_ROLE.attachmentDownloader) ||
+      has(PORTAL_ROLE.usageMetricsViewer) ||
+      has(PORTAL_ROLE.timecardApprover) ||
+      has(PORTAL_ROLE.dashboardDesigner) ||
+      has(PORTAL_ROLE.securityTeam),
     canManagePlaybooks: isAdmin,
     canCreateAnnouncement: full && (isAdmin || has(PORTAL_ROLE.announcementCreator)),
     canUpdateDeleteAnyComment: isAdmin || has(PORTAL_ROLE.commentUpdater),

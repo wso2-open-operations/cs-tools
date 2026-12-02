@@ -93,6 +93,8 @@ type QueueItem struct {
 	RegisteredOn        time.Time  `json:"registeredOn"`
 	EmailClassification *string    `json:"emailClassification"`
 	LastValidatedOn     *time.Time `json:"lastValidatedOn"`
+	// Region is the organisation's signup region ("us", "eu"); nil when none is recorded.
+	Region *string `json:"region"`
 }
 
 // Summary is the stored activity summary.
@@ -120,6 +122,8 @@ type ApplyRequest struct {
 	Summary Summary `json:"summary"`
 	Values  []Value `json:"values"`
 	Abandon bool    `json:"abandon"`
+	// Promote closes the run and moves an ELIGIBLE pairing to PLG_CS_ELIGIBLE.
+	Promote bool `json:"promote"`
 }
 
 // ApplyResult is what entity-service wrote.
@@ -131,6 +135,7 @@ type ApplyResult struct {
 		Reason string `json:"reason"`
 	} `json:"skipped"`
 	Abandoned bool `json:"abandoned"`
+	Promoted  bool `json:"promoted"`
 	Stale     bool `json:"stale"`
 }
 
