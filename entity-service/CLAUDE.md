@@ -454,7 +454,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
   retired). AWS handles CloudWatch alarms only: an AWS Budgets notification is plain-text SNS and takes the
-  `SNS Message Parse Error` fallback. Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
+  `SNS Message Parse Error` fallback, identified by its SNS `MessageId` (else its topic) so notifications from different
+  accounts or budgets never share an incident. Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
   the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
   first row is written from that raw payload, which the stored `alert` JSON leaves out. A message
   with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The

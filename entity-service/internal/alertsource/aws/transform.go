@@ -97,6 +97,10 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		// SNS Message isn't valid JSON; still produces a real alert, matching the reference script's own fallback.
 		base.MetricName = "SNS Message Parse Error"
 		// A non-JSON SNS Message is the human-readable text itself, which the alert's raw payload carries.
+		// It names nothing to group by, so it is identified by its own notification: SNS keeps MessageId across
+		// redeliveries, so a redelivered copy folds into its incident, while notifications from other accounts, budgets
+		// or topics never share one. Without a MessageId the topic still keeps accounts apart.
+		base.UniqueIdentifier = utils.FirstNonEmpty(utils.Str(envelope, "MessageId"), base.SourceTopic)
 		return base, nil
 	}
 
