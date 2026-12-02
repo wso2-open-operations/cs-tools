@@ -68,7 +68,7 @@ export interface FakeSalesforceAccount {
 }
 
 /** The project of the account with an active subscription. */
-export const SF_PROJECT = { id: "a0P000000000001AAA", name: "Acme Cloud Support", key: "ACMECLOUD" };
+export const SF_PROJECT = { id: "a0P000000000001EAA", name: "Acme Cloud Support", key: "ACMECLOUD" };
 
 /** An account with an active subscription, and one without. */
 export const SF_ACTIVE: FakeSalesforceAccount = {
@@ -189,6 +189,10 @@ class FakeCloudBackend {
   salesforceOrgs: Record<string, { accountId: string | null; region: string | null; projectId?: string | null; handle?: string }> = {};
   /** When set, linking fails with this reason. */
   linkError: string | null = null;
+  /** When set, a read of an organisation's Salesforce record waits for it before answering. */
+  organizationSalesforceGate: Promise<void> | null = null;
+  /** How many of the next account reads fail (500) before they answer again. */
+  salesforceAccountFailures = 0;
   private seq = 3;
 
   reset(): void {
@@ -204,6 +208,8 @@ class FakeCloudBackend {
     this.salesforceAccounts = { [SF_ACTIVE.id]: SF_ACTIVE, [SF_LAPSED.id]: SF_LAPSED };
     this.salesforceOrgs = {};
     this.linkError = null;
+    this.organizationSalesforceGate = null;
+    this.salesforceAccountFailures = 0;
     this.seq = 3;
   }
 
@@ -342,10 +348,22 @@ class FakeCloudBackend {
     if (request.upgradeKind !== "customer") throw new FakeBackendError(400, "only a customer upgrade has a Salesforce account");
     if (request.status !== "approved") throw new FakeBackendError(409, `only an approved request is linked in Salesforce; this one is ${request.status}`);
     if (request.salesforceLinkStatus === "linked") return request;
-    const linked: BeCloudRequest = this.linkError
-      ? { ...request, salesforceLinkStatus: "failed", salesforceLinkError: this.linkError }
+    // Sales Entity refuses a project another organisation already holds (PROJECT_HAS_ORG), which
+    // entity-service records as a failed link with this reason.
+    const projectHeld =
+      !!request.salesforceProjectId &&
+      Object.entries(this.salesforceOrgs).some(
+        ([orgId, rec]) => orgId !== request.targetId && rec.projectId === request.salesforceProjectId,
+      );
+    const linkError =
+      this.linkError ??
+      (projectHeld
+        ? "The chosen Salesforce project is already linked to another organization. Check it in Salesforce, then retry."
+        : null);
+    const linked: BeCloudRequest = linkError
+      ? { ...request, salesforceLinkStatus: "failed", salesforceLinkError: linkError }
       : { ...request, salesforceLinkStatus: "linked", salesforceLinkError: null, salesforceLinkedOn: new Date().toISOString() };
-    if (!this.linkError) {
+    if (!linkError) {
       this.salesforceOrgs[request.targetId] = {
         accountId: request.salesforceAccountId ?? null,
         region: request.region ?? null,
@@ -385,6 +403,7 @@ class FakeCloudBackend {
       }
       const orgSalesforce = path.match(/^\/wso2-cloud\/organizations\/([^/]+)\/salesforce$/);
       if (orgSalesforce) {
+        if (this.organizationSalesforceGate) await this.organizationSalesforceGate;
         this.requireSalesforce();
         const rec = this.salesforceOrgs[orgSalesforce[1]];
         if (!rec) return { record: null, account: null } as T;
@@ -396,6 +415,10 @@ class FakeCloudBackend {
       const account = path.match(/^\/wso2-cloud\/salesforce-accounts\/([^/]+)$/);
       if (account) {
         this.requireSalesforce();
+        if (this.salesforceAccountFailures > 0) {
+          this.salesforceAccountFailures -= 1;
+          throw new FakeBackendError(500, "Salesforce could not be read.");
+        }
         return this.salesforceAccount(decodeURIComponent(account[1])) as T | null;
       }
       const id = path.slice(BASE.length + 1);

@@ -253,6 +253,18 @@ describe("CloudRequestDetailPage: Salesforce", () => {
     expect(await screen.findByText(/Linked in Salesforce to account/)).toBeInTheDocument();
   });
 
+  it("shows a failed link when another organisation already holds the project", async () => {
+    const id = raiseCustomerUpgrade();
+    // Another organisation was linked to the project after this request was raised.
+    fakeCloudBackend.salesforceOrgs["org-other"] = { accountId: SF_ACTIVE.id, region: "eu", projectId: SF_PROJECT.id };
+    renderPage(id);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(
+      await screen.findByText(/linking the organization in Salesforce failed. The chosen Salesforce project is already linked to another organization/),
+    ).toBeInTheDocument();
+    expect(fakeCloudBackend.salesforceOrgs["org-hooli"]).toBeUndefined();
+  });
+
   it("refuses to approve once the account's subscription has lapsed", async () => {
     const id = raiseCustomerUpgrade();
     fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, hasActiveSubscription: false, activeOpportunities: [] };

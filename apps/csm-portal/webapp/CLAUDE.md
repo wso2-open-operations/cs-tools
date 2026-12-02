@@ -1081,8 +1081,15 @@ sharing by link"); the webapp only shows them.
 - **A customer upgrade names a Salesforce project.** `SalesforceUpgradeSection` lists the account's projects
   (`projects` on the account) and sends the chosen one as `salesforceProjectId`; on approval the org is linked to it in
   Salesforce. `utils/salesforceProjects.ts` (`pickUpgradeProject`) decides the value: the project
-  the org's Salesforce record already has (fixed), else the choice, else the only free project. A project linked to
-  another org is listed but disabled; with no free project the upgrade cannot be raised as a customer one.
+  the org's Salesforce record already has (fixed), else the choice, else the only project not linked to another org.
+  When the record has a project that cannot be offered (not among the account's projects read here, which stop at
+  100, or linked to another org) no other project is picked and the section says why: Sales Entity refuses a second
+  project for a record. A project linked to another org is listed but disabled; with no eligible project (one not
+  linked to another org, the org's own included) the upgrade cannot be raised as a customer one. Salesforce Ids are
+  compared as Salesforce does (`sameSalesforceId`): a 15-character Id exactly, an 18-character one by the 15
+  characters its last 3 restore the case of, so it still matches after its case has changed. Until the page's own read of the
+  record settles, an internal upgrade cannot be submitted (the read can make it a customer one); a second Check of
+  the same account ID after a failed read retries it.
 
 ## Testing
 

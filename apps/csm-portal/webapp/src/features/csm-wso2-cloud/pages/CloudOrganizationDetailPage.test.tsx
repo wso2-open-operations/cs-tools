@@ -15,7 +15,7 @@
 // under the License.
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +44,7 @@ function renderPage() {
         <Routes>
           <Route path="/wso2-cloud/organizations/:organizationId" element={<CloudOrganizationDetailPage />} />
           <Route path="/wso2-cloud/organizations/:organizationId/upgrade" element={<UpgradeProbe />} />
+          <Route path="/wso2-cloud/organizations" element={<p>organizations list</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -77,6 +78,24 @@ describe("CloudOrganizationDetailPage: the Upgrade button checks the subscriptio
     renderPage();
     await pressUpgrade();
     expect(await screen.findByText("upgrade kind internal")).toBeInTheDocument();
+  });
+
+  it("opens nothing when the user goes Back while the check is still running", async () => {
+    let release!: () => void;
+    fakeCloudBackend.organizationSalesforceGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderPage();
+    await pressUpgrade();
+    expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByText("organizations list")).toBeInTheDocument();
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("organizations list")).toBeInTheDocument();
+    expect(screen.queryByText(/^upgrade kind/)).not.toBeInTheDocument();
   });
 
   it("opens an internal upgrade when Salesforce is not connected", async () => {

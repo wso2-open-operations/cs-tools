@@ -181,8 +181,12 @@ function UpgradeForm({
         recordProjectId: ownAccount ? salesforce.data?.record?.projectId : undefined,
       })
     : { fixed: false };
+  // An internal upgrade waits for the page's own read of the record: until then the kind is only
+  // the Upgrade button's check, and a subscription found by this read makes it a customer upgrade.
+  const salesforceSettled = salesforce.isSuccess || salesforce.isError;
   const salesforceReady =
-    kind === "internal" || (kind === "customer" && !!customerAccount && !!project.projectId);
+    (kind === "internal" && salesforceSettled) ||
+    (kind === "customer" && !!customerAccount && !!project.projectId);
 
   const notConnected = errorStatus(subscriptions.error) === 503;
   const notInRegion = errorStatus(subscriptions.error) === 404;
@@ -382,13 +386,19 @@ function UpgradeForm({
             setCheckedId(undefined);
             setProjectChoice(undefined);
           }}
-          onCheck={() => setCheckedId(accountInput.trim())}
+          onCheck={() => {
+            const id = accountInput.trim();
+            // Checking the same ID again retries it: setting an unchanged ID starts no new read.
+            if (id === checkedId && checkedAccount.isError) void checkedAccount.refetch();
+            else setCheckedId(id);
+          }}
           checked={checkedId ? checkedAccount.data : undefined}
           checking={!!checkedId && checkedAccount.isFetching}
           checkFailed={!!checkedId && checkedAccount.isError}
           organizationId={org.id}
           projectId={project.projectId}
           projectFixed={project.fixed}
+          recordProjectUnavailable={project.recordProjectUnavailable}
           onProjectChange={setProjectChoice}
         />
       </SectionCard>

@@ -16,7 +16,7 @@
 
 import { Alert, Box, Button, Link, Skeleton, Typography } from "@wso2/oxygen-ui";
 import { CircleArrowUp } from "@wso2/oxygen-ui-icons-react";
-import { useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useCheckUpgradeKind } from "@features/csm-wso2-cloud/api/useGetCloudSalesforce";
@@ -62,7 +62,16 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
   const [deleteRequest, setDeleteRequest] = useState<NewCloudRequest | null>(null);
   const [raised, setRaised] = useState(false);
   const checkUpgradeKind = useCheckUpgradeKind();
-  const [checkingUpgrade, setCheckingUpgrade] = useState(false);
+  // The organisation whose Upgrade check is running. Each check takes a number; leaving the
+  // page or moving to another organisation bumps it, so a check that ends after that opens nothing.
+  const [checkingOrgId, setCheckingOrgId] = useState<string>();
+  const upgradeCheck = useRef(0);
+  useEffect(
+    () => () => {
+      upgradeCheck.current += 1;
+    },
+    [organizationId],
+  );
 
   const back = <BackButton onClick={() => navigate(backPath)} />;
 
@@ -150,18 +159,20 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
             variant="contained"
             size="small"
             startIcon={<CircleArrowUp size={16} />}
-            disabled={checkingUpgrade}
+            disabled={checkingOrgId === org.id}
             onClick={async () => {
               // The subscription is checked here: an org under a Salesforce account with an active subscription is
               // a customer upgrade, anything else an internal one.
-              setCheckingUpgrade(true);
+              const check = ++upgradeCheck.current;
+              setCheckingOrgId(org.id);
               const upgradeKind = await checkUpgradeKind(org.id);
+              if (check !== upgradeCheck.current) return;
               navigate(`${WSO2_CLOUD_BASE}/organizations/${org.id}/upgrade`, {
                 state: { from: here, upgradeKind },
               });
             }}
           >
-            {checkingUpgrade ? "Checking…" : "Upgrade"}
+            {checkingOrgId === org.id ? "Checking…" : "Upgrade"}
           </Button>
         }
       >

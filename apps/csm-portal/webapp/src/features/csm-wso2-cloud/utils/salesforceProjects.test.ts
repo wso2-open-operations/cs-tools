@@ -23,24 +23,36 @@ import {
 import type { CloudSalesforceProject } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 const ORG = "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e";
-const free: CloudSalesforceProject = { id: "a0P000000000001AAA", name: "Cloud Support", key: "ACMECLOUD" };
-const second: CloudSalesforceProject = { id: "a0P000000000002AAA", name: "Second" };
+const free: CloudSalesforceProject = { id: "a0P000000000001EAA", name: "Cloud Support", key: "ACMECLOUD" };
+const second: CloudSalesforceProject = { id: "a0P000000000002EAA", name: "Second" };
 const taken: CloudSalesforceProject = {
-  id: "a0P000000000003AAA",
+  id: "a0P000000000003EAA",
   name: "Taken",
   organization: { organizationId: "11111111-2222-4333-8444-555555555555", handle: "acme-prod" },
 };
 const mine: CloudSalesforceProject = {
-  id: "a0P000000000004AAA",
+  id: "a0P000000000004EAA",
   name: "Mine",
   organization: { organizationId: ORG.toUpperCase() },
 };
 
 describe("salesforce projects", () => {
   it("compares 15- and 18-character ids", () => {
-    expect(sameSalesforceId("a0P000000000001", "a0P000000000001AAA")).toBe(true);
-    expect(sameSalesforceId("a0P000000000001AAA", "a0P000000000002AAA")).toBe(false);
+    expect(sameSalesforceId("a0P000000000001", "a0P000000000001EAA")).toBe(true);
+    expect(sameSalesforceId("a0P000000000001EAA", "a0P000000000002EAA")).toBe(false);
     expect(sameSalesforceId(undefined, "x")).toBe(false);
+  });
+
+  it("compares Ids as Salesforce does", () => {
+    // a0P0000000000abEAA is a0P0000000000ab's 18-character form, a0P0000000000AbEAI another record's.
+    expect(sameSalesforceId("a0P0000000000ab", "a0P0000000000abEAA")).toBe(true);
+    expect(sameSalesforceId("a0P0000000000abEAA", "a0p0000000000abeaa")).toBe(true);
+    expect(sameSalesforceId("a0P0000000000abEAA", "A0P0000000000ABEAA")).toBe(true);
+    expect(sameSalesforceId("a0P0000000000ab", "a0p0000000000abeaa")).toBe(true);
+    expect(sameSalesforceId("a0P0000000000ab", "a0P0000000000AB")).toBe(false);
+    expect(sameSalesforceId("a0P0000000000ab", "a0P0000000000AbEAI")).toBe(false);
+    expect(sameSalesforceId("a0P0000000000abEAA", "a0P0000000000AbEAI")).toBe(false);
+    expect(sameSalesforceId("short", "SHORT")).toBe(false);
   });
 
   it("names the other organisation a project is linked to", () => {
@@ -58,6 +70,26 @@ describe("salesforce projects", () => {
     expect(
       pickUpgradeProject({ projects: [free, second], organizationId: ORG, choice: second.id, recordProjectId: "a0P000000000001" }),
     ).toEqual({ projectId: free.id, fixed: true });
+  });
+
+  it("never picks another project when the record's project cannot be offered", () => {
+    // Not among the account's projects read here (past the read cap, or another account's).
+    expect(
+      pickUpgradeProject({ projects: [second], organizationId: ORG, choice: second.id, recordProjectId: "a0P000000000009" }),
+    ).toEqual({ fixed: true, recordProjectUnavailable: "a0P000000000009" });
+    // Linked to another organisation.
+    expect(pickUpgradeProject({ projects: [taken, second], organizationId: ORG, recordProjectId: taken.id })).toEqual({
+      fixed: true,
+      recordProjectUnavailable: taken.id,
+    });
+    // A different project whose Id differs only in case is not the record's.
+    expect(
+      pickUpgradeProject({
+        projects: [{ id: "a0P0000000000AbEAI", name: "Other" }],
+        organizationId: ORG,
+        recordProjectId: "a0P0000000000ab",
+      }),
+    ).toEqual({ fixed: true, recordProjectUnavailable: "a0P0000000000ab" });
   });
 
   it("takes the choice while it is still a free project", () => {

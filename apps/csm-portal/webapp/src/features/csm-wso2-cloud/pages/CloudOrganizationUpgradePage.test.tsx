@@ -288,6 +288,35 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     expect(await screen.findByText("Salesforce has no account with this ID.")).toBeInTheDocument();
   });
 
+  it("retries a failed check when Check is pressed again with the same ID", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await screen.findByText(/has no Salesforce record yet/);
+    await chooseKind("Customer");
+    fakeCloudBackend.salesforceAccountFailures = 1;
+    fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: SF_ACTIVE.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(fakeCloudBackend.salesforceAccountFailures).toBe(0));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check" })).toBeEnabled());
+    expect(screen.queryByText(/has an active subscription\./)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/has an active subscription\./)).toBeInTheDocument();
+  });
+
+  it("does not submit an internal upgrade before the Salesforce record is read", async () => {
+    let release!: () => void;
+    fakeCloudBackend.organizationSalesforceGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us" };
+    // The Upgrade button's check said internal (say the read failed there); the page's own read is still out.
+    renderPage({ upgradeKind: "internal" });
+    await choosePlan();
+    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeDisabled();
+    release();
+    // The record shows an active subscription: it is a customer upgrade after all.
+    expect(await screen.findByRole("button", { name: "Upgrade now" })).toBeEnabled();
+  });
+
   it("drops the check when the checked ID is edited", async () => {
     renderPage({ upgradeKind: "internal" });
     await screen.findByText(/has no Salesforce record yet/);
@@ -398,7 +427,7 @@ describe("subscriptionBlockedReason", () => {
 });
 
 describe("CloudOrganizationUpgradePage: the Salesforce project", () => {
-  const SECOND = { id: "a0P000000000002AAA", name: "Acme Platform", key: "ACMEPLAT" };
+  const SECOND = { id: "a0P000000000002EAA", name: "Acme Platform", key: "ACMEPLAT" };
   const OTHER_ORG = "11111111-2222-4333-8444-555555555555";
 
   beforeEach(() => {
@@ -455,6 +484,17 @@ describe("CloudOrganizationUpgradePage: the Salesforce project", () => {
     fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, projects: [] };
     await customerWithAccount();
     expect(screen.getByText(/Acme Corp .* has no projects in Salesforce/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+  });
+
+  it("links no other project when the organisation's project is not one of the account's", async () => {
+    fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, projects: [SECOND] };
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us", projectId: "a0P000000000009EAA" };
+    await customerWithAccount();
+    expect(
+      screen.getByText(/already linked to project a0P000000000009EAA, which cannot be chosen from Acme Corp .*'s projects here/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Salesforce project" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
   });
 

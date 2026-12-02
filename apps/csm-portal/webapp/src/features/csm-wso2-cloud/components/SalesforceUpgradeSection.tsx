@@ -66,6 +66,8 @@ export interface SalesforceUpgradeSectionProps {
   projectId: string | undefined;
   /** True when the organisation's Salesforce record already has this project, so it cannot be changed. */
   projectFixed: boolean;
+  /** The record's project when it cannot be offered here: the upgrade cannot link another one. */
+  recordProjectUnavailable?: string;
   onProjectChange: (projectId: string) => void;
 }
 
@@ -180,9 +182,20 @@ function ProjectPicker(props: {
   organizationId: string;
   projectId: string | undefined;
   fixed: boolean;
+  recordProjectUnavailable?: string;
   onChange: (projectId: string) => void;
 }): JSX.Element {
   const { account, organizationId } = props;
+  if (props.recordProjectUnavailable) {
+    return (
+      <Alert severity="error">
+        This organization&apos;s Salesforce record is already linked to project {props.recordProjectUnavailable}, which
+        cannot be chosen from {accountName(account)}&apos;s projects here (it may belong to another account, or be linked
+        to another organization). A customer upgrade cannot link the organization to a different project: ask the
+        account manager to correct the record in Salesforce, or raise an internal upgrade.
+      </Alert>
+    );
+  }
   const anyFree = account.projects.some((p) => !projectTakenBy(p, organizationId));
   if (!anyFree) {
     return (
@@ -288,6 +301,7 @@ export default function SalesforceUpgradeSection(props: SalesforceUpgradeSection
           organizationId={props.organizationId}
           projectId={props.projectId}
           fixed={props.projectFixed}
+          recordProjectUnavailable={props.recordProjectUnavailable}
           onChange={props.onProjectChange}
         />
       )}
