@@ -195,8 +195,10 @@ func TestSMEGitIssueTrigger_IssueFiledFromACaseCarriesTheCase(t *testing.T) {
 	}
 }
 
-// Scenario: Event Hub down: the event stays queued for the drainer, and the
-// issue sync still runs. A queue failure is logged and the sync still runs.
+// Scenario: Event Hub down: the event stays queued for the drainer, the
+// issue sync still runs and the delivery succeeds (publishing is retried).
+// The event cannot be queued: the issue sync still runs, then the delivery
+// fails, so it shows as failed on GitHub and can be redelivered.
 func TestSMEGitIssueTrigger_FailuresNeverBlockTheSync(t *testing.T) {
 	r := newTriggerRig()
 	r.svc = WithSMEGitIssueTrigger(r.inner, r.repo, &downGitIssuePublisher{}, r.outbox)
@@ -205,9 +207,15 @@ func TestSMEGitIssueTrigger_FailuresNeverBlockTheSync(t *testing.T) {
 		t.Fatalf("done %v, failures %d; want queued with one failure", r.outbox.done[1], r.outbox.failures[1])
 	}
 	r.repo.queueErr = errors.New("database down")
-	r.handle(t, issueDelivery("labeled", []string{"Priority/Immediate(P0)"}, "Priority/Immediate(P0)"))
+	if _, err := r.svc.HandleWebhook(context.Background(), issueDelivery("labeled", []string{"Priority/Immediate(P0)"}, "Priority/Immediate(P0)")); err == nil {
+		t.Fatal("a P0 issue whose calls were not queued answered success")
+	}
 	if len(r.inner.deliveries) != 2 {
-		t.Fatalf("issue sync got %v", r.inner.deliveries)
+		t.Fatalf("issue sync got %v; want it run despite the queue failure", r.inner.deliveries)
+	}
+	// A delivery that starts no calls is unaffected by the queue being down.
+	if _, err := r.svc.HandleWebhook(context.Background(), issueDelivery("opened", []string{"Type/Incident"}, "")); err != nil {
+		t.Fatalf("non-P0 delivery: %v", err)
 	}
 }
 

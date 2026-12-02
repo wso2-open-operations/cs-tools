@@ -73,7 +73,10 @@ const smeLeadSelect = `
 	SELECT l.team_id::text, u.id::text, ` + engineerName + `, COALESCE(u.email, ''), l.products,
 	       (COALESCE(btrim(u.phone), '') <> '' OR EXISTS (SELECT 1 FROM paging_contact pc WHERE pc.user_id = u.id))
 	  FROM sme_git_issue_lead l
-	  JOIN "user" u ON u.id = l.user_id`
+	  -- Only an active internal user counts as a lead: one who leaves or
+	  -- becomes external drops off the list, and so is never called (the
+	  -- pager reads this list); their row is kept, so a return restores them.
+	  JOIN "user" u ON u.id = l.user_id AND u.is_active AND u.user_type = 'INTERNAL'::user_type_enum`
 
 func (r *smeGitIssueAlertRepository) ListTeams(ctx context.Context) ([]domain.SMEGitIssueTeam, error) {
 	return r.teams(ctx, "")

@@ -668,7 +668,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   repository it owns (`owner/repo`, unique ignoring case); its products are the
   `product_repo_mapping` rows filed in that repository.
 - **Leads.** `sme_git_issue_lead` (team, user, `products`): empty `products` is
-  all of the team's products. Only an active internal user can be a lead; a
+  all of the team's products. Only an active internal user can be a lead, and
+  only while they stay one: the list (and so the calls) leaves out a lead who
+  is no longer active or internal, keeping the row for their return. A
   product must be one of the team's. For an issue's product, the leads named for
   it are called, else the all-products leads, else nobody.
 - **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),

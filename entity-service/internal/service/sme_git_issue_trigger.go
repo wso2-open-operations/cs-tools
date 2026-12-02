@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -61,8 +62,16 @@ func WithSMEGitIssueTrigger(svc GithubSyncService, repo repository.CaseGitIssueR
 
 // HandleWebhook implements GithubSyncService.
 func (t *smeGitIssueTrigger) HandleWebhook(ctx context.Context, d Delivery) (Outcome, error) {
-	t.trigger(ctx, d)
-	return t.GithubSyncService.HandleWebhook(ctx, d)
+	queueErr := t.trigger(ctx, d)
+	out, err := t.GithubSyncService.HandleWebhook(ctx, d)
+	if queueErr != nil {
+		// The issue sync has run; the P0 issue's calls were not queued. The
+		// delivery fails, so it shows as failed on GitHub and can be
+		// redelivered: a redelivery queues the calls again, and the sync
+		// answers it as already applied.
+		return Outcome{}, fmt.Errorf("sme git issue: the P0 issue's calls were not queued: %w", queueErr)
+	}
+	return out, err
 }
 
 // isP0Label is a label that names priority P0 ("Priority/Immediate(P0)").
@@ -92,12 +101,12 @@ func startsCalls(d Delivery) bool {
 	return false
 }
 
-// trigger queues and publishes the event. A failure is logged, never
-// returned: the issue sync must still run, and GitHub does not redeliver a
-// failed delivery on its own.
-func (t *smeGitIssueTrigger) trigger(ctx context.Context, d Delivery) {
+// trigger queues and publishes the event. A failure to queue is returned, and
+// HandleWebhook fails the delivery once the issue sync has run; a failure to
+// publish is not (the queued event is retried by the drainer).
+func (t *smeGitIssueTrigger) trigger(ctx context.Context, d Delivery) error {
 	if !startsCalls(d) {
-		return
+		return nil
 	}
 	p := d.Payload
 	repo := p.Repository.Owner.Login + "/" + p.Repository.Name
@@ -118,10 +127,12 @@ func (t *smeGitIssueTrigger) trigger(ctx context.Context, d Delivery) {
 	switch {
 	case err != nil:
 		slog.ErrorContext(ctx, "sme git issue: could not queue the P0 issue's calls", append(attrs, "err", err)...)
+		return err
 	case !owned:
 		// A P0 issue in a repository no SME team owns: nobody to call.
 	default:
 		slog.InfoContext(ctx, "sme git issue: P0 issue seen on GitHub; calls queued", attrs...)
 		publishGitIssueEvent(ctx, t.outbox, t.publisher, id, attrs...)
 	}
+	return nil
 }

@@ -147,8 +147,13 @@ Two choices to keep:
   the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
   label, or adds one, in a repository in `sme_git_issue_team` queues the same event
   (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
-  because the sync skips unmapped repositories and our own account's issues. It never fails the
-  delivery: GitHub does not redeliver on its own. Only the delivery handler is wrapped: `githubSync`
+  because the sync skips unmapped repositories and our own account's issues. If the event cannot be
+  queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
+  redelivered (the sync answers the redelivery as already applied); a failed publish is the
+  drainer's to retry and fails nothing.
+- **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
+  `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
+  never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
   stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
   integration on (the route) and each SME repository's webhook sending Issues events to
   `operations/csm-webhooks/github`.
