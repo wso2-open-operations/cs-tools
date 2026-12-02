@@ -128,10 +128,12 @@ holds no organisation vocabulary at all — do not reintroduce it.
 Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".
 Two choices to keep:
 
-- **The three product SME teams are typed `git-sme-*`, never `sme-*`.** Every Team Schedule
-  read finds the SME family with `type LIKE 'sme%'` (catalogue, rotas, paging readiness, Alert
-  Settings options); these teams have no rota, so an `sme-*` type would add them everywhere and
-  report them as readiness gaps.
+- **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
+  to the CRE case flow, not the SRE -> SME incident page. The two reads that list SME teams by
+  `type LIKE 'sme%'` without needing a rota (`routeGroupWhere`: Alert Settings route and room
+  options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
+  never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
+  A new reader of SME teams by type must leave them out the same way.
 - **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**
   csm-notification-service decodes the saved ladder values strictly, so a key it does not know
   yet would make it refuse every saved setting, CRE and SRE included.

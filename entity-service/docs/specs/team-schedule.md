@@ -660,10 +660,10 @@ issue from a case. Separate from the SRE -> SME incident page (which pages the
 SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
 
 - **Teams.** Integration, API Management and Identity & Access Management, keys
-  `integration`, `api-management`, `iam`, typed `git-sme-*` on purpose: every
-  Team Schedule read finds the SME family with `type LIKE 'sme%'` (catalogue,
-  rota views, readiness, Alert Settings options), and these teams have no rota,
-  so an `sme-*` type would add them there and report them as readiness gaps.
+  `integration`, `api-management`, `iam`, typed `sme-integration`, `sme-apim`,
+  `sme-iam`. They are CRE-flow teams with no rota: the Alert Settings route and
+  room options and the paging readiness check leave out every team in
+  `sme_git_issue_team`, so they never show there or count as readiness gaps.
 - **Team by repository.** `sme_git_issue_team` maps each team to the one
   repository it owns (`owner/repo`, unique ignoring case); its products are the
   `product_repo_mapping` rows filed in that repository.
@@ -836,7 +836,7 @@ download the template from the environment you import into):
   repository and number, audited), recorded by the CSM portal backend; a new
   row publishes `case.github_issue_opened` on the operations topic. Additive and
   re-runnable.
-- **0311 SME leads for CRE case Git issues.** Adds the three `git-sme-*` teams
+- **0311 SME leads for CRE case Git issues.** Adds the three `sme-*` product teams (`sme-integration`, `sme-apim`, `sme-iam`)
   (only when no team holds the key), `sme_git_issue_team` (seeded with the three
   repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,
   all audited. Re-runnable; see "SME leads for CRE case Git issues".

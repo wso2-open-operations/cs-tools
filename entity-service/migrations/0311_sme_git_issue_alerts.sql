@@ -19,12 +19,13 @@
 -- called (each for all of the team's products or only some), and the one row
 -- of settings (on/off, channel, timing).
 --
--- The teams are typed git-sme-*, NOT sme-*: every Team Schedule read that
--- finds the SME family does so with `type LIKE 'sme%'` (the catalogue, the
--- rota views, the paging readiness check, the Alert Settings room and route
--- options). These teams have no rota and are not paged from one, so an sme-*
--- type would add them to all of those and, for readiness, report them as gaps.
--- A distinct prefix keeps every existing read exactly as it was.
+-- The teams are typed sme-integration, sme-apim and sme-iam. They belong to
+-- the CRE case flow, not to the SRE -> SME incident page: they have no rota
+-- and are not paged from one. The reads that list SME teams by `type LIKE
+-- 'sme%'` without needing a rota (the Alert Settings route and room options,
+-- the paging readiness check) leave out every team that has a row in
+-- sme_git_issue_team, so these never show there or count as readiness gaps.
+-- The roster and catalogue need a rota or turns, so they never list them.
 --
 -- Re-runnable, as 0235: a team is added only when no team holds its key
 -- (compared without case); a key already held by a team of another type is
@@ -36,9 +37,9 @@ SET LOCAL lock_timeout = '5s';
 INSERT INTO team (id, created_on, updated_on, created_by, updated_by, name, key, type)
 SELECT gen_random_uuid(), NOW(), NOW(), 'migration', 'migration', v.name, v.key, v.type
 FROM (VALUES
-    ('Integration',                  'integration',    'git-sme-integration'),
-    ('API Management',               'api-management', 'git-sme-api-management'),
-    ('Identity & Access Management', 'iam',            'git-sme-iam')
+    ('Integration',                  'integration',    'sme-integration'),
+    ('API Management',               'api-management', 'sme-apim'),
+    ('Identity & Access Management', 'iam',            'sme-iam')
 ) AS v(name, key, type)
 WHERE NOT EXISTS (SELECT 1 FROM team t WHERE lower(t.key) = v.key);
 
@@ -50,7 +51,7 @@ BEGIN
         SELECT t.key, t.type
         FROM team t
         WHERE lower(t.key) IN ('integration', 'api-management', 'iam')
-          AND lower(COALESCE(t.type, '')) NOT LIKE 'git-sme-%'
+          AND lower(COALESCE(t.type, '')) NOT IN ('sme-integration', 'sme-apim', 'sme-iam')
     LOOP
         RAISE NOTICE 'team key % is held by a team of type %; it is not used for SME Git issue alerts', clash.key, clash.type;
     END LOOP;
@@ -73,11 +74,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_sme_git_issue_team_repository
 INSERT INTO sme_git_issue_team (team_id, repository, created_by, updated_by)
 SELECT t.id, v.repository, 'migration', 'migration'
 FROM (VALUES
-    ('integration',    'wso2-enterprise/wso2-integration-internal'),
-    ('api-management', 'wso2-enterprise/wso2-apim-internal'),
-    ('iam',            'wso2-enterprise/wso2-iam-internal')
-) AS v(key, repository)
-JOIN team t ON lower(t.key) = v.key AND lower(t.type) LIKE 'git-sme-%'
+    ('integration',    'sme-integration', 'wso2-enterprise/wso2-integration-internal'),
+    ('api-management', 'sme-apim',        'wso2-enterprise/wso2-apim-internal'),
+    ('iam',            'sme-iam',         'wso2-enterprise/wso2-iam-internal')
+) AS v(key, type, repository)
+JOIN team t ON lower(t.key) = v.key AND lower(t.type) = v.type
 WHERE NOT EXISTS (SELECT 1 FROM sme_git_issue_team m WHERE m.team_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM sme_git_issue_team m WHERE lower(m.repository) = lower(v.repository));
 
