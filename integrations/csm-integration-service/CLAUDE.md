@@ -370,8 +370,8 @@ also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
 Read-only WSO2 product and EOL data (Support Matrix, Release Matrix, Carbon platform
 history and kernel releases) from the CSM product catalogue, served as its own Choreo
 endpoint `product-api` (display name "Product API", basePath `/product-api`, contract
-`product-api.openapi.yaml`). It was moved here, with its code unchanged, from a separate
-service (`integrations/legacy-product-api`), because this service is the published front
+`product-api.openapi.yaml`). It was moved here, with its code unchanged, from the former
+`integrations/legacy-product-api` service (removed in #3636), because this service is the published front
 door for external M2M consumers of CSM data and is built the same way (Go, behind the
 Choreo gateway, reading entity-service as an M2M client).
 `productapi.Mount` registers it under `/product-api/` on the main mux, so its paths
