@@ -70,6 +70,7 @@ var requiredLogRequestQuestions = []struct{ id, text string }{
 var (
 	dispatchRetryDelays       = []time.Duration{2 * time.Second, 8 * time.Second}
 	logCollectionStartTimeout = 2 * time.Minute
+	logCollectionNoteTimeout  = 15 * time.Second
 )
 
 type pipelineDispatcher interface {
@@ -101,10 +102,10 @@ func (h *CaseHandler) WithLogCollection(pipeline pipelineDispatcher, cfg LogColl
 }
 
 // WaitForLogCollection lets dispatches still retrying finish before shutdown,
-// up to ctx's deadline.
-func (h *CaseHandler) WaitForLogCollection(ctx context.Context) {
+// up to ctx's deadline. It reports whether they all finished.
+func (h *CaseHandler) WaitForLogCollection(ctx context.Context) bool {
 	if h.logCollection == nil {
-		return
+		return true
 	}
 	allDone := make(chan struct{})
 	go func() {
@@ -113,8 +114,10 @@ func (h *CaseHandler) WaitForLogCollection(ctx context.Context) {
 	}()
 	select {
 	case <-allDone:
+		return true
 	case <-ctx.Done():
 		slog.Warn("shutdown: abandoned log collection starts that were still retrying")
+		return false
 	}
 }
 
@@ -143,7 +146,7 @@ func (h *CaseHandler) startLogCollection(ctx context.Context, user *middleware.U
 		return
 	}
 	var form logRequestForm
-	if err := json.Unmarshal(requestBody, &form); err != nil || form.Type != "service_request" || form.CatalogItemID != lc.cfg.CatalogItemID {
+	if err := json.Unmarshal(requestBody, &form); err != nil || form.Type != "service_request" || !strings.EqualFold(form.CatalogItemID, lc.cfg.CatalogItemID) {
 		return
 	}
 	var created createdCase
@@ -190,10 +193,10 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 			return lc.pipeline.DispatchRepositoryEvent(ctx, lc.cfg.Owner, lc.cfg.Owner, lc.cfg.Repo, logCollectionEventType, payload)
 		},
 		func(attempt int, err error) {
-			slog.WarnContext(ctx, "log collection dispatch attempt failed", "userID", user.UserID, "caseID", caseID, "attempt", attempt, "err", err)
+			slog.WarnContext(ctx, "log collection dispatch attempt failed", "userID", user.UserID, "caseID", caseID, "attempt", attempt, "err", logSafeError(err))
 		})
 	if err != nil {
-		slog.ErrorContext(ctx, "log collection could not be started", "userID", user.UserID, "caseID", caseID, "repo", repo, "err", err)
+		slog.ErrorContext(ctx, "log collection could not be started", "userID", user.UserID, "caseID", caseID, "repo", repo, "err", logSafeError(err))
 		h.addLogCollectionWorkNote(ctx, user, caseID,
 			"Log collection could not be started ("+dispatchFailureReason(err)+"). Raise the request again, or ask the SRE team to run it.")
 		return
@@ -341,14 +344,28 @@ func dispatchFailureReason(err error) string {
 	return "the Engineering Entity Service could not be reached"
 }
 
-// addLogCollectionWorkNote is best-effort: the case already exists.
+// logSafeError leaves out an upstream response body, which may carry details
+// that should not reach the logs.
+func logSafeError(err error) string {
+	var upstream *apierror.Error
+	if errors.As(err, &upstream) {
+		return fmt.Sprintf("upstream returned %d", upstream.StatusCode)
+	}
+	return err.Error()
+}
+
+// addLogCollectionWorkNote is best-effort: the case already exists. The note
+// gets its own deadline, so a failure reported after a dispatch timed out
+// still posts.
 func (h *CaseHandler) addLogCollectionWorkNote(ctx context.Context, user *middleware.UserInfo, caseID, content string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logCollectionNoteTimeout)
+	defer cancel()
 	note, err := json.Marshal(map[string]string{"type": "work_note", "content": content})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to build log collection work note", "userID", user.UserID, "caseID", caseID, "err", err)
 		return
 	}
 	if _, err := h.entity.CreateCaseComment(ctx, caseID, note); err != nil {
-		slog.WarnContext(ctx, "failed to add log collection work note", "userID", user.UserID, "caseID", caseID, "err", err)
+		slog.WarnContext(ctx, "failed to add log collection work note", "userID", user.UserID, "caseID", caseID, "err", logSafeError(err))
 	}
 }

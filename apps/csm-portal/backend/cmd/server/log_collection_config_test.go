@@ -16,7 +16,10 @@
 
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadLogCollectionConfig_UnsetIsOff(t *testing.T) {
 	_, enabled, err := loadLogCollectionConfig(aiEnv(map[string]string{"LOG_COLLECTION_REPO": "example-org/pipelines"}))
@@ -41,15 +44,20 @@ func TestLoadLogCollectionConfig_ReadsEveryVariable(t *testing.T) {
 func TestLoadLogCollectionConfig_RejectsBadValues(t *testing.T) {
 	const item = "9d48f18f-0ae3-466b-b0ab-fdd14038864b"
 	for name, env := range map[string]map[string]string{
-		"item id not a UUID": {"LOG_COLLECTION_CATALOG_ITEM_ID": "component-log-request", "LOG_COLLECTION_REPO": "example-org/pipelines"},
-		"repo unset":         {"LOG_COLLECTION_CATALOG_ITEM_ID": item},
-		"repo without owner": {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "pipelines"},
-		"repo with a path":   {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "example-org/pipelines/extra"},
-		"repo as a URL":      {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "https://github.com/example-org/pipelines"},
+		"item id not a UUID":             {"LOG_COLLECTION_CATALOG_ITEM_ID": "component-log-request", "LOG_COLLECTION_REPO": "example-org/pipelines"},
+		"repo unset":                     {"LOG_COLLECTION_CATALOG_ITEM_ID": item},
+		"repo without owner":             {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "pipelines"},
+		"repo with a path":               {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "example-org/pipelines/extra"},
+		"repo as a URL":                  {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "https://github.com/example-org/pipelines"},
+		"repo as a URL with credentials": {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "https://user:secret@github.com/example-org/pipelines"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := loadLogCollectionConfig(aiEnv(env)); err == nil {
-				t.Error("want an error")
+			_, _, err := loadLogCollectionConfig(aiEnv(env))
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if strings.Contains(err.Error(), "secret") {
+				t.Errorf("error %q carries the rejected value", err)
 			}
 		})
 	}
