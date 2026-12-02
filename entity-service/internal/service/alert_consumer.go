@@ -111,7 +111,7 @@ func NewAlertConsumer(store repository.AlertRepository, outbox repository.AlertO
 // heldAlertMessage is a received message with the queue it came from and the renewal that keeps it locked.
 type heldAlertMessage struct {
 	queue AlertQueue
-	// key is the stored message id (messageKey); queueKey is <queue>/<message id> when key is the gateway's alert id,
+	// key is the stored message id (messageKey); queueKey is <queue>/<message id> when key is the gateway's delivery id,
 	// else empty.
 	key, queueKey string
 	tier          domain.AlertTier
@@ -409,8 +409,8 @@ func (c *AlertConsumer) storeWithRetry(ctx context.Context, h *heldAlertMessage,
 
 // store1 stores rows under new ids, unless the message is already stored: a redelivery then reserves no ids. Two
 // deliveries of one message at once may both reserve, and the unique message key keeps one, so that race can still
-// leave a gap. A message keyed by its gateway alert id is also looked up under its queue key, which it was stored under
-// if it arrived before the gateway sent alert ids; it then keeps that key, for its store and its publish.
+// leave a gap. A message keyed by its gateway delivery id is also looked up under its queue key, which it was stored under
+// if it arrived before the gateway sent delivery ids; it then keeps that key, for its store and its publish.
 func (c *AlertConsumer) store1(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) error {
 	keys := []string{h.key}
 	if h.queueKey != "" {
@@ -514,20 +514,20 @@ func (c *AlertConsumer) errorRow(h *heldAlertMessage, reason, text string) domai
 	}
 }
 
-// maxAlertMessageKey bounds a gateway alert id used as the stored message id.
+// maxAlertMessageKey bounds a gateway delivery id used as the stored message id.
 const maxAlertMessageKey = 255
 
-// messageKey is the stored message id, which a message is stored once per: the gateway's alert id when it set one, so
+// messageKey is the stored message id, which a message is stored once per: the gateway's delivery id when it set one, so
 // a request the gateway sent twice (a retry after a lost reply, or to the other tier's queue) is stored once; else its
-// queue key. A queue key always has a "/" and an alert id used as a key never has one, so the two never collide: an
-// alert id with a "/" falls back to the queue key.
+// queue key. A queue key always has a "/" and a delivery id used as a key never has one, so the two never collide: a
+// delivery id with a "/" falls back to the queue key.
 func (c *AlertConsumer) messageKey(ctx context.Context, q AlertQueue, m AlertQueueMessage) string {
-	if id := strings.TrimSpace(m.AlertID()); id != "" {
+	if id := strings.TrimSpace(m.DeliveryID()); id != "" {
 		if len(id) <= maxAlertMessageKey && utf8.ValidString(id) && !strings.ContainsAny(id, "/\x00") {
 			return id
 		}
-		slog.WarnContext(ctx, "alert consumer: the gateway's alert id is too long, has a \"/\" or is not text; keying the message by its queue id",
-			"queue", q.Name(), "messageId", m.ID(), "alertIdBytes", len(id))
+		slog.WarnContext(ctx, "alert consumer: the gateway's delivery id is too long, has a \"/\" or is not text; keying the message by its queue id",
+			"queue", q.Name(), "messageId", m.ID(), "deliveryIdBytes", len(id))
 	}
 	return queueMessageKey(q, m)
 }

@@ -226,8 +226,8 @@ func (m message) Source() string {
 	return ""
 }
 
-func (m message) AlertID() string {
-	if v, ok := m.m.MessageAttributes[alertqueue.AlertIDProperty]; ok {
+func (m message) DeliveryID() string {
+	if v, ok := m.m.MessageAttributes[alertqueue.DeliveryIDProperty]; ok {
 		return aws.ToString(v.StringValue)
 	}
 	return ""

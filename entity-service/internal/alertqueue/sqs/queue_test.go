@@ -160,3 +160,18 @@ func TestMessage_ReceivedAtIsTheGatewaysTime(t *testing.T) {
 		}
 	}
 }
+
+func TestMessage_DeliveryIDIsTheGatewaysDeliveryIDAttribute(t *testing.T) {
+	attr := func(name string) map[string]types.MessageAttributeValue {
+		return map[string]types.MessageAttributeValue{name: {DataType: aws.String("String"), StringValue: aws.String("cloud_gateway:9f2c")}}
+	}
+	if got := (message{types.Message{MessageAttributes: attr("delivery_id")}}).DeliveryID(); got != "cloud_gateway:9f2c" {
+		t.Errorf("DeliveryID = %q, want the delivery_id attribute", got)
+	}
+	// alert_id was the attribute's name before the gateways settled on delivery_id; it is not read.
+	for _, m := range []message{{types.Message{MessageAttributes: attr("alert_id")}}, {types.Message{}}} {
+		if got := m.DeliveryID(); got != "" {
+			t.Errorf("DeliveryID = %q, want empty", got)
+		}
+	}
+}

@@ -29,9 +29,9 @@ import (
 type Message interface {
 	// ID is the queue's message id; a redelivery of the message keeps it.
 	ID() string
-	// AlertID is the gateway's id for the alert request (its AlertIDProperty, e.g. cloud_gateway:GUID); empty when the
-	// gateway did not set one. Unlike ID it is the same on every send of one request, whichever queue it went to.
-	AlertID() string
+	// DeliveryID is the gateway's id for the alert request (its DeliveryIDProperty, e.g. cloud_gateway:GUID); empty
+	// when the gateway did not set one. Unlike ID it is the same on every send of one request, whichever queue it went to.
+	DeliveryID() string
 	Body() []byte
 	ContentType() string
 	// Source is the route the gateway named in the message's "source" property, e.g. prometheus or azure.
@@ -67,9 +67,9 @@ type Queue interface {
 // to the alert's source route.
 const SourceProperty = "source"
 
-// AlertIDProperty is the message property the gateways set to their id for the alert request; the consumer stores a
-// message once per id.
-const AlertIDProperty = "alert_id"
+// DeliveryIDProperty is the message property the gateways set to their id for the alert request; the consumer
+// stores a message once per id.
+const DeliveryIDProperty = "delivery_id"
 
 // ReceivedAtProperty is the message property the gateways set to when they accepted the request, in RFC 3339.
 const ReceivedAtProperty = "received_at"

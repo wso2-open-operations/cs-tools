@@ -139,7 +139,7 @@ func (m message) ContentType() string {
 
 func (m message) Source() string { return m.stringProperty(alertqueue.SourceProperty) }
 
-func (m message) AlertID() string { return m.stringProperty(alertqueue.AlertIDProperty) }
+func (m message) DeliveryID() string { return m.stringProperty(alertqueue.DeliveryIDProperty) }
 
 // stringProperty is an application property as text; empty when it is missing.
 func (m message) stringProperty(name string) string {

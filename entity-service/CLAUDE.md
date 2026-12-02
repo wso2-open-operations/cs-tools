@@ -452,7 +452,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   back. A held message's lock (Service Bus) or visibility (SQS) is renewed every 20 s until it is settled. An alert's
   `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
   survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The gateway's
-  `alert_id` property (e.g. `cloud_gateway:GUID`) keys the message (see Store). The `source` message
+  `delivery_id` property (e.g. `cloud_gateway:GUID`) keys the message (see Store). The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
   retired). Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
   the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
@@ -469,11 +469,11 @@ from `routes.go` after the incident service is fully built, and stopped first in
   field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
   and only if even that is refused is the message dead-lettered.
 - **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
-  writer uses the system identity. The stored message id is the gateway's `alert_id` when it set one (text, at most 255
+  writer uses the system identity. The stored message id is the gateway's `delivery_id` when it set one (text, at most 255
   bytes, no `/`), else `<queue>/<message id>`, unique with the alert's index, so a redelivery stores nothing, and neither
-  does a request the gateway sent twice, even to the other tier's queue. A queue key always has a `/` and an alert id
+  does a request the gateway sent twice, even to the other tier's queue. A queue key always has a `/` and a delivery id
   key never does, so the two cannot collide. The consumer asks `StoredMessageKey` before it reserves ids, under the
-  alert id and then the queue key (a message stored before the gateway sent alert ids keeps its queue key, for its
+  delivery id and then the queue key (a message stored before the gateway sent delivery ids keeps its queue key, for its
   publish too), so a redelivery reserves no ids. Two deliveries of one message at the same moment can both reserve, and
   the loser's ids are a gap.
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
@@ -539,7 +539,7 @@ Edge start with `ACCEPT_EULA=Y`), runs the build as `alert-entity-service` with 
 every source on both clouds and tiers (raw body byte for byte, one incident each), E2 duplicates, a resolve, three
 unreadable messages and the rolled-up note, E3 the related incident window, E4 a 440-alert storm (priority p95 under
 5 s), E5 Kafka paused during intake (nothing acknowledged or dead-lettered, all decided after), E6 one gateway
-`alert_id` sent through both tiers and both clouds (one row, one incident, every delivery completed); then in `hybrid` E11
+`delivery_id` sent through both tiers and both clouds (one row, one incident, every delivery completed); then in `hybrid` E11
 (SHADOWED, no incident or note). Every check is SQL against the alert, incident and comment tables. It sends the
 samples in `internal/alertsource/testdata/samples` (one per source, `e2e-svc` replaced per message), which
 `samples_test.go` keeps valid in the ordinary test run. `ALERT_E2E_KEEP=1` leaves everything up; `alert-e2e.sh down`

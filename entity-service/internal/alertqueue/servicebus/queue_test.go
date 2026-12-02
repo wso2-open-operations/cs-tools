@@ -66,3 +66,16 @@ func TestMessage_ReceivedAtIsTheGatewaysTime(t *testing.T) {
 		}
 	}
 }
+
+func TestMessage_DeliveryIDIsTheGatewaysDeliveryIDProperty(t *testing.T) {
+	m := message{&azservicebus.ReceivedMessage{MessageID: "m1", ApplicationProperties: map[string]any{"delivery_id": "cloud_gateway:9f2c"}}}
+	if got := m.DeliveryID(); got != "cloud_gateway:9f2c" {
+		t.Errorf("DeliveryID = %q, want the delivery_id property", got)
+	}
+	// alert_id was the property's name before the gateways settled on delivery_id; it is not read.
+	for _, props := range []map[string]any{{"alert_id": "cloud_gateway:9f2c"}, nil} {
+		if got := (message{&azservicebus.ReceivedMessage{ApplicationProperties: props}}).DeliveryID(); got != "" {
+			t.Errorf("props %v: DeliveryID = %q, want empty", props, got)
+		}
+	}
+}

@@ -39,13 +39,13 @@ import (
 
 type fakeQueueMessage struct {
 	id, source, contentType string
-	alertID                 string
+	deliveryID              string
 	body                    []byte
 	receivedAt, enqueuedOn  time.Time
 }
 
 func (m fakeQueueMessage) ID() string            { return m.id }
-func (m fakeQueueMessage) AlertID() string       { return m.alertID }
+func (m fakeQueueMessage) DeliveryID() string    { return m.deliveryID }
 func (m fakeQueueMessage) Body() []byte          { return m.body }
 func (m fakeQueueMessage) ContentType() string   { return m.contentType }
 func (m fakeQueueMessage) Source() string        { return m.source }
@@ -678,22 +678,22 @@ func TestAlertConsumer_EachTierHasItsOwnIntakeTokensWhenBothAreConfigured(t *tes
 	}
 }
 
-// The gateway's alert id keys the stored message, so one request sent twice (a retry after a lost reply, even to the
+// The gateway's delivery id keys the stored message, so one request sent twice (a retry after a lost reply, even to the
 // other tier's queue, under a new queue message id) is stored once, and both deliveries are completed.
-func TestAlertConsumer_AGatewayAlertIDIsStoredOnceWhicheverQueueItCameThrough(t *testing.T) {
+func TestAlertConsumer_AGatewayDeliveryIDIsStoredOnceWhicheverQueueItCameThrough(t *testing.T) {
 	store := &fakeAlertStore{}
 	priority, standard := newFakeAlertQueue("priority-queue"), newFakeAlertQueue("standard-queue")
 	c := newTestConsumer(store, nil, nil, 1)
 
-	handleOne(t, c, priority, domain.AlertTierHigh, fakeQueueMessage{id: "m1", alertID: " cloud_gateway:9f2c ", source: "prometheus", body: []byte("{}")})
-	handleOne(t, c, standard, domain.AlertTierDefault, fakeQueueMessage{id: "m2", alertID: "cloud_gateway:9f2c", source: "prometheus", body: []byte("{}")})
+	handleOne(t, c, priority, domain.AlertTierHigh, fakeQueueMessage{id: "m1", deliveryID: " cloud_gateway:9f2c ", source: "prometheus", body: []byte("{}")})
+	handleOne(t, c, standard, domain.AlertTierDefault, fakeQueueMessage{id: "m2", deliveryID: "cloud_gateway:9f2c", source: "prometheus", body: []byte("{}")})
 
 	if len(store.inserts) != 1 {
 		t.Fatalf("inserts = %d, want the request stored once", len(store.inserts))
 	}
 	for _, r := range store.inserts[0] {
 		if r.MessageID != "cloud_gateway:9f2c" {
-			t.Errorf("message id = %q, want the gateway's alert id", r.MessageID)
+			t.Errorf("message id = %q, want the gateway's delivery id", r.MessageID)
 		}
 	}
 	if completed, _, _ := priority.snapshot(); !slices.Equal(completed, []string{"m1"}) {
@@ -704,15 +704,15 @@ func TestAlertConsumer_AGatewayAlertIDIsStoredOnceWhicheverQueueItCameThrough(t 
 	}
 }
 
-func TestAlertConsumer_KeysByQueueIDWithoutAUsableGatewayAlertID(t *testing.T) {
-	// An alert id with a "/" could equal another message's queue key, so it is not used as a key.
+func TestAlertConsumer_KeysByQueueIDWithoutAUsableGatewayDeliveryID(t *testing.T) {
+	// A delivery id with a "/" could equal another message's queue key, so it is not used as a key.
 	cases := map[string]string{"none": "", "blank": "   ", "too long": strings.Repeat("x", maxAlertMessageKey+1), "not text": "id\x00",
 		"a queue key's shape": "standard-queue/m9"}
-	for name, alertID := range cases {
+	for name, deliveryID := range cases {
 		t.Run(name, func(t *testing.T) {
 			store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
 			c := newTestConsumer(store, nil, nil, 1)
-			handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", alertID: alertID, source: "prometheus", body: []byte("{}")})
+			handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", deliveryID: deliveryID, source: "prometheus", body: []byte("{}")})
 			if len(store.inserts) != 1 || store.inserts[0][0].MessageID != "priority-queue/m1" {
 				t.Fatalf("inserts = %v, want the rows keyed priority-queue/m1", store.inserts)
 			}
@@ -736,7 +736,7 @@ func TestAlertConsumer_ARedeliveryReservesNoAlertIDs(t *testing.T) {
 	}
 }
 
-// A message stored under its queue key before the gateway sent alert ids, then delivered again with one (its completion
+// A message stored under its queue key before the gateway sent delivery ids, then delivered again with one (its completion
 // failed across the deploy), is found under its queue key: nothing is stored twice, and its alerts are published under
 // that key.
 func TestAlertConsumer_AMessageStoredUnderItsQueueKeyKeepsIt(t *testing.T) {
@@ -744,7 +744,7 @@ func TestAlertConsumer_AMessageStoredUnderItsQueueKeyKeepsIt(t *testing.T) {
 	outbox := &fakeOutbox{}
 	c, _, _ := newPublishingTestConsumer(store, outbox, &fakeAlertProducer{}, nil, nil, 1)
 
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", alertID: "cloud_gateway:9f2c", source: "prometheus", body: []byte("{}")})
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", deliveryID: "cloud_gateway:9f2c", source: "prometheus", body: []byte("{}")})
 
 	if len(store.inserts) != 0 || store.reserved != 0 {
 		t.Errorf("%d inserts, %d ids reserved; want the message found under its queue key and nothing stored", len(store.inserts), store.reserved)

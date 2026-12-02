@@ -21,7 +21,7 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 |---|---|
 | Any number of clouds and queues | Queues are configuration per tier and cloud; one adapter per provider type (`internal/alertqueue`) |
 | Priority before standard | The consumer's free worker takes a priority message first and publishes its alerts as soon as they commit; the sweep takes priority rows first too |
-| Never lose an alert | ACK only after the rows commit AND `alert.created` is published; dedup on `(message_id, message_index)`, the message id being the gateway's `alert_id` when it sent one; the row is the outbox and a sweep publishes what was missed or left undecided; claims on a lease; retries, then FAILED |
+| Never lose an alert | ACK only after the rows commit AND `alert.created` is published; dedup on `(message_id, message_index)`, the message id being the gateway's `delivery_id` when it sent one; the row is the outbox and a sweep publishes what was missed or left undecided; claims on a lease; retries, then FAILED |
 | Raw body kept | `sre_alert.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
 | One incident : many alerts | `sre_alert.incident_id`; an open incident of the fingerprint created within `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (10 min) takes later alerts, each with a work note (or rolled up, when an interval is set) |
 | A problem that comes back | A re-fire within `ALERT_RELATED_INCIDENT_WINDOW` (2 min) of a resolve opens a new incident linked to the resolved one (`parent_incident_id`); it pages, nothing is reopened |
@@ -116,10 +116,10 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - The breaker is per replica; each replica finds the outage on its own.
 - A redelivered message whose alerts were already published (a lost ACK) publishes them again; the processor skips
   an event for an alert it already decided.
-- A message is stored once per gateway `alert_id` (its `alert_id` property, no `/`), whichever queue or cloud it came
+- A message is stored once per gateway `delivery_id` (its `delivery_id` property, no `/`), whichever queue or cloud it came
   through, so a request the gateway sent twice raises one incident; a message without one is stored once per
   `<queue>/<message id>`, which always has a `/`, so the two keys never collide. A redelivery is checked for first,
-  under both keys (one stored before the gateway sent alert ids keeps its queue key), so it reserves no new ALT
+  under both keys (one stored before the gateway sent delivery ids keeps its queue key), so it reserves no new ALT
   numbers; two deliveries at the same moment can still both reserve, leaving a gap.
 - The processor joins its consumer group only once the topic exists. kafka-go assigns a member that joins while the
   topic is missing no partitions, and its partition watcher does not rebalance once the topic appears, so the
