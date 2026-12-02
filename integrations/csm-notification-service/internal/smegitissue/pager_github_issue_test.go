@@ -133,3 +133,52 @@ func TestGitHubIssue_NoCaseNoTeamIsOnlyLogged(t *testing.T) {
 		t.Fatalf("notes: %v", ent.notes)
 	}
 }
+
+// Scenario: the GitHub event has no product and the team has only
+// product-specific leads, so nobody is called; the case's event for the same
+// issue then names Product B: its lead is called (the first event did not
+// block the schedule).
+func TestGitHubIssue_NobodyFirstDoesNotBlockALaterSchedule(t *testing.T) {
+	ent := &fakeEntity{saved: strings.Replace(savedJSON,
+		`{"name":"Lead All","email":"all@example.com","products":[]},`, ``, 1)}
+	caller := &sayingCaller{}
+	p, _, clk := setupWith(t, ent, caller)
+	ctx := context.Background()
+	if err := p.HandleOpened(ctx, noCaseP0()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.HandleOpened(ctx, p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 31*time.Minute)
+	if len(caller.said) != 3 {
+		t.Fatalf("calls = %d, want the Product B lead called every round", len(caller.said))
+	}
+}
+
+// Scenario: the GitHub event came first and scheduled the all-products lead;
+// the case's event names Product B, which has a lead of its own: the rounds
+// from then on call the Product B lead, and the case's note names them.
+func TestGitHubIssue_AdoptedCaseCallsItsProductsLead(t *testing.T) {
+	ent := &fakeEntity{saved: savedJSON}
+	p, _, clk := setupWith(t, ent, &sayingCaller{})
+	ctx := context.Background()
+	if err := p.HandleOpened(ctx, noCaseP0()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.HandleOpened(ctx, p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ent.notes) != 1 || !strings.Contains(ent.notes[0], "Lead B") || strings.Contains(ent.notes[0], "Lead All") {
+		t.Fatalf("adoption note %v", ent.notes)
+	}
+	advance(t, p, clk, 31*time.Minute)
+	for i, d := range ent.dialed {
+		if len(d) != 1 || d[0] != "b@example.com" {
+			t.Fatalf("round %d dialed %v, want the Product B lead", i+1, d)
+		}
+	}
+	if len(ent.dialed) != 3 {
+		t.Fatalf("rounds dialed %d, want 3", len(ent.dialed))
+	}
+}

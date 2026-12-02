@@ -66,9 +66,10 @@ type ghUser struct {
 }
 
 type ghIssue struct {
-	State     string   `json:"state"`
-	User      ghUser   `json:"user"`
-	Assignees []ghUser `json:"assignees"`
+	State     string    `json:"state"`
+	User      ghUser    `json:"user"`
+	Assignees []ghUser  `json:"assignees"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type ghComment struct {
@@ -128,12 +129,20 @@ func (g *GitHubClient) Check(ctx context.Context, repository string, number int,
 	if len(issue.Assignees) == 0 {
 		return IssueStatus{}, nil
 	}
+	// Comments count from when the issue was created, not from when the
+	// calls were scheduled: an issue given the P0 label later may already be
+	// assigned and commented on, and that takes it just the same. since is
+	// the fallback when GitHub gives no creation time.
+	from := since
+	if !issue.CreatedAt.IsZero() {
+		from = issue.CreatedAt
+	}
 	// GitHub gives at most 100 comments a page, oldest first: the person who
 	// took the issue can be on a later page, behind bots and the author, so
 	// the pages are read until one counts or they run out.
 	for page := 1; page <= ghMaxCommentPages; page++ {
 		q := url.Values{}
-		q.Set("since", since.UTC().Format(time.RFC3339))
+		q.Set("since", from.UTC().Format(time.RFC3339))
 		q.Set("per_page", strconv.Itoa(ghCommentsPerPage))
 		q.Set("page", strconv.Itoa(page))
 		var comments []ghComment

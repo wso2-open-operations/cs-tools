@@ -80,7 +80,12 @@ const (
 	// casePrefix holds the case a schedule adopted after it started: an issue
 	// seen on GitHub is called before (or without) its case's own event, and
 	// when that event comes the notes go on the case from then on.
-	casePrefix   = "smegi:case:"
+	casePrefix = "smegi:case:"
+	// nonePrefix marks that the "nobody is called" note was written for an
+	// issue and case, so it is written once. It is not the schedule's marker:
+	// a later event for the same issue that does find someone to call (one
+	// carrying a product, say) still schedules the calls.
+	nonePrefix   = "smegi:none:"
 	pageTTL      = 7 * 24 * time.Hour
 	stateTTL     = 48 * time.Hour
 	tickBatch    = 50
@@ -242,8 +247,8 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		l.Leads = leadsFor(ev.ProductName, all, prods)
 	}
 	if !found || len(l.Leads) == 0 {
-		// Nobody to call: the note is written once per issue.
-		first, err := p.rdb.SetNX(ctx, pagePrefix+id, "1", pageTTL).Result()
+		// Nobody to call: the note is written once per issue and case.
+		first, err := p.rdb.SetNX(ctx, nonePrefix+id+"|"+ev.CaseID, "1", pageTTL).Result()
 		if err != nil {
 			return fmt.Errorf("sme git issue: claim the issue: %w", err)
 		}
@@ -273,7 +278,7 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	if scheduled == 0 {
 		slog.InfoContext(ctx, "sme git issue: already scheduled for this issue; ignoring the repeat", logAttrs...)
 		if ev.CaseID != "" {
-			return p.adoptCase(ctx, id, ev)
+			return p.adoptCase(ctx, id, ev, l.Leads)
 		}
 		return nil
 	}
@@ -342,7 +347,7 @@ func (p *Pager) saveState(ctx context.Context, l ladder) error {
 // GitHub first) the case of a later event for the same issue: the first case
 // to come is kept, and it gets the "scheduled" note now and the summary at
 // the end. A schedule that already has a case, or has ended, is left alone.
-func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIssueOpenedPayload) error {
+func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIssueOpenedPayload, leads []lead) error {
 	raw, err := p.rdb.Get(ctx, statePrefix+id).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return nil
@@ -354,11 +359,19 @@ func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIs
 	if err := json.Unmarshal(raw, &l); err != nil || l.CaseID != "" {
 		return nil
 	}
-	link, err := json.Marshal(caseLink{CaseID: ev.CaseID, CaseNumber: ev.CaseNumber})
+	// The case names the product, so its leads are the ones to call: the
+	// GitHub event had none and called the all-products leads. A product
+	// with no lead of its own keeps the schedule's leads.
+	link := caseLink{CaseID: ev.CaseID, CaseNumber: ev.CaseNumber}
+	if strings.TrimSpace(ev.ProductName) != "" && len(leads) > 0 {
+		link.Leads = leads
+		l.Leads = leads
+	}
+	raw, err = json.Marshal(link)
 	if err != nil {
 		return err
 	}
-	first, err := p.rdb.SetNX(ctx, casePrefix+id, link, stateTTL).Result()
+	first, err := p.rdb.SetNX(ctx, casePrefix+id, raw, stateTTL).Result()
 	if err != nil {
 		return fmt.Errorf("sme git issue: adopt the case: %w", err)
 	}
@@ -371,10 +384,12 @@ func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIs
 	return nil
 }
 
-// caseLink is the case a schedule adopted (casePrefix).
+// caseLink is the case a schedule adopted (casePrefix), and the leads its
+// product picks when that differs from the GitHub event's choice.
 type caseLink struct {
 	CaseID     string `json:"caseId"`
 	CaseNumber string `json:"caseNumber"`
+	Leads      []lead `json:"leads,omitempty"`
 }
 
 // withAdoptedCase fills in the case a schedule adopted after it started.
@@ -389,6 +404,9 @@ func (p *Pager) withAdoptedCase(ctx context.Context, l *ladder) {
 	var c caseLink
 	if json.Unmarshal(raw, &c) == nil {
 		l.CaseID, l.CaseNumber = c.CaseID, c.CaseNumber
+		if len(c.Leads) > 0 {
+			l.Leads = c.Leads
+		}
 	}
 }
 

@@ -183,7 +183,8 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
 - **Stop check** (`GitHubClient` against api.github.com; `SME_GIT_ISSUE_GITHUB_TOKEN`, a read-only token
   with Issues: read, is the flow's only setting) every `observe.checkEvery` (1 min): closed stops it; so
   does an assignee plus a comment since the issue was opened by a `User` that is not the issue's author and
-  not a `[bot]`. Every comment page is read (100 a page, at most 30) until one counts: the person can
+  not a `[bot]`. Comments are read from the issue's creation on GitHub (`created_at`), not from when
+  the calls were scheduled: an issue labelled P0 later may already be taken. Every comment page is read (100 a page, at most 30) until one counts: the person can
   be behind a page of bots. There is no list of ignored logins: if a service account registered as a normal user
   starts commenting on these issues, add the rule to the flow file, not an env var. **The issue is
   filed by the engineering service's identity, so "not the author" excludes that filing identity, not the
@@ -199,7 +200,10 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   and nothing is written anywhere but the log lines. If the case's event comes later for the same
   issue, it is a repeat for scheduling, but the schedule adopts that case (`smegi:case:<id>`, first one
   wins): the case gets an "already scheduled" note at once and the end summary later
-  (`pager_github_issue_test.go`).
+  (`pager_github_issue_test.go`). When the case names a product with leads of its own, those leads
+  replace the GitHub event's all-products choice from the next round (stored with the adopted case).
+  A "nobody is called" outcome marks only its note (`smegi:none:<id>|<case>`), never the schedule's
+  `smegi:page:` marker, so a later event that does find a lead still schedules the calls.
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged
   by `errAttrs` (an upstream's status, else the error's kind), never its text: the number lookup's
   transport error carries the leads' emails in its URL, and Twilio's or entity-service's answer can name

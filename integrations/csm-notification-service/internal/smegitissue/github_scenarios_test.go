@@ -34,6 +34,7 @@ type fakeGitHub struct {
 	state     string
 	author    string
 	assignees string
+	createdAt string // "" sends no created_at
 	comments  string
 	pages     []string // when set, the comments by page (page=1 is pages[0]); past the end, []
 	status    int      // non-zero: answer every request with it
@@ -64,7 +65,11 @@ func (f *fakeGitHub) start(t *testing.T) *httptest.Server {
 		case strings.HasSuffix(r.URL.Path, "/comments"):
 			fmt.Fprint(w, f.comments)
 		default:
-			fmt.Fprintf(w, `{"state":%q,"user":{"login":%q,"type":"User"},"assignees":%s}`, f.state, f.author, f.assignees)
+			created := ""
+			if f.createdAt != "" {
+				created = fmt.Sprintf(`,"created_at":%q`, f.createdAt)
+			}
+			fmt.Fprintf(w, `{"state":%q,"user":{"login":%q,"type":"User"},"assignees":%s%s}`, f.state, f.author, f.assignees, created)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -206,5 +211,22 @@ func TestGitHubScenario_StopsAtAShortPage(t *testing.T) {
 	st, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
 	if err != nil || st.Taken || len(gh.queries) != 2 {
 		t.Fatalf("status %+v, %v, queries %v", st, err, gh.queries)
+	}
+}
+
+// Scenario: the issue was assigned and commented on before it was given P0
+// (the calls are timed from the label): comments are read from the issue's
+// creation, so that earlier comment counts and the issue is taken.
+func TestGitHubScenario_CommentsFromTheIssuesCreation(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.assignees = `[{"login":"sme-person","type":"User"}]`
+	gh.createdAt = "2026-11-30T08:00:00Z"
+	gh.comments = `[{"user":{"login":"sme-person","type":"User"}}]`
+	st, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
+	if err != nil || !st.Taken {
+		t.Fatalf("status %+v, %v", st, err)
+	}
+	if want := "since=2026-11-30T08%3A00%3A00Z"; !strings.Contains(gh.queries[1], want) {
+		t.Fatalf("comment query %q, want %s (the issue's creation, not the schedule)", gh.queries[1], want)
 	}
 }
