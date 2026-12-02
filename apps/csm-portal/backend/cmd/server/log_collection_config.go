@@ -18,7 +18,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -42,7 +41,7 @@ func loadLogCollectionConfig(getenv func(string) string) (cfg handler.LogCollect
 	ownerAndRepo := strings.TrimSpace(getenv("LOG_COLLECTION_REPO"))
 	owner, repo, hasSlash := strings.Cut(ownerAndRepo, "/")
 	if !hasSlash || !githubNamePattern.MatchString(owner) || !githubNamePattern.MatchString(repo) {
-		return handler.LogCollectionConfig{}, false, fmt.Errorf("LOG_COLLECTION_REPO must be owner/repo, got %q", ownerAndRepo)
+		return handler.LogCollectionConfig{}, false, errors.New("LOG_COLLECTION_REPO must be owner/repo")
 	}
 	return handler.LogCollectionConfig{
 		CatalogItemID: itemID,

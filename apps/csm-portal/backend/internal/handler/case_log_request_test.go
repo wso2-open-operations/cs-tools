@@ -126,7 +126,10 @@ func newLogCollectionTest(t *testing.T, disp *mockPipelineDispatcher, createErr 
 			}
 			return []byte(testLogCreateResponse), nil
 		},
-		createCaseCommentFn: func(_ context.Context, caseID string, body []byte) ([]byte, error) {
+		createCaseCommentFn: func(ctx context.Context, caseID string, body []byte) ([]byte, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			var note struct{ Type, Content string }
 			if err := json.Unmarshal(body, &note); err != nil || note.Type != "work_note" || caseID != testLogCaseID {
 				t.Errorf("work note = %s on case %s, want a work_note on %s", body, caseID, testLogCaseID)
@@ -151,7 +154,9 @@ func (lt *logCollectionTest) create(t *testing.T, body string) *httptest.Respons
 	lt.h.CreateCase(w, r)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	lt.h.WaitForLogCollection(ctx)
+	if !lt.h.WaitForLogCollection(ctx) {
+		t.Fatal("the background start did not finish")
+	}
 	return w
 }
 
@@ -203,13 +208,25 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		r := withUser(httptest.NewRequest(http.MethodPost, "/cases", strings.NewReader(logRequestBody(testLogItemID, completeLogRequestAnswers()))).WithContext(ctx))
 		w := httptest.NewRecorder()
 
-		lt.h.CreateCase(w, r) // returns while the dispatch is still held
+		answered := make(chan struct{})
+		go func() {
+			lt.h.CreateCase(w, r)
+			close(answered)
+		}()
+		select {
+		case <-answered:
+		case <-time.After(5 * time.Second):
+			close(disp.release)
+			t.Fatal("CreateCase waited for the dispatch")
+		}
 		assertStatus(t, w, http.StatusCreated)
 		cancelRequest()
 		close(disp.release)
 		waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		lt.h.WaitForLogCollection(waitCtx)
+		if !lt.h.WaitForLogCollection(waitCtx) {
+			t.Fatal("the background start did not finish")
+		}
 
 		if len(disp.calls) != 1 || disp.calls[0].ctxErr != nil {
 			t.Fatalf("calls = %+v, want one with a live context", disp.calls)
@@ -280,11 +297,36 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		w := lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
 
 		assertStatus(t, w, http.StatusCreated)
-		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "could not be started (the Engineering Entity Service answered 403)") {
-			t.Errorf("work notes = %q", lt.notes)
+		if len(lt.notes) != 1 {
+			t.Fatalf("work notes = %q, want one", lt.notes)
+		}
+		if !strings.Contains(lt.notes[0], "could not be started (the Engineering Entity Service answered 403)") {
+			t.Errorf("work note = %q", lt.notes[0])
 		}
 		if strings.Contains(lt.notes[0], "token detail") {
 			t.Error("the work note carries the upstream response body")
+		}
+	})
+
+	t.Run("matches the catalog item id in any case", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		lt.create(t, logRequestBody(strings.ToUpper(testLogItemID), completeLogRequestAnswers()))
+
+		if len(lt.disp.calls) != 1 {
+			t.Errorf("dispatch calls = %d, want 1", len(lt.disp.calls))
+		}
+	})
+
+	t.Run("notes the failure even after the start deadline has passed", func(t *testing.T) {
+		prev := logCollectionStartTimeout
+		logCollectionStartTimeout = time.Nanosecond
+		t.Cleanup(func() { logCollectionStartTimeout = prev })
+		unavailable := &apierror.Error{StatusCode: http.StatusServiceUnavailable}
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{errs: []error{unavailable, unavailable, unavailable}}, nil)
+		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
+
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "could not be started") {
+			t.Errorf("work notes = %q, want the failure note", lt.notes)
 		}
 	})
 }
