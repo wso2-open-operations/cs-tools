@@ -2197,6 +2197,33 @@ gap ("with servicenow data source all are shown").
   name. The rest of the plain-field bundle (Subject/Description/
   DeploymentID/DeployedProductID/RelatedCaseID) writes no activity entry.
 
+- **Both `CaseGithubIssueService` implementations** (`case_github_issue_service.go`
+  native, `sn_case_github_issue_service.go` proxy) publish `case.github_issue_created`
+  via the shared `publishCaseGithubIssueCreated` (`case_github_issue_event.go`) once
+  a **P0** issue is filed **and the case is linked to it**, keyed by the case id, on
+  the shared case topic. **P0 only, by product decision** (`isP0GithubIssuePriority`:
+  the `priorityLevel` label the portal sends, `Priority/Immediate(P0)`, matched on
+  its `P0` marker): the event is the trigger for calling the product's on-duty
+  engineer, and only an immediate-attention issue warrants a call, so P1..P3 and a
+  Patch (no priority) publish nothing. csm-notification-service owns the reaction:
+  its product-internal page calls L1, L2 and L3 of the INTERNAL-family team whose
+  key is the issue's repository name (see that service's `CLAUDE.md`, "The
+  product-internal page"); wired, but off until its `internal.enabled` is set.
+  Published only when the link write changed a row (`SetCaseGithubIssueNumber`'s
+  bool). A write that changed nothing is read back: a case that already carried
+  the number announces nothing and the request succeeds; a case that vanished in
+  between is the orphaned-issue error again, naming the issue. Payload (`events.CaseGithubIssueCreatedPayload`): case id/number/WSO2 id/
+  title/type, severity (uppercase, as `case.acknowledged`), product and CRE team
+  (`caseProductName`/`caseTeamName`), project and account ids, the issue's url/
+  number/`owner/repo`, the filing reason and labels, and the filer's email from
+  the request identity (`""` for a machine caller). Taken from the `GetCaseByID`
+  read the state gate already did, no second read. Best effort, 5s timeout
+  (`publishCaseGithubIssueCreatedTimeout`), never fails the request: the issue
+  exists by then and a retry would file a duplicate. An orphaned issue (filed,
+  link write failed) publishes nothing. A nil publisher (no Event Hub) skips it.
+  Deploy csm-notification-service with the type first: on the case topic an
+  unknown type is retried and dead-lettered.
+
 Every helper above runs **synchronously** (not detached/async the way
 `apps/csm-portal/backend`'s own `internal/handler/cases.go` `publishAsync`
 is), each bounded by its own 5s `context.WithTimeout`

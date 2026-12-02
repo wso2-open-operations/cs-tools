@@ -65,11 +65,16 @@ type caseGithubIssueService struct {
 	repo    caseGithubIssueRepo
 	caseSvc caseStateReader
 	labels  GithubLabels
+	// publisher announces the filed issue (case.github_issue_created); nil
+	// publishes nothing. See publishCaseGithubIssueCreated.
+	publisher caseGithubIssuePublisher
 }
 
-// NewCaseGithubIssueService constructs the native implementation.
-func NewCaseGithubIssueService(gh githubIssueCreator, repo caseGithubIssueRepo, caseSvc caseStateReader, labels GithubLabels) CaseGithubIssueService {
-	return &caseGithubIssueService{gh: gh, repo: repo, caseSvc: caseSvc, labels: labels}
+// NewCaseGithubIssueService constructs the native implementation. publisher
+// may be nil (no Event Hub configured): the issue is still filed and linked,
+// only the case.github_issue_created event is skipped.
+func NewCaseGithubIssueService(gh githubIssueCreator, repo caseGithubIssueRepo, caseSvc caseStateReader, labels GithubLabels, publisher caseGithubIssuePublisher) CaseGithubIssueService {
+	return &caseGithubIssueService{gh: gh, repo: repo, caseSvc: caseSvc, labels: labels, publisher: publisher}
 }
 
 // CreateCaseGithubIssue implements CaseGithubIssueService.
@@ -114,7 +119,8 @@ func (s *caseGithubIssueService) CreateCaseGithubIssue(ctx context.Context, req 
 	// Not retried inline: the write is a single UPDATE by primary key, so a
 	// failure here is the database being unreachable rather than contention,
 	// and an immediate retry against an unreachable database buys nothing.
-	if _, err := s.repo.SetCaseGithubIssueNumber(ctx, req.CaseID, issue.Number); err != nil {
+	linked, err := s.repo.SetCaseGithubIssueNumber(ctx, req.CaseID, issue.Number)
+	if err != nil {
 		slog.ErrorContext(ctx, "github: issue filed but the case could not be linked",
 			"caseId", req.CaseID, "issueNumber", issue.Number, "issueUrl", issue.HTMLURL, "err", err)
 		return domain.CreateCaseGithubIssueResponse{}, fmt.Errorf(
@@ -123,13 +129,37 @@ func (s *caseGithubIssueService) CreateCaseGithubIssue(ctx context.Context, req 
 			issue.HTMLURL, issue.Number, err)
 	}
 
+	detail := domain.CaseGithubIssueDetail{
+		URL:    issue.HTMLURL,
+		Number: issue.Number,
+		Repo:   owner + "/" + repoName,
+	}
+	// Only once the case is linked: a consumer paging someone about the
+	// issue must find it from the case. A write that changed no row means
+	// one of two things, and they are told apart by reading the case again:
+	// it already pointed at this very issue (nothing to announce, the
+	// request still succeeded), or it vanished between the read above and
+	// the UPDATE, which leaves the issue orphaned exactly as a failed write
+	// does and is reported the same way, with the issue named.
+	switch {
+	case linked:
+		publishCaseGithubIssueCreated(ctx, s.publisher, caseView, req, detail)
+	default:
+		if _, err := s.caseSvc.GetCaseByID(ctx, req.CaseID); err != nil {
+			slog.ErrorContext(ctx, "github: issue filed but the case is gone, so it could not be linked",
+				"caseId", req.CaseID, "issueNumber", issue.Number, "issueUrl", issue.HTMLURL, "err", err)
+			return domain.CreateCaseGithubIssueResponse{}, fmt.Errorf(
+				"GitHub issue %s (#%d) was created but the case could not be linked to it; "+
+					"link it before filing another, or a duplicate issue will be created: %w",
+				issue.HTMLURL, issue.Number, err)
+		}
+		slog.InfoContext(ctx, "github: the case already pointed at this issue; case.github_issue_created not published",
+			"caseId", req.CaseID, "issueNumber", issue.Number)
+	}
+
 	return domain.CreateCaseGithubIssueResponse{
 		Message: "GitHub issue created successfully",
-		Issue: domain.CaseGithubIssueDetail{
-			URL:    issue.HTMLURL,
-			Number: issue.Number,
-			Repo:   owner + "/" + repoName,
-		},
+		Issue:   detail,
 	}, nil
 }
 

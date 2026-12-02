@@ -177,6 +177,9 @@ func (e *Engine) acknowledger(ctx context.Context, t Trigger) string {
 // cardRooms is where a plan's rung cards go -- the same choice place makes --
 // and so where its stopped reply goes.
 func (e *Engine) cardRooms(plan Plan) []chatNotifier {
+	if plan.Trigger.Routing.Ladder == LadderInternal {
+		return nil
+	}
 	notifiers := withChannel(e.notifiersFor(plan), e.cfg.Channel, e.channelFor(plan.Trigger))
 	if plan.Trigger.Routing.Ladder == LadderSME {
 		notifiers = e.smeNotifiersFor(plan.Trigger.Routing.SMETeam)
@@ -198,6 +201,8 @@ func chainLabel(t Trigger) string {
 	switch t.Routing.Ladder {
 	case LadderSME:
 		return smeTeamLabel(t.Routing.SMETeam) + " SME"
+	case LadderInternal:
+		return smeTeamLabel(t.Routing.InternalTeam) + " internal"
 	case LadderSRE:
 		if c := t.Routing.SREChain(); c != "" {
 			return c
