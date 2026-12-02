@@ -199,7 +199,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
           )}
         </MetaGrid>
         {request.reason && (
-          <MetaCell label="Reason for the request">
+          <MetaCell label={request.type === "upgrade_organization" ? "Note" : "Reason for the request"}>
             <Box component="span" sx={{ whiteSpace: "pre-wrap" }}>
               {request.reason}
             </Box>

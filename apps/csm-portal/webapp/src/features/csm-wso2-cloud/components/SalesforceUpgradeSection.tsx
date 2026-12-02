@@ -13,10 +13,27 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import { Alert, Box, Button, MenuItem, Skeleton, TextField, Typography } from "@wso2/oxygen-ui";
+import {
+  Alert,
+  Box,
+  Button,
+  FormControl,
+  FormControlLabel,
+  FormLabel,
+  MenuItem,
+  Radio,
+  RadioGroup,
+  Skeleton,
+  TextField,
+  Typography,
+} from "@wso2/oxygen-ui";
 import type { JSX } from "react";
 import { SALESFORCE_ACCOUNT_ID_PATTERN } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
-import { type CloudSalesforceAccount, type CloudSalesforceStatus } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import {
+  type CloudSalesforceAccount,
+  type CloudSalesforceStatus,
+  type CloudUpgradeKind,
+} from "@features/csm-wso2-cloud/types/wso2Cloud";
 import {
   customerUpgradeAccount,
   projectLabel,
@@ -30,6 +47,9 @@ export interface SalesforceUpgradeSectionProps {
   /** True when Salesforce is not connected (only an internal upgrade can be raised). */
   notConnected: boolean;
   statusFailed: boolean;
+  /** The kind chosen when the organisation's own account has no active subscription; unused otherwise. */
+  kind: CloudUpgradeKind | undefined;
+  onKindChange: (kind: CloudUpgradeKind) => void;
   /** The account a customer upgrade uses: the organisation's own, else the one checked, when it has an active subscription. */
   customerAccount: CloudSalesforceAccount | undefined;
   /** The account ID typed in when the organisation's own account has no active subscription. */
@@ -64,8 +84,8 @@ function RecordSummary({ status }: { status: CloudSalesforceStatus }): JSX.Eleme
         : `This organization is in Salesforce under ${accountName(account)}, which has no active subscription`;
     return (
       <Alert severity="info" variant="outlined">
-        {why}. If the customer has another Salesforce account, enter its ID and check it: an account with an active
-        subscription makes this a customer upgrade. Otherwise this is an internal upgrade.
+        {why}. For a customer upgrade, enter the customer&apos;s Salesforce account ID and check it: it needs an
+        active subscription. Otherwise raise an internal upgrade.
       </Alert>
     );
   }
@@ -83,19 +103,20 @@ function RecordSummary({ status }: { status: CloudSalesforceStatus }): JSX.Eleme
 /** The result of checking an account ID. */
 function CheckResult({ checked }: { checked: CloudSalesforceAccount | null }): JSX.Element {
   if (checked === null) {
-    return <Alert severity="warning">Salesforce has no account with this ID, so this is an internal upgrade.</Alert>;
+    return <Alert severity="error">Salesforce has no account with this ID.</Alert>;
   }
   if (!checked.hasActiveSubscription) {
     return (
-      <Alert severity="warning">
-        {accountName(checked)} has no active subscription, so this is an internal upgrade.
+      <Alert severity="error">
+        {accountName(checked)} has no active subscription. A customer upgrade needs one: ask the account manager to
+        set it up in Salesforce, or raise an internal upgrade.
       </Alert>
     );
   }
   return (
     <Alert severity="success" variant="outlined">
       <Typography variant="body2">
-        {accountName(checked)} has an active subscription, so this is a customer upgrade.
+        {accountName(checked)} has an active subscription.
       </Typography>
       <ActiveOpportunities account={checked} />
     </Alert>
@@ -204,15 +225,15 @@ function ProjectPicker(props: {
 }
 
 /**
- * The Salesforce half of an upgrade, with no choice of kind. An organisation
- * under a Salesforce account with an active subscription is a customer
- * upgrade, linked to that account and one of its projects once applied. When
- * its own account has none (the organisation may sit under a default account
- * while the customer pays through another), the customer's account ID can be
- * entered and checked: one with an active subscription makes it a customer
- * upgrade, else it is an internal upgrade, which never touches Salesforce.
- * The backend checks the account again when the request is raised and when
- * it is approved, so this is guidance, not the gate.
+ * The Salesforce half of an upgrade. An organisation under a Salesforce
+ * account with an active subscription is a customer upgrade, with no choice,
+ * linked to that account and one of its projects once applied. When its own
+ * account has none (the organisation may sit under a default account while
+ * the customer pays through another), the kind is chosen: a customer upgrade
+ * needs the customer's account ID entered and checked (one with an active
+ * subscription); an internal upgrade needs nothing and never touches
+ * Salesforce. The backend checks the account again when the request is raised
+ * and when it is approved, so this is guidance, not the gate.
  */
 export default function SalesforceUpgradeSection(props: SalesforceUpgradeSectionProps): JSX.Element {
   const { status, statusLoading, notConnected, statusFailed } = props;
@@ -229,14 +250,37 @@ export default function SalesforceUpgradeSection(props: SalesforceUpgradeSection
         </Alert>
       ) : statusFailed ? (
         <Alert severity="warning" variant="outlined">
-          Could not read this organization&apos;s Salesforce record. Enter the customer&apos;s Salesforce account ID
-          and check it for a customer upgrade; otherwise this is an internal upgrade.
+          Could not read this organization&apos;s Salesforce record. For a customer upgrade, enter the customer&apos;s
+          Salesforce account ID and check it.
         </Alert>
       ) : status ? (
         <RecordSummary status={status} />
       ) : null}
 
-      {!statusLoading && !notConnected && !ownAccount && <AccountCheck {...props} />}
+      {!statusLoading && !ownAccount && (
+        <FormControl required>
+          <FormLabel id="upgrade-kind-label">Upgrade kind</FormLabel>
+          <RadioGroup
+            aria-labelledby="upgrade-kind-label"
+            value={props.kind ?? ""}
+            onChange={(e) => props.onKindChange(e.target.value as CloudUpgradeKind)}
+          >
+            <FormControlLabel
+              value="customer"
+              disabled={notConnected}
+              control={<Radio size="small" />}
+              label="Customer upgrade: the customer's Salesforce account, with an active subscription"
+            />
+            <FormControlLabel
+              value="internal"
+              control={<Radio size="small" />}
+              label="Internal upgrade: Salesforce is not checked or changed"
+            />
+          </RadioGroup>
+        </FormControl>
+      )}
+
+      {!statusLoading && !ownAccount && props.kind === "customer" && <AccountCheck {...props} />}
 
       {account && (
         <ProjectPicker

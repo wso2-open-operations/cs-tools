@@ -72,16 +72,15 @@ function errorStatus(error: unknown): number | undefined {
  * organisation is in. It is prefilled from the organisation's Salesforce record
  * when it has one, and preselected when this environment has a single region.
  *
- * The kind is not chosen: an organisation under a Salesforce account with an
- * active subscription is a customer upgrade, any other an internal one. The
- * org page's Upgrade button checks the subscription and opens this page with
- * the kind it found (`upgradeKind` in the navigation state), used until the
- * record is read here. The Salesforce section shows what was found and, for a
- * customer upgrade, the project to link. When the organisation's own account
- * has no active subscription (it may sit under a default account while the
- * customer pays through another), the customer's account ID can be entered
- * and checked instead. Once applied, the backend links the organisation to
- * that account and project in Salesforce.
+ * An organisation under a Salesforce account with an active subscription is a
+ * customer upgrade, with no choice. The org page's Upgrade button checks the
+ * subscription and opens this page with the kind it found (`upgradeKind` in
+ * the navigation state), used until the record is read here. When the
+ * organisation's own account has none (it may sit under a default account
+ * while the customer pays through another), the kind is chosen: a customer
+ * upgrade enters and checks the customer's account ID, an internal one needs
+ * nothing. Once applied, the backend links the organisation to that account
+ * and project in Salesforce.
  */
 export default function CloudOrganizationUpgradePage(): JSX.Element {
   const { organizationId } = useParams<{ organizationId: string }>();
@@ -131,6 +130,8 @@ function UpgradeForm({
   const regions = useGetCloudRegions();
   const plans = useGetCloudPlans();
   const [subscriptionId, setSubscriptionId] = useState("");
+  // Sent as the request's reason: WSO2 Cloud gets it in the plan change's notes.
+  const [note, setNote] = useState("");
   const [planCode, setPlanCode] = useState("");
 
   // Salesforce. Each choice is undefined until the user makes it, and reads
@@ -156,15 +157,20 @@ function UpgradeForm({
   // A customer upgrade uses the account the organisation is under, when its subscription is
   // active; else the customer's account entered and checked here, when its is.
   const ownAccount = customerUpgradeAccount(salesforce.data);
+  // Chosen only when the organisation's own account has no active subscription.
+  const [kindChoice, setKindChoice] = useState<CloudUpgradeKind>();
   const [accountInput, setAccountInput] = useState("");
   const [checkedId, setCheckedId] = useState<string>();
   const checkedAccount = useGetSalesforceAccount(ownAccount ? undefined : checkedId);
   const enteredAccount = checkedAccount.data?.hasActiveSubscription ? checkedAccount.data : undefined;
-  const customerAccount = ownAccount ?? enteredAccount;
-  // What Salesforce says once read (a record that cannot be read means internal unless an
-  // account is checked), else what the Upgrade button's check found.
-  const kind: CloudUpgradeKind | undefined =
-    salesforce.isSuccess || salesforce.isError ? (customerAccount ? "customer" : "internal") : checkedKind;
+  const customerAccount = ownAccount ?? (kindChoice === "customer" ? enteredAccount : undefined);
+  // Customer when the organisation's own account has a subscription, else what is chosen; until
+  // the record is read, what the Upgrade button's check found.
+  const kind: CloudUpgradeKind | undefined = ownAccount
+    ? "customer"
+    : salesforce.isSuccess || salesforce.isError
+      ? kindChoice
+      : checkedKind;
   // The project the organisation is linked to: its Salesforce record's project is fixed.
   const project = customerAccount
     ? pickUpgradeProject({
@@ -213,6 +219,7 @@ function UpgradeForm({
       {
         type: "upgrade_organization",
         target: { kind: "organization", id: org.id, label: org.handle },
+        reason: note,
         upgrade: {
           product: subscription.product,
           subscriptionId: subscription.id,
@@ -346,6 +353,16 @@ function UpgradeForm({
                 </MenuItem>
               ))}
             </TextField>
+            <TextField
+              size="small"
+              label="Note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              multiline
+              minRows={2}
+              helperText="Optional: a reference, such as the customer's email. Sent to WSO2 Cloud with this request's number."
+              slotProps={{ htmlInput: { maxLength: 2000 } }}
+            />
           </>
         )}
       </SectionCard>
@@ -356,6 +373,8 @@ function UpgradeForm({
           statusLoading={salesforce.isLoading}
           notConnected={salesforceNotConnected}
           statusFailed={salesforce.isError && !salesforceNotConnected}
+          kind={kindChoice}
+          onKindChange={setKindChoice}
           customerAccount={customerAccount}
           accountInput={accountInput}
           onAccountInputChange={(value) => {

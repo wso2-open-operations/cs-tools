@@ -1068,14 +1068,16 @@ sharing by link"); the webapp only shows them.
   `useCheckUpgradeKind` reads the org's Salesforce record afresh: under an account with an active subscription it is a
   customer upgrade, anything else (no record, no account, lapsed, Salesforce down) an internal one. The kind rides to
   the upgrade page as `upgradeKind` in the navigation state and is used until the page has read the record itself;
-  from then on Salesforce decides (a record that cannot be read means internal unless an account is checked). There is no choice of kind: a subscribed
-  org is always a customer upgrade. `SalesforceUpgradeSection` has no kind radio. When the org's own account has an
-  active subscription it is read-only (no account to type in). When it has none (mentor, 2026-12-01: an org is
-  created under a default account, while the account manager may have used another), it shows the account ID field
-  and Check (`useGetSalesforceAccount`): an account with an active subscription makes it a customer upgrade with that
-  account and its projects, anything else stays internal. Editing the ID drops the check. When the upgrade is applied,
-  entity-service moves the org's record to that account if the account it is under has no active subscription; under
-  one that has, the link fails (`ORG_OTHER_ACCOUNT`) until a person moves it in Salesforce.
+  from then on Salesforce decides. An org under an account with an active subscription is a customer upgrade with no
+  choice (read-only, no account to type in). When its own account has none (mentor, 2026-12-01: an org is created
+  under a default account, while the account manager may have used another), `SalesforceUpgradeSection` asks for the
+  kind, as the original form did: **Customer** shows the account ID field and Check (`useGetSalesforceAccount`; the
+  account needs an active subscription, and editing the ID drops the check), **Internal** needs nothing. Customer is
+  disabled when Salesforce is not connected. When the upgrade is applied, entity-service moves the org's record to
+  the checked account if the account it is under has no active subscription; under one that has, the link fails
+  (`ORG_OTHER_ACCOUNT`) until a person moves it in Salesforce. An optional **Note** (a reference such as the
+  customer's email) is sent as the request's `reason` and reaches WSO2 Cloud in the plan change's notes; there is no
+  billing period or customer email to set.
 - **A customer upgrade names a Salesforce project.** `SalesforceUpgradeSection` lists the account's projects
   (`projects` on the account) and sends the chosen one as `salesforceProjectId`; on approval the org is linked to it in
   Salesforce. `utils/salesforceProjects.ts` (`pickUpgradeProject`) decides the value: the project

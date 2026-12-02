@@ -65,6 +65,10 @@ async function choosePlan() {
 }
 
 
+async function chooseKind(kind: "Customer" | "Internal") {
+  fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${kind} upgrade`) }));
+}
+
 describe("CloudOrganizationUpgradePage", () => {
   beforeEach(() => {
     fakeCloudBackend.reset();
@@ -85,6 +89,7 @@ describe("CloudOrganizationUpgradePage", () => {
     expect(screen.queryByRole("combobox", { name: "Billing period" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: /Email the customer/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Reason" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Note" })).toBeInTheDocument();
     expect(await screen.findByText(/has an active subscription/)).toBeInTheDocument();
     expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
 
@@ -144,7 +149,8 @@ describe("CloudOrganizationUpgradePage", () => {
     renderPage();
     await choose("Subscription", /identity: identity-payg/);
     await choose("Enterprise plan", "Gold (identity-gold)");
-    await screen.findByText(/has no Salesforce record yet\. If the customer has another Salesforce account/);
+    await screen.findByText(/has no Salesforce record yet\. For a customer upgrade, enter/);
+    await chooseKind("Internal");
     fakeCloudBackend.plans = {};
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     expect(await screen.findByText("planCode is not one of the Enterprise plans configured for this product.")).toBeInTheDocument();
@@ -157,11 +163,16 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     fakeCloudBackend.reset();
   });
 
-  it("opens as an internal upgrade when the organisation has no Salesforce record", async () => {
+  it("asks for the kind when the organisation has no Salesforce record", async () => {
     renderPage({ upgradeKind: "internal" });
-    expect(await screen.findByText(/has no Salesforce record yet\. If the customer has another Salesforce account/)).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Salesforce project" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/has no Salesforce record yet\. For a customer upgrade, enter/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^Customer upgrade/ })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Internal upgrade/ })).not.toBeChecked();
+    expect(screen.queryByRole("textbox", { name: "Salesforce account ID" })).not.toBeInTheDocument();
     await choosePlan();
+    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeDisabled();
+    await chooseKind("Internal");
+    expect(screen.queryByRole("combobox", { name: "Salesforce project" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
   });
 
@@ -175,12 +186,23 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
 
   it("raises an internal upgrade without an account", async () => {
     renderPage({ upgradeKind: "internal" });
+    await chooseKind("Internal");
     await choosePlan();
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     expect(await screen.findByText("at /wso2-cloud/requests?tab=mine")).toBeInTheDocument();
     // An internal upgrade names its region too: the billing API of that region applies it.
     expect(fakeCloudBackend.requests[0]).toMatchObject({ upgradeKind: "internal", region: "us" });
     expect(fakeCloudBackend.requests[0].salesforceAccountId).toBeUndefined();
+  });
+
+  it("sends the optional note as the request's reason", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await chooseKind("Internal");
+    await choosePlan();
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: " Customer email of 1 Dec " } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    expect(await screen.findByText("at /wso2-cloud/requests?tab=mine")).toBeInTheDocument();
+    expect(fakeCloudBackend.requests[0]).toMatchObject({ reason: "Customer email of 1 Dec" });
   });
 
   it("opens as a customer upgrade with the account and region the organisation is under", async () => {
@@ -216,8 +238,9 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_LAPSED.id, region: "us" };
     renderPage({ upgradeKind: "internal" });
     expect(
-      await screen.findByText(/under Initech \(001000000000002AAA\), which has no active subscription\. If the customer has another Salesforce account/),
+      await screen.findByText(/under Initech \(001000000000002AAA\), which has no active subscription\. For a customer upgrade, enter/),
     ).toBeInTheDocument();
+    await chooseKind("Internal");
     await choosePlan();
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
   });
@@ -226,10 +249,11 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     // The organisation sits under a default account; the customer pays through another.
     fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_LAPSED.id, region: "us" };
     renderPage({ upgradeKind: "internal" });
-    await screen.findByText(/which has no active subscription\. If the customer has another Salesforce account/);
+    await screen.findByText(/which has no active subscription\. For a customer upgrade, enter/);
+    await chooseKind("Customer");
     fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: SF_ACTIVE.id } });
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
-    expect(await screen.findByText(/has an active subscription, so this is a customer upgrade/)).toBeInTheDocument();
+    expect(await screen.findByText("Acme Corp (001000000000001AAA) has an active subscription.")).toBeInTheDocument();
     expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
     await choosePlan();
     fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
@@ -241,43 +265,51 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     });
   });
 
-  it("stays an internal upgrade when the checked account has no active subscription", async () => {
+  it("cannot raise a customer upgrade with an account that has no active subscription", async () => {
     renderPage({ upgradeKind: "internal" });
     await screen.findByText(/has no Salesforce record yet/);
+    await chooseKind("Customer");
     fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: SF_LAPSED.id } });
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
-    expect(await screen.findByText(/Initech \(001000000000002AAA\) has no active subscription, so this is an internal upgrade/)).toBeInTheDocument();
+    expect(await screen.findByText(/Initech \(001000000000002AAA\) has no active subscription\. A customer upgrade needs one/)).toBeInTheDocument();
     await choosePlan();
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+    await chooseKind("Internal");
+    expect(screen.queryByRole("textbox", { name: "Salesforce account ID" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
   });
 
-  it("stays an internal upgrade when Salesforce has no account with the ID", async () => {
+  it("says when Salesforce has no account with the ID", async () => {
     renderPage({ upgradeKind: "internal" });
     await screen.findByText(/has no Salesforce record yet/);
+    await chooseKind("Customer");
     fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: "001000000000009AAA" } });
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
-    expect(await screen.findByText("Salesforce has no account with this ID, so this is an internal upgrade.")).toBeInTheDocument();
+    expect(await screen.findByText("Salesforce has no account with this ID.")).toBeInTheDocument();
   });
 
-  it("goes back to an internal upgrade when the checked ID is edited", async () => {
+  it("drops the check when the checked ID is edited", async () => {
     renderPage({ upgradeKind: "internal" });
     await screen.findByText(/has no Salesforce record yet/);
+    await chooseKind("Customer");
     const field = screen.getByRole("textbox", { name: "Salesforce account ID" });
     fireEvent.change(field, { target: { value: SF_ACTIVE.id } });
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
-    await screen.findByText(/so this is a customer upgrade/);
+    await screen.findByText(/has an active subscription\./);
     fireEvent.change(field, { target: { value: SF_ACTIVE.id.slice(0, 15) } });
-    expect(screen.queryByText(/so this is a customer upgrade/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/has an active subscription\./)).not.toBeInTheDocument();
     await choosePlan();
-    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
   });
 
-  it("follows the record when the subscription lapsed after the Upgrade button's check", async () => {
+  it("asks for the kind when the subscription lapsed after the Upgrade button's check", async () => {
     // The button found a customer, but the subscription lapsed before the page read the record.
     fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_LAPSED.id, region: "us" };
     renderPage({ upgradeKind: "customer" });
-    await screen.findByText(/which has no active subscription\. If the customer has another Salesforce account/);
+    await screen.findByText(/which has no active subscription\. For a customer upgrade, enter/);
     await choosePlan();
+    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeDisabled();
+    await chooseKind("Internal");
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     expect(await screen.findByText("at /wso2-cloud/requests?tab=mine")).toBeInTheDocument();
     expect(fakeCloudBackend.requests[0]).toMatchObject({ upgradeKind: "internal" });
@@ -335,6 +367,7 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     fakeCloudBackend.regions = ["us", "eu"];
     renderPage({ upgradeKind: "internal" });
     await choose("Region", "United States (us)");
+    await chooseKind("Internal");
     await choosePlan();
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
     await choose("Region", "Europe (eu)");
@@ -346,6 +379,8 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     fakeCloudBackend.salesforceConnected = false;
     renderPage({ upgradeKind: "internal" });
     expect(await screen.findByText(/Salesforce is not connected yet/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^Customer upgrade/ })).toBeDisabled();
+    await chooseKind("Internal");
     await choosePlan();
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeEnabled();
   });
