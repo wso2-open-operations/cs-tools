@@ -17,9 +17,13 @@
 package events
 
 // TypeCaseGitHubIssueOpened is published on the operations topic
-// (SRE_EVENT_HUB_TOPIC) when a Git issue filed from a case is recorded:
+// (SRE_EVENT_HUB_TOPIC) when a Git issue filed from a case is recorded, and
+// when the GitHub webhook shows a P0 issue in an SME team's repository
+// (opened with the label, or given it later), case or no case:
 // csm-notification-service calls the SME leads of the team that owns the
-// repository when the issue is P0. Keyed by the case id.
+// repository when the issue is P0. Keyed by the case id; an issue with no
+// case has caseId and caseNumber empty, openedBy "github:<login>", and is
+// keyed by md5("github-issue:<owner/repo>#<n>").
 const TypeCaseGitHubIssueOpened Type = "case.github_issue_opened"
 
 // CaseGitHubIssueOpenedPayload mirrors csm-notification-service's copy field

@@ -1740,9 +1740,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// at once; one that failed is retried by the drainer, stopped with
 		// the ingest retry worker before the producers close.
 		gitIssueOutbox := repository.NewCaseGitIssueOpenedOutbox(repository.NewScoped(db))
+		gitIssueRecords := repository.NewCaseGitIssueRecordRepository(repository.NewScoped(db))
 		caseGitIssueRecordHandler = handler.NewCaseGitIssueRecordHandler(
-			service.NewCaseGitIssueRecordService(repository.NewCaseGitIssueRecordRepository(repository.NewScoped(db)), accessSvc, srEventPublisher, gitIssueOutbox),
+			service.NewCaseGitIssueRecordService(gitIssueRecords, accessSvc, srEventPublisher, gitIssueOutbox),
 		)
+		// A P0 issue seen on GitHub calls the SME leads too, filed from a case
+		// or not: the trigger sits in front of the issue sync on the GitHub
+		// webhook. Only the delivery handler gets it; githubSync itself stays
+		// unwrapped for the in-place options set on it above.
+		if githubDeliveryHandler != nil && srEventPublisher != nil {
+			githubDeliveryHandler = handler.NewGithubDeliveryHandler(
+				service.WithSMEGitIssueTrigger(githubSync, gitIssueRecords, srEventPublisher, gitIssueOutbox), cfg.M2MClientIDs)
+		}
 		if srEventPublisher != nil {
 			drainer := service.NewCaseGitIssueOpenedDrainer(gitIssueOutbox, srEventPublisher, 30*time.Second)
 			ingestRetryWG.Add(1)

@@ -147,20 +147,28 @@ func caseGitIssueOpenedPayload(f repository.GitIssueCaseFacts, g domain.CaseGitI
 	})
 }
 
-// publishQueued publishes the queued event now. It is best effort: a failure
-// is counted on the queued row and logged, never returned (the issue exists
-// and is recorded either way), and the drainer tries again after the backoff.
+// publishQueued publishes the queued event now (publishGitIssueEvent).
 func (s *caseGitIssueRecordService) publishQueued(ctx context.Context, outboxID int64, g domain.CaseGitIssueRecord) {
-	_, err := s.outbox.Process(ctx, outboxID, func(ctx context.Context, caseID string, payload json.RawMessage) error {
+	publishGitIssueEvent(ctx, s.outbox, s.publisher, outboxID,
+		"caseId", g.CaseID, "repository", g.Repository, "issue", g.IssueNumber)
+}
+
+// publishGitIssueEvent publishes a queued case.github_issue_opened event now.
+// It is best effort: a failure is counted on the queued row and logged,
+// never returned, and CaseGitIssueOpenedDrainer tries again after the
+// backoff. logAttrs name the issue (ids only).
+func publishGitIssueEvent(ctx context.Context, outbox repository.OutboxQueue, publisher EventPublisherService, outboxID int64, logAttrs ...any) {
+	_, err := outbox.Process(ctx, outboxID, func(ctx context.Context, key string, payload json.RawMessage) error {
 		pctx, cancel := context.WithTimeout(withoutPublishFailureRecord(ctx), caseGitIssueOpenedPublishTimeout)
 		defer cancel()
-		return s.publisher.Publish(pctx, events.TypeCaseGitHubIssueOpened, caseID, payload)
+		return publisher.Publish(pctx, events.TypeCaseGitHubIssueOpened, key, payload)
 	})
 	if err == nil {
 		return
 	}
-	if _, recErr := s.outbox.RecordFailure(ctx, outboxID, err.Error(), CaseGitIssueOpenedMaxAttempts); recErr != nil {
-		slog.ErrorContext(ctx, "case Git issue: record a failed publish", "caseId", g.CaseID, "outboxId", outboxID, "err", recErr)
+	attrs := append([]any{"outboxId", outboxID}, logAttrs...)
+	if _, recErr := outbox.RecordFailure(ctx, outboxID, err.Error(), CaseGitIssueOpenedMaxAttempts); recErr != nil {
+		slog.ErrorContext(ctx, "case Git issue: record a failed publish", append(attrs, "err", recErr)...)
 	}
-	slog.WarnContext(ctx, "case Git issue: publish failed, queued for retry", "caseId", g.CaseID, "repository", g.Repository, "issue", g.IssueNumber, "outboxId", outboxID, "err", err)
+	slog.WarnContext(ctx, "case Git issue: publish failed, queued for retry", append(attrs, "err", err)...)
 }

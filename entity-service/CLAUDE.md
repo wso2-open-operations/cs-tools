@@ -143,6 +143,15 @@ Two choices to keep:
   `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
   the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
   own `entity_type`, so a new type there needs its own drainer and nothing else.
+- **A P0 issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
+  label, or adds one, in a repository in `sme_git_issue_team` queues the same event
+  (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
+  because the sync skips unmapped repositories and our own account's issues. It never fails the
+  delivery: GitHub does not redeliver on its own. Only the delivery handler is wrapped: `githubSync`
+  stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
+  integration on (the route) and each SME repository's webhook sending Issues events to
+  `operations/csm-webhooks/github`.
 
 ## Team Schedule public holidays
 

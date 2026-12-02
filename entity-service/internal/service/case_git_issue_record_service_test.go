@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,9 @@ type fakeGitIssueRepo struct {
 	actor    string
 	outbox   *gitIssueFakeOutbox // where a queued event goes; nil queues none
 	queued   int64               // the issue's queued event, when exists
+	smeRepos map[string]bool     // lower-case owner/repo an SME team owns
+	linked   map[string]repository.LinkedGitIssue
+	queueErr error
 }
 
 func (f *fakeGitIssueRepo) GitIssueCaseFacts(_ context.Context, id string) (repository.GitIssueCaseFacts, error) {
@@ -69,6 +73,28 @@ func (f *fakeGitIssueRepo) Record(_ context.Context, actor, caseID string, req d
 	}
 	f.queued = f.outbox.add(caseID, payload)
 	return g, f.queued, nil
+}
+
+// QueueObservedGitIssue: smeRepos are the repositories an SME team owns;
+// linked is a recorded issue ("owner/repo#n") with its case.
+func (f *fakeGitIssueRepo) QueueObservedGitIssue(_ context.Context, issue repository.ObservedGitIssue,
+	event func(repository.LinkedGitIssue) (json.RawMessage, error)) (int64, bool, error) {
+	if f.queueErr != nil {
+		return 0, false, f.queueErr
+	}
+	if !f.smeRepos[strings.ToLower(issue.Repository)] {
+		return 0, false, nil
+	}
+	l := f.linked[strings.ToLower(issue.Repository)+"#"+strconv.Itoa(issue.Number)]
+	payload, err := event(l)
+	if err != nil {
+		return 0, true, err
+	}
+	key := l.Facts.Number
+	if l.Record != nil {
+		key = l.Record.CaseID
+	}
+	return f.outbox.add(key, payload), true, nil
 }
 
 // gitIssueFakeOutbox is event_outbox for the opened events.

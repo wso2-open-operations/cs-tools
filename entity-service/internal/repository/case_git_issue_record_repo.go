@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,6 +55,27 @@ type CaseGitIssueRecordRepository interface {
 	// call; 0 when there is none.
 	Record(ctx context.Context, actor, caseID string, req domain.RecordCaseGitIssueRequest,
 		event func(domain.CaseGitIssueRecord) (json.RawMessage, error)) (g domain.CaseGitIssueRecord, outboxID int64, err error)
+	// QueueObservedGitIssue queues the case.github_issue_opened event for an
+	// issue seen on GitHub, when an SME team owns its repository; owned is
+	// false, and nothing is queued, when none does. event builds the payload
+	// from what CSM recorded about the issue (its case, if it came from one).
+	// An issue with no case is keyed by md5("github-issue:<repo>#<n>").
+	QueueObservedGitIssue(ctx context.Context, issue ObservedGitIssue,
+		event func(LinkedGitIssue) (json.RawMessage, error)) (outboxID int64, owned bool, err error)
+}
+
+// ObservedGitIssue is an issue seen on GitHub (a webhook delivery), with or
+// without a case behind it.
+type ObservedGitIssue struct {
+	Repository string // owner/repo
+	Number     int
+}
+
+// LinkedGitIssue is what CSM recorded about an observed issue: the case it
+// was filed from, when the CSM portal recorded it. Record is nil otherwise.
+type LinkedGitIssue struct {
+	Record *domain.CaseGitIssueRecord
+	Facts  GitIssueCaseFacts
 }
 
 // CaseGitIssueOpenedOutboxEntityType is the event_outbox entity_type of a
@@ -164,4 +186,58 @@ func (r *caseGitIssueRecordRepository) Record(ctx context.Context, actor, caseID
 		return domain.CaseGitIssueRecord{}, 0, err
 	}
 	return g, outboxID, nil
+}
+
+func (r *caseGitIssueRecordRepository) QueueObservedGitIssue(ctx context.Context, issue ObservedGitIssue,
+	event func(LinkedGitIssue) (json.RawMessage, error)) (int64, bool, error) {
+	var outboxID int64
+	var owned bool
+	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sme_git_issue_team WHERE lower(repository) = lower($1))`,
+			issue.Repository).Scan(&owned); err != nil {
+			return fmt.Errorf("find the SME team of a Git issue: %w", err)
+		}
+		if !owned {
+			return nil
+		}
+		var linked LinkedGitIssue
+		g, err := scanCaseGitIssueRecord(tx.QueryRow(ctx, `
+			SELECT `+caseGitIssueRecordColumns+`
+			  FROM case_github_issue
+			 WHERE lower(repository) = lower($1) AND issue_number = $2`, issue.Repository, issue.Number))
+		switch {
+		case err == nil:
+			linked.Record = &g
+			if err := tx.QueryRow(ctx, `
+				SELECT wi.number, COALESCE(wi.wso2_id, ''), COALESCE(wi.subject, ''), COALESCE(c.severity::text, '')
+				  FROM work_item wi
+				  LEFT JOIN "case" c ON c.id = wi.id
+				 WHERE wi.id = $1::uuid`, g.CaseID).Scan(&linked.Facts.Number, &linked.Facts.WSO2ID,
+				&linked.Facts.Subject, &linked.Facts.Severity); err != nil {
+				return fmt.Errorf("read the case of a Git issue: %w", err)
+			}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("read the recorded Git issue: %w", err)
+		}
+		payload, err := event(linked)
+		if err != nil {
+			return err
+		}
+		var caseID any
+		if linked.Record != nil {
+			caseID = linked.Record.CaseID
+		}
+		key := "github-issue:" + strings.ToLower(issue.Repository) + "#" + strconv.Itoa(issue.Number)
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO event_outbox (entity_type, entity_id, changes, snapshot)
+			VALUES ($1, COALESCE($2::uuid, md5($3)::uuid), '{}'::jsonb, $4::jsonb)
+			RETURNING id`, CaseGitIssueOpenedOutboxEntityType, caseID, key, string(payload)).Scan(&outboxID); err != nil {
+			return fmt.Errorf("queue the Git issue event: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return outboxID, owned, nil
 }

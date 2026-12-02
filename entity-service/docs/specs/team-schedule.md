@@ -702,7 +702,20 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   hours, past which the call would come too late). Without the operations topic
   nothing is queued. The consumer drops a repeat, so publishing twice is safe.
   csm-notification-service reads the GET above and calls the leads for a
-  P0 (its `flows/sme.flow.yaml`). Only the backend's engineering-service path
+  P0 (its `flows/sme.flow.yaml`).
+- **P0 issues seen on GitHub.** A P0 issue also calls when it was not filed
+  from a case: the GitHub webhook (`operations/csm-webhooks/github` ->
+  `POST /github/deliveries`) shows an issue opened with a P0 label
+  (`Priority/Immediate(P0)`), or given one later, in a repository an SME team
+  owns, and the same event is queued, carrying the case if the portal recorded
+  the issue and none otherwise (`caseId` empty, `openedBy` `github:<login>`,
+  keyed by `md5("github-issue:<repo>#<n>")`). The calls are timed from when the
+  webhook came. Other labels, closed issues and comments start nothing. The
+  consumer calls each issue once, so an issue filed from a case (its record and
+  its webhooks) is called once; when the case's event comes after the GitHub
+  one, the calls adopt the case for their notes. With no case, the calls are
+  recorded in csm-notification-service's logs only. Each SME repository needs
+  the webhook (Issues events) set up, and entity-service the GitHub integration. Only the backend's engineering-service path
   records issues; this service's own `POST /cases/{id}/github-issues` (customer
   repository sync) does not.
 
