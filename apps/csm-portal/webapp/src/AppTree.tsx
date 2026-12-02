@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { type JSX, lazy, Suspense } from "react";
+import { type JSX, lazy, Suspense, useState } from "react";
 import { BrowserRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
@@ -49,22 +49,34 @@ function shouldRetryQuery(failureCount: number, error: Error): boolean {
   return statusCode === 502 || statusCode === 503;
 }
 
-const queryClient: QueryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: shouldRetryQuery,
-      retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-      refetchOnMount: true,
+/**
+ * A query client with the portal's defaults and an empty cache.
+ *
+ * Made once per mount of the portal, not once per page load. On its own the
+ * portal mounts once, so that is the same thing. Inside a host it can be taken
+ * down and put back without the page reloading, possibly for a different
+ * signed-in person, and query keys such as `["users-me"]` carry no identity.
+ * A cache that outlived the mount would show the last person's data to the
+ * next one until each refetch finished.
+ */
+function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: shouldRetryQuery,
+        retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+        refetchOnMount: true,
+      },
+      // Mutations default to no retry. Non-idempotent operations (PATCH/PUT/POST
+      // with side effects) should opt in per-mutation when retries are safe.
+      mutations: {
+        retry: false,
+      },
     },
-    // Mutations default to no retry. Non-idempotent operations (PATCH/PUT/POST
-    // with side effects) should opt in per-mutation when retries are safe.
-    mutations: {
-      retry: false,
-    },
-  },
-});
+  });
+}
 
 interface AppTreeProps {
   /** Path the portal is mounted under. Omitted when it owns the whole site. */
@@ -77,6 +89,7 @@ interface AppTreeProps {
  * runs on its own, the host application when it is loaded as a remote.
  */
 export default function AppTree({ basename }: AppTreeProps): JSX.Element {
+  const [queryClient] = useState(createQueryClient);
   return (
     <BrowserRouter basename={basename}>
       <LoggerProvider config={loggerConfig}>
