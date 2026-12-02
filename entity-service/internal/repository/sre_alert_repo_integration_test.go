@@ -79,7 +79,7 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	// The linked incident comes back as a record, and filters by its id.
 	var incidentID string
 	if err := NewScoped(pool).QueryRow(ctx, `SELECT i.id::text FROM incident i JOIN work_item w ON w.id = i.id LIMIT 1`).Scan(&incidentID); err == nil {
-		if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET incident_id = $2 WHERE id = $1`, numbers[0], incidentID); err != nil {
+		if _, err := NewScoped(pool).Exec(ctx, `UPDATE alerts SET incident_id = $2 WHERE id = $1`, numbers[0], incidentID); err != nil {
 			t.Fatal(err)
 		}
 		linked, total, err := repo.Search(ctx, domain.SreAlertSearchFilters{IncidentID: incidentID}, domain.SreAlertSort{}, 0, 10)

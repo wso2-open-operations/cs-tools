@@ -29,7 +29,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// SreAlertRepository reads the alert pipeline's sre_alert table for the portal; sre_alert is internal only, so a caller that is not internal sees nothing.
+// SreAlertRepository reads the alert pipeline's alerts table for the portal; alerts is internal only, so a caller that is not internal sees nothing.
 type SreAlertRepository interface {
 	Search(ctx context.Context, filters domain.SreAlertSearchFilters, sort domain.SreAlertSort, offset, limit int) ([]domain.SreAlertListItem, int, error)
 	// Get finds an alert by its ALT number, which is also its id; nil when there is none.
@@ -51,7 +51,7 @@ type sreAlertRepository struct {
 	db *Scoped
 }
 
-// NewSreAlertRepository returns the portal's read-only view of the sre_alert table.
+// NewSreAlertRepository returns the portal's read-only view of the alerts table.
 func NewSreAlertRepository(db *Scoped) SreAlertRepository {
 	return &sreAlertRepository{db: db}
 }
@@ -61,16 +61,16 @@ const sreAlertListColumns = `a.id::text, a.number, coalesce(a.source, ''), coale
 coalesce(a.metric_name, ''), a.severity, a.category, a.tier, a.received_on, a.created_on,
 i.id::text, w.number, w.subject, i.state::text, i.priority::text, i.impact::text, i.urgency::text, i.opened_on`
 
-// sreAlertRows presents sre_alert's readable rows in the columns the queries below use: the ALT id is both id and number, the fields come from the alert JSON (the monitoring source, not the gateway route), the tier takes the portal's names, and raw_body is the message's body, kept on its first row only. Error rows, messages that could not be read, are left out.
+// sreAlertRows presents the alerts table's readable rows in the columns the queries below use: the ALT id is both id and number, the fields come from the alert JSON (the monitoring source, not the gateway route), the tier takes the portal's names, and raw_body is the message's body, kept on its first row only. Error rows, messages that could not be read, are left out.
 const sreAlertRows = `(SELECT s.id, s.id AS number, s.alert->>'source' AS source, s.alert->>'service' AS service,
 s.alert->>'environment' AS environment, s.alert->>'metric_name' AS metric_name, nullif(s.alert->>'severity', '') AS severity,
 nullif(s.alert->>'category', '') AS category, s.alert->>'unique_identifier' AS unique_identifier,
 nullif(s.alert->>'description', '') AS description, nullif(s.alert->>'assignment_group', '') AS assignment_group,
 CASE s.tier WHEN 'high' THEN 'priority' ELSE 'standard' END AS tier, s.received_on, s.created_on, s.incident_id,
-(SELECT f.raw_body FROM sre_alert f WHERE f.message_id = s.message_id AND f.message_index = 0) AS raw_body
-FROM sre_alert s WHERE s.status <> 'ERROR')`
+(SELECT f.raw_body FROM alerts f WHERE f.message_id = s.message_id AND f.message_index = 0) AS raw_body
+FROM alerts s WHERE s.status <> 'ERROR')`
 
-// sreAlertFrom joins each alert to its incident (sre_alert.incident_id) and the incident's work item, which holds its number and subject.
+// sreAlertFrom joins each alert to its incident (alerts.incident_id) and the incident's work item, which holds its number and subject.
 const sreAlertFrom = ` FROM ` + sreAlertRows + ` a LEFT JOIN incident i ON i.id = a.incident_id LEFT JOIN work_item w ON w.id = a.incident_id`
 
 // sreAlertIncidentCols receives the incident columns, every one nullable.

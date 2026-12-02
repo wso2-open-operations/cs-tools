@@ -42,15 +42,15 @@ type AlertRepository interface {
 // alertIDFormat turns a sequence value into an alert id.
 const alertIDFormat = "ALT%09d"
 
-// storedMessageKeyQuery reads the unique key sre_alert_message_key (message_id, message_index).
-const storedMessageKeyQuery = `SELECT message_id FROM sre_alert WHERE message_id = ANY($1::text[])
+// storedMessageKeyQuery reads the unique key alerts_message_key (message_id, message_index).
+const storedMessageKeyQuery = `SELECT message_id FROM alerts WHERE message_id = ANY($1::text[])
 ORDER BY array_position($1::text[], message_id) LIMIT 1`
 
-const reserveAlertIDsQuery = `SELECT nextval('sre_alert_seq') FROM generate_series(1, $1)`
+const reserveAlertIDsQuery = `SELECT nextval('alerts_seq') FROM generate_series(1, $1)`
 
 // insertAlertsQuery stores the rows in one statement. An error row is stored as ERROR, so NEW counts only alerts the
 // processor will take.
-const insertAlertsQuery = `INSERT INTO sre_alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
+const insertAlertsQuery = `INSERT INTO alerts (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
                    error_reason, error, received_on, delivery_id, status)
 SELECT a.*, CASE WHEN a.error_reason IS NULL THEN 'NEW' ELSE 'ERROR' END
 FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bytea[],

@@ -474,7 +474,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   stored on every row of the message, error rows included, in `delivery_id` (migration 0313; trimmed, cleaned like
   other text and cut to 255 characters, `deliveryID`); NULL when the gateway set none. Redeliveries and the gateway's
   retried sends keep it, so it traces an alert back to the request that brought it.
-- **Store** (`repository/alert_repo.go`, migrations 0308, 0313, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
+- **Store** (`repository/alert_repo.go`, migrations 0308, 0313, 0314, 100029, 100030). The table is `alerts` (not `alert`: an earlier pipeline's table has that name in some environments). 0308 created it as `sre_alert` and 0314 renames it with its sequence, constraints, indexes and audit exclusion; 0314 stops, changing nothing, if both names exist, and 100029 acts only where `sre_alert` still exists, so a fresh database ends with 100030's `alerts_internal_only` policy alone. Put a later change to this table in a file that sorts after 0314 (phase 1) or 100030 (RLS track). It is internal only (RLS); every reader and
   writer uses the system identity. The stored message id is the gateway's `delivery_id` when it set one (text, at most 255
   bytes, no `/`), else `<queue>/<message id>`, unique with the alert's index, so a redelivery stores nothing, and neither
   does a request the gateway sent twice, even to the other tier's queue. A queue key always has a `/` and a delivery id
@@ -505,7 +505,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
   decided from the event's copy, not read back. An
   event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
-  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
+  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alerts.decision`:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
      the alert (ATTACHED);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
@@ -530,7 +530,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`AlertProcessor.FlushWorkNotes`, every pass, 50 incidents at most). A failed write leaves them for the next sweep;
   a note the incident refuses (gone, invalid) is dropped. The note commits in the incident service's own transaction,
   so a crash between it and the alert transaction's commit writes it again on the next pass.
-- **Not audited.** 0308 excludes `sre_alert` from the audit log; its rows carry their own outcome.
+- **Not audited.** 0308 (and 0314 under the new name) excludes `alerts` from the audit log; its rows carry their own outcome.
 
 Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`
 (service, fakes),

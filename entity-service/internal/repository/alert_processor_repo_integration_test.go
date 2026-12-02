@@ -46,7 +46,7 @@ func newAlertProcessorIntegrationPool(t *testing.T) *pgxpool.Pool {
 	clean := func() {
 		db := NewScoped(pool)
 		for _, q := range []string{
-			`DELETE FROM sre_alert WHERE message_id LIKE 'it-alert-processor-%'`,
+			`DELETE FROM alerts WHERE message_id LIKE 'it-alert-processor-%'`,
 			`DELETE FROM incident WHERE id IN ('` + itProcessorIncidentOpen + `', '` + itProcessorIncidentOld + `', '` + itProcessorIncidentClosed + `')`,
 			`DELETE FROM work_item WHERE id IN ('` + itProcessorIncidentOpen + `', '` + itProcessorIncidentOld + `', '` + itProcessorIncidentClosed + `')`,
 			`DELETE FROM service WHERE id = '` + itProcessorService + `'`,
@@ -129,7 +129,7 @@ func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *tes
 	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || len(again) != 2 {
 		t.Fatalf("marked again = %v (%v), want both again: the processor skips an event for an alert it already decided", alertIDs(again), err)
 	}
-	if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET processed_on = now(), status = 'PROCESSED' WHERE id = 'ALT900000040'`); err != nil {
+	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alerts SET processed_on = now(), status = 'PROCESSED' WHERE id = 'ALT900000040'`); err != nil {
 		t.Fatalf("decide one: %v", err)
 	}
 	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || !slices.Equal(alertIDs(again), []string{"ALT900000041"}) {
@@ -190,7 +190,7 @@ func TestAlertOutboxRepositoryIntegration_SweepTakesOldUnpublishedAlertsPriority
 
 	var raw []byte
 	var status string
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body, status FROM sre_alert WHERE id = 'ALT900000001'`).Scan(&raw, &status); err != nil || string(raw) != "x\x00y" || status != domain.AlertStatusError {
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body, status FROM alerts WHERE id = 'ALT900000001'`).Scan(&raw, &status); err != nil || string(raw) != "x\x00y" || status != domain.AlertStatusError {
 		t.Fatalf("raw body = %q, status %q (%v), want the NUL kept and the row ERROR", raw, status, err)
 	}
 }
@@ -244,7 +244,7 @@ func TestAlertProcessorRepositoryIntegration_RecordsOutcomesForTheClaimOwnerOnly
 
 	var status, incident string
 	var claimedBy *string
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, incident_id::text, claimed_by FROM sre_alert WHERE id = 'ALT900000010' AND processed_on IS NOT NULL`).
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, incident_id::text, claimed_by FROM alerts WHERE id = 'ALT900000010' AND processed_on IS NOT NULL`).
 		Scan(&status, &incident, &claimedBy); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	if early, err := outbox.MarkAlertsToPublish(ctx, 0, 10); err != nil || len(early) != 0 {
 		t.Fatalf("publish before the retry is due = %v (%v), want nothing", alertIDs(early), err)
 	}
-	if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET next_attempt_on = now() - interval '1 second' WHERE id = 'ALT900000020'`); err != nil {
+	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alerts SET next_attempt_on = now() - interval '1 second' WHERE id = 'ALT900000020'`); err != nil {
 		t.Fatalf("make the retry due: %v", err)
 	}
 	if due, err := outbox.MarkAlertsToPublish(ctx, time.Hour, 10); err != nil || !slices.Equal(alertIDs(due), []string{"ALT900000020"}) {
@@ -288,7 +288,7 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	}
 	var status, lastError string
 	var attempts int
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, attempts, last_error FROM sre_alert WHERE id = 'ALT900000020' AND processed_on IS NOT NULL`).
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, attempts, last_error FROM alerts WHERE id = 'ALT900000020' AND processed_on IS NOT NULL`).
 		Scan(&status, &attempts, &lastError); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -311,7 +311,7 @@ func TestAlertOutboxRepositoryIntegration_RepublishesOnlyStaleUnclaimedAlerts(t 
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000031", "worker-a", time.Hour); err != nil || !ok {
 		t.Fatalf("ClaimAlert = %v, %v", ok, err)
 	}
-	if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET published_on = now() - interval '10 minutes' WHERE id IN ('ALT900000030', 'ALT900000031')`); err != nil {
+	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alerts SET published_on = now() - interval '10 minutes' WHERE id IN ('ALT900000030', 'ALT900000031')`); err != nil {
 		t.Fatalf("age the events: %v", err)
 	}
 
@@ -522,7 +522,7 @@ func TestAlertProcessorRepositoryIntegration_RollsUpTheAttachedAlertsOfAnInciden
 
 	var decision string
 	var noted *time.Time
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT decision, noted_on FROM sre_alert WHERE id = 'ALT900000059'`).Scan(&decision, &noted); err != nil ||
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT decision, noted_on FROM alerts WHERE id = 'ALT900000059'`).Scan(&decision, &noted); err != nil ||
 		decision != domain.AlertDecisionCreated || noted == nil {
 		t.Fatalf("creating alert = %q noted %v (%v), want CREATED and noted", decision, noted, err)
 	}

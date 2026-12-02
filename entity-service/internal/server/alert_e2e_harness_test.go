@@ -265,7 +265,7 @@ func (h *alertE2E) rows(t *testing.T, s e2eSent) []e2eRow {
 	t.Helper()
 	q := `SELECT id, status, tier, message_index, raw_body, decision, incident_id::text, error_reason, shadow_decision,
 	             published_on, processed_on, noted_on, received_on
-	      FROM sre_alert WHERE CASE WHEN $2 <> '' THEN message_id = $2 ELSE message_id LIKE '%/' || $1 END ORDER BY message_index`
+	      FROM alerts WHERE CASE WHEN $2 <> '' THEN message_id = $2 ELSE message_id LIKE '%/' || $1 END ORDER BY message_index`
 	rs, err := h.db.Query(context.Background(), q, s.id, s.deliveryID)
 	if err != nil {
 		t.Fatalf("read alert rows: %v", err)
@@ -452,7 +452,7 @@ func (h *alertE2E) duplicatesAndUnreadable(t *testing.T) {
 		// The repeats came within the roll-up interval of the creation note, so one note sums them up once it passes.
 		eventually(t, h.rollup+30*time.Second, cloud+" rolled-up work note", func() (bool, string) {
 			var waiting int
-			if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM sre_alert WHERE incident_id = $1::uuid AND decision = 'ATTACHED' AND noted_on IS NULL`, incident).Scan(&waiting); err != nil {
+			if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alerts WHERE incident_id = $1::uuid AND decision = 'ATTACHED' AND noted_on IS NULL`, incident).Scan(&waiting); err != nil {
 				t.Fatal(err)
 			}
 			return waiting == 0, fmt.Sprintf("%d attached alerts not noted yet", waiting)
@@ -738,7 +738,7 @@ func (h *alertE2E) hybrid(t *testing.T) {
 
 func (h *alertE2E) noneFailed(t *testing.T) {
 	var failed int
-	if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM sre_alert WHERE status = 'FAILED'`).Scan(&failed); err != nil {
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alerts WHERE status = 'FAILED'`).Scan(&failed); err != nil {
 		t.Fatal(err)
 	}
 	if failed != 0 {
@@ -800,8 +800,8 @@ func (h *alertE2E) gatewayDeliveryID(t *testing.T) {
 	// Counted by the alert's fingerprint, not its message id, so a copy stored under a queue key (a delivery id the queue
 	// dropped) is counted too.
 	var stored, incidents int
-	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM sre_alert
-		WHERE fingerprint = (SELECT fingerprint FROM sre_alert WHERE message_id = $1)`, deliveryID).Scan(&stored, &incidents); err != nil {
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM alerts
+		WHERE fingerprint = (SELECT fingerprint FROM alerts WHERE message_id = $1)`, deliveryID).Scan(&stored, &incidents); err != nil {
 		t.Fatal(err)
 	}
 	if stored != 1 || incidents != 1 {

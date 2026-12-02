@@ -9,7 +9,7 @@ pipeline (v2)".
 
 ```
 gateways ──► priority queues (Service Bus, SQS) ─┐
-         └─► standard queues (Service Bus, SQS) ─┴─► AlertConsumer ──► sre_alert (raw body + canonical alert)
+         └─► standard queues (Service Bus, SQS) ─┴─► AlertConsumer ──► alerts (raw body + canonical alert)
                                                        │ COMMIT, then publish alert.created, then ACK
                                                        ├──────────────────────────────► Event Hub ALERT_EVENT_HUB_TOPIC
                        AlertSweep (every ALERT_SWEEP_INTERVAL: missed, due, stale) ──┘        │ alert.created
@@ -22,8 +22,8 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 | Any number of clouds and queues | Queues are configuration per tier and cloud; one adapter per provider type (`internal/alertqueue`) |
 | Priority before standard | The consumer's free worker takes a priority message first and publishes its alerts as soon as they commit; the sweep takes priority rows first too |
 | Never lose an alert | ACK only after the rows commit AND `alert.created` is published; dedup on `(message_id, message_index)`, the message id being the gateway's `delivery_id` when it sent one; the row is the outbox and a sweep publishes what was missed or left undecided; claims on a lease; retries, then FAILED |
-| Raw body kept | `sre_alert.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
-| One incident : many alerts | `sre_alert.incident_id`; an open incident of the fingerprint created within `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (10 min) takes later alerts, each with a work note (or rolled up, when an interval is set) |
+| Raw body kept | `alerts.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
+| One incident : many alerts | `alerts.incident_id`; an open incident of the fingerprint created within `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (10 min) takes later alerts, each with a work note (or rolled up, when an interval is set) |
 | A problem that comes back | A re-fire within `ALERT_RELATED_INCIDENT_WINDOW` (2 min) of a resolve opens a new incident linked to the resolved one (`parent_incident_id`); it pages, nothing is reopened |
 | No duplicate incident | Per-fingerprint advisory lock; exact correlation-id lookup before every create |
 | Incidents like v1's | Same transforms and fingerprint (ported from alert-ingestion), same request mapping, correlation tag and creation note (from alert-core) |
@@ -59,7 +59,7 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   The event carries ids only: the processor decides from the row, which stays the record, and an alert can hold
   customer details the topic would otherwise keep for its retention. One table, no separate outbox: the outbox state
   (`published_on`) lives on the alert row.
-- **Its own table, `sre_alert`.** An earlier pipeline's `alert` table (uuid id, one column per field, none of the
+- **Its own table, `alerts`** (created as `sre_alert`, renamed by 0314). An earlier pipeline's `alert` table (uuid id, one column per field, none of the
   outbox, claim or decision columns) exists on `dev-app-csm-portal` and in the dev environment. A table of its own lets
   this pipeline replace that one without a migration ever touching the old table; the old one is dropped separately.
 - **Transforms ported, not shared.** The source transforms are a copy of alert-ingestion's (`internal/alertsource`),
@@ -142,4 +142,4 @@ what is not covered yet: `entity-service/CLAUDE.md`, "SRE alert pipeline (v2)".
 4. **Observability:** breaker state, sweep publishes, publish and decision lag, oldest waiting alert per tier, counts by status.
 5. **Shadow-run gates** in `hybrid`, daily (v1 purges after 7 days): every v1 fingerprint stored by v2, error rows
    explained per source, no unexplained dead letters, decisions matching v1's incidents.
-6. **Cutover runbook and retention** for the `sre_alert` table.
+6. **Cutover runbook and retention** for the `alerts` table.

@@ -16,12 +16,19 @@
 
 -- Row-level security on the SRE alert table, sre_alert (migration 0308): internal only. The alert consumer, sweep and processor
 -- run under the system identity; nobody else reads or writes alert rows. Safe to run again.
+-- Acts only where sre_alert still exists: 0314 renames it to alerts, which on a database built from scratch happens
+-- before this track runs, and 100030 protects alerts. A database that applied this file before 0314 is unchanged by
+-- this guard (an applied file never runs again).
 SET lock_timeout = '5s';
-BEGIN;
-ALTER TABLE sre_alert ENABLE ROW LEVEL SECURITY;
-ALTER TABLE sre_alert FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS sre_alert_internal_only ON sre_alert;
-CREATE POLICY sre_alert_internal_only ON sre_alert FOR ALL
-  USING ((SELECT current_setting('app.is_internal', true) = 'true'))
-  WITH CHECK ((SELECT current_setting('app.is_internal', true) = 'true'));
-COMMIT;
+DO $$
+BEGIN
+    IF to_regclass('public.sre_alert') IS NULL THEN
+        RETURN;
+    END IF;
+    ALTER TABLE sre_alert ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE sre_alert FORCE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS sre_alert_internal_only ON sre_alert;
+    CREATE POLICY sre_alert_internal_only ON sre_alert FOR ALL
+      USING ((SELECT current_setting('app.is_internal', true) = 'true'))
+      WITH CHECK ((SELECT current_setting('app.is_internal', true) = 'true'));
+END $$;
