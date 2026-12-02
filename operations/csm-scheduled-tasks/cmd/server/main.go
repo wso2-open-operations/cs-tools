@@ -1844,7 +1844,7 @@ func main() {
 
 	// Daily SLA snapshot of open product discussions (23:55 IST), for the product-lead
 	// dashboard's trends -- see this component's CLAUDE.md, "Product discussion SLA
-	// snapshot". ON unless PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false. One short, bounded call, so it is registered
+	// snapshot". OFF unless PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=true. One short, bounded call, so it is registered
 	// before the long reconcile and a reconcile in the same tick cannot delay it.
 	if productDiscussionSLASnapshotEnabled() {
 		tasks = append(tasks, productDiscussionSLASnapshotTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
@@ -1853,7 +1853,7 @@ func main() {
 
 	// entity-service's hourly reconciliation of linked product discussions with GitHub
 	// (git internals) -- see internal/productdiscussions and this component's CLAUDE.md,
-	// "Product discussion reconcile". ON unless PRODUCT_DISCUSSION_RECONCILE_ENABLED=false; it
+	// "Product discussion reconcile". OFF unless PRODUCT_DISCUSSION_RECONCILE_ENABLED=true; it
 	// needs entity-service with GIT_INTERNALS_ENABLED=true (else the route is a 404
 	// and the run logs it and succeeds, with no alert). A run can take most of an hour (it stops before
 	// the next slot), so it is registered last, after the short, bounded redelivery and SLA snapshot tasks: it does not delay the other tasks of the
@@ -1988,11 +1988,11 @@ func acpReopenCheckTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oaut
 	}
 }
 
-// productDiscussionReconcileEnabled: the reconcile is on unless
-// PRODUCT_DISCUSSION_RECONCILE_ENABLED is explicitly false (envBool's usual parsing; an
-// unparseable value keeps the default, on).
+// productDiscussionReconcileEnabled: the reconcile is off unless
+// PRODUCT_DISCUSSION_RECONCILE_ENABLED is true (envBool's usual parsing; an unparseable value
+// keeps the default, off), so the feature arrives with configuration only.
 func productDiscussionReconcileEnabled() bool {
-	return envBool("PRODUCT_DISCUSSION_RECONCILE_ENABLED", true)
+	return envBool("PRODUCT_DISCUSSION_RECONCILE_ENABLED", false)
 }
 
 // productDiscussionWebhookRedeliveryEnabled: off unless
@@ -2007,7 +2007,7 @@ func productDiscussionWebhookRedeliveryEnabled() bool {
 const productDiscussionReconcileCallTimeout = 2 * time.Minute
 
 // productDiscussionReconcileTask builds the product_discussion_reconcile task. Called only
-// unless PRODUCT_DISCUSSION_RECONCILE_ENABLED=false.
+// when PRODUCT_DISCUSSION_RECONCILE_ENABLED=true.
 func productDiscussionReconcileTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
 	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients, driverInterval time.Duration) registry.Task {
 	// The shared OAUTH2_* client; its id must be in entity-service's M2M_CLIENT_IDS
@@ -2039,14 +2039,14 @@ func productDiscussionReconcileTask(entityServiceBaseURL, oauthTokenURL, oauthCl
 	}
 }
 
-// productDiscussionSLASnapshotEnabled: on unless
-// PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED is explicitly false.
+// productDiscussionSLASnapshotEnabled: off unless
+// PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED is true.
 func productDiscussionSLASnapshotEnabled() bool {
-	return envBool("PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED", true)
+	return envBool("PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED", false)
 }
 
 // productDiscussionSLASnapshotTask builds the product_discussion_sla_snapshot task. Called
-// only unless PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false.
+// only when PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=true.
 func productDiscussionSLASnapshotTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
 	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) registry.Task {
 	client, err := acpentity.NewClient(acpentity.Config{

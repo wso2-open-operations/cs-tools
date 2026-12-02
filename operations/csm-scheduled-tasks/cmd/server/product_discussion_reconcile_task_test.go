@@ -46,11 +46,11 @@ func TestProductDiscussionReconcileTask(t *testing.T) {
 	}
 }
 
-func TestProductDiscussionReconcileEnabledByDefault(t *testing.T) {
+func TestProductDiscussionReconcileOffByDefault(t *testing.T) {
 	for _, c := range []struct {
 		val  string
 		want bool
-	}{{"", true}, {"true", true}, {"false", false}, {"0", false}, {"garbage", true}} {
+	}{{"", false}, {"true", true}, {"1", true}, {"false", false}, {"0", false}, {"garbage", false}} {
 		t.Setenv("PRODUCT_DISCUSSION_RECONCILE_ENABLED", c.val)
 		if got := productDiscussionReconcileEnabled(); got != c.want {
 			t.Errorf("PRODUCT_DISCUSSION_RECONCILE_ENABLED=%q: enabled = %v, want %v", c.val, got, c.want)

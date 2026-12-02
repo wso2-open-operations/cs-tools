@@ -855,8 +855,8 @@ start while the answer says `more`, following `nextCursor`. entity-service reads
 board, corrects the linked issues' title, labels, state and board status (writing the missed status
 changes as events), refreshes the linked issues a board no longer lists, recovers missed board moves and inaccessible links,
 and records the first reply; see its CLAUDE.md, "Product discussions". This
-task decides nothing itself. **On unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=false`** (parsed by
-`envBool`; an unparseable value keeps the default, on), and it needs entity-service with
+task decides nothing itself. **Off unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=true`** (parsed by
+`envBool`; an unparseable value keeps the default, off, so the feature arrives with configuration only), and it needs entity-service with
 `GIT_INTERNALS_ENABLED=true` and an engineering entity URL, and this client's id in `M2M_CLIENT_IDS`. When
 entity-service has the feature off the route is not registered and the first call answers 404: the run logs
 a warning (404 from entity-service, with the request path and the base URL's host, never its credentials) and succeeds, with
@@ -917,7 +917,7 @@ absent = 0): it never fails the run on its own, but when it is above 0 and the r
 `productdiscussions.RunSLASnapshot` (internal/productdiscussions/slasnapshot.go), registered as
 **`product_discussion_sla_snapshot`** (default `25 18 * * *`, 23:55 Asia/Kolkata every day; written in UTC
 because schedules are read in the process's own time zone, TZ=UTC caveat as above; override via
-`SUB_CRON_SCHEDULES`), **on unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false`** (`envBool`). One call of
+`SUB_CRON_SCHEDULES`), **off unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=true`** (`envBool`). One call of
 entity-service `POST /product-work-items/sla-snapshots?date=YYYY-MM-DD` (no body, same client as the reconcile, 2-minute
 timeout) that stores the day's SLA snapshot of open product discussions for the product-lead dashboard's
 trends. Answer `{"snapshotDate","written","deleted"}`, logged on success. A 404 (feature off in entity-service)
@@ -1416,8 +1416,8 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |
 | `ACP_REOPEN_CHECK_ENABLED` | No (default `false`) | Registers `acp_reopen_check`, entity-service's daily ACP reopen check — see "ACP reopen check" above |
 | `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED` | No (default `false`) | Registers `product_discussion_webhook_redelivery` (see "Product discussion webhook redelivery") |
-| `PRODUCT_DISCUSSION_RECONCILE_ENABLED` | No (default `true`) | Registers `product_discussion_reconcile` unless `false`, entity-service's hourly reconciliation of linked product discussions with GitHub; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reconcile" above |
-| `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED` | No (default `true`) | Registers `product_discussion_sla_snapshot` unless `false`, the daily SLA snapshot of open product discussions (`POST /product-work-items/sla-snapshots`); needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion SLA snapshot" above |
+| `PRODUCT_DISCUSSION_RECONCILE_ENABLED` | No (default `false`) | Registers `product_discussion_reconcile` when `true`, entity-service's hourly reconciliation of linked product discussions with GitHub; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reconcile" above |
+| `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED` | No (default `false`) | Registers `product_discussion_sla_snapshot` when `true`, the daily SLA snapshot of open product discussions (`POST /product-work-items/sla-snapshots`); needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion SLA snapshot" above |
 | `PRODUCT_DISCUSSION_REPORTS_ENABLED` | No (default `false`) | Registers `product_discussion_weekly_report` and `product_discussion_monthly_report`; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reports" |
 | `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` | No | https base of the portal; links the dashboard and cases in those reports, plain text when unset |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |

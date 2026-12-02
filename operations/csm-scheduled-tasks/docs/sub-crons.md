@@ -80,8 +80,8 @@ Colombo is UTC+5:30 with no daylight saving.
 | `rota_manual_reminder` | `*/5 * * * *` | Same | Fulfil "Send now" and "Send a test to me" requests |
 | `case_autoclosure` | `30 2 * * *` | `AUTOCLOSURE_ENABLED=true` | Remind and close cases idle in Awaiting Info or Solution Proposed |
 | `acp_reopen_check` | `30 3 * * *` | `ACP_REOPEN_CHECK_ENABLED=true` | Drive entity-service's daily ACP reopen check |
-| `product_discussion_reconcile` | `0 * * * *` | On unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=false` | Drive entity-service's hourly reconciliation of linked product discussions with GitHub |
-| `product_discussion_sla_snapshot` | `25 18 * * *` | On unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false` | Store the day's SLA snapshot of open product discussions through entity-service (23:55 IST) |
+| `product_discussion_reconcile` | `0 * * * *` | Off unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=true` | Drive entity-service's hourly reconciliation of linked product discussions with GitHub |
+| `product_discussion_sla_snapshot` | `25 18 * * *` | Off unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=true` | Store the day's SLA snapshot of open product discussions through entity-service (23:55 IST) |
 | `product_discussion_webhook_redelivery` | `50 * * * *` | `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true` | Redeliver failed GitHub webhook deliveries through entity-service |
 | `product_discussion_weekly_report` | `30 3 * * 1` | `PRODUCT_DISCUSSION_REPORTS_ENABLED=true` | Weekly product discussion report: all-products mail plus one per product lead |
 | `product_discussion_monthly_report` | `30 3 1 * *` | `PRODUCT_DISCUSSION_REPORTS_ENABLED=true` | The same report for the previous month |
@@ -329,11 +329,11 @@ day (`MaxAttempts` 2).
 
 ## 13a. Product discussion reconcile
 
-Three tasks: the reconcile (on unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=false`), the daily SLA snapshot (on unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=false`) and the webhook redelivery (off unless `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true`).
+Three tasks: the reconcile (off unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=true`), the daily SLA snapshot (off unless `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=true`) and the webhook redelivery (off unless `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED=true`).
 
 ### `product_discussion_reconcile`
 
-- **Registered when:** `PRODUCT_DISCUSSION_RECONCILE_ENABLED` is not `false`. It needs entity-service with `GIT_INTERNALS_ENABLED=true` (and this client in `M2M_CLIENT_IDS`); a 404 (feature off there) is logged and the run succeeds, a 403 fails it.
+- **Registered when:** `PRODUCT_DISCUSSION_RECONCILE_ENABLED=true`. It needs entity-service with `GIT_INTERNALS_ENABLED=true` (and this client in `M2M_CLIENT_IDS`); a 404 (feature off there) is logged and the run succeeds, a 403 fails it.
 - **Triggers:** hourly, `0 * * * *`.
 - **Does:** `POST /product-work-items/reconcile` call after call (limit 200) while the answer says more remain. entity-service compares each tracking board with the linked product discussions, corrects title, labels, state and board status (recording missed status changes as events), refreshes linked issues a board does not list, recovers missed board moves and inaccessible links, and records the first reply. This task decides and writes nothing itself.
 - **Rate limit:** an answer with `retryAfterSeconds` of at most 900 s is waited out and the run continues from the returned cursor (at most 3 waits a run); a longer wait, or a fourth, fails the run with the position reached.
@@ -342,7 +342,7 @@ Three tasks: the reconcile (on unless `PRODUCT_DISCUSSION_RECONCILE_ENABLED=fals
 
 ### `product_discussion_sla_snapshot`
 
-- **Registered when:** `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED` is not `false`. It needs entity-service with `GIT_INTERNALS_ENABLED=true` (and this client in `M2M_CLIENT_IDS`); a 404 (feature off there) is logged and the run succeeds.
+- **Registered when:** `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=true`. It needs entity-service with `GIT_INTERNALS_ENABLED=true` (and this client in `M2M_CLIENT_IDS`); a 404 (feature off there) is logged and the run succeeds.
 - **Triggers:** daily, `25 18 * * *` (23:55 Asia/Kolkata). Override with `SUB_CRON_SCHEDULES`.
 - **Does:** one `POST /product-work-items/sla-snapshots?date=YYYY-MM-DD` call, with the Asia/Kolkata date of the scheduled firing; entity-service stores the day's SLA snapshot of open product discussions for the product-lead dashboard's trends and answers `snapshotDate`, `written` and `deleted` (logged).
 - **Fails when:** the call errors or answers 400 (a date older than yesterday). Not retried (`MaxAttempts` 1).
