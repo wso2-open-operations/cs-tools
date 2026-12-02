@@ -909,7 +909,11 @@ describe("CsmCaseCommentBubble GitHub assets", () => {
     const calls = vi.mocked(useResolvedInlineImageHtml).mock.calls;
     expect(calls.length).toBeGreaterThan(0);
     for (const c of calls) expect(c[0]).toBe("");
-    expect(container.querySelector('img[src="https://x.example/0123456789abcdef0123456789abcdef.iix"]')).not.toBeNull();
+    // Not a GitHub asset, so it is not loaded: it becomes an "Open image" link.
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector('a[href="https://x.example/0123456789abcdef0123456789abcdef.iix"]')).toHaveTextContent(
+      "Open image",
+    );
     expect(container.querySelector("[data-unresolved-reason]")).toBeNull();
   });
 

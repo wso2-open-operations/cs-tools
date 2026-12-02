@@ -462,9 +462,7 @@ func (r *productWorkItemRepo) RecordOutcome(ctx context.Context, requestID, acto
 	if definite {
 		status = CreationStatusFailed
 	}
-	if len(note) > 500 {
-		note = note[:500]
-	}
+	note = truncateColumn(note, 500)
 	_, err := r.db.Exec(ctx, `
 		UPDATE work_item_creation_request
 		   SET status = CASE WHEN status = 'GITHUB_CREATED' THEN status ELSE $2 END, error = $3, updated_on = NOW(), updated_by = $4
@@ -479,9 +477,7 @@ func (r *productWorkItemRepo) RecordOutcome(ctx context.Context, requestID, acto
 // AbandonCreation implements ProductWorkItemRepository.
 func (r *productWorkItemRepo) AbandonCreation(ctx context.Context, requestID, actor, note string) error {
 	ctx = WithSystemIdentity(ctx)
-	if len(note) > 500 {
-		note = note[:500]
-	}
+	note = truncateColumn(note, 500)
 	_, err := r.db.Exec(ctx, `
 		UPDATE work_item_creation_request SET status = 'FAILED', error = $2, response = NULL, updated_on = NOW(), updated_by = $3
 		 WHERE id = $1::uuid AND status IN ('PENDING', 'FAILED')`, requestID, note, actor)

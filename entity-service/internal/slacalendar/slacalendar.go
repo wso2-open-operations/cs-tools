@@ -98,7 +98,7 @@ func (cs12x5ISTCalendar) Elapsed(start, end time.Time) time.Duration {
 
 type cs24x7Calendar struct{}
 
-// Elapsed is end-start floored at zero, like the flat calendar.
+// Elapsed is end-start, floored at zero (unlike the flat calendar, which returns it unfloored).
 func (cs24x7Calendar) Elapsed(start, end time.Time) time.Duration {
 	if d := end.Sub(start); d > 0 {
 		return d

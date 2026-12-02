@@ -15,6 +15,7 @@
 // under the License.
 
 import { useCallback, useEffect, useRef } from "react";
+import { newRequestId } from "@features/csm-cases/utils/productWorkItems";
 
 /**
  * One idempotency key per (dialog opening, request payload). `getKey(payload)`
@@ -37,7 +38,7 @@ export function useOpenIdempotencyKey(open: boolean): (payload: unknown) => stri
   return useCallback((payload: unknown): string => {
     const json = JSON.stringify(payload);
     if (lastRef.current?.json !== json) {
-      lastRef.current = { json, key: crypto.randomUUID() };
+      lastRef.current = { json, key: newRequestId() };
     }
     return lastRef.current.key;
   }, []);

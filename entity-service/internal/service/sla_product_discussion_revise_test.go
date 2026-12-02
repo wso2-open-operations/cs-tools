@@ -14,7 +14,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-
 package service
 
 import (
@@ -89,5 +88,70 @@ func TestReviseWorkItemClocks_InLockDecisionWins(t *testing.T) {
 	}
 	if len(cancelled) != 1 || cancelled[0] != "p1" {
 		t.Errorf("cancelled = %v, want only the stale P1 clock (the P2 clock must survive)", cancelled)
+	}
+}
+
+// pdRecalcTx records the policies registered under the lock.
+type pdRecalcTx struct {
+	pdReviseTx
+	registered *[]string
+}
+
+func (t pdRecalcTx) RegisterClock(_ context.Context, p repository.SLAPolicyRef, _ time.Time) (bool, error) {
+	*t.registered = append(*t.registered, p.ID)
+	return true, nil
+}
+
+type pdRecalcPDRepo struct {
+	pdRevisePDRepo
+	registered *[]string
+}
+
+func (r pdRecalcPDRepo) WithProductDiscussionLock(ctx context.Context, _ string, fn func(context.Context, repository.ProductDiscussionSLATx) error) error {
+	return fn(ctx, pdRecalcTx{pdReviseTx: pdReviseTx{pdFakeTx: pdFakeTx{facts: r.inside}, cancelled: r.cancelled}, registered: r.registered})
+}
+
+// TestRecalculateWorkItemClocks_InLockDecisionWins: a recalculation racing a priority change
+// decides which policies apply from the facts read under the lock, so it never registers a
+// clock of the old priority (outside the lock P1, inside P2).
+func TestRecalculateWorkItemClocks_InLockDecisionWins(t *testing.T) {
+	mk := func(id, start string) repository.SLAPolicyRef {
+		return repository.SLAPolicyRef{
+			ID: id, Name: id, Target: "RESOLUTION", Source: "CSM", AppliesTo: "PRODUCT_DISCUSSION",
+			WhenToCancel: "NEVER", WhenToResume: "PAUSE_CONDITIONS_ARE_NOT_MET",
+			StartCondition: start, StopCondition: pdSeedStop, PauseCondition: pdSeedPause,
+		}
+	}
+	p1, p2 := mk("p1", pdSeedStartP1), mk("p2", pdSeedStartP2)
+	board, prio1, prio2 := "IN_PROGRESS", "P1", "P2"
+	created := pdAt(6, 10, 0)
+	var cancelled, registered []string
+	pd := pdRecalcPDRepo{
+		pdRevisePDRepo: pdRevisePDRepo{
+			outside:   repository.ProductDiscussionSLAFacts{Priority: &prio1, GitHubState: "OPEN", BoardStatus: &board, CreatedOn: created},
+			inside:    repository.ProductDiscussionSLAFacts{Priority: &prio2, GitHubState: "OPEN", BoardStatus: &board, CreatedOn: created},
+			cancelled: &cancelled,
+		},
+		registered: &registered,
+	}
+	rec := &eventTimeRecorder{}
+	svc := &slaEngineService{repo: &pdFakeEngineRepo{eventTimeRecorder: rec, family: []repository.SLAPolicyRef{p1, p2}}, pd: pd, now: func() time.Time { return pdAt(20, 0, 0) }}
+	svc.resolver = newSLAPolicyResolver(svc.repo)
+
+	if err := svc.RecalculateWorkItemClocks(context.Background(), "w"); err != nil {
+		t.Fatal(err)
+	}
+	// The apply step and the rebuild's missing-row step each register; neither may pick P1.
+	if len(registered) == 0 {
+		t.Fatal("nothing registered, want the P2 clock")
+	}
+	for _, id := range registered {
+		if id != "p2" {
+			t.Errorf("registered = %v, want only the P2 clock (the priority read under the lock)", registered)
+			break
+		}
+	}
+	if len(cancelled) != 0 {
+		t.Errorf("cancelled = %v, a recalculation cancels nothing", cancelled)
 	}
 }

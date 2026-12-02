@@ -126,7 +126,9 @@ func Send(src Fetcher, email EmailSender, opt Options) func(ctx context.Context)
 		period := string(opt.Cadence)
 		var errs []error
 
-		if len(opt.To) == 0 {
+		// An empty audience means "switched off" only when the mail goes to it; a
+		// redirecting sender (debug mode) delivers elsewhere, so the report still runs.
+		if len(opt.To) == 0 && !notify.Redirects(email) {
 			slog.Info("product discussion report has no configured recipients; skipping the all-products report", "task", TaskName(opt.Cadence))
 		} else {
 			err := sendOne(ctx, src, email, opt, period, date, nil, opt.To, opt.Cc)

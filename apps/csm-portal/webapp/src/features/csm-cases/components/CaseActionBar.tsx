@@ -59,7 +59,6 @@ import type {
 } from "@features/csm-dashboard/types/abtDashboard";
 import { stateLabel } from "@features/csm-dashboard/utils/abtDashboard";
 import UserRefLink from "@components/UserRefLink";
-import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 
 /**
  * Presentation for a transition *into* a given state. The button LABEL is never
@@ -384,7 +383,7 @@ function buildSecondaryItems(
   items.push(
     {
       key: "raise_git_issue",
-      label: isGitInternalsEnabled() ? "Open product discussion…" : "Raise internal Git issue…",
+      label: gitInternals ? "Open product discussion…" : "Raise internal Git issue…",
       icon: <GitBranch size={16} />,
       divider: !showLinkGitIssue,
       disabled: gitIssueDisabledReason !== null,

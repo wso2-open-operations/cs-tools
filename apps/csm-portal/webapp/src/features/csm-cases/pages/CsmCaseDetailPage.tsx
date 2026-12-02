@@ -895,7 +895,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
   const productWorkItems = useCaseProductWorkItems(isAnnouncement ? undefined : data?.id);
   const serverManagesIssueTags =
     productWorkItems.isSuccess && productWorkItems.data != null;
-  const gitInternalsOn = productWorkItems.isSuccess && productWorkItems.data != null;
+  const gitInternalsOn = serverManagesIssueTags;
   // "Link existing discussion…" is offered only while the feature is on for this case.
   const productDiscussionsFeatureOn = serverManagesIssueTags && canWrite;
   // The Product discussions tab is hidden once it is known to be unavailable: an

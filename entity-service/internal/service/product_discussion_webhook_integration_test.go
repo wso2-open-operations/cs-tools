@@ -42,8 +42,8 @@ import (
 const (
 	pwhOwner   = "example-org"
 	pwhRepo    = "example-repo"
-	pwhNode1   = "I_kwDOVxO0As8AAAABf7upuQ"
-	pwhNode2   = "I_kwDOVxO0As8AAAABf7wURQ"
+	pwhNode1   = "I_test0001"
+	pwhNode2   = "I_test0002"
 	pwhProduct = "PWH Webhook Product"
 )
 

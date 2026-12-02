@@ -13144,7 +13144,8 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   `POST /product-work-items/{id}/comments` (`{body}`, 1-60000 chars), `/board-status` (`{status: WAITING_ON_PRODUCT_TEAM}`),
   `/close` and `/commands/{commandId}/retry` queue the portal's actions on an issue (comment, board move
   WOC to WOW, close as completed) and answer 202 (200 for an `Idempotency-Key` repeat on the same item; a key reused for
-  another kind is 409 `idempotency_key_reused`). Refusals are 409 `{message, errorCode}` (`link_inactive`,
+  another kind, by another user, or with another comment text or target column is 409 `idempotency_key_reused`;
+  a delivered comment keeps only its body hash, so its replay is compared by the body the caller would send now). Refusals are 409 `{message, errorCode}` (`link_inactive`,
   `not_waiting_on_cs`, `command_pending`, `no_tracking_board`, `already_closed`, `not_closed`, `discussion_closed`, `not_failed`) or 400 `unsupported_status`.
   There is no re-open route any more; a SET_STATE `open`/`reopened` command queued earlier is still delivered by the worker
   (`InsertReopen` stays in the repository for that). Comments are refused with 409 `discussion_closed` while the stored GitHub state is CLOSED (replays of an

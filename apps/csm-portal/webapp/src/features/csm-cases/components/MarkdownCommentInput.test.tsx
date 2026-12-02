@@ -14,8 +14,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
+import { $createTextNode, $getRoot, $isElementNode, type LexicalEditor } from "lexical";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { MarkdownCommentInput } from "@features/csm-cases/components/MarkdownCommentInput";
@@ -169,6 +170,49 @@ describe("MarkdownCommentInput", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Markdown source" }));
     await waitFor(() => expect(screen.getByTestId("case-description-editor")).toBeInTheDocument());
     await waitFor(() => expect(seen.mock.calls[seen.mock.calls.length - 1]?.[0]).toBe(md));
+  });
+
+  it("keeps the Markdown source as the value after switching back until the user edits", async () => {
+    const seen = vi.fn();
+    render(<Harness initial="x" onValue={seen} />);
+    await waitFor(() => expect(seen).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("switch", { name: "Markdown source" }));
+    const source = "<details>\n<summary>More</summary>\n\nhidden\n</details>\n\n- [ ] task\n  - nested";
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), { target: { value: source } });
+    fireEvent.click(screen.getByRole("switch", { name: "Markdown source" }));
+
+    const editorEl = await screen.findByTestId("case-description-editor");
+    await waitFor(() => expect(editorEl.textContent).toContain("task"));
+    const callsAfterSwitch = seen.mock.calls.length;
+    expect(seen.mock.calls[callsAfterSwitch - 1]?.[0]).toBe(source);
+
+    // Focus/selection alone is not an edit.
+    const lexical = (editorEl as HTMLElement & { __lexicalEditor: LexicalEditor }).__lexicalEditor;
+    await act(async () => {
+      lexical.update(() => {
+        $getRoot().selectEnd();
+      });
+    });
+    expect(seen.mock.calls.length).toBe(callsAfterSwitch);
+    fireEvent.click(screen.getByRole("switch", { name: "Markdown source" }));
+    expect(screen.getByRole("textbox", { name: "Markdown source" })).toHaveValue(source);
+    fireEvent.click(screen.getByRole("switch", { name: "Markdown source" }));
+
+    // A real content edit in rich mode propagates.
+    const editorEl2 = await screen.findByTestId("case-description-editor");
+    await waitFor(() => expect(editorEl2.textContent).toContain("task"));
+    const lexical2 = (editorEl2 as HTMLElement & { __lexicalEditor: LexicalEditor }).__lexicalEditor;
+    await act(async () => {
+      lexical2.update(() => {
+        const last = $getRoot().getLastChild();
+        if ($isElementNode(last)) last.append($createTextNode(" edited"));
+      });
+    });
+    await waitFor(() => expect(seen.mock.calls.length).toBeGreaterThan(callsAfterSwitch));
+    const latest = seen.mock.calls[seen.mock.calls.length - 1]?.[0] as string;
+    expect(latest).not.toBe(source);
+    expect(latest).toContain("edited");
   });
 
   it("has no internal-note switch and no underline, attach or image controls", () => {

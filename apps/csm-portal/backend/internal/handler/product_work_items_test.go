@@ -1083,3 +1083,44 @@ func TestGetProductWorkItemPassesPendingCommentsThrough(t *testing.T) {
 		t.Errorf("a downloader should see the image: %s", rec.Body.String())
 	}
 }
+
+// zeroReader yields n zero bytes, then EOF.
+type zeroReader struct{ n int64 }
+
+func (z *zeroReader) Read(p []byte) (int, error) {
+	if z.n <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > z.n {
+		p = p[:z.n]
+	}
+	for i := range p {
+		p[i] = 0
+	}
+	z.n -= int64(len(p))
+	return len(p), nil
+}
+
+func TestGetProductWorkItemGitHubAsset_UnknownLengthOverLimitAborts(t *testing.T) {
+	serve := func(size int64) (aborted bool) {
+		m := &mockProductWorkItemClient{asset: entity.StreamedAsset{
+			Body: io.NopCloser(&zeroReader{n: size}), ContentType: "video/mp4", ContentLength: -1,
+		}}
+		defer func() {
+			if rec := recover(); rec != nil {
+				if rec != http.ErrAbortHandler {
+					t.Fatalf("panic = %v, want http.ErrAbortHandler", rec)
+				}
+				aborted = true
+			}
+		}()
+		serveGitHubAsset(NewProductWorkItemHandler(m).GetProductWorkItemGitHubAsset, pwiAssetURL, true)
+		return false
+	}
+	if !serve(maxGitHubAssetBytes + 1) {
+		t.Error("an unknown-length asset over the limit must abort the response")
+	}
+	if serve(maxGitHubAssetBytes) {
+		t.Error("an unknown-length asset exactly at the limit must be served")
+	}
+}

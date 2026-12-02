@@ -163,7 +163,7 @@ func TestCORSExposesTheDownloadHeaders(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 
 	exposed := rec.Header().Get("Access-Control-Expose-Headers")
-	for _, h := range []string{"Content-Range", "Content-Disposition", "Accept-Ranges"} {
+	for _, h := range []string{"Content-Range", "Content-Disposition", "Accept-Ranges", "Retry-After"} {
 		if !strings.Contains(exposed, h) {
 			t.Errorf("Access-Control-Expose-Headers = %q, missing %s", exposed, h)
 		}

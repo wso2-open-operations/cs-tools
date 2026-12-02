@@ -124,7 +124,7 @@ func RunWebhookRedelivery(client Redeliverer, baseURL string, timeout time.Durat
 				r.Failed, r.Checked, r.Redelivered, skipped)
 		}
 		if r.GivenUp > 0 {
-			slog.WarnContext(ctx, fmt.Sprintf("product discussion webhook redelivery: %d webhook deliveries were given up after three redelivery attempts", r.GivenUp))
+			slog.WarnContext(ctx, "product discussion webhook redelivery: deliveries were given up after three redelivery attempts", "givenUp", r.GivenUp)
 		}
 		return nil
 	}

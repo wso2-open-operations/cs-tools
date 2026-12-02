@@ -133,7 +133,8 @@ everything else.
 
 ## Watchers
 
-The **Watchers** card, at the end of the **Details** tab, lists everyone notified on updates
+**Watchers** is a tab, or a card at the end of the **Details** tab where product discussions
+are enabled. It lists everyone notified on updates
 to the case, and lets you add or remove people (a case must always keep at least one watcher,
 so the last one can't be removed).
 

@@ -425,7 +425,9 @@ into chips (`utils/githubAssets.ts`). On that path the bubble does **not** run `
 or `replaceCallRequestLinks`: they match tags with `<[^>]*>` over the HTML string, so a `>` kept inside an
 attribute value of raw HTML (`alt="a>https://x/onerror=..."`) is rewritten into live markup after sanitizing
 (found in review; `CsmCaseCommentBubble.test.tsx` "never turns a '>' inside an attribute into markup"). Any
-transform added after `sanitizeGitHubHtml` must work on the DOM, not on the string. Without the prop (every case
+transform added after `sanitizeGitHubHtml` must work on the DOM, not on the string. Only GitHub asset images load
+(through the proxy): `rewriteGitHubAssetHtml` turns any other http(s) `<img>` into an "Open image" link and removes
+every `<source>`, so a body cannot make the viewer's browser fetch from another host. Without the prop (every case
 comment and description) nothing here runs and the old pipeline is unchanged.
 
 ## The React Compiler memoises reads of the clock
@@ -861,18 +863,20 @@ The product discussion page (`ProductDiscussionDetailPage.tsx`) reads and writes
 are not stored by the portal: the body and the comments are read live from GitHub through `/content` and comments are
 sent to GitHub as Markdown. Bodies and comments render through `CsmCaseCommentBubble` with the `githubAssets` prop
 (`markdownToHtmlGitHub`: markdown-it with `html: true`, `linkify: true`, `breaks: true`, then `sanitizeGitHubHtml`; see
-the section "Product discussion bodies render raw GitHub HTML" below), not through `markdownToHtml` / `html: false`. The
+the section "Product discussion bodies render raw GitHub HTML" above), not through `markdownToHtml` / `html: false`. The
 composer (`MarkdownCommentInput`) uses `Editor` with `format="markdown"`: `value`/`onChange` are Markdown (converted
 with `@lexical/markdown`, transformers in `markdownTransformers.ts`; tables export as GFM tables), the toolbar hides
 what Markdown cannot express, and the initial value is imported once per mount, so give the editor a new `key` to
-load a different value (re-importing while typing moved the caret to the start). The default `format="html"` is
-unchanged for every other editor.
+load a different value (re-importing while typing moved the caret to the start). Switching back from "Markdown
+source" remounts it with `keepImportedMarkdown`, so the import (which escapes raw HTML and flattens what it does not
+model) does not replace the source until the user edits. The default `format="html"` is unchanged for every other editor.
 
-A closed discussion takes no comments (server 409 `discussion_closed`; the composer shows the blocked box with Re-open
-and "Raise follow-up discussion"). The Re-open dialog lives in `ProductDiscussionActionsProvider`, so the menu and the
-box share it; the case tab's single-discussion card (`CaseProductDiscussionCard`) uses the same provider and hooks.
+A closed discussion takes no comments (server 409 `discussion_closed`; the composer shows the blocked box with "Open
+follow-up discussion"). The write-back state lives in `ProductDiscussionActionsProvider`, so the menu and the box share
+it; the case tab's single-discussion card (`CaseProductDiscussionCard`) uses the same provider and hooks.
 "Waiting for GitHub" judges only the newest command of a kind (commands are newest first, SET_STATE carries
-`targetState`): judging every command let an older delivered close keep the page waiting after a confirmed re-open.
+`targetState`): judging every command let an older delivered close keep the page waiting after a newer confirmed
+state change.
 The Git issue dialog is mounted only through `RaiseProductDiscussionDialog` (case page and follow-ups), never inline.
 
 The page's data comes from two queries. `useProductWorkItem` is the detail (database only, polled while a command is

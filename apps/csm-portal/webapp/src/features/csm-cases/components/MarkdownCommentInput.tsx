@@ -75,7 +75,9 @@ export function MarkdownCommentInput({
 
   const toggleSource = (next: boolean): void => {
     onSourceModeChange(next);
-    // Back to rich mode: remount the editor so it re-imports the edited Markdown.
+    // Back to rich mode: remount the editor so it re-imports the edited Markdown. The
+    // remounted editor keeps the source string as the value until the user edits (see
+    // keepImportedMarkdown below): the import would otherwise rewrite the draft.
     if (!next) setMountKey((k) => k + 1);
   };
 
@@ -154,6 +156,7 @@ export function MarkdownCommentInput({
           format="markdown"
           value={value}
           onChange={onChange}
+          keepImportedMarkdown={mountKey > 0}
           disabled={submitting}
           placeholder={placeholder}
           minHeight={maximized ? 480 : 96}

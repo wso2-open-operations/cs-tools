@@ -10,7 +10,7 @@
     "X-Github-Delivery": "d3348a60-e246-11f1-9176-c81720d45af1",
     "X-Github-Event": "projects_v2_item",
     "X-Github-Hook-Id": "712955606",
-    "X-Github-Hook-Installation-Target-Id": "357668845",
+    "X-Github-Hook-Installation-Target-Id": "90000002",
     "X-Github-Hook-Installation-Target-Type": "organization"
   },
   "payload": {
@@ -19,7 +19,7 @@
       "id": 307799589,
       "node_id": "PVTI_lADOFVGX7c4Br9OpzhJYpiU",
       "project_node_id": "PVT_kwDOFVGX7c4Br9Op",
-      "content_node_id": "I_kwDOVxO0As8AAAABf7upuQ",
+      "content_node_id": "I_test0001",
       "content_type": "Issue",
       "creator": {
         "login": "github-project-automation[bot]",
@@ -68,8 +68,8 @@
     },
     "organization": {
       "login": "example-org",
-      "id": 357668845,
-      "node_id": "O_kgDOFVGX7Q",
+      "id": 90000002,
+      "node_id": "O_test0001",
       "url": "https://api.github.com/orgs/example-org",
       "repos_url": "https://api.github.com/orgs/example-org/repos",
       "events_url": "https://api.github.com/orgs/example-org/events",
@@ -77,14 +77,14 @@
       "issues_url": "https://api.github.com/orgs/example-org/issues",
       "members_url": "https://api.github.com/orgs/example-org/members{/member}",
       "public_members_url": "https://api.github.com/orgs/example-org/public_members{/member}",
-      "avatar_url": "https://avatars.githubusercontent.com/u/357668845?v=4",
+      "avatar_url": "https://avatars.githubusercontent.com/u/90000002?v=4",
       "description": null
     },
     "sender": {
       "login": "test-user",
-      "id": 36051512,
-      "node_id": "MDQ6VXNlcjM2MDUxNTEy",
-      "avatar_url": "https://avatars.githubusercontent.com/u/36051512?v=4",
+      "id": 90000001,
+      "node_id": "U_test0001",
+      "avatar_url": "https://avatars.githubusercontent.com/u/90000001?v=4",
       "gravatar_id": "",
       "url": "https://api.github.com/users/test-user",
       "html_url": "https://github.com/test-user",

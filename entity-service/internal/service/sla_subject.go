@@ -423,7 +423,7 @@ func (s *slaEngineService) applyEffectsForPolicy(ctx context.Context, subj slaSu
 	}
 
 	if !settled && subj.TerminalNow() {
-		if _, err := s.repo.CompleteClockByPolicy(ctx, id, target, policy.ID); err != nil {
+		if _, err := complete(); err != nil {
 			slog.ErrorContext(ctx, lg.effectsPrefix+": safety-net complete clock on CLOSED failed", lg.idKey, id, "clockType", target, "policy", policy.Name, "err", err)
 			errs = append(errs, err)
 		}

@@ -142,6 +142,9 @@ failure class turns up during review that isn't on this list, add it here in the
       — a close and a re-open are both SET_STATE, so a key reused across them replayed the wrong
       command until the repository and the service both compared the payload state (found reviewing
       product discussion re-open).
+- [ ] An Idempotency-Key replay also checks the requester and the request body against the stored
+      command — keyed on (work item, key) alone, a different body or another user's reuse of the key
+      returned the earlier command as if it were theirs (found reviewing product discussion writes).
 - [ ] JSON `null` decodes into a nil map or slice with no error, so a decoded map is checked for nil before
       anything writes to it; a write to a nil map panics, and in a background consumer one bad payload stops the service.
 - [ ] A Service Bus peek-lock consumer renews each message's lock from pickup through settlement; time spent in a

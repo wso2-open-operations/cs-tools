@@ -305,29 +305,40 @@ func (s *slaEngineService) RecalculateWorkItemClocks(ctx context.Context, workIt
 	return s.syncClocksLocked(ctx, workItemID, true)
 }
 
-// syncClocksLocked resolves the policies (every pool read happens here, before
-// the transaction), then registers and rebuilds under the per-issue lock.
+// syncClocksLocked loads the candidate policies (every pool read happens here, before
+// the transaction), then decides, registers and rebuilds under the per-issue lock.
 // createMissing adds the "relevant policy with no row at all" registration
 // (Recalculate only).
 func (s *slaEngineService) syncClocksLocked(ctx context.Context, workItemID string, createMissing bool) error {
 	if s.pd == nil {
 		return errProductDiscussionSLAUnsupported
 	}
-	subj, err := s.loadProductDiscussionSubject(ctx, workItemID)
-	if err != nil {
+	if _, err := s.loadProductDiscussionSubject(ctx, workItemID); err != nil {
 		return err
 	}
-	var errs []error
-	applicable, lookupFailed := s.resolveApplicablePolicies(ctx, subj)
-	if lookupFailed {
-		errs = append(errs, errors.New("sla engine: product discussion policy lookup failed"))
-	}
-	relevant, err := s.relevantPolicies(ctx, subj)
+	// Only the candidate policies are read here; which of them apply is decided under
+	// the lock on the facts read there, so a recalculation racing a priority change
+	// cannot register a clock of the old priority.
+	candidates, err := s.loadProductDiscussionCandidates(ctx)
 	if err != nil {
-		return errors.Join(append(errs, err)...)
+		return errors.Join(errors.New("sla engine: product discussion policy lookup failed"), err)
 	}
-	errs = append(errs, s.runLocked(ctx, workItemID, applicable, relevant, true, createMissing, nil, nil))
-	return errors.Join(errs...)
+	return s.runLocked(ctx, workItemID, nil, nil, true, createMissing, nil, &pdRevise{candidates: candidates, matchOnly: true})
+}
+
+// loadProductDiscussionCandidates reads (from the pool) the candidate product
+// discussion policies of every target, for a decision made later under the lock.
+func (s *slaEngineService) loadProductDiscussionCandidates(ctx context.Context) (map[string][]repository.SLAPolicyRef, error) {
+	out := make(map[string][]repository.SLAPolicyRef, len(slaTargetOrder))
+	for _, clockType := range slaTargetOrder {
+		target := slaClockTypeTarget[clockType]
+		cands, err := s.resolver.loadCandidates(ctx, target, pdFamily)
+		if err != nil {
+			return nil, err
+		}
+		out[target] = cands
+	}
+	return out, nil
 }
 
 // runLocked is the transactional half: under the per-issue lock it reads the
@@ -353,7 +364,11 @@ func (s *slaEngineService) runLocked(ctx context.Context, workItemID string, app
 			return err
 		}
 		var errs []error
-		if revise != nil {
+		if revise != nil && revise.matchOnly {
+			if applicable, relevant, err = s.matchInLock(ctx, subj, revise.candidates); err != nil {
+				return err
+			}
+		} else if revise != nil {
 			var n int
 			applicable, relevant, retireKeep, n, err = s.reviseDecision(ctx, workItemID, tx, subj, revise)
 			if err != nil {
@@ -396,6 +411,20 @@ func (s *slaEngineService) runLocked(ctx context.Context, workItemID string, app
 type pdRevise struct {
 	candidates map[string][]repository.SLAPolicyRef
 	at         time.Time
+	// matchOnly (RecalculateWorkItemClocks) decides only applicable and relevant
+	// from the candidates under the lock: nothing is cancelled or retired.
+	matchOnly bool
+}
+
+// matchInLock evaluates the pre-loaded candidates against the facts read under the
+// lock (subj). It uses no pool.
+func (s *slaEngineService) matchInLock(ctx context.Context, subj productDiscussionSLASubject, candidates map[string][]repository.SLAPolicyRef) (applicable, relevant []repository.SLAPolicyRef, err error) {
+	resolve := func(ctx context.Context, target string, sj slaSubject) ([]repository.SLAPolicyRef, error) {
+		return s.resolver.matchCandidates(ctx, target, sj, candidates[target]), nil
+	}
+	applicable, _ = s.resolveApplicablePoliciesWith(ctx, subj, resolve)
+	relevant, err = s.relevantPoliciesWith(ctx, subj, resolve)
+	return applicable, relevant, err
 }
 
 // reviseDecision evaluates the pre-loaded candidates against the facts read under the
@@ -404,11 +433,7 @@ type pdRevise struct {
 // only tx.
 func (s *slaEngineService) reviseDecision(ctx context.Context, workItemID string, tx repository.ProductDiscussionSLATx, subj productDiscussionSLASubject, rv *pdRevise) (applicable, relevant []repository.SLAPolicyRef, keep map[string]bool, cancelled int, err error) {
 	lg := productDiscussionSLALogs
-	resolve := func(ctx context.Context, target string, sj slaSubject) ([]repository.SLAPolicyRef, error) {
-		return s.resolver.matchCandidates(ctx, target, sj, rv.candidates[target]), nil
-	}
-	applicable, _ = s.resolveApplicablePoliciesWith(ctx, subj, resolve)
-	if relevant, err = s.relevantPoliciesWith(ctx, subj, resolve); err != nil {
+	if applicable, relevant, err = s.matchInLock(ctx, subj, rv.candidates); err != nil {
 		return nil, nil, nil, 0, err
 	}
 	// keep = applicable (start condition on the current facts) plus relevant by identity
@@ -610,17 +635,13 @@ func (s *slaEngineService) ReviseWorkItemClocks(ctx context.Context, workItemID 
 	if s.pd == nil {
 		return errProductDiscussionSLAUnsupported
 	}
-	rv := &pdRevise{candidates: make(map[string][]repository.SLAPolicyRef, len(slaTargetOrder)), at: at.UTC()}
-	for _, clockType := range slaTargetOrder {
-		target := slaClockTypeTarget[clockType]
-		cands, err := s.resolver.loadCandidates(ctx, target, pdFamily)
-		if err != nil {
-			// An incomplete list would cancel clocks with no replacement committed.
-			slog.ErrorContext(ctx, productDiscussionSLALogs.reviseSkipped, productDiscussionSLALogs.idKey, workItemID)
-			return errors.New("sla engine: product discussion policy lookup failed")
-		}
-		rv.candidates[target] = cands
+	cands, err := s.loadProductDiscussionCandidates(ctx)
+	if err != nil {
+		// An incomplete list would cancel clocks with no replacement committed.
+		slog.ErrorContext(ctx, productDiscussionSLALogs.reviseSkipped, productDiscussionSLALogs.idKey, workItemID)
+		return errors.New("sla engine: product discussion policy lookup failed")
 	}
+	rv := &pdRevise{candidates: cands, at: at.UTC()}
 	return s.runLocked(ctx, workItemID, nil, nil, true, true, nil, rv)
 }
 

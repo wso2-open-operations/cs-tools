@@ -1051,3 +1051,7 @@ func (r *githubCommandRepo) SetBoardItemID(ctx context.Context, workItemID, item
 		return nil
 	})
 }
+
+// CommentBodyHash is the bodySha256 an ADD_COMMENT payload stores for a GitHub body
+// (see commentBodyHash); the write service compares a replayed comment with it.
+func CommentBodyHash(body string) string { return commentBodyHash(body) }

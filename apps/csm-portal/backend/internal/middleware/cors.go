@@ -36,7 +36,7 @@ const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user
 // from Content-Disposition; without them the webapp cannot tell a good range
 // from a broken one, fetches it again until it gives up, and reports "Could not
 // download". Same list as apps/customer-portal/backend-v2.
-const corsExposedHeaders = "X-CSM-Correlation-ID, Content-Range, Content-Disposition, Accept-Ranges"
+const corsExposedHeaders = "X-CSM-Correlation-ID, Content-Range, Content-Disposition, Accept-Ranges, Retry-After"
 
 // corsAllowedMethods covers both listeners: the main REST API's full verb set
 // (PUT included: the Team Schedule's paging contacts, rota access and Alert

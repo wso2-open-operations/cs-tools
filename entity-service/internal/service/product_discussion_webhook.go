@@ -291,7 +291,7 @@ func (p *ProductDiscussionDeliveries) planIssue(d Delivery, wp webhookPayload, l
 		// to a person: the issue's later events arrive under its new address, which
 		// has no link, and take the customer path.
 		return func(ctx context.Context) (Outcome, error) {
-			slog.Warn("github: a product discussion was transferred; its link is marked TRANSFERRED and needs a manual re-link",
+			slog.WarnContext(ctx, "github: a product discussion was transferred; its link is marked TRANSFERRED and needs a manual re-link",
 				"workItemId", id, "delivery", d.ID)
 			if err := p.repo.SetLinkState(ctx, id, repository.LinkStateTransferred); err != nil {
 				return Outcome{Action: "product_discussion_transferred"}, err
