@@ -70,6 +70,7 @@ func (a BillingApplier) Apply(ctx context.Context, req Request, rec Recorder) er
 	change := PlanChange{
 		PlanCode:         planCode,
 		BillingAccountID: accountID,
+		BillingPeriod:    BillingPeriodAnnual,
 		Notes:            planChangeNotes(req),
 	}
 	if err := a.Client.ChangePlan(ctx, req.TargetID, subscriptionID, change); err != nil {
@@ -79,9 +80,13 @@ func (a BillingApplier) Apply(ctx context.Context, req Request, rec Recorder) er
 }
 
 // planChangeNotes names the CSM request, so the change can be traced in WSO2
-// Cloud's audit log. An upgrade carries no reason.
+// Cloud's audit log, followed by the requester's optional note.
 func planChangeNotes(req Request) string {
-	return "CSM portal request " + req.Number
+	notes := "CSM portal request " + req.Number
+	if note := deref(req.Reason); note != "" {
+		notes += ": " + note
+	}
+	return notes
 }
 
 func deref(s *string) string {

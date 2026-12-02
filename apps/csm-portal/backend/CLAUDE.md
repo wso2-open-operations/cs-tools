@@ -601,9 +601,10 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0287
 
 - **An upgrade follows WSO2 Cloud's billing admin API** (base path `/admin/api/v1`): it moves one
   subscription to an Enterprise plan billed by wire transfer. The request names `subscriptionId`,
-  `product`, `planCode`, and optionally `previousPlanCode`. There is no billing period (the Enterprise plan's own,
-  annual, applies), the customer is never emailed (`notify_customer` false) and an upgrade carries no reason
-  (mentor, 2026-12-01); the plan change's notes are "CSM portal request WCR…".
+  `product`, `planCode`, and optionally `previousPlanCode`. The billing period is always `annual` (an
+  Enterprise plan is billed annually), the customer is never emailed (`notify_customer` false), and the requester's
+  optional note (`reason`) follows the request number in the plan change's notes ("CSM portal request WCR…: <note>")
+  (mentor, 2026-12-01).
 - **An approval is applied before it is recorded, under a claim.** The handler checks the `/resolve` body as
   entity-service decodes it (`decodeWso2CloudDecision`: `status` and `remark` only, any key case, nothing
   after the object; 400 before anything else), reads the request, refuses (409) one that is not pending and

@@ -200,12 +200,16 @@ func (c *BillingClient) CreateBillingAccount(ctx context.Context, orgID, csmRequ
 	return out.ID, nil
 }
 
-// PlanChange is the body of a plan change. No billing_period is sent, so the
-// Enterprise plan's own period (annual) applies, and notify_customer is always
-// false: customers are not emailed from here.
+// BillingPeriodAnnual is the billing period of every Enterprise plan change.
+const BillingPeriodAnnual = "annual"
+
+// PlanChange is the body of a plan change. An Enterprise plan is billed
+// annually (BillingPeriodAnnual), and notify_customer is always false:
+// customers are not emailed from here.
 type PlanChange struct {
 	PlanCode         string `json:"plan_code"`
 	BillingAccountID string `json:"billing_account_id"`
+	BillingPeriod    string `json:"billing_period"`
 	NotifyCustomer   bool   `json:"notify_customer"`
 	Notes            string `json:"notes,omitempty"`
 }
