@@ -32,7 +32,7 @@ const (
 	testSFAccount18 = "001000000000001AAA"
 	testCloudOrgID  = "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e"
 	testSFProject15 = "a0P000000000001"
-	testSFProject18 = "a0P000000000001AAA"
+	testSFProject18 = "a0P000000000001EAA"
 )
 
 // fakeWCRSalesforce stands in for Sales Entity.

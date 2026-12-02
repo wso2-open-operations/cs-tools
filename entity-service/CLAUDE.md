@@ -908,6 +908,15 @@ WHERE a.sf_id IS NOT NULL AND a.deleted_on IS NULL
   AND (s.updated_on IS NULL OR s.updated_on < '<start>' OR s.status <> 'SUCCEEDED');
 ```
 
+### Matching a Salesforce Id
+
+`salesforceIDEqual` (`internal/salesentity/client.go`, exported as `SalesforceIDEqual`) checks that a Sales Entity
+result is the record asked for. A 15-character Id is case-sensitive (`...ab` and `...AB` are different records); an
+18-character Id is those 15 characters plus 3 that record which of their letters are upper case, so it still names its
+record when its case has been changed. Both are reduced to the record's 15 characters in their real case
+(`canonicalSalesforceID`) and compared exactly; anything else is compared as it is. It used to ignore case throughout.
+A test Id needs a real suffix: `...001AAA` with a letter in its first 15 is not a valid 18-character Id.
+
 ### One row per sf_id
 
 `sf_id` is not unique, so every ingest write and parent lookup updates ONE row by `id`;

@@ -158,7 +158,7 @@ func TestGetCustomer_EmptyIDIs503(t *testing.T) {
 
 func TestGetCustomer_Accepts15And18CharSalesforceIDs(t *testing.T) {
 	want15 := "001xx000000ABC1"
-	want18 := want15 + "AAA"
+	want18 := want15 + "AAO" // the real suffix: it records which letters are upper case
 	client := newTestClient(t, http.StatusOK, []map[string]any{{"id": want18, "name": "Acme"}})
 	got, err := client.GetCustomer(context.Background(), want15)
 	if err != nil {

@@ -89,8 +89,8 @@ func (c *Client) AccountProjects(ctx context.Context, accountID string, limit in
 	return out, nil
 }
 
-// SalesforceIDEqual says whether two Salesforce Ids name the same record, comparing a 15-character Id with the first
-// 15 characters of an 18-character one.
+// SalesforceIDEqual says whether two Salesforce Ids name the same record, a 15-character Id matching its 18-character
+// form (see salesforceIDEqual).
 func SalesforceIDEqual(a, b string) bool {
 	return salesforceIDEqual(a, b)
 }
