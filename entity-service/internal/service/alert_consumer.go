@@ -70,6 +70,10 @@ const (
 // maxAlertErrorText keeps a stored or dead-lettered error description short; the full error is in the log.
 const maxAlertErrorText = 1000
 
+// maxAlertDeliveryID bounds a stored delivery_id. A gateway's is its name and a request id, far shorter; the bound keeps
+// a malformed property from being stored whole.
+const maxAlertDeliveryID = 255
+
 // AlertConsumer receives SRE alerts from the priority and standard queues of every cloud, turns each message into
 // canonical alerts with its source's transform, stores them in the alert table, publishes alert.created for them, and
 // only then completes the message: a queue message is acknowledged once its alerts are both committed and published.
@@ -249,13 +253,14 @@ func storableText(s string) string {
 }
 
 // storableAlert is a with every field cleaned by storableText and without its raw payload, which is stored once per
-// message as bytes in raw_body rather than in every alert's JSON.
+// message as bytes in raw_body rather than in every alert's JSON, or its delivery id, which has its own column.
 func storableAlert(a model.Alert) model.Alert {
 	for _, f := range []*string{&a.Service, &a.MetricName, &a.Severity, &a.Category, &a.Environment, &a.Source,
 		&a.UniqueIdentifier, &a.AssignmentGroup, &a.SourceTopic, &a.SourceAccount} {
 		*f = storableText(*f)
 	}
 	a.RawPayload = ""
+	a.DeliveryID = ""
 	return a
 }
 
@@ -469,6 +474,7 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) []domain.NewAlert {
 			Tier:         h.tier,
 			MessageID:    c.messageKey(h),
 			MessageIndex: i,
+			DeliveryID:   deliveryID(h.msg),
 			ReceivedOn:   h.receivedOn,
 		})
 	}
@@ -481,12 +487,18 @@ func (c *AlertConsumer) errorRow(h *heldAlertMessage, reason, text string) domai
 	return domain.NewAlert{
 		Tier:        h.tier,
 		MessageID:   c.messageKey(h),
+		DeliveryID:  deliveryID(h.msg),
 		RawBody:     c.rawBody(h),
 		ContentType: h.msg.ContentType(),
 		ErrorReason: reason,
 		Error:       truncateRunes(text, maxAlertErrorText),
 		ReceivedOn:  h.receivedOn,
 	}
+}
+
+// deliveryID is the message's delivery_id as stored: trimmed, cleaned of what PostgreSQL text refuses, and bounded.
+func deliveryID(m AlertQueueMessage) string {
+	return truncateRunes(storableText(strings.TrimSpace(m.DeliveryID())), maxAlertDeliveryID)
 }
 
 // messageKey is the stored message id: the queue's name and its message id, so two queues never share a key.

@@ -39,6 +39,7 @@ import (
 
 type fakeQueueMessage struct {
 	id, source, contentType string
+	deliveryID              string
 	body                    []byte
 	receivedAt, enqueuedOn  time.Time
 }
@@ -49,6 +50,7 @@ func (m fakeQueueMessage) ContentType() string   { return m.contentType }
 func (m fakeQueueMessage) Source() string        { return m.source }
 func (m fakeQueueMessage) EnqueuedOn() time.Time { return m.enqueuedOn }
 func (m fakeQueueMessage) ReceivedAt() time.Time { return m.receivedAt }
+func (m fakeQueueMessage) DeliveryID() string    { return m.deliveryID }
 
 // fakeAlertQueue hands out its pending messages, then waits like a long poll until ctx ends.
 type fakeAlertQueue struct {
@@ -225,6 +227,33 @@ func TestAlertConsumer_StoresEveryAlertThenCompletes(t *testing.T) {
 	}
 	if completed, abandoned, _ := q.snapshot(); !slices.Equal(completed, []string{"m1"}) || len(abandoned) != 0 {
 		t.Errorf("completed %v, abandoned %v; want m1 completed after the insert", completed, abandoned)
+	}
+}
+
+// Every row of a message, error rows included, keeps the gateway's delivery_id, cleaned and bounded like other text.
+func TestAlertConsumer_StoresTheDeliveryIDOnEveryRow(t *testing.T) {
+	store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", source: "prometheus", body: []byte(`{"alerts":[]}`),
+		deliveryID: " azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0 "})
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m2", source: "nagios", deliveryID: "azure-apim:r2\x00"})
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m3", source: "prometheus", body: []byte(`{"alerts":[]}`),
+		deliveryID: strings.Repeat("d", maxAlertDeliveryID+10)})
+	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m4", source: "prometheus", body: []byte(`{"alerts":[]}`)})
+
+	if len(store.inserts) != 4 {
+		t.Fatalf("inserts = %d, want one per message", len(store.inserts))
+	}
+	for i, want := range []string{"azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0", "azure-apim:r2",
+		strings.Repeat("d", maxAlertDeliveryID), ""} {
+		for j, r := range store.inserts[i] {
+			if r.DeliveryID != want {
+				t.Errorf("message %d row %d: delivery id %q, want %q", i+1, j, r.DeliveryID, want)
+			}
+		}
+	}
+	if store.inserts[1][0].ErrorReason == "" {
+		t.Fatal("message 2 should be stored as an error row")
 	}
 }
 
@@ -622,13 +651,13 @@ func TestStorableAlert_CleansEveryTextField(t *testing.T) {
 		}
 	}
 	stored := storableAlert(a)
-	// The raw payload is kept once per message in raw_body, never in the alert's JSON.
-	if stored.RawPayload != "" {
-		t.Errorf("RawPayload = %q, want it left out of the stored alert", stored.RawPayload)
+	// The raw payload is kept once per message in raw_body and the delivery id in delivery_id, never in the alert's JSON.
+	if stored.RawPayload != "" || stored.DeliveryID != "" {
+		t.Errorf("RawPayload = %q, DeliveryID = %q, want both left out of the stored alert", stored.RawPayload, stored.DeliveryID)
 	}
 	got := reflect.ValueOf(stored)
 	for i := range got.NumField() {
-		if got.Type().Field(i).Name == "RawPayload" {
+		if name := got.Type().Field(i).Name; name == "RawPayload" || name == "DeliveryID" {
 			continue
 		}
 		if f := got.Field(i); f.Kind() == reflect.String && f.String() != "ab\uFFFDc" {
