@@ -67,8 +67,9 @@ function isConflict(err: unknown): boolean {
 }
 
 /**
- * The Alert Settings SME tab: who is called when a CRE engineer opens a P0 Git
- * issue from a case (each product team's SME leads), and the settings of
+ * The Alert Settings SME tab: who is called when a P0 Git issue is opened in a
+ * product team's repository, from a case or directly on GitHub (each team's
+ * SME leads), and the settings of
  * those calls. Only P0 calls, and what stops the calls, are fixed rules, not
  * settings. The entity service decides who may change what.
  */
@@ -542,7 +543,10 @@ function SmeSettings({
           <div>
             <b>P0</b> Immediate → call the SME leads <span className="sme-lock">Fixed</span>
           </div>
-          <div className="cp-note">P1, P2 and P3 call nobody; the issue is still recorded on the case.</div>
+          <div className="cp-note">
+            Filed from a case, or opened on GitHub with the P0 label (or given it later) in the team&apos;s repository. P1, P2
+            and P3 call nobody; an issue filed from a case is still recorded on the case.
+          </div>
         </div>
       </div>
       <div className="sme-row">
@@ -620,7 +624,8 @@ function SmeSettings({
         <div className="sme-k">On the case</div>
         <div>
           A work note when calls are scheduled, and a summary when they end: who was called each time, and who took the
-          issue or that nobody did. Internal only.
+          issue or that nobody did. Internal only. An issue opened on GitHub with no case is recorded in the service log
+          only.
         </div>
       </div>
       <div className="sme-row">

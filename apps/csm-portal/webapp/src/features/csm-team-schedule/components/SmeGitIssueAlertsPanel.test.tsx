@@ -161,7 +161,8 @@ describe("SmeGitIssueAlertsPanel", () => {
   it("saves the timing and refuses one out of range", () => {
     render(<SmeGitIssueAlertsPanel />);
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-    expect(screen.getByText("P1, P2 and P3 call nobody; the issue is still recorded on the case.")).toBeInTheDocument();
+    expect(screen.getByText(/Filed from a case, or opened on GitHub with the P0 label/)).toBeInTheDocument();
+    expect(screen.getByText(/P1, P2\s+and P3 call nobody/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "45" } });
     expect(screen.getByRole("alert")).toHaveTextContent("The gap between calls must be a whole number of minutes, 1 to 30.");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
