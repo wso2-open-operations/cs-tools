@@ -22,6 +22,7 @@ import type { Item, PriorityTier } from "@api/types";
 import { ErrorState } from "@components/ErrorState";
 import { IssueList } from "@components/IssueList";
 import { IssueTimelineRow } from "@components/IssueTimelineRow";
+import { StaleDataAlert } from "@components/StaleDataAlert";
 import { errorMessage } from "@lib/apiError";
 import { isAckOnly, tiersWithoutResolution } from "@lib/sla";
 import { acrylicSurfaceSx } from "@lib/surfaces";
@@ -61,7 +62,7 @@ export function AttentionSet({ tiers, products, priorities }: AttentionSetProps)
   // own, just a bounded top-N by SLA consumption. Fetches more than MAX_ROWS
   // because the chip filter below runs client-side and can drop rows. The full, paginated list
   // lives on the Issues page (bucket=attention).
-  const { data, isError, error, refetch } = useItems({
+  const { data, isError, error, errorUpdatedAt, refetch } = useItems({
     bucket: "attention",
     sort: "slaPercentage",
     limit: FETCH_LIMIT,
@@ -149,6 +150,10 @@ export function AttentionSet({ tiers, products, priorities }: AttentionSetProps)
         </Box>
       </Box>
 
+      {isError && data !== undefined && (
+        <StaleDataAlert key={errorUpdatedAt} message={errorMessage(error, "Failed to refresh issues")} />
+      )}
+
       <IssueList
         label="Needs attention issues"
         variant="compact"
@@ -178,9 +183,9 @@ export function AttentionSet({ tiers, products, priorities }: AttentionSetProps)
           ))}
         </Box>
       ) : rows.length === 0 ? (
-        total > fetched ? (
+        total > 0 ? (
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1.25, px: 2.5, py: 6 }}>
-            <Box component="span" sx={{ fontSize: 14, fontWeight: 600, color: "var(--sla-fg2)" }}>None of the top {fetched} match these chips</Box>
+            <Box component="span" sx={{ fontSize: 14, fontWeight: 600, color: "var(--sla-fg2)" }}>{total > fetched ? `None of the top ${fetched} match these chips` : `None of the ${fetched} ${fetched === 1 ? "issue matches" : "issues match"} these chips`}</Box>
             <Box component={Link} to={viewAllTo} sx={{ fontSize: 12.5, color: "var(--sla-primary)", "&:hover": { textDecoration: "underline" } }}>
               View all {total} on the issues page
             </Box>

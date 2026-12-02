@@ -198,4 +198,32 @@ describe("AttentionSet", () => {
     renderSet(<AttentionSet tiers={tiers} />);
     expect(screen.getByText("No issues need attention")).toBeTruthy();
   });
+
+  it("says none of the issues match, not all clear, when the chips filter out every row and total equals fetched", () => {
+    const onlyViolated = Array.from({ length: 24 }, (_, i) => item(i + 1, "violated", "onTrack"));
+    useItems.mockReturnValue({ data: { items: onlyViolated, total: 24 } });
+    try {
+      renderSet(<AttentionSet tiers={tiers} />);
+      fireEvent.click(screen.getByRole("button", { name: /Violated/ }));
+      fireEvent.click(screen.getByRole("button", { name: /At risk/ }));
+      expect(screen.getByText("· 24 issues")).toBeTruthy();
+      expect(screen.getByText("None of the 24 issues match these chips")).toBeTruthy();
+      expect(screen.queryByText("No issues need attention")).toBeNull();
+    } finally {
+      useItems.mockImplementation(() => ({ data: { items, total: items.length } }));
+    }
+  });
+
+  it("shows all clear only when the total is zero", () => {
+    useItems.mockReturnValueOnce({ data: { items: [], total: 0 } });
+    renderSet(<AttentionSet tiers={tiers} />);
+    expect(screen.getByText("No issues need attention")).toBeTruthy();
+  });
+
+  it("shows a stale-data alert above the old rows when a refetch fails but data is present", () => {
+    useItems.mockReturnValueOnce({ data: { items, total: items.length }, isError: true, error: new Error("boom") });
+    renderSet(<AttentionSet tiers={tiers} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/boom|Failed to refresh/);
+    expect(screen.getAllByTestId("row")).toHaveLength(10);
+  });
 });

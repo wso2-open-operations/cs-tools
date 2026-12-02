@@ -593,6 +593,12 @@ describe("IssuesPage", () => {
       expect(callsTo("/items").at(-1)!.searchParams.get("offset")).toBe("0");
     });
 
+    it.each(["Infinity", "1e21", "2.5", "1234567890"])("treats page=%s as the first page", async (raw) => {
+      renderIssuesPage([`/issues?page=${raw}`]);
+      await settle();
+      expect(callsTo("/items").at(-1)!.searchParams.get("offset")).toBe("0");
+    });
+
     it("moves to the last page when the total shrinks below the current page, instead of showing no matches", async () => {
       // The fixture's total is 3, so page 3 (offset 30) is past the end.
       const router = renderIssuesPage(["/issues?page=3"]);

@@ -26,9 +26,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 // the global dashboard filters; list-scoped params (the other /issues filter
 // keys, bucket, q) are dropped so they can't leak into later drills. The
 // dashboard's own filters are single-valued, so a key only carries over when
-// /issues has it narrowed to exactly one value, and that value isn't the "no
-// priority" sentinel (the dashboard's priority filter has no equivalent for
-// "no priority").
+// /issues has it narrowed to exactly one value.
 export function BackButton() {
   const navigate = useNavigate();
   const [params] = useSearchParams();

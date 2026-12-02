@@ -149,10 +149,13 @@ export function PriorityStateMatrix({ tiers, rows, colorOf, activePriority, onDr
   const cols = compact && !showAll ? COLS.slice(0, COMPACT_COLS) : COLS;
   const template = gridColumns(cols.length);
   const hasNoResolutionTier = tiers.some((t) => t.resolution == null);
-  // One row per tier in the API's order, then "No priority"; a row the API
-  // returned no counts for shows zeros.
+  // One row per tier in the API's order, then any priority in the data that is
+  // not a known tier, then "No priority"; a row the API returned no counts for
+  // shows zeros.
   const byPriority = new Map(rows.map((r): [string | null, ByPriorityRow] => [r.priority, r]));
-  const data: MatrixRowData[] = [...tiers.map((t) => t.priority), null].map((priority) => {
+  const tierNames = new Set(tiers.map((t) => t.priority));
+  const extraPriorities = rows.map((r) => r.priority).filter((p): p is string => p != null && !tierNames.has(p));
+  const data: MatrixRowData[] = [...tiers.map((t) => t.priority), ...extraPriorities, null].map((priority) => {
     const r = byPriority.get(priority);
     return {
       key: priorityFilterValue(priority),

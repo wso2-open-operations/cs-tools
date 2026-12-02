@@ -97,7 +97,8 @@ export default function IssuesPage() {
   // page is a non-negative whole number.
   const requestedSize = Number(params.get("pageSize"));
   const rowsPerPage = ROWS_PER_PAGE_OPTIONS.includes(requestedSize) ? requestedSize : DEFAULT_ROWS_PER_PAGE;
-  const page = Math.max(0, Math.trunc(Number(params.get("page"))) || 0);
+  const rawPage = params.get("page") ?? "";
+  const page = /^\d{1,9}$/.test(rawPage) ? Number(rawPage) : 0;
 
   // TablePagination's page is 0-indexed; the URL stores it 1-indexed-minus-1
   // implicitly (0 = unset = page 1) so a bare /issues URL has no ?page=0 noise.

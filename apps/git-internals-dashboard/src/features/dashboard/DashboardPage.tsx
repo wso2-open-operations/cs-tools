@@ -155,7 +155,7 @@ export default function DashboardPage() {
           <Box>
             <Box sx={{ fontSize: 14, fontWeight: 600, color: "var(--sla-ok)" }}>Violated and at risk are at zero.</Box>
             <Box sx={{ fontSize: 12.5, color: "var(--sla-ok)" }}>
-              Product team is within SLA across every area — no violated or at-risk issues on either clock right now.
+              Product team is within SLA across every area{product || priority ? " for the selected filters" : ""} — no violated or at-risk issues on either clock right now.
             </Box>
           </Box>
         </Box>

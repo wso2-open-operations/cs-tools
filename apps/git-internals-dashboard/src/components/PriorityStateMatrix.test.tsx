@@ -270,4 +270,16 @@ describe("PriorityStateMatrix", () => {
       expect(screen.getByText("No SLA")).toBeTruthy();
     });
   });
+
+  it("adds a row, counted in the totals, for a priority in the data that is not a known tier, keeping No priority last", () => {
+    const known = overview.byPriority.find((r) => r.priority === "P4")!;
+    const extra: ByPriorityRow = { ...known, priority: "Urgent" };
+    renderMatrix({ rows: [...overview.byPriority, extra] });
+    const keys = [...document.querySelectorAll("[data-row]")].map((e) => e.getAttribute("data-row"));
+    expect(keys).toContain("Urgent");
+    expect(keys.indexOf("Urgent")).toBeGreaterThan(keys.indexOf("P4"));
+    expect(keys.at(-1)).not.toBe("Urgent");
+    expect(keys.indexOf("Urgent")).toBe(keys.length - 2);
+    expect(count("Urgent violated")).toBe(count("P4 violated"));
+  });
 });

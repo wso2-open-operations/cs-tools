@@ -574,6 +574,16 @@ describe("DashboardPage", () => {
       expect(screen.queryByText(/CS/)).not.toBeInTheDocument();
     });
 
+    it("qualifies the banner when a header filter is active, since the counts are scoped to it", async () => {
+      const base = fetchMockFor(FIVE_TIERS);
+      const fetchMock = vi.fn((input: RequestInfo | URL) =>
+        new URL(String(input)).pathname.endsWith("/overview") ? Promise.resolve(jsonResponse(zeroed())) : base(input),
+      );
+      renderDashboardPage(fetchMock, ["/?priorities=P1"]);
+
+      expect(await screen.findByText(/within SLA across every area for the selected filters/)).toBeInTheDocument();
+    });
+
     it("shows the strip's single muted line when nothing is awaiting acknowledgement", async () => {
       const base = fetchMockFor(FIVE_TIERS);
       const fetchMock = vi.fn((input: RequestInfo | URL) =>
