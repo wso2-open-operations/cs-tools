@@ -17,7 +17,9 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -148,5 +150,64 @@ func TestSMEGitIssueAlerts_StaleSettingsSaveIs409(t *testing.T) {
 	}
 	if !strings.Contains(c.calls[0], "settings") {
 		t.Fatalf("calls %v", c.calls)
+	}
+}
+
+// Scenario: an entity-service refusal is logged by its status, never its
+// body: a stale settings save's 409 names who saved last, and that email must
+// not reach the logs (the editor still gets the message).
+func TestSMEGitIssueAlerts_LogsTheStatusNotTheBody(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	c := &fakeSMEClient{err: &apierror.Error{StatusCode: http.StatusConflict,
+		Body: `{"message":"The SME call settings were changed by last.editor@example.com after you opened them."}`}}
+	h := NewSMEGitIssueAlertsHandler(c)
+	for name, call := range map[string]func(http.ResponseWriter){
+		"get": func(w http.ResponseWriter) { h.Get(w, smeRequest(http.MethodGet, "/x", "", "", "")) },
+		"settings": func(w http.ResponseWriter) {
+			h.PutSettings(w, smeRequest(http.MethodPut, "/x", `{"enabled":true}`, "", ""))
+		},
+		"lead": func(w http.ResponseWriter) {
+			h.PutLead(w, smeRequest(http.MethodPut, "/x", `{}`, "integration", smeUser))
+		},
+		"delete": func(w http.ResponseWriter) {
+			h.DeleteLead(w, smeRequest(http.MethodDelete, "/x", "", "integration", smeUser))
+		},
+	} {
+		buf.Reset()
+		w := httptest.NewRecorder()
+		call(w)
+		if strings.Contains(buf.String(), "@example.com") || !strings.Contains(buf.String(), "status=409") {
+			t.Errorf("%s logged %q", name, buf.String())
+		}
+	}
+	w := httptest.NewRecorder()
+	h.PutSettings(w, smeRequest(http.MethodPut, "/x", `{"enabled":true}`, "", ""))
+	if !strings.Contains(w.Body.String(), "last.editor@example.com") {
+		t.Fatalf("the editor lost the message: %s", w.Body.String())
+	}
+}
+
+// Scenario: a PUT body that is valid JSON but not an object ([] or null) is a
+// 400 and is not forwarded; {} is still a valid lead body (all products).
+func TestSMEGitIssueAlerts_RefusesNonObjectBodies(t *testing.T) {
+	for _, body := range []string{`[]`, `null`, `"x"`, `1`} {
+		c := &fakeSMEClient{}
+		h := NewSMEGitIssueAlertsHandler(c)
+		w := httptest.NewRecorder()
+		h.PutSettings(w, smeRequest(http.MethodPut, "/x", body, "", ""))
+		w2 := httptest.NewRecorder()
+		h.PutLead(w2, smeRequest(http.MethodPut, "/x", body, "integration", smeUser))
+		if w.Code != http.StatusBadRequest || w2.Code != http.StatusBadRequest || len(c.calls) != 0 {
+			t.Fatalf("body %s: settings %d, lead %d, calls %v", body, w.Code, w2.Code, c.calls)
+		}
+	}
+	c := &fakeSMEClient{}
+	w := httptest.NewRecorder()
+	NewSMEGitIssueAlertsHandler(c).PutLead(w, smeRequest(http.MethodPut, "/x", ` {} `, "integration", smeUser))
+	if w.Code != http.StatusOK {
+		t.Fatalf("{}: %d", w.Code)
 	}
 }

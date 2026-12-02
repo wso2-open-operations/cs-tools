@@ -16350,6 +16350,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: The entity service failed or could not be reached.
           content:
@@ -16361,7 +16367,7 @@ paths:
       - name: teamKey
         in: path
         required: true
-        schema: {type: string}
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
       - name: userId
         in: path
         required: true
@@ -16408,6 +16414,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
           content:
             application/json:
               schema:

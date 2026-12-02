@@ -17,13 +17,34 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"regexp"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
+
+// smeErrAttrs is what an entity-service failure logs: its status, never its
+// body. A refusal's body is written for the editor and can name a person (a
+// stale settings save names who saved last); the editor still gets it.
+func smeErrAttrs(err error) []any {
+	var ae *apierror.Error
+	if errors.As(err, &ae) {
+		return []any{"status", ae.StatusCode}
+	}
+	return []any{"err", err}
+}
+
+// isJSONObject: the SME writes take a JSON object; [] or null is valid JSON
+// but no request either endpoint accepts, so it is refused here.
+func isJSONObject(body []byte) bool {
+	b := bytes.TrimSpace(body)
+	return len(b) > 0 && b[0] == '{'
+}
 
 // smeGitIssueAlertsClient is the entity-service calls of the Alert Settings
 // SME tab (satisfied by *entity.CustomerEntityClient).
@@ -60,7 +81,7 @@ func (h *SMEGitIssueAlertsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.entity.GetSMEGitIssueAlerts(r.Context())
 	if err != nil {
-		slog.ErrorContext(r.Context(), "entity GetSMEGitIssueAlerts failed", "err", err)
+		slog.ErrorContext(r.Context(), "entity GetSMEGitIssueAlerts failed", smeErrAttrs(err)...)
 		mapUpstreamErrorGeneric(w, err, "Failed to load the SME alert chain.")
 		return
 	}
@@ -94,9 +115,13 @@ func (h *SMEGitIssueAlertsHandler) PutLead(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if !isJSONObject(body) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
 	result, err := h.entity.PutSMEGitIssueLead(r.Context(), teamKey, userID, body)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "entity PutSMEGitIssueLead failed", "userID", caller, "err", err)
+		slog.ErrorContext(r.Context(), "entity PutSMEGitIssueLead failed", append([]any{"userID", caller}, smeErrAttrs(err)...)...)
 		mapScheduleRefusalError(w, err, "Failed to save the SME lead.")
 		return
 	}
@@ -115,7 +140,7 @@ func (h *SMEGitIssueAlertsHandler) DeleteLead(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := h.entity.DeleteSMEGitIssueLead(r.Context(), teamKey, userID); err != nil {
-		slog.ErrorContext(r.Context(), "entity DeleteSMEGitIssueLead failed", "userID", user.UserID, "err", err)
+		slog.ErrorContext(r.Context(), "entity DeleteSMEGitIssueLead failed", append([]any{"userID", user.UserID}, smeErrAttrs(err)...)...)
 		mapScheduleRefusalError(w, err, "Failed to remove the SME lead.")
 		return
 	}
@@ -128,9 +153,13 @@ func (h *SMEGitIssueAlertsHandler) PutSettings(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
+	if !isJSONObject(body) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
 	result, err := h.entity.PutSMEGitIssueSettings(r.Context(), body)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "entity PutSMEGitIssueSettings failed", "userID", caller, "err", err)
+		slog.ErrorContext(r.Context(), "entity PutSMEGitIssueSettings failed", append([]any{"userID", caller}, smeErrAttrs(err)...)...)
 		mapScheduleRefusalError(w, err, "Failed to save the SME alert settings.")
 		return
 	}
