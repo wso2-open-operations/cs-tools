@@ -45,6 +45,7 @@ import ProjectOnboardingOwnerValue from "@features/csm-projects/components/Proje
 import ProjectClosureTab from "@features/csm-projects/components/ProjectClosureTab";
 import ProjectOnboardingTab from "@features/csm-projects/components/ProjectOnboardingTab";
 import ProjectContactsTab from "@features/csm-projects/components/ProjectContactsTab";
+import { formatOnboardingPackagePrice } from "@features/csm-projects/utils/onboardingPackagePrice";
 import { isOnboardingEnabled } from "@features/csm-projects/utils/projectOnboardingEnabled";
 import ProjectOnboardingStatusChip from "@features/csm-projects/components/ProjectOnboardingStatusChip";
 import WorkItemsTab from "@features/csm-projects/components/WorkItemsTab";
@@ -482,6 +483,13 @@ export default function CsmProjectDetailPage(): JSX.Element {
             {onboardingEnabled && p.onboardingOwner && (
               <ProjectMetaCell label="Onboarding Owner">
                 <ProjectOnboardingOwnerValue owner={p.onboardingOwner} />
+              </ProjectMetaCell>
+            )}
+            {onboardingEnabled && (
+              <ProjectMetaCell label="Onboarding Package Price">
+                <Typography variant="body2">
+                  {formatOnboardingPackagePrice(p.onboardingPackagePrice)}
+                </Typography>
               </ProjectMetaCell>
             )}
           </Box>

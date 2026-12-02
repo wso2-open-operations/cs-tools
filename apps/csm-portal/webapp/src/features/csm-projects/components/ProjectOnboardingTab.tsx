@@ -52,6 +52,7 @@ import {
   type OnboardingDateField,
   type OnboardingFormValues,
 } from "@features/csm-projects/utils/onboardingEdit";
+import { formatOnboardingPackagePrice } from "@features/csm-projects/utils/onboardingPackagePrice";
 import { isOnboardingEnabled } from "@features/csm-projects/utils/projectOnboardingEnabled";
 import type { ProjectDetails } from "@features/csm-projects/types/csmProjects";
 import { formatDateOnly, formatUtcDateForDisplay, parseDateOnly } from "@utils/dateTime";
@@ -315,6 +316,13 @@ export default function ProjectOnboardingTab({
       <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: GRID_COLUMNS }}>
         {statusCell()}
         {isOnboardingEnabled(project.onboardingStatus) && ownerCell()}
+        {isOnboardingEnabled(project.onboardingStatus) && (
+          <ProjectMetaCell label="Onboarding package price">
+            <Typography variant="body2">
+              {formatOnboardingPackagePrice(project.onboardingPackagePrice)}
+            </Typography>
+          </ProjectMetaCell>
+        )}
         {DATE_FIELDS.map(dateCellFor)}
       </Box>
       {hasHours && (

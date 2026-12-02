@@ -146,6 +146,16 @@ func TestQueue_ReceiveHasADeadlineBeyondTheLongPoll(t *testing.T) {
 	}
 }
 
+func TestMessage_DeliveryIDIsTheGatewaysAttribute(t *testing.T) {
+	attrs := map[string]types.MessageAttributeValue{"delivery_id": {DataType: aws.String("String"), StringValue: aws.String("aws-apigw:r1")}}
+	if got := (message{types.Message{MessageAttributes: attrs}}).DeliveryID(); got != "aws-apigw:r1" {
+		t.Errorf("DeliveryID = %q, want aws-apigw:r1", got)
+	}
+	if got := (message{types.Message{}}).DeliveryID(); got != "" {
+		t.Errorf("DeliveryID = %q, want empty without the attribute", got)
+	}
+}
+
 func TestMessage_ReceivedAtIsTheGatewaysTime(t *testing.T) {
 	attr := func(v string) map[string]types.MessageAttributeValue {
 		return map[string]types.MessageAttributeValue{"received_at": {DataType: aws.String("String"), StringValue: aws.String(v)}}

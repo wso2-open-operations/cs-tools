@@ -42,6 +42,9 @@ type NewAlert struct {
 	// MessageID and MessageIndex identify the queue message and the alert's place in it, so a redelivery stores nothing.
 	MessageID    string
 	MessageIndex int
+	// DeliveryID is the gateway's id for the request the message carried (its delivery_id property), on every row of
+	// the message; empty when the gateway set none.
+	DeliveryID string
 	// RawBody and ContentType are the message as the source sent it, kept on its first row (MessageIndex 0) only.
 	RawBody     []byte
 	ContentType string
@@ -140,9 +143,11 @@ type AlertNoteDue struct {
 // AlertToPublish is one waiting alert the consumer or the sweep took to publish as alert.created, with what the event
 // carries: the transformed alert as stored and its message's raw body.
 type AlertToPublish struct {
-	ID          string
-	Alert       json.RawMessage
-	RawBody     []byte
+	ID      string
+	Alert   json.RawMessage
+	RawBody []byte
+	// DeliveryID is the stored delivery_id, put on the event as the payload's delivery_id; empty when there is none.
+	DeliveryID  string
 	Fingerprint string
 	Tier        AlertTier
 	ReceivedOn  time.Time

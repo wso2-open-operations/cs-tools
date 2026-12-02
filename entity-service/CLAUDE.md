@@ -454,7 +454,9 @@ from `routes.go` after the incident service is fully built, and stopped first in
   survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The gateway's
   `delivery_id` property (e.g. `cloud_gateway:GUID`) keys the message (see Store). The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
-  retired). Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
+  retired). AWS handles CloudWatch alarms only: an AWS Budgets notification is plain-text SNS and takes the
+  `SNS Message Parse Error` fallback, identified by its SNS `MessageId` (else its topic) so notifications from different
+  accounts or budgets never share an incident. Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
   the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
   first row is written from that raw payload, which the stored `alert` JSON leaves out. A message
   with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The
@@ -467,8 +469,12 @@ from `routes.go` after the incident service is fully built, and stopped first in
   `alertStoreRetryDelays`), so a database blip costs no delivery; a refusal is not retried. Stored text is cleaned of
   NUL characters and invalid UTF-8 (`storableAlert`; the fingerprint and raw body are taken as received), so one bad
   field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
-  and only if even that is refused is the message dead-lettered.
-- **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
+  and only if even that is refused is the message dead-lettered. The gateway's `delivery_id` message property (its
+  id for the request: `azure-apim:<request id>` from the Azure gateway, the same request id as the message id) is
+  stored on every row of the message, error rows included, in `delivery_id` (migration 0313; trimmed, cleaned like
+  other text and cut to 255 characters, `deliveryID`); NULL when the gateway set none. Redeliveries and the gateway's
+  retried sends keep it, so it traces an alert back to the request that brought it.
+- **Store** (`repository/alert_repo.go`, migrations 0308, 0313, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
   writer uses the system identity. The stored message id is the gateway's `delivery_id` when it set one (text, at most 255
   bytes, no `/`), else `<queue>/<message id>`, unique with the alert's index, so a redelivery stores nothing, and neither
   does a request the gateway sent twice, even to the other tier's queue. A queue key always has a `/` and a delivery id
@@ -480,7 +486,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
   5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the transformed alert itself with its message's raw
-  body as `raw_payload`, and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
+  body as `raw_payload` and the row's `delivery_id` (`model.Alert.DeliveryID`; no key when the row has none, and like
+  `raw_payload` never in the stored `alert` JSON), and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
   retention). A message of N alerts sends its raw body N times. The value is encoded without HTML escaping and kept
   within 900 KiB (`maxAlertEventBytes`, under Event Hubs' 1 MiB): a larger one has `raw_payload` cut on a character
   boundary, the whole body staying in `raw_body`. An alert whose event cannot be built is logged and skipped, never
@@ -846,7 +853,17 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. A NULL cleared in Salesforce clears the column. For the
+  `deactivation_date`. Also `arr_today` (`arrNow`, Account.ARR_Now__c,
+  migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
+  (`writeAccountArrQuery`), so the shared column lists stay as they are. `arrNow`
+  is unconverted and its currency is unconfirmed, so it is read as a bare number.
+  It is realtime-only
+  in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
+  roll-up it fires no event and the duplicate guard skips an unmoved
+  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.
+  It is returned as `arrToday` (a decimal string) on `GET /accounts/{id}` only, never on a project
+  (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
+  A NULL cleared in Salesforce clears the column. For the
   three person columns only, an empty email clears but an email CSM cannot resolve
   to a user (no match, provisioning off or failed) keeps the stored value
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.
