@@ -6899,7 +6899,7 @@ paths:
     get:
       summary: One product with its catalogue fields.
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: getProduct
       tags: [Products]
       parameters:
@@ -7065,7 +7065,7 @@ paths:
     post:
       summary: Search versions across products.
       description: >
-        Ordered by product name, release date (newest first), version and profile. feed keeps the live rows with a public listing on that feed. Page size up to 1000. Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Ordered by product name, release date (newest first), version and profile. feed keeps the live rows with a public listing on that feed. Page size up to 1000. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: searchAllProductVersions
       tags: [Products]
       requestBody:
@@ -7110,7 +7110,7 @@ paths:
     get:
       summary: One product version row.
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: getProductVersion
       tags: [Products]
       parameters:
@@ -7270,7 +7270,7 @@ paths:
     get:
       summary: Release lines.
       description: >
-        Ordered by name. Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Ordered by name. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: listReleaseLines
       tags: [Products]
       parameters:
@@ -7475,7 +7475,7 @@ paths:
     get:
       summary: Carbon platform history (reference data).
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: listCarbonPlatformHistory
       tags: [Products]
       responses:
@@ -7508,7 +7508,7 @@ paths:
     get:
       summary: Carbon kernel releases (reference data).
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: listCarbonKernelReleases
       tags: [Products]
       responses:

@@ -14,19 +14,25 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package apierror defines a typed error returned by upstream service clients
-// when a non-2xx response is received, allowing handlers to map upstream status
-// codes to appropriate HTTP responses.
-package apierror
+package productapi
 
-import "fmt"
+import (
+	"errors"
+	"strings"
+	"testing"
 
-// Error is returned when an upstream service responds with a non-2xx status.
-type Error struct {
-	StatusCode int
-	Body       string
+	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/apierror"
+)
+
+func TestSummarizeErrNeverLogsTheUpstreamBody(t *testing.T) {
+	got := summarizeErr(&apierror.Error{StatusCode: 502, Body: `{"secret":"x"}`})
+	if got != "upstream status 502" {
+		t.Errorf("summarizeErr = %q", got)
+	}
 }
 
-func (e *Error) Error() string {
-	return fmt.Sprintf("upstream returned %d: %s", e.StatusCode, e.Body)
+func TestSummarizeErrBoundsOtherErrors(t *testing.T) {
+	if got := summarizeErr(errors.New(strings.Repeat("x", 500))); len(got) != 200 {
+		t.Errorf("len = %d, want 200", len(got))
+	}
 }

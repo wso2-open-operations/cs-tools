@@ -2455,7 +2455,7 @@ type SearchProductVersionsRequest struct {
 	// a public listing on that feed. Feed and PublicID apply to both version
 	// searches (POST /product-versions/search and
 	// POST /products/{id}/versions/search); the CSM Portal and
-	// legacy-product-api use them on the first.
+	// csm-integration-service's Product API use them on the first.
 	Feed string `json:"feed,omitempty"`
 	// PublicID restricts to the rows of one public listing.
 	PublicID *int64 `json:"publicId,omitempty"`
