@@ -37,7 +37,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/apierror"
 )
 
-// This file is the Product API, version 1: the read contract of the retired
+// This file is the CSM Product API, version 1: the read contract of the retired
 // Spring Boot product service (wso2-product-service, on its own MySQL
 // database), served from the CSM product catalogue (entity-service's products
 // API, edited in the CSM Portal). It is its own Choreo endpoint ("Product
@@ -152,7 +152,7 @@ var legacyProfileOrder = map[string]int{
 	"Analytics":        10,
 }
 
-// ProductAPIHandler serves the Product API's read endpoints from the
+// ProductAPIHandler serves the CSM Product API's read endpoints from the
 // CSM product catalogue. See the file comment.
 type ProductAPIHandler struct {
 	entity entityProductAPIClient
@@ -164,7 +164,7 @@ func NewProductAPIHandler(entity entityProductAPIClient) *ProductAPIHandler {
 	return &ProductAPIHandler{entity: entity}
 }
 
-// RegisterRoutes mounts every Product API path (Mount puts them under BasePath).
+// RegisterRoutes mounts every CSM Product API path (Mount puts them under BasePath).
 //
 // The routes live here rather than one by one in cmd/server/main.go so the
 // tests exercise the real patterns: the literal segments (support-matrix,
@@ -395,7 +395,7 @@ func writeLegacyJSON(w http.ResponseWriter, r *http.Request, v any) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		slog.ErrorContext(r.Context(), "failed to encode Product API response", "err", err)
+		slog.ErrorContext(r.Context(), "failed to encode CSM Product API response", "err", err)
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return
 	}

@@ -25,7 +25,7 @@ its own; it does not mean 401/403 can't happen.
 `.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
 API (`openapi.yaml`, every route), the CSM Cloud Status API
 (`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads), and
-the Product API (`product-api.openapi.yaml`, basePath `/product-api`; see "Product API"
+the CSM Product API (`product-api.openapi.yaml`, basePath `/product-api`; see "CSM Product API"
 below).
 Choreo publishes each endpoint as its own API with the operations of the contract it
 names, and a subscription admits an application to that API, so a consumer that needs
@@ -241,7 +241,7 @@ text — only those string values are rewritten in place. A body that is not a
 single JSON object (null, another type, or trailing data) is a 500. Request
 filters are not rewritten.
 
-(The Product API below is a separate API with its own contract and does reshape; that
+(The CSM Product API below is a separate API with its own contract and does reshape; that
 is deliberate and confined to `internal/productapi`. These catalog searches stay
 passthroughs.)
 
@@ -255,7 +255,7 @@ the reshaping logic is needed again.
 `SecurityHeaders → CorrelationID → Logger → Mux`
 
 Requests under `/product-api/` then pass `Deadline` (20s, `productapi.RequestBudget`)
-and the Product API's own mux, with the prefix stripped (`productapi.Mount`).
+and the CSM Product API's own mux, with the prefix stripped (`productapi.Mount`).
 
 - `SecurityHeaders` (`internal/middleware/security_headers.go`): sets
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy:
@@ -365,18 +365,18 @@ also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
 - **Security fixes in PRs** — describe security-related changes in neutral
   functional terms only, not called out as security fixes in the title/description
 
-## Product API (`internal/productapi`)
+## CSM Product API (`internal/productapi`)
 
 Read-only WSO2 product and EOL data (Support Matrix, Release Matrix, Carbon platform
 history and kernel releases) from the CSM product catalogue, served as its own Choreo
-endpoint `product-api` (display name "Product API", basePath `/product-api`, contract
+endpoint `csm-product-api` (display name "CSM Product API", basePath `/product-api`, contract
 `product-api.openapi.yaml`). It was moved here, with its code unchanged, from the former
 `integrations/legacy-product-api` service (removed in #3636), because this service is the published front
 door for external M2M consumers of CSM data and is built the same way (Go, behind the
 Choreo gateway, reading entity-service as an M2M client).
 `productapi.Mount` registers it under `/product-api/` on the main mux, so its paths
 (`GET /products`, `POST /products/search`, ...) never meet the integration API's routes
-at the root (its own `POST /products/search`, ...). Do not register Product API routes at the root.
+at the root (its own `POST /products/search`, ...). Do not register CSM Product API routes at the root.
 
 **Paths and methods follow this service's style**: plural kebab-case nouns, ids in the path,
 plain reads as `GET` with no query parameters (a query string is ignored), and every

@@ -531,7 +531,7 @@ services:
       ENTITY_CLIENT_ID: csm-integration-service-dev-client
       ENTITY_CLIENT_SECRET: dev-secret
       PORT: "8080"
-    # Also serves the Product API under /product-api, e.g.
+    # Also serves the CSM Product API under /product-api, e.g.
     # http://127.0.0.1:8084/product-api/products/support-matrix.
     ports:
       - "127.0.0.1:8084:8080"
