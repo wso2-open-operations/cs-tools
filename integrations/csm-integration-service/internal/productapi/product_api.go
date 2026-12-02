@@ -42,16 +42,25 @@ import (
 // database), served from the CSM product catalogue (entity-service's products
 // API, edited in the CSM Portal). It is its own Choreo endpoint ("Product
 // API", basePath BasePath; see mount.go), separate from the integration API
-// on the same service. Every path of the retired service is kept, right after
-// the API's context, so a consumer moves by changing the base URL. The
-// consumers are
+// on the same service. Its response bodies are the retired service's, byte for
+// byte; its paths and methods follow this service's style: plural kebab-case
+// nouns, ids in the path, plain reads as GET without query parameters and
+// filtered reads as POST .../search with a JSON body (search.go). So
+// /searchProduct?key= is POST /products/search, ?inclusion=/?exclusion= move
+// into the body of POST /products[/support-matrix|/release-matrix]/search,
+// /getAllProductVersion?product= is POST /product-versions/search,
+// /productNameForAbbreviation?abbrList= is POST /product-names/search,
+// /carbon-platform-history?productType= is POST /carbon-platform-history/search,
+// /deploymentProfile?id= is GET /products/{id}/deployment-profiles,
+// /release-line and /product-group are plural, and the carbon /version/{v} and
+// /platform/{p} lookups are /versions/{v} and /platforms/{p}. The consumers are
 //
 //   - the wso2.com Support Matrix and Release Matrix (Drupal module
 //     wso2_marketing_services): /products/support-matrix,
 //     /products/release-matrix, /carbon-platform-history,
 //     /carbon-kernel-releases;
 //   - the security advisory automations: /products,
-//     /productNameForAbbreviation;
+//     /product-names;
 //   - UMT (endpoints unconfirmed, so every read is kept).
 //
 // "Legacy" below means the retired service's behaviour that v1 reproduces.
@@ -81,9 +90,9 @@ import (
 // Deliberate differences from legacy, all documented on the handler that has
 // them: productNameForAbbreviation answers every requested abbreviation (the
 // legacy loop returned after the first); a listing's releaseLines are
-// de-duplicated; productGroup is always null and /product-group is [];
+// de-duplicated; productGroup is always null and /product-groups is [];
 // writes answer 405 (they already failed with 500 in legacy); a missing
-// /deploymentProfile id is a 404, not a 500.
+// /products/{id}/deployment-profiles id is a 404, not a 500.
 
 // entityProductAPIClient abstracts the entity service's product catalogue
 // reads used by ProductAPIHandler (see entity.Client).
@@ -155,33 +164,43 @@ func NewProductAPIHandler(entity entityProductAPIClient) *ProductAPIHandler {
 	return &ProductAPIHandler{entity: entity}
 }
 
-// RegisterRoutes mounts every legacy path at the root.
+// RegisterRoutes mounts every Product API path (Mount puts them under BasePath).
 //
 // The routes live here rather than one by one in cmd/server/main.go so the
 // tests exercise the real patterns: the literal segments (support-matrix,
-// release-matrix, versions, latest, platforms, latest-by-platform) must win
+// release-matrix, search, versions, latest, platforms, latest-by-platform) must win
 // over the {id} wildcard beside them, which Go's ServeMux does by
 // specificity, and a test proves it.
 func (h *ProductAPIHandler) RegisterRoutes(mux *http.ServeMux) {
+	// Plain reads (GET, no query parameters) and their filtered searches
+	// (POST .../search with a JSON body; see search.go).
 	mux.HandleFunc("GET /products", h.GetProducts)
+	mux.HandleFunc("POST /products/search", h.SearchProduct)
+	// Without these, GET /products/search and GET /carbon-platform-history/search
+	// would match the GET .../{id} routes (id "search") and answer a bare 400;
+	// say instead that they are POST.
+	mux.HandleFunc("GET /products/search", searchIsPost)
 	mux.HandleFunc("GET /products/support-matrix", h.GetSupportMatrix)
+	mux.HandleFunc("POST /products/support-matrix/search", h.SearchSupportMatrix)
 	mux.HandleFunc("GET /products/release-matrix", h.GetReleaseMatrix)
+	mux.HandleFunc("POST /products/release-matrix/search", h.SearchReleaseMatrix)
 	mux.HandleFunc("GET /products/{id}", h.GetProduct)
-	mux.HandleFunc("GET /searchProduct", h.SearchProduct)
-	mux.HandleFunc("GET /getAllProductVersion", h.GetAllProductVersion)
-	mux.HandleFunc("GET /productNameForAbbreviation", h.GetProductNameForAbbreviation)
-	mux.HandleFunc("GET /deploymentProfile", h.GetDeploymentProfile)
-	mux.HandleFunc("GET /release-line", h.GetReleaseLines)
-	mux.HandleFunc("GET /product-group", h.GetProductGroups)
+	mux.HandleFunc("GET /products/{id}/deployment-profiles", h.GetDeploymentProfile)
+	mux.HandleFunc("POST /product-versions/search", h.GetAllProductVersion)
+	mux.HandleFunc("POST /product-names/search", h.GetProductNameForAbbreviation)
+	mux.HandleFunc("GET /release-lines", h.GetReleaseLines)
+	mux.HandleFunc("GET /product-groups", h.GetProductGroups)
 	mux.HandleFunc("GET /carbon-platform-history", h.GetCarbonPlatformHistory)
+	mux.HandleFunc("POST /carbon-platform-history/search", h.SearchCarbonPlatformHistory)
+	mux.HandleFunc("GET /carbon-platform-history/search", searchIsPost) // else GET .../{id}
 	mux.HandleFunc("GET /carbon-platform-history/versions", h.GetCarbonVersions)
 	mux.HandleFunc("GET /carbon-platform-history/latest", h.GetLatestCarbonPlatform)
-	mux.HandleFunc("GET /carbon-platform-history/version/{version}", h.GetCarbonPlatformHistoryByVersion)
+	mux.HandleFunc("GET /carbon-platform-history/versions/{version}", h.GetCarbonPlatformHistoryByVersion)
 	mux.HandleFunc("GET /carbon-platform-history/{id}", h.GetCarbonPlatformHistoryByID)
 	mux.HandleFunc("GET /carbon-kernel-releases", h.GetCarbonKernelReleases)
 	mux.HandleFunc("GET /carbon-kernel-releases/platforms", h.GetCarbonKernelPlatforms)
 	mux.HandleFunc("GET /carbon-kernel-releases/latest-by-platform", h.GetLatestKernelByPlatform)
-	mux.HandleFunc("GET /carbon-kernel-releases/platform/{platform}", h.GetCarbonKernelReleasesByPlatform)
+	mux.HandleFunc("GET /carbon-kernel-releases/platforms/{platform}", h.GetCarbonKernelReleasesByPlatform)
 	mux.HandleFunc("GET /carbon-kernel-releases/{id}", h.GetCarbonKernelReleaseByID)
 
 	// The retired service's writes. They are not served: the catalogue is
@@ -189,8 +208,8 @@ func (h *ProductAPIHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /products", h.ReadOnly)
 	mux.HandleFunc("PUT /products/{id}", h.ReadOnly)
 	mux.HandleFunc("DELETE /products/{id}", h.ReadOnly)
-	mux.HandleFunc("POST /release-line", h.ReadOnly)
-	mux.HandleFunc("POST /product-group", h.ReadOnly)
+	mux.HandleFunc("POST /release-lines", h.ReadOnly)
+	mux.HandleFunc("POST /product-groups", h.ReadOnly)
 }
 
 // ----- upstream (entity-service) shapes: only the fields used here -----
@@ -676,23 +695,6 @@ func releaseLineToLegacy(l lpReleaseLine) legacyReleaseLine {
 	}
 }
 
-// legacyTagFilter reads the inclusion or exclusion query parameter the way
-// legacy parseTagFilter did: comma-separated, trimmed, empties dropped; nil
-// when absent or empty. Repeated parameters are joined, as Spring did.
-func legacyTagFilter(r *http.Request, name string) []string {
-	values, ok := r.URL.Query()[name]
-	if !ok {
-		return nil
-	}
-	var out []string
-	for _, tok := range strings.Split(strings.Join(values, ","), ",") {
-		if t := strings.TrimSpace(tok); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
 // legacyShouldInclude is legacy ProductService.shouldInclude: a listing with
 // an excluded tag is dropped; with an inclusion list, a listing needs one of
 // those tags (so untagged listings are dropped). Tags compare trimmed and
@@ -728,10 +730,10 @@ func legacyShouldInclude(tags, exclusion, inclusion []string) bool {
 	return false
 }
 
-// filterListings applies the request's inclusion/exclusion tags and keep.
-func filterListings(r *http.Request, listings []legacyProduct, keep func(legacyProduct) bool) []legacyProduct {
-	exclusion := legacyTagFilter(r, "exclusion")
-	inclusion := legacyTagFilter(r, "inclusion")
+// filterListings applies a search body's inclusion / exclusion tags and keep.
+func filterListings(listings []legacyProduct, tags tagFilters, keep func(legacyProduct) bool) []legacyProduct {
+	exclusion := normalizeTags(tags.Exclusion)
+	inclusion := normalizeTags(tags.Inclusion)
 	out := make([]legacyProduct, 0, len(listings))
 	for _, p := range listings {
 		if keep != nil && !keep(p) {
@@ -744,17 +746,6 @@ func filterListings(r *http.Request, listings []legacyProduct, keep func(legacyP
 	return out
 }
 
-// requireQuery returns the named query parameter, or writes a 400 and returns
-// false when it is absent (legacy's @RequestParam was required).
-func requireQuery(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
-	q := r.URL.Query()
-	if !q.Has(name) {
-		writeError(w, http.StatusBadRequest, "Required request parameter '"+name+"' is not present.")
-		return "", false
-	}
-	return q.Get(name), true
-}
-
 // legacyID parses a legacy numeric id path/query value; legacy answered 400
 // for anything that was not a positive integer.
 func legacyID(s string) (int64, bool) {
@@ -764,34 +755,49 @@ func legacyID(s string) (int64, bool) {
 
 // ----- product handlers -----
 
-// GetProducts handles GET /products?inclusion=&exclusion= —
-// every live listing (ProductDto).
+// GetProducts handles GET /products — every live listing (ProductDto). It
+// takes no query parameters; POST /products/search filters.
 func (h *ProductAPIHandler) GetProducts(w http.ResponseWriter, r *http.Request) {
-	listings, ok := h.loadListings(w, r, "", true)
-	if !ok {
-		return
-	}
-	writeLegacyJSON(w, r, filterListings(r, listings, nil))
+	h.writeFeed(w, r, "", true, tagFilters{})
 }
 
-// GetSupportMatrix handles GET /products/support-matrix —
-// the wso2.com Support Matrix feed (PublicProductDto).
+// GetSupportMatrix handles GET /products/support-matrix — the wso2.com Support
+// Matrix feed (PublicProductDto). POST /products/support-matrix/search filters.
 func (h *ProductAPIHandler) GetSupportMatrix(w http.ResponseWriter, r *http.Request) {
-	listings, ok := h.loadListings(w, r, legacyFeedSupportMatrix, false)
-	if !ok {
-		return
-	}
-	writeLegacyJSON(w, r, filterListings(r, listings, nil))
+	h.writeFeed(w, r, legacyFeedSupportMatrix, false, tagFilters{})
 }
 
-// GetReleaseMatrix handles GET /products/release-matrix —
-// the wso2.com Release Matrix feed (PublicProductDto).
+// GetReleaseMatrix handles GET /products/release-matrix — the wso2.com Release
+// Matrix feed (PublicProductDto). POST /products/release-matrix/search filters.
 func (h *ProductAPIHandler) GetReleaseMatrix(w http.ResponseWriter, r *http.Request) {
-	listings, ok := h.loadListings(w, r, legacyFeedReleaseMatrix, false)
+	h.writeFeed(w, r, legacyFeedReleaseMatrix, false, tagFilters{})
+}
+
+// SearchSupportMatrix handles POST /products/support-matrix/search — the
+// Support Matrix feed filtered by the body's inclusion / exclusion tags.
+func (h *ProductAPIHandler) SearchSupportMatrix(w http.ResponseWriter, r *http.Request) {
+	var body tagFilters
+	if decodeSearchBody(w, r, &body) {
+		h.writeFeed(w, r, legacyFeedSupportMatrix, false, body)
+	}
+}
+
+// SearchReleaseMatrix handles POST /products/release-matrix/search — the
+// Release Matrix feed filtered by the body's inclusion / exclusion tags.
+func (h *ProductAPIHandler) SearchReleaseMatrix(w http.ResponseWriter, r *http.Request) {
+	var body tagFilters
+	if decodeSearchBody(w, r, &body) {
+		h.writeFeed(w, r, legacyFeedReleaseMatrix, false, body)
+	}
+}
+
+// writeFeed writes one feed's listings, filtered by tags.
+func (h *ProductAPIHandler) writeFeed(w http.ResponseWriter, r *http.Request, feed string, withToggles bool, tags tagFilters) {
+	listings, ok := h.loadListings(w, r, feed, withToggles)
 	if !ok {
 		return
 	}
-	writeLegacyJSON(w, r, filterListings(r, listings, nil))
+	writeLegacyJSON(w, r, filterListings(listings, tags, nil))
 }
 
 // GetProduct handles GET /products/{id}. As in legacy, a
@@ -816,49 +822,69 @@ func (h *ProductAPIHandler) GetProduct(w http.ResponseWriter, r *http.Request) {
 	writeLegacyEmpty(w, http.StatusNotFound)
 }
 
-// SearchProduct handles GET /searchProduct?key= — listings
-// whose productName starts with key, case-insensitively (legacy: MySQL
-// `LIKE CONCAT(?1, '%')` on a case-insensitive collation). LIKE wildcards in
-// key are matched literally here. Legacy had no ORDER BY and so returned
-// primary-key order; this sorts by id to match.
+// SearchProduct handles POST /products/search with body
+// {"key"?, "inclusion"?, "exclusion"?}.
+//
+// With a key: listings whose productName starts with key, case-insensitively
+// (legacy: MySQL `LIKE CONCAT(?1, '%')` on a case-insensitive collation). LIKE
+// wildcards in key are matched literally here. Legacy had no ORDER BY and so
+// returned primary-key order; this sorts by id to match.
+// Without a key: every live listing, in GET /products' order (the retired
+// service's GET /products?inclusion=&exclusion=). The tags filter both.
 func (h *ProductAPIHandler) SearchProduct(w http.ResponseWriter, r *http.Request) {
-	key, ok := requireQuery(w, r, "key")
-	if !ok {
+	var body struct {
+		Key *string `json:"key"`
+		tagFilters
+	}
+	if !decodeSearchBody(w, r, &body) {
+		return
+	}
+	if body.Key == nil {
+		h.writeFeed(w, r, "", true, body.tagFilters)
 		return
 	}
 	listings, ok := h.loadListings(w, r, "", true)
 	if !ok {
 		return
 	}
-	prefix := strings.ToLower(key)
-	out := filterListings(r, listings, func(p legacyProduct) bool {
+	prefix := strings.ToLower(*body.Key)
+	out := filterListings(listings, body.tagFilters, func(p legacyProduct) bool {
 		return strings.HasPrefix(strings.ToLower(p.ProductName), prefix)
 	})
 	slices.SortStableFunc(out, func(a, b legacyProduct) int { return cmp.Compare(a.ID, b.ID) })
 	writeLegacyJSON(w, r, out)
 }
 
-// GetAllProductVersion handles GET /getAllProductVersion?product=
-// — every listing of one product name. Legacy compared with `=` on a
-// case-insensitive collation that ignores trailing spaces; so does this.
+// GetAllProductVersion handles POST /product-versions/search with body
+// {"product", "inclusion"?, "exclusion"?} — every listing of one product name.
+// Legacy compared with `=` on a case-insensitive collation that ignores
+// trailing spaces; so does this. product is required.
 func (h *ProductAPIHandler) GetAllProductVersion(w http.ResponseWriter, r *http.Request) {
-	product, ok := requireQuery(w, r, "product")
-	if !ok {
+	var body struct {
+		Product *string `json:"product"`
+		tagFilters
+	}
+	if !decodeSearchBody(w, r, &body) {
+		return
+	}
+	if body.Product == nil {
+		writeError(w, http.StatusBadRequest, requiredFieldMessage("product"))
 		return
 	}
 	listings, ok := h.loadListings(w, r, "", true)
 	if !ok {
 		return
 	}
-	want := strings.TrimRight(product, " ")
-	writeLegacyJSON(w, r, filterListings(r, listings, func(p legacyProduct) bool {
+	want := strings.TrimRight(*body.Product, " ")
+	writeLegacyJSON(w, r, filterListings(listings, body.tagFilters, func(p legacyProduct) bool {
 		return strings.EqualFold(strings.TrimRight(p.ProductName, " "), want)
 	}))
 }
 
-// GetProductNameForAbbreviation handles GET
-// /productNameForAbbreviation?abbrList=a,b,c — an object
-// mapping each abbreviation to its product name, or null when unknown.
+// GetProductNameForAbbreviation handles POST /product-names/search with body
+// {"abbreviations": ["a", "b", "c"]} — an object mapping each abbreviation to
+// its product name, or null when unknown. abbreviations is required; an empty
+// list answers {}.
 //
 // *** DELIBERATE FIX: every requested abbreviation is answered. *** Legacy
 // returned from inside its loop, so only the first one ever came back
@@ -869,17 +895,22 @@ func (h *ProductAPIHandler) GetAllProductVersion(w http.ResponseWriter, r *http.
 // legacy (`SELECT DISTINCT` in primary-key order). Like legacy's MySQL
 // comparison, trailing spaces on either side are ignored.
 func (h *ProductAPIHandler) GetProductNameForAbbreviation(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireQuery(w, r, "abbrList"); !ok {
+	var body struct {
+		Abbreviations []string `json:"abbreviations"`
+	}
+	if !decodeSearchBody(w, r, &body) {
+		return
+	}
+	if body.Abbreviations == nil {
+		writeError(w, http.StatusBadRequest, requiredFieldMessage("abbreviations"))
 		return
 	}
 	var abbrs []string
 	seen := map[string]bool{}
-	for _, v := range r.URL.Query()["abbrList"] {
-		for _, a := range strings.Split(v, ",") {
-			if a = strings.TrimSpace(a); a != "" && !seen[a] {
-				seen[a] = true
-				abbrs = append(abbrs, a)
-			}
+	for _, a := range body.Abbreviations {
+		if a = strings.TrimSpace(a); a != "" && !seen[a] {
+			seen[a] = true
+			abbrs = append(abbrs, a)
 		}
 	}
 	listings, ok := h.loadListings(w, r, "", true)
@@ -913,18 +944,15 @@ func (h *ProductAPIHandler) GetProductNameForAbbreviation(w http.ResponseWriter,
 	writeJSON(w, http.StatusOK, buf.Bytes())
 }
 
-// GetDeploymentProfile handles GET /deploymentProfile?id= —
+// GetDeploymentProfile handles GET /products/{id}/deployment-profiles —
 // the listing's profiles as [{"id":"0","title":"All In One"}, ...] (ids are
 // strings, as in legacy). A listing with no profile gives [].
 //
-// Deliberate difference: an unknown id is a 404 with an empty body (legacy
-// threw an IndexOutOfBounds and answered 500).
+// The listing id is in the path (legacy took it as ?id=). Deliberate
+// difference: an unknown id is a 404 with an empty body (legacy threw an
+// IndexOutOfBounds and answered 500).
 func (h *ProductAPIHandler) GetDeploymentProfile(w http.ResponseWriter, r *http.Request) {
-	raw, ok := requireQuery(w, r, "id")
-	if !ok {
-		return
-	}
-	id, valid := legacyID(raw)
+	id, valid := legacyID(r.PathValue("id"))
 	if !valid {
 		writeLegacyEmpty(w, http.StatusBadRequest)
 		return
@@ -949,7 +977,7 @@ func (h *ProductAPIHandler) GetDeploymentProfile(w http.ResponseWriter, r *http.
 
 // ----- release lines and product groups -----
 
-// GetReleaseLines handles GET /release-line — the live
+// GetReleaseLines handles GET /release-lines — the live
 // release lines, ordered by legacy id.
 //
 // releaseLineId is the line's legacy numeric id. A line created in CSM has
@@ -986,7 +1014,7 @@ func (h *ProductAPIHandler) GetReleaseLines(w http.ResponseWriter, r *http.Reque
 	writeLegacyJSON(w, r, out)
 }
 
-// GetProductGroups handles GET /product-group. Product
+// GetProductGroups handles GET /product-groups. Product
 // groups are not carried into CSM (three legacy rows used them and no known
 // consumer reads them), so this is always [] and every listing's productGroup
 // is null.
@@ -995,7 +1023,7 @@ func (h *ProductAPIHandler) GetProductGroups(w http.ResponseWriter, r *http.Requ
 }
 
 // ReadOnly answers every legacy write route (POST/PUT/DELETE /products...,
-// POST /release-line, POST /product-group) with 405. In legacy, POST and PUT
+// POST /release-lines, POST /product-groups) with 405. In legacy, POST and PUT
 // already failed with 500; DELETE was a hard delete with no audit.
 func (h *ProductAPIHandler) ReadOnly(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Allow", "GET, HEAD")
@@ -1089,15 +1117,30 @@ func (h *ProductAPIHandler) loadCarbon(w http.ResponseWriter, r *http.Request) (
 	return list.Items, true
 }
 
-// GetCarbonPlatformHistory handles GET
-// /carbon-platform-history?productType= — every row, or
-// with productType (api-manager, identity-server, esb; case-insensitive) only
-// rows with that product's version. Any other productType is a 400 with an
-// empty body, as in legacy.
+// GetCarbonPlatformHistory handles GET /carbon-platform-history — every row.
+// It takes no query parameters; POST /carbon-platform-history/search filters
+// by product type.
 func (h *ProductAPIHandler) GetCarbonPlatformHistory(w http.ResponseWriter, r *http.Request) {
+	h.writeCarbonHistory(w, r, nil)
+}
+
+// errMsgProductType is the 400 body for an unknown productType.
+const errMsgProductType = "The 'productType' field must be one of api-manager, identity-server, esb."
+
+// SearchCarbonPlatformHistory handles POST /carbon-platform-history/search
+// with body {"productType"?}: with productType (api-manager, identity-server,
+// esb; case-insensitive) only the rows with that product's version, without it
+// every row. Any other productType is a 400.
+func (h *ProductAPIHandler) SearchCarbonPlatformHistory(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProductType *string `json:"productType"`
+	}
+	if !decodeSearchBody(w, r, &body) {
+		return
+	}
 	var keep func(lpCarbonHistory) bool
-	if q := r.URL.Query(); q.Has("productType") {
-		switch strings.ToLower(q.Get("productType")) {
+	if body.ProductType != nil {
+		switch strings.ToLower(*body.ProductType) {
 		case "api-manager":
 			keep = func(c lpCarbonHistory) bool { return c.APIManagerVersion != nil }
 		case "identity-server":
@@ -1105,10 +1148,16 @@ func (h *ProductAPIHandler) GetCarbonPlatformHistory(w http.ResponseWriter, r *h
 		case "esb":
 			keep = func(c lpCarbonHistory) bool { return c.ESBVersion != nil }
 		default:
-			writeLegacyEmpty(w, http.StatusBadRequest)
+			writeError(w, http.StatusBadRequest, errMsgProductType)
 			return
 		}
 	}
+	h.writeCarbonHistory(w, r, keep)
+}
+
+// writeCarbonHistory writes the carbon platform history rows keep accepts
+// (every row when keep is nil), in the legacy order.
+func (h *ProductAPIHandler) writeCarbonHistory(w http.ResponseWriter, r *http.Request, keep func(lpCarbonHistory) bool) {
 	items, ok := h.loadCarbon(w, r)
 	if !ok {
 		return
@@ -1175,7 +1224,7 @@ func (h *ProductAPIHandler) GetCarbonVersions(w http.ResponseWriter, r *http.Req
 }
 
 // GetCarbonPlatformHistoryByVersion handles GET
-// /carbon-platform-history/version/{version} — the rows of
+// /carbon-platform-history/versions/{version} — the rows of
 // one carbon version, in id order. The version must match legacy's
 // [a-zA-Z0-9.-]{1,20}, else 400 with an empty body.
 func (h *ProductAPIHandler) GetCarbonPlatformHistoryByVersion(w http.ResponseWriter, r *http.Request) {
@@ -1329,7 +1378,7 @@ func (h *ProductAPIHandler) GetCarbonKernelPlatforms(w http.ResponseWriter, r *h
 }
 
 // GetCarbonKernelReleasesByPlatform handles GET
-// /carbon-kernel-releases/platform/{platform}, newest
+// /carbon-kernel-releases/platforms/{platform}, newest
 // first. The platform must match legacy's [a-zA-Z0-9 \s.-]{1,50}, else 400
 // with an empty body.
 func (h *ProductAPIHandler) GetCarbonKernelReleasesByPlatform(w http.ResponseWriter, r *http.Request) {

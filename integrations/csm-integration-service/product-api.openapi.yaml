@@ -6,9 +6,11 @@ info:
     Read-only WSO2 product and EOL data (Support Matrix, Release Matrix,
     product versions, Carbon platform history and kernel releases), served
     from the CSM product catalogue, which is edited in the CSM Portal. This
-    is version 1 of the retired wso2-product-service's contract (paths, field
-    names and order, yyyy-M-d dates, Title-case status), so its consumers
-    move by changing only the base URL. Served by csm-integration-service as
+    is version 1 of the retired wso2-product-service's response contract
+    (field names and order, yyyy-M-d dates, Title-case status); its paths
+    follow the CSM integration APIs' naming (plural kebab-case nouns, ids in
+    the path), so a consumer of the retired service changes the base URL and
+    the renamed paths. Served by csm-integration-service as
     its own Choreo endpoint (basePath /product-api), apart from the CSM
     Integration Service API. Fronted by Choreo's API Manager gateway
     (subscription + client credentials); the service performs no inbound auth
@@ -30,9 +32,6 @@ paths:
       description: >
         One row per public listing (publicId). Ordered by release date, newest first, then id.
       operationId: getProducts
-      parameters:
-        - $ref: '#/components/parameters/Inclusion'
-        - $ref: '#/components/parameters/Exclusion'
       responses:
         "200":
           description: Listings.
@@ -67,9 +66,6 @@ paths:
       description: >
         Listings shown on the Support Matrix (PublicProductDto: no isPublic/showInSupportMatrix).
       operationId: getSupportMatrix
-      parameters:
-        - $ref: '#/components/parameters/Inclusion'
-        - $ref: '#/components/parameters/Exclusion'
       responses:
         "200":
           description: Listings.
@@ -87,6 +83,40 @@ paths:
           $ref: '#/components/responses/Internal'
         "503":
           $ref: '#/components/responses/Unavailable'
+  /products/support-matrix/search:
+    post:
+      tags: [Product API]
+      summary: The Support Matrix feed, filtered by listing tags.
+      description: >
+        inclusion / exclusion filter the GET /products/support-matrix listings. An empty body is {}.
+      operationId: searchSupportMatrix
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TagFilters'
+      responses:
+        "200":
+          description: Listings.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Product'
+        "400":
+          $ref: '#/components/responses/BadSearch'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "413":
+          $ref: '#/components/responses/TooLarge'
+        "500":
+          $ref: '#/components/responses/Internal'
+        "503":
+          $ref: '#/components/responses/Unavailable'
   /products/release-matrix:
     get:
       tags: [Product API]
@@ -94,9 +124,6 @@ paths:
       description: >
         Public listings (PublicProductDto).
       operationId: getReleaseMatrix
-      parameters:
-        - $ref: '#/components/parameters/Inclusion'
-        - $ref: '#/components/parameters/Exclusion'
       responses:
         "200":
           description: Listings.
@@ -110,6 +137,40 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         "403":
           $ref: '#/components/responses/Forbidden'
+        "500":
+          $ref: '#/components/responses/Internal'
+        "503":
+          $ref: '#/components/responses/Unavailable'
+  /products/release-matrix/search:
+    post:
+      tags: [Product API]
+      summary: The Release Matrix feed, filtered by listing tags.
+      description: >
+        inclusion / exclusion filter the GET /products/release-matrix listings. An empty body is {}.
+      operationId: searchReleaseMatrix
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TagFilters'
+      responses:
+        "200":
+          description: Listings.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Product'
+        "400":
+          $ref: '#/components/responses/BadSearch'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "413":
+          $ref: '#/components/responses/TooLarge'
         "500":
           $ref: '#/components/responses/Internal'
         "503":
@@ -182,20 +243,21 @@ paths:
       responses:
         "405":
           $ref: '#/components/responses/ReadOnly'
-  /searchProduct:
-    get:
+  /products/search:
+    post:
       tags: [Product API]
-      summary: Listings whose product name starts with key (case-insensitive).
+      summary: Search product listings.
+      description: >
+        With key: listings whose product name starts with key (case-insensitive), in id order.
+        Without key: every live listing, in GET /products order. inclusion / exclusion
+        filter by listing tags. An empty body is {}.
       operationId: searchProduct
-      parameters:
-        - name: key
-          in: query
-          required: true
-          description: Product name prefix.
-          schema:
-            type: string
-        - $ref: '#/components/parameters/Inclusion'
-        - $ref: '#/components/parameters/Exclusion'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductSearch'
       responses:
         "200":
           description: Listings.
@@ -205,34 +267,31 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Product'
+        "400":
+          $ref: '#/components/responses/BadSearch'
         "401":
           $ref: '#/components/responses/Unauthorized'
         "403":
           $ref: '#/components/responses/Forbidden'
+        "413":
+          $ref: '#/components/responses/TooLarge'
         "500":
           $ref: '#/components/responses/Internal'
         "503":
           $ref: '#/components/responses/Unavailable'
-        "400":
-          description: Required query parameter missing.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  /getAllProductVersion:
-    get:
+  /product-versions/search:
+    post:
       tags: [Product API]
       summary: Every listing of one product name (case-insensitive).
+      description: >
+        product is required and matched exactly (case-insensitive, trailing spaces ignored).
       operationId: getAllProductVersion
-      parameters:
-        - name: product
-          in: query
-          required: true
-          description: Exact product name.
-          schema:
-            type: string
-        - $ref: '#/components/parameters/Inclusion'
-        - $ref: '#/components/parameters/Exclusion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductVersionSearch'
       responses:
         "200":
           description: Listings.
@@ -242,37 +301,35 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Product'
+        "400":
+          $ref: '#/components/responses/BadSearch'
         "401":
           $ref: '#/components/responses/Unauthorized'
         "403":
           $ref: '#/components/responses/Forbidden'
+        "413":
+          $ref: '#/components/responses/TooLarge'
         "500":
           $ref: '#/components/responses/Internal'
         "503":
           $ref: '#/components/responses/Unavailable'
-        "400":
-          description: Required query parameter missing.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  /productNameForAbbreviation:
-    get:
+  /product-names/search:
+    post:
       tags: [Product API]
       summary: Map abbreviations to product names.
       description: >
-        Every requested abbreviation is answered (null when unknown), in request order.
+        Every requested abbreviation is answered (null when unknown), in request order. An
+        empty list answers {}.
       operationId: getProductNameForAbbreviation
-      parameters:
-        - name: abbrList
-          in: query
-          required: true
-          description: Comma-separated abbreviations.
-          schema:
-            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductNameSearch'
       responses:
         "200":
-          description: Abbreviation to product name.
+          description: Abbreviation to product name, in request order (null when unknown).
           content:
             application/json:
               schema:
@@ -280,31 +337,30 @@ paths:
                 additionalProperties:
                   type: string
                   nullable: true
+        "400":
+          $ref: '#/components/responses/BadSearch'
         "401":
           $ref: '#/components/responses/Unauthorized'
         "403":
           $ref: '#/components/responses/Forbidden'
+        "413":
+          $ref: '#/components/responses/TooLarge'
         "500":
           $ref: '#/components/responses/Internal'
         "503":
           $ref: '#/components/responses/Unavailable'
-        "400":
-          description: Required query parameter missing.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  /deploymentProfile:
+  /products/{id}/deployment-profiles:
     get:
       tags: [Product API]
       summary: Deployment profiles of one listing.
       description: >
-        Ids are strings.
+        The listing id (publicId) is in the path. The profile ids in the response are strings.
       operationId: getDeploymentProfile
       parameters:
         - name: id
-          in: query
+          in: path
           required: true
+          description: The listing id (publicId).
           schema:
             type: integer
             format: int64
@@ -327,14 +383,10 @@ paths:
         "503":
           $ref: '#/components/responses/Unavailable'
         "400":
-          description: Missing or invalid id (empty body when invalid).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+          description: Invalid id (empty body).
         "404":
           description: Not found (empty body).
-  /release-line:
+  /release-lines:
     get:
       tags: [Product API]
       summary: Live release lines.
@@ -368,7 +420,7 @@ paths:
       responses:
         "405":
           $ref: '#/components/responses/ReadOnly'
-  /product-group:
+  /product-groups:
     get:
       tags: [Product API]
       summary: Product groups (always empty).
@@ -408,15 +460,9 @@ paths:
       tags: [Product API]
       summary: Carbon platform history.
       description: >
-        Ordered by (the M/d/yyyy release-date text, descending).
+        Every row, ordered by (the M/d/yyyy release-date text, descending). POST
+        /carbon-platform-history/search filters by product type.
       operationId: getCarbonPlatformHistory
-      parameters:
-        - name: productType
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [api-manager, identity-server, esb]
       responses:
         "200":
           description: Rows.
@@ -434,8 +480,40 @@ paths:
           $ref: '#/components/responses/Internal'
         "503":
           $ref: '#/components/responses/Unavailable'
+  /carbon-platform-history/search:
+    post:
+      tags: [Product API]
+      summary: Carbon platform history, filtered by product type.
+      description: >
+        With productType only the rows with that product's version; without it every row.
+      operationId: searchCarbonPlatformHistory
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CarbonPlatformHistorySearch'
+      responses:
+        "200":
+          description: Rows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CarbonPlatformHistory'
         "400":
-          description: Invalid id or parameter (empty body).
+          $ref: '#/components/responses/BadSearch'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "413":
+          $ref: '#/components/responses/TooLarge'
+        "500":
+          $ref: '#/components/responses/Internal'
+        "503":
+          $ref: '#/components/responses/Unavailable'
   /carbon-platform-history/versions:
     get:
       tags: [Product API]
@@ -480,7 +558,7 @@ paths:
           $ref: '#/components/responses/Unavailable'
         "404":
           description: Not found (empty body).
-  /carbon-platform-history/version/{version}:
+  /carbon-platform-history/versions/{version}:
     get:
       tags: [Product API]
       summary: Rows of one carbon version.
@@ -608,7 +686,7 @@ paths:
           $ref: '#/components/responses/Internal'
         "503":
           $ref: '#/components/responses/Unavailable'
-  /carbon-kernel-releases/platform/{platform}:
+  /carbon-kernel-releases/platforms/{platform}:
     get:
       tags: [Product API]
       summary: Kernel releases of one platform, newest first.
@@ -682,22 +760,19 @@ components:
           tokenUrl: "<token_url>"
           scopes: {}
 
-  parameters:
-    Inclusion:
-      name: inclusion
-      in: query
-      required: false
-      description: Comma-separated tags; keep only listings with one of them.
-      schema:
-        type: string
-    Exclusion:
-      name: exclusion
-      in: query
-      required: false
-      description: Comma-separated tags; drop listings with any of them.
-      schema:
-        type: string
   responses:
+    BadSearch:
+      description: Invalid request body (not one JSON object, an unknown field, a wrong type) or a missing required field.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooLarge:
+      description: Request body larger than 1 MiB.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     Unauthorized:
       description: Unauthorized (returned by the API gateway for a missing or invalid caller token; this service never returns it)
       content:
@@ -733,6 +808,72 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    TagFilters:
+      type: object
+      additionalProperties: false
+      properties:
+        inclusion:
+          type: array
+          description: Keep only listings with one of these tags (trimmed, case-insensitive; empty means no filter).
+          items:
+            type: string
+        exclusion:
+          type: array
+          description: Drop listings with any of these tags (trimmed, case-insensitive).
+          items:
+            type: string
+    ProductSearch:
+      type: object
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          description: Product name prefix (case-insensitive). Without it, every listing.
+        inclusion:
+          type: array
+          items:
+            type: string
+        exclusion:
+          type: array
+          items:
+            type: string
+    ProductVersionSearch:
+      type: object
+      additionalProperties: false
+      required: [product]
+      properties:
+        product:
+          type: string
+          description: Exact product name (case-insensitive, trailing spaces ignored).
+        inclusion:
+          type: array
+          items:
+            type: string
+        exclusion:
+          type: array
+          items:
+            type: string
+    ProductNameSearch:
+      type: object
+      additionalProperties: false
+      required: [abbreviations]
+      properties:
+        abbreviations:
+          type: array
+          description: Abbreviations to look up (trimmed; duplicates answered once).
+          items:
+            type: string
+    CarbonPlatformHistorySearch:
+      type: object
+      additionalProperties: false
+      properties:
+        productType:
+          type: string
+          # api-manager, identity-server or esb in any letter case (the
+          # pattern spells each letter both ways; ECMA-262 has no (?i) flag).
+          pattern: '^([Aa][Pp][Ii]-[Mm][Aa][Nn][Aa][Gg][Ee][Rr]|[Ii][Dd][Ee][Nn][Tt][Ii][Tt][Yy]-[Ss][Ee][Rr][Vv][Ee][Rr]|[Ee][Ss][Bb])$'
+          example: api-manager
+          description: api-manager, identity-server or esb, in any letter case.
     Product:
       type: object
       description: >

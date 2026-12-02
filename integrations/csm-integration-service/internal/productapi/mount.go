@@ -29,7 +29,7 @@ import (
 // <context>/products/support-matrix.
 //
 // The prefix keeps the Product API's own paths (/products, /products/{id},
-// /searchProduct, ...) apart from the integration API's routes on the same
+// /products/search, ...) apart from the integration API's routes on the same
 // mux (POST /products/search and others), so neither API can shadow the other.
 const BasePath = "/product-api"
 

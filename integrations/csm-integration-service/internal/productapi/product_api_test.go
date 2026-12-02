@@ -19,6 +19,7 @@ package productapi
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -102,10 +103,20 @@ func legacyFixtureClient(feeds *[]string, retired *[]bool) *mockEntityProductAPI
 // own patterns, so route specificity is part of every test.
 func legacyServe(t *testing.T, client entityProductAPIClient, method, target string) *httptest.ResponseRecorder {
 	t.Helper()
+	return legacyServeBody(t, client, method, target, "")
+}
+
+// legacyServeBody serves one request with a JSON body (none when body is "").
+func legacyServeBody(t *testing.T, client entityProductAPIClient, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	mux := http.NewServeMux()
 	NewProductAPIHandler(client).RegisterRoutes(mux)
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(method, target, nil))
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	mux.ServeHTTP(w, httptest.NewRequest(method, target, reader))
 	return w
 }
 
@@ -170,7 +181,7 @@ func TestProductAPIAbbreviationLowestIDAndTrailingSpace(t *testing.T) {
 ]}`
 	client := legacyFixtureClient(nil, nil)
 	client.versionsFn = func(context.Context, string) ([]byte, error) { return []byte(versions), nil }
-	w := legacyServe(t, client, http.MethodGet, "/productNameForAbbreviation?abbrList=WSO2X,wso2x%20%20")
+	w := legacyServeBody(t, client, http.MethodPost, "/product-names/search", `{"abbreviations":["WSO2X","wso2x  "]}`)
 	assertStatus(t, w, http.StatusOK)
 	if got, want := w.Body.String(), `{"WSO2X":"X & Older","wso2x":"X & Older"}`; got != want {
 		t.Errorf("body = %s, want %s", got, want)
@@ -181,28 +192,37 @@ func TestProductAPIProductLists(t *testing.T) {
 	tests := []struct {
 		name        string
 		target      string
+		body        string // a POST search when set, else GET
 		wantFeed    string
 		wantIDs     []int64
 		wantToggles bool
 	}{
-		{"products", "/products", "", []int64{1000, 1001, 758, 1072}, true},
-		{"support matrix", "/products/support-matrix", "support-matrix", []int64{1000, 1001, 758, 1072}, false},
-		{"release matrix", "/products/release-matrix", "release-matrix", []int64{1000, 1001, 758, 1072}, false},
-		{"inclusion", "/products?inclusion=ob", "", []int64{1000}, true},
-		{"exclusion", "/products?exclusion=%20OB%20,x", "", []int64{1001, 758, 1072}, true},
-		{"empty filters", "/products?inclusion=&exclusion=,", "", []int64{1000, 1001, 758, 1072}, true},
-		{"matrix with inclusion", "/products/support-matrix?inclusion=OB", "support-matrix", []int64{1000}, false},
-		{"search prefix, case-insensitive", "/searchProduct?key=api", "", []int64{758}, true},
-		{"search empty key, id order", "/searchProduct?key=", "", []int64{758, 1000, 1001, 1072}, true},
-		{"search with exclusion", "/searchProduct?key=Open&exclusion=OB", "", []int64{}, true},
-		{"all versions exact name", "/getAllProductVersion?product=message%20broker%20%20", "", []int64{1072}, true},
-		{"all versions no prefix match", "/getAllProductVersion?product=Message", "", []int64{}, true},
+		{"products", "/products", "", "", []int64{1000, 1001, 758, 1072}, true},
+		{"support matrix", "/products/support-matrix", "", "support-matrix", []int64{1000, 1001, 758, 1072}, false},
+		{"release matrix", "/products/release-matrix", "", "release-matrix", []int64{1000, 1001, 758, 1072}, false},
+		{"GET ignores query parameters", "/products?inclusion=ob", "", "", []int64{1000, 1001, 758, 1072}, true},
+		{"search, no filters, GET order", "/products/search", `{}`, "", []int64{1000, 1001, 758, 1072}, true},
+		{"search, empty body", "/products/search", "", "", []int64{1000, 1001, 758, 1072}, true},
+		{"inclusion", "/products/search", `{"inclusion":["ob"]}`, "", []int64{1000}, true},
+		{"exclusion", "/products/search", `{"exclusion":[" OB ","x"]}`, "", []int64{1001, 758, 1072}, true},
+		{"empty filters", "/products/search", `{"inclusion":[],"exclusion":["",""]}`, "", []int64{1000, 1001, 758, 1072}, true},
+		{"support matrix with inclusion", "/products/support-matrix/search", `{"inclusion":["OB"]}`, "support-matrix", []int64{1000}, false},
+		{"release matrix with exclusion", "/products/release-matrix/search", `{"exclusion":["OB"]}`, "release-matrix", []int64{1001, 758, 1072}, false},
+		{"search prefix, case-insensitive", "/products/search", `{"key":"api"}`, "", []int64{758}, true},
+		{"search empty key, id order", "/products/search", `{"key":""}`, "", []int64{758, 1000, 1001, 1072}, true},
+		{"search with exclusion", "/products/search", `{"key":"Open","exclusion":["OB"]}`, "", []int64{}, true},
+		{"all versions exact name", "/product-versions/search", `{"product":"message broker  "}`, "", []int64{1072}, true},
+		{"all versions no prefix match", "/product-versions/search", `{"product":"Message"}`, "", []int64{}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var feeds []string
 			var retired []bool
-			w := legacyServe(t, legacyFixtureClient(&feeds, &retired), http.MethodGet, tc.target)
+			method := http.MethodGet
+			if tc.body != "" || strings.HasSuffix(tc.target, "/search") {
+				method = http.MethodPost
+			}
+			w := legacyServeBody(t, legacyFixtureClient(&feeds, &retired), method, tc.target, tc.body)
 			assertStatus(t, w, http.StatusOK)
 			body := w.Body.String()
 			if !reflect.DeepEqual(legacyIDs(t, w), tc.wantIDs) {
@@ -307,17 +327,15 @@ func TestProductAPIEmptyBodyStatuses(t *testing.T) {
 		{"/products/999", http.StatusNotFound}, // retired
 		{"/products/0", http.StatusBadRequest},
 		{"/products/abc", http.StatusBadRequest},
-		{"/deploymentProfile?id=999999", http.StatusNotFound},
-		{"/deploymentProfile?id=x", http.StatusBadRequest},
+		{"/products/999999/deployment-profiles", http.StatusNotFound},
+		{"/products/x/deployment-profiles", http.StatusBadRequest},
 		{"/carbon-platform-history/99", http.StatusNotFound},
 		{"/carbon-platform-history/-1", http.StatusBadRequest},
-		{"/carbon-platform-history?productType=foo", http.StatusBadRequest},
-		{"/carbon-platform-history?productType=", http.StatusBadRequest},
-		{"/carbon-platform-history/version/bad_version", http.StatusBadRequest},
-		{"/carbon-platform-history/version/123456789012345678901", http.StatusBadRequest},
+		{"/carbon-platform-history/versions/bad_version", http.StatusBadRequest},
+		{"/carbon-platform-history/versions/123456789012345678901", http.StatusBadRequest},
 		{"/carbon-kernel-releases/99", http.StatusNotFound},
 		{"/carbon-kernel-releases/zero", http.StatusBadRequest},
-		{"/carbon-kernel-releases/platform/bad_platform", http.StatusBadRequest},
+		{"/carbon-kernel-releases/platforms/bad_platform", http.StatusBadRequest},
 	}
 	for _, tc := range tests {
 		t.Run(tc.target, func(t *testing.T) {
@@ -330,19 +348,65 @@ func TestProductAPIEmptyBodyStatuses(t *testing.T) {
 	}
 }
 
-func TestProductAPIRequiredQueryParams(t *testing.T) {
-	for _, target := range []string{"/searchProduct", "/getAllProductVersion", "/productNameForAbbreviation", "/deploymentProfile"} {
-		t.Run(target, func(t *testing.T) {
+// TestProductAPISearchBodyErrors: a missing required field, an unknown or
+// misspelt field, a bad value, a body that is not one JSON object, and an
+// oversized body are refused with a message, before anything is sent upstream.
+func TestProductAPISearchBodyErrors(t *testing.T) {
+	tests := []struct {
+		name, target, body string
+		wantStatus         int
+		wantMessage        string
+	}{
+		{"product missing", "/product-versions/search", `{}`, http.StatusBadRequest, "The 'product' field is required."},
+		{"null field", "/carbon-platform-history/search", `{"productType":null}`, http.StatusBadRequest, "The 'productType' field must not be null."},
+		{"null key", "/products/search", `{"key":null}`, http.StatusBadRequest, "The 'key' field must not be null."},
+		{"null required field", "/product-versions/search", `{"product":null}`, http.StatusBadRequest, "The 'product' field must not be null."},
+		{"null list", "/products/support-matrix/search", `{"inclusion":null}`, http.StatusBadRequest, "The 'inclusion' field must not be null."},
+		{"null list element", "/products/search", `{"inclusion":[null]}`, http.StatusBadRequest, "The 'inclusion' field must not contain null."},
+		{"null among elements", "/product-names/search", `{"abbreviations":["wso2am",null]}`, http.StatusBadRequest, "The 'abbreviations' field must not contain null."},
+		{"product missing, empty body", "/product-versions/search", "", http.StatusBadRequest, "The 'product' field is required."},
+		{"abbreviations missing", "/product-names/search", `{}`, http.StatusBadRequest, "The 'abbreviations' field is required."},
+		{"misspelt field", "/product-names/search", `{"abbrList":["wso2am"]}`, http.StatusBadRequest, errMsgInvalidBody},
+		{"wrong type", "/products/search", `{"key":5}`, http.StatusBadRequest, errMsgInvalidBody},
+		{"tags not a list", "/products/support-matrix/search", `{"inclusion":"OB"}`, http.StatusBadRequest, errMsgInvalidBody},
+		{"not an object", "/products/search", `["api"]`, http.StatusBadRequest, errMsgInvalidBody},
+		{"invalid JSON", "/products/search", `{"key":`, http.StatusBadRequest, errMsgInvalidBody},
+		{"trailing data", "/products/search", `{"key":"a"} {}`, http.StatusBadRequest, errMsgInvalidBody},
+		{"unknown productType", "/carbon-platform-history/search", `{"productType":"foo"}`, http.StatusBadRequest, errMsgProductType},
+		{"empty productType", "/carbon-platform-history/search", `{"productType":""}`, http.StatusBadRequest, errMsgProductType},
+		{"too large", "/products/search", `{"key":"` + strings.Repeat("a", maxSearchBodyBytes) + `"}`, http.StatusRequestEntityTooLarge, errMsgBodyTooLarge},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
 			called := false
-			client := &mockEntityProductAPIClient{versionsFn: func(context.Context, string) ([]byte, error) {
+			client := legacyFixtureClient(nil, nil)
+			client.versionsFn = func(context.Context, string) ([]byte, error) {
 				called = true
 				return []byte(`{"productVersions":[]}`), nil
-			}}
-			w := legacyServe(t, client, http.MethodGet, target)
-			assertStatus(t, w, http.StatusBadRequest)
-			if called {
-				t.Error("upstream called despite missing parameter")
 			}
+			client.carbonFn = func(context.Context) ([]byte, error) {
+				called = true
+				return []byte(`{"carbonPlatformHistory":[]}`), nil
+			}
+			w := legacyServeBody(t, client, http.MethodPost, tc.target, tc.body)
+			assertStatus(t, w, tc.wantStatus)
+			assertErrorMessage(t, w, tc.wantMessage)
+			if called {
+				t.Error("upstream called despite a refused body")
+			}
+		})
+	}
+}
+
+// TestProductAPIFilteredReadsArePost: the filtered reads answer POST only.
+func TestProductAPIFilteredReadsArePost(t *testing.T) {
+	for _, target := range []string{
+		"/products/search", "/products/support-matrix/search", "/products/release-matrix/search",
+		"/product-versions/search", "/product-names/search", "/carbon-platform-history/search",
+	} {
+		t.Run(target, func(t *testing.T) {
+			w := legacyServe(t, legacyFixtureClient(nil, nil), http.MethodGet, target)
+			assertStatus(t, w, http.StatusMethodNotAllowed)
 		})
 	}
 }
@@ -351,16 +415,16 @@ func TestProductAPIRequiredQueryParams(t *testing.T) {
 // requested abbreviation is answered, in request order, null when unknown.
 func TestProductAPIProductNameForAbbreviation(t *testing.T) {
 	tests := []struct {
-		target string
-		want   string
+		body string
+		want string
 	}{
-		{"/productNameForAbbreviation?abbrList=wso2am,wso2is,wso2mi", `{"wso2am":"API Manager","wso2is":"WSO2 Identity Server","wso2mi":null}`},
-		{"/productNameForAbbreviation?abbrList=WSO2-OB&abbrList=wso2mb,%20wso2am%20,wso2mb", `{"WSO2-OB":"Open Banking","wso2mb":"Message Broker","wso2am":"API Manager"}`},
-		{"/productNameForAbbreviation?abbrList=", `{}`},
+		{`{"abbreviations":["wso2am","wso2is","wso2mi"]}`, `{"wso2am":"API Manager","wso2is":"WSO2 Identity Server","wso2mi":null}`},
+		{`{"abbreviations":["WSO2-OB","wso2mb"," wso2am ","wso2mb"]}`, `{"WSO2-OB":"Open Banking","wso2mb":"Message Broker","wso2am":"API Manager"}`},
+		{`{"abbreviations":[]}`, `{}`},
 	}
 	for _, tc := range tests {
-		t.Run(tc.target, func(t *testing.T) {
-			w := legacyServe(t, legacyFixtureClient(nil, nil), http.MethodGet, tc.target)
+		t.Run(tc.body, func(t *testing.T) {
+			w := legacyServeBody(t, legacyFixtureClient(nil, nil), http.MethodPost, "/product-names/search", tc.body)
 			assertStatus(t, w, http.StatusOK)
 			if got := w.Body.String(); got != tc.want {
 				t.Errorf("body = %s, want %s", got, tc.want)
@@ -373,8 +437,8 @@ func TestProductAPIDeploymentProfile(t *testing.T) {
 	tests := []struct {
 		target, want string
 	}{
-		{"/deploymentProfile?id=758", `[{"id":"0","title":"All In One"},{"id":"1","title":"Gateway worker"},{"id":"2","title":"Key Manager"},{"id":"3","title":"Traffic Manager"},{"id":"4","title":"API Publisher"},{"id":"5","title":"Developer Portal"}]`},
-		{"/deploymentProfile?id=1072", `[]`},
+		{"/products/758/deployment-profiles", `[{"id":"0","title":"All In One"},{"id":"1","title":"Gateway worker"},{"id":"2","title":"Key Manager"},{"id":"3","title":"Traffic Manager"},{"id":"4","title":"API Publisher"},{"id":"5","title":"Developer Portal"}]`},
+		{"/products/1072/deployment-profiles", `[]`},
 	}
 	for _, tc := range tests {
 		w := legacyServe(t, legacyFixtureClient(nil, nil), http.MethodGet, tc.target)
@@ -387,7 +451,7 @@ func TestProductAPIDeploymentProfile(t *testing.T) {
 
 func TestProductAPIReleaseLinesAndGroups(t *testing.T) {
 	var retired []bool
-	w := legacyServe(t, legacyFixtureClient(nil, &retired), http.MethodGet, "/release-line")
+	w := legacyServe(t, legacyFixtureClient(nil, &retired), http.MethodGet, "/release-lines")
 	assertStatus(t, w, http.StatusOK)
 	want := `[{"releaseLineId":1,"releaseLine":"Integrator-4.x","releaseLineStartDate":null,"releaseLineStatus":null},{"releaseLineId":3,"releaseLine":"APIM-4.x","releaseLineStartDate":"2024-4-10","releaseLineStatus":"Active"},{"releaseLineId":null,"releaseLine":"New-1.x","releaseLineStartDate":"2026-5-19","releaseLineStatus":"Active"}]`
 	if got := w.Body.String(); got != want {
@@ -397,7 +461,7 @@ func TestProductAPIReleaseLinesAndGroups(t *testing.T) {
 		t.Errorf("includeRetired = %v, want [false]", retired)
 	}
 
-	w = legacyServe(t, legacyFixtureClient(nil, nil), http.MethodGet, "/product-group")
+	w = legacyServe(t, legacyFixtureClient(nil, nil), http.MethodGet, "/product-groups")
 	assertStatus(t, w, http.StatusOK)
 	if got := w.Body.String(); got != "[]" {
 		t.Errorf("product-group = %s, want []", got)
@@ -409,18 +473,25 @@ func TestProductAPIReleaseLinesAndGroups(t *testing.T) {
 func TestProductAPICarbonPlatformHistory(t *testing.T) {
 	tests := []struct {
 		target  string
+		body    string // a POST search when set, else GET
 		wantIDs []int64
 	}{
-		{"/carbon-platform-history", []int64{21, 28, 10, 9, 2, 1}},
-		{"/carbon-platform-history?productType=API-Manager", []int64{10, 2}},
-		{"/carbon-platform-history?productType=identity-server", []int64{21}},
-		{"/carbon-platform-history?productType=esb", []int64{28, 9}},
-		{"/carbon-platform-history/version/4.0.5", []int64{10}},
-		{"/carbon-platform-history/version/9.9.9", []int64{}},
+		{"/carbon-platform-history", "", []int64{21, 28, 10, 9, 2, 1}},
+		{"/carbon-platform-history?productType=esb", "", []int64{21, 28, 10, 9, 2, 1}}, // GET ignores it
+		{"/carbon-platform-history/search", `{}`, []int64{21, 28, 10, 9, 2, 1}},
+		{"/carbon-platform-history/search", `{"productType":"API-Manager"}`, []int64{10, 2}},
+		{"/carbon-platform-history/search", `{"productType":"identity-server"}`, []int64{21}},
+		{"/carbon-platform-history/search", `{"productType":"esb"}`, []int64{28, 9}},
+		{"/carbon-platform-history/versions/4.0.5", "", []int64{10}},
+		{"/carbon-platform-history/versions/9.9.9", "", []int64{}},
 	}
 	for _, tc := range tests {
-		t.Run(tc.target, func(t *testing.T) {
-			w := legacyServe(t, legacyFixtureClient(nil, nil), http.MethodGet, tc.target)
+		t.Run(tc.target+" "+tc.body, func(t *testing.T) {
+			method := http.MethodGet
+			if tc.body != "" {
+				method = http.MethodPost
+			}
+			w := legacyServeBody(t, legacyFixtureClient(nil, nil), method, tc.target, tc.body)
 			assertStatus(t, w, http.StatusOK)
 			if got := legacyIDs(t, w); !reflect.DeepEqual(got, tc.wantIDs) {
 				t.Errorf("ids = %v, want %v", got, tc.wantIDs)
@@ -479,8 +550,8 @@ func TestProductAPICarbonKernelReleases(t *testing.T) {
 		{"/carbon-kernel-releases", `[{"id":1,"kernelRelease":"5.0.0","releaseDate":"2015-12-21","carbonPlatform":"Hamming"},{"id":5,"kernelRelease":"4.4.1","releaseDate":"2015-6-1","carbonPlatform":"Wilkes"},{"id":2,"kernelRelease":"4.4.0","releaseDate":"2015-3-30","carbonPlatform":"Wilkes"},{"id":3,"kernelRelease":"4.3.0","releaseDate":"2014-12-20","carbonPlatform":"Perlis"},{"id":4,"kernelRelease":"4.2.0","releaseDate":"2013-9-2","carbonPlatform":"Turing"}]`},
 		{"/carbon-kernel-releases/2", `{"id":2,"kernelRelease":"4.4.0","releaseDate":"2015-3-30","carbonPlatform":"Wilkes"}`},
 		{"/carbon-kernel-releases/platforms", `["Hamming","Perlis","Turing","Wilkes"]`},
-		{"/carbon-kernel-releases/platform/wilkes", `[{"id":5,"kernelRelease":"4.4.1","releaseDate":"2015-6-1","carbonPlatform":"Wilkes"},{"id":2,"kernelRelease":"4.4.0","releaseDate":"2015-3-30","carbonPlatform":"Wilkes"}]`},
-		{"/carbon-kernel-releases/platform/Nope", `[]`},
+		{"/carbon-kernel-releases/platforms/wilkes", `[{"id":5,"kernelRelease":"4.4.1","releaseDate":"2015-6-1","carbonPlatform":"Wilkes"},{"id":2,"kernelRelease":"4.4.0","releaseDate":"2015-3-30","carbonPlatform":"Wilkes"}]`},
+		{"/carbon-kernel-releases/platforms/Nope", `[]`},
 		{"/carbon-kernel-releases/latest-by-platform", `[{"id":1,"kernelRelease":"5.0.0","releaseDate":"2015-12-21","carbonPlatform":"Hamming"},{"id":3,"kernelRelease":"4.3.0","releaseDate":"2014-12-20","carbonPlatform":"Perlis"},{"id":4,"kernelRelease":"4.2.0","releaseDate":"2013-9-2","carbonPlatform":"Turing"},{"id":5,"kernelRelease":"4.4.1","releaseDate":"2015-6-1","carbonPlatform":"Wilkes"}]`},
 	}
 	for _, tc := range tests {
@@ -523,12 +594,36 @@ func TestProductAPIRouteSpecificity(t *testing.T) {
 		})
 	}
 
-	// The paths are served at the root only, as legacy served them.
+	// RegisterRoutes serves the paths at its own mux's root; Mount adds the
+	// /product-api prefix (mount_test.go).
 	mux := http.NewServeMux()
 	NewProductAPIHandler(legacyFixtureClient(nil, nil)).RegisterRoutes(mux)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/product-api/products/support-matrix", nil))
 	assertStatus(t, w, http.StatusNotFound)
+}
+
+// TestProductAPIRetiredPathsAreNotServed pins the renaming: the retired
+// service's verb, camelCase and singular paths are gone, not aliased.
+func TestProductAPIRetiredPathsAreNotServed(t *testing.T) {
+	for _, target := range []string{
+		"/searchProduct?key=api",
+		"/getAllProductVersion?product=API%20Manager",
+		"/productNameForAbbreviation?abbrList=wso2am",
+		"/deploymentProfile?id=758",
+		"/release-line",
+		"/product-group",
+		"/carbon-platform-history/version/4.4.0",
+		"/carbon-kernel-releases/platform/Hamming",
+		// The lookups take a JSON body now (POST .../search), not a query.
+		"/product-versions?product=API%20Manager",
+		"/product-names?abbrList=wso2am",
+	} {
+		t.Run(target, func(t *testing.T) {
+			w := legacyServe(t, legacyFixtureClient(nil, nil), http.MethodGet, target)
+			assertStatus(t, w, http.StatusNotFound)
+		})
+	}
 }
 
 func TestProductAPIWritesAreReadOnly(t *testing.T) {
@@ -537,8 +632,8 @@ func TestProductAPIWritesAreReadOnly(t *testing.T) {
 		{http.MethodPut, "/products/758"},
 		{http.MethodDelete, "/products/758"},
 		{http.MethodPut, "/products/support-matrix"},
-		{http.MethodPost, "/release-line"},
-		{http.MethodPost, "/product-group"},
+		{http.MethodPost, "/release-lines"},
+		{http.MethodPost, "/product-groups"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.method+" "+tc.target, func(t *testing.T) {
@@ -572,7 +667,7 @@ func TestProductAPIUpstreamErrors(t *testing.T) {
 		{"/products/support-matrix", errMsgLegacyProducts, func(err error) *mockEntityProductAPIClient {
 			return &mockEntityProductAPIClient{releaseLinesFn: func(context.Context, bool) ([]byte, error) { return nil, err }}
 		}},
-		{"/release-line", errMsgLegacyLines, func(err error) *mockEntityProductAPIClient {
+		{"/release-lines", errMsgLegacyLines, func(err error) *mockEntityProductAPIClient {
 			return &mockEntityProductAPIClient{releaseLinesFn: func(context.Context, bool) ([]byte, error) { return nil, err }}
 		}},
 		{"/carbon-platform-history", errMsgLegacyCarbon, func(err error) *mockEntityProductAPIClient {
@@ -610,7 +705,7 @@ func TestProductAPIUndecodableUpstreamBody(t *testing.T) {
 
 // TestLegacyEmptyCatalogue: empty upstream lists are [] downstream.
 func TestProductAPIEmptyCatalogue(t *testing.T) {
-	for _, target := range []string{"/products", "/products/support-matrix", "/release-line", "/carbon-platform-history", "/carbon-platform-history/versions", "/carbon-kernel-releases", "/carbon-kernel-releases/platforms", "/carbon-kernel-releases/latest-by-platform"} {
+	for _, target := range []string{"/products", "/products/support-matrix", "/release-lines", "/carbon-platform-history", "/carbon-platform-history/versions", "/carbon-kernel-releases", "/carbon-kernel-releases/platforms", "/carbon-kernel-releases/latest-by-platform"} {
 		w := legacyServe(t, &mockEntityProductAPIClient{}, http.MethodGet, target)
 		assertStatus(t, w, http.StatusOK)
 		var v []json.RawMessage
