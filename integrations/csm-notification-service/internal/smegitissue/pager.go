@@ -28,12 +28,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/paging"
@@ -79,7 +81,35 @@ const (
 	stateTTL     = 48 * time.Hour
 	tickBatch    = 50
 	stepDeadline = 2 * time.Minute
+	// claimLease is how long a claimed schedule's wake entry is held off for
+	// the replica that claimed it: past the step's deadline, so a step still
+	// running is never taken twice, and short, so a schedule whose replica
+	// died or could not store it is picked up again minutes later.
+	claimLease = stepDeadline + time.Minute
 )
+
+// scheduleScript claims a new issue and stores its schedule in one step:
+// the seven-day duplicate marker is written only with the schedule, so a
+// crash can never leave the marker without the calls. The wake entry is
+// written first: it is the one write that can fail (a key of another type),
+// and a failure then leaves nothing behind. 1 scheduled, 0 a repeat.
+var scheduleScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+redis.call('ZADD', KEYS[3], ARGV[3], ARGV[4])
+redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+redis.call('SET', KEYS[1], '1', 'PX', ARGV[5])
+return 1`)
+
+// claimScript leases a due schedule to this replica: its wake entry moves to
+// now + the lease, only while it is still due, so one replica acts on it and
+// the entry is never removed before the next round is stored.
+var claimScript = redis.NewScript(`
+local s = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if s and tonumber(s) <= tonumber(ARGV[2]) then
+  redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
+  return 1
+end
+return 0`)
 
 func ladderID(repository string, number int) string {
 	return fmt.Sprintf("%s#%d", strings.ToLower(repository), number)
@@ -187,15 +217,6 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	}
 
 	id := ladderID(ev.Repository, ev.IssueNumber)
-	first, err := p.rdb.SetNX(ctx, pagePrefix+id, "1", pageTTL).Result()
-	if err != nil {
-		return fmt.Errorf("sme git issue: claim the issue: %w", err)
-	}
-	if !first {
-		slog.InfoContext(ctx, "sme git issue: already scheduled for this issue; ignoring the repeat", logAttrs...)
-		return nil
-	}
-
 	l := ladder{ID: id, CaseID: ev.CaseID, CaseNumber: ev.CaseNumber, Repository: ev.Repository,
 		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Channel: channel, OpenedOn: opened,
 		CheckEvery: p.flow.Observe.CheckEvery.D()}
@@ -216,17 +237,36 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		}
 		l.Leads = leadsFor(ev.ProductName, all, prods)
 	}
-	if !found {
-		p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
+	if !found || len(l.Leads) == 0 {
+		// Nobody to call: the note is written once per issue.
+		first, err := p.rdb.SetNX(ctx, pagePrefix+id, "1", pageTTL).Result()
+		if err != nil {
+			return fmt.Errorf("sme git issue: claim the issue: %w", err)
+		}
+		if !first {
+			slog.InfoContext(ctx, "sme git issue: already handled this issue; ignoring the repeat", logAttrs...)
+			return nil
+		}
+		if !found {
+			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
+		} else {
+			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: %s has no SME lead for %s, so nobody is called for P0 Git issue %s.", l.Team, productOr(ev.ProductName), ev.IssueURL))
+		}
 		return nil
 	}
-	if len(l.Leads) == 0 {
-		p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: %s has no SME lead for %s, so nobody is called for P0 Git issue %s.", l.Team, productOr(ev.ProductName), ev.IssueURL))
-		return nil
+	state, err := json.Marshal(l)
+	if err != nil {
+		return fmt.Errorf("sme git issue: encode the schedule: %w", err)
 	}
-	if err := p.save(ctx, l, p.nextWake(l)); err != nil {
-		_ = p.rdb.Del(context.WithoutCancel(ctx), pagePrefix+id).Err()
+	scheduled, err := scheduleScript.Run(ctx, p.rdb, []string{pagePrefix + id, statePrefix + id, wakeKey},
+		state, stateTTL.Milliseconds(), p.nextWake(l).Unix(), id, pageTTL.Milliseconds()).Int()
+	if err != nil {
+		// Nothing was claimed: the marker is written last, with the schedule.
 		return fmt.Errorf("sme git issue: store the schedule: %w", err)
+	}
+	if scheduled == 0 {
+		slog.InfoContext(ctx, "sme git issue: already scheduled for this issue; ignoring the repeat", logAttrs...)
+		return nil
 	}
 	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for P0 Git issue %s: %s lead(s) %s, at %s after it was opened (%s). They stop when the issue has an assignee and a comment from someone other than its author, or is closed.",
 		ev.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), channel))
@@ -272,20 +312,26 @@ func (p *Pager) nextWake(l ladder) time.Time {
 	return at
 }
 
+// save stores the schedule and then its next wake; until the wake is stored
+// the claim's lease keeps the schedule reachable.
 func (p *Pager) save(ctx context.Context, l ladder, wake time.Time) error {
-	raw, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-	if err := p.rdb.Set(ctx, statePrefix+l.ID, raw, stateTTL).Err(); err != nil {
+	if err := p.saveState(ctx, l); err != nil {
 		return err
 	}
 	return p.rdb.ZAdd(ctx, wakeKey, redis.Z{Score: float64(wake.Unix()), Member: l.ID}).Err()
 }
 
+func (p *Pager) saveState(ctx context.Context, l ladder) error {
+	raw, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	return p.rdb.Set(ctx, statePrefix+l.ID, raw, stateTTL).Err()
+}
+
 func (p *Pager) note(ctx context.Context, caseID, text string) {
 	if err := p.entity.AppendCaseWorkNote(context.WithoutCancel(ctx), caseID, text); err != nil {
-		slog.WarnContext(ctx, "sme git issue: could not write the case work note", "caseId", caseID, "err", err)
+		slog.WarnContext(ctx, "sme git issue: could not write the case work note", append([]any{"caseId", caseID}, errAttrs(err)...)...)
 	}
 }
 
@@ -305,9 +351,12 @@ func (p *Pager) RunTicker(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Tick handles every schedule due now. A schedule is claimed by removing it
-// from the wake index (ZREM), so one replica acts on it; a process that dies
-// mid-step loses that step (at most once), as mail paging accepts.
+// Tick handles every schedule due now. A schedule is claimed by leasing its
+// wake entry (claimScript), so one replica acts on it. The entry stays in the
+// index until the next wake is stored, so a store that fails, or a replica
+// that dies mid-step, leaves the schedule to be picked up when the lease
+// ends; a round is marked called before it is placed, so a recovery never
+// rings the same round twice and never loses the rounds after it.
 func (p *Pager) Tick(ctx context.Context) error {
 	due, err := p.rdb.ZRangeByScore(ctx, wakeKey, &redis.ZRangeBy{
 		Min: "-inf", Max: fmt.Sprintf("%d", p.now().Unix()), Count: tickBatch,
@@ -326,26 +375,40 @@ func (p *Pager) Tick(ctx context.Context) error {
 	return nil
 }
 
-// claim takes a due schedule for this replica: true only for the one ZREM
-// that removed it, so two replicas reading the same due list never both act.
+// claim takes a due schedule for this replica: true only for the one lease
+// that found it still due, so two replicas reading the same due list never
+// both act.
 func (p *Pager) claim(ctx context.Context, id string) bool {
-	n, err := p.rdb.ZRem(ctx, wakeKey, id).Result()
-	return err == nil && n == 1
+	now := p.now()
+	n, err := claimScript.Run(ctx, p.rdb, []string{wakeKey}, id, now.Unix(), now.Add(claimLease).Unix()).Int()
+	if err != nil {
+		slog.ErrorContext(ctx, "sme git issue: claim a due schedule failed", append([]any{"ladder", id}, errAttrs(err)...)...)
+		return false
+	}
+	return n == 1
 }
 
 func (p *Pager) step(ctx context.Context, id string) {
 	raw, err := p.rdb.Get(ctx, statePrefix+id).Bytes()
 	if errors.Is(err, redis.Nil) {
+		// Ended, or expired: nothing left to wake for.
+		_ = p.rdb.ZRem(ctx, wakeKey, id).Err()
 		return
 	}
 	if err != nil {
-		slog.ErrorContext(ctx, "sme git issue: read schedule; trying again next tick", "ladder", id, "err", err)
-		_ = p.rdb.ZAdd(ctx, wakeKey, redis.Z{Score: float64(p.now().Unix()), Member: id}).Err()
+		slog.ErrorContext(ctx, "sme git issue: read schedule; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
 		return
 	}
 	var l ladder
-	if err := json.Unmarshal(raw, &l); err != nil {
-		slog.ErrorContext(ctx, "sme git issue: unreadable schedule; dropped", "ladder", id, "err", err)
+	if err := json.Unmarshal(raw, &l); err != nil || len(l.Times) == 0 {
+		slog.ErrorContext(ctx, "sme git issue: unreadable schedule; dropped", "ladder", id)
+		_ = p.rdb.Del(ctx, statePrefix+id).Err()
+		_ = p.rdb.ZRem(ctx, wakeKey, id).Err()
+		return
+	}
+	if l.Round >= len(l.Times) {
+		// The last round was placed but its end was not stored.
+		p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
 		return
 	}
 	if p.github != nil {
@@ -353,7 +416,7 @@ func (p *Pager) step(ctx context.Context, id string) {
 		switch {
 		case err != nil:
 			// A failed check never stops the calls; it is tried again.
-			slog.WarnContext(ctx, "sme git issue: GitHub check failed; carrying on", "ladder", id, "err", err)
+			slog.WarnContext(ctx, "sme git issue: GitHub check failed; carrying on", append([]any{"ladder", id}, errAttrs(err)...)...)
 		case st.Closed:
 			p.finish(ctx, l, "the issue was closed")
 			return
@@ -363,19 +426,30 @@ func (p *Pager) step(ctx context.Context, id string) {
 		}
 	}
 	if !p.now().Before(l.OpenedOn.Add(time.Duration(l.Times[l.Round]) * time.Second)) {
-		p.callRound(ctx, &l)
-		l.Round++
+		round := l.Round + 1
+		// Marked placed before anyone is rung: if the result below cannot
+		// be stored, the schedule resumes at the next round, not this one.
+		placed := l
+		placed.Round = round
+		placed.Log = append(append([]string(nil), l.Log...), fmt.Sprintf("round %d at %s: placed, result not recorded", round, p.now().UTC().Format("15:04 UTC")))
+		if err := p.saveState(ctx, placed); err != nil {
+			slog.ErrorContext(ctx, "sme git issue: could not mark the round placed; tried again when the claim lapses", append([]any{"ladder", id, "round", round}, errAttrs(err)...)...)
+			return
+		}
+		l.Log = append(l.Log, p.callRound(ctx, l))
+		l.Round = round
 		if l.Round >= len(l.Times) {
 			p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
 			return
 		}
 	}
 	if err := p.save(ctx, l, p.nextWake(l)); err != nil {
-		slog.ErrorContext(ctx, "sme git issue: could not store the schedule; it stops here", "ladder", id, "err", err)
+		slog.ErrorContext(ctx, "sme git issue: could not store the schedule; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
 	}
 }
 
-func (p *Pager) callRound(ctx context.Context, l *ladder) {
+// callRound rings the leads for the round after l.Round and returns its log line.
+func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	round := l.Round + 1
 	emails := make([]string, 0, len(l.Leads))
 	for _, x := range l.Leads {
@@ -383,9 +457,8 @@ func (p *Pager) callRound(ctx context.Context, l *ladder) {
 	}
 	numbers, err := p.entity.DialNumbers(ctx, emails)
 	if err != nil {
-		slog.WarnContext(ctx, "sme git issue: number lookup failed; nobody called this round", "ladder", l.ID, "round", round, "err", err)
-		l.Log = append(l.Log, fmt.Sprintf("round %d: numbers could not be read; nobody called", round))
-		return
+		slog.WarnContext(ctx, "sme git issue: number lookup failed; nobody called this round", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
+		return fmt.Sprintf("round %d: numbers could not be read; nobody called", round)
 	}
 	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team from case %s. Please assign the issue to yourself and comment on it to stop these calls.",
 		notifications.CompanyName(), l.Team, l.CaseNumber)
@@ -401,7 +474,7 @@ func (p *Pager) callRound(ctx context.Context, l *ladder) {
 		default:
 			if _, err := p.caller.MakeCall(ctx, n.Number, msg); err != nil {
 				failed++
-				slog.WarnContext(ctx, "sme git issue: call failed", "ladder", l.ID, "round", round, "err", err)
+				slog.WarnContext(ctx, "sme git issue: call failed", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
 			} else {
 				called++
 			}
@@ -411,9 +484,35 @@ func (p *Pager) callRound(ctx context.Context, l *ladder) {
 	if l.Channel == "log" || !p.sending {
 		verb = "logged (no call placed)"
 	}
-	l.Log = append(l.Log, fmt.Sprintf("round %d at %s: %d %s, %d with no number, %d failed",
-		round, p.now().UTC().Format("15:04 UTC"), called, verb, missing, failed))
 	slog.InfoContext(ctx, "sme git issue: round placed", "ladder", l.ID, "round", round, "called", called, "noNumber", missing, "failed", failed, "channel", l.Channel)
+	return fmt.Sprintf("round %d at %s: %d %s, %d with no number, %d failed",
+		round, p.now().UTC().Format("15:04 UTC"), called, verb, missing, failed)
+}
+
+// errAttrs describes a failure for a log line without its text: an upstream
+// error's text can carry a lead's email (the number lookup's query), a
+// rejected phone number (Twilio's answer) or a response body, so only its
+// status, or its kind, is logged.
+func errAttrs(err error) []any {
+	var ae *apierror.Error
+	switch {
+	case errors.As(err, &ae):
+		return []any{"status", ae.StatusCode}
+	case errors.Is(err, context.DeadlineExceeded):
+		return []any{"errKind", "timeout"}
+	case errors.Is(err, context.Canceled):
+		return []any{"errKind", "canceled"}
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		// Its text is the request URL, query included.
+		return []any{"errKind", "transport", "timeout", ue.Timeout()}
+	}
+	inner := err
+	for u := errors.Unwrap(inner); u != nil; u = errors.Unwrap(inner) {
+		inner = u
+	}
+	return []any{"errKind", fmt.Sprintf("%T", inner)}
 }
 
 func (p *Pager) finish(ctx context.Context, l ladder, why string) {

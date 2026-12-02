@@ -128,17 +128,34 @@ func (g *GitHubClient) Check(ctx context.Context, repository string, number int,
 	if len(issue.Assignees) == 0 {
 		return IssueStatus{}, nil
 	}
-	q := url.Values{}
-	q.Set("since", since.UTC().Format(time.RFC3339))
-	q.Set("per_page", "100")
-	var comments []ghComment
-	if err := g.get(ctx, base+"/comments?"+q.Encode(), &comments); err != nil {
-		return IssueStatus{}, err
-	}
-	for _, c := range comments {
-		if g.countsAsPerson(c.User, issue.User.Login) {
-			return IssueStatus{Taken: true, TakenBy: c.User.Login}, nil
+	// GitHub gives at most 100 comments a page, oldest first: the person who
+	// took the issue can be on a later page, behind bots and the author, so
+	// the pages are read until one counts or they run out.
+	for page := 1; page <= ghMaxCommentPages; page++ {
+		q := url.Values{}
+		q.Set("since", since.UTC().Format(time.RFC3339))
+		q.Set("per_page", strconv.Itoa(ghCommentsPerPage))
+		q.Set("page", strconv.Itoa(page))
+		var comments []ghComment
+		if err := g.get(ctx, base+"/comments?"+q.Encode(), &comments); err != nil {
+			return IssueStatus{}, err
+		}
+		for _, c := range comments {
+			if g.countsAsPerson(c.User, issue.User.Login) {
+				return IssueStatus{Taken: true, TakenBy: c.User.Login}, nil
+			}
+		}
+		if len(comments) < ghCommentsPerPage {
+			break
 		}
 	}
 	return IssueStatus{}, nil
 }
+
+const (
+	ghCommentsPerPage = 100
+	// ghMaxCommentPages bounds one check (3,000 comments): the check runs
+	// every few minutes, and an issue with more than that is not waiting
+	// for someone to take it.
+	ghMaxCommentPages = 30
+)

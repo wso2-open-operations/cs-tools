@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,7 +35,8 @@ type fakeGitHub struct {
 	author    string
 	assignees string
 	comments  string
-	status    int // non-zero: answer every request with it
+	pages     []string // when set, the comments by page (page=1 is pages[0]); past the end, []
+	status    int      // non-zero: answer every request with it
 	paths     []string
 	queries   []string
 	auth      []string
@@ -52,6 +54,13 @@ func (f *fakeGitHub) start(t *testing.T) *httptest.Server {
 			return
 		}
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/comments") && f.pages != nil:
+			n, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			if n >= 1 && n <= len(f.pages) {
+				fmt.Fprint(w, f.pages[n-1])
+			} else {
+				fmt.Fprint(w, `[]`)
+			}
 		case strings.HasSuffix(r.URL.Path, "/comments"):
 			fmt.Fprint(w, f.comments)
 		default:
@@ -96,7 +105,7 @@ func TestGitHubScenario_CommentsSinceTheIssueWasOpened(t *testing.T) {
 	if _, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
 		t.Fatal(err)
 	}
-	want := "per_page=100&since=" + strings.ReplaceAll(opened.Format(time.RFC3339), ":", "%3A")
+	want := "page=1&per_page=100&since=" + strings.ReplaceAll(opened.Format(time.RFC3339), ":", "%3A")
 	if len(gh.queries) != 2 || gh.queries[1] != want || gh.paths[1] != "/repos/example-org/integration-repo/issues/42/comments" {
 		t.Fatalf("comment request %v ? %v, want ?%s", gh.paths, gh.queries, want)
 	}
@@ -161,5 +170,41 @@ func TestGitHubScenario_NoTokenNoHeader(t *testing.T) {
 func TestGitHubScenario_DefaultsToGitHubDotCom(t *testing.T) {
 	if got := NewGitHubClient("", "tkn").baseURL; got != "https://api.github.com" {
 		t.Fatalf("baseURL = %q", got)
+	}
+}
+
+// Scenario: the first page is 100 comments from bots and the author, and the
+// person who took the issue commented on the second: it is Taken, and the
+// same since is kept on every page.
+func TestGitHubScenario_TakenOnTheSecondCommentPage(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.assignees = `[{"login":"sme-person","type":"User"}]`
+	first := make([]string, 0, 100)
+	for i := 0; i < 100; i++ {
+		if i%2 == 0 {
+			first = append(first, `{"user":{"login":"ci[bot]","type":"Bot"}}`)
+		} else {
+			first = append(first, `{"user":{"login":"filing-bot","type":"User"}}`)
+		}
+	}
+	gh.pages = []string{"[" + strings.Join(first, ",") + "]", `[{"user":{"login":"sme-person","type":"User"}}]`}
+	st, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
+	if err != nil || !st.Taken || st.TakenBy != "sme-person" {
+		t.Fatalf("status %+v, %v", st, err)
+	}
+	since := "since=" + strings.ReplaceAll(opened.Format(time.RFC3339), ":", "%3A")
+	if len(gh.queries) != 3 || gh.queries[1] != "page=1&per_page=100&"+since || gh.queries[2] != "page=2&per_page=100&"+since {
+		t.Fatalf("queries %v", gh.queries)
+	}
+}
+
+// Scenario: a short page is the last one: nothing past it is read.
+func TestGitHubScenario_StopsAtAShortPage(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.assignees = `[{"login":"sme-person","type":"User"}]`
+	gh.pages = []string{`[{"user":{"login":"ci[bot]","type":"Bot"}}]`, `[{"user":{"login":"sme-person","type":"User"}}]`}
+	st, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
+	if err != nil || st.Taken || len(gh.queries) != 2 {
+		t.Fatalf("status %+v, %v, queries %v", st, err, gh.queries)
 	}
 }

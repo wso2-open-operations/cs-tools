@@ -170,15 +170,21 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   every event, the Alert Settings SME tab): the team is the one whose `repository` is the issue's; the
   leads are those named for the issue's product, else the team's all-products leads. Off unless the saved
   `enabled` is on. No team: a `NO_SME_TEAM` work note; no lead: a work note; nobody is called either way.
-- **Schedule** (Redis): `smegi:page:<repo>#<n>` (SETNX, 7 days) so a repeated event schedules once;
-  `smegi:state:<id>` (the schedule as JSON, 48 h) and one sorted set `smegi:wake`. `RunTicker`
-  (every `smegitissue.TickInterval`, 15s, fixed) claims a due entry with `ZREM` (one replica acts on it),
-  checks GitHub, calls the round when its time has come, and reschedules. **At most once**: a process
-  that dies between the claim and the reschedule loses that schedule (unlike mail paging's lease).
+- **Schedule** (Redis): `smegi:page:<repo>#<n>` (7 days) so a repeated event schedules once;
+  `smegi:state:<id>` (the schedule as JSON, 48 h) and one sorted set `smegi:wake`. The marker, the
+  schedule and its wake entry are written by one Lua script (`scheduleScript`), the marker last, so a
+  crash never leaves a marker without calls; with nobody to call, the marker alone is set (SETNX) so the
+  work note is written once. `RunTicker` (every `smegitissue.TickInterval`, 15s, fixed) claims a due
+  entry by **leasing** it (`claimScript` moves its score to now + `claimLease`, only while still due: one
+  replica acts), checks GitHub, calls the round when its time has come, and stores the next wake. The
+  entry is never removed before that store, so a failed store or a dead replica is picked up again when
+  the lease ends. A round is stored as placed ("placed, result not recorded") before anyone is rung, so a
+  recovery never rings it twice and never drops the rounds after it (`pager_recovery_test.go`).
 - **Stop check** (`GitHubClient` against api.github.com; `SME_GIT_ISSUE_GITHUB_TOKEN`, a read-only token
   with Issues: read, is the flow's only setting) every `observe.checkEvery` (1 min): closed stops it; so
   does an assignee plus a comment since the issue was opened by a `User` that is not the issue's author and
-  not a `[bot]`. There is no list of ignored logins: if a service account registered as a normal user
+  not a `[bot]`. Every comment page is read (100 a page, at most 30) until one counts: the person can
+  be behind a page of bots. There is no list of ignored logins: if a service account registered as a normal user
   starts commenting on these issues, add the rule to the flow file, not an env var. **The issue is
   filed by the engineering service's identity, so "not the author" excludes that filing identity, not the
   engineer who pressed the button** (whose GitHub login is unknown here): an engineer's own comment can
@@ -187,14 +193,18 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
 - **Calls**: each round calls every matched lead (their CSM number from `DialNumbers`); `channel: log`
   or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls; the Chat card
   is not built yet. The case gets a work note when calls are scheduled and a summary when they end.
-- **Logs** carry case id, repository, issue number, counts, never emails or numbers.
+- **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged
+  by `errAttrs` (an upstream's status, else the error's kind), never its text: the number lookup's
+  transport error carries the leads' emails in its URL, and Twilio's or entity-service's answer can name
+  a number or echo a body.
 - **Not covered yet**: a closed or resolved case does not stop the calls (only the issue's own state does).
 - **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the
   entity-service that publishes it (`HandleShared` would otherwise skip an unknown type on sre-events,
   so a P0 issue filed in between calls nobody).
 - Tests: one per scenario (`TestScenario_*`, `TestGitHubScenario_*`, `TestCaseGitIssueScenario_*`):
-  `internal/smegitissue/pager_test.go` and `pager_scenarios_test.go` (miniredis; stop rules, channels,
-  failures, retries, two replicas), `github_scenarios_test.go` (whose comment counts, `since`, no body in
+  `internal/smegitissue/pager_test.go`, `pager_scenarios_test.go` and `pager_recovery_test.go` (miniredis;
+  stop rules, channels, failures, retries, two replicas, crash and lease recovery),
+  `github_scenarios_test.go` (whose comment counts, `since`, every page, no body in
   errors), `internal/dispatch/case_github_issue_test.go`, `flows/flows_test.go`,
   `internal/events/case_github_issue_test.go`. A new rule gets its scenario test first.
 
