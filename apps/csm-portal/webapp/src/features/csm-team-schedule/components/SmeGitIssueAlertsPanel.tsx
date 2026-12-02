@@ -35,6 +35,37 @@ import ScheduleSkeleton from "./ScheduleSkeleton";
 
 type View = "chain" | "settings";
 
+/** The five editable settings; the saved row's audit fields are not part of a draft. */
+type SettingsDraft = Pick<
+  SmeGitIssueSettings,
+  "enabled" | "channel" | "initialWaitMinutes" | "intervalMinutes" | "rounds"
+>;
+
+/**
+ * Unsaved Settings edits. `base` is the saved `updatedOn` the edits started
+ * from: the save sends it back so a save made by someone else in between is
+ * refused instead of overwritten. Kept in the panel so the edits survive a
+ * switch to "Who gets alerts" and back.
+ */
+interface SettingsEdit {
+  values: SettingsDraft;
+  base: string | undefined;
+}
+
+function sameDraft(a: SettingsDraft, b: SettingsDraft): boolean {
+  return (
+    a.enabled === b.enabled &&
+    a.channel === b.channel &&
+    a.initialWaitMinutes === b.initialWaitMinutes &&
+    a.intervalMinutes === b.intervalMinutes &&
+    a.rounds === b.rounds
+  );
+}
+
+function isConflict(err: unknown): boolean {
+  return (err as { status?: number } | null)?.status === 409;
+}
+
 /**
  * The Alert Settings SME tab: who is called when a CRE engineer opens a P0 Git
  * issue from a case (each product team's SME leads), and the settings of
@@ -44,6 +75,10 @@ type View = "chain" | "settings";
 export default function SmeGitIssueAlertsPanel(): JSX.Element {
   const [view, setView] = useState<View>("chain");
   const q = useGetSmeGitIssueAlerts();
+  const [edit, setEdit] = useState<SettingsEdit | null>(null);
+  // Once the saved settings equal the edits (a save landed), the edits are no
+  // longer edits: the draft follows the saved row again, with a fresh base.
+  if (edit && q.data && sameDraft(edit.values, q.data.settings)) setEdit(null);
 
   return (
     <>
@@ -70,12 +105,30 @@ export default function SmeGitIssueAlertsPanel(): JSX.Element {
       </div>
       {q.isLoading ? (
         <ScheduleSkeleton variant="list" label="Loading the SME alert chain…" rows={3} />
-      ) : q.isError || !q.data ? (
+      ) : !q.data ? (
         <div className="offnone">Could not load the SME alert chain. {q.error?.message}</div>
-      ) : view === "chain" ? (
-        <WhoGetsAlerts teams={q.data.teams} settings={q.data.settings} canEdit={q.data.canEdit} />
       ) : (
-        <SmeSettings settings={q.data.settings} canEdit={q.data.canEdit} />
+        <>
+          {q.isError && !q.isFetching ? (
+            <div className="sme-err" role="alert">
+              Could not refresh the SME alert chain; what is shown may be out of date. {q.error?.message}{" "}
+              <button type="button" className="btn ghost sm" onClick={() => void q.refetch()}>
+                Try again
+              </button>
+            </div>
+          ) : null}
+          {view === "chain" ? (
+            <WhoGetsAlerts teams={q.data.teams} settings={q.data.settings} canEdit={q.data.canEdit} />
+          ) : (
+            <SmeSettings
+              settings={q.data.settings}
+              canEdit={q.data.canEdit}
+              edit={edit}
+              onEdit={setEdit}
+              onReload={() => void q.refetch()}
+            />
+          )}
+        </>
       )}
     </>
   );
@@ -360,6 +413,14 @@ function AddLeadForm({ team, onDone }: { team: SmeGitIssueTeam; onDone: () => vo
           {query.trim().length >= 2 ? (
             <ul className="sme-results" aria-label="People found">
               {search.isLoading ? <li className="cp-note">Searching…</li> : null}
+              {search.isError && !search.isFetching ? (
+                <li className="sme-err" role="alert">
+                  Could not search for people. {search.error?.message}{" "}
+                  <button type="button" className="btn ghost sm" onClick={() => void search.refetch()}>
+                    Retry
+                  </button>
+                </li>
+              ) : null}
               {(search.data ?? [])
                 .filter((u) => u.id && !taken.has(u.id))
                 .slice(0, 8)
@@ -425,24 +486,48 @@ const CHANNELS: { value: SmeGitIssueChannel; label: string }[] = [
   { value: "log", label: "Log only (calls nobody)" },
 ];
 
-function SmeSettings({ settings, canEdit }: { settings: SmeGitIssueSettings; canEdit: boolean }): JSX.Element {
-  const [draft, setDraft] = useState(settings);
+function SmeSettings({
+  settings,
+  canEdit,
+  edit,
+  onEdit,
+  onReload,
+}: {
+  settings: SmeGitIssueSettings;
+  canEdit: boolean;
+  edit: SettingsEdit | null;
+  onEdit: (e: SettingsEdit | null) => void;
+  onReload: () => void;
+}): JSX.Element {
+  // No edits: the draft is the saved row, so it follows every refresh. Edits
+  // are kept (never replaced) when the saved row changes underneath them.
+  const draft: SettingsDraft = edit?.values ?? settings;
   const put = usePutSmeSettings();
   const base = useId();
-  const dirty =
-    draft.enabled !== settings.enabled ||
-    draft.channel !== settings.channel ||
-    draft.initialWaitMinutes !== settings.initialWaitMinutes ||
-    draft.intervalMinutes !== settings.intervalMinutes ||
-    draft.rounds !== settings.rounds;
+  const conflict = isConflict(put.error);
+  const dirty = !sameDraft(draft, settings);
   const invalid =
-    !(draft.initialWaitMinutes >= 0 && draft.initialWaitMinutes <= 60) ? "The first call must be 0 to 60 minutes after the issue is created."
-    : !(draft.intervalMinutes >= 1 && draft.intervalMinutes <= 30) ? "The gap between calls must be 1 to 30 minutes."
+    !(Number.isInteger(draft.initialWaitMinutes) && draft.initialWaitMinutes >= 0 && draft.initialWaitMinutes <= 60) ? "The first call must be a whole number of minutes, 0 to 60, after the issue is created."
+    : !(Number.isInteger(draft.intervalMinutes) && draft.intervalMinutes >= 1 && draft.intervalMinutes <= 30) ? "The gap between calls must be a whole number of minutes, 1 to 30."
     : !(Number.isInteger(draft.rounds) && draft.rounds >= 1 && draft.rounds <= 10) ? "The number of calls must be 1 to 10."
     : "";
   const times = invalid ? [] : callTimes(draft);
+  // The saved row the draft is based on. Edits keep their own, even when the
+  // row has since changed (that is what the server's 409 is for).
+  const basedOn = edit ? edit.base : settings.updatedOn;
+  const change = (patch: Partial<SettingsDraft>) => {
+    // A refused save's message goes away once the user edits; a conflict stays
+    // until Reload, since the edits are still based on the old row.
+    if (put.error && !conflict) put.reset();
+    onEdit({ values: { ...draft, ...patch }, base: basedOn });
+  };
   const num = (k: "initialWaitMinutes" | "intervalMinutes" | "rounds") => (e: ChangeEvent<HTMLInputElement>) =>
-    setDraft((d) => ({ ...d, [k]: e.target.value === "" ? Number.NaN : Number(e.target.value) }));
+    change({ [k]: e.target.value === "" ? Number.NaN : Number(e.target.value) });
+  const reload = () => {
+    put.reset();
+    onEdit(null);
+    onReload();
+  };
 
   return (
     <section className="cp-chain sme-settings" aria-label="SME Git issue alert settings">
@@ -515,7 +600,7 @@ function SmeSettings({ settings, canEdit }: { settings: SmeGitIssueSettings; can
                 name={`${base}-ch`}
                 disabled={!canEdit}
                 checked={draft.channel === c.value}
-                onChange={() => setDraft((d) => ({ ...d, channel: c.value }))}
+                onChange={() => change({ channel: c.value })}
               />{" "}
               {c.label}
             </label>
@@ -542,10 +627,10 @@ function SmeSettings({ settings, canEdit }: { settings: SmeGitIssueSettings; can
         <div className="sme-k">Calls for case Git issues</div>
         <div className="sme-radios">
           <label>
-            <input type="radio" name={`${base}-en`} disabled={!canEdit} checked={draft.enabled} onChange={() => setDraft((d) => ({ ...d, enabled: true }))} /> On
+            <input type="radio" name={`${base}-en`} disabled={!canEdit} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On
           </label>
           <label>
-            <input type="radio" name={`${base}-en`} disabled={!canEdit} checked={!draft.enabled} onChange={() => setDraft((d) => ({ ...d, enabled: false }))} /> Off
+            <input type="radio" name={`${base}-en`} disabled={!canEdit} checked={!draft.enabled} onChange={() => change({ enabled: false })} /> Off
           </label>
         </div>
       </div>
@@ -553,7 +638,17 @@ function SmeSettings({ settings, canEdit }: { settings: SmeGitIssueSettings; can
         <div className="sme-submit">
           <p>
             {put.error ? (
-              <span className="sme-err" role="alert">{put.error.message}</span>
+              <span className="sme-err" role="alert">
+                {put.error.message}
+                {conflict ? (
+                  <>
+                    {" "}
+                    <button type="button" className="btn ghost sm" onClick={reload}>
+                      Reload
+                    </button>
+                  </>
+                ) : null}
+              </span>
             ) : put.isSuccess && !dirty ? (
               "Saved."
             ) : dirty ? (
@@ -562,7 +657,7 @@ function SmeSettings({ settings, canEdit }: { settings: SmeGitIssueSettings; can
               `Last changed by ${settings.updatedBy}.`
             ) : null}
           </p>
-          <button type="button" className="btn sm" disabled={!dirty || put.isPending} onClick={() => setDraft(settings)}>
+          <button type="button" className="btn sm" disabled={!dirty || put.isPending} onClick={() => { put.reset(); onEdit(null); }}>
             Discard
           </button>
           <button
@@ -576,6 +671,7 @@ function SmeSettings({ settings, canEdit }: { settings: SmeGitIssueSettings; can
                 initialWaitMinutes: draft.initialWaitMinutes,
                 intervalMinutes: draft.intervalMinutes,
                 rounds: draft.rounds,
+                ...(basedOn ? { expectedUpdatedOn: basedOn } : {}),
               })
             }
           >

@@ -24,20 +24,43 @@ import type { SmeGitIssueAlerts, SmeGitIssueTeam } from "../utils/smeGitIssueAle
 const put = vi.fn();
 const del = vi.fn();
 const putSettings = vi.fn();
-let data: SmeGitIssueAlerts;
+const refetch = vi.fn();
+const putReset = vi.fn();
+const searchRefetch = vi.fn();
+let data: SmeGitIssueAlerts | undefined;
+let queryError: Error | null;
+let putError: Error | null;
+let searchError: Error | null;
 
 vi.mock("../api/useSmeGitIssueAlerts", () => {
   return {
-    useGetSmeGitIssueAlerts: () => ({ isLoading: false, isError: false, data, error: null }),
+    useGetSmeGitIssueAlerts: () => ({
+      isLoading: false,
+      isFetching: false,
+      isError: !!queryError,
+      data,
+      error: queryError,
+      refetch,
+    }),
     usePutSmeLead: () => ({ mutate: put, isPending: false, error: null }),
     useDeleteSmeLead: () => ({ mutate: del, isPending: false, error: null }),
-    usePutSmeSettings: () => ({ mutate: putSettings, isPending: false, isSuccess: false, error: null }),
+    usePutSmeSettings: () => ({
+      mutate: putSettings,
+      reset: putReset,
+      isPending: false,
+      isSuccess: false,
+      error: putError,
+    }),
   };
 });
 vi.mock("@api/useSearchUsersByName", () => ({
   useSearchInternalUsersByName: (q: string) => ({
     isLoading: false,
-    data: q.length >= 2 ? [{ id: "u-9", firstName: "Anjana", lastName: "P", email: "anjana@example.com" }] : [],
+    isFetching: false,
+    isError: !!searchError,
+    error: searchError,
+    refetch: searchRefetch,
+    data: searchError ? undefined : q.length >= 2 ? [{ id: "u-9", firstName: "Anjana", lastName: "P", email: "anjana@example.com" }] : [],
   }),
 }));
 
@@ -66,6 +89,12 @@ beforeEach(() => {
   put.mockReset();
   del.mockReset();
   putSettings.mockReset();
+  refetch.mockReset();
+  putReset.mockReset();
+  searchRefetch.mockReset();
+  queryError = null;
+  putError = null;
+  searchError = null;
   data = {
     teams: [iam, integration],
     settings: { enabled: true, channel: "both", initialWaitMinutes: 10, intervalMinutes: 10, rounds: 3 },
@@ -120,7 +149,7 @@ describe("SmeGitIssueAlertsPanel", () => {
   });
 
   it("offers no edits to a reader who may not change them", () => {
-    data = { ...data, canEdit: false };
+    data = { ...data!, canEdit: false };
     render(<SmeGitIssueAlertsPanel />);
     expect(screen.queryByRole("button", { name: "+ Add SME lead" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
@@ -134,7 +163,7 @@ describe("SmeGitIssueAlertsPanel", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(screen.getByText("P1, P2 and P3 call nobody; the issue is still recorded on the case.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "45" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("The gap between calls must be 1 to 30 minutes.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The gap between calls must be a whole number of minutes, 1 to 30.");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
     expect(screen.getByRole("list", { name: "Call timeline" })).toHaveTextContent("T=40 min · call 3");
@@ -183,5 +212,148 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
     expect(screen.queryByRole("radio", { name: "Call and Chat card" })).not.toBeInTheDocument();
     const both = screen.getByRole("radio", { name: "Call (Chat card not sent yet)" });
     expect(both).toBeChecked();
+  });
+});
+
+const settingsTab = () => fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+const chainTab = () => fireEvent.click(screen.getByRole("tab", { name: "Who gets alerts" }));
+const SAVED = "2026-12-01T10:00:00.123456Z";
+const saved = (over: Partial<SmeGitIssueAlerts["settings"]> = {}) => ({
+  enabled: true,
+  channel: "both" as const,
+  initialWaitMinutes: 10,
+  intervalMinutes: 10,
+  rounds: 3,
+  updatedOn: SAVED,
+  ...over,
+});
+
+describe("SmeGitIssueAlertsPanel after a failed refresh", () => {
+  it("keeps the forms and shows a small notice with Try again when a refetch fails", () => {
+    queryError = new Error("network down");
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.getAllByRole("button", { name: "+ Add SME lead" })).toHaveLength(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh the SME alert chain");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("shows the full error only when there is no data at all", () => {
+    queryError = new Error("boom");
+    data = undefined;
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.getByText(/Could not load the SME alert chain\. boom/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ Add SME lead" })).not.toBeInTheDocument();
+  });
+});
+
+describe("SmeGitIssueAlertsPanel Settings draft", () => {
+  it("keeps an unsaved edit when switching to Who gets alerts and back", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    chainTab();
+    settingsTab();
+    expect(screen.getByLabelText(/Call again every/)).toHaveValue(15);
+    expect(screen.getByText("You have changes that are not saved yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByLabelText(/Call again every/)).toHaveValue(10);
+  });
+
+  it("makes an untouched draft follow refreshed settings", () => {
+    data!.settings = saved();
+    const { rerender } = render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    data = { ...data!, settings: saved({ rounds: 5, updatedOn: "2026-12-01T11:00:00.5Z" }) };
+    rerender(<SmeGitIssueAlertsPanel />);
+    expect(screen.getByLabelText(/Number of calls/)).toHaveValue(5);
+  });
+
+  it("keeps an edited draft when the saved settings change underneath", () => {
+    data!.settings = saved();
+    const { rerender } = render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    data = { ...data!, settings: saved({ rounds: 5, updatedOn: "2026-12-01T11:00:00.5Z" }) };
+    rerender(<SmeGitIssueAlertsPanel />);
+    expect(screen.getByLabelText(/Call again every/)).toHaveValue(15);
+    // the edit is still based on the row it started from
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ intervalMinutes: 15, rounds: 3, expectedUpdatedOn: SAVED }),
+    );
+  });
+
+  it.each([
+    ["First call after", "5.5"],
+    ["Call again every", "2.5"],
+    ["Number of calls", "2.5"],
+  ])("keeps Save disabled for a fractional %s", (label, value) => {
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(new RegExp(label)), { target: { value } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("sends expectedUpdatedOn with the save, and omits it when never saved", () => {
+    data!.settings = saved();
+    const { unmount } = render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenCalledWith({
+      enabled: true,
+      channel: "both",
+      initialWaitMinutes: 10,
+      intervalMinutes: 15,
+      rounds: 3,
+      expectedUpdatedOn: SAVED,
+    });
+    unmount();
+    putSettings.mockReset();
+    data!.settings = saved({ updatedOn: "" });
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings.mock.calls[0][0]).not.toHaveProperty("expectedUpdatedOn");
+  });
+
+  it("shows a 409's message with Reload, and Reload resets the draft", () => {
+    putError = Object.assign(new Error("Settings were changed by Hasini at 10:05."), { status: 409 });
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Settings were changed by Hasini at 10:05.");
+    expect(putReset).not.toHaveBeenCalled(); // an edit does not hide a conflict
+    expect(screen.getByLabelText(/Call again every/)).toHaveValue(15);
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(refetch).toHaveBeenCalled();
+    expect(putReset).toHaveBeenCalled();
+    expect(screen.getByLabelText(/Call again every/)).toHaveValue(10);
+  });
+
+  it("offers no Reload for an ordinary save failure, and clears it on the next edit", () => {
+    putError = new Error("nope");
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    expect(screen.queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    expect(putReset).toHaveBeenCalled();
+  });
+});
+
+describe("SmeGitIssueAlertsPanel person search", () => {
+  it("shows a failed search with Retry", () => {
+    searchError = new Error("search is down");
+    render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(screen.getAllByRole("button", { name: "+ Add SME lead" })[1]);
+    const form = screen.getByRole("group", { name: "Add a Integration SME lead" });
+    fireEvent.change(within(form).getByLabelText("Person"), { target: { value: "anj" } });
+    expect(within(form).getByRole("alert")).toHaveTextContent("Could not search for people. search is down");
+    expect(within(form).queryByText("Nobody found")).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("button", { name: "Retry" }));
+    expect(searchRefetch).toHaveBeenCalled();
   });
 });

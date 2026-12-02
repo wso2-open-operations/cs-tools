@@ -91,13 +91,20 @@ export function useDeleteSmeLead(): UseMutationResult<null, Error, Omit<SmeLeadC
   });
 }
 
-export type SmeSettingsChange = Omit<SmeGitIssueSettings, "updatedOn" | "updatedBy">;
+export type SmeSettingsChange = Omit<SmeGitIssueSettings, "updatedOn" | "updatedBy"> & {
+  /** The saved `updatedOn` the change is based on (omitted when never saved).
+   * If someone else saved since, the entity service answers 409 with a readable
+   * message, which the mutation's `error.message` carries (`BackendApiError`
+   * reads the body's `message`; `status` is 409). */
+  expectedUpdatedOn?: string;
+};
 
 export function usePutSmeSettings(): UseMutationResult<SmeGitIssueSettings, Error, SmeSettingsChange> {
   const api = useBackendApi();
   const qc = useQueryClient();
   return useMutation<SmeGitIssueSettings, Error, SmeSettingsChange>({
     mutationFn: (body) => api.put<SmeSettingsChange, SmeGitIssueSettings>(`${BASE}/settings`, body),
-    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+    // Returned, so the mutation stays pending until the refreshed settings are in.
+    onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   });
 }
