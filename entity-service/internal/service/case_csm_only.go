@@ -48,6 +48,9 @@ func (s *caseService) validateCSMOnlyCatalogItem(ctx context.Context, req domain
 	if s.csmOnlyItems == nil || req.Type != "service_request" || req.CatalogItemID == "" {
 		return nil
 	}
+	if err := validateUUIDs("catalogItemId", []string{req.CatalogItemID}); err != nil {
+		return err
+	}
 	csmOnly, err := s.csmOnlyItems.IsCatalogItemCSMOnly(ctx, req.CatalogItemID)
 	if err != nil {
 		return err

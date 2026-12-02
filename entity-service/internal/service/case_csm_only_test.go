@@ -62,7 +62,7 @@ func TestIsCSMPortalStaff(t *testing.T) {
 }
 
 func TestValidateCSMOnlyCatalogItem(t *testing.T) {
-	sr := domain.CreateCaseRequest{Type: "service_request", CatalogItemID: "item-1"}
+	sr := domain.CreateCaseRequest{Type: "service_request", CatalogItemID: "9d48f18f-0ae3-466b-b0ab-fdd14038864b"}
 	lookupErr := errors.New("db down")
 	tests := []struct {
 		name      string
@@ -70,8 +70,10 @@ func TestValidateCSMOnlyCatalogItem(t *testing.T) {
 		access    AccessService
 		req       domain.CreateCaseRequest
 		forbidden bool
+		invalid   bool
 		wantErr   error
 	}{
+		{name: "catalog item id not a UUID", items: stubCSMOnlyItems{csmOnly: true}, access: stubAccess{scope: csmOnlyStaffScope}, req: domain.CreateCaseRequest{Type: "service_request", CatalogItemID: "not-a-uuid"}, invalid: true},
 		{name: "staff-only item, CSM portal staff", items: stubCSMOnlyItems{csmOnly: true}, access: stubAccess{scope: csmOnlyStaffScope}, req: sr},
 		{name: "staff-only item, customer", items: stubCSMOnlyItems{csmOnly: true}, access: stubAccess{scope: csmOnlyCustomerScope}, req: sr, forbidden: true},
 		{name: "staff-only item, staff via the customer portal", items: stubCSMOnlyItems{csmOnly: true}, access: stubAccess{scope: csmOnlyStaffViaCPScope}, req: sr, forbidden: true},
@@ -89,10 +91,15 @@ func TestValidateCSMOnlyCatalogItem(t *testing.T) {
 			}
 			err := s.validateCSMOnlyCatalogItem(context.Background(), tt.req)
 			var forbidden *apierror.ForbiddenError
+			var invalid *apierror.ValidationError
 			switch {
 			case tt.forbidden:
 				if !errors.As(err, &forbidden) {
 					t.Fatalf("err = %v, want ForbiddenError", err)
+				}
+			case tt.invalid:
+				if !errors.As(err, &invalid) {
+					t.Fatalf("err = %v, want ValidationError", err)
 				}
 			case tt.wantErr != nil:
 				if !errors.Is(err, tt.wantErr) {
