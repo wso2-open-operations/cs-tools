@@ -195,7 +195,7 @@ func publishAlertCreated(ctx context.Context, producer AlertEventProducer, alert
 const maxAlertEventBytes = 900 * 1024
 
 // alertEventValue is the alert.created record value: an envelope whose payload is the stored alert with its message's
-// raw body put back as raw_payload (the row keeps the body once per message in raw_body). It is encoded without HTML
+// raw body put back as raw_payload (the row keeps the body once per message in raw_body) and its delivery_id. It is encoded without HTML
 // escaping, which would turn each <, > and & into six bytes, and when it is still over maxAlertEventBytes raw_payload is
 // cut, on a character boundary, until it fits; the whole body stays in raw_body. An event that cannot fit even so, or a
 // stored alert that cannot be read, is an error the caller skips.
@@ -204,6 +204,7 @@ func alertEventValue(alert domain.AlertToPublish) ([]byte, error) {
 	if err := json.Unmarshal(alert.Alert, &a); err != nil {
 		return nil, fmt.Errorf("read alert %s: %w", alert.ID, err)
 	}
+	a.DeliveryID = alert.DeliveryID
 	raw := string(alert.RawBody)
 	for {
 		a.RawPayload = raw

@@ -200,6 +200,34 @@ func TestAlertEventValue_StaysUnderTheEventHubLimit(t *testing.T) {
 	}
 }
 
+// alert.created carries the stored delivery_id in its payload, and leaves the key out when the row has none.
+func TestAlertEventValue_CarriesTheDeliveryID(t *testing.T) {
+	payload := func(t *testing.T, a domain.AlertToPublish) map[string]any {
+		t.Helper()
+		value, err := alertEventValue(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env events.Envelope
+		var p map[string]any
+		if err := json.Unmarshal(value, &env); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	with := toPublish("ALT000000001", "fp", domain.AlertTierHigh)
+	with.DeliveryID = "azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0"
+	if got := payload(t, with)["delivery_id"]; got != with.DeliveryID {
+		t.Errorf("payload delivery_id = %v, want %q", got, with.DeliveryID)
+	}
+	if p := payload(t, toPublish("ALT000000002", "fp", domain.AlertTierHigh)); p["delivery_id"] != nil {
+		t.Errorf("payload delivery_id = %v, want no key for a row without one", p["delivery_id"])
+	}
+}
+
 func TestPublishAlertEvents_StopsAtTheFirstFailureAndGivesTheRestBack(t *testing.T) {
 	producer, outbox := &fakeAlertProducer{failOn: "ALT000000002"}, &fakeOutbox{}
 	n, err := publishAlertEvents(context.Background(), producer, outbox, []domain.AlertToPublish{

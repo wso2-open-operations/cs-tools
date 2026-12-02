@@ -52,6 +52,18 @@ func TestNewClient_NeverQuotesTheConnectionString(t *testing.T) {
 	}
 }
 
+func TestMessage_DeliveryIDIsTheGatewaysProperty(t *testing.T) {
+	m := message{&azservicebus.ReceivedMessage{ApplicationProperties: map[string]any{"delivery_id": "azure-apim:r1"}}}
+	if got := m.DeliveryID(); got != "azure-apim:r1" {
+		t.Errorf("DeliveryID = %q, want azure-apim:r1", got)
+	}
+	for _, props := range []map[string]any{{"delivery_id": nil}, nil} {
+		if got := (message{&azservicebus.ReceivedMessage{ApplicationProperties: props}}).DeliveryID(); got != "" {
+			t.Errorf("props %v: DeliveryID = %q, want empty", props, got)
+		}
+	}
+}
+
 func TestMessage_ReceivedAtIsTheGatewaysTime(t *testing.T) {
 	at := time.Date(2026, 11, 30, 6, 30, 0, 0, time.UTC)
 	for name, v := range map[string]any{"text": "2026-11-30T12:00:00+05:30", "time": at} {

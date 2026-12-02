@@ -43,12 +43,12 @@ const reserveAlertIDsQuery = `SELECT nextval('sre_alert_seq') FROM generate_seri
 // insertAlertsQuery stores the rows in one statement. An error row is stored as ERROR, so NEW counts only alerts the
 // processor will take.
 const insertAlertsQuery = `INSERT INTO sre_alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
-                   error_reason, error, received_on, status)
+                   error_reason, error, received_on, delivery_id, status)
 SELECT a.*, CASE WHEN a.error_reason IS NULL THEN 'NEW' ELSE 'ERROR' END
 FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bytea[],
-            $9::text[], $10::text[], $11::text[], $12::timestamptz[])
+            $9::text[], $10::text[], $11::text[], $12::timestamptz[], $13::text[])
     AS a(id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type, error_reason,
-         error, received_on)
+         error, received_on, delivery_id)
 ON CONFLICT (message_id, message_index) DO NOTHING`
 
 type alertRepository struct {
@@ -90,6 +90,7 @@ func (r *alertRepository) InsertAlerts(ctx context.Context, alerts []domain.NewA
 		indexes                                       = make([]int32, n)
 		rawBodies                                     = make([][]byte, n)
 		contentTypes, errorReasons, errorTexts        = make([]*string, n), make([]*string, n), make([]*string, n)
+		deliveryIDs                                   = make([]*string, n)
 		receivedOn                                    = make([]time.Time, n)
 	)
 	for i, a := range alerts {
@@ -108,9 +109,10 @@ func (r *alertRepository) InsertAlerts(ctx context.Context, alerts []domain.NewA
 		errorReasons[i] = nullIfEmpty(a.ErrorReason)
 		errorTexts[i] = nullIfEmpty(a.Error)
 		receivedOn[i] = a.ReceivedOn
+		deliveryIDs[i] = nullIfEmpty(a.DeliveryID)
 	}
 	tag, err := r.db.Exec(ctx, insertAlertsQuery, ids, sources, bodies, fingerprints, tiers, messageIDs, indexes,
-		rawBodies, contentTypes, errorReasons, errorTexts, receivedOn)
+		rawBodies, contentTypes, errorReasons, errorTexts, receivedOn, deliveryIDs)
 	if err != nil {
 		return 0, fmt.Errorf("insert alerts: %w", err)
 	}

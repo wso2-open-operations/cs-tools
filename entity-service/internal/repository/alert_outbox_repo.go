@@ -54,9 +54,9 @@ const markMessageAlertsPublishedQuery = `WITH marked AS (
     WHERE message_id = $1 AND processed_on IS NULL AND error_reason IS NULL
       AND (next_attempt_on IS NULL OR next_attempt_on <= now())
       AND (claim_expires_on IS NULL OR claim_expires_on < now())
-    RETURNING id, alert, fingerprint, tier, received_on, message_id, message_index
+    RETURNING id, alert, fingerprint, tier, received_on, message_id, message_index, delivery_id
 )
-SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.message_index FROM marked m`
+SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.message_index, m.delivery_id FROM marked m`
 
 // alertMessageRawBody is the raw body of marked alert m's message, kept on the message's first row only.
 const alertMessageRawBody = `(SELECT f.raw_body FROM sre_alert f WHERE f.message_id = m.message_id AND f.message_index = 0)`
@@ -74,9 +74,9 @@ const markAlertsToPublishQuery = `WITH picked AS (
 ), marked AS (
     UPDATE sre_alert a SET published_on = now()
     FROM picked WHERE a.id = picked.id
-    RETURNING a.id, a.alert, a.fingerprint, a.tier, a.received_on, a.message_id
+    RETURNING a.id, a.alert, a.fingerprint, a.tier, a.received_on, a.message_id, a.delivery_id
 )
-SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on FROM marked m`
+SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.delivery_id FROM marked m`
 
 const unmarkPublishedQuery = `UPDATE sre_alert SET published_on = NULL
 WHERE id = ANY($1::text[]) AND processed_on IS NULL`
@@ -107,13 +107,16 @@ func (r *alertOutboxRepository) MarkMessageAlertsPublished(ctx context.Context, 
 	}
 	marked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (indexed, error) {
 		var m indexed
-		var fingerprint *string
+		var fingerprint, deliveryID *string
 		var tier string
-		if err := row.Scan(&m.alert.ID, &m.alert.Alert, &m.alert.RawBody, &fingerprint, &tier, &m.alert.ReceivedOn, &m.index); err != nil {
+		if err := row.Scan(&m.alert.ID, &m.alert.Alert, &m.alert.RawBody, &fingerprint, &tier, &m.alert.ReceivedOn, &m.index, &deliveryID); err != nil {
 			return m, err
 		}
 		if fingerprint != nil {
 			m.alert.Fingerprint = *fingerprint
+		}
+		if deliveryID != nil {
+			m.alert.DeliveryID = *deliveryID
 		}
 		m.alert.Tier = domain.AlertTier(tier)
 		return m, nil
@@ -140,13 +143,16 @@ func (r *alertOutboxRepository) MarkAlertsToPublish(ctx context.Context, grace t
 	}
 	marked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.AlertToPublish, error) {
 		var a domain.AlertToPublish
-		var fingerprint *string
+		var fingerprint, deliveryID *string
 		var tier string
-		if err := row.Scan(&a.ID, &a.Alert, &a.RawBody, &fingerprint, &tier, &a.ReceivedOn); err != nil {
+		if err := row.Scan(&a.ID, &a.Alert, &a.RawBody, &fingerprint, &tier, &a.ReceivedOn, &deliveryID); err != nil {
 			return a, err
 		}
 		if fingerprint != nil {
 			a.Fingerprint = *fingerprint
+		}
+		if deliveryID != nil {
+			a.DeliveryID = *deliveryID
 		}
 		a.Tier = domain.AlertTier(tier)
 		return a, nil

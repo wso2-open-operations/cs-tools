@@ -148,6 +148,17 @@ func (m message) Source() string {
 	return fmt.Sprint(v)
 }
 
+func (m message) DeliveryID() string {
+	v, ok := m.m.ApplicationProperties[alertqueue.DeliveryIDProperty]
+	if !ok || v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
 func (m message) ReceivedAt() time.Time {
 	switch v := m.m.ApplicationProperties[alertqueue.ReceivedAtProperty].(type) {
 	case time.Time:

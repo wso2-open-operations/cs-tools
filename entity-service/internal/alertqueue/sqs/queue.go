@@ -226,6 +226,13 @@ func (m message) Source() string {
 	return ""
 }
 
+func (m message) DeliveryID() string {
+	if v, ok := m.m.MessageAttributes[alertqueue.DeliveryIDProperty]; ok {
+		return aws.ToString(v.StringValue)
+	}
+	return ""
+}
+
 func (m message) ReceivedAt() time.Time {
 	if v, ok := m.m.MessageAttributes[alertqueue.ReceivedAtProperty]; ok {
 		return alertqueue.ParseReceivedAt(aws.ToString(v.StringValue))
