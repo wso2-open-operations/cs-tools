@@ -24,13 +24,17 @@ import (
 )
 
 // TypeCaseGitHubIssueOpened is published by entity-service on the operations
-// topic (sre-events) when a Git issue filed from a case is recorded; a P0 one
-// calls the SME leads of the team that owns its repository (flows/sme.flow.yaml).
+// topic (sre-events) when a Git issue filed from a case is recorded, and when
+// a P0 issue is seen on GitHub in an SME team's repository (opened with the
+// label or given it later), case or no case; a P0 one calls the SME leads of
+// the team that owns its repository (flows/sme.flow.yaml).
 const TypeCaseGitHubIssueOpened Type = "case.github_issue_opened"
 
 // CaseGitHubIssueOpenedPayload mirrors entity-service's
 // internal/events/case_github_issue.go field for field (decoded strictly;
-// keep the two in step). The envelope's entityId is the case id.
+// keep the two in step). The envelope's entityId is the case id. An issue
+// seen on GitHub with no case behind it has caseId and caseNumber empty, and
+// an entityId of its own; openedBy is then "github:<login>".
 type CaseGitHubIssueOpenedPayload struct {
 	CaseID      string `json:"caseId"`
 	CaseNumber  string `json:"caseNumber"`
@@ -51,10 +55,11 @@ var gitIssueRepositoryRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$
 
 func validateCaseGitHubIssueOpened(entityID string, p CaseGitHubIssueOpenedPayload) error {
 	t := TypeCaseGitHubIssueOpened
-	if p.CaseID == "" || p.CaseNumber == "" || p.Repository == "" || p.IssueURL == "" || p.OpenedBy == "" || p.OpenedOn == "" {
+	if p.Repository == "" || p.IssueURL == "" || p.OpenedBy == "" || p.OpenedOn == "" ||
+		(p.CaseID != "" && p.CaseNumber == "") {
 		return fmt.Errorf("events: missing required field for %s", t)
 	}
-	if entityID != "" && entityID != p.CaseID {
+	if p.CaseID != "" && entityID != "" && entityID != p.CaseID {
 		return fmt.Errorf("events: %s entityId does not match payload caseId", t)
 	}
 	if !gitIssueRepositoryRe.MatchString(p.Repository) || p.IssueNumber <= 0 {

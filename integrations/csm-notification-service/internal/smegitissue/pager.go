@@ -74,9 +74,13 @@ func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, f
 const TickInterval = 15 * time.Second
 
 const (
-	wakeKey      = "smegi:wake"
-	statePrefix  = "smegi:state:"
-	pagePrefix   = "smegi:page:"
+	wakeKey     = "smegi:wake"
+	statePrefix = "smegi:state:"
+	pagePrefix  = "smegi:page:"
+	// casePrefix holds the case a schedule adopted after it started: an issue
+	// seen on GitHub is called before (or without) its case's own event, and
+	// when that event comes the notes go on the case from then on.
+	casePrefix   = "smegi:case:"
 	pageTTL      = 7 * 24 * time.Hour
 	stateTTL     = 48 * time.Hour
 	tickBatch    = 50
@@ -248,8 +252,10 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 			return nil
 		}
 		if !found {
+			slog.InfoContext(ctx, "sme git issue: no SME team owns the repository; nobody called", logAttrs...)
 			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
 		} else {
+			slog.InfoContext(ctx, "sme git issue: the team has no SME lead for the product; nobody called", append(logAttrs, "team", l.Team)...)
 			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: %s has no SME lead for %s, so nobody is called for P0 Git issue %s.", l.Team, productOr(ev.ProductName), ev.IssueURL))
 		}
 		return nil
@@ -266,6 +272,9 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	}
 	if scheduled == 0 {
 		slog.InfoContext(ctx, "sme git issue: already scheduled for this issue; ignoring the repeat", logAttrs...)
+		if ev.CaseID != "" {
+			return p.adoptCase(ctx, id, ev)
+		}
 		return nil
 	}
 	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for P0 Git issue %s: %s lead(s) %s, at %s after it was opened (%s). They stop when the issue has an assignee and a comment from someone other than its author, or is closed.",
@@ -329,7 +338,66 @@ func (p *Pager) saveState(ctx context.Context, l ladder) error {
 	return p.rdb.Set(ctx, statePrefix+l.ID, raw, stateTTL).Err()
 }
 
+// adoptCase gives a schedule started with no case (the issue was seen on
+// GitHub first) the case of a later event for the same issue: the first case
+// to come is kept, and it gets the "scheduled" note now and the summary at
+// the end. A schedule that already has a case, or has ended, is left alone.
+func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIssueOpenedPayload) error {
+	raw, err := p.rdb.Get(ctx, statePrefix+id).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("sme git issue: read the schedule to adopt its case: %w", err)
+	}
+	var l ladder
+	if err := json.Unmarshal(raw, &l); err != nil || l.CaseID != "" {
+		return nil
+	}
+	link, err := json.Marshal(caseLink{CaseID: ev.CaseID, CaseNumber: ev.CaseNumber})
+	if err != nil {
+		return err
+	}
+	first, err := p.rdb.SetNX(ctx, casePrefix+id, link, stateTTL).Result()
+	if err != nil {
+		return fmt.Errorf("sme git issue: adopt the case: %w", err)
+	}
+	if !first {
+		return nil
+	}
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for P0 Git issue %s, seen on GitHub: %s lead(s) %s, at %s after it was seen (%s). The summary will be written here when they end.",
+		l.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), l.Channel))
+	slog.InfoContext(ctx, "sme git issue: schedule adopted the case", "ladder", id, "caseId", ev.CaseID)
+	return nil
+}
+
+// caseLink is the case a schedule adopted (casePrefix).
+type caseLink struct {
+	CaseID     string `json:"caseId"`
+	CaseNumber string `json:"caseNumber"`
+}
+
+// withAdoptedCase fills in the case a schedule adopted after it started.
+func (p *Pager) withAdoptedCase(ctx context.Context, l *ladder) {
+	if l.CaseID != "" {
+		return
+	}
+	raw, err := p.rdb.Get(ctx, casePrefix+l.ID).Bytes()
+	if err != nil {
+		return
+	}
+	var c caseLink
+	if json.Unmarshal(raw, &c) == nil {
+		l.CaseID, l.CaseNumber = c.CaseID, c.CaseNumber
+	}
+}
+
+// note writes a work note on the case; an issue with no case is recorded in
+// the log lines only.
 func (p *Pager) note(ctx context.Context, caseID, text string) {
+	if caseID == "" {
+		return
+	}
 	if err := p.entity.AppendCaseWorkNote(context.WithoutCancel(ctx), caseID, text); err != nil {
 		slog.WarnContext(ctx, "sme git issue: could not write the case work note", append([]any{"caseId", caseID}, errAttrs(err)...)...)
 	}
@@ -406,6 +474,7 @@ func (p *Pager) step(ctx context.Context, id string) {
 		_ = p.rdb.ZRem(ctx, wakeKey, id).Err()
 		return
 	}
+	p.withAdoptedCase(ctx, &l)
 	if l.Round >= len(l.Times) {
 		// The last round was placed but its end was not stored.
 		p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
@@ -460,8 +529,12 @@ func (p *Pager) callRound(ctx context.Context, l ladder) string {
 		slog.WarnContext(ctx, "sme git issue: number lookup failed; nobody called this round", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
 		return fmt.Sprintf("round %d: numbers could not be read; nobody called", round)
 	}
-	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team from case %s. Please assign the issue to yourself and comment on it to stop these calls.",
-		notifications.CompanyName(), l.Team, l.CaseNumber)
+	from := "from case " + l.CaseNumber
+	if l.CaseNumber == "" {
+		from = fmt.Sprintf("on GitHub, issue number %d", l.IssueNumber)
+	}
+	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team %s. Please assign the issue to yourself and comment on it to stop these calls.",
+		notifications.CompanyName(), l.Team, from)
 	called, missing, failed := 0, 0, 0
 	for _, x := range l.Leads {
 		n, ok := numbers[x.Email]
@@ -516,7 +589,8 @@ func errAttrs(err error) []any {
 }
 
 func (p *Pager) finish(ctx context.Context, l ladder, why string) {
-	_ = p.rdb.Del(ctx, statePrefix+l.ID).Err()
+	p.withAdoptedCase(ctx, &l)
+	_ = p.rdb.Del(ctx, statePrefix+l.ID, casePrefix+l.ID).Err()
 	_ = p.rdb.ZRem(ctx, wakeKey, l.ID).Err()
 	summary := "nobody was called yet"
 	if len(l.Log) > 0 {

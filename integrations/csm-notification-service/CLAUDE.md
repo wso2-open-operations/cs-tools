@@ -193,6 +193,13 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
 - **Calls**: each round calls every matched lead (their CSM number from `DialNumbers`); `channel: log`
   or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls; the Chat card
   is not built yet. The case gets a work note when calls are scheduled and a summary when they end.
+- **Issues with no case.** entity-service also sends the event for a P0 issue seen on GitHub in an SME
+  team's repository, case or no case. With no case, `caseId`/`caseNumber` are empty (validation lets
+  them be, and then does not match the entity id), the call names the issue number instead of a case,
+  and nothing is written anywhere but the log lines. If the case's event comes later for the same
+  issue, it is a repeat for scheduling, but the schedule adopts that case (`smegi:case:<id>`, first one
+  wins): the case gets an "already scheduled" note at once and the end summary later
+  (`pager_github_issue_test.go`).
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged
   by `errAttrs` (an upstream's status, else the error's kind), never its text: the number lookup's
   transport error carries the leads' emails in its URL, and Twilio's or entity-service's answer can name

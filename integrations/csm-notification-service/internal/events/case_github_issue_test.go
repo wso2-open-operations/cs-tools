@@ -47,3 +47,19 @@ func TestValidate_CaseGitHubIssueOpened(t *testing.T) {
 		})
 	}
 }
+
+// Scenario: a P0 issue seen on GitHub with no case: caseId and caseNumber are
+// empty and the entityId is the issue's own key, and it is accepted. A case
+// id with no case number is still refused.
+func TestValidate_CaseGitHubIssueOpened_NoCase(t *testing.T) {
+	raw := `{"caseId":"","caseNumber":"","repository":"example-org/integration-repo","issueNumber":42,` +
+		`"issueUrl":"https://github.com/example-org/integration-repo/issues/42","priority":"P0",` +
+		`"openedBy":"github:reporter","openedOn":"2026-12-01T10:00:00Z"}`
+	if err := Validate("6f1c2b3a-0000-4000-8000-000000000042", TypeCaseGitHubIssueOpened, []byte(raw)); err != nil {
+		t.Fatalf("case-less payload refused: %v", err)
+	}
+	half := strings.Replace(raw, `"caseId":""`, `"caseId":"c1"`, 1)
+	if err := Validate("c1", TypeCaseGitHubIssueOpened, []byte(half)); err == nil {
+		t.Fatal("a case id with no case number was accepted")
+	}
+}
