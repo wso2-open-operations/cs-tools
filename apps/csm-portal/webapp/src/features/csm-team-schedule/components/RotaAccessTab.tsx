@@ -193,10 +193,7 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
         </section>
       ) : null}
 
-      {/* The CRE reminders stay in view on the other groups' tabs, as they
-          always have, but not on Internal: a product team's roster changes
-          rarely and nobody is reminded of a rotation there. */}
-      {markerFamilies.includes("CRE") && family !== "INTERNAL" ? <RotaReminderSettings /> : null}
+      {markerFamilies.includes("CRE") ? <RotaReminderSettings /> : null}
       {/* Renders only for a portal or rota admin (the server's canEdit). */}
       <PublicHolidaysEditor />
     </div>
