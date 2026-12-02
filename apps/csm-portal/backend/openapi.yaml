@@ -16259,6 +16259,12 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        "400":
+          description: Bad request, as the entity service answered it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "401":
           description: Unauthorized.
           content:
@@ -16267,6 +16273,18 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
           description: Not internal staff.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found, as the entity service answered it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
           content:
             application/json:
               schema:
@@ -16288,6 +16306,12 @@ paths:
                 initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
                 intervalMinutes: {type: integer, minimum: 1, maximum: 30}
                 rounds: {type: integer, minimum: 1, maximum: 10}
+                expectedUpdatedOn:
+                  type: string
+                  format: date-time
+                  description: >
+                    The settings' `updatedOn` the edit was based on. When set and someone saved
+                    since, nothing is written and the answer is 409. Omit it to always write.
       responses:
         "200":
           description: The stored settings.
@@ -16297,13 +16321,37 @@ paths:
                 type: object
                 additionalProperties: true
         "400":
-          description: A value out of range; the entity service's reason is shown.
+          description: A value out of range, or `expectedUpdatedOn` not a date-time; the entity service's reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
           description: Not an SME rota admin, the CS head or a portal admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found, as the entity service answered it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The settings were saved by someone else after `expectedUpdatedOn`; the entity service's message names who. Reload, then save again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
           content:
             application/json:
               schema:
@@ -16346,6 +16394,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "403":
           description: Not allowed to change SME leads.
           content:
@@ -16358,12 +16412,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
     delete:
       summary: Remove an SME lead from the team.
       operationId: deleteSMEGitIssueLead
       responses:
         "204":
           description: Removed.
+        "400":
+          description: Bad team key or user id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "403":
           description: Not allowed to change SME leads.
           content:
@@ -16372,6 +16444,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: The person is not an SME lead of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
           content:
             application/json:
               schema:

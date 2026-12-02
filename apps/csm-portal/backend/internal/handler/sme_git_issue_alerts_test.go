@@ -107,3 +107,46 @@ func TestSMEGitIssueAlerts_ShowsTheEntityServicesRefusal(t *testing.T) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }
+
+// Scenario: an anonymous request is a 401 on every route, even with a path
+// that would be a 400, and entity-service is never called.
+func TestSMEGitIssueAlerts_AnonymousIs401BeforeThePath(t *testing.T) {
+	anon := func(method string) *http.Request {
+		r := httptest.NewRequest(method, "/x", strings.NewReader(`{}`))
+		r.SetPathValue("teamKey", "Not A Key")
+		r.SetPathValue("userId", "not-a-uuid")
+		return r
+	}
+	c := &fakeSMEClient{}
+	h := NewSMEGitIssueAlertsHandler(c)
+	for name, call := range map[string]func(http.ResponseWriter){
+		"get":      func(w http.ResponseWriter) { h.Get(w, anon(http.MethodGet)) },
+		"put lead": func(w http.ResponseWriter) { h.PutLead(w, anon(http.MethodPut)) },
+		"delete":   func(w http.ResponseWriter) { h.DeleteLead(w, anon(http.MethodDelete)) },
+		"settings": func(w http.ResponseWriter) { h.PutSettings(w, anon(http.MethodPut)) },
+	} {
+		w := httptest.NewRecorder()
+		call(w)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%s: %d, want 401", name, w.Code)
+		}
+	}
+	if len(c.calls) != 0 {
+		t.Fatalf("called entity-service: %v", c.calls)
+	}
+}
+
+// Scenario: a stale settings save (someone else saved first) keeps its 409
+// and entity-service's message, which the tab shows with Reload.
+func TestSMEGitIssueAlerts_StaleSettingsSaveIs409(t *testing.T) {
+	c := &fakeSMEClient{err: &apierror.Error{StatusCode: http.StatusConflict,
+		Body: `{"message":"The SME call settings were changed by someone@example.com after you opened them. Reload to see the change, then save again."}`}}
+	w := httptest.NewRecorder()
+	NewSMEGitIssueAlertsHandler(c).PutSettings(w, smeRequest(http.MethodPut, "/x", `{"enabled":true,"expectedUpdatedOn":"2026-12-01T10:00:00.123456Z"}`, "", ""))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Reload to see the change") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(c.calls[0], "settings") {
+		t.Fatalf("calls %v", c.calls)
+	}
+}

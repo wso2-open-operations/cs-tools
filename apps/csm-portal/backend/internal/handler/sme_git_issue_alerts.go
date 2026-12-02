@@ -36,7 +36,10 @@ type smeGitIssueAlertsClient interface {
 
 // SMEGitIssueAlertsHandler serves /team-schedule/sme-git-issue-alerts: who is
 // called for a P0 Git issue opened from a CRE case, and the settings. The
-// entity service decides who may change what; its refusal reason is kept.
+// entity service decides who may change what; its 400/403/409 reason is kept
+// (mapScheduleRefusalError, a documented exception in CLAUDE.md): it is the
+// only way the tab can say why a change was refused, or that someone else
+// saved the settings first.
 type SMEGitIssueAlertsHandler struct {
 	entity smeGitIssueAlertsClient
 }
@@ -77,6 +80,12 @@ func leadPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 
 // PutLead handles PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}.
 func (h *SMEGitIssueAlertsHandler) PutLead(w http.ResponseWriter, r *http.Request) {
+	// Who is asking comes first: an anonymous request is a 401, never a 400
+	// for its path.
+	if middleware.UserInfoFromContext(r.Context()) == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
 	teamKey, userID, ok := leadPath(w, r)
 	if !ok {
 		return
