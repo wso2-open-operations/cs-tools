@@ -22,8 +22,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -56,10 +58,16 @@ func (f *fakeSMERepo) DeleteLead(context.Context, string, string) (bool, error) 
 func (f *fakeSMERepo) GetSettings(context.Context) (domain.SMEGitIssueSettings, error) {
 	return f.settings, nil
 }
-func (f *fakeSMERepo) UpdateSettings(_ context.Context, actor string, s domain.SMEGitIssueSettings) (domain.SMEGitIssueSettings, error) {
+func (f *fakeSMERepo) UpdateSettings(_ context.Context, actor string, s domain.SMEGitIssueSettings, expected *time.Time) (domain.SMEGitIssueSettings, bool, error) {
+	if expected != nil {
+		stored, _ := time.Parse(time.RFC3339Nano, f.settings.UpdatedOn)
+		if !stored.Equal(*expected) {
+			return f.settings, true, nil
+		}
+	}
 	s.UpdatedBy = actor
 	f.settings = s
-	return s, nil
+	return s, false, nil
 }
 
 type fakeSMECallers map[string]repository.PagingCaller
@@ -75,7 +83,7 @@ func newSMEService(repo *fakeSMERepo) SMEGitIssueAlertService {
 		"cshead@example.com":   {Memberships: []repository.PagingCallerMembership{{TeamKey: "cre-leadership", Role: "cs_head"}}},
 		"crerota@example.com":  {GlobalRoles: []string{"cre_rota_admin"}},
 		"eng@example.com":      {Memberships: []repository.PagingCallerMembership{{TeamKey: "vega", Role: "engineer"}}},
-	}, alwaysUnrestrictedAccess{})
+	}, alwaysUnrestrictedAccess{}, []string{"cs_admin"})
 }
 
 func integrationTeam() domain.SMEGitIssueTeam {
@@ -208,5 +216,84 @@ func TestSMEGitIssueAlerts_Settings(t *testing.T) {
 				t.Fatalf("err = %v, want ValidationError", err)
 			}
 		})
+	}
+}
+
+// A CSM admin whose admin status comes only from an AUTH_ADMIN_ROLES token
+// role (no stored admin role) may edit; the match is exact, as in
+// csm-portal-backend, so another casing is not admin.
+func TestSMEGitIssueAlerts_TokenOnlyAdmin(t *testing.T) {
+	tokenCaller := func(roles ...string) context.Context {
+		return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "tokenadmin@example.com", Roles: roles})
+	}
+	svc := newSMEService(&fakeSMERepo{team: integrationTeam()})
+	got, err := svc.Get(tokenCaller("cs_admin"))
+	if err != nil || !got.CanEdit {
+		t.Fatalf("token admin: canEdit = %v, %v; want true", got.CanEdit, err)
+	}
+	if _, err := svc.SetLead(tokenCaller("cs_admin"), "integration", smeLeadUser, domain.SetSMEGitIssueLeadRequest{}); err != nil {
+		t.Fatalf("token admin SetLead: %v", err)
+	}
+	var forbidden *apierror.ForbiddenError
+	if _, err := svc.SetLead(tokenCaller("CS_ADMIN"), "integration", smeLeadUser, domain.SetSMEGitIssueLeadRequest{}); !errors.As(err, &forbidden) {
+		t.Fatalf("other casing: err = %v, want ForbiddenError", err)
+	}
+}
+
+// A blank team key is refused before the lookup: the repository reads an
+// empty key as every team, so " " would add the lead to the first team.
+func TestSMEGitIssueAlerts_BlankTeamKey(t *testing.T) {
+	repo := &fakeSMERepo{team: integrationTeam(), deleteHit: true}
+	svc := newSMEService(repo)
+	var invalid *apierror.ValidationError
+	if _, err := svc.SetLead(pagingCaller("smeadmin@example.com"), " ", smeLeadUser, domain.SetSMEGitIssueLeadRequest{}); !errors.As(err, &invalid) {
+		t.Fatalf("SetLead blank key: err = %v, want ValidationError", err)
+	}
+	if repo.upserted != nil {
+		t.Fatalf("a lead was written for a blank key: %v", repo.upserted)
+	}
+	if err := svc.RemoveLead(pagingCaller("smeadmin@example.com"), "  ", smeLeadUser); !errors.As(err, &invalid) {
+		t.Fatalf("RemoveLead blank key: err = %v, want ValidationError", err)
+	}
+}
+
+// A save based on settings someone else changed since is refused with 409;
+// one based on the current settings, or with no expectedUpdatedOn, saves.
+func TestSMEGitIssueAlerts_StaleSettingsSave(t *testing.T) {
+	b := func(v bool) *bool { return &v }
+	s := func(v string) *string { return &v }
+	const current = "2026-12-02T08:00:00.123456Z"
+	req := func(expected *string) domain.UpdateSMEGitIssueSettingsRequest {
+		return domain.UpdateSMEGitIssueSettingsRequest{Enabled: b(false), Channel: s("log"), InitialWaitMinutes: intp(10),
+			IntervalMinutes: intp(10), Rounds: intp(3), ExpectedUpdatedOn: expected}
+	}
+	stored := domain.SMEGitIssueSettings{Enabled: true, Channel: "call", InitialWaitMinutes: 10, IntervalMinutes: 15,
+		Rounds: 3, UpdatedOn: current, UpdatedBy: "other.admin@example.com"}
+
+	repo := &fakeSMERepo{settings: stored}
+	_, err := newSMEService(repo).UpdateSettings(pagingCaller("smeadmin@example.com"), req(s("2026-12-02T07:59:00Z")))
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) || conflict.Code != "sme_settings_changed" || !strings.Contains(conflict.Msg, "other.admin@example.com") {
+		t.Fatalf("stale save: err = %v, want ConflictError sme_settings_changed naming the other admin", err)
+	}
+	if repo.settings != stored {
+		t.Fatalf("a stale save changed the settings: %+v", repo.settings)
+	}
+
+	for name, expected := range map[string]*string{"current": s(current), "none": nil, "empty": s("")} {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakeSMERepo{settings: stored}
+			if _, err := newSMEService(repo).UpdateSettings(pagingCaller("smeadmin@example.com"), req(expected)); err != nil {
+				t.Fatalf("save: %v", err)
+			}
+			if repo.settings.Enabled || repo.settings.Channel != "log" {
+				t.Fatalf("not saved: %+v", repo.settings)
+			}
+		})
+	}
+
+	var invalid *apierror.ValidationError
+	if _, err := newSMEService(&fakeSMERepo{settings: stored}).UpdateSettings(pagingCaller("smeadmin@example.com"), req(s("yesterday"))); !errors.As(err, &invalid) {
+		t.Fatalf("bad expectedUpdatedOn: err = %v, want ValidationError", err)
 	}
 }

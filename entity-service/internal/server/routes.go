@@ -1730,15 +1730,27 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// SME teams, their leads and the settings (migration 0311).
 		smeGitIssueAlertHandler = handler.NewSMEGitIssueAlertHandler(
 			service.NewSMEGitIssueAlertService(repository.NewSMEGitIssueAlertRepository(db),
-				repository.NewPagingChainRepository(db), accessSvc),
+				repository.NewPagingChainRepository(db), accessSvc, cfg.AuthAdminRoles),
 		)
 		// The Git issues filed from a case (migration 0312), recorded by the
 		// CSM portal backend; each new one is published on the operations
 		// topic for csm-notification-service, which calls the SME leads for a
 		// P0. srEventPublisher is nil without that topic: recorded, not sent.
+		// The event is queued in event_outbox with the record and published
+		// at once; one that failed is retried by the drainer, stopped with
+		// the ingest retry worker before the producers close.
+		gitIssueOutbox := repository.NewCaseGitIssueOpenedOutbox(repository.NewScoped(db))
 		caseGitIssueRecordHandler = handler.NewCaseGitIssueRecordHandler(
-			service.NewCaseGitIssueRecordService(repository.NewCaseGitIssueRecordRepository(repository.NewScoped(db)), accessSvc, srEventPublisher),
+			service.NewCaseGitIssueRecordService(repository.NewCaseGitIssueRecordRepository(repository.NewScoped(db)), accessSvc, srEventPublisher, gitIssueOutbox),
 		)
+		if srEventPublisher != nil {
+			drainer := service.NewCaseGitIssueOpenedDrainer(gitIssueOutbox, srEventPublisher, 30*time.Second)
+			ingestRetryWG.Add(1)
+			go func() {
+				defer ingestRetryWG.Done()
+				drainer.Run(repository.WithSystemIdentity(ingestRetryCtx))
+			}()
+		}
 		// Case Alerts settings: the chat rooms and ServiceNow group routes the
 		// paging ladders use, changed on the Alert Settings tab instead of a
 		// Choreo secret. csm-notification-service reads them only when it runs

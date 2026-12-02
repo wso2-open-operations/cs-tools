@@ -22,6 +22,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -35,6 +36,8 @@ type fakeGitIssueRepo struct {
 	exists   bool
 	recorded *domain.RecordCaseGitIssueRequest
 	actor    string
+	outbox   *gitIssueFakeOutbox // where a queued event goes; nil queues none
+	queued   int64               // the issue's queued event, when exists
 }
 
 func (f *fakeGitIssueRepo) GitIssueCaseFacts(_ context.Context, id string) (repository.GitIssueCaseFacts, error) {
@@ -44,12 +47,78 @@ func (f *fakeGitIssueRepo) GitIssueCaseFacts(_ context.Context, id string) (repo
 	return repository.GitIssueCaseFacts{Number: "CS0001", Subject: "Gateway down", Severity: "CRITICAL"}, nil
 }
 
-func (f *fakeGitIssueRepo) Record(_ context.Context, actor, caseID string, req domain.RecordCaseGitIssueRequest) (domain.CaseGitIssueRecord, error) {
+func (f *fakeGitIssueRepo) Record(_ context.Context, actor, caseID string, req domain.RecordCaseGitIssueRequest,
+	event func(domain.CaseGitIssueRecord) (json.RawMessage, error)) (domain.CaseGitIssueRecord, int64, error) {
 	f.recorded, f.actor = &req, actor
-	return domain.CaseGitIssueRecord{
+	g := domain.CaseGitIssueRecord{
 		CaseID: caseID, Repository: req.Repository, IssueNumber: req.IssueNumber, IssueURL: req.IssueURL,
 		Priority: req.Priority, OpenedBy: actor, OpenedOn: "2026-12-01T10:00:00Z", Created: !f.exists,
-	}, nil
+	}
+	if f.exists {
+		if f.outbox != nil && f.outbox.done[f.queued] {
+			return g, 0, nil
+		}
+		return g, f.queued, nil
+	}
+	if event == nil || f.outbox == nil {
+		return g, 0, nil
+	}
+	payload, err := event(g)
+	if err != nil {
+		return g, 0, err
+	}
+	f.queued = f.outbox.add(caseID, payload)
+	return g, f.queued, nil
+}
+
+// gitIssueFakeOutbox is event_outbox for the opened events.
+type gitIssueFakeOutbox struct {
+	next     int64
+	caseIDs  map[int64]string
+	payloads map[int64]json.RawMessage
+	failures map[int64]int
+	done     map[int64]bool
+}
+
+func newGitIssueFakeOutbox() *gitIssueFakeOutbox {
+	return &gitIssueFakeOutbox{caseIDs: map[int64]string{}, payloads: map[int64]json.RawMessage{},
+		failures: map[int64]int{}, done: map[int64]bool{}}
+}
+
+func (o *gitIssueFakeOutbox) add(caseID string, payload json.RawMessage) int64 {
+	o.next++
+	o.caseIDs[o.next], o.payloads[o.next] = caseID, payload
+	return o.next
+}
+
+func (o *gitIssueFakeOutbox) Pending(context.Context, int) ([]int64, error) {
+	var ids []int64
+	for id := int64(1); id <= o.next; id++ {
+		if !o.done[id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (o *gitIssueFakeOutbox) Process(ctx context.Context, id int64, publish func(context.Context, string, json.RawMessage) error) (bool, error) {
+	if o.done[id] {
+		return false, nil
+	}
+	if err := publish(ctx, o.caseIDs[id], o.payloads[id]); err != nil {
+		return false, err
+	}
+	o.done[id] = true
+	return true, nil
+}
+
+func (o *gitIssueFakeOutbox) RecordFailure(_ context.Context, id int64, _ string, max int) (bool, error) {
+	o.failures[id]++
+	if o.failures[id] >= max {
+		o.done[id] = true
+		return true, nil
+	}
+	return false, nil
 }
 
 type capturePublisher struct {
@@ -73,8 +142,9 @@ func gitIssueReq() domain.RecordCaseGitIssueRequest {
 }
 
 func TestRecordCaseGitIssue_PublishesANewIssueOnce(t *testing.T) {
-	repo, pub := &fakeGitIssueRepo{}, &capturePublisher{}
-	svc := NewCaseGitIssueRecordService(repo, alwaysUnrestrictedAccess{}, pub)
+	outbox := newGitIssueFakeOutbox()
+	repo, pub := &fakeGitIssueRepo{outbox: outbox}, &capturePublisher{}
+	svc := NewCaseGitIssueRecordService(repo, alwaysUnrestrictedAccess{}, pub, outbox)
 	g, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, gitIssueReq())
 	if err != nil || !g.Created {
 		t.Fatalf("Record = %+v, %v", g, err)
@@ -82,8 +152,8 @@ func TestRecordCaseGitIssue_PublishesANewIssueOnce(t *testing.T) {
 	if repo.recorded.Priority != "P0" || repo.actor != "engineer@example.com" {
 		t.Fatalf("stored priority %q by %q", repo.recorded.Priority, repo.actor)
 	}
-	if len(pub.types) != 1 || pub.types[0] != events.TypeCaseGitHubIssueOpened {
-		t.Fatalf("published %v", pub.types)
+	if len(pub.types) != 1 || pub.types[0] != events.TypeCaseGitHubIssueOpened || !outbox.done[1] {
+		t.Fatalf("published %v, queued event done %v", pub.types, outbox.done[1])
 	}
 	var p events.CaseGitHubIssueOpenedPayload
 	if err := json.Unmarshal(pub.payloads[0], &p); err != nil || p.CaseNumber != "CS0001" || p.Priority != "P0" || p.IssueNumber != 42 {
@@ -101,7 +171,7 @@ func TestRecordCaseGitIssue_PublishesANewIssueOnce(t *testing.T) {
 }
 
 func TestRecordCaseGitIssue_Refusals(t *testing.T) {
-	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, nil)
+	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, nil, nil)
 	var forbidden *apierror.ForbiddenError
 	if _, err := svc.Record(context.Background(), gitIssueCaseID, gitIssueReq()); !errors.As(err, &forbidden) {
 		t.Fatalf("no user token: err = %v, want ForbiddenError", err)
@@ -142,7 +212,7 @@ func (f *downGitIssuePublisher) Close() {}
 // before anything is read or written.
 func TestRecordCaseGitIssue_CustomerCallerRefused(t *testing.T) {
 	repo := &fakeGitIssueRepo{}
-	svc := NewCaseGitIssueRecordService(repo, restrictedAccess{}, &capturePublisher{})
+	svc := NewCaseGitIssueRecordService(repo, restrictedAccess{}, &capturePublisher{}, newGitIssueFakeOutbox())
 	var forbidden *apierror.ForbiddenError
 	if _, err := svc.Record(pagingCaller("customer@example.com"), gitIssueCaseID, gitIssueReq()); !errors.As(err, &forbidden) {
 		t.Fatalf("err = %v, want ForbiddenError", err)
@@ -163,7 +233,7 @@ func TestRecordCaseGitIssue_PriorityLabels(t *testing.T) {
 	} {
 		t.Run(label, func(t *testing.T) {
 			repo := &fakeGitIssueRepo{}
-			svc := NewCaseGitIssueRecordService(repo, alwaysUnrestrictedAccess{}, nil)
+			svc := NewCaseGitIssueRecordService(repo, alwaysUnrestrictedAccess{}, nil, nil)
 			req := gitIssueReq()
 			req.Priority = label
 			if _, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, req); err != nil {
@@ -178,7 +248,7 @@ func TestRecordCaseGitIssue_PriorityLabels(t *testing.T) {
 
 // Scenario: the remaining input checks (case id, field lengths).
 func TestRecordCaseGitIssue_MoreRefusals(t *testing.T) {
-	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, nil)
+	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, nil, nil)
 	var invalid *apierror.ValidationError
 	if _, err := svc.Record(pagingCaller("engineer@example.com"), "not-a-uuid", gitIssueReq()); !errors.As(err, &invalid) {
 		t.Fatalf("bad case id: err = %v, want ValidationError", err)
@@ -198,8 +268,8 @@ func TestRecordCaseGitIssue_MoreRefusals(t *testing.T) {
 // Scenario: the event carries everything the notification service needs,
 // trimmed: case number, WSO2 id, subject, severity, product, who and when.
 func TestRecordCaseGitIssue_EventCarriesTheCaseFacts(t *testing.T) {
-	pub := &capturePublisher{}
-	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, pub)
+	pub, outbox := &capturePublisher{}, newGitIssueFakeOutbox()
+	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{outbox: outbox}, alwaysUnrestrictedAccess{}, pub, outbox)
 	req := gitIssueReq()
 	req.Repository, req.ProductName, req.IssueType = "  example-org/integration-repo ", " Product B ", " Bug "
 	if _, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, req); err != nil {
@@ -215,16 +285,74 @@ func TestRecordCaseGitIssue_EventCarriesTheCaseFacts(t *testing.T) {
 	}
 }
 
-// Scenario: Event Hub down, or no operations topic: the issue is still
-// recorded and the engineer gets a success; nothing is retried here.
-func TestRecordCaseGitIssue_PublishIsBestEffort(t *testing.T) {
-	pub := &downGitIssuePublisher{}
-	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, pub)
+// Scenario: Event Hub down: the issue is still recorded and the engineer
+// gets a success, and the event stays queued with the failure counted, so it
+// is not lost. No operations topic: recorded, and nothing is queued.
+func TestRecordCaseGitIssue_FailedPublishStaysQueued(t *testing.T) {
+	pub, outbox := &downGitIssuePublisher{}, newGitIssueFakeOutbox()
+	svc := NewCaseGitIssueRecordService(&fakeGitIssueRepo{outbox: outbox}, alwaysUnrestrictedAccess{}, pub, outbox)
 	if g, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, gitIssueReq()); err != nil || !g.Created || pub.calls != 1 {
 		t.Fatalf("failed publish: %+v, %v, calls %d", g, err, pub.calls)
 	}
-	svc = NewCaseGitIssueRecordService(&fakeGitIssueRepo{}, alwaysUnrestrictedAccess{}, nil)
+	if outbox.done[1] || outbox.failures[1] != 1 {
+		t.Fatalf("queued event done %v, failures %d; want still queued after one failure", outbox.done[1], outbox.failures[1])
+	}
+	none := newGitIssueFakeOutbox()
+	svc = NewCaseGitIssueRecordService(&fakeGitIssueRepo{outbox: none}, alwaysUnrestrictedAccess{}, nil, none)
 	if g, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, gitIssueReq()); err != nil || !g.Created {
 		t.Fatalf("no publisher: %+v, %v", g, err)
+	}
+	if none.next != 0 {
+		t.Fatalf("queued %d events with no publisher to drain them", none.next)
+	}
+}
+
+// Scenario: the portal retries the record after a failed publish: the repeat
+// finds the still-queued event and publishes it, once.
+func TestRecordCaseGitIssue_RepeatPublishesTheQueuedEvent(t *testing.T) {
+	outbox := newGitIssueFakeOutbox()
+	repo := &fakeGitIssueRepo{outbox: outbox}
+	svc := NewCaseGitIssueRecordService(repo, alwaysUnrestrictedAccess{}, &downGitIssuePublisher{}, outbox)
+	if _, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, gitIssueReq()); err != nil {
+		t.Fatal(err)
+	}
+	pub := &capturePublisher{}
+	svc = NewCaseGitIssueRecordService(repo, alwaysUnrestrictedAccess{}, pub, outbox)
+	repo.exists = true
+	for i := 0; i < 2; i++ {
+		if g, err := svc.Record(pagingCaller("engineer@example.com"), gitIssueCaseID, gitIssueReq()); err != nil || g.Created {
+			t.Fatalf("repeat %d: %+v, %v", i, g, err)
+		}
+	}
+	if len(pub.types) != 1 || !outbox.done[1] {
+		t.Fatalf("published %v, done %v; want the queued event published once", pub.types, outbox.done[1])
+	}
+}
+
+// Scenario: an event whose inline publish failed is published by the drainer
+// once Event Hub is back, under the case id and the opened event type; one
+// that keeps failing is parked after CaseGitIssueOpenedMaxAttempts.
+func TestCaseGitIssueOpenedDrainer(t *testing.T) {
+	outbox := newGitIssueFakeOutbox()
+	outbox.add(gitIssueCaseID, json.RawMessage(`{"caseId":"`+gitIssueCaseID+`"}`))
+	pub := &capturePublisher{}
+	d := NewCaseGitIssueOpenedDrainer(outbox, pub, time.Second)
+	d.DrainOnce(context.Background())
+	if len(pub.types) != 1 || pub.types[0] != events.TypeCaseGitHubIssueOpened || !outbox.done[1] {
+		t.Fatalf("published %v, done %v", pub.types, outbox.done[1])
+	}
+	if d := NewCaseGitIssueOpenedDrainer(outbox, pub, 0); d.interval != projectReactivationDefaultInterval {
+		t.Fatalf("interval 0 became %v", d.interval)
+	}
+
+	stuck := newGitIssueFakeOutbox()
+	stuck.add(gitIssueCaseID, json.RawMessage(`{}`))
+	down := &downGitIssuePublisher{}
+	d = NewCaseGitIssueOpenedDrainer(stuck, down, time.Second)
+	for i := 0; i < CaseGitIssueOpenedMaxAttempts+2; i++ {
+		d.DrainOnce(context.Background())
+	}
+	if down.calls != CaseGitIssueOpenedMaxAttempts || !stuck.done[1] {
+		t.Fatalf("calls %d, parked %v; want %d tries then parked", down.calls, stuck.done[1], CaseGitIssueOpenedMaxAttempts)
 	}
 }

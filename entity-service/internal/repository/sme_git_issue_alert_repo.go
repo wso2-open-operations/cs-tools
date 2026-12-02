@@ -45,7 +45,10 @@ type SMEGitIssueAlertRepository interface {
 	// DeleteLead removes the lead; false when they were not one.
 	DeleteLead(ctx context.Context, teamKey, userID string) (bool, error)
 	GetSettings(ctx context.Context) (domain.SMEGitIssueSettings, error)
-	UpdateSettings(ctx context.Context, actor string, s domain.SMEGitIssueSettings) (domain.SMEGitIssueSettings, error)
+	// UpdateSettings writes the settings; with expected set, only while the
+	// stored updated_on is still that instant, else it returns the stored row
+	// and stale true.
+	UpdateSettings(ctx context.Context, actor string, s domain.SMEGitIssueSettings, expected *time.Time) (domain.SMEGitIssueSettings, bool, error)
 }
 
 type smeGitIssueAlertRepository struct{ db *pgxpool.Pool }
@@ -189,7 +192,9 @@ func scanSMESettings(row pgx.Row) (domain.SMEGitIssueSettings, error) {
 	if err := row.Scan(&s.Enabled, &s.Channel, &s.InitialWaitMinutes, &s.IntervalMinutes, &s.Rounds, &on, &s.UpdatedBy); err != nil {
 		return s, err
 	}
-	s.UpdatedOn = on.UTC().Format(time.RFC3339)
+	// Full precision: a client sends it back as expectedUpdatedOn, and the
+	// stale-save check compares it with the stored value exactly.
+	s.UpdatedOn = on.UTC().Format(time.RFC3339Nano)
 	return s, nil
 }
 
@@ -206,17 +211,28 @@ func (r *smeGitIssueAlertRepository) GetSettings(ctx context.Context) (domain.SM
 	return s, nil
 }
 
-func (r *smeGitIssueAlertRepository) UpdateSettings(ctx context.Context, actor string, in domain.SMEGitIssueSettings) (domain.SMEGitIssueSettings, error) {
+// UpdateSettings writes the settings. With expected set, the row is written
+// only while its updated_on is still that instant (one statement, so two
+// saves cannot both pass); otherwise it returns the stored row and stale true.
+func (r *smeGitIssueAlertRepository) UpdateSettings(ctx context.Context, actor string, in domain.SMEGitIssueSettings, expected *time.Time) (domain.SMEGitIssueSettings, bool, error) {
 	s, err := scanSMESettings(r.db.QueryRow(ctx, `
 		INSERT INTO sme_git_issue_setting (id, enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_by)
 		VALUES (1, $1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO UPDATE SET enabled = EXCLUDED.enabled, channel = EXCLUDED.channel,
 		       initial_wait_minutes = EXCLUDED.initial_wait_minutes, interval_minutes = EXCLUDED.interval_minutes,
 		       rounds = EXCLUDED.rounds, updated_by = EXCLUDED.updated_by, updated_on = NOW()
+		 WHERE $7::timestamptz IS NULL OR sme_git_issue_setting.updated_on = $7::timestamptz
 		RETURNING `+smeSettingsColumns,
-		in.Enabled, in.Channel, in.InitialWaitMinutes, in.IntervalMinutes, in.Rounds, actor))
-	if err != nil {
-		return s, fmt.Errorf("update SME Git issue settings: %w", err)
+		in.Enabled, in.Channel, in.InitialWaitMinutes, in.IntervalMinutes, in.Rounds, actor, expected))
+	if errors.Is(err, pgx.ErrNoRows) && expected != nil {
+		current, gerr := r.GetSettings(ctx)
+		if gerr != nil {
+			return current, false, gerr
+		}
+		return current, true, nil
 	}
-	return s, nil
+	if err != nil {
+		return s, false, fmt.Errorf("update SME Git issue settings: %w", err)
+	}
+	return s, false, nil
 }

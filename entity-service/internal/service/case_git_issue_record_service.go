@@ -42,12 +42,15 @@ type caseGitIssueRecordService struct {
 	repo      repository.CaseGitIssueRecordRepository
 	access    AccessService
 	publisher EventPublisherService // the operations topic; nil publishes nothing
+	outbox    repository.OutboxQueue
 }
 
 // NewCaseGitIssueRecordService constructs the service. publisher is the
-// operations-topic (SRE_EVENT_HUB_TOPIC) publisher, or nil.
-func NewCaseGitIssueRecordService(repo repository.CaseGitIssueRecordRepository, access AccessService, publisher EventPublisherService) CaseGitIssueRecordService {
-	return &caseGitIssueRecordService{repo: repo, access: access, publisher: publisher}
+// operations-topic (SRE_EVENT_HUB_TOPIC) publisher, or nil; outbox is the
+// queue of the opened events (repository.NewCaseGitIssueOpenedOutbox), used
+// only with a publisher.
+func NewCaseGitIssueRecordService(repo repository.CaseGitIssueRecordRepository, access AccessService, publisher EventPublisherService, outbox repository.OutboxQueue) CaseGitIssueRecordService {
+	return &caseGitIssueRecordService{repo: repo, access: access, publisher: publisher, outbox: outbox}
 }
 
 var (
@@ -117,33 +120,47 @@ func (s *caseGitIssueRecordService) Record(ctx context.Context, caseID string, r
 	if err != nil {
 		return domain.CaseGitIssueRecord{}, err
 	}
-	g, err := s.repo.Record(ctx, actor, caseID, req)
+	// The event is queued with the record, then published at once; a failed
+	// publish stays queued for CaseGitIssueOpenedDrainer, so a P0 issue's SME
+	// call is never lost to one Event Hub error. Without a publisher nothing
+	// is queued: nothing would ever drain it.
+	var event func(domain.CaseGitIssueRecord) (json.RawMessage, error)
+	if s.publisher != nil && s.outbox != nil {
+		event = func(g domain.CaseGitIssueRecord) (json.RawMessage, error) { return caseGitIssueOpenedPayload(facts, g) }
+	}
+	g, outboxID, err := s.repo.Record(ctx, actor, caseID, req, event)
 	if err != nil {
 		return domain.CaseGitIssueRecord{}, err
 	}
-	if g.Created {
-		s.publish(ctx, facts, g)
+	if outboxID != 0 && event != nil {
+		s.publishQueued(ctx, outboxID, g)
 	}
 	return g, nil
 }
 
-// publish is best effort: a failed publish is recorded by the publisher and
-// logged, never returned -- the issue exists and is recorded either way.
-func (s *caseGitIssueRecordService) publish(ctx context.Context, f repository.GitIssueCaseFacts, g domain.CaseGitIssueRecord) {
-	if s.publisher == nil {
-		return
-	}
-	raw, err := json.Marshal(events.CaseGitHubIssueOpenedPayload{
+func caseGitIssueOpenedPayload(f repository.GitIssueCaseFacts, g domain.CaseGitIssueRecord) (json.RawMessage, error) {
+	return json.Marshal(events.CaseGitHubIssueOpenedPayload{
 		CaseID: g.CaseID, CaseNumber: f.Number, WSO2CaseID: f.WSO2ID, CaseTitle: f.Subject, Severity: f.Severity,
 		Repository: g.Repository, IssueNumber: g.IssueNumber, IssueURL: g.IssueURL,
 		IssueType: g.IssueType, Priority: g.Priority, ProductName: g.ProductName,
 		OpenedBy: g.OpenedBy, OpenedOn: g.OpenedOn,
 	})
-	if err != nil {
-		slog.ErrorContext(ctx, "case Git issue: encode event", "caseId", g.CaseID, "err", err)
+}
+
+// publishQueued publishes the queued event now. It is best effort: a failure
+// is counted on the queued row and logged, never returned (the issue exists
+// and is recorded either way), and the drainer tries again after the backoff.
+func (s *caseGitIssueRecordService) publishQueued(ctx context.Context, outboxID int64, g domain.CaseGitIssueRecord) {
+	_, err := s.outbox.Process(ctx, outboxID, func(ctx context.Context, caseID string, payload json.RawMessage) error {
+		pctx, cancel := context.WithTimeout(withoutPublishFailureRecord(ctx), caseGitIssueOpenedPublishTimeout)
+		defer cancel()
+		return s.publisher.Publish(pctx, events.TypeCaseGitHubIssueOpened, caseID, payload)
+	})
+	if err == nil {
 		return
 	}
-	if err := s.publisher.Publish(ctx, events.TypeCaseGitHubIssueOpened, g.CaseID, raw); err != nil {
-		slog.ErrorContext(ctx, "case Git issue: publish failed", "caseId", g.CaseID, "repository", g.Repository, "issue", g.IssueNumber, "err", err)
+	if _, recErr := s.outbox.RecordFailure(ctx, outboxID, err.Error(), CaseGitIssueOpenedMaxAttempts); recErr != nil {
+		slog.ErrorContext(ctx, "case Git issue: record a failed publish", "caseId", g.CaseID, "outboxId", outboxID, "err", recErr)
 	}
+	slog.WarnContext(ctx, "case Git issue: publish failed, queued for retry", "caseId", g.CaseID, "repository", g.Repository, "issue", g.IssueNumber, "outboxId", outboxID, "err", err)
 }

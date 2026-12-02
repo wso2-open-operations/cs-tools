@@ -75,4 +75,8 @@ type UpdateSMEGitIssueSettingsRequest struct {
 	InitialWaitMinutes *int    `json:"initialWaitMinutes"`
 	IntervalMinutes    *int    `json:"intervalMinutes"`
 	Rounds             *int    `json:"rounds"`
+	// ExpectedUpdatedOn is the updatedOn the edit was based on. When it is set
+	// and the stored settings changed since, the save is refused with 409
+	// instead of overwriting someone else's change. Empty saves unconditionally.
+	ExpectedUpdatedOn *string `json:"expectedUpdatedOn,omitempty"`
 }

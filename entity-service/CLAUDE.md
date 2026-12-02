@@ -137,6 +137,12 @@ Two choices to keep:
 - **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**
   csm-notification-service decodes the saved ladder values strictly, so a key it does not know
   yet would make it refuse every saved setting, CRE and SRE included.
+- **The `case.github_issue_opened` event is queued in `event_outbox`, never only published.**
+  A P0 issue whose one publish failed would otherwise call nobody. `Record` writes the queue
+  row in the record's transaction; the service publishes it at once and
+  `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
+  the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
+  own `entity_type`, so a new type there needs its own drainer and nothing else.
 
 ## Team Schedule public holidays
 

@@ -681,16 +681,27 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
 - **API.** `GET /team-schedule/sme-git-issue-alerts` (internal staff: teams,
   leads with `hasPhone`, settings, `canEdit`); `PUT .../settings` (every field
   required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
-  for a portal admin, an SME rota admin or the CS head, with a user token. The
-  three tables are audited.
+  for a portal admin (an admin role on the token is enough, as elsewhere), an
+  SME rota admin or the CS head, with a user token. A blank `teamKey` is a 400.
+  The settings `PUT` may carry `expectedUpdatedOn`, the `updatedOn` the edit was
+  based on: if someone saved since, nothing is written and the answer is a 409
+  (`sme_settings_changed`) naming who, so one admin's save never silently
+  overwrites another's. The portal sends it; without it the save always writes.
+  The three tables are audited.
 - **The Git issues (0312).** The CSM portal backend records each issue it
   files from a case with `POST /cases/{caseId}/github-issue-records` (the
   engineer's own token; `case_github_issue`, one row per repository and number,
   a repeat answers 200 and changes nothing). A new record is published as
-  `case.github_issue_opened` on the operations topic (`SRE_EVENT_HUB_TOPIC`),
-  right after the insert and best effort, like the `case.*` events: a failed
-  publish is recorded in `event_publish_failures` and nobody is called for that
-  issue. csm-notification-service reads the GET above and calls the leads for a
+  `case.github_issue_opened` on the operations topic (`SRE_EVENT_HUB_TOPIC`).
+  The event is queued in `event_outbox` (entity type `case_github_issue_opened`,
+  keyed by the case, the payload as the snapshot) in the same transaction as the
+  record, then published at once; the engineer's answer never waits on a retry.
+  A failed publish stays queued: `CaseGitIssueOpenedDrainer` tries it again
+  every 30 seconds with the outbox backoff, and a repeat record of the issue
+  tries it at once, until it is published or parked after 10 tries (about two
+  hours, past which the call would come too late). Without the operations topic
+  nothing is queued. The consumer drops a repeat, so publishing twice is safe.
+  csm-notification-service reads the GET above and calls the leads for a
   P0 (its `flows/sme.flow.yaml`). Only the backend's engineering-service path
   records issues; this service's own `POST /cases/{id}/github-issues` (customer
   repository sync) does not.
@@ -834,8 +845,8 @@ download the template from the environment you import into):
 
 - **0312 Git issues filed from a case.** `case_github_issue` (one row per
   repository and number, audited), recorded by the CSM portal backend; a new
-  row publishes `case.github_issue_opened` on the operations topic. Additive and
-  re-runnable.
+  row publishes `case.github_issue_opened` on the operations topic, queued in
+  `event_outbox` so a failed publish is retried. Additive and re-runnable.
 - **0311 SME leads for CRE case Git issues.** Adds the three `sme-*` product teams (`sme-integration`, `sme-apim`, `sme-iam`)
   (only when no team holds the key), `sme_git_issue_team` (seeded with the three
   repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,

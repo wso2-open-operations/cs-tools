@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
@@ -43,24 +44,33 @@ type smeCallerAuthority interface {
 }
 
 type smeGitIssueAlertService struct {
-	repo   repository.SMEGitIssueAlertRepository
-	caller smeCallerAuthority
-	access AccessService
+	repo       repository.SMEGitIssueAlertRepository
+	caller     smeCallerAuthority
+	access     AccessService
+	adminRoles []string // AUTH_ADMIN_ROLES: a token holding one is a portal admin
 }
 
-// NewSMEGitIssueAlertService constructs the service.
-func NewSMEGitIssueAlertService(repo repository.SMEGitIssueAlertRepository, caller smeCallerAuthority, access AccessService) SMEGitIssueAlertService {
-	return &smeGitIssueAlertService{repo: repo, caller: caller, access: access}
+// NewSMEGitIssueAlertService constructs the service. adminRoles is
+// AUTH_ADMIN_ROLES: a caller whose token holds one of them (exact,
+// case-sensitive, as csm-portal-backend matches it) is a portal admin even
+// without the stored admin role, as on the rota access tab.
+func NewSMEGitIssueAlertService(repo repository.SMEGitIssueAlertRepository, caller smeCallerAuthority, access AccessService, adminRoles []string) SMEGitIssueAlertService {
+	return &smeGitIssueAlertService{repo: repo, caller: caller, access: access, adminRoles: adminRoles}
 }
 
 const smeGitIssueInternalOnly = "SME Git issue alerts are only available to internal staff"
 
-// canEdit: a portal admin, an SME rota admin or the CS head. A machine caller
-// (no user email) edits nothing.
+// canEdit: a portal admin (the stored role or an AUTH_ADMIN_ROLES token role),
+// an SME rota admin or the CS head. A machine caller (no user email) edits
+// nothing.
 func (s *smeGitIssueAlertService) canEdit(ctx context.Context) (bool, string, error) {
-	email := auth.IdentityFromContext(ctx).UserEmail
+	id := auth.IdentityFromContext(ctx)
+	email := id.UserEmail
 	if email == "" {
 		return false, "", nil
+	}
+	if holdsAnyRole(id.Roles, s.adminRoles) {
+		return true, email, nil
 	}
 	c, err := s.caller.CallerAuthority(ctx, email)
 	if err != nil {
@@ -117,7 +127,11 @@ func (s *smeGitIssueAlertService) SetLead(ctx context.Context, teamKey, userID s
 	if err := validateUUIDs("userId", []string{userID}); err != nil {
 		return domain.SMEGitIssueTeam{}, err
 	}
-	team, err := s.repo.GetTeam(ctx, strings.TrimSpace(teamKey))
+	teamKey, err = smeTeamKey(teamKey)
+	if err != nil {
+		return domain.SMEGitIssueTeam{}, err
+	}
+	team, err := s.repo.GetTeam(ctx, teamKey)
 	if err != nil {
 		return domain.SMEGitIssueTeam{}, err
 	}
@@ -129,6 +143,16 @@ func (s *smeGitIssueAlertService) SetLead(ctx context.Context, teamKey, userID s
 		return domain.SMEGitIssueTeam{}, err
 	}
 	return s.repo.GetTeam(ctx, team.Key)
+}
+
+// smeTeamKey trims the team key and refuses an empty one: the repository reads
+// an empty key as "every team", so " " would otherwise pick the first team.
+func smeTeamKey(teamKey string) (string, error) {
+	k := strings.TrimSpace(teamKey)
+	if k == "" {
+		return "", &apierror.ValidationError{Msg: "teamKey is required"}
+	}
+	return k, nil
 }
 
 // canonicalSMEProducts checks each requested product is one of the team's
@@ -165,7 +189,11 @@ func (s *smeGitIssueAlertService) RemoveLead(ctx context.Context, teamKey, userI
 	if err := validateUUIDs("userId", []string{userID}); err != nil {
 		return err
 	}
-	removed, err := s.repo.DeleteLead(ctx, strings.TrimSpace(teamKey), userID)
+	teamKey, err := smeTeamKey(teamKey)
+	if err != nil {
+		return err
+	}
+	removed, err := s.repo.DeleteLead(ctx, teamKey, userID)
 	if err != nil {
 		return err
 	}
@@ -194,8 +222,28 @@ func (s *smeGitIssueAlertService) UpdateSettings(ctx context.Context, req domain
 	case *req.Rounds < 1 || *req.Rounds > 10:
 		return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "the number of calls must be 1 to 10"}
 	}
-	return s.repo.UpdateSettings(ctx, actor, domain.SMEGitIssueSettings{
+	var expected *time.Time
+	if req.ExpectedUpdatedOn != nil && strings.TrimSpace(*req.ExpectedUpdatedOn) != "" {
+		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*req.ExpectedUpdatedOn))
+		if err != nil {
+			return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "expectedUpdatedOn must be an RFC 3339 time"}
+		}
+		expected = &t
+	}
+	saved, stale, err := s.repo.UpdateSettings(ctx, actor, domain.SMEGitIssueSettings{
 		Enabled: *req.Enabled, Channel: ch,
 		InitialWaitMinutes: *req.InitialWaitMinutes, IntervalMinutes: *req.IntervalMinutes, Rounds: *req.Rounds,
-	})
+	}, expected)
+	if err != nil {
+		return domain.SMEGitIssueSettings{}, err
+	}
+	if stale {
+		who := saved.UpdatedBy
+		if who == "" {
+			who = "someone else"
+		}
+		return domain.SMEGitIssueSettings{}, &apierror.ConflictError{Code: "sme_settings_changed", Msg: fmt.Sprintf(
+			"The SME call settings were changed by %s after you opened them. Reload to see the change, then save again.", who)}
+	}
+	return saved, nil
 }

@@ -18,10 +18,12 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -43,11 +45,21 @@ func TestCaseGitIssueRecordIntegration(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	var caseID string
-	if err := pool.QueryRow(ctx, `SELECT id::text FROM work_item WHERE type = 'CASE' LIMIT 1`).Scan(&caseID); err != nil {
-		t.Skipf("no case to record against: %v", err)
+	// Only an empty database is a reason to skip; an unreachable one or a
+	// missing table must fail, or a configured run passes without checking.
+	err = pool.QueryRow(ctx, `SELECT id::text FROM work_item WHERE type = 'CASE' LIMIT 1`).Scan(&caseID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		t.Skip("no case in the database to record against")
+	}
+	if err != nil {
+		t.Fatalf("find a case to record against: %v", err)
 	}
 	const repoName = "example-org/git-issue-record-it"
 	clean := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM event_outbox WHERE entity_type = $1 AND lower(snapshot->>'repository') = $2`,
+			CaseGitIssueOpenedOutboxEntityType, repoName); err != nil {
+			t.Fatalf("clean events: %v", err)
+		}
 		if _, err := pool.Exec(ctx, `DELETE FROM case_github_issue WHERE lower(repository) = $1`, repoName); err != nil {
 			t.Fatalf("clean: %v", err)
 		}
@@ -71,20 +83,39 @@ func TestCaseGitIssueRecordIntegration(t *testing.T) {
 		t.Fatalf("unknown case: err = %v, want NotFoundError", err)
 	}
 	// Scenario: the first record is created, with who filed it.
-	g, err := repo.Record(staff, "engineer@example.com", caseID, req)
-	if err != nil || !g.Created || g.OpenedBy != "engineer@example.com" || g.Priority != "P0" || g.ProductName != "Product B" {
+	event := func(g domain.CaseGitIssueRecord) (json.RawMessage, error) {
+		return json.Marshal(map[string]any{"caseId": g.CaseID, "repository": g.Repository, "issueNumber": g.IssueNumber})
+	}
+	g, outboxID, err := repo.Record(staff, "engineer@example.com", caseID, req, event)
+	if err != nil || !g.Created || outboxID == 0 || g.OpenedBy != "engineer@example.com" || g.Priority != "P0" || g.ProductName != "Product B" {
 		t.Fatalf("first record = %+v, %v", g, err)
 	}
 	// Scenario: the same issue again, even with the repository in other case,
 	// is the stored row (Created false), so the event is published once.
 	again := req
 	again.Repository = "Example-Org/Git-Issue-Record-IT"
-	g2, err := repo.Record(staff, "someone-else@example.com", caseID, again)
+	g2, outbox2, err := repo.Record(staff, "someone-else@example.com", caseID, again, event)
 	if err != nil || g2.Created || g2.ID != g.ID || g2.OpenedBy != "engineer@example.com" {
 		t.Fatalf("repeat = %+v, %v (first %s)", g2, err, g.ID)
 	}
+	// Scenario: the event the first call queued is still unpublished, so the
+	// repeat names it to be tried again; once published, a repeat names none.
+	if outbox2 != outboxID {
+		t.Fatalf("repeat's queued event = %d, want the first call's %d", outbox2, outboxID)
+	}
+	queue := NewCaseGitIssueOpenedOutbox(NewScoped(pool))
+	var key string
+	if ok, err := queue.Process(staff, outboxID, func(_ context.Context, caseID string, _ json.RawMessage) error {
+		key = caseID
+		return nil
+	}); err != nil || !ok || key != caseID {
+		t.Fatalf("process queued event: ok %v, key %q, %v", ok, key, err)
+	}
+	if _, outbox3, err := repo.Record(staff, "engineer@example.com", caseID, req, event); err != nil || outbox3 != 0 {
+		t.Fatalf("after publishing: queued event %d, %v; want none", outbox3, err)
+	}
 	// Scenario: no caller identity on the context is refused, not run unscoped.
-	if _, err := repo.Record(ctx, "engineer@example.com", caseID, req); !errors.Is(err, ErrNoCallerIdentity) {
+	if _, _, err := repo.Record(ctx, "engineer@example.com", caseID, req, event); !errors.Is(err, ErrNoCallerIdentity) {
 		t.Fatalf("no identity: err = %v, want ErrNoCallerIdentity", err)
 	}
 }
