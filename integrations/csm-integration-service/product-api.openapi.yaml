@@ -1,6 +1,6 @@
 openapi: 3.0.1
 info:
-  title: Legacy Product API
+  title: Product API
   version: 1.0.0
   description: >
     Read-only WSO2 product and EOL data (Support Matrix, Release Matrix,
@@ -8,13 +8,15 @@ info:
     from the CSM product catalogue, which is edited in the CSM Portal. This
     is version 1 of the retired wso2-product-service's contract (paths, field
     names and order, yyyy-M-d dates, Title-case status), so its consumers
-    move by changing only the base URL. Fronted by Choreo's API Manager
-    gateway (subscription + client credentials); this service performs no
-    inbound auth of its own.
+    move by changing only the base URL. Served by csm-integration-service as
+    its own Choreo endpoint (basePath /product-api), apart from the CSM
+    Integration Service API. Fronted by Choreo's API Manager gateway
+    (subscription + client credentials); the service performs no inbound auth
+    of its own.
 security:
   - oauth2ClientCredentials: []
 servers:
-  - url: "{server}:{port}/"
+  - url: "{server}:{port}/product-api"
     variables:
       server:
         default: http://localhost
@@ -23,7 +25,7 @@ servers:
 paths:
   /products:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: All live product listings (ProductDto).
       description: >
         One row per public listing (publicId). Ordered by release date, newest first, then id.
@@ -49,7 +51,7 @@ paths:
         "503":
           $ref: '#/components/responses/Unavailable'
     post:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Not supported; the catalogue is read-only here.
       description: >
         Write endpoint of the retired wso2-product-service. The catalogue is edited in the CSM
@@ -60,7 +62,7 @@ paths:
           $ref: '#/components/responses/ReadOnly'
   /products/support-matrix:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: The wso2.com Support Matrix feed.
       description: >
         Listings shown on the Support Matrix (PublicProductDto: no isPublic/showInSupportMatrix).
@@ -87,7 +89,7 @@ paths:
           $ref: '#/components/responses/Unavailable'
   /products/release-matrix:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: The wso2.com Release Matrix feed.
       description: >
         Public listings (PublicProductDto).
@@ -114,7 +116,7 @@ paths:
           $ref: '#/components/responses/Unavailable'
   /products/{id}:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: One listing by id (publicId).
       operationId: getProduct
       parameters:
@@ -145,7 +147,7 @@ paths:
         "404":
           description: Not found (empty body).
     put:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Not supported; the catalogue is read-only here.
       description: >
         Write endpoint of the retired wso2-product-service. The catalogue is edited in the CSM
@@ -163,7 +165,7 @@ paths:
         "405":
           $ref: '#/components/responses/ReadOnly'
     delete:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Not supported; the catalogue is read-only here.
       description: >
         Write endpoint of the retired wso2-product-service. The catalogue is edited in the CSM
@@ -182,7 +184,7 @@ paths:
           $ref: '#/components/responses/ReadOnly'
   /searchProduct:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Listings whose product name starts with key (case-insensitive).
       operationId: searchProduct
       parameters:
@@ -219,7 +221,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /getAllProductVersion:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Every listing of one product name (case-insensitive).
       operationId: getAllProductVersion
       parameters:
@@ -256,7 +258,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /productNameForAbbreviation:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Map abbreviations to product names.
       description: >
         Every requested abbreviation is answered (null when unknown), in request order.
@@ -294,7 +296,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /deploymentProfile:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Deployment profiles of one listing.
       description: >
         Ids are strings.
@@ -334,7 +336,7 @@ paths:
           description: Not found (empty body).
   /release-line:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Live release lines.
       description: >
         releaseLineId is the numeric id from the retired service, null for a line created in CSM.
@@ -357,7 +359,7 @@ paths:
         "503":
           $ref: '#/components/responses/Unavailable'
     post:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Not supported; the catalogue is read-only here.
       description: >
         Write endpoint of the retired wso2-product-service. The catalogue is edited in the CSM
@@ -368,7 +370,7 @@ paths:
           $ref: '#/components/responses/ReadOnly'
   /product-group:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Product groups (always empty).
       description: >
         Product groups were not carried into CSM.
@@ -392,7 +394,7 @@ paths:
         "503":
           $ref: '#/components/responses/Unavailable'
     post:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Not supported; the catalogue is read-only here.
       description: >
         Write endpoint of the retired wso2-product-service. The catalogue is edited in the CSM
@@ -403,7 +405,7 @@ paths:
           $ref: '#/components/responses/ReadOnly'
   /carbon-platform-history:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Carbon platform history.
       description: >
         Ordered by (the M/d/yyyy release-date text, descending).
@@ -436,7 +438,7 @@ paths:
           description: Invalid id or parameter (empty body).
   /carbon-platform-history/versions:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Distinct carbon versions.
       operationId: getCarbonVersions
       responses:
@@ -458,7 +460,7 @@ paths:
           $ref: '#/components/responses/Unavailable'
   /carbon-platform-history/latest:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: First row of the /carbon-platform-history ordering.
       operationId: getLatestCarbonPlatform
       responses:
@@ -480,7 +482,7 @@ paths:
           description: Not found (empty body).
   /carbon-platform-history/version/{version}:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Rows of one carbon version.
       operationId: getCarbonPlatformHistoryByVersion
       parameters:
@@ -510,7 +512,7 @@ paths:
           description: Invalid id or parameter (empty body).
   /carbon-platform-history/{id}:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: One carbon platform history row.
       operationId: getCarbonPlatformHistoryById
       parameters:
@@ -542,7 +544,7 @@ paths:
           description: Not found (empty body).
   /carbon-kernel-releases:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Carbon kernel releases, newest first.
       operationId: getCarbonKernelReleases
       responses:
@@ -564,7 +566,7 @@ paths:
           $ref: '#/components/responses/Unavailable'
   /carbon-kernel-releases/platforms:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Distinct carbon platforms, alphabetically.
       operationId: getCarbonKernelPlatforms
       responses:
@@ -586,7 +588,7 @@ paths:
           $ref: '#/components/responses/Unavailable'
   /carbon-kernel-releases/latest-by-platform:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Newest kernel release of each platform.
       operationId: getLatestKernelByPlatform
       responses:
@@ -608,7 +610,7 @@ paths:
           $ref: '#/components/responses/Unavailable'
   /carbon-kernel-releases/platform/{platform}:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: Kernel releases of one platform, newest first.
       operationId: getCarbonKernelReleasesByPlatform
       parameters:
@@ -638,7 +640,7 @@ paths:
           description: Invalid id or parameter (empty body).
   /carbon-kernel-releases/{id}:
     get:
-      tags: [Legacy Product API]
+      tags: [Product API]
       summary: One kernel release.
       operationId: getCarbonKernelReleaseById
       parameters:

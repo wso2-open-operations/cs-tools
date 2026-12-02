@@ -170,15 +170,6 @@ const (
 	// re-sync this engine's own Redis-held clock tracking with
 	// entity-service's now-revised state.
 	TypeCaseTypeChanged Type = "case.type_changed"
-	// TypeCaseGithubIssueCreated is published by entity-service once a P0
-	// GitHub issue has been filed from a case (POST /cases/{id}/github-issues)
-	// and the case is linked to it; other priorities never publish, so an
-	// event here is already a page candidate. The dispatcher hands it to the
-	// SRE paging engine's product-internal page (internal/paging,
-	// HandleCaseGithubIssue), which calls L1, L2 and L3 of the INTERNAL team
-	// owning IssueRepo -- wired, but off until the escalation file sets
-	// internal.enabled. See CaseGithubIssueCreatedPayload.
-	TypeCaseGithubIssueCreated Type = "case.github_issue_created"
 )
 
 // KnownTypes lists every Type this service accepts, in the order they're
@@ -198,35 +189,6 @@ var KnownTypes = []Type{
 	TypeCaseEscalated,
 	TypeMailAlertReceived,
 	TypeCaseTypeChanged,
-	TypeCaseGithubIssueCreated,
-}
-
-// CaseGithubIssueCreatedPayload mirrors entity-service's own
-// CaseGithubIssueCreatedPayload by hand (that file is the source of truth).
-// IssueRepo ("owner/repo") is the routing key: the page calls the INTERNAL
-// team whose key is the repository's name (one team per repository, so a
-// product never has to be mapped). Product is the deployed product's display
-// name, for the note and the voice message only. Severity is the raw
-// uppercase severity ("CRITICAL"), as CaseAcknowledgedPayload carries it.
-// FiledByEmail is the person who filed the issue; it is never logged.
-type CaseGithubIssueCreatedPayload struct {
-	CaseID         string `json:"caseId"`
-	CaseNumber     string `json:"caseNumber,omitempty"`
-	WSO2CaseID     string `json:"wso2CaseId,omitempty"`
-	CaseTitle      string `json:"caseTitle,omitempty"`
-	CaseType       string `json:"caseType,omitempty"`
-	Severity       string `json:"severity,omitempty"`
-	Product        string `json:"product,omitempty"`
-	Team           string `json:"team,omitempty"`
-	ProjectID      string `json:"projectId,omitempty"`
-	AccountID      string `json:"accountId,omitempty"`
-	IssueURL       string `json:"issueUrl"`
-	IssueNumber    int    `json:"issueNumber"`
-	IssueRepo      string `json:"issueRepo"`
-	Reason         string `json:"reason,omitempty"`
-	IssueTypeLabel string `json:"issueTypeLabel,omitempty"`
-	PriorityLevel  string `json:"priorityLevel,omitempty"`
-	FiledByEmail   string `json:"filedByEmail,omitempty"`
 }
 
 // Envelope is the wire shape of every record on the event bus: Payload's

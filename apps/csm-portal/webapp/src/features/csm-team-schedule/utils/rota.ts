@@ -781,7 +781,7 @@ export function readerFamily(
   const f = teamFamily?.toUpperCase();
   if (f) return familyOfType(f);
   const held = new Set((roles ?? []).map((r) => r.toLowerCase().replace(/^.*\./, "")));
-  const admin = (["CRE", "SRE", "SME", "INTERNAL"] as const).filter((x) => held.has(`${x.toLowerCase()}_rota_admin`));
+  const admin = (["CRE", "SRE", "SME"] as const).filter((x) => held.has(`${x.toLowerCase()}_rota_admin`));
   if (admin.length === 1) return admin[0];
   if (admin.length > 1) return undefined;
   const edits = new Set(editableFamilies.map(familyOfType));
@@ -789,13 +789,12 @@ export function readerFamily(
 }
 
 /** The family a team type or family string names: "SRE-ABT" is SRE,
- *  "SME-Moesif" is SME, "INTERNAL-APIM" is INTERNAL, anything else CRE -- the
- *  same rule the server reads team.type by. */
+ *  "SME-Moesif" is SME, anything else CRE -- the same rule the server reads
+ *  team.type by. */
 function familyOfType(type: string): RotaFamily {
   const t = type.toUpperCase();
   if (t.startsWith("SRE")) return "SRE";
   if (t.startsWith("SME")) return "SME";
-  if (t.startsWith("INTERNAL")) return "INTERNAL";
   return "CRE";
 }
 

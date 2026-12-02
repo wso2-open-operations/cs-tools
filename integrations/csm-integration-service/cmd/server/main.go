@@ -33,6 +33,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/handler"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/productapi"
 )
 
 func main() {
@@ -122,6 +123,10 @@ func main() {
 	mux.HandleFunc("GET /product-dashboard/overview", productDashboardHandler.GetOverview)
 	mux.HandleFunc("GET /product-dashboard/timeseries", productDashboardHandler.GetTimeseries)
 	mux.HandleFunc("GET /product-dashboard/items", productDashboardHandler.GetItems)
+
+	// The Product API (its own Choreo endpoint and contract, product-api.openapi.yaml)
+	// under /product-api; see productapi.Mount.
+	productapi.Mount(mux, productapi.NewProductAPIHandler(entityClient), productapi.RequestBudget)
 
 	addr := ":" + envOrDefault("PORT", "8080")
 

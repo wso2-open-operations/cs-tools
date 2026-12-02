@@ -13,11 +13,14 @@ can also edit it.
 The Products tab is one table of product versions. Each row starts with the product name (hover it
 to see the product code) and its release date, then the version, its support status, the earliest
 possible end of life, and the end-of-life announcement and end-of-life dates. The tab opens on
-**Available** versions, newest release first; click a date column's heading to sort by that date
-(click again to reverse it; versions without the date stay at the bottom). Type in the search box to
-find versions by product code or name, or by version, and narrow the list with the **Product**,
-**Status** and **EOL** filters (past EOL, EOL within 1, 3 or 6 months, or no EOL date). **Reset**
-returns to the default view: Available versions, newest release first, no search.
+**Available** versions shown on the **Support Matrix**, newest release first; click a date column's
+heading to sort by that date (click again to reverse it; versions without the date stay at the
+bottom). Type in the search box to find versions by product code or name, or by version, and narrow
+the list with the **Product**, **Status**, **EOL** (past EOL, EOL within 1, 3 or 6 months, or no EOL
+date) and **Published on** filters (Support Matrix, Release Matrix, or not published; choose **Any**
+to see every version). The default filters still in force are outlined, so a narrowed list never
+looks like the whole catalogue. **Reset** clears every filter (the default
+ones included) and the search, so the list shows every version, newest release first.
 
 Click a row to see everything about that version: its product, support status and dates, and how it
 is published to the Support and Release Matrix. A catalogue manager can choose **Edit** from there.

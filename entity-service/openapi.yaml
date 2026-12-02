@@ -6899,7 +6899,7 @@ paths:
     get:
       summary: One product with its catalogue fields.
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: getProduct
       tags: [Products]
       parameters:
@@ -7065,7 +7065,7 @@ paths:
     post:
       summary: Search versions across products.
       description: >
-        Ordered by product name, release date (newest first), version and profile. feed keeps the live rows with a public listing on that feed. Page size up to 1000. Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Ordered by product name, release date (newest first), version and profile. feed keeps the live rows with a public listing on that feed. Page size up to 1000. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: searchAllProductVersions
       tags: [Products]
       requestBody:
@@ -7110,7 +7110,7 @@ paths:
     get:
       summary: One product version row.
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: getProductVersion
       tags: [Products]
       parameters:
@@ -7270,7 +7270,7 @@ paths:
     get:
       summary: Release lines.
       description: >
-        Ordered by name. Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Ordered by name. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: listReleaseLines
       tags: [Products]
       parameters:
@@ -7475,7 +7475,7 @@ paths:
     get:
       summary: Carbon platform history (reference data).
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: listCarbonPlatformHistory
       tags: [Products]
       responses:
@@ -7508,7 +7508,7 @@ paths:
     get:
       summary: Carbon kernel releases (reference data).
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as legacy-product-api). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
       operationId: listCarbonKernelReleases
       tags: [Products]
       responses:
@@ -14082,7 +14082,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME, INTERNAL]
+            enum: [CRE, SRE, SME]
           description: The rota family (case-insensitive).
         - name: userId
           in: path
@@ -14135,7 +14135,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME, INTERNAL]
+            enum: [CRE, SRE, SME]
           description: The rota family (case-insensitive).
         - name: userId
           in: path
@@ -33780,7 +33780,7 @@ components:
       properties:
         code: { type: string, example: SME_MOESIF }
         label: { type: string, example: Moesif }
-        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
+        family: { type: string, enum: [CRE, SRE, SME] }
         rotates: { type: string, enum: [DAILY, WEEKLY, IRREGULAR] }
         escalationMinutes:
           type: integer
@@ -33801,7 +33801,7 @@ components:
         code: { type: string, example: SRE_TZ1_L1 }
         shortCode: { type: string, example: L1 }
         label: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
+        family: { type: string, enum: [CRE, SRE, SME] }
         zoneCode: { type: string }
         tier: { type: string, enum: [L1, L2, L3] }
         dayScope: { type: string, enum: [WEEKDAY, WEEKEND, ANY] }
@@ -33843,7 +33843,7 @@ components:
       properties:
         key: { type: string, example: castor }
         name: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
+        family: { type: string, enum: [CRE, SRE, SME] }
         sortOrder:
           type: integer
           description: >-
@@ -33892,7 +33892,7 @@ components:
           enum: [AL, LL, MAT, PAT, RND, EXT, INT, BR, MIG, ONB, EXC, IND]
         family:
           type: string
-          enum: [CRE, SRE, SME, INTERNAL]
+          enum: [CRE, SRE, SME]
           description: >-
             The family the tag is for; only that family's rosters offer it. A rota admin's
             or team lead's tag is always their own family's (this picks one when they run or
@@ -33923,7 +33923,7 @@ components:
           description: True for a tag a lead added from the portal, which a lead may also delete.
         family:
           type: string
-          enum: [CRE, SRE, SME, INTERNAL]
+          enum: [CRE, SRE, SME]
           description: The rota the kind is offered on. Absent for a kind both rotas use, which is every kind of leave.
         retired:
           type: boolean
@@ -34336,7 +34336,7 @@ components:
         teamKeys:
           type: array
           items: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
+        family: { type: string, enum: [CRE, SRE, SME] }
         userId: { type: string, format: uuid }
         userEmail:
           type: string
@@ -35193,7 +35193,7 @@ components:
           description: The families whose teams' rota managers the caller may change.
           items:
             type: string
-            enum: [CRE, SRE, SME, INTERNAL]
+            enum: [CRE, SRE, SME]
         markerTeams:
           type: array
           description: >
@@ -35209,7 +35209,7 @@ components:
             the same as markerFamilies.
           items:
             type: string
-            enum: [CRE, SRE, SME, INTERNAL]
+            enum: [CRE, SRE, SME]
     TeamMembership:
       type: object
       required: [teamKey, userId, role, alertTier]
@@ -35254,7 +35254,7 @@ components:
       properties:
         family:
           type: string
-          enum: [CRE, SRE, SME, INTERNAL]
+          enum: [CRE, SRE, SME]
         userId:
           type: string
           format: uuid
@@ -35279,7 +35279,7 @@ components:
           type: string
         family:
           type: string
-          enum: [CRE, SRE, SME, INTERNAL]
+          enum: [CRE, SRE, SME]
         userId:
           type: string
           format: uuid

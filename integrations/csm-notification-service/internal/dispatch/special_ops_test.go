@@ -27,17 +27,9 @@ import (
 )
 
 type fakeSpecialOpsPager struct {
-	mu     sync.Mutex
-	ids    []string
-	got    []events.IncidentSpecialOpsAlertPayload
-	issues []events.CaseGithubIssueCreatedPayload
-}
-
-func (f *fakeSpecialOpsPager) HandleCaseGithubIssue(_ context.Context, p events.CaseGithubIssueCreatedPayload) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.issues = append(f.issues, p)
-	return nil
+	mu  sync.Mutex
+	ids []string
+	got []events.IncidentSpecialOpsAlertPayload
 }
 
 func (f *fakeSpecialOpsPager) HandleSpecialOpsAlert(_ context.Context, id string, p events.IncidentSpecialOpsAlertPayload) error {
@@ -92,46 +84,5 @@ func TestDispatcher_SpecialOpsAlert_WaitsForTheWiring(t *testing.T) {
 	}
 	if err := newTestDispatcher(&mockEmailSender{}, &mockGoogleChatSender{}, &mockCallSender{}).Handle(context.Background(), specialOpsRecord); err != nil {
 		t.Errorf("never wired: %v; want the alert acknowledged", err)
-	}
-}
-
-var filedIssueRecord = eventbus.Record{Value: []byte(`{"type":"case.github_issue_created","entityId":"CASE-1","payload":` +
-	`{"caseId":"CASE-1","caseNumber":"CS0001001","wso2CaseId":"WSO2-1000","caseTitle":"Gateway 502","severity":"CRITICAL",` +
-	`"product":"WSO2 API Manager","issueUrl":"https://github.com/o/r/issues/42","issueNumber":42,"issueRepo":"o/r",` +
-	`"priorityLevel":"Priority/Immediate(P0)","filedByEmail":"engineer@example.com"}}`)}
-
-// The main consumer hands a filed P0 issue to the internal page on the same
-// hook as the SME page; before the wiring it waits, and with no pager at all
-// it is acknowledged.
-func TestDispatcher_CaseGithubIssueCreated_HandsToTheInternalPage(t *testing.T) {
-	pager := &fakeSpecialOpsPager{}
-	d := newTestDispatcher(&mockEmailSender{}, &mockGoogleChatSender{}, &mockCallSender{}).WithSpecialOpsPage(pager)
-	if err := d.Handle(context.Background(), filedIssueRecord); err != nil {
-		t.Fatal(err)
-	}
-	if len(pager.issues) != 1 || pager.issues[0].CaseID != "CASE-1" || pager.issues[0].IssueNumber != 42 || pager.issues[0].IssueRepo != "o/r" {
-		t.Fatalf("pager got %+v", pager.issues)
-	}
-
-	deferred := &fakeSpecialOpsPager{}
-	dd := newTestDispatcher(&mockEmailSender{}, &mockGoogleChatSender{}, &mockCallSender{}).DeferSpecialOpsPage()
-	done := make(chan error, 1)
-	go func() { done <- dd.Handle(context.Background(), filedIssueRecord) }()
-	select {
-	case err := <-done:
-		t.Fatalf("Handle returned (%v) before the pager was wired", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	dd.WithSpecialOpsPage(deferred)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if len(deferred.issues) != 1 {
-		t.Fatalf("deferred pager got %d issues; want 1", len(deferred.issues))
-	}
-
-	none := newTestDispatcher(&mockEmailSender{}, &mockGoogleChatSender{}, &mockCallSender{}).DeferSpecialOpsPage().WithSpecialOpsPage(nil)
-	if err := none.Handle(context.Background(), filedIssueRecord); err != nil {
-		t.Errorf("with no pager: %v; want the event acknowledged", err)
 	}
 }
