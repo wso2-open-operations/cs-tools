@@ -40,9 +40,9 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	for i, env := range []string{"prod", "staging", "prod"} {
 		row := integrationAlert(numbers[i], "it-alert-sre", i)
 		row.ReceivedOn = seen.Add(time.Duration(i) * time.Minute)
-		row.Alert = json.RawMessage(`{"source":"Prometheus","service":"it-alert-sre-svc","metric_name":"disk","severity":"critical","environment":"` + env + `","unique_identifier":"u` + string(rune('0'+i)) + `","description":"disk 100% full"}`)
+		row.Alert = json.RawMessage(`{"source":"Prometheus","service":"it-alert-sre-svc","metric_name":"disk 100% full","severity":"critical","environment":"` + env + `","unique_identifier":"u` + string(rune('0'+i)) + `"}`)
 		if i == 2 {
-			row.Tier = domain.AlertTierDefault
+			row.Tier = domain.AlertTierStandard
 		}
 		rows = append(rows, row)
 	}
@@ -60,7 +60,7 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 		t.Fatalf("Search = %+v total %d, %v; want the two prod alerts newest first, each with its ALT number as id and no incident", items, total, err)
 	}
 	if items[0].Tier != domain.SreAlertTierStandard || items[1].Tier != domain.SreAlertTierPriority || items[1].Source != "Prometheus" {
-		t.Fatalf("tiers %q and %q, source %q; want the pipeline's default and high as standard and priority, and the alert's own source", items[0].Tier, items[1].Tier, items[1].Source)
+		t.Fatalf("tiers %q and %q, source %q; want the standard and priority tiers, and the alert's own source", items[0].Tier, items[1].Tier, items[1].Source)
 	}
 	if _, total, err := repo.Search(ctx, domain.SreAlertSearchFilters{Tiers: []domain.SreAlertTier{domain.SreAlertTierStandard}, Services: []string{"it-alert-sre-svc"}},
 		domain.SreAlertSort{}, 0, 10); err != nil || total != 1 {
@@ -79,7 +79,7 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	// The linked incident comes back as a record, and filters by its id.
 	var incidentID string
 	if err := NewScoped(pool).QueryRow(ctx, `SELECT i.id::text FROM incident i JOIN work_item w ON w.id = i.id LIMIT 1`).Scan(&incidentID); err == nil {
-		if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET incident_id = $2 WHERE id = $1`, numbers[0], incidentID); err != nil {
+		if _, err := NewScoped(pool).Exec(ctx, `UPDATE alert SET incident_id = $2 WHERE number = $1`, numbers[0], incidentID); err != nil {
 			t.Fatal(err)
 		}
 		linked, total, err := repo.Search(ctx, domain.SreAlertSearchFilters{IncidentID: incidentID}, domain.SreAlertSort{}, 0, 10)
@@ -95,10 +95,10 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	if byNumber.DefaultedFields == nil || len(byNumber.DefaultedFields) != 0 {
 		t.Fatalf("Get(number) defaulted fields %v, want an empty list", byNumber.DefaultedFields)
 	}
-	// A field the source sent is a value; one it left empty is nil (null in JSON), not "".
-	if byNumber.Severity == nil || *byNumber.Severity != "critical" || byNumber.Description == nil || *byNumber.Description != "disk 100% full" ||
+	// A field the source sent is a value; one it left empty is nil (null in JSON), not "". The pipeline writes no description.
+	if byNumber.Severity == nil || *byNumber.Severity != "critical" || byNumber.Description != nil ||
 		byNumber.Category != nil || byNumber.AssignmentGroup != nil {
-		t.Fatalf("Get(number) severity %v category %v description %v assignment group %v; want critical, nil, the description, nil",
+		t.Fatalf("Get(number) severity %v category %v description %v assignment group %v; want critical, nil, nil, nil",
 			byNumber.Severity, byNumber.Category, byNumber.Description, byNumber.AssignmentGroup)
 	}
 	for _, id := range []string{numbers[3], "not-an-alert"} {

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// Runs against a database with migrations 0292, 0308, 0309 and 100029 applied, and only when
+// Runs against a database with migrations 0292, 0306, 0308, 0309, 0310, 0315 and 100029 (alert) applied, and only when
 // ENTITY_TEST_DATABASE_URL is set. Every row it writes is removed again.
 
 const (
@@ -46,7 +47,7 @@ func newAlertProcessorIntegrationPool(t *testing.T) *pgxpool.Pool {
 	clean := func() {
 		db := NewScoped(pool)
 		for _, q := range []string{
-			`DELETE FROM sre_alert WHERE message_id LIKE 'it-alert-processor-%'`,
+			`DELETE FROM alert WHERE message_id LIKE 'it-alert-processor-%'`,
 			`DELETE FROM incident WHERE id IN ('` + itProcessorIncidentOpen + `', '` + itProcessorIncidentOld + `', '` + itProcessorIncidentClosed + `')`,
 			`DELETE FROM work_item WHERE id IN ('` + itProcessorIncidentOpen + `', '` + itProcessorIncidentOld + `', '` + itProcessorIncidentClosed + `')`,
 			`DELETE FROM service WHERE id = '` + itProcessorService + `'`,
@@ -110,10 +111,10 @@ func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *tes
 	outbox := NewAlertOutboxRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 
-	second := processorAlert("ALT900000041", "it-alert-processor-40", domain.AlertTierHigh)
+	second := processorAlert("ALT900000041", "it-alert-processor-40", domain.AlertTierPriority)
 	second.MessageIndex, second.RawBody, second.ContentType = 1, nil, ""
-	insertProcessorAlerts(t, pool, second, processorAlert("ALT900000040", "it-alert-processor-40", domain.AlertTierHigh),
-		processorAlert("ALT900000042", "it-alert-processor-42", domain.AlertTierHigh))
+	insertProcessorAlerts(t, pool, second, processorAlert("ALT900000040", "it-alert-processor-40", domain.AlertTierPriority),
+		processorAlert("ALT900000042", "it-alert-processor-42", domain.AlertTierPriority))
 
 	marked, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40")
 	if err != nil || !slices.Equal(alertIDs(marked), []string{"ALT900000040", "ALT900000041"}) || marked[0].Fingerprint != "fp-it" {
@@ -129,7 +130,7 @@ func TestAlertOutboxRepositoryIntegration_MarksAMessagesAlertsInOrderOnce(t *tes
 	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || len(again) != 2 {
 		t.Fatalf("marked again = %v (%v), want both again: the processor skips an event for an alert it already decided", alertIDs(again), err)
 	}
-	if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET processed_on = now(), status = 'PROCESSED' WHERE id = 'ALT900000040'`); err != nil {
+	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alert SET processed_on = now(), status = 'PROCESSED' WHERE number = 'ALT900000040'`); err != nil {
 		t.Fatalf("decide one: %v", err)
 	}
 	if again, err := outbox.MarkMessageAlertsPublished(ctx, "it-alert-processor-40"); err != nil || !slices.Equal(alertIDs(again), []string{"ALT900000041"}) {
@@ -159,12 +160,12 @@ func TestAlertOutboxRepositoryIntegration_SweepTakesOldUnpublishedAlertsPriority
 	outbox := NewAlertOutboxRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 
-	failed := processorAlert("ALT900000001", "it-alert-processor-1", domain.AlertTierHigh)
+	failed := processorAlert("ALT900000001", "it-alert-processor-1", domain.AlertTierPriority)
 	failed.Alert, failed.Fingerprint, failed.ErrorReason, failed.Error, failed.RawBody = nil, "", "TransformFailed", "bad body", []byte("x\x00y")
 	insertProcessorAlerts(t, pool,
-		processorAlert("ALT900000002", "it-alert-processor-2", domain.AlertTierDefault),
-		processorAlert("ALT900000003", "it-alert-processor-3", domain.AlertTierHigh),
-		processorAlert("ALT900000004", "it-alert-processor-4", domain.AlertTierHigh),
+		processorAlert("ALT900000002", "it-alert-processor-2", domain.AlertTierStandard),
+		processorAlert("ALT900000003", "it-alert-processor-3", domain.AlertTierPriority),
+		processorAlert("ALT900000004", "it-alert-processor-4", domain.AlertTierPriority),
 		failed,
 	)
 
@@ -190,8 +191,34 @@ func TestAlertOutboxRepositoryIntegration_SweepTakesOldUnpublishedAlertsPriority
 
 	var raw []byte
 	var status string
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body, status FROM sre_alert WHERE id = 'ALT900000001'`).Scan(&raw, &status); err != nil || string(raw) != "x\x00y" || status != domain.AlertStatusError {
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT raw_body, status FROM alert WHERE number = 'ALT900000001'`).Scan(&raw, &status); err != nil || string(raw) != "x\x00y" || status != domain.AlertStatusError {
 		t.Fatalf("raw body = %q, status %q (%v), want the NUL kept and the row ERROR", raw, status, err)
+	}
+}
+
+// alert.created's alert is rebuilt from alert's columns: every field the alert table stores, its delivery id from its
+// own column, and nothing alert has no column for.
+func TestAlertOutboxRepositoryIntegration_PublishesTheAlertItsColumnsHold(t *testing.T) {
+	pool := newAlertProcessorIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	a := processorAlert("ALT900000045", "it-alert-processor-45", domain.AlertTierStandard)
+	a.Alert = json.RawMessage(`{"source":"AWS","service":"svc-a","metric_name":"cpu","severity":"Critical","category":"Infra",` +
+		`"environment":"prod","unique_identifier":"u1","assignment_group":"sre"}`)
+	a.DeliveryID = "azure-apim:r45"
+	insertProcessorAlerts(t, pool, a)
+
+	marked, err := NewAlertOutboxRepository(NewScoped(pool)).MarkMessageAlertsPublished(ctx, "it-alert-processor-45")
+	if err != nil || len(marked) != 1 {
+		t.Fatalf("marked = %v (%v), want the one alert", alertIDs(marked), err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(marked[0].Alert, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"source": "AWS", "service": "svc-a", "metric_name": "cpu", "severity": "Critical", "category": "Infra",
+		"environment": "prod", "unique_identifier": "u1", "assignment_group": "sre"}
+	if !maps.Equal(got, want) || marked[0].DeliveryID != "azure-apim:r45" || marked[0].Tier != domain.AlertTierStandard {
+		t.Fatalf("alert %v, delivery id %q, tier %q; want %v, azure-apim:r45, standard", got, marked[0].DeliveryID, marked[0].Tier, want)
 	}
 }
 
@@ -199,14 +226,14 @@ func TestAlertProcessorRepositoryIntegration_ClaimsOnlyAPublishedWaitingAlertOnc
 	pool := newAlertProcessorIntegrationPool(t)
 	repo := NewAlertProcessorRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
-	insertProcessorAlerts(t, pool, processorAlert("ALT900000005", "it-alert-processor-5", domain.AlertTierHigh))
+	insertProcessorAlerts(t, pool, processorAlert("ALT900000005", "it-alert-processor-5", domain.AlertTierPriority))
 
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000005", "worker-a", time.Minute); err != nil || ok {
 		t.Fatalf("claim before it is published = %v, %v; want nothing", ok, err)
 	}
 	publishAll(t, pool)
 	claimed, ok, err := repo.ClaimAlert(ctx, "ALT900000005", "worker-a", time.Minute)
-	if err != nil || !ok || claimed.ID != "ALT900000005" || claimed.Fingerprint != "fp-it" || claimed.Tier != domain.AlertTierHigh ||
+	if err != nil || !ok || claimed.ID != "ALT900000005" || claimed.Fingerprint != "fp-it" || claimed.Tier != domain.AlertTierPriority ||
 		claimed.ReceivedOn.IsZero() || claimed.Attempts != 0 || claimed.Alert != nil {
 		t.Fatalf("claim = %+v, %v, %v; want its fingerprint, tier, receive time and attempts, and no body", claimed, ok, err)
 	}
@@ -223,7 +250,7 @@ func TestAlertProcessorRepositoryIntegration_RecordsOutcomesForTheClaimOwnerOnly
 	repo := NewAlertProcessorRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 	insertIncident(t, pool, itProcessorIncidentOpen, "NEW", "[fp:fpitfpitfpit:1]", time.Now())
-	insertProcessorAlerts(t, pool, processorAlert("ALT900000010", "it-alert-processor-10", domain.AlertTierHigh))
+	insertProcessorAlerts(t, pool, processorAlert("ALT900000010", "it-alert-processor-10", domain.AlertTierPriority))
 	publishAll(t, pool)
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000010", "worker-a", time.Minute); err != nil || !ok {
 		t.Fatalf("ClaimAlert = %v, %v", ok, err)
@@ -244,7 +271,7 @@ func TestAlertProcessorRepositoryIntegration_RecordsOutcomesForTheClaimOwnerOnly
 
 	var status, incident string
 	var claimedBy *string
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, incident_id::text, claimed_by FROM sre_alert WHERE id = 'ALT900000010' AND processed_on IS NOT NULL`).
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, incident_id::text, claimed_by FROM alert WHERE number = 'ALT900000010' AND processed_on IS NOT NULL`).
 		Scan(&status, &incident, &claimedBy); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -258,7 +285,7 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	repo := NewAlertProcessorRepository(NewScoped(pool))
 	outbox := NewAlertOutboxRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
-	insertProcessorAlerts(t, pool, processorAlert("ALT900000020", "it-alert-processor-20", domain.AlertTierHigh))
+	insertProcessorAlerts(t, pool, processorAlert("ALT900000020", "it-alert-processor-20", domain.AlertTierPriority))
 	publishAll(t, pool)
 
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000020", "worker-a", time.Minute); err != nil || !ok {
@@ -273,7 +300,7 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	if early, err := outbox.MarkAlertsToPublish(ctx, 0, 10); err != nil || len(early) != 0 {
 		t.Fatalf("publish before the retry is due = %v (%v), want nothing", alertIDs(early), err)
 	}
-	if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET next_attempt_on = now() - interval '1 second' WHERE id = 'ALT900000020'`); err != nil {
+	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alert SET next_attempt_on = now() - interval '1 second' WHERE number = 'ALT900000020'`); err != nil {
 		t.Fatalf("make the retry due: %v", err)
 	}
 	if due, err := outbox.MarkAlertsToPublish(ctx, time.Hour, 10); err != nil || !slices.Equal(alertIDs(due), []string{"ALT900000020"}) {
@@ -288,7 +315,7 @@ func TestAlertProcessorRepositoryIntegration_FailedAttemptsGoBackToTheOutboxAndT
 	}
 	var status, lastError string
 	var attempts int
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, attempts, last_error FROM sre_alert WHERE id = 'ALT900000020' AND processed_on IS NOT NULL`).
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT status, attempts, last_error FROM alert WHERE number = 'ALT900000020' AND processed_on IS NOT NULL`).
 		Scan(&status, &attempts, &lastError); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -303,15 +330,15 @@ func TestAlertOutboxRepositoryIntegration_RepublishesOnlyStaleUnclaimedAlerts(t 
 	outbox := NewAlertOutboxRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 	insertProcessorAlerts(t, pool,
-		processorAlert("ALT900000030", "it-alert-processor-30", domain.AlertTierHigh),
-		processorAlert("ALT900000031", "it-alert-processor-31", domain.AlertTierHigh),
-		processorAlert("ALT900000032", "it-alert-processor-32", domain.AlertTierHigh),
+		processorAlert("ALT900000030", "it-alert-processor-30", domain.AlertTierPriority),
+		processorAlert("ALT900000031", "it-alert-processor-31", domain.AlertTierPriority),
+		processorAlert("ALT900000032", "it-alert-processor-32", domain.AlertTierPriority),
 	)
 	publishAll(t, pool)
 	if _, ok, err := repo.ClaimAlert(ctx, "ALT900000031", "worker-a", time.Hour); err != nil || !ok {
 		t.Fatalf("ClaimAlert = %v, %v", ok, err)
 	}
-	if _, err := NewScoped(pool).Exec(ctx, `UPDATE sre_alert SET published_on = now() - interval '10 minutes' WHERE id IN ('ALT900000030', 'ALT900000031')`); err != nil {
+	if _, err := NewScoped(pool).Exec(ctx, `UPDATE alert SET published_on = now() - interval '10 minutes' WHERE number IN ('ALT900000030', 'ALT900000031')`); err != nil {
 		t.Fatalf("age the events: %v", err)
 	}
 
@@ -444,8 +471,8 @@ func TestAlertProcessorRepositoryIntegration_FindsAnIncidentResolvedWithinTheWin
 func TestAlertProcessorRepositoryIntegration_FindsAResolvingAlertReceivedLater(t *testing.T) {
 	pool := newAlertProcessorIntegrationPool(t)
 	repo := NewAlertProcessorRepository(NewScoped(pool))
-	firing := processorAlert("ALT900000050", "it-alert-processor-50", domain.AlertTierHigh)
-	resolving := processorAlert("ALT900000051", "it-alert-processor-51", domain.AlertTierHigh)
+	firing := processorAlert("ALT900000050", "it-alert-processor-50", domain.AlertTierPriority)
+	resolving := processorAlert("ALT900000051", "it-alert-processor-51", domain.AlertTierPriority)
 	resolving.Alert, resolving.ReceivedOn = json.RawMessage(`{"service":"svc-a","severity":" OK "}`), firing.ReceivedOn.Add(time.Minute)
 	insertProcessorAlerts(t, pool, firing, resolving)
 
@@ -470,11 +497,11 @@ func TestAlertProcessorRepositoryIntegration_RollsUpTheAttachedAlertsOfAnInciden
 	repo := NewAlertProcessorRepository(NewScoped(pool))
 	ctx := WithSystemIdentity(context.Background())
 	insertIncident(t, pool, itProcessorIncidentOpen, "NEW", "[fp:fpitfpitfpit:1]", time.Now())
-	ok := processorAlert("ALT900000062", "it-alert-processor-62", domain.AlertTierHigh)
+	ok := processorAlert("ALT900000062", "it-alert-processor-62", domain.AlertTierPriority)
 	ok.Alert, ok.ReceivedOn = json.RawMessage(`{"service":"svc-a","severity":"Clear"}`), ok.ReceivedOn.Add(2*time.Minute)
-	created := processorAlert("ALT900000059", "it-alert-processor-59", domain.AlertTierHigh)
-	insertProcessorAlerts(t, pool, created, processorAlert("ALT900000060", "it-alert-processor-60", domain.AlertTierHigh),
-		processorAlert("ALT900000061", "it-alert-processor-61", domain.AlertTierHigh), ok)
+	created := processorAlert("ALT900000059", "it-alert-processor-59", domain.AlertTierPriority)
+	insertProcessorAlerts(t, pool, created, processorAlert("ALT900000060", "it-alert-processor-60", domain.AlertTierPriority),
+		processorAlert("ALT900000061", "it-alert-processor-61", domain.AlertTierPriority), ok)
 	publishAll(t, pool)
 
 	decideAlert(t, repo, "ALT900000059", domain.AlertProcessorOutcome{Status: domain.AlertStatusProcessed,
@@ -522,7 +549,7 @@ func TestAlertProcessorRepositoryIntegration_RollsUpTheAttachedAlertsOfAnInciden
 
 	var decision string
 	var noted *time.Time
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT decision, noted_on FROM sre_alert WHERE id = 'ALT900000059'`).Scan(&decision, &noted); err != nil ||
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT decision, noted_on FROM alert WHERE number = 'ALT900000059'`).Scan(&decision, &noted); err != nil ||
 		decision != domain.AlertDecisionCreated || noted == nil {
 		t.Fatalf("creating alert = %q noted %v (%v), want CREATED and noted", decision, noted, err)
 	}
