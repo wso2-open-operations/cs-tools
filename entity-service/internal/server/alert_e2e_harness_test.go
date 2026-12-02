@@ -263,9 +263,9 @@ func (h *alertE2E) sendAs(t *testing.T, cloud, tier, source, token string, body 
 // rows returns the alert rows of one sent message, in message order.
 func (h *alertE2E) rows(t *testing.T, s e2eSent) []e2eRow {
 	t.Helper()
-	q := `SELECT id, status, tier, message_index, raw_body, decision, incident_id::text, error_reason, shadow_decision,
+	q := `SELECT number, status, tier, message_index, raw_body, decision, incident_id::text, error_reason, shadow_decision,
 	             published_on, processed_on, noted_on, received_on
-	      FROM alerts WHERE CASE WHEN $2 <> '' THEN message_id = $2 ELSE message_id LIKE '%/' || $1 END ORDER BY message_index`
+	      FROM alert WHERE CASE WHEN $2 <> '' THEN message_id = $2 ELSE message_id LIKE '%/' || $1 END ORDER BY message_index`
 	rs, err := h.db.Query(context.Background(), q, s.id, s.deliveryID)
 	if err != nil {
 		t.Fatalf("read alert rows: %v", err)
@@ -341,13 +341,6 @@ func checkRawBody(t *testing.T, s e2eSent, rows []e2eRow) {
 	}
 }
 
-func e2eTierColumn(tier string) string {
-	if tier == e2eTierPriority {
-		return "high"
-	}
-	return "default"
-}
-
 func str(p *string) string {
 	if p == nil {
 		return ""
@@ -371,9 +364,9 @@ func (h *alertE2E) everySource(t *testing.T) {
 		rows := decided[s.id]
 		checkRawBody(t, s, rows)
 		for _, r := range rows {
-			if r.Status != "PROCESSED" || str(r.Decision) != "CREATED" || r.IncidentID == nil || r.NotedOn == nil || r.Tier != e2eTierColumn(s.tier) {
+			if r.Status != "PROCESSED" || str(r.Decision) != "CREATED" || r.IncidentID == nil || r.NotedOn == nil || r.Tier != s.tier {
 				t.Errorf("%s/%s %s row %d: status %s decision %q incident %v noted %v tier %s; want PROCESSED, CREATED, an incident, noted, tier %s",
-					s.cloud, s.tier, s.source, r.MessageIndex, r.Status, str(r.Decision), r.IncidentID != nil, r.NotedOn != nil, r.Tier, e2eTierColumn(s.tier))
+					s.cloud, s.tier, s.source, r.MessageIndex, r.Status, str(r.Decision), r.IncidentID != nil, r.NotedOn != nil, r.Tier, s.tier)
 			}
 			if r.IncidentID != nil {
 				incidents[*r.IncidentID] = s.source
@@ -452,7 +445,7 @@ func (h *alertE2E) duplicatesAndUnreadable(t *testing.T) {
 		// The repeats came within the roll-up interval of the creation note, so one note sums them up once it passes.
 		eventually(t, h.rollup+30*time.Second, cloud+" rolled-up work note", func() (bool, string) {
 			var waiting int
-			if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alerts WHERE incident_id = $1::uuid AND decision = 'ATTACHED' AND noted_on IS NULL`, incident).Scan(&waiting); err != nil {
+			if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alert WHERE incident_id = $1::uuid AND decision = 'ATTACHED' AND noted_on IS NULL`, incident).Scan(&waiting); err != nil {
 				t.Fatal(err)
 			}
 			return waiting == 0, fmt.Sprintf("%d attached alerts not noted yet", waiting)
@@ -738,7 +731,7 @@ func (h *alertE2E) hybrid(t *testing.T) {
 
 func (h *alertE2E) noneFailed(t *testing.T) {
 	var failed int
-	if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alerts WHERE status = 'FAILED'`).Scan(&failed); err != nil {
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alert WHERE status = 'FAILED'`).Scan(&failed); err != nil {
 		t.Fatal(err)
 	}
 	if failed != 0 {
@@ -800,8 +793,8 @@ func (h *alertE2E) gatewayDeliveryID(t *testing.T) {
 	// Counted by the alert's fingerprint, not its message id, so a copy stored under a queue key (a delivery id the queue
 	// dropped) is counted too.
 	var stored, incidents int
-	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM alerts
-		WHERE fingerprint = (SELECT fingerprint FROM alerts WHERE message_id = $1)`, deliveryID).Scan(&stored, &incidents); err != nil {
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM alert
+		WHERE fingerprint = (SELECT fingerprint FROM alert WHERE message_id = $1)`, deliveryID).Scan(&stored, &incidents); err != nil {
 		t.Fatal(err)
 	}
 	if stored != 1 || incidents != 1 {

@@ -24,18 +24,20 @@ import (
 // AlertTier is the kind of queue an SRE alert arrived on: a priority queue (high-tier services) or a standard one.
 type AlertTier string
 
-// Alert tiers. The consumer takes high before default, and so does the sweep, so a priority alert is decided first.
+// Alert tiers (alert.tier), named after the queue an alert arrived on. The consumer takes priority before standard, and
+// so does the sweep, so a priority alert is decided first.
 const (
-	AlertTierHigh    AlertTier = "high"
-	AlertTierDefault AlertTier = "default"
+	AlertTierPriority AlertTier = "priority"
+	AlertTierStandard AlertTier = "standard"
 )
 
 // NewAlert is one row the alert consumer stores: a canonical alert, or an error row for a message it could not read.
 type NewAlert struct {
 	ID string
-	// Source is the route the gateway named; empty only on an error row whose message named none.
+	// Source is the route the gateway named. An alert row stores its alert's own source in alert.source instead; an
+	// error row stores this route, and nothing when the message named none.
 	Source string
-	// Alert and Fingerprint are empty on an error row.
+	// Alert is the canonical alert, stored field by field in alert's columns; Alert and Fingerprint are empty on an error row.
 	Alert       json.RawMessage
 	Fingerprint string
 	Tier        AlertTier
@@ -54,7 +56,7 @@ type NewAlert struct {
 	ReceivedOn  time.Time
 }
 
-// Alert statuses (alerts.status, migration 0308). NEW waits for the alert processor; ERROR is a message that could not
+// Alert statuses (alert.status, migration 0315). NEW waits for the alert processor; ERROR is a message that could not
 // be read, which the processor never takes; the rest are the processor's final outcomes.
 const (
 	AlertStatusNew       = "NEW"

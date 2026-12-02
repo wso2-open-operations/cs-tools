@@ -75,11 +75,11 @@ type AlertFingerprintTx interface {
 // claimAlertQuery takes the alert an event names while it is waiting, published (so not sent back to the outbox by a
 // failed attempt since), due, and its claim is free or expired. An error row (a message that could not be normalised)
 // is never taken. A redelivered or stale event therefore claims nothing.
-const claimAlertQuery = `UPDATE alerts SET claimed_by = $2, claim_expires_on = now() + make_interval(secs => $3)
-WHERE id = $1 AND processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL
+const claimAlertQuery = `UPDATE alert SET claimed_by = $2, claim_expires_on = now() + make_interval(secs => $3)
+WHERE number = $1 AND processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL
   AND (next_attempt_on IS NULL OR next_attempt_on <= now())
   AND (claim_expires_on IS NULL OR claim_expires_on < now())
-RETURNING id, fingerprint, tier, received_on, attempts`
+RETURNING number, fingerprint, tier, received_on, attempts`
 
 // openIncidentByTagPrefixQuery repeats idx_incident_open_alert_correlation's predicate (migration 0309) word for word,
 // so the planner reads the small partial index instead of the incident table.
@@ -100,41 +100,41 @@ WHERE i.correlation_id LIKE $1
 ORDER BY i.resolved_on DESC, i.id
 LIMIT 1`
 
-// alertIsResolvingSQL is alertIsResolving over the stored canonical alert: OK and Clear, ignoring case and spaces. A
-// severity it does not know counts as firing, as in the processor.
-const alertIsResolvingSQL = `lower(btrim(coalesce(alert->>'severity', ''))) IN ('ok', 'clear')`
+// alertIsResolvingSQL is alertIsResolving over the stored severity: OK and Clear, ignoring case and spaces. A severity
+// it does not know counts as firing, as in the processor.
+const alertIsResolvingSQL = `lower(btrim(coalesce(severity, ''))) IN ('ok', 'clear')`
 
-// resolvedLaterQuery reads alerts_fingerprint_received_idx (migration 0308, renamed by 0314).
-const resolvedLaterQuery = `SELECT EXISTS (SELECT 1 FROM alerts
+// resolvedLaterQuery reads alert_fingerprint_received_idx (migration 0315).
+const resolvedLaterQuery = `SELECT EXISTS (SELECT 1 FROM alert
 WHERE fingerprint = $1 AND received_on > $2 AND error_reason IS NULL AND ` + alertIsResolvingSQL + `)`
 
 const incidentByCorrelationIDQuery = `SELECT id::text FROM incident WHERE correlation_id = $1 ORDER BY id LIMIT 1`
 
-// noteDueQuery reads alerts_incident_noted_idx (migration 0308, renamed by 0314). A creation note counts: the alert that raised the
+// noteDueQuery reads alert_incident_noted_idx (migration 0315). A creation note counts: the alert that raised the
 // incident is recorded noted.
-const noteDueQuery = `SELECT NOT EXISTS (SELECT 1 FROM alerts
+const noteDueQuery = `SELECT NOT EXISTS (SELECT 1 FROM alert
 WHERE incident_id = $1::uuid AND noted_on IS NOT NULL AND noted_on > now() - make_interval(secs => $2))`
 
-// pendingNoteSummaryQuery reads alerts_pending_note_idx (migration 0308, renamed by 0314).
+// pendingNoteSummaryQuery reads alert_pending_note_idx (migration 0315).
 const pendingNoteSummaryQuery = `SELECT
     count(*) FILTER (WHERE NOT (` + alertIsResolvingSQL + `)),
     count(*) FILTER (WHERE ` + alertIsResolvingSQL + `),
-    min(received_on), max(received_on), max(id)
-FROM alerts WHERE incident_id = $1::uuid AND noted_on IS NULL AND decision = 'ATTACHED'`
+    min(received_on), max(received_on), max(number)
+FROM alert WHERE incident_id = $1::uuid AND noted_on IS NULL AND decision = 'ATTACHED'`
 
-// Alert ids are fixed-width ("ALT" and nine digits) and grow, so "up to the newest id summed up" is the summary's set.
-const markNotedQuery = `UPDATE alerts SET noted_on = clock_timestamp()
-WHERE incident_id = $1::uuid AND noted_on IS NULL AND decision = 'ATTACHED' AND id <= $2`
+// Alert numbers are fixed-width ("ALT" and nine digits) and grow, so "up to the newest number summed up" is the summary's set.
+const markNotedQuery = `UPDATE alert SET noted_on = clock_timestamp()
+WHERE incident_id = $1::uuid AND noted_on IS NULL AND decision = 'ATTACHED' AND number <= $2`
 
-const incidentsWithDueNotesQuery = `SELECT p.incident_id::text, min(p.fingerprint) FROM alerts p
+const incidentsWithDueNotesQuery = `SELECT p.incident_id::text, min(p.fingerprint) FROM alert p
 WHERE p.noted_on IS NULL AND p.decision = 'ATTACHED' AND p.incident_id IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM alerts n
+  AND NOT EXISTS (SELECT 1 FROM alert n
       WHERE n.incident_id = p.incident_id AND n.noted_on IS NOT NULL AND n.noted_on > now() - make_interval(secs => $1))
 GROUP BY p.incident_id
 ORDER BY min(p.received_on)
 LIMIT $2`
 
-const recordAlertOutcomeQuery = `UPDATE alerts SET
+const recordAlertOutcomeQuery = `UPDATE alert SET
     status = $3,
     incident_id = $4::uuid,
     shadow_decision = $5,
@@ -146,9 +146,9 @@ const recordAlertOutcomeQuery = `UPDATE alerts SET
     claim_expires_on = NULL,
     next_attempt_on = NULL,
     last_error = NULL
-WHERE id = $1 AND claimed_by = $2 AND processed_on IS NULL`
+WHERE number = $1 AND claimed_by = $2 AND processed_on IS NULL`
 
-const recordAlertFailureQuery = `UPDATE alerts SET
+const recordAlertFailureQuery = `UPDATE alert SET
     attempts = attempts + 1,
     last_error = $3,
     next_attempt_on = CASE WHEN $5::boolean THEN NULL ELSE $4::timestamptz END,
@@ -157,7 +157,7 @@ const recordAlertFailureQuery = `UPDATE alerts SET
     claimed_by = NULL,
     claim_expires_on = NULL,
     published_on = NULL
-WHERE id = $1 AND claimed_by = $2 AND processed_on IS NULL`
+WHERE number = $1 AND claimed_by = $2 AND processed_on IS NULL`
 
 const serviceIDByNameQuery = `SELECT id::text FROM service WHERE LOWER(name) = LOWER($1) ORDER BY created_on DESC, id LIMIT 1`
 
@@ -308,8 +308,12 @@ func (t alertFingerprintTx) PendingNoteSummary(ctx context.Context, incidentID s
 		return domain.AlertNoteSummary{}, false, nil
 	}
 	s.FirstSeen, s.LastSeen, s.LatestID = *first, *last, *latest
-	var body []byte
-	if err := t.tx.QueryRow(ctx, `SELECT alert FROM alerts WHERE id = $1`, s.LatestID).Scan(&body); err != nil {
+	var fields alertFields
+	if err := t.tx.QueryRow(ctx, `SELECT `+alertFieldColumns("")+` FROM alert WHERE number = $1`, s.LatestID).Scan(fields.dests()...); err != nil {
+		return domain.AlertNoteSummary{}, false, fmt.Errorf("read the latest alert waiting for a work note: %w", err)
+	}
+	body, err := fields.json()
+	if err != nil {
 		return domain.AlertNoteSummary{}, false, fmt.Errorf("read the latest alert waiting for a work note: %w", err)
 	}
 	s.Latest = body

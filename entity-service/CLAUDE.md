@@ -468,26 +468,32 @@ from `routes.go` after the incident service is fully built, and stopped first in
   needs no publish and is completed at once. A failed store is retried while the message is held (0.5 s, 1 s, 2 s,
   `alertStoreRetryDelays`), so a database blip costs no delivery; a refusal is not retried. Stored text is cleaned of
   NUL characters and invalid UTF-8 (`storableAlert`; the fingerprint and raw body are taken as received), so one bad
-  field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
+  field cannot make the database refuse a whole batch; each field is also cut to its column's length. Rows the database refuses become one `StoreRefused` error row,
   and only if even that is refused is the message dead-lettered. The gateway's `delivery_id` message property (its
   id for the request: `azure-apim:<request id>` from the Azure gateway, the same request id as the message id) is
-  stored on every row of the message, error rows included, in `delivery_id` (migration 0313; trimmed, cleaned like
+  stored on every row of the message, error rows included, in `delivery_id` (migration 0315; trimmed, cleaned like
   other text and cut to 255 characters, `deliveryID`); NULL when the gateway set none. Redeliveries and the gateway's
   retried sends keep it, so it traces an alert back to the request that brought it.
-- **Store** (`repository/alert_repo.go`, migrations 0308, 0313, 0314, 100029, 100030). The table is `alerts` (not `alert`: an earlier pipeline's table has that name in some environments). 0308 created it as `sre_alert` and 0314 renames it with its sequence, constraints, indexes and audit exclusion; 0314 stops, changing nothing, if both names exist, and 100029 acts only where `sre_alert` still exists, so a fresh database ends with 100030's `alerts_internal_only` policy alone. Put a later change to this table in a file that sorts after 0314 (phase 1) or 100030 (RLS track). It is internal only (RLS); every reader and
-  writer uses the system identity. The stored message id is the gateway's `delivery_id` when it set one (text, at most 255
-  bytes, no `/`), else `<queue>/<message id>`, unique with the alert's index, so a redelivery stores nothing, and neither
-  does a request the gateway sent twice, even to the other tier's queue. A queue key always has a `/` and a delivery id
-  key never does, so the two cannot collide. The consumer asks `StoredMessageKey` before it reserves ids, under the
-  delivery id and then the queue key (a message stored before the gateway sent delivery ids keeps its queue key, for its
-  publish too), so a redelivery reserves no ids. Two deliveries of one message at the same moment can both reserve, and
-  the loser's ids are a gap.
+- **Store** (`repository/alert_repo.go`, migrations 0306, 0308, 0309, 0315, 100029). The table is `alert`; it is
+  internal only (RLS); every reader and writer uses the system identity. Each alert field has its own column (`source`,
+  `service`, `environment`, `metric_name`, `severity`, `category`, `unique_identifier`, `assignment_group`; no JSON, and
+  no column for `source_topic` / `source_account`, which are not stored). The pipeline keys a row by its ALT `number`
+  (from `alert_seq`; `id` is a UUID the table generates), and the tier is `priority` or `standard`. An error row
+  stores the route the message named in `source` and leaves the other fields NULL. The stored message id is the
+  gateway's `delivery_id` when it set one (text, at most 255 bytes, no `/`), else `<queue>/<message id>`, unique with
+  the alert's index (`alert_message_key`), so a redelivery stores nothing, and neither does a request the gateway sent
+  twice, even to the other tier's queue. A queue key always has a `/` and a delivery id key never does, so the two
+  cannot collide. The consumer asks `StoredMessageKey` before it reserves numbers, under the delivery id and then the
+  queue key (a message stored before the gateway sent delivery ids keeps its queue key, for its publish too), so a
+  redelivery reserves no numbers. Two deliveries of one message at the same moment can both reserve, and the loser's
+  numbers are a gap. 0315 records the rows stored before the pipeline as processed, and moves the rows of an earlier
+  build's `sre_alert` table into `alert` and drops it.
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
   (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
-  5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the transformed alert itself with its message's raw
-  body as `raw_payload` and the row's `delivery_id` (`model.Alert.DeliveryID`; no key when the row has none, and like
-  `raw_payload` never in the stored `alert` JSON), and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
+  5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the alert rebuilt from the row's columns with its message's raw
+  body as `raw_payload` and the row's `delivery_id` (`model.Alert.DeliveryID`; no key when the row has none), and the
+  envelope's `entityId` is the alert's number (the topic keeps these payloads for its
   retention). A message of N alerts sends its raw body N times. The value is encoded without HTML escaping and kept
   within 900 KiB (`maxAlertEventBytes`, under Event Hubs' 1 MiB): a larger one has `raw_payload` cut on a character
   boundary, the whole body staying in `raw_body`. An alert whose event cannot be built is logged and skipped, never
@@ -505,7 +511,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
   decided from the event's copy, not read back. An
   event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
-  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alerts.decision`:
+  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alert.decision`:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
      the alert (ATTACHED);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
@@ -530,7 +536,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`AlertProcessor.FlushWorkNotes`, every pass, 50 incidents at most). A failed write leaves them for the next sweep;
   a note the incident refuses (gone, invalid) is dropped. The note commits in the incident service's own transaction,
   so a crash between it and the alert transaction's commit writes it again on the next pass.
-- **Not audited.** 0308 (and 0314 under the new name) excludes `alerts` from the audit log; its rows carry their own outcome.
+- **Not audited.** 0315 excludes `alert` from the audit log; its rows carry their own outcome.
 
 Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`
 (service, fakes),

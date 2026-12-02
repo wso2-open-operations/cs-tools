@@ -138,11 +138,13 @@ func (c *AlertConsumer) Run(ctx context.Context) {
 
 	var receivers sync.WaitGroup
 	for _, q := range c.priority {
-		receivers.Go(func() { c.receive(ctx, q, domain.AlertTierHigh, priorityCh, tokens.forTier(domain.AlertTierHigh)) })
+		receivers.Go(func() {
+			c.receive(ctx, q, domain.AlertTierPriority, priorityCh, tokens.forTier(domain.AlertTierPriority))
+		})
 	}
 	for _, q := range c.standard {
 		receivers.Go(func() {
-			c.receive(ctx, q, domain.AlertTierDefault, standardCh, tokens.forTier(domain.AlertTierDefault))
+			c.receive(ctx, q, domain.AlertTierStandard, standardCh, tokens.forTier(domain.AlertTierStandard))
 		})
 	}
 	var workers sync.WaitGroup
@@ -187,7 +189,7 @@ func (c *AlertConsumer) intakeTokens() alertIntakeTokens {
 
 // forTier is the token pool of a tier's receivers, and where a settled message of that tier returns its token.
 func (t alertIntakeTokens) forTier(tier domain.AlertTier) chan struct{} {
-	if tier == domain.AlertTierHigh {
+	if tier == domain.AlertTierPriority {
 		return t.high
 	}
 	return t.standard
@@ -256,15 +258,23 @@ func storableText(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 }
 
-// storableAlert is a with every field cleaned by storableText and without its raw payload, which is stored once per
-// message as bytes in raw_body rather than in every alert's JSON, or its delivery id, which has its own column.
+// storableAlert is a as the alert table stores it: every field cleaned by storableText and cut to its column's length
+// (migration 0308), without its raw payload, which is stored once per message as bytes in raw_body, its delivery id,
+// which has its own column, or the fields alert has no column for (source_topic, source_account).
 func storableAlert(a model.Alert) model.Alert {
-	for _, f := range []*string{&a.Service, &a.MetricName, &a.Severity, &a.Category, &a.Environment, &a.Source,
-		&a.UniqueIdentifier, &a.AssignmentGroup, &a.SourceTopic, &a.SourceAccount} {
-		*f = storableText(*f)
+	for _, f := range []struct {
+		value *string
+		max   int
+	}{
+		{&a.Source, 255}, {&a.Service, 255}, {&a.Environment, 100}, {&a.MetricName, 255}, {&a.Severity, 50},
+		{&a.Category, 100}, {&a.UniqueIdentifier, 255}, {&a.AssignmentGroup, 255},
+	} {
+		*f.value = truncateRunes(storableText(*f.value), f.max)
 	}
 	a.RawPayload = ""
 	a.DeliveryID = ""
+	a.SourceTopic = ""
+	a.SourceAccount = ""
 	return a
 }
 

@@ -47,44 +47,71 @@ type AlertOutboxRepository interface {
 	RepublishStale(ctx context.Context, olderThan time.Duration) (int64, error)
 }
 
-// markMessageAlertsPublishedQuery reads the message through its unique key (message_id, message_index). A row whose
-// retry is not due yet, or that a processor holds, is left alone: the sweep or the processor finishes it.
-const markMessageAlertsPublishedQuery = `WITH marked AS (
-    UPDATE alerts SET published_on = now()
+// markMessageAlertsPublishedQuery reads the message through its unique key (alert_message_key). A row whose retry is
+// not due yet, or that a processor holds, is left alone: the sweep or the processor finishes it.
+var markMessageAlertsPublishedQuery = `WITH marked AS (
+    UPDATE alert SET published_on = now()
     WHERE message_id = $1 AND processed_on IS NULL AND error_reason IS NULL
       AND (next_attempt_on IS NULL OR next_attempt_on <= now())
       AND (claim_expires_on IS NULL OR claim_expires_on < now())
-    RETURNING id, alert, fingerprint, tier, received_on, message_id, message_index, delivery_id
+    RETURNING number, ` + alertFieldColumns("") + `, fingerprint, tier, received_on, message_id, message_index, delivery_id
 )
-SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.message_index, m.delivery_id FROM marked m`
+SELECT m.number, ` + alertFieldColumns("m.") + `, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.delivery_id, m.message_index FROM marked m`
 
 // alertMessageRawBody is the raw body of marked alert m's message, kept on the message's first row only.
-const alertMessageRawBody = `(SELECT f.raw_body FROM alerts f WHERE f.message_id = m.message_id AND f.message_index = 0)`
+const alertMessageRawBody = `(SELECT f.raw_body FROM alert f WHERE f.message_id = m.message_id AND f.message_index = 0)`
 
-// markAlertsToPublishQuery reads alerts_unpublished_idx (migration 0308, renamed by 0314). The grace keeps the sweep off rows the consumer
+// markAlertsToPublishQuery reads alert_unpublished_idx (migration 0315). The grace keeps the sweep off rows the consumer
 // is publishing right now. SKIP LOCKED lets every replica's sweep run at once.
-const markAlertsToPublishQuery = `WITH picked AS (
-    SELECT id FROM alerts
+var markAlertsToPublishQuery = `WITH picked AS (
+    SELECT number FROM alert
     WHERE processed_on IS NULL AND error_reason IS NULL AND published_on IS NULL
       AND ((next_attempt_on IS NULL AND created_on < now() - make_interval(secs => $1::double precision))
            OR next_attempt_on <= now())
-    ORDER BY tier DESC, id
+    ORDER BY (tier = 'priority') DESC, number
     LIMIT $2
     FOR UPDATE SKIP LOCKED
 ), marked AS (
-    UPDATE alerts a SET published_on = now()
-    FROM picked WHERE a.id = picked.id
-    RETURNING a.id, a.alert, a.fingerprint, a.tier, a.received_on, a.message_id, a.delivery_id
+    UPDATE alert a SET published_on = now()
+    FROM picked WHERE a.number = picked.number
+    RETURNING a.number, ` + alertFieldColumns("a.") + `, a.fingerprint, a.tier, a.received_on, a.message_id, a.delivery_id
 )
-SELECT m.id, m.alert, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.delivery_id FROM marked m`
+SELECT m.number, ` + alertFieldColumns("m.") + `, ` + alertMessageRawBody + `, m.fingerprint, m.tier, m.received_on, m.delivery_id FROM marked m`
 
-const unmarkPublishedQuery = `UPDATE alerts SET published_on = NULL
-WHERE id = ANY($1::text[]) AND processed_on IS NULL`
+const unmarkPublishedQuery = `UPDATE alert SET published_on = NULL
+WHERE number = ANY($1::text[]) AND processed_on IS NULL`
 
-const republishStaleQuery = `UPDATE alerts SET published_on = NULL
+const republishStaleQuery = `UPDATE alert SET published_on = NULL
 WHERE processed_on IS NULL AND error_reason IS NULL AND published_on IS NOT NULL
   AND published_on < now() - make_interval(secs => $1::double precision)
   AND (claim_expires_on IS NULL OR claim_expires_on < now())`
+
+// scanAlertToPublish reads a marked row's number, fields, raw body, fingerprint, tier, receive time and delivery id,
+// then extra, the columns that follow them.
+func scanAlertToPublish(row pgx.CollectableRow, extra ...any) (domain.AlertToPublish, error) {
+	var a domain.AlertToPublish
+	var fields alertFields
+	var fingerprint, deliveryID *string
+	var tier string
+	dests := append([]any{&a.ID}, fields.dests()...)
+	dests = append(dests, &a.RawBody, &fingerprint, &tier, &a.ReceivedOn, &deliveryID)
+	if err := row.Scan(append(dests, extra...)...); err != nil {
+		return a, err
+	}
+	body, err := fields.json()
+	if err != nil {
+		return a, err
+	}
+	a.Alert = body
+	if fingerprint != nil {
+		a.Fingerprint = *fingerprint
+	}
+	if deliveryID != nil {
+		a.DeliveryID = *deliveryID
+	}
+	a.Tier = domain.AlertTier(tier)
+	return a, nil
+}
 
 type alertOutboxRepository struct {
 	db *Scoped
@@ -107,19 +134,9 @@ func (r *alertOutboxRepository) MarkMessageAlertsPublished(ctx context.Context, 
 	}
 	marked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (indexed, error) {
 		var m indexed
-		var fingerprint, deliveryID *string
-		var tier string
-		if err := row.Scan(&m.alert.ID, &m.alert.Alert, &m.alert.RawBody, &fingerprint, &tier, &m.alert.ReceivedOn, &m.index, &deliveryID); err != nil {
-			return m, err
-		}
-		if fingerprint != nil {
-			m.alert.Fingerprint = *fingerprint
-		}
-		if deliveryID != nil {
-			m.alert.DeliveryID = *deliveryID
-		}
-		m.alert.Tier = domain.AlertTier(tier)
-		return m, nil
+		var err error
+		m.alert, err = scanAlertToPublish(row, &m.index)
+		return m, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("mark message alerts published: %w", err)
@@ -142,28 +159,18 @@ func (r *alertOutboxRepository) MarkAlertsToPublish(ctx context.Context, grace t
 		return nil, fmt.Errorf("mark alerts to publish: %w", err)
 	}
 	marked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.AlertToPublish, error) {
-		var a domain.AlertToPublish
-		var fingerprint, deliveryID *string
-		var tier string
-		if err := row.Scan(&a.ID, &a.Alert, &a.RawBody, &fingerprint, &tier, &a.ReceivedOn, &deliveryID); err != nil {
-			return a, err
-		}
-		if fingerprint != nil {
-			a.Fingerprint = *fingerprint
-		}
-		if deliveryID != nil {
-			a.DeliveryID = *deliveryID
-		}
-		a.Tier = domain.AlertTier(tier)
-		return a, nil
+		return scanAlertToPublish(row)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("mark alerts to publish: %w", err)
 	}
 	// RETURNING has no order; publish the priority tier first, then oldest first, as the query chose them.
 	slices.SortFunc(marked, func(a, b domain.AlertToPublish) int {
-		if a.Tier != b.Tier {
-			return strings.Compare(string(b.Tier), string(a.Tier))
+		if (a.Tier == domain.AlertTierPriority) != (b.Tier == domain.AlertTierPriority) {
+			if a.Tier == domain.AlertTierPriority {
+				return -1
+			}
+			return 1
 		}
 		return strings.Compare(a.ID, b.ID)
 	})

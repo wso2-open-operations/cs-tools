@@ -173,7 +173,7 @@ failure class turns up during review that isn't on this list, add it here in the
       row up under the old key too, or a message stored before the change is stored again after it.
 - [ ] A kafka-go call made on its own connection (a partition lookup) closes that connection when its context ends:
       kafka-go bounds the TCP and TLS handshakes by the context but not the SASL handshake.
-- [ ] A table rename in a 4-digit migration keeps every RLS-track (`1NNNNN`) file that names the old table working on a
+- [ ] A table rename or move in a 4-digit migration keeps every RLS-track (`1NNNNN`) file that names the old table working on a
       fresh database (phase 2 runs after every 4-digit file, so it finds only the new name) and re-makes anything keyed
-      by the table's name, such as its `audit_config` exclusion; 0314 renamed `sre_alert` to `alerts` and had to guard
-      100029 and exclude `alerts` from the audit log again.
+      by the table's name, such as its `audit_config` exclusion; moving the alert pipeline off `sre_alert` needed both
+      (0315 deletes 100029_sre_alert_rls and excludes `alert` from the audit log).
