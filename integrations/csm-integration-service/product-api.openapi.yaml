@@ -287,7 +287,7 @@ paths:
         product is required and matched exactly (case-insensitive, trailing spaces ignored).
       operationId: getAllProductVersion
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -322,7 +322,7 @@ paths:
         empty list answers {}.
       operationId: getProductNameForAbbreviation
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -869,8 +869,11 @@ components:
       properties:
         productType:
           type: string
-          enum: [api-manager, identity-server, esb]
-          description: Case-insensitive.
+          # api-manager, identity-server or esb in any letter case (the
+          # pattern spells each letter both ways; ECMA-262 has no (?i) flag).
+          pattern: '^([Aa][Pp][Ii]-[Mm][Aa][Nn][Aa][Gg][Ee][Rr]|[Ii][Dd][Ee][Nn][Tt][Ii][Tt][Yy]-[Ss][Ee][Rr][Vv][Ee][Rr]|[Ee][Ss][Bb])$'
+          example: api-manager
+          description: api-manager, identity-server or esb, in any letter case.
     Product:
       type: object
       description: >

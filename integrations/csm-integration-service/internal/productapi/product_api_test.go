@@ -358,6 +358,12 @@ func TestProductAPISearchBodyErrors(t *testing.T) {
 		wantMessage        string
 	}{
 		{"product missing", "/product-versions/search", `{}`, http.StatusBadRequest, "The 'product' field is required."},
+		{"null field", "/carbon-platform-history/search", `{"productType":null}`, http.StatusBadRequest, "The 'productType' field must not be null."},
+		{"null key", "/products/search", `{"key":null}`, http.StatusBadRequest, "The 'key' field must not be null."},
+		{"null required field", "/product-versions/search", `{"product":null}`, http.StatusBadRequest, "The 'product' field must not be null."},
+		{"null list", "/products/support-matrix/search", `{"inclusion":null}`, http.StatusBadRequest, "The 'inclusion' field must not be null."},
+		{"null list element", "/products/search", `{"inclusion":[null]}`, http.StatusBadRequest, "The 'inclusion' field must not contain null."},
+		{"null among elements", "/product-names/search", `{"abbreviations":["wso2am",null]}`, http.StatusBadRequest, "The 'abbreviations' field must not contain null."},
 		{"product missing, empty body", "/product-versions/search", "", http.StatusBadRequest, "The 'product' field is required."},
 		{"abbreviations missing", "/product-names/search", `{}`, http.StatusBadRequest, "The 'abbreviations' field is required."},
 		{"misspelt field", "/product-names/search", `{"abbrList":["wso2am"]}`, http.StatusBadRequest, errMsgInvalidBody},

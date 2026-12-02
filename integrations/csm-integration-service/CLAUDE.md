@@ -381,8 +381,9 @@ at the root (its own `POST /products/search`, ...). Do not register Product API 
 **Paths and methods follow this service's style**: plural kebab-case nouns, ids in the path,
 plain reads as `GET` with no query parameters (a query string is ignored), and every
 filtered read as `POST .../search` with a JSON body (`search.go`: `decodeSearchBody` caps the
-body at 1 MiB, reads an empty body as `{}`, and refuses an unknown field, a wrong type or
-trailing data with a 400; a missing required field is a 400 naming it). The searches:
+body at 1 MiB, reads an empty body as `{}`, and refuses an unknown field, a wrong type,
+trailing data, or a `null` field or list element with a 400, since encoding/json would
+otherwise drop a null filter silently; a missing required field is a 400 naming it). The searches:
 `/products/search` (`key`, `inclusion`, `exclusion`; no key = every listing),
 `/products/support-matrix/search` and `/products/release-matrix/search` (`inclusion`,
 `exclusion`), `/product-versions/search` (`product`, required), `/product-names/search`

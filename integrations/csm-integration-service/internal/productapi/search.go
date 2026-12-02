@@ -22,6 +22,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -72,8 +73,9 @@ func requiredFieldMessage(name string) string {
 
 // decodeSearchBody reads one JSON object from the request body into v. An
 // empty body is read as {}. It writes the error response and returns false
-// when the body is too large (413), is not one JSON object, or names a field v
-// does not have (400), so a misspelt field is not silently ignored.
+// when the body is too large (413), is not one JSON object, names a field v
+// does not have, or gives a field (or a list element) the value null (400), so
+// a misspelt or null field is not silently ignored.
 func decodeSearchBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxSearchBodyBytes)
 	raw, err := io.ReadAll(r.Body)
@@ -104,5 +106,45 @@ func decodeSearchBody(w http.ResponseWriter, r *http.Request, v any) bool {
 		writeError(w, http.StatusBadRequest, errMsgInvalidBody) // trailing data
 		return false
 	}
+	// encoding/json accepts null for any field (leaving it unset) and for a
+	// list element (an empty string), which would quietly drop a filter. Every
+	// search field is a string or a list of strings, so refuse null: a field is
+	// either left out or given a value.
+	if msg := nullFieldMessage(raw); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return false
+	}
 	return true
+}
+
+// nullFieldMessage names the first field of the (already valid) JSON object
+// raw that is null or a list holding null, or returns "" when there is none.
+func nullFieldMessage(raw []byte) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return errMsgInvalidBody
+	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	slices.Sort(names) // a stable message when several fields are null
+	for _, name := range names {
+		value := bytes.TrimSpace(fields[name])
+		if bytes.Equal(value, []byte("null")) {
+			return "The '" + name + "' field must not be null."
+		}
+		if len(value) > 0 && value[0] == '[' {
+			var items []json.RawMessage
+			if err := json.Unmarshal(value, &items); err != nil {
+				return errMsgInvalidBody
+			}
+			for _, item := range items {
+				if bytes.Equal(bytes.TrimSpace(item), []byte("null")) {
+					return "The '" + name + "' field must not contain null."
+				}
+			}
+		}
+	}
+	return ""
 }
