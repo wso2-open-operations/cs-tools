@@ -230,6 +230,24 @@ describe("RotaAccessTab", () => {
     expect(screen.getByText("reminder settings card")).toBeInTheDocument();
   });
 
+  it("leaves the CRE rota reminder settings out while the Internal group is shown", () => {
+    access.data = {
+      ...access.data!,
+      canManage: { rotaAdmins: true, markerFamilies: ["CRE", "INTERNAL"], memberFamilies: ["CRE", "INTERNAL"] },
+    };
+    const teams: ScheduleTeam[] = [
+      ...TEAMS,
+      { key: "wso2-apim-internal", name: "API Manager (internal)", family: "INTERNAL", sortOrder: 3, members: [member(ANA, "Ana")] },
+    ];
+    render(<RotaAccessTab teams={teams} />);
+    expect(screen.getByText("reminder settings card")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Internal" }));
+    expect(screen.getByRole("note")).toHaveTextContent("Product internals.");
+    expect(screen.queryByText("reminder settings card")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "CRE" }));
+    expect(screen.getByText("reminder settings card")).toBeInTheDocument();
+  });
+
   it("leaves the CRE rota reminder settings out for a rota admin of another group", () => {
     access.data = { ...access.data!, canManage: { rotaAdmins: false, markerFamilies: ["SRE"] } };
     render(<RotaAccessTab teams={TEAMS} />);
