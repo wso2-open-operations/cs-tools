@@ -83,7 +83,7 @@ recalculation cannot register a second one.
   (breached, clock not finished), `atRisk`, `onTrack`, `paused`, `finished` (ACHIEVED or COMPLETED) or `none`. Priority tiers are
   the `priority=X` terms of the active policies' `start_condition` (parsed with `internal/slacondition`), so a new tier is new
   policy rows only. `POST /product-work-items/sla-snapshots` (daily, service credential) stores each open discussion's buckets in
-  `product_discussion_sla_snapshot` (0313; `?date=` may label it with today or yesterday in Asia/Kolkata, the state written is always the live one) for the trend; items and snapshots carry the effective state as `status`, and `options.statuses` lists the states an open discussion can have; rows older than 400 days are deleted. Nothing here changes a clock.
+  `product_discussion_sla_snapshot` (0312; `?date=` may label it with today or yesterday in Asia/Kolkata, the state written is always the live one) for the trend; items and snapshots carry the effective state as `status`, and `options.statuses` lists the states an open discussion can have; rows older than 400 days are deleted. Nothing here changes a clock.
 
 ## Breach
 

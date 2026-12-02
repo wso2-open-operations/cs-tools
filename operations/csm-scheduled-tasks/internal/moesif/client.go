@@ -147,27 +147,16 @@ type rawHit struct {
 	Sort   []any          `json:"sort"`
 }
 
-func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any) ([]rawHit, error) {
-	body := map[string]any{
-		"post_filter": q.Filter,
-		"size":        size,
-		// _id breaks ties between events with the same millisecond, so search_after never skips one.
-		// Checked against Moesif's search: it accepts this sort and returns both keys for search_after.
-		"sort": []map[string]any{{"request.time": map[string]any{"order": "asc", "unmapped_type": "long"}}, {"_id": map[string]any{"order": "asc"}}},
-	}
-	if len(q.Fields) > 0 {
-		body["_source"] = q.Fields
-	}
-	if after != nil {
-		body["search_after"] = after
-	}
+// search posts one event-search body for [from, to) and returns the response,
+// which is never logged: it can carry personal data.
+func (c *Client) search(ctx context.Context, from, to time.Time, body map[string]any) ([]byte, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("moesif: encode query: %w", err)
 	}
 	endpoint := c.baseURL + "/v1/search/~/search/events?" + url.Values{
-		"from": {q.From.UTC().Format(timeLayout)},
-		"to":   {q.To.UTC().Format(timeLayout)},
+		"from": {from.UTC().Format(timeLayout)},
+		"to":   {to.UTC().Format(timeLayout)},
 	}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
 	if err != nil {
@@ -191,6 +180,27 @@ func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("moesif: event search returned %d", resp.StatusCode)
+	}
+	return raw, nil
+}
+
+func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any) ([]rawHit, error) {
+	body := map[string]any{
+		"post_filter": q.Filter,
+		"size":        size,
+		// _id breaks ties between events with the same millisecond, so search_after never skips one.
+		// Checked against Moesif's search: it accepts this sort and returns both keys for search_after.
+		"sort": []map[string]any{{"request.time": map[string]any{"order": "asc", "unmapped_type": "long"}}, {"_id": map[string]any{"order": "asc"}}},
+	}
+	if len(q.Fields) > 0 {
+		body["_source"] = q.Fields
+	}
+	if after != nil {
+		body["search_after"] = after
+	}
+	raw, err := c.search(ctx, q.From, q.To, body)
+	if err != nil {
+		return nil, err
 	}
 
 	var parsed struct {

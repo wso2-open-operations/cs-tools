@@ -18,9 +18,9 @@
 --
 -- 1. Every table is readable and writable by internal sessions only
 --    (app.is_internal = 'true'), the shape of 100026_standard_change_rls.sql.
---    This covers github_command and case_tag_automation as well: a product
---    discussion is itself invisible to customers, and so is every command
---    raised on it and every tag the system added by rule.
+--    This covers github_command and product_discussion_sla_snapshot as well: a
+--    product discussion is itself invisible to customers, and so is every command
+--    raised on it and its daily SLA snapshot.
 --
 -- 2. work_item. A product discussion's work_item row copies its case's project_id, and
 --    work_item_visibility (100008) lets any member of that project read a row, so
@@ -50,9 +50,9 @@ BEGIN
         'github_issue_link',
         'work_item_link',
         'work_item_status_event',
-        'board_status_map',
         'work_item_creation_request',
-        'product_discussion_sync_state'
+        'product_discussion_sync_state',
+        'product_discussion_sla_snapshot'
     ] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -62,13 +62,6 @@ BEGIN
             t || '_internal_only', t);
     END LOOP;
 END $$;
-
-ALTER TABLE case_tag_automation ENABLE ROW LEVEL SECURITY;
-ALTER TABLE case_tag_automation FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS case_tag_automation_internal_only ON case_tag_automation;
-CREATE POLICY case_tag_automation_internal_only ON case_tag_automation FOR ALL
-    USING (current_setting('app.is_internal', true) = 'true')
-    WITH CHECK (current_setting('app.is_internal', true) = 'true');
 
 ALTER TABLE github_command ENABLE ROW LEVEL SECURITY;
 ALTER TABLE github_command FORCE ROW LEVEL SECURITY;

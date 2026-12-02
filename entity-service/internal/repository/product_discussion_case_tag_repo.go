@@ -43,8 +43,6 @@ type CaseTagRuleState struct {
 	OpenIssues []string
 	// Tags are the attachments of the tag, matched by name ignoring case.
 	Tags []CaseTagAttachment
-	// Recorded: case_tag_automation holds a row for the tag.
-	Recorded bool
 }
 
 // CaseTagRuleTx is the rule's access to the database while it holds the case's
@@ -52,17 +50,13 @@ type CaseTagRuleState struct {
 type CaseTagRuleTx interface {
 	// State reads the case's state for the tag.
 	State(ctx context.Context, tagLabel string) (CaseTagRuleState, error)
-	// RecordAdd records that the system added the tag (an existing record is refreshed).
-	RecordAdd(ctx context.Context, tagLabel string) error
-	// ClearRecord forgets the record, if any.
-	ClearRecord(ctx context.Context, tagLabel string) error
 }
 
 // ProductDiscussionCaseTagRepository backs the case tag rule (migration 0312_product_discussions.sql).
 type ProductDiscussionCaseTagRepository interface {
 	// WithCaseLock runs fn holding a transaction-scoped advisory lock on the
 	// case, so two runs of the rule for one case never interleave. fn's error
-	// rolls the transaction back (and so any record it made).
+	// rolls the transaction back.
 	WithCaseLock(ctx context.Context, caseID string, fn func(ctx context.Context, tx CaseTagRuleTx) error) error
 	// CaseIDsAffectedBy lists the cases a product discussion has an AFFECTS link to,
 	// active or not.
@@ -111,8 +105,8 @@ var caseTagRuleOpenIssuesQuery = `
 	 ORDER BY pd.number`
 
 func (r *productDiscussionCaseTagRepo) WithCaseLock(ctx context.Context, caseID string, fn func(ctx context.Context, tx CaseTagRuleTx) error) error {
-	// The rule's own writes (the record, the reads of internal-only product discussion
-	// rows) run as the system, whoever triggered it.
+	// The rule's reads of internal-only product discussion rows run as the system,
+	// whoever triggered it.
 	ctx = WithSystemIdentity(ctx)
 	return r.db.InTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, caseTagRuleLockQuery, caseID); err != nil {
@@ -156,9 +150,8 @@ func (c caseTagRuleTx) State(ctx context.Context, tagLabel string) (CaseTagRuleS
 		SELECT EXISTS (SELECT 1 FROM work_item_link l JOIN work_item pd ON pd.id = l.from_id AND pd.type = 'PRODUCT_DISCUSSION'
 		                WHERE l.to_id = $1::uuid AND l.kind = 'AFFECTS'),
 		       (SELECT count(*) FROM work_item_link l JOIN work_item pd ON pd.id = l.from_id AND pd.type = 'PRODUCT_DISCUSSION'
-		         WHERE l.to_id = $1::uuid AND l.kind = 'AFFECTS' AND l.is_active),
-		       EXISTS (SELECT 1 FROM case_tag_automation WHERE case_id = $1::uuid AND tag_label = $2)`,
-		c.caseID, tagLabel).Scan(&st.HasProductLink, &st.ActiveLinks, &st.Recorded)
+		         WHERE l.to_id = $1::uuid AND l.kind = 'AFFECTS' AND l.is_active)`,
+		c.caseID).Scan(&st.HasProductLink, &st.ActiveLinks)
 	if err != nil {
 		return st, fmt.Errorf("read case tag rule state: %w", err)
 	}
@@ -201,20 +194,4 @@ func (c caseTagRuleTx) State(ctx context.Context, tagLabel string) (CaseTagRuleS
 		st.Tags = append(st.Tags, a)
 	}
 	return st, tags.Err()
-}
-
-func (c caseTagRuleTx) RecordAdd(ctx context.Context, tagLabel string) error {
-	if _, err := c.tx.Exec(ctx, `
-		INSERT INTO case_tag_automation (case_id, tag_label) VALUES ($1::uuid, $2)
-		ON CONFLICT (case_id, tag_label) DO UPDATE SET added_on = NOW()`, c.caseID, tagLabel); err != nil {
-		return fmt.Errorf("record automatic tag: %w", err)
-	}
-	return nil
-}
-
-func (c caseTagRuleTx) ClearRecord(ctx context.Context, tagLabel string) error {
-	if _, err := c.tx.Exec(ctx, `DELETE FROM case_tag_automation WHERE case_id = $1::uuid AND tag_label = $2`, c.caseID, tagLabel); err != nil {
-		return fmt.Errorf("clear automatic tag record: %w", err)
-	}
-	return nil
 }

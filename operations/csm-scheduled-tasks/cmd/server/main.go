@@ -437,7 +437,7 @@ func main() {
 	// Email domain classification: the owner's email from the Cloud Directory
 	// API, the domain to the CSM AI service. Off unless both are configured.
 	var (
-		plgDirectory  *plgvalidation.DirectoryClient
+		plgDirectory  *plgvalidation.RegionalDirectory
 		plgClassifier *plgvalidation.AIClient
 	)
 	if plgValidationEnabled && os.Getenv("CSM_AI_SERVICE_BASE_URL") != "" && os.Getenv("CLOUD_API_BASE_URL") != "" {
@@ -452,20 +452,7 @@ func main() {
 			slog.Error("failed to construct CSM AI service client", "err", err)
 			os.Exit(1)
 		}
-		plgDirectory, err = plgvalidation.NewDirectoryClient(plgvalidation.DirectoryConfig{
-			Config: plgvalidation.Config{
-				BaseURL:      os.Getenv("CLOUD_API_BASE_URL"),
-				TokenURL:     mustEnv("CLOUD_API_TOKEN_URL"),
-				ClientID:     mustEnv("CLOUD_API_CLIENT_ID"),
-				ClientSecret: mustEnv("CLOUD_API_CLIENT_SECRET"),
-				Scopes:       splitComma(os.Getenv("CLOUD_API_SCOPES")),
-			},
-			UserEmailPath: envString("CLOUD_API_USER_EMAIL_PATH", "/users/{userId}/email"),
-		})
-		if err != nil {
-			slog.Error("failed to construct Cloud Directory client", "err", err)
-			os.Exit(1)
-		}
+		plgDirectory = newRegionalDirectory()
 	} else if plgValidationEnabled {
 		slog.Warn("plg registration validation: email classification is off; set CSM_AI_SERVICE_BASE_URL and CLOUD_API_BASE_URL")
 	}
@@ -674,6 +661,8 @@ func main() {
 	usageRollupMonthlyTo, usageRollupMonthlyCc := recipientsFor(recipientOverrides, usageRollupMonthlyTaskName)
 	const plgMoesifSyncTaskName = "plg_moesif_sync"
 	plgMoesifSyncTo, plgMoesifSyncCc := recipientsFor(recipientOverrides, plgMoesifSyncTaskName)
+	const plgActivationTaskName = "plg_product_activation"
+	plgActivationTo, plgActivationCc := recipientsFor(recipientOverrides, plgActivationTaskName)
 	const plgValidationTaskName = "plg_registration_validation"
 	plgValidationTo, plgValidationCc := recipientsFor(recipientOverrides, plgValidationTaskName)
 	const unresolvedProductsTaskName = "unresolved_products_digest"
@@ -1456,6 +1445,9 @@ func main() {
 	// failed run is covered by the next; ingest is idempotent, so the overlap
 	// is harmless. The handler reads the wall clock, not the period start: the
 	// window must end now to catch the newest signups.
+	if !plgMoesifSyncEnabled && envBool("PLG_MOESIF_SYNC_ACTIVATION_ENABLED", false) {
+		slog.Warn("PLG_MOESIF_SYNC_ACTIVATION_ENABLED has no effect: plg_product_activation also needs PLG_MOESIF_SYNC_ENABLED=true")
+	}
 	if plgMoesifSyncEnabled {
 		window := max(2*driverInterval, 2*time.Hour)
 		if minutes := envInt("PLG_MOESIF_SYNC_WINDOW_MINUTES", 0); minutes > 0 {
@@ -1496,6 +1488,54 @@ func main() {
 			To: plgMoesifSyncTo,
 			Cc: plgMoesifSyncCc,
 		})
+
+		// Optional, off by default: add a product to an organisation the first time its
+		// console is opened. Its own task and schedule (weekly by default): the read looks
+		// back over the whole trial, so it does not need the sync's 15 minutes.
+		if envBool("PLG_MOESIF_SYNC_ACTIVATION_ENABLED", false) {
+			events := splitComma(os.Getenv("PLG_MOESIF_SYNC_ACTIVATION_EVENTS"))
+			if len(events) == 0 {
+				events = plgsignups.DefaultActivationEvents
+			}
+			platformProducts := plgsignups.DefaultPlatformProducts
+			if raw := os.Getenv("PLG_MOESIF_SYNC_PLATFORM_PRODUCTS"); strings.TrimSpace(raw) != "" {
+				var perr error
+				if platformProducts, perr = plgsignups.ParsePlatformProducts(raw); perr != nil {
+					slog.Error("invalid PLG_MOESIF_SYNC_PLATFORM_PRODUCTS", "err", perr)
+					os.Exit(1)
+				}
+			}
+			trialDays := envInt("PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS", 0)
+			if trialDays <= 0 {
+				trialDays = plgsignups.DefaultActivationTrialDays
+			}
+			activationSchedule := scheduleFor(scheduleOverrides, plgActivationTaskName, plgsignups.DefaultActivationSchedule)
+			// There is no cursor: the read looks back over the trial, which must cover the time
+			// between two runs (plus up to one driver interval of delay), or activations are lost.
+			agap, err := schedule.LongestGap(activationSchedule, time.Now().UTC())
+			if err != nil {
+				slog.Error("plg product activation: invalid schedule", "err", err)
+				os.Exit(1)
+			}
+			if lookBack := time.Duration(trialDays) * 24 * time.Hour; lookBack < agap+driverInterval {
+				slog.Error("PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS is shorter than the time between activation runs; activations would be missed",
+					"lookBack", lookBack, "needed", agap+driverInterval)
+				os.Exit(1)
+			}
+			tasks = append(tasks, registry.Task{
+				Name:     plgActivationTaskName,
+				Schedule: activationSchedule,
+				Handler: plgsignups.Activate(moesifClient, plgSignupsClient, plgsignups.ActivationOptions{
+					Events:           events,
+					PlatformProducts: platformProducts,
+					TrialDays:        trialDays,
+					MaxOrganisations: envInt("PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS", 0),
+					BatchSize:        plgCfg.SyncBatchSize,
+				}, time.Now),
+				To: plgActivationTo,
+				Cc: plgActivationCc,
+			})
+		}
 	}
 
 	// Registration playbooks filled from Moesif activity, hourly, after the
@@ -2570,7 +2610,46 @@ func loadDotEnv(path string) {
 	}
 }
 
-func directoryOrNil(c *plgvalidation.DirectoryClient) plgvalidation.Directory {
+// newRegionalDirectory builds the Cloud Directory clients for the owner's email
+// lookup. The CLOUD_API_* settings are the US (default) Cloud, which also answers
+// an organisation with no region or one that is neither us nor eu. The EU Cloud has
+// its own base URL, token URL and client secret (CLOUD_API_EU_*); the client id and
+// scopes are shared. Setting only part of the EU group refuses to start.
+func newRegionalDirectory() *plgvalidation.RegionalDirectory {
+	clientID := mustEnv("CLOUD_API_CLIENT_ID")
+	scopes := splitComma(os.Getenv("CLOUD_API_SCOPES"))
+	path := envString("CLOUD_API_USER_EMAIL_PATH", "/users/{userId}/email")
+	build := func(region, baseURL, tokenURL, secret string) *plgvalidation.DirectoryClient {
+		c, err := plgvalidation.NewDirectoryClient(plgvalidation.DirectoryConfig{
+			Config: plgvalidation.Config{
+				BaseURL: baseURL, TokenURL: tokenURL,
+				ClientID: clientID, ClientSecret: secret, Scopes: scopes,
+			},
+			UserEmailPath: path,
+		})
+		if err != nil {
+			slog.Error("failed to construct Cloud Directory client", "region", region, "err", err)
+			os.Exit(1)
+		}
+		return c
+	}
+	us := build("us", os.Getenv("CLOUD_API_BASE_URL"), mustEnv("CLOUD_API_TOKEN_URL"), mustEnv("CLOUD_API_CLIENT_SECRET"))
+	byRegion := map[string]*plgvalidation.DirectoryClient{"us": us}
+
+	euBase, euToken, euSecret := os.Getenv("CLOUD_API_EU_BASE_URL"), os.Getenv("CLOUD_API_EU_TOKEN_URL"), os.Getenv("CLOUD_API_EU_CLIENT_SECRET")
+	switch {
+	case euBase != "" && euToken != "" && euSecret != "":
+		byRegion["eu"] = build("eu", euBase, euToken, euSecret)
+	case euBase != "" || euToken != "" || euSecret != "":
+		slog.Error("the EU Cloud needs CLOUD_API_EU_BASE_URL, CLOUD_API_EU_TOKEN_URL and CLOUD_API_EU_CLIENT_SECRET together")
+		os.Exit(1)
+	default:
+		slog.Warn("plg registration validation: no EU Cloud is configured; EU organisations are looked up on the US Cloud")
+	}
+	return plgvalidation.NewRegionalDirectory(us, byRegion)
+}
+
+func directoryOrNil(c *plgvalidation.RegionalDirectory) plgvalidation.Directory {
 	if c == nil {
 		return nil
 	}

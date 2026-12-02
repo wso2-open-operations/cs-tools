@@ -207,6 +207,16 @@ const (
 	// what the token claims, that one asks whether the person is still an
 	// employee. See internal/plg/plg.go.
 	PermUsePlg
+	// PermViewPlgOverview is reading the PLG Overview dashboard, GET
+	// /plg/analytics/dashboard, and nothing else in PLG. Held by everyone who
+	// holds PermView, so any internal portal role can see the portfolio's charts
+	// (registrations, where they come from, which qualify) without being able to
+	// open the worklist. They are counts only: no organisation, name or email.
+	//
+	// Still behind PLG's identity middleware, which refuses anyone who is not
+	// ACTIVE INTERNAL staff, so a token alone does not open it to the public.
+	// Every other PLG route stays PermUsePlg.
+	PermViewPlgOverview
 	// PermCreateWorkNote is posting a work_note-type comment on a case --
 	// POST /cases/{id}/comments, the route this gates. Deliberately broader
 	// than PermWrite at the ROUTE level (WorknoteCreator ∪ CsEngineer ∪
@@ -472,7 +482,8 @@ type portalRole struct {
 // from the separate, narrower PermViewSecurityReportCases instead (see that
 // permission's own doc comment), not from holding PermViewSecurityCenter.
 // PermUsePlg is narrower the same way — CS engineer and admin
-// only — and PermManagePlaybooks narrower again, admin alone.
+// only — and PermManagePlaybooks narrower again, admin alone. PermViewPlgOverview
+// is the one PLG read every PermView holder keeps (the Overview dashboard).
 // sales_solutions is a separate exception again: it implies
 // PermViewSharedEntity (only) rather than being implied BY it — see
 // AccessConfig.SalesSolutions's own doc comment. PermViewerAccess is implied by
@@ -572,7 +583,11 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// doc comment.
 			PermUsageMetricsViewer: build(cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin),
 			PermUsePlg:             build(cfg.CsEngineer, cfg.Admin),
-			PermManagePlaybooks:    build(cfg.Admin),
+			// Every PermView holder: the Overview is the one PLG page open to them.
+			PermViewPlgOverview: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
+				cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin, cfg.TimecardApprover, cfg.DashboardDesigner,
+				cfg.SecurityTeam),
+			PermManagePlaybooks: build(cfg.Admin),
 			// The route-level floor for POST /cases/{id}/comments -- see
 			// PermCreateWorkNote's own doc comment for the in-handler
 			// narrowing that keeps a WorknoteCreator-only caller from

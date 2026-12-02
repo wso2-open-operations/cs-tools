@@ -50,9 +50,9 @@ const (
 // counts as open). Two limits keep it from fighting people:
 //
 //   - It only acts on a case that has, or had, an AFFECTS link from a product discussion.
-//   - It only removes an s_dip it added itself (case_tag_automation, migration
-//     0312, and a tag attachment written under productDiscussionTagActor). An s_dip a
-//     person added, before or after the system, stays until a person removes it.
+//   - It only removes an s_dip it added itself: every attachment has created_by
+//     productDiscussionTagActor. An s_dip a person added, before or after the
+//     system, stays until a person removes it.
 //
 // The rule is recomputed from the case's current tags and links on every call, so
 // a person removing the tag while an issue is open has it added back, and a call
@@ -112,9 +112,9 @@ func (s *productDiscussionCaseTagService) ApplyCaseTagRuleForCase(ctx context.Co
 			return nil // never a product discussion's case: not the rule's to touch
 		}
 		want, has := len(st.OpenIssues) > 0, len(st.Tags) > 0
-		// The rule's own tag: recorded, and every attachment written by the rule. A
-		// record beside a tag a person attached since is stale: the tag is manual now.
-		system := st.Recorded && has
+		// The rule's own tag: every attachment was written by the rule
+		// (work_item_tag.created_by). A tag a person attached is manual and is never removed.
+		system := has
 		for _, a := range st.Tags {
 			if a.CreatedBy != productDiscussionTagActor {
 				system = false
@@ -123,11 +123,6 @@ func (s *productDiscussionCaseTagService) ApplyCaseTagRuleForCase(ctx context.Co
 
 		switch {
 		case want && !has:
-			// Record first, in the lock's transaction: if adding the tag fails the
-			// record rolls back with it.
-			if err := tx.RecordAdd(ctx, waitingOnProductTeamTag); err != nil {
-				return err
-			}
 			if _, err := s.cases.AddCaseTagAs(ctx, caseID, waitingOnProductTeamTag, productDiscussionTagActor); err != nil {
 				return fmt.Errorf("add %s: %w", waitingOnProductTeamTag, err)
 			}
@@ -140,13 +135,6 @@ func (s *productDiscussionCaseTagService) ApplyCaseTagRuleForCase(ctx context.Co
 					}
 				}
 			}
-			if err := tx.ClearRecord(ctx, waitingOnProductTeamTag); err != nil {
-				return err
-			}
-		case st.Recorded && !system:
-			// A record nothing backs (a person removed the tag, or took it over):
-			// drop it so the tag is manual from here on.
-			return tx.ClearRecord(ctx, waitingOnProductTeamTag)
 		}
 		return nil
 	})

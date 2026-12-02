@@ -270,3 +270,59 @@ func TestSearchQueryMatchesCloudOrganisationIDOnly(t *testing.T) {
 		t.Errorf("the organizationName filter found %+v (err %v), want the named organisation", byName, err)
 	}
 }
+
+// The identities the reveal reads carry the organisation's region (its earliest
+// registration that has one, lower-cased), which picks the Cloud endpoint.
+func TestOrganizationIdentitiesCarryTheRegion(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	tag := runTag()
+	base := time.Now().UTC().Add(-time.Hour)
+	at := func(m int) *domain.SourceTime {
+		return &domain.SourceTime{Time: base.Add(time.Duration(m) * time.Minute)}
+	}
+
+	register := func(company, product, region string, m int) {
+		t.Helper()
+		in := domain.Registration{CompanyID: company, InitiatingProduct: product, CreatedOn: at(m)}
+		if region != "" {
+			in.Metadata = &domain.RegistrationMetadata{Region: region}
+		}
+		if _, err := ingest.Register(ctx, in, nil); err != nil {
+			t.Fatalf("register %s: %v", company, err)
+		}
+	}
+	orgID := func(company string) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `SELECT id::TEXT FROM plg_organization WHERE moesif_company_id = $1`, company).Scan(&id); err != nil {
+			t.Fatalf("find %s: %v", company, err)
+		}
+		return id
+	}
+	// The first registration has no region and a later one has: the later one answers.
+	later, none, first := "identity-later-"+tag, "identity-none-"+tag, "identity-first-"+tag
+	register(later, "identity-platform", "", 0)
+	register(later, "api-platform", "EU", 5)
+	register(none, "identity-platform", "", 0)
+	register(first, "identity-platform", "US", 0)
+	register(first, "api-platform", "eu", 5)
+
+	got, err := NewOrganizationRepository(pool).Identities(ctx, []string{orgID(later), orgID(none), orgID(first)})
+	if err != nil {
+		t.Fatalf("identities: %v", err)
+	}
+	want := map[string]string{orgID(later): "eu", orgID(first): "us"}
+	for _, it := range got {
+		switch w, ok := want[it.OrganizationID]; {
+		case ok && (it.Region == nil || *it.Region != w):
+			t.Errorf("%s region = %v, want %s", it.OrganizationID, it.Region, w)
+		case !ok && it.Region != nil:
+			t.Errorf("%s region = %q, want none", it.OrganizationID, *it.Region)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("identities = %d, want 3", len(got))
+	}
+}

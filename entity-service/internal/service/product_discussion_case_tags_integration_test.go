@@ -18,11 +18,8 @@ package service
 
 import (
 	"context"
-	"os"
-	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/engineeringentity"
@@ -118,8 +115,10 @@ func (e *ctrEnv) tagCount(caseID, label string) int {
 	return e.count(`SELECT count(*) FROM work_item_tag wit JOIN tag ON tag.id = wit.tag_id WHERE wit.work_item_id = $1::uuid AND lower(tag.name) = lower($2)`, caseID, label)
 }
 
-func (e *ctrEnv) recorded(caseID string) bool {
-	return e.count(`SELECT count(*) FROM case_tag_automation WHERE case_id = $1::uuid AND tag_label = 's_dip'`, caseID) == 1
+// systemTag reports whether the case has s_dip and every attachment was written by the rule.
+func (e *ctrEnv) systemTag(caseID string) bool {
+	return e.tagCount(caseID, ctrSDIP) > 0 &&
+		e.count(`SELECT count(*) FROM work_item_tag wit JOIN tag ON tag.id = wit.tag_id WHERE wit.work_item_id = $1::uuid AND lower(tag.name) = 's_dip' AND wit.created_by IS DISTINCT FROM $2`, caseID, productDiscussionTagActor) == 0
 }
 
 func (e *ctrEnv) autoNotes(caseID string) int {
@@ -140,14 +139,14 @@ func (e *ctrEnv) applyIssue(issueID string) {
 	}
 }
 
-// want asserts the tag count, the record and the number of automatic notes.
-func (e *ctrEnv) want(name, caseID string, tags int, recorded bool, notes int) {
+// want asserts the tag count, whether the tag is the rule's own (system) and the number of automatic notes.
+func (e *ctrEnv) want(name, caseID string, tags int, system bool, notes int) {
 	e.t.Helper()
 	if got := e.tagCount(caseID, ctrSDIP); got != tags {
 		e.t.Errorf("%s: s_dip attachments = %d, want %d", name, got, tags)
 	}
-	if got := e.recorded(caseID); got != recorded {
-		e.t.Errorf("%s: recorded = %v, want %v", name, got, recorded)
+	if got := e.systemTag(caseID); got != system {
+		e.t.Errorf("%s: system tag = %v, want %v", name, got, system)
 	}
 	// notes (the number of tag changes so far) is kept for the call sites; the rule writes no work note.
 	_ = notes
@@ -262,19 +261,19 @@ func TestCaseTagRuleIntegration_ManualRemovalIsUndoneWhileOpen(t *testing.T) {
 	e.applyCase(ctrCase2ID)
 	e.want("re-added", ctrCase2ID, 1, true, 2)
 
-	// A person removes it and no issue is open: nothing happens, and the stale record goes.
+	// A person removes it and no issue is open: nothing happens.
 	e.personRemoves(ctrCase2ID)
 	e.board(a, "CLOSED")
 	e.applyCase(ctrCase2ID)
 	e.want("removed by a person, issue closed", ctrCase2ID, 0, false, 2)
 }
 
-func TestCaseTagRuleIntegration_PersonTakesOverARecordedTag(t *testing.T) {
+func TestCaseTagRuleIntegration_PersonTakesOverTheSystemTag(t *testing.T) {
 	e := newCTREnv(t)
 	a := e.issue("PICTR05", "OPEN", "OPEN")
 	e.link(a, ctrCase2ID, true)
 	e.applyCase(ctrCase2ID)
-	// A person removes the system's tag and adds their own while the record still stands.
+	// A person removes the system's tag and adds their own before the issue resolves.
 	e.personRemoves(ctrCase2ID)
 	e.personAdds(ctrCase2ID)
 	e.board(a, "RESOLVED")
@@ -302,11 +301,10 @@ func TestCaseTagRuleIntegration_UnlinkAndUntouchedCases(t *testing.T) {
 	}
 	e.want("after relink", ctrCase2ID, 1, true, 3)
 
-	// A case with no AFFECTS link at all is never touched, tag or no tag, record or no record.
+	// A case with no AFFECTS link at all is never touched, tag or no tag.
 	e.personAdds(ctrCase4ID)
-	e.exec(`INSERT INTO case_tag_automation (case_id, tag_label) VALUES ($1, 's_dip')`, ctrCase4ID)
 	e.applyCase(ctrCase4ID)
-	e.want("no link", ctrCase4ID, 1, true, 0)
+	e.want("no link", ctrCase4ID, 1, false, 0)
 	// A non-case id is not an error.
 	e.applyCase("77000000-0000-4000-8000-0000000000ff")
 }
@@ -343,57 +341,6 @@ func TestCaseTagRuleIntegration_ConcurrentRunsSerialise(t *testing.T) {
 		}
 	}
 	e.want("six concurrent runs", ctrCase2ID, 1, true, 1)
-}
-
-// A customer-scoped session cannot read case_tag_automation.
-func TestCaseTagRuleIntegration_CustomerCannotReadTheRecord(t *testing.T) {
-	e := newCTREnv(t)
-	a := e.issue("PICTR09", "OPEN", "OPEN")
-	e.link(a, ctrCase2ID, true)
-	e.applyCase(ctrCase2ID)
-	if !e.recorded(ctrCase2ID) {
-		t.Fatal("fixture: no record")
-	}
-	cfg, err := pgxpool.ParseConfig(os.Getenv("ENTITY_TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		_, err := c.Exec(ctx, "SET ROLE csm_app")
-		return err
-	}
-	app, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Skipf("csm_app pool: %v", err)
-	}
-	defer app.Close()
-	scoped := repository.NewScoped(app)
-	count := func(ctx context.Context, sql string) int {
-		t.Helper()
-		var n int
-		if err := scoped.QueryRow(ctx, sql).Scan(&n); err != nil {
-			t.Skipf("csm_app cannot run the check (role missing or ungranted): %v", err)
-		}
-		return n
-	}
-	member := repository.WithCallerIdentity(context.Background(), repository.SearchScope{ProjectIDs: []string{pwiProjectID}, ViewerEmail: pwiMember})
-	if n := count(member, `SELECT count(*) FROM work_item WHERE id = '`+ctrCase2ID+`'::uuid`); n != 1 {
-		t.Fatalf("the member sees %d of the case, want 1 (the check is meaningless otherwise)", n)
-	}
-	if n := count(member, `SELECT count(*) FROM case_tag_automation`); n != 0 {
-		t.Errorf("a customer session reads %d case_tag_automation rows", n)
-	}
-	internal := repository.WithCallerIdentity(context.Background(), repository.SearchScope{Unrestricted: true})
-	if n := count(internal, `SELECT count(*) FROM case_tag_automation WHERE case_id = '`+ctrCase2ID+`'::uuid`); n != 1 {
-		t.Errorf("an internal session reads %d rows, want 1", n)
-	}
-	// And it cannot write one.
-	if err := scoped.InTx(member, func(tx pgx.Tx) error {
-		_, err := tx.Exec(member, `INSERT INTO case_tag_automation (case_id, tag_label) VALUES ($1::uuid, 'x')`, ctrCase3ID)
-		return err
-	}); err == nil || !strings.Contains(err.Error(), "row-level security") {
-		t.Errorf("a customer session inserted a record: %v", err)
-	}
 }
 
 // A Feature Request (category Type/Feature, no priority) has no SLA clock, yet it is

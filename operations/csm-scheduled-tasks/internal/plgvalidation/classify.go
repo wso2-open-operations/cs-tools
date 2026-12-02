@@ -38,10 +38,11 @@ var validClassifications = map[string]bool{"CORPORATE": true, "PERSONAL": true, 
 // maxReplyBytes caps a Directory or AI service reply.
 const maxReplyBytes = 1 << 20
 
-// Directory reads a Cloud user's email. The email is personal data: never
-// stored, logged or put in errors.
+// Directory reads a Cloud user's email from the Cloud of the organisation's region
+// (empty or unknown: the default one). The email is personal data: never stored,
+// logged or put in errors.
 type Directory interface {
-	UserEmail(ctx context.Context, userID string) (string, error)
+	UserEmail(ctx context.Context, region, userID string) (string, error)
 }
 
 // DomainClassifier classifies an email domain (the CSM AI service).
@@ -81,6 +82,28 @@ func (c *DirectoryClient) UserEmail(ctx context.Context, userID string) (string,
 		return "", fmt.Errorf("cloud directory: %w", err)
 	}
 	return out.Email, nil
+}
+
+// RegionalDirectory sends each lookup to the Cloud Directory of the owner's region:
+// the one configured for it, else the default (US) one.
+type RegionalDirectory struct {
+	byRegion map[string]*DirectoryClient
+	fallback *DirectoryClient
+}
+
+// NewRegionalDirectory returns a Directory over the per-region clients (keys in
+// lower case, e.g. "eu"); a region with none, or no region, uses fallback.
+func NewRegionalDirectory(fallback *DirectoryClient, byRegion map[string]*DirectoryClient) *RegionalDirectory {
+	return &RegionalDirectory{byRegion: byRegion, fallback: fallback}
+}
+
+// UserEmail returns the user's email from the region's Directory.
+func (d *RegionalDirectory) UserEmail(ctx context.Context, region, userID string) (string, error) {
+	client := d.byRegion[strings.ToLower(strings.TrimSpace(region))]
+	if client == nil {
+		client = d.fallback
+	}
+	return client.UserEmail(ctx, userID)
 }
 
 // AIClient calls the CSM AI service.

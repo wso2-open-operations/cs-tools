@@ -34,6 +34,7 @@ const NONE = {
   canUseSecurityCenter: false,
   canViewSecurityReportCases: false,
   canUsePlg: false,
+  canViewPlgOverview: false,
   canManagePlaybooks: false,
   canCreateAnnouncement: false,
   canUpdateDeleteAnyComment: false,
@@ -80,6 +81,8 @@ describe("getPortalAccess", () => {
       // PermViewSecurityReportCases (access.go) holds viewer too, unlike
       // canUseSecurityCenter above -- see that flag's own doc comment.
       canViewSecurityReportCases: true,
+      // Every PermView holder may read the PLG Overview.
+      canViewPlgOverview: true,
       // A viewer who is not also a CS engineer/admin finds Customer Health
       // under Customers in the sidebar.
       showCustomerHealthUnderCustomers: true,
@@ -122,22 +125,24 @@ describe("getPortalAccess", () => {
   });
 
   it("each specialised role adds only its own ability", () => {
-    expect(getPortalAccess(["escalator"])).toEqual({ ...NONE, hasAnyRole: true, canEscalate: true });
+    expect(getPortalAccess(["escalator"])).toEqual({ ...NONE, hasAnyRole: true, canEscalate: true, canViewPlgOverview: true });
     expect(getPortalAccess(["attachment_downloader"])).toEqual({
       ...NONE,
       hasAnyRole: true,
       canDownloadAttachment: true,
+      canViewPlgOverview: true,
     });
   });
 
   it("the feature roles are view-only for these controls", () => {
-    expect(getPortalAccess(["dashboard_designer"])).toEqual({ ...NONE, hasAnyRole: true });
+    expect(getPortalAccess(["dashboard_designer"])).toEqual({ ...NONE, hasAnyRole: true, canViewPlgOverview: true });
     // usage_metrics_viewer is view-only for everything EXCEPT the one section
     // it names -- see the dedicated canViewUsageMetrics describe block below.
     expect(getPortalAccess(["usage_metrics_viewer"])).toEqual({
       ...NONE,
       hasAnyRole: true,
       canViewUsageMetrics: true,
+      canViewPlgOverview: true,
     });
   });
 
@@ -148,6 +153,7 @@ describe("getPortalAccess", () => {
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canViewWorkItemsStaffView: true,
+      canViewPlgOverview: true,
     });
   });
 
@@ -163,6 +169,7 @@ describe("getPortalAccess", () => {
       canUseSecurityCenter: true,
       canViewSecurityReportCases: true,
       canUsePlg: true,
+      canViewPlgOverview: true,
       // Full access grants canViewCustomerHealth and canViewUsageMetrics too,
       // but neither role holds the viewer role itself, so isSplAudience stays
       // false for both.
@@ -221,7 +228,7 @@ describe("getPortalAccess", () => {
     });
   });
 
-  it("PLG is narrower than view -- the view-only roles are shut out entirely", () => {
+  it("PLG is narrower than view -- the view-only roles get the Overview and nothing else of PLG", () => {
     for (const role of [
       "viewer",
       "escalator",
@@ -229,10 +236,17 @@ describe("getPortalAccess", () => {
       "usage_metrics_viewer",
       "timecard_approver",
       "dashboard_designer",
+      "security_team",
     ]) {
+      expect(getPortalAccess([role]).canViewPlgOverview).toBe(true);
       expect(getPortalAccess([role]).canUsePlg).toBe(false);
       expect(getPortalAccess([role]).canManagePlaybooks).toBe(false);
     }
+    // Roles that grant no read access at all (a narrow write, a catalogue or onboarding role) see nothing of PLG.
+    for (const role of ["worknote_creator", "announcement_creator", "comment_updater", "onboarding_lead", "product_catalog_manager"]) {
+      expect(getPortalAccess([role]).canViewPlgOverview).toBe(false);
+    }
+    expect(getPortalAccess(undefined).canViewPlgOverview).toBe(false);
     expect(getPortalAccess(["cs_engineer"]).canUsePlg).toBe(true);
     expect(getPortalAccess(["admin"]).canUsePlg).toBe(true);
   });
@@ -492,6 +506,7 @@ describe("getPortalAccess", () => {
       canViewCustomerHealth: true,
       showCustomerHealthUnderCustomers: true,
       canViewSecurityReportCases: true,
+      canViewPlgOverview: true,
     });
   });
 
@@ -921,6 +936,7 @@ describe("getPortalAccess", () => {
         canUseSecurityCenter: true,
         canViewSecurityReportCases: true,
         canViewSlaTab: true,
+        canViewPlgOverview: true,
       });
     });
 

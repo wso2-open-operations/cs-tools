@@ -783,16 +783,10 @@ func applyBoardSync(ctx context.Context, tx pgx.Tx, workItemID string, b BoardSy
 		} else if seen {
 			continue
 		}
-		toStatus, err := ResolveBoardStatus(ctx, tx, to)
-		if err != nil {
-			return events, false, err
-		}
+		toStatus := ResolveBoardStatus(to)
 		var from *string
 		if prev := strings.TrimSpace(ch.FromRaw); prev != "" {
-			fromStatus, err := ResolveBoardStatus(ctx, tx, prev)
-			if err != nil {
-				return events, false, err
-			}
+			fromStatus := ResolveBoardStatus(prev)
 			from = &fromStatus.Status
 		}
 		inserted, err := InsertStatusEvent(ctx, tx, StatusEventInput{
@@ -820,10 +814,7 @@ func applyBoardSync(ctx context.Context, tx pgx.Tx, workItemID string, b BoardSy
 	if !differs {
 		return events, false, nil
 	}
-	mapped, err := ResolveBoardStatus(ctx, tx, current)
-	if err != nil {
-		return events, false, err
-	}
+	mapped := ResolveBoardStatus(current)
 	if b.Synthetic {
 		var latest *string
 		err := tx.QueryRow(ctx, `

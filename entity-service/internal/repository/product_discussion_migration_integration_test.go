@@ -41,7 +41,7 @@ import (
 
 var productDiscussionNewTables = []string{
 	"product_discussion", "github_issue_link", "work_item_link", "work_item_status_event",
-	"board_status_map", "work_item_creation_request",
+	"work_item_creation_request",
 }
 
 func pdTx(t *testing.T) (context.Context, pgx.Tx) {
@@ -223,40 +223,6 @@ func TestProductDiscussionUniqueConstraints(t *testing.T) {
 	pdExpectUnique(t, ctx, tx, "work_item_creation_request_case_key", cr, cs, "key-1")
 	pdExec(t, ctx, tx, cr, cs, "key-2")
 	pdExec(t, ctx, tx, cr, cs2, "key-1")
-}
-
-func TestProductDiscussionBoardStatusMapSeed(t *testing.T) {
-	ctx, tx := pdTx(t)
-	type row struct {
-		normalized, waitsOn string
-		accrues, terminal   bool
-	}
-	want := map[string]row{
-		"  open ":     {"OPEN", "PRODUCT_TEAM", true, false},
-		"IN PROGRESS": {"IN_PROGRESS", "PRODUCT_TEAM", true, false},
-		"wow":         {"WAITING_ON_PRODUCT_TEAM", "PRODUCT_TEAM", true, false},
-		" Woc":        {"WAITING_ON_CS", "CS", false, false},
-		"RESOLVED  ":  {"RESOLVED", "NOBODY", false, true},
-		"reopened":    {"REOPENED", "PRODUCT_TEAM", true, false},
-	}
-	for raw, w := range want {
-		var g row
-		err := tx.QueryRow(ctx, `SELECT normalized_status, waits_on, accrues_sla, is_terminal
-			FROM board_status_map WHERE lower(btrim(raw_status)) = lower(btrim($1))`, raw).
-			Scan(&g.normalized, &g.waitsOn, &g.accrues, &g.terminal)
-		if err != nil {
-			t.Errorf("lookup %q: %v", raw, err)
-			continue
-		}
-		if g != w {
-			t.Errorf("lookup %q = %+v, want %+v", raw, g, w)
-		}
-	}
-	if n := pdScalar[int](t, ctx, tx, `SELECT count(*) FROM board_status_map WHERE accrues_sla = false AND NOT is_terminal`); n != 1 {
-		t.Errorf("%d non-terminal columns pause the SLA clock, want exactly 1 (WOC)", n)
-	}
-	pdExpectUnique(t, ctx, tx, "board_status_map_raw_status_key",
-		`INSERT INTO board_status_map (raw_status, normalized_status, waits_on, accrues_sla) VALUES (' WOW ', 'OTHER', 'CS', true)`)
 }
 
 // A comment on a product discussion must not reach GitHub: the issue link lives in

@@ -34,9 +34,9 @@ import (
 // work_item.github_* (migration 0206's trigger would push the comments of a work
 // item that has them to a customer repository).
 //
-// InsertStatusEvent and ResolveBoardStatus take the caller's
-// transaction and carry no webhook assumptions (source and dedupe key are
-// arguments), so reconciliation and backfill reuse them with their own.
+// InsertStatusEvent takes the caller's transaction, and it and ResolveBoardStatus
+// carry no webhook assumptions (source and dedupe key are arguments), so
+// reconciliation and backfill reuse them with their own.
 
 // Statuses and sources of work_item_status_event (migration 0312_product_discussions.sql).
 const (
@@ -186,7 +186,7 @@ type BoardStatusOutcome struct {
 	Status  string
 }
 
-// BoardStatus is board_status_map's reading of a raw column name.
+// BoardStatus is the board status map's reading of a raw column name.
 type BoardStatus struct {
 	Status  string
 	WaitsOn string
@@ -537,22 +537,37 @@ func isNewestStatusEvent(ctx context.Context, tx pgx.Tx, workItemID string, at t
 	return newest, nil
 }
 
-// ResolveBoardStatus reads a raw board column through board_status_map (case
-// and surrounding spaces ignored). An unknown column is OTHER, waiting on the
-// product team, and Mapped is false.
-func ResolveBoardStatus(ctx context.Context, tx pgx.Tx, raw string) (BoardStatus, error) {
-	var b BoardStatus
-	err := tx.QueryRow(ctx, `
-		SELECT normalized_status, waits_on FROM board_status_map WHERE lower(btrim(raw_status)) = lower(btrim($1))`,
-		raw).Scan(&b.Status, &b.WaitsOn)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return BoardStatus{Status: StatusOther, WaitsOn: WaitsOnProductTeam}, nil
+// boardStatusEntry is one project board column the portal knows.
+type boardStatusEntry struct {
+	Raw        string
+	Status     string
+	WaitsOn    string
+	IsTerminal bool
+}
+
+// boardStatusMap is the one global map from a project board column, as GitHub spells it,
+// to the normalised status. A column that is not here is OTHER (ResolveBoardStatus).
+// Adding a column is a code change.
+var boardStatusMap = []boardStatusEntry{
+	{"Open", "OPEN", WaitsOnProductTeam, false},
+	{"In Progress", "IN_PROGRESS", WaitsOnProductTeam, false},
+	{"WOW", "WAITING_ON_PRODUCT_TEAM", WaitsOnProductTeam, false},
+	{"WOC", "WAITING_ON_CS", "CS", false},
+	{"Resolved", "RESOLVED", WaitsOnNobody, true},
+	{"Reopened", StatusReopened, WaitsOnProductTeam, false},
+}
+
+// ResolveBoardStatus reads a raw board column through boardStatusMap (case and
+// surrounding spaces ignored). An unknown column is OTHER, waiting on the product
+// team, and Mapped is false.
+func ResolveBoardStatus(raw string) BoardStatus {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	for _, e := range boardStatusMap {
+		if strings.ToLower(e.Raw) == key {
+			return BoardStatus{Status: e.Status, WaitsOn: e.WaitsOn, Mapped: true}
+		}
 	}
-	if err != nil {
-		return BoardStatus{}, fmt.Errorf("read board status map: %w", err)
-	}
-	b.Mapped = true
-	return b, nil
+	return BoardStatus{Status: StatusOther, WaitsOn: WaitsOnProductTeam}
 }
 
 // timelineBoardEventRecorded reports whether the move to raw at about at is
@@ -595,10 +610,7 @@ func (r *productDiscussionSyncRepo) RecordBoardStatus(ctx context.Context, p Boa
 		if err != nil {
 			return out, err
 		}
-		mapped, err := ResolveBoardStatus(ctx, tx, p.RawStatus)
-		if err != nil {
-			return out, err
-		}
+		mapped := ResolveBoardStatus(p.RawStatus)
 		out.Status = mapped.Status
 		// The newest board event already recorded (the GitHub close/reopen events carry
 		// no raw status), to tell an out-of-order delivery from a new move.

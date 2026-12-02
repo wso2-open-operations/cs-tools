@@ -33,12 +33,10 @@
 --   work_item_status_event       One row per status change, for the history and
 --                                for who-is-waiting-on-whom timings. dedupe_key
 --                                makes a replayed webhook or reconcile a no-op.
---   board_status_map             One global map from a project board column to
---                                the normalised status.
 --   work_item_creation_request   Idempotency for the create endpoint.
---   case_tag_automation          The case tags the system added by itself.
 --   github_command               The outbound command queue (write-back to GitHub).
 --   product_discussion_sync_state  Markers of what the sync already reported.
+--   product_discussion_sla_snapshot   Daily SLA snapshot of the open discussions (dashboard trend).
 --
 -- It also adds the PRODUCT_DISCUSSION number series, the
 -- sla_policy.applies_to tag with the default product discussion SLA policies,
@@ -102,7 +100,7 @@ CREATE TABLE IF NOT EXISTS github_issue_link (
     github_state         VARCHAR(10)  NOT NULL DEFAULT 'OPEN' CHECK (github_state IN ('OPEN', 'CLOSED')),
     state_reason         VARCHAR(50),
     -- The project board column as GitHub spells it, and the normalised status
-    -- it maps to (board_status_map). NULL: the issue is not on the board.
+    -- it maps to (the map is in code: repository.boardStatusMap). NULL: the issue is not on the board.
     board_status_raw     TEXT,
     board_status         VARCHAR(30)  CHECK (board_status IN
         ('OPEN', 'IN_PROGRESS', 'WAITING_ON_PRODUCT_TEAM', 'WAITING_ON_CS', 'REOPENED', 'RESOLVED', 'CLOSED', 'OTHER')),
@@ -178,33 +176,6 @@ CREATE TABLE IF NOT EXISTS work_item_status_event (
 CREATE INDEX IF NOT EXISTS idx_work_item_status_event_work_item_occurred
     ON work_item_status_event (work_item_id, occurred_on);
 
-CREATE TABLE IF NOT EXISTS board_status_map (
-    id                UUID        PRIMARY KEY DEFAULT uuidv7(),
-    raw_status        TEXT        NOT NULL CHECK (btrim(raw_status) <> ''),
-    normalized_status VARCHAR(30) NOT NULL CHECK (normalized_status IN
-        ('OPEN', 'IN_PROGRESS', 'WAITING_ON_PRODUCT_TEAM', 'WAITING_ON_CS', 'REOPENED', 'RESOLVED', 'CLOSED', 'OTHER')),
-    waits_on          VARCHAR(20) NOT NULL CHECK (waits_on IN ('CS', 'PRODUCT_TEAM', 'CUSTOMER', 'NOBODY')),
-    -- false: the clock stops while the issue sits in this column.
-    accrues_sla       BOOLEAN     NOT NULL,
-    is_terminal       BOOLEAN     NOT NULL DEFAULT false,
-    created_on        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_on        TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- Looked up by lower(btrim(raw_status)); a column name unknown to the map is
--- OTHER, and accrues, in code.
-CREATE UNIQUE INDEX IF NOT EXISTS board_status_map_raw_status_key
-    ON board_status_map (lower(btrim(raw_status)));
-
-INSERT INTO board_status_map (raw_status, normalized_status, waits_on, accrues_sla, is_terminal) VALUES
-    ('Open',        'OPEN',                    'PRODUCT_TEAM', true,  false),
-    ('In Progress', 'IN_PROGRESS',             'PRODUCT_TEAM', true,  false),
-    ('WOW',         'WAITING_ON_PRODUCT_TEAM', 'PRODUCT_TEAM', true,  false),
-    ('WOC',         'WAITING_ON_CS',           'CS',           false, false),
-    ('Resolved',    'RESOLVED',                'NOBODY',       false, true),
-    ('Reopened',    'REOPENED',                'PRODUCT_TEAM', true,  false)
-ON CONFLICT (lower(btrim(raw_status))) DO NOTHING;
-
 -- Idempotency for creating a product discussion. A repeated request with the same
 -- (case_id, idempotency_key) returns the first result; if GitHub succeeded but
 -- the database write did not, the retry finishes registration from the
@@ -242,20 +213,6 @@ CREATE TABLE IF NOT EXISTS work_item_creation_request (
 ALTER TABLE product_repo_mapping ADD COLUMN IF NOT EXISTS board_project_number INTEGER;
 ALTER TABLE product_repo_mapping ADD COLUMN IF NOT EXISTS is_internal BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE product_repo_mapping ADD COLUMN IF NOT EXISTS lead_emails TEXT[] NOT NULL DEFAULT '{}';
-
--- case_tag_automation: the case tags the system added by itself, so the system
--- never removes a tag a person added. One row per (case, tag label). The
--- s_dip rule (internal/service/product_discussion_case_tags.go) inserts a row when it
--- adds s_dip and deletes it when it removes the tag; a tag already on the case
--- when the rule wants it is left unrecorded and stays manual. The row is only
--- the system's claim: the rule also reads the case's current tags, so a row
--- left behind by a person removing the tag is harmless.
-CREATE TABLE IF NOT EXISTS case_tag_automation (
-    case_id   UUID        NOT NULL REFERENCES work_item(id) ON DELETE CASCADE,
-    tag_label TEXT        NOT NULL CHECK (btrim(tag_label) <> ''),
-    added_on  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (case_id, tag_label)
-);
 
 -- github_command: the outbound command queue (write-back).
 --
@@ -390,7 +347,7 @@ WHERE NOT EXISTS (
 
 -- Audit (see 0295, 0297): product_discussion as the other work item type tables, and
 -- work_item_link, every column recorded. The sync tables (github_issue_link,
--- work_item_status_event, work_item_creation_request, board_status_map) are
+-- work_item_status_event, work_item_creation_request) are
 -- rewritten by every GitHub sync pass and are not audited.
 --
 -- A table is registered only when it has no audit_config row yet, so a
@@ -427,7 +384,7 @@ DECLARE
 BEGIN
     FOREACH t IN ARRAY ARRAY[
         'github_issue_link', 'work_item_status_event',
-        'work_item_creation_request', 'board_status_map',
+        'work_item_creation_request',
         'product_discussion_sync_state', 'github_command'
     ] LOOP
         IF to_regclass(format('%I.%I', current_schema(), t)) IS NOT NULL
@@ -439,23 +396,44 @@ BEGIN
     END LOOP;
 END $$;
 
--- case_tag_automation is not audited: the row is the rule's bookkeeping; the tag
--- change itself is on work_item_tag and the rule writes a work note for each one.
--- Recorded as excluded so the new-table warning (0295) does not name it.
-DO $$
-BEGIN
-    IF to_regclass(format('%I.%I', current_schema(), 'case_tag_automation')) IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM audit_config
-                        WHERE schema_name = current_schema() AND table_name = 'case_tag_automation') THEN
-        PERFORM exclude_from_audit(current_schema(), 'case_tag_automation',
-            'the s_dip rule''s record of its own tag adds; tag changes are on work_item_tag and in a work note');
-    END IF;
-END $$;
-
 -- One GitHub comment belongs to one command: two commands with the same text must
 -- never both claim the comment one of them posted.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_github_command_github_comment_id
     ON github_command (github_comment_id)
     WHERE github_comment_id IS NOT NULL;
+
+-- Daily SLA snapshot of the open product discussions: the history behind the
+-- product-lead dashboard's trend and sparklines. One row per open discussion per
+-- Asia/Kolkata calendar day, written by POST /product-work-items/sla-snapshots and
+-- pruned by the same route (400 days). The product is not stored: it is resolved at
+-- read time from the discussion's current link. status is the effective state (the
+-- normalised board status, with a GitHub reopen applied). priority is the stored priority;
+-- whether it is a tier is decided at read time. The bucket names are the dashboard's
+-- (violated, atRisk, onTrack, paused, finished, none).
+--
+-- The primary key starts with snapshot_date, so it also serves the date-range reads.
+CREATE TABLE IF NOT EXISTS product_discussion_sla_snapshot (
+    snapshot_date          date        NOT NULL,
+    work_item_id           uuid        NOT NULL REFERENCES work_item(id) ON DELETE CASCADE,
+    priority               text,
+    status                 text,
+    waits_on               text        NOT NULL DEFAULT '',
+    acknowledgement_bucket text        NOT NULL,
+    resolution_bucket      text        NOT NULL,
+    on_product_side        boolean     NOT NULL,
+    created_on             timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (snapshot_date, work_item_id)
+);
+
+-- Not audited: the rows are a derived daily record, rewritten by every snapshot run and
+-- pruned by age; the facts they summarise are audited on their own tables.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM audit_config
+                    WHERE schema_name = current_schema() AND table_name = 'product_discussion_sla_snapshot') THEN
+        PERFORM exclude_from_audit(current_schema(), 'product_discussion_sla_snapshot',
+            'derived daily record rewritten by every snapshot run and pruned by age; the underlying facts are audited on their own tables');
+    END IF;
+END $$;
 
 SELECT set_config('app.is_internal', '', false);

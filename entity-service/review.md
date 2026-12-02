@@ -59,6 +59,11 @@ failure class turns up during review that isn't on this list, add it here in the
       equivalent default) rather than silently becoming `""` for "unset" and a real empty string
       both — don't collapse "absent" and "empty" unless the field already doesn't need to tell
       them apart.
+- [ ] A column added to a shared column-list constant (`knowledgeBaseColumns` and the like) has a
+      matching destination added to **every** `Scan` that reads that list, the `RETURNING` scans
+      of the INSERT/UPDATE paths included, not only the list query — pgx rejects a count mismatch,
+      so the write commits and the call still returns an error (and a retried create inserts a
+      second row). Caught in review on the knowledge base public-flag change.
 
 ## Joins
 

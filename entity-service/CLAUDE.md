@@ -12049,6 +12049,24 @@ The other old-style KB pairs (`000020`–`000027`) are the same trap and are **n
 touched here; `000027_replace_kb_tables_with_real_schema.down.sql` drops
 `knowledge_article` and `knowledge_base`. They need their own change.
 
+## Knowledge bases have a public flag the public Knowledge Portal filters on
+
+`knowledge_base.is_public` (`BOOLEAN NOT NULL DEFAULT false`) marks a knowledge base the public
+Knowledge Portal (`apps/knowledge-portal`) may serve; every base is private until an operator sets
+it. The column is not created by this repo's migrations: it already exists in the shared staging and
+production databases, so a database built from this repo's `migrations/` alone needs it added by
+hand (`ALTER TABLE knowledge_base ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false`)
+before the knowledge base reads work. It is returned as `isPublic` on every knowledge base read. `GET /knowledge-bases?publicOnly=true`
+returns only active public bases (`true`/`false`/absent only, once; anything else is a 400), and
+`publicOnly: true` in the `POST /kb-articles/search` body restricts to published articles of those
+bases whatever `states` says. The CSM Portal never sends either and sees every base as before.
+
+The portal sends the list filter as a **query parameter, never a body field**: request bodies are
+decoded strictly here, so a body field an older build does not know fails the whole call with 400,
+which is exactly what happened when a portal build carrying `publicOnly` in the search body ran
+against an entity-service without it, and every active base, internal ones included, was listed.
+Keep a new portal-facing filter on the list route a query parameter for the same reason.
+
 ## Case feedback silently 404'd on the Postgres data source instead of a documented 503
 
 Reported live: a case's Activity timeline always showed "Could not load Case
@@ -12639,7 +12657,9 @@ Spec: `docs/requirements/product-led-growth.md`. Routes are wired in `internal/s
 
 - **Access.** Every `/plg/*` route requires an internal caller: `registerPLGRoutesWith` guards each with `internalOnly` unless it is registered `serviceOnly`, so a new route is guarded by default (pinned by `TestEveryPlgRouteRequiresAnInternalCaller`). `POST /plg/registrations/ingest`, `POST /plg/ingest-failures`, `POST /plg/registrations/validation-queue` and `PUT /plg/pairings/{id}/registration-validation` are `serviceOnly` (a user token gets 403). `POST /plg/organizations/identities` is `internalOnly`, not `serviceOnly`: the portal backend forwards the user's id token on the reveal flow. A failed ingest registration returns a fixed message to the caller (validation errors stay readable); the detail is only in the server log, by company id.
 - **An organisation is id-only** (keyed on its company id, no name or email stored) when it registers through a Cloud signup (`initiatingProduct` present), under a `CLOUD_PLATFORM` product, or when the feed carries neither a name nor an email (`plg_ingest_repo.go`, `idOnly`). Migration 0280 maps `api-platform`/`integration-platform`/`identity-platform` to products still marked `identity_source = 'MOESIF'`, so the product's `identity_source` is not the signal: `registered_user IS NULL` / `organization_name IS NULL` is. The `organizationName` / `registeredEmail` filters match only named rows; the free-text `query` matches the company id. A later Moesif event with a name and email for the same company names that same row. `plg_organization_v.fields_inherited` is false for an id-only organisation (migration 0309).
-- **Validation values.** `value_source` is `MANUAL` (an engineer) or `VALIDATION` (the job). Apply never overwrites a `MANUAL` value and skips it with reason `MANUAL`; it abandons the pairing only when the job sent `abandon` with its own `EXCLUDED` eligibility outcome, the run is open and the close task is not engineer-set.
+- **Product activation.** A registration sent with `existingOrganizationOnly` adds its product to an organisation already stored under that company id and never creates one (a console event is not the organisation's registration, so its entry product would be wrong); an unknown company is answered `skipped` (counted accepted, nothing stored), and a product that already has its pairing is answered `unchanged` with **no write at all** (not even `updated_at`), so an activation is done once. An activation that appears to precede the organisation's registration (clock skew, or the event arriving first) is moved forward: to 1 ms after the earliest existing pairing (the entry product's, which can be later than the organisation's own registration), so the console product is never the entry product; or, for an organisation registered with no platform (no pairing yet), exactly to the organisation's registration, where the activation is its first pairing and so becomes its entry product. Either way `created_on` never moves back. `skipped`/`FAILED` results carry no `organizationId` (and a Cloud organisation no `personEmail`) rather than an empty string. `activationTrialDays` limits it to the trial: an event later than the organisation's registration (`plg_organization.created_on`) plus that many days is answered `expired` and stores nothing (after the trial access is read-only, so a console visit is not an activation). The sync's activation step uses it.
+- **Validation queue reach.** A pairing is queued when it was registered, **or recorded**, after the cutoff (`op.registered_on >= $2 OR op.created_at >= $2`): a product activation is registered at its console visit, which can be days old when the row is first stored, and would otherwise never be validated. An effective classification that the same request clears (a value entry with no value field) is treated as none, so an exclusion cannot stand on the old stored one.
+- **Validation values.** `value_source` is `MANUAL` (an engineer) or `VALIDATION` (the job). Apply never overwrites a `MANUAL` value and skips it with reason `MANUAL`; it abandons the pairing only when the job sent `abandon` with its own `EXCLUDED` eligibility outcome, the run is open and the close task is not engineer-set. **Promotion** is the same shape for the other outcome: `promote` with its own `ELIGIBLE` outcome closes the run and moves the pairing from REGISTRATION to PLG_CS_ELIGIBLE with a history row (`leaveRegistration`, shared with the abandon), and it leaves the validation queue; it is withdrawn (`stale`, nothing written) when the classification the run will hold is INTERNAL or DISPOSABLE, never combined with `abandon`, and refused with 400 unless the values carry `ELIGIBLE`. The validation queue item and the identities read (`POST /plg/organizations/identities`) carry the organisation's signup **region** (`organizationRegionSQL`: the earliest registration that has one, lower-cased), which picks the Cloud endpoint for the owner's email.
 - **Registration run.** A pairing has one attached registration run; if it ever had more, every reader (validation queue and apply, analytics, the organisation page) takes the oldest, via `registrationRunOrder`, the run the job writes to.
 - **Counting.** Each organisation is counted once, under its entry (earliest) registration (`entryRegistrationOnly`). The Overview registration trend is a daily, zero-filled "Choreo Cloud Registrations" total (first series) plus one line per region: the 5 busiest in the period, lower-cased, the rest as `OTHER (region)`. Only registrations with a region are counted, so the total is the sum of the region lines.
 - **Region.** A signup's region (Moesif `metadata.region`) is `plg_registration_metadata.region`, handled exactly like `preferred_language` (same cleaning and length cap, kept once known); the dashboard's `registrationsByRegion` counts entry registrations by it (a registration with no region is left out; busiest 10 and `OTHER`; a region literally named "other" is listed as `OTHER (region)`, so it never shares a label with the remainder).
@@ -12843,13 +12863,12 @@ clause is untouched. The ServiceNow service cannot ask upstream to omit it, so i
 
 ## Product discussions (internal GitHub issues raised from a case)
 
-Work item type `PRODUCT_DISCUSSION` (number series `PD`, migrations 0311, 0312, 0313, 100030 and 100031): an
+Work item type `PRODUCT_DISCUSSION` (number series `PD`, migrations 0311, 0312 and 100030): an
 issue in a product team's internal repository, raised from a support case. **Thin mirror: no GitHub content is stored** (no
 issue body, no comment; the title and metadata only). Tables:
 `product_discussion` (extension), `github_issue_link` (the GitHub side, one row per GitHub-backed
 work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one active per (issue, case) pair since 0312, so an issue can affect many cases),
 `work_item_status_event` (status history, `dedupe_key` unique),
-`board_status_map` (one global map of board column → normalised status) and
 `work_item_creation_request` (idempotency of the create endpoint).
 
 - **Internal only.** Every new table is internal-only under RLS. Product discussions copy the
@@ -12981,7 +13000,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   A database error while looking the link up is returned (500, a failed delivery), no longer "not linked". `projects_v2_item` edited with `field_name == "Status"` is applied only when
   `changes.field_value.project_number` (the payload carries it) is the `board_project_number` of a
   `product_repo_mapping` row for the link's repository (and the payload's organisation is the link's owner):
-  raw name -> `board_status_map` (OTHER when unknown), `board_status_*` and `board_item_id` (the numeric item id)
+  raw name -> the board status map, a constant in code (`repository.boardStatusMap`, `ResolveBoardStatus`; a column not in it is OTHER, and adding a column is a code change), `board_status_*` and `board_item_id` (the numeric item id)
   on the link, and an event (source WEBHOOK, dedupe key = delivery id, `occurred_on` = the item's `updated_at`,
   from = the link's previous board status); an older move is kept as history without moving the link. Item
   `created` carries no project number, so it records the item only for a project node id a Status edit already
@@ -13235,13 +13254,13 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   (`internalOnly`) and `POST /product-work-items/sla-snapshots` (`serviceOnly`; csm-scheduled-tasks, once a day).
   Every definition is in `service/product_lead_dashboard.go` (`leadModel`, pure: `now` is passed in), fed by the phase 4
   loader plus the RESPONSE clock, `github_updated_on` and `board_status_raw`, and by `repository/product_lead_dashboard_repo.go`
-  (tier policies, `board_status_map`, the snapshot table). Two clocks always: acknowledgement (RESPONSE) and resolution; a
+  (tier policies, the board status map constant `repository.boardStatusMap`, the snapshot table). Two clocks always: acknowledgement (RESPONSE) and resolution; a
   discussion's bucket per clock is violated, atRisk, onTrack, paused, finished or none, and the six partition the open set.
   **No priority is named in Go:** the tiers are the `priority=X` equality terms of the active `PRODUCT_DISCUSSION`
   `sla_policy.start_condition` rows (read with `internal/slacondition`), natural order; a stored priority that is not a tier
   reads as null. A new tier is new policy rows, nothing else. `products` filters all but `byProduct`/`volume`/`options`,
   `priorities` all but `byPriority`/`options`; a count on the overview equals `total` of the matching `/items` call.
-  `product_discussion_sla_snapshot` (migration 0313, RLS 100031, not audited) holds one row per open discussion per
+  `product_discussion_sla_snapshot` (migration 0312, RLS 100030, not audited) holds one row per open discussion per
   Asia/Kolkata day (`status` is the effective state: reopen applied, OPEN when off the board); the write replaces the day
   (`?date=` today or yesterday only, so a run just after midnight can still label its own day; the state is always live) and
   prunes rows older than 400 days from today. `options.statuses` is built in code (OPEN, REOPENED, the non-terminal map
@@ -13257,9 +13276,8 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   makes a card still on RESOLVED/CLOSED open again, as the SLA engine reads it; not on a board = open). The rule runs
   after a create (once the request is COMPLETED), a link and an unlink, a webhook state change, deleted or transferred
   delivery, and every reconcile visit, under a per-case advisory lock, and never fails the
-  request. **It only removes an `s_dip` it added itself**: the add is recorded in `case_tag_automation` (migration
-  0312, internal-only RLS 100030, excluded from the audit log) and every attachment must have `created_by` =
-  `product-discussion-case-tags`; a tag a person added (before, or re-added after removing the system's) is never removed.
+  request. **It only removes an `s_dip` when every attachment of the tag on the case was created by the rule's own actor**
+  (`work_item_tag.created_by` = `product-discussion-case-tags`); a tag a person attached, or re-attached after removing it, is manual and is never removed.
   A case with no product-discussion link is never touched; `patch` is never removed. Each automatic change writes a work
   note. Tags go through `CaseService.AddCaseTagAs` / `RemoveCaseTagAs` (the latter is `RemoveCaseTag` with an explicit
   actor, for callers with no user token). Known limits: the lock transaction holds a pooled connection while the tag
