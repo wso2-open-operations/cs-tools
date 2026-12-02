@@ -16,9 +16,11 @@
  * under the License.
  */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import type { SmeGitIssueAlerts, SmeGitIssueTeam } from "../utils/smeGitIssueAlerts";
 
 const put = vi.fn();
@@ -31,9 +33,19 @@ let data: SmeGitIssueAlerts | undefined;
 let queryError: Error | null;
 let putError: Error | null;
 let searchError: Error | null;
+let searchData: { id: string; firstName: string; lastName: string; email: string }[] | undefined;
+const apiGet = vi.fn();
+const apiPut = vi.fn();
 
-vi.mock("../api/useSmeGitIssueAlerts", () => {
+vi.mock("@api/backend/client", () => ({
+  useBackendApi: () => ({ get: apiGet, put: apiPut, del: vi.fn() }),
+}));
+vi.mock("../api/useSmeGitIssueAlerts", async () => {
+  const { useState } = await import("react");
+  const actual = await vi.importActual<typeof import("../api/useSmeGitIssueAlerts")>("../api/useSmeGitIssueAlerts");
   return {
+    realUseGet: actual.useGetSmeGitIssueAlerts,
+    realUsePutSettings: actual.usePutSmeSettings,
     useGetSmeGitIssueAlerts: () => ({
       isLoading: false,
       isFetching: false,
@@ -44,13 +56,21 @@ vi.mock("../api/useSmeGitIssueAlerts", () => {
     }),
     usePutSmeLead: () => ({ mutate: put, isPending: false, error: null }),
     useDeleteSmeLead: () => ({ mutate: del, isPending: false, error: null }),
-    usePutSmeSettings: () => ({
-      mutate: putSettings,
-      reset: putReset,
-      isPending: false,
-      isSuccess: false,
-      error: putError,
-    }),
+    // Per-instance pending state, as the real mutation has: a save stays pending
+    // for the instance that made it.
+    usePutSmeSettings: () => {
+      const [pending, setPending] = useState(false);
+      return {
+        mutate: (body: unknown) => {
+          putSettings(body);
+          setPending(true);
+        },
+        reset: putReset,
+        isPending: pending,
+        isSuccess: false,
+        error: putError,
+      };
+    },
   };
 });
 vi.mock("@api/useSearchUsersByName", () => ({
@@ -60,7 +80,7 @@ vi.mock("@api/useSearchUsersByName", () => ({
     isError: !!searchError,
     error: searchError,
     refetch: searchRefetch,
-    data: searchError ? undefined : q.length >= 2 ? [{ id: "u-9", firstName: "Anjana", lastName: "P", email: "anjana@example.com" }] : [],
+    data: searchError ? undefined : q.length >= 2 ? searchData : [],
   }),
 }));
 
@@ -95,6 +115,9 @@ beforeEach(() => {
   queryError = null;
   putError = null;
   searchError = null;
+  searchData = [{ id: "u-9", firstName: "Anjana", lastName: "P", email: "anjana@example.com" }];
+  apiGet.mockReset();
+  apiPut.mockReset();
   data = {
     teams: [iam, integration],
     settings: { enabled: true, channel: "both", initialWaitMinutes: 10, intervalMinutes: 10, rounds: 3 },
@@ -203,9 +226,11 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
   it("says only a closed issue stops the calls, not a closed case", () => {
     render(<SmeGitIssueAlertsPanel />);
     expect(screen.getByText(/or the issue is closed\./)).toBeInTheDocument();
+    expect(screen.getByText(/This needs the service's GitHub check to be set up; without it, every round is called\./)).toBeInTheDocument();
     expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(screen.getByText(/or the issue is closed\. GitHub is checked every minute\./)).toBeInTheDocument();
+    expect(screen.getByText(/without it, every round is called\./)).toBeInTheDocument();
     expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
   });
 
@@ -332,8 +357,9 @@ describe("SmeGitIssueAlertsPanel Settings draft", () => {
     expect(putSettings.mock.calls[0][0]).not.toHaveProperty("expectedUpdatedOn");
   });
 
-  it("shows a 409's message with Reload, and Reload resets the draft", () => {
+  it("keeps the draft, the 409 message and Reload when the reload fails", async () => {
     putError = Object.assign(new Error("Settings were changed by Hasini at 10:05."), { status: 409 });
+    refetch.mockResolvedValue({ isSuccess: false, isError: true });
     render(<SmeGitIssueAlertsPanel />);
     settingsTab();
     fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
@@ -341,9 +367,45 @@ describe("SmeGitIssueAlertsPanel Settings draft", () => {
     expect(putReset).not.toHaveBeenCalled(); // an edit does not hide a conflict
     expect(screen.getByLabelText(/Call again every/)).toHaveValue(15);
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
-    expect(refetch).toHaveBeenCalled();
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(screen.getByLabelText(/Call again every/)).toHaveValue(15);
+    expect(screen.getByRole("alert")).toHaveTextContent("Settings were changed by Hasini at 10:05.");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(putReset).not.toHaveBeenCalled();
+  });
+
+  it("resets the draft and the conflict once a reload succeeds", async () => {
+    putError = Object.assign(new Error("Settings were changed by Hasini at 10:05."), { status: 409 });
+    refetch.mockImplementation(async () => {
+      data = { ...data!, settings: saved({ intervalMinutes: 20, updatedOn: "2026-12-01T11:00:00.5Z" }) };
+      return { isSuccess: true, isError: false };
+    });
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(screen.getByLabelText(/Call again every/)).toHaveValue(20));
     expect(putReset).toHaveBeenCalled();
-    expect(screen.getByLabelText(/Call again every/)).toHaveValue(10);
+  });
+
+  it("disables every setting and Discard while a save is in flight, and keeps Save off after switching views", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenCalledTimes(1);
+    const locked = () => {
+      for (const r of screen.getAllByRole("radio")) expect(r).toBeDisabled();
+      for (const n of screen.getAllByRole("spinbutton")) expect(n).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    };
+    locked();
+    chainTab();
+    settingsTab();
+    locked(); // the pending save belongs to the panel, not to the Settings view
+    expect(putSettings).toHaveBeenCalledTimes(1);
   });
 
   it("offers no Reload for an ordinary save failure, and clears it on the next edit", () => {
@@ -367,5 +429,55 @@ describe("SmeGitIssueAlertsPanel person search", () => {
     expect(within(form).queryByText("Nobody found")).not.toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Retry" }));
     expect(searchRefetch).toHaveBeenCalled();
+  });
+
+  it("says nobody is left when every person found is already a lead", () => {
+    searchData = [{ id: "u-1", firstName: "Hasini", lastName: "", email: "hasini@example.com" }];
+    render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(screen.getAllByRole("button", { name: "+ Add SME lead" })[1]);
+    const form = screen.getByRole("group", { name: "Add a Integration SME lead" });
+    fireEvent.change(within(form).getByLabelText("Person"), { target: { value: "has" } });
+    expect(within(form).getByText("Nobody found who is not already a lead")).toBeInTheDocument();
+    expect(within(form).queryByRole("button", { name: /Hasini/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("useSmeGitIssueAlerts hooks", () => {
+  const wrapper = (qc: QueryClient) =>
+    function W({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    };
+  const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  it("treats a null response (a 404) as a load error, and an empty team list as valid", async () => {
+    const { realUseGet } = (await import("../api/useSmeGitIssueAlerts")) as unknown as {
+      realUseGet: typeof import("../api/useSmeGitIssueAlerts").useGetSmeGitIssueAlerts;
+    };
+    apiGet.mockResolvedValueOnce(null);
+    const bad = renderHook(() => realUseGet(), { wrapper: wrapper(client()) });
+    await waitFor(() => expect(bad.result.current.isError).toBe(true));
+    expect(bad.result.current.data).toBeUndefined();
+
+    apiGet.mockResolvedValueOnce({ teams: [], settings: saved(), canEdit: true });
+    const ok = renderHook(() => realUseGet(), { wrapper: wrapper(client()) });
+    await waitFor(() => expect(ok.result.current.isSuccess).toBe(true));
+    expect(ok.result.current.data?.teams).toEqual([]);
+  });
+
+  it("writes the saved settings into the cache even when the refetch fails", async () => {
+    const { realUseGet, realUsePutSettings } = (await import("../api/useSmeGitIssueAlerts")) as unknown as {
+      realUseGet: typeof import("../api/useSmeGitIssueAlerts").useGetSmeGitIssueAlerts;
+      realUsePutSettings: typeof import("../api/useSmeGitIssueAlerts").usePutSmeSettings;
+    };
+    const NEW = "2026-12-01T12:00:00.9Z";
+    apiGet.mockResolvedValueOnce({ teams: [iam], settings: saved(), canEdit: true });
+    apiGet.mockRejectedValue(new Error("refetch failed"));
+    apiPut.mockResolvedValueOnce(saved({ intervalMinutes: 15, updatedOn: NEW }));
+    const h = renderHook(() => ({ get: realUseGet(), put: realUsePutSettings() }), { wrapper: wrapper(client()) });
+    await waitFor(() => expect(h.result.current.get.isSuccess).toBe(true));
+    h.result.current.put.mutate({ enabled: true, channel: "both", initialWaitMinutes: 10, intervalMinutes: 15, rounds: 3, expectedUpdatedOn: SAVED });
+    await waitFor(() => expect(h.result.current.put.isSuccess).toBe(true));
+    expect(h.result.current.get.data?.settings).toMatchObject({ intervalMinutes: 15, updatedOn: NEW });
+    expect(h.result.current.get.data?.teams).toEqual([iam]);
   });
 });

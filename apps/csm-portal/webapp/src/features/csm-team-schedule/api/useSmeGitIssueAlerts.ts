@@ -44,16 +44,19 @@ export function useGetSmeGitIssueAlerts(enabled = true): UseQueryResult<SmeGitIs
     queryKey: KEY,
     queryFn: async () => {
       const res = await api.get<SmeGitIssueAlerts>(BASE);
+      // A null body (the client's answer to a 404) is a failed load, not an
+      // empty configuration; a real answer with `teams: []` is the valid empty state.
+      if (res == null) throw new Error("The SME alert chain was not found.");
       return {
-        teams: res?.teams ?? [],
-        settings: res?.settings ?? {
+        teams: res.teams ?? [],
+        settings: res.settings ?? {
           enabled: false,
           channel: "log",
           initialWaitMinutes: 10,
           intervalMinutes: 10,
           rounds: 3,
         },
-        canEdit: res?.canEdit ?? false,
+        canEdit: res.canEdit ?? false,
       };
     },
     enabled,
@@ -104,6 +107,10 @@ export function usePutSmeSettings(): UseMutationResult<SmeGitIssueSettings, Erro
   const qc = useQueryClient();
   return useMutation<SmeGitIssueSettings, Error, SmeSettingsChange>({
     mutationFn: (body) => api.put<SmeSettingsChange, SmeGitIssueSettings>(`${BASE}/settings`, body),
+    // The saved row (with its new `updatedOn`) goes into the cache at once, so a
+    // failed refetch cannot leave the old settings and a stale `expectedUpdatedOn`.
+    onSuccess: (saved) =>
+      qc.setQueryData<SmeGitIssueAlerts>(KEY, (old) => (old ? { ...old, settings: saved } : old)),
     // Returned, so the mutation stays pending until the refreshed settings are in.
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   });

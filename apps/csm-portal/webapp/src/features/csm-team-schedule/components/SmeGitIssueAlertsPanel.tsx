@@ -17,12 +17,14 @@
  */
 
 import { useId, useMemo, useState, type ChangeEvent, type JSX } from "react";
+import type { UseMutationResult } from "@tanstack/react-query";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import {
   useDeleteSmeLead,
   useGetSmeGitIssueAlerts,
   usePutSmeLead,
   usePutSmeSettings,
+  type SmeSettingsChange,
 } from "../api/useSmeGitIssueAlerts";
 import {
   callTimes,
@@ -76,6 +78,9 @@ function isConflict(err: unknown): boolean {
 export default function SmeGitIssueAlertsPanel(): JSX.Element {
   const [view, setView] = useState<View>("chain");
   const q = useGetSmeGitIssueAlerts();
+  // Held here, not in the Settings view, so a save in flight is still known
+  // after switching to "Who gets alerts" and back.
+  const put = usePutSmeSettings();
   const [edit, setEdit] = useState<SettingsEdit | null>(null);
   // Once the saved settings equal the edits (a save landed), the edits are no
   // longer edits: the draft follows the saved row again, with a fresh base.
@@ -126,7 +131,8 @@ export default function SmeGitIssueAlertsPanel(): JSX.Element {
               canEdit={q.data.canEdit}
               edit={edit}
               onEdit={setEdit}
-              onReload={() => void q.refetch()}
+              put={put}
+              onReload={async () => (await q.refetch()).isSuccess}
             />
           )}
         </>
@@ -192,7 +198,7 @@ function WhoGetsAlerts({
         <p>
           <b>When:</b> at {timesLabel(callTimes(settings))} after the issue is filed or labelled P0, then it ends. Calls stop once
           the issue has an assignee and a comment from someone other than the issue&apos;s author, or the issue is
-          closed.
+          closed. This needs the service&apos;s GitHub check to be set up; without it, every round is called.
         </p>
         {!settings.enabled ? (
           <p className="sme-off">Calls for P0 Git issues are switched off in Settings.</p>
@@ -383,6 +389,7 @@ function AddLeadForm({ team, onDone }: { team: SmeGitIssueTeam; onDone: () => vo
   const base = useId();
   const taken = new Set(team.leads.map((l) => l.userId));
   const needsProduct = !allProducts && products.length === 0;
+  const found = (search.data ?? []).filter((u) => u.id && !taken.has(u.id)).slice(0, 8);
 
   const save = () => {
     if (!picked || needsProduct) return;
@@ -423,10 +430,7 @@ function AddLeadForm({ team, onDone }: { team: SmeGitIssueTeam; onDone: () => vo
                   </button>
                 </li>
               ) : null}
-              {(search.data ?? [])
-                .filter((u) => u.id && !taken.has(u.id))
-                .slice(0, 8)
-                .map((u) => {
+              {found.map((u) => {
                   const name = [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "";
                   return (
                     <li key={u.id}>
@@ -437,7 +441,11 @@ function AddLeadForm({ team, onDone }: { team: SmeGitIssueTeam; onDone: () => vo
                     </li>
                   );
                 })}
-              {search.data && search.data.length === 0 ? <li className="cp-note">Nobody found</li> : null}
+              {search.data && found.length === 0 ? (
+                <li className="cp-note">
+                  {search.data.length === 0 ? "Nobody found" : "Nobody found who is not already a lead"}
+                </li>
+              ) : null}
             </ul>
           ) : null}
         </>
@@ -493,19 +501,22 @@ function SmeSettings({
   canEdit,
   edit,
   onEdit,
+  put,
   onReload,
 }: {
   settings: SmeGitIssueSettings;
   canEdit: boolean;
   edit: SettingsEdit | null;
   onEdit: (e: SettingsEdit | null) => void;
-  onReload: () => void;
+  put: UseMutationResult<SmeGitIssueSettings, Error, SmeSettingsChange>;
+  /** Resolves true when the refetch succeeded. */
+  onReload: () => Promise<boolean>;
 }): JSX.Element {
   // No edits: the draft is the saved row, so it follows every refresh. Edits
   // are kept (never replaced) when the saved row changes underneath them.
   const draft: SettingsDraft = edit?.values ?? settings;
-  const put = usePutSmeSettings();
   const base = useId();
+  const saving = put.isPending;
   const conflict = isConflict(put.error);
   const dirty = !sameDraft(draft, settings);
   const invalid =
@@ -525,10 +536,11 @@ function SmeSettings({
   };
   const num = (k: "initialWaitMinutes" | "intervalMinutes" | "rounds") => (e: ChangeEvent<HTMLInputElement>) =>
     change({ [k]: e.target.value === "" ? Number.NaN : Number(e.target.value) });
-  const reload = () => {
+  // The draft and the conflict stay until the refreshed row has arrived.
+  const reload = async () => {
+    if (!(await onReload())) return;
     put.reset();
     onEdit(null);
-    onReload();
   };
 
   return (
@@ -559,21 +571,21 @@ function SmeSettings({
             <label htmlFor={`${base}-first`}>
               First call after
               <span>
-                <input id={`${base}-first`} type="number" min={0} max={60} disabled={!canEdit} value={Number.isNaN(draft.initialWaitMinutes) ? "" : draft.initialWaitMinutes} onChange={num("initialWaitMinutes")} /> min
+                <input id={`${base}-first`} type="number" min={0} max={60} disabled={!canEdit || saving} value={Number.isNaN(draft.initialWaitMinutes) ? "" : draft.initialWaitMinutes} onChange={num("initialWaitMinutes")} /> min
               </span>
               <small>0 to 60</small>
             </label>
             <label htmlFor={`${base}-gap`}>
               Call again every
               <span>
-                <input id={`${base}-gap`} type="number" min={1} max={30} disabled={!canEdit} value={Number.isNaN(draft.intervalMinutes) ? "" : draft.intervalMinutes} onChange={num("intervalMinutes")} /> min
+                <input id={`${base}-gap`} type="number" min={1} max={30} disabled={!canEdit || saving} value={Number.isNaN(draft.intervalMinutes) ? "" : draft.intervalMinutes} onChange={num("intervalMinutes")} /> min
               </span>
               <small>1 to 30</small>
             </label>
             <label htmlFor={`${base}-rounds`}>
               Number of calls
               <span>
-                <input id={`${base}-rounds`} type="number" min={1} max={10} disabled={!canEdit} value={Number.isNaN(draft.rounds) ? "" : draft.rounds} onChange={num("rounds")} />
+                <input id={`${base}-rounds`} type="number" min={1} max={10} disabled={!canEdit || saving} value={Number.isNaN(draft.rounds) ? "" : draft.rounds} onChange={num("rounds")} />
               </span>
               <small>1 to 10</small>
             </label>
@@ -603,7 +615,7 @@ function SmeSettings({
               <input
                 type="radio"
                 name={`${base}-ch`}
-                disabled={!canEdit}
+                disabled={!canEdit || saving}
                 checked={draft.channel === c.value}
                 onChange={() => change({ channel: c.value })}
               />{" "}
@@ -618,7 +630,8 @@ function SmeSettings({
         </div>
         <div>
           The issue has an assignee <b>and</b> a comment from someone other than the issue&apos;s author (bots never
-          count), or the issue is closed. GitHub is checked every minute.
+          count), or the issue is closed. GitHub is checked every minute. This needs the service&apos;s GitHub check to be set
+          up; without it, every round is called.
         </div>
       </div>
       <div className="sme-row">
@@ -633,10 +646,10 @@ function SmeSettings({
         <div className="sme-k">Calls for P0 Git issues</div>
         <div className="sme-radios">
           <label>
-            <input type="radio" name={`${base}-en`} disabled={!canEdit} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On
+            <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On
           </label>
           <label>
-            <input type="radio" name={`${base}-en`} disabled={!canEdit} checked={!draft.enabled} onChange={() => change({ enabled: false })} /> Off
+            <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={!draft.enabled} onChange={() => change({ enabled: false })} /> Off
           </label>
         </div>
       </div>
@@ -649,7 +662,7 @@ function SmeSettings({
                 {conflict ? (
                   <>
                     {" "}
-                    <button type="button" className="btn ghost sm" onClick={reload}>
+                    <button type="button" className="btn ghost sm" onClick={() => void reload()}>
                       Reload
                     </button>
                   </>
@@ -663,7 +676,7 @@ function SmeSettings({
               `Last changed by ${settings.updatedBy}.`
             ) : null}
           </p>
-          <button type="button" className="btn sm" disabled={!dirty || put.isPending} onClick={() => { put.reset(); onEdit(null); }}>
+          <button type="button" className="btn sm" disabled={!dirty || saving} onClick={() => { put.reset(); onEdit(null); }}>
             Discard
           </button>
           <button
