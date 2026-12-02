@@ -15201,7 +15201,8 @@ paths:
         by shift code), inviteRotations (whether each rotation's reminders carry a calendar
         invitation, by shift code), copyTo (copied on the reminder emails, never with the
         invitation), weekendCopyTo (copied on the weekend summary only), inviteCopyTo (copied on
-        the emails that carry an invitation or a cancellation only), updatedBy, updatedOn. 404 when nothing was saved: the reminders then
+        the emails that carry an invitation or a cancellation only), markCheckCopyTo (copied on
+        the rota-mark warning to the rota admins only), updatedBy, updatedOn. 404 when nothing was saved: the reminders then
         use their built-in settings, which the card shows.
       parameters:
         - name: family
@@ -15307,6 +15308,13 @@ paths:
                   description: >-
                     Copied (Cc) on the emails that carry a calendar invitation or its cancellation,
                     and on no other; never a guest. Optional: when absent the stored value is kept.
+                  maxItems: 20
+                  items: { type: string, format: email }
+                markCheckCopyTo:
+                  type: array
+                  description: >-
+                    Copied (Cc) on the rota-mark warning only: the "weekday rota is not complete"
+                    email to the rota admins. Optional: when absent the stored value is kept.
                   maxItems: 20
                   items: { type: string, format: email }
       responses:

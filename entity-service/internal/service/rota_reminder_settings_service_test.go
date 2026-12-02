@@ -171,6 +171,24 @@ func TestRotaReminderSettings_InviteCopyTo(t *testing.T) {
 	}
 }
 
+// The rota-mark copies are stored normalised; a card that sends none keeps
+// what is stored.
+func TestRotaReminderSettings_MarkCheckCopyTo(t *testing.T) {
+	repo := &fakeReminderSettingsRepo{}
+	svc := newReminderSettings(repo, "CRE")
+	req := goodReminderSettings()
+	req.MarkCheckCopyTo = []string{" Lead@Example.com ", "lead@example.com"}
+	out, err := svc.Save(callerWithRoles("ann@example.com"), "CRE", req)
+	if err != nil || len(out.MarkCheckCopyTo) != 1 || out.MarkCheckCopyTo[0] != "lead@example.com" {
+		t.Fatalf("saved %v, %v", out.MarkCheckCopyTo, err)
+	}
+	older := goodReminderSettings()
+	older.MarkCheckCopyTo = nil
+	if out, err = svc.Save(callerWithRoles("ann@example.com"), "CRE", older); err != nil || len(out.MarkCheckCopyTo) != 1 {
+		t.Errorf("an older card's save changed the rota-mark copies to %v, %v", out.MarkCheckCopyTo, err)
+	}
+}
+
 func TestRotaReminderSettings_RefusesNonsense(t *testing.T) {
 	cases := map[string]func(r *domain.SaveRotaReminderSettingsRequest){
 		"missing switch":  func(r *domain.SaveRotaReminderSettingsRequest) { r.InvitesEnabled = nil },
@@ -192,6 +210,7 @@ func TestRotaReminderSettings_RefusesNonsense(t *testing.T) {
 		"bad address":         func(r *domain.SaveRotaReminderSettingsRequest) { r.CopyTo = []string{"not an address"} },
 		"bad weekend address": func(r *domain.SaveRotaReminderSettingsRequest) { r.WeekendCopyTo = []string{"nope"} },
 		"bad invite address":  func(r *domain.SaveRotaReminderSettingsRequest) { r.InviteCopyTo = []string{"nope"} },
+		"bad mark address":    func(r *domain.SaveRotaReminderSettingsRequest) { r.MarkCheckCopyTo = []string{"nope"} },
 		"bad invite rotation": func(r *domain.SaveRotaReminderSettingsRequest) {
 			r.InviteRotations = map[string]bool{"cre morning": false}
 		},

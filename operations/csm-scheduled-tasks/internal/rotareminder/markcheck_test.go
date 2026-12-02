@@ -70,7 +70,7 @@ func TestWeekdayMarkCheck_AShortRotationTellsTheRotaAdmins(t *testing.T) {
 	for _, s := range []string{
 		"go out on Sunday, 18 October at 09:00 IST, to the people marked by then",
 		row("Monday, 19 October", "Evening Rotation", "2", "3"),
-		"You are copied on each reminder",
+		"The rota admins are copied on each reminder",
 	} {
 		if !strings.Contains(got.body, s) {
 			t.Errorf("body lacks %q\n%s", s, got.body)
@@ -258,5 +258,51 @@ func TestAsTestDropsTheRotaAdmins(t *testing.T) {
 	got := asTest(cfg, "me@example.com")
 	if got.Admins != nil || got.AdminCopy != nil || adminCopy(context.Background(), got) != nil {
 		t.Errorf("a test still copies the rota admins: %+v / %v", got.Admins, got.AdminCopy)
+	}
+}
+
+// The rota-mark Cc list is copied on the warning beside the reminder copy
+// list, each address once and never anybody already in To; the weekday
+// reminder itself does not get it.
+func TestWeekdayMarkCheck_CopiesTheRotaMarkList(t *testing.T) {
+	rota := &fakeRota{assignments: evening("2026-10-19", "Ann", "Ben")}
+	store := &fakeStore{admins: []teamschedule.RotaAdmin{{Name: "Ria", Email: "ria@example.com"}}}
+	cfg := markCheckConfig("2026-10-17 17:00")
+	cfg.Copy = []string{"lead@example.com"}
+	cfg.MarkCheckCopy = []string{"head@example.com", "LEAD@example.com", "ria@example.com"}
+	mail := &fakeEmail{}
+	if err := WeekdayMarkCheck(rota, store, mail, cfg)(context.Background()); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if len(mail.sent) != 1 {
+		t.Fatalf("sent %d emails, want one: %+v", len(mail.sent), mail.sent)
+	}
+	got := mail.sent[0]
+	if strings.Join(got.to, ",") != "ria@example.com" || strings.Join(got.cc, ",") != "lead@example.com,head@example.com" {
+		t.Errorf("to %v cc %v, want the rota admin, Cc the lead and the head once each", got.to, got.cc)
+	}
+
+	reminderRota := &fakeRota{assignments: evening("2026-10-19", "Ann")}
+	reminder := config("2026-10-16 15:00", weekdayRotations)
+	reminder.MarkCheckCopy = []string{"head@example.com"}
+	mail = &fakeEmail{}
+	if err := WeekdayReminder(reminderRota, mail, reminder)(context.Background()); err != nil {
+		t.Fatalf("reminder: %v", err)
+	}
+	for _, m := range mail.sent {
+		for _, a := range append(append([]string{}, m.to...), m.cc...) {
+			if a == "head@example.com" {
+				t.Errorf("the weekday reminder went to the rota-mark Cc: %+v", m)
+			}
+		}
+	}
+}
+
+// "Send a test to me" copies nobody, the rota-mark list included.
+func TestAsTestDropsTheRotaMarkCopy(t *testing.T) {
+	cfg := config("2026-10-16 15:00", weekdayRotations)
+	cfg.MarkCheckCopy = []string{"head@example.com"}
+	if got := asTest(cfg, "me@example.com"); got.MarkCheckCopy != nil {
+		t.Errorf("a test still copies the rota-mark list: %v", got.MarkCheckCopy)
 	}
 }

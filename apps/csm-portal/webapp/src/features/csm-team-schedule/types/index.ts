@@ -809,6 +809,12 @@ export type SaveRotaReminderSettings = {
    * before it existed.
    */
   inviteCopyTo?: string[];
+  /**
+   * Copied (Cc) on the rota-mark warning only: the "weekday rota is not
+   * complete" email to the rota admins. Absent on settings saved before it
+   * existed.
+   */
+  markCheckCopyTo?: string[];
 };
 
 /** The saved settings of one group, with who last changed them. */
