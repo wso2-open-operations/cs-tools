@@ -123,7 +123,7 @@ func toPublish(id, fingerprint string, tier domain.AlertTier) domain.AlertToPubl
 func TestPublishAlertEvents_InOrderKeyedByFingerprintWithTheAlert(t *testing.T) {
 	producer, outbox := &fakeAlertProducer{}, &fakeOutbox{}
 	n, err := publishAlertEvents(context.Background(), producer, outbox,
-		[]domain.AlertToPublish{toPublish("ALT000000001", "fp-a", domain.AlertTierHigh), toPublish("ALT000000002", "", domain.AlertTierDefault)})
+		[]domain.AlertToPublish{toPublish("ALT000000001", "fp-a", domain.AlertTierPriority), toPublish("ALT000000002", "", domain.AlertTierStandard)})
 	if err != nil || n != 2 {
 		t.Fatalf("publishAlertEvents = %d, %v; want 2, nil", n, err)
 	}
@@ -155,10 +155,10 @@ func TestPublishAlertEvents_InOrderKeyedByFingerprintWithTheAlert(t *testing.T) 
 // An alert whose event cannot be built is skipped, and never holds up the alerts after it.
 func TestPublishAlertEvents_SkipsAnAlertThatCannotBeBuilt(t *testing.T) {
 	producer, outbox := &fakeAlertProducer{}, &fakeOutbox{}
-	bad := toPublish("ALT000000002", "fp-a", domain.AlertTierHigh)
+	bad := toPublish("ALT000000002", "fp-a", domain.AlertTierPriority)
 	bad.Alert = json.RawMessage(`not json`)
 	n, err := publishAlertEvents(context.Background(), producer, outbox, []domain.AlertToPublish{
-		toPublish("ALT000000001", "fp-a", domain.AlertTierHigh), bad, toPublish("ALT000000003", "fp-b", domain.AlertTierHigh)})
+		toPublish("ALT000000001", "fp-a", domain.AlertTierPriority), bad, toPublish("ALT000000003", "fp-b", domain.AlertTierPriority)})
 	if err != nil || n != 2 {
 		t.Fatalf("publishAlertEvents = %d, %v; want 2, nil", n, err)
 	}
@@ -181,7 +181,7 @@ func TestAlertEventValue_StaysUnderTheEventHubLimit(t *testing.T) {
 		}
 		return a.RawPayload
 	}
-	angles := toPublish("ALT000000001", "fp", domain.AlertTierHigh)
+	angles := toPublish("ALT000000001", "fp", domain.AlertTierPriority)
 	angles.RawBody = []byte(strings.Repeat("<", 180_000))
 	value, err := alertEventValue(angles)
 	if err != nil || len(value) > maxAlertEventBytes || read(t, value) != string(angles.RawBody) || bytes.Contains(value, []byte(`\u003c`)) {
@@ -189,7 +189,7 @@ func TestAlertEventValue_StaysUnderTheEventHubLimit(t *testing.T) {
 	}
 
 	// Control characters still take six bytes each: 192 KiB of them is cut to fit, on a character boundary.
-	control := toPublish("ALT000000002", "fp", domain.AlertTierHigh)
+	control := toPublish("ALT000000002", "fp", domain.AlertTierPriority)
 	control.RawBody = []byte(strings.Repeat(strings.Repeat("\x01", 10)+"é", 192*1024/12))
 	value, err = alertEventValue(control)
 	if err != nil || len(value) > maxAlertEventBytes {
@@ -218,12 +218,12 @@ func TestAlertEventValue_CarriesTheDeliveryID(t *testing.T) {
 		}
 		return p
 	}
-	with := toPublish("ALT000000001", "fp", domain.AlertTierHigh)
+	with := toPublish("ALT000000001", "fp", domain.AlertTierPriority)
 	with.DeliveryID = "azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0"
 	if got := payload(t, with)["delivery_id"]; got != with.DeliveryID {
 		t.Errorf("payload delivery_id = %v, want %q", got, with.DeliveryID)
 	}
-	if p := payload(t, toPublish("ALT000000002", "fp", domain.AlertTierHigh)); p["delivery_id"] != nil {
+	if p := payload(t, toPublish("ALT000000002", "fp", domain.AlertTierPriority)); p["delivery_id"] != nil {
 		t.Errorf("payload delivery_id = %v, want no key for a row without one", p["delivery_id"])
 	}
 }
@@ -231,8 +231,8 @@ func TestAlertEventValue_CarriesTheDeliveryID(t *testing.T) {
 func TestPublishAlertEvents_StopsAtTheFirstFailureAndGivesTheRestBack(t *testing.T) {
 	producer, outbox := &fakeAlertProducer{failOn: "ALT000000002"}, &fakeOutbox{}
 	n, err := publishAlertEvents(context.Background(), producer, outbox, []domain.AlertToPublish{
-		toPublish("ALT000000001", "fp-a", domain.AlertTierHigh), toPublish("ALT000000002", "fp-a", domain.AlertTierHigh),
-		toPublish("ALT000000003", "fp-b", domain.AlertTierDefault)})
+		toPublish("ALT000000001", "fp-a", domain.AlertTierPriority), toPublish("ALT000000002", "fp-a", domain.AlertTierPriority),
+		toPublish("ALT000000003", "fp-b", domain.AlertTierStandard)})
 	if err == nil || n != 1 {
 		t.Fatalf("publishAlertEvents = %d, %v; want 1 and the publish error", n, err)
 	}
@@ -244,7 +244,7 @@ func TestPublishAlertEvents_StopsAtTheFirstFailureAndGivesTheRestBack(t *testing
 func TestAlertSweep_ReturnsStaleAlertsThenPublishesEverythingDue(t *testing.T) {
 	outbox := &fakeOutbox{stale: 1}
 	for i := range 5 {
-		outbox.waiting = append(outbox.waiting, toPublish("ALT00000000"+string(rune('1'+i)), "fp", domain.AlertTierDefault))
+		outbox.waiting = append(outbox.waiting, toPublish("ALT00000000"+string(rune('1'+i)), "fp", domain.AlertTierStandard))
 	}
 	producer := &fakeAlertProducer{}
 	sweep := NewAlertSweep(outbox, producer, nil, AlertSweepConfig{BatchSize: 2, Grace: 45 * time.Second})
@@ -263,7 +263,7 @@ func TestAlertSweep_ReturnsStaleAlertsThenPublishesEverythingDue(t *testing.T) {
 }
 
 func TestAlertSweep_StopsThePassWhenPublishingFails(t *testing.T) {
-	outbox := &fakeOutbox{waiting: []domain.AlertToPublish{toPublish("ALT000000001", "fp", domain.AlertTierHigh), toPublish("ALT000000002", "fp", domain.AlertTierHigh)}}
+	outbox := &fakeOutbox{waiting: []domain.AlertToPublish{toPublish("ALT000000001", "fp", domain.AlertTierPriority), toPublish("ALT000000002", "fp", domain.AlertTierPriority)}}
 	sweep := NewAlertSweep(outbox, &fakeAlertProducer{failAll: true}, nil, AlertSweepConfig{BatchSize: 1})
 
 	sweep.sweep(context.Background())
@@ -301,7 +301,7 @@ func (f *countingNoteFlusher) FlushWorkNotes(context.Context) { f.calls++ }
 func TestAlertSweep_EachPassFlushesTheWorkNotesThatAreDue(t *testing.T) {
 	notes := &countingNoteFlusher{}
 	sweep := NewAlertSweep(&fakeOutbox{}, &fakeAlertProducer{failAll: true}, notes, AlertSweepConfig{})
-	sweep.outbox.(*fakeOutbox).waiting = []domain.AlertToPublish{toPublish("ALT000000001", "fp", domain.AlertTierHigh)}
+	sweep.outbox.(*fakeOutbox).waiting = []domain.AlertToPublish{toPublish("ALT000000001", "fp", domain.AlertTierPriority)}
 
 	sweep.sweep(context.Background())
 	sweep.sweep(context.Background())
