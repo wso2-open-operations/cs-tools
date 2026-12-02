@@ -57,11 +57,6 @@ type Config struct {
 	// escalated to a Special Ops team. Absent is off.
 	SME SMEConfig `yaml:"sme"`
 
-	// Internal is the product-internal page the SRE engine places when a P0
-	// GitHub issue is filed from a case (case.github_issue_created). Absent
-	// is off.
-	Internal InternalConfig `yaml:"internal"`
-
 	// TestCall governs the "Test call" a lead or admin places to verify a
 	// person's paging-only number (testcall.go). Absent is on, any number.
 	TestCall TestCallConfig `yaml:"testCall"`
@@ -288,39 +283,6 @@ type SMEConfig struct {
 	// sre.timing: L1 at once, L2 after one interval, L3 after two (five
 	// minutes each by default). includeL4 is ignored: SME shifts stop at L3.
 	Timing SRETiming `yaml:"timing"`
-}
-
-// InternalConfig is the product-internal page: a call to L1, L2 and L3 of the
-// internal team owning the repository a P0 GitHub issue was filed in.
-type InternalConfig struct {
-	// Enabled turns the page on. Absent is off: a deployment that has not
-	// opted in logs the event, as it did before the page existed.
-	Enabled bool `yaml:"enabled"`
-	// Safety is what the internal ladder may ring.
-	Safety SMESafety `yaml:"safety"`
-	// OnLeave is the ladders' onLeave for the internal ladder: skip (the
-	// default) or call.
-	OnLeave OnLeave `yaml:"onLeave"`
-	// Timing is the internal ladder's clock, the same shape and defaults as
-	// sre.timing: L1 at once, L2 after one interval, L3 after two (five
-	// minutes each by default). includeL4 is ignored: there is no L4.
-	Timing SRETiming `yaml:"timing"`
-}
-
-// Policy is the internal ladder's clock.
-func (c InternalConfig) Policy() PriorityPolicy {
-	t := c.Timing
-	t.IncludeL4 = false
-	return t.Policy()
-}
-
-// Dialable reports whether the internal page may call this number.
-func (c InternalConfig) Dialable(number string) bool {
-	return len(c.Safety.AllowedNumbers) == 0 || contains(c.Safety.AllowedNumbers, number)
-}
-
-func (c *InternalConfig) validate() error {
-	return c.OnLeave.validate("internal")
 }
 
 // OnLeave is what a ladder does with someone on leave who holds a rung.
@@ -687,14 +649,6 @@ func (c *Config) validate() error {
 	}
 	if err := c.SME.validate(); err != nil {
 		return err
-	}
-	if err := c.Internal.validate(); err != nil {
-		return err
-	}
-	if c.Internal.Enabled && !c.SRE.Enabled {
-		// The page is placed by the SRE engine, which exists only with the
-		// SRE ladder on: refused rather than silently placing nothing.
-		return fmt.Errorf("internal: enabled needs sre.enabled, the SRE engine places the internal page")
 	}
 	// A team is an ABT or an SRE team, never both. Listed as both, its
 	// incidents would climb the SRE ladder while its lead was still being

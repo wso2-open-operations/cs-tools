@@ -99,9 +99,6 @@ const (
 	familyCRE = "CRE"
 	familySRE = "SRE"
 	familySME = "SME"
-	// familyInternal is the product-internal (R&D) teams, one per GitHub
-	// repository a case's issue is filed in; paged when a P0 issue is filed.
-	familyInternal = "INTERNAL"
 )
 
 // pagingAuthority is a caller's standing for Case Paging edits.
@@ -110,13 +107,10 @@ type pagingAuthority struct {
 	creRotaAdmin bool
 	sreRotaAdmin bool
 	smeRotaAdmin bool
-	// internalRotaAdmin holds internal_rota_admin: the INTERNAL family's
-	// rota admin, with the same standing over its teams as the others.
-	internalRotaAdmin bool
-	head              bool            // holds cre_head or cs_head somewhere
-	csHead            bool            // holds cs_head somewhere: above CRE, SRE and SME
-	leadOf            map[string]bool // a Team lead or the America lead of the team
-	headOf            map[string]bool // the America lead of the team
+	head         bool            // holds cre_head or cs_head somewhere
+	csHead       bool            // holds cs_head somewhere: above CRE, SRE and SME
+	leadOf       map[string]bool // a Team lead or the America lead of the team
+	headOf       map[string]bool // the America lead of the team
 }
 
 func authorityOf(c repository.PagingCaller) pagingAuthority {
@@ -129,8 +123,6 @@ func authorityOf(c repository.PagingCaller) pagingAuthority {
 			a.sreRotaAdmin = true
 		case roleNameSMERotaAdmin:
 			a.smeRotaAdmin = true
-		case roleNameInternalRotaAdmin:
-			a.internalRotaAdmin = true
 		case roleNamePortalAdmin:
 			a.portalAdmin = true
 		}

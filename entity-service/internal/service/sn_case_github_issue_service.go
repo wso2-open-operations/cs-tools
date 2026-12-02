@@ -79,17 +79,14 @@ type snCaseGithubIssueCreateResponse struct {
 type snCaseGithubIssueService struct {
 	client  *integrationservice.Client
 	caseSvc CaseService
-	// publisher announces the filed issue (case.github_issue_created), the
-	// same event the native implementation publishes; nil publishes nothing.
-	publisher caseGithubIssuePublisher
 }
 
 // NewServiceNowCaseGithubIssueService constructs a CaseGithubIssueService backed by the SN
 // integration service. caseSvc is used to look up the case's current state so the state gate
 // (mirroring SN's own CaseGithubIssueUtils.isCaseActionable) can be enforced here too, instead
-// of relying solely on the 409 SN itself returns. publisher may be nil.
-func NewServiceNowCaseGithubIssueService(client *integrationservice.Client, caseSvc CaseService, publisher caseGithubIssuePublisher) CaseGithubIssueService {
-	return &snCaseGithubIssueService{client: client, caseSvc: caseSvc, publisher: publisher}
+// of relying solely on the 409 SN itself returns.
+func NewServiceNowCaseGithubIssueService(client *integrationservice.Client, caseSvc CaseService) CaseGithubIssueService {
+	return &snCaseGithubIssueService{client: client, caseSvc: caseSvc}
 }
 
 // CreateCaseGithubIssue implements CaseGithubIssueService.
@@ -153,17 +150,12 @@ func (s *snCaseGithubIssueService) CreateCaseGithubIssue(ctx context.Context, re
 		return domain.CreateCaseGithubIssueResponse{}, fmt.Errorf("sn create case github issue: parse response: %w", err)
 	}
 
-	detail := domain.CaseGithubIssueDetail{
-		URL:    snResp.Issue.URL,
-		Number: snResp.Issue.Number,
-		Repo:   snResp.Issue.Repo,
-	}
-	// The scripted API links the case itself before answering, so the
-	// issue is reachable from the case by now, as the native path requires.
-	publishCaseGithubIssueCreated(ctx, s.publisher, caseView, req, detail)
-
 	return domain.CreateCaseGithubIssueResponse{
 		Message: snResp.Message,
-		Issue:   detail,
+		Issue: domain.CaseGithubIssueDetail{
+			URL:    snResp.Issue.URL,
+			Number: snResp.Issue.Number,
+			Repo:   snResp.Issue.Repo,
+		},
 	}, nil
 }

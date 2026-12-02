@@ -662,10 +662,6 @@ func (d *Dispatcher) handleMailAlert(ctx context.Context, raw json.RawMessage) e
 // paging engine (internal/paging) implements it.
 type specialOpsPager interface {
 	HandleSpecialOpsAlert(ctx context.Context, incidentID string, p events.IncidentSpecialOpsAlertPayload) error
-	// HandleCaseGithubIssue places the product-internal page for a P0 GitHub
-	// issue filed from a case (case.github_issue_created). The same engine
-	// serves both, so one hook carries both.
-	HandleCaseGithubIssue(ctx context.Context, p events.CaseGithubIssueCreatedPayload) error
 }
 
 // specialOpsHook holds the SME pager. The pager is the SRE paging engine,
@@ -1212,8 +1208,6 @@ func (d *Dispatcher) dispatchByType(ctx context.Context, record eventbus.Record,
 		return d.handleWorkaroundProvided(ctx, env.Payload)
 	case events.TypeCaseTypeChanged:
 		return d.handleCaseTypeChanged(ctx, env.Payload)
-	case events.TypeCaseGithubIssueCreated:
-		return d.handleCaseGithubIssueCreated(ctx, env.Payload)
 	case events.TypeIncidentCreated:
 		return d.handleIncidentCreated(ctx, record, env.EntityID, env.Payload)
 	case events.TypeIncidentAssigned:
@@ -1982,38 +1976,6 @@ func (d *Dispatcher) handleCaseTypeChanged(ctx context.Context, raw json.RawMess
 		d.slaEngine.ReviseClocks(ctx, p.CaseID, p.Priority, p.CaseNumber, p.WSO2CaseID, p.CaseTitle, p.Product, p.Team, p.NewType, p.NewEngagementType)
 	}
 	return nil
-}
-
-// handleCaseGithubIssueCreated hands a P0 GitHub issue filed from a case to
-// the product-internal page on the SRE paging engine (internal/paging,
-// internal_ladder.go), which calls L1, L2 and L3 of the internal team owning
-// the issue's repository. entity-service publishes the event for a P0 issue
-// only, so there is no priority rule here. This dispatcher path is the only
-// one that pages for it: the paging engines' own consumers ignore the type.
-// Without a pager (no SME or internal page configured) the event is logged
-// and acknowledged. Logs ids only, never the filer's email.
-func (d *Dispatcher) handleCaseGithubIssueCreated(ctx context.Context, raw json.RawMessage) error {
-	var p events.CaseGithubIssueCreatedPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return fmt.Errorf("dispatch: decode case.github_issue_created payload: %w", err)
-	}
-	h := d.specialOps
-	if h == nil {
-		slog.InfoContext(ctx, "dispatch: no internal page configured here; ignoring the filed issue",
-			"caseId", p.CaseID, "issueRepo", p.IssueRepo, "issueNumber", p.IssueNumber)
-		return nil
-	}
-	select {
-	case <-h.ready:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	if h.pager == nil {
-		slog.InfoContext(ctx, "dispatch: no internal page configured here; ignoring the filed issue",
-			"caseId", p.CaseID, "issueRepo", p.IssueRepo, "issueNumber", p.IssueNumber)
-		return nil
-	}
-	return h.pager.HandleCaseGithubIssue(ctx, p)
 }
 
 // slaRecalculationTimeout bounds one RecalculateFromEntity run — generous

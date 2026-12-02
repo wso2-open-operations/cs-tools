@@ -33,6 +33,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/handler"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/productapi"
 )
 
 func main() {
@@ -118,6 +119,9 @@ func main() {
 	mux.HandleFunc("GET /cloud-status/availabilities", cloudStatusHandler.GetAvailabilities)
 	mux.HandleFunc("GET /cloud-status/availability-history", cloudStatusHandler.GetAvailabilityHistory)
 	mux.HandleFunc("GET /cloud-status/incidents/{id}", cloudStatusHandler.GetIncidentDetail)
+	// The Product API (its own Choreo endpoint and contract, product-api.openapi.yaml)
+	// under /product-api; see productapi.Mount.
+	productapi.Mount(mux, productapi.NewProductAPIHandler(entityClient), productapi.RequestBudget)
 
 	addr := ":" + envOrDefault("PORT", "8080")
 

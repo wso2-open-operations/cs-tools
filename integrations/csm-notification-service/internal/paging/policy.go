@@ -112,7 +112,7 @@ func (l Level) LabelIn(ladder Ladder) string {
 	if l < Level0 || l > Level4 {
 		return l.String()
 	}
-	if ladder == LadderSRE || ladder == LadderSME || ladder == LadderInternal {
+	if ladder == LadderSRE || ladder == LadderSME {
 		return fmt.Sprintf("L%d", int(l)+1)
 	}
 	return fmt.Sprintf("L%d", int(l))

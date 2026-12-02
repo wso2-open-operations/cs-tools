@@ -40,12 +40,9 @@ import (
 //	escalation: call outcome  incidentId=... level=LEVEL_0 attempt=1
 //	    recipientId=... callSid=CA... result=no-answer twilioStatus=no-answer
 //
-// Logged only, with one exception: it never changes a CRE, SRE or SME
-// ladder. A call that went unanswered is already followed by the rung's
-// next attempt and then the next rung; this line is for the person asking
-// afterwards whether the phone rang. The exception is the product-internal
-// page (internal_ladder.go), which has no other stop signal: a completed
-// (answered) call there ends the ladder through watchedCall.onCompleted.
+// Logged only: it never changes the ladder. A call that went unanswered is
+// already followed by the rung's next attempt and then the next rung; this
+// line is for the person asking afterwards whether the phone rang.
 //
 // KNOWN GAP, the same one test calls accept: a restart during the wait loses
 // that call's line. Twilio's console still has it.
@@ -114,10 +111,6 @@ type watchedCall struct {
 	attempt     int
 	recipientID string
 	callSID     string
-	// onCompleted, when set, runs once the call is reported completed --
-	// answered and ended -- on the watcher's base context. The internal
-	// page uses it to stop its remaining rungs.
-	onCompleted func(ctx context.Context)
 }
 
 // watch starts waiting for one placed call and returns at once.
@@ -141,9 +134,6 @@ func (w *CallOutcomeWatcher) watch(c watchedCall) {
 		}
 		if result == CallOutcomeCompleted {
 			slog.Info("escalation: call outcome", attrs...)
-			if c.onCompleted != nil {
-				c.onCompleted(w.base)
-			}
 			return
 		}
 		slog.Warn("escalation: call outcome", attrs...)

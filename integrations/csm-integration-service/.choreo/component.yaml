@@ -19,3 +19,14 @@ endpoints:
     networkVisibilities:
       - Public
     schemaFilePath: cloud-status.openapi.yaml
+  # The Product API (v1: the retired wso2-product-service's read contract),
+  # served under /product-api so its paths stay apart from the routes above.
+  - name: product-api
+    displayName: Product API
+    service:
+      basePath: /product-api
+      port: 8080
+    type: REST
+    networkVisibilities:
+      - Public
+    schemaFilePath: product-api.openapi.yaml
