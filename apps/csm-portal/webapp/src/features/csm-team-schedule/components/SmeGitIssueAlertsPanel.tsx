@@ -178,23 +178,24 @@ function WhoGetsAlerts({
 
   return (
     <section className="cp-chain" aria-labelledby="sme-h-p0">
-      <h2 id="sme-h-p0">SME P0 Git issue alert chain (CRE cases)</h2>
+      <h2 id="sme-h-p0">SME P0 Git issue alert chain</h2>
       <div className="sme-callout">
         <p>
-          <b>When it calls:</b> a CRE engineer opens a <b>P0</b> Git issue from a case. The issue&apos;s repository
-          picks the team; the issue&apos;s product picks the lead.
+          <b>When it calls:</b> a <b>P0</b> Git issue is filed from a case, or opened on GitHub with the P0 label (or
+          given it later) in a team&apos;s repository. The issue&apos;s repository picks the team; the product of an
+          issue filed from a case picks the lead.
         </p>
         <p>
           <b>Who is called:</b> the leads set for that product; else the team&apos;s “All products” leads; else
           nobody.
         </p>
         <p>
-          <b>When:</b> at {timesLabel(callTimes(settings))} after the issue is created, then it ends. Calls stop once
+          <b>When:</b> at {timesLabel(callTimes(settings))} after the issue is filed or labelled P0, then it ends. Calls stop once
           the issue has an assignee and a comment from someone other than the issue&apos;s author, or the issue is
           closed.
         </p>
         {!settings.enabled ? (
-          <p className="sme-off">Calls for case Git issues are switched off in Settings.</p>
+          <p className="sme-off">Calls for P0 Git issues are switched off in Settings.</p>
         ) : null}
       </div>
 
@@ -629,7 +630,7 @@ function SmeSettings({
         </div>
       </div>
       <div className="sme-row">
-        <div className="sme-k">Calls for case Git issues</div>
+        <div className="sme-k">Calls for P0 Git issues</div>
         <div className="sme-radios">
           <label>
             <input type="radio" name={`${base}-en`} disabled={!canEdit} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On

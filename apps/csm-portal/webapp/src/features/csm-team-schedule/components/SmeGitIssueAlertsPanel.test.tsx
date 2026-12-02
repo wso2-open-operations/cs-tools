@@ -121,7 +121,7 @@ describe("SmeGitIssueAlertsPanel", () => {
     const gaps = screen.getByRole("list", { name: "SME P0 gaps" });
     expect(within(gaps).getByText("Identity & Access Management: no SME lead for WSO2 Identity Server.")).toBeInTheDocument();
     expect(within(gaps).getByText("Integration lead Malith has no phone number to call.")).toBeInTheDocument();
-    expect(screen.getByText(/at 10, 20 and 30 min after the issue is created/)).toBeInTheDocument();
+    expect(screen.getByText(/at 10, 20 and 30 min after the issue is filed or labelled P0/)).toBeInTheDocument();
     expect(screen.getByText("nobody: no lead")).toBeInTheDocument();
   });
 
@@ -187,6 +187,17 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
     expect(screen.queryByText(/leave/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(screen.queryByText(/leave/i)).not.toBeInTheDocument();
+  });
+
+  it("says a P0 issue opened on GitHub calls too, not only one filed from a case", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.getByRole("heading", { name: "SME P0 Git issue alert chain" })).toBeInTheDocument();
+    expect(screen.getByText(/is filed from a case, or opened on GitHub with the P0 label/)).toBeInTheDocument();
+    expect(screen.getByText(/after the issue is filed or labelled P0, then it ends\./)).toBeInTheDocument();
+    expect(screen.queryByText(/CRE cases|case Git issues|opens a P0 Git issue from a case/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByText("Calls for P0 Git issues")).toBeInTheDocument();
+    expect(screen.queryByText(/case Git issues/)).not.toBeInTheDocument();
   });
 
   it("says only a closed issue stops the calls, not a closed case", () => {
