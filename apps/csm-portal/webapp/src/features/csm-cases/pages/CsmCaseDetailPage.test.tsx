@@ -2416,8 +2416,20 @@ describe("CsmCaseDetailPage — closing a log request asks to confirm the logs w
     expect(openCloseDialog()).toHaveAttribute("data-log-retrieval-warning", "null");
   });
 
-  it("passes no warning for a plain case, even one carrying the tag", () => {
+  it("passes the warning for a plain case carrying the tag, whose logs are deleted too", () => {
     mockCase({ tags: logRequestTags });
+
+    renderPageAt("/cases/case-1");
+    fireEvent.click(screen.getByRole("button", { name: /stub close/i }));
+
+    expect(screen.getByTestId("resolution-dialog")).toHaveAttribute(
+      "data-log-retrieval-warning",
+      JSON.stringify({ purgeGraceHours: 72 }),
+    );
+  });
+
+  it("passes no warning for a plain case without the tag", () => {
+    mockCase({ tags: [{ id: "t1", label: "urgent" }] });
 
     renderPageAt("/cases/case-1");
     fireEvent.click(screen.getByRole("button", { name: /stub close/i }));

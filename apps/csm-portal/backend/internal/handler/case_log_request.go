@@ -216,7 +216,7 @@ func (h *CaseHandler) tagLogRequest(ctx context.Context, user *middleware.UserIn
 		return
 	}
 	if _, err := h.entity.AddCaseTag(ctx, caseID, tag); err != nil {
-		slog.WarnContext(ctx, "failed to tag log request; closing it will not delete its logs", "userID", user.UserID, "caseID", caseID, "err", err)
+		slog.WarnContext(ctx, "failed to tag log request; closing it will not delete its logs", "userID", user.UserID, "caseID", caseID, "err", logSafeError(err))
 	}
 }
 
@@ -260,10 +260,10 @@ func (h *CaseHandler) dispatchLogPurge(ctx context.Context, user *middleware.Use
 			return lc.pipeline.DispatchRepositoryEvent(ctx, lc.cfg.Owner, lc.cfg.Owner, lc.cfg.Repo, logPurgeEventType, map[string]any{"case_id": caseID})
 		},
 		func(attempt int, err error) {
-			slog.WarnContext(ctx, "log deletion dispatch attempt failed", "userID", user.UserID, "caseID", caseID, "attempt", attempt, "err", err)
+			slog.WarnContext(ctx, "log deletion dispatch attempt failed", "userID", user.UserID, "caseID", caseID, "attempt", attempt, "err", logSafeError(err))
 		})
 	if err != nil {
-		slog.ErrorContext(ctx, "log deletion could not be requested", "userID", user.UserID, "caseID", caseID, "repo", repo, "err", err)
+		slog.ErrorContext(ctx, "log deletion could not be requested", "userID", user.UserID, "caseID", caseID, "repo", repo, "err", logSafeError(err))
 		h.addLogCollectionWorkNote(ctx, user, caseID,
 			"The logs of this request could not be scheduled for deletion ("+dispatchFailureReason(err)+"). Ask the SRE team to delete them; otherwise they are deleted when the retention period ends.")
 		return

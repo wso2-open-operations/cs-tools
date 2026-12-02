@@ -360,7 +360,9 @@ func (lt *logCollectionTest) patch(t *testing.T, currentCase, body string) *http
 	lt.h.PatchCase(w, r)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	lt.h.WaitForLogCollection(ctx)
+	if !lt.h.WaitForLogCollection(ctx) {
+		t.Fatal("the background purge did not finish")
+	}
 	return w
 }
 
@@ -431,8 +433,11 @@ func TestPatchCase_LogPurge(t *testing.T) {
 		if len(lt.disp.calls) != 3 {
 			t.Errorf("dispatch calls = %d, want 3", len(lt.disp.calls))
 		}
-		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "could not be scheduled for deletion (the Engineering Entity Service answered 503)") {
-			t.Errorf("work notes = %q", lt.notes)
+		if len(lt.notes) != 1 {
+			t.Fatalf("work notes = %q, want one", lt.notes)
+		}
+		if !strings.Contains(lt.notes[0], "could not be scheduled for deletion (the Engineering Entity Service answered 503)") {
+			t.Errorf("work note = %q", lt.notes[0])
 		}
 		if strings.Contains(lt.notes[0], "token detail") {
 			t.Error("the work note carries the upstream response body")
@@ -458,13 +463,25 @@ func TestPatchCase_LogPurge(t *testing.T) {
 		r.SetPathValue("id", testLogCaseID)
 		w := httptest.NewRecorder()
 
-		lt.h.PatchCase(w, r) // returns while the dispatch is still held
+		answered := make(chan struct{})
+		go func() {
+			lt.h.PatchCase(w, r)
+			close(answered)
+		}()
+		select {
+		case <-answered:
+		case <-time.After(5 * time.Second):
+			close(disp.release)
+			t.Fatal("PatchCase waited for the dispatch")
+		}
 		assertStatus(t, w, http.StatusOK)
 		cancelRequest()
 		close(disp.release)
 		waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		lt.h.WaitForLogCollection(waitCtx)
+		if !lt.h.WaitForLogCollection(waitCtx) {
+			t.Fatal("the background purge did not finish")
+		}
 
 		if len(disp.calls) != 1 || disp.calls[0].ctxErr != nil {
 			t.Fatalf("calls = %+v, want one with a live context", disp.calls)

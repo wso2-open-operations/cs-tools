@@ -3422,9 +3422,11 @@ export default function CsmCaseDetailPage(): JSX.Element {
           }
           // A log request's logs are deleted from storage a grace period after
           // it closes, so closing one warns about that and needs the engineer
-          // to confirm the logs were downloaded (see logRequestConfig.ts).
+          // to confirm the logs were downloaded (see logRequestConfig.ts). Like
+          // the backend's deletion, it goes by the tag alone, so a log request
+          // later changed to another case type still warns.
           logRetrievalWarning={
-            isServiceRequest && isLogRequest(data?.tags)
+            isLogRequest(data?.tags)
               ? { purgeGraceHours: logRequestPurgeGraceHours() }
               : undefined
           }
