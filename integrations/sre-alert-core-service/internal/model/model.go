@@ -321,9 +321,24 @@ func BuildCreationNote(alertID string, a Alert) string {
 		{"environment", a.Environment},
 		{"source", a.Source},
 		{"unique_identifier", a.UniqueIdentifier},
-		{"description", a.Description},
+		{"description", descriptionValue(a.Description)},
 	}
 	return fmt.Sprintf("<p>Incident auto-created from Alert: %s</p>%s", html.EscapeString(alertID), fieldsToHTMLTable(fields))
+}
+
+// descriptionValue decodes a JSON object or array description (the raw webhook payload) so the note renders it in full as a nested table; anything else stays text.
+func descriptionValue(desc string) any {
+	trimmed := strings.TrimSpace(desc)
+	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return desc
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber() // keep large ids and timestamps exact instead of float notation
+	var v any
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		return desc
+	}
+	return v
 }
 
 // Fingerprint is the dedup key; a distinct unique identifier always starts a new incident.
