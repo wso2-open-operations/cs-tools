@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS work_item_link (
 CREATE UNIQUE INDEX IF NOT EXISTS work_item_link_one_active_affects_per_case_key
     ON work_item_link (from_id, to_id) WHERE kind = 'AFFECTS' AND is_active;
 CREATE INDEX IF NOT EXISTS idx_work_item_link_to_id ON work_item_link (to_id);
+CREATE INDEX IF NOT EXISTS idx_work_item_link_affects_from ON work_item_link (from_id) WHERE kind = 'AFFECTS';
 
 CREATE TABLE IF NOT EXISTS work_item_status_event (
     id           UUID         PRIMARY KEY DEFAULT uuidv7(),

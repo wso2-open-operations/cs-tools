@@ -130,6 +130,8 @@ type EngineConfig struct {
 	// SME is the Special Ops page, placed by the SRE engine alone. The zero
 	// value is off.
 	SME SMEConfig
+	// Internal is the product-internal page; only the SRE engine places it.
+	Internal InternalConfig
 	// IncidentChatFanout is INCIDENT_CHAT_FANOUT, so an incident's paging replies in every space its card went to.
 	IncidentChatFanout map[string][]string
 	// IncidentRoutes is the Alert Settings group fan-out the dispatcher's
@@ -224,6 +226,8 @@ func NewEngine(policies map[string]PriorityPolicy, resolver Resolver, calls *not
 		e.policies = withSREPolicy(policies, cfg.Ladder.Timing.Policy())
 		// The SME ladder runs in the SRE engine on its own clock.
 		e.policies = withPolicy(e.policies, SMEPolicyKey, cfg.SME.Policy())
+		// So does the internal ladder.
+		e.policies = withPolicy(e.policies, InternalPolicyKey, cfg.Internal.Policy())
 	}
 	if notes != nil {
 		e.notes = notes
@@ -557,6 +561,10 @@ func (e *Engine) postUnanswered(ctx context.Context, st LadderState) {
 // goes, and the chain it names; none when it goes nowhere.
 func (e *Engine) unansweredRooms(plan Plan) ([]chatRoom, string) {
 	t := plan.Trigger
+	if t.Routing.Ladder == LadderInternal {
+		// No Chat space: the case work note is the record.
+		return nil, ""
+	}
 	if t.Routing.Ladder == LadderSME {
 		if !e.cfg.SME.UnansweredChat {
 			return nil, ""
@@ -859,6 +867,9 @@ const (
 	// cancelEscalatedToSME stops the SaaS SRE chain when the incident is
 	// handed to a Special Ops team, whose SME is paged instead (sme.go).
 	cancelEscalatedToSME cancelReason = "Escalated to SME"
+	// cancelAnswered is the internal page's stop: a rung's call was answered
+	// (Twilio reports it completed), so the next rungs are not rung.
+	cancelAnswered cancelReason = "Call answered"
 )
 
 // start expands a trigger into a ladder and schedules it.
@@ -1754,6 +1765,11 @@ func (e *Engine) place(ctx context.Context, plan Plan, call PlannedCall, cardOnl
 		// SME's own channel and Chat space.
 		notifiers, channel = e.smeNotifiersFor(plan.Trigger.Routing.SMETeam), e.cfg.SME.Channel
 	}
+	if plan.Trigger.Routing.Ladder == LadderInternal {
+		// An internal ladder calls only: it has no Chat space of its own,
+		// and the SRE spaces are not its audience.
+		notifiers, channel = e.internalNotifiers(), ChannelCall
+	}
 	if cardOnly {
 		notifiers, channel = onlyChat(notifiers), ChannelChat
 	}
@@ -1819,6 +1835,7 @@ func (e *Engine) placeVia(ctx context.Context, plan Plan, call PlannedCall, noti
 				incidentID: t.IncidentID, rule: t.Routing.Rule(), priority: t.Priority,
 				level: call.Level.String(), attempt: call.Ordinal,
 				recipientID: call.Recipient.LogID(), callSID: delivered.Ref,
+				onCompleted: e.internalAnswerStop(t),
 			})
 		}
 	}

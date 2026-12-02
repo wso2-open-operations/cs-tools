@@ -14082,7 +14082,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
           description: The rota family (case-insensitive).
         - name: userId
           in: path
@@ -14135,7 +14135,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
           description: The rota family (case-insensitive).
         - name: userId
           in: path
@@ -33780,7 +33780,7 @@ components:
       properties:
         code: { type: string, example: SME_MOESIF }
         label: { type: string, example: Moesif }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         rotates: { type: string, enum: [DAILY, WEEKLY, IRREGULAR] }
         escalationMinutes:
           type: integer
@@ -33801,7 +33801,7 @@ components:
         code: { type: string, example: SRE_TZ1_L1 }
         shortCode: { type: string, example: L1 }
         label: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         zoneCode: { type: string }
         tier: { type: string, enum: [L1, L2, L3] }
         dayScope: { type: string, enum: [WEEKDAY, WEEKEND, ANY] }
@@ -33843,7 +33843,7 @@ components:
       properties:
         key: { type: string, example: castor }
         name: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         sortOrder:
           type: integer
           description: >-
@@ -33892,7 +33892,7 @@ components:
           enum: [AL, LL, MAT, PAT, RND, EXT, INT, BR, MIG, ONB, EXC, IND]
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
           description: >-
             The family the tag is for; only that family's rosters offer it. A rota admin's
             or team lead's tag is always their own family's (this picks one when they run or
@@ -33923,7 +33923,7 @@ components:
           description: True for a tag a lead added from the portal, which a lead may also delete.
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
           description: The rota the kind is offered on. Absent for a kind both rotas use, which is every kind of leave.
         retired:
           type: boolean
@@ -34336,7 +34336,7 @@ components:
         teamKeys:
           type: array
           items: { type: string }
-        family: { type: string, enum: [CRE, SRE, SME] }
+        family: { type: string, enum: [CRE, SRE, SME, INTERNAL] }
         userId: { type: string, format: uuid }
         userEmail:
           type: string
@@ -35193,7 +35193,7 @@ components:
           description: The families whose teams' rota managers the caller may change.
           items:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
         markerTeams:
           type: array
           description: >
@@ -35209,7 +35209,7 @@ components:
             the same as markerFamilies.
           items:
             type: string
-            enum: [CRE, SRE, SME]
+            enum: [CRE, SRE, SME, INTERNAL]
     TeamMembership:
       type: object
       required: [teamKey, userId, role, alertTier]
@@ -35254,7 +35254,7 @@ components:
       properties:
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
         userId:
           type: string
           format: uuid
@@ -35279,7 +35279,7 @@ components:
           type: string
         family:
           type: string
-          enum: [CRE, SRE, SME]
+          enum: [CRE, SRE, SME, INTERNAL]
         userId:
           type: string
           format: uuid

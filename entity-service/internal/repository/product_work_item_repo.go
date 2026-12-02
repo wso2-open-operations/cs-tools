@@ -47,7 +47,14 @@ var ErrIssueClaimed = errors.New("github issue already recorded by another creat
 // ambiguousLease when it carries an ambiguity note (zero disables that gate). A GITHUB_CREATED row
 // is held for lease while its tail runs (no note); a note written by a failed tail frees it at once.
 func CreationInFlight(cr CreationRequest, lease, ambiguousLease time.Duration) bool {
-	age := time.Since(cr.UpdatedOn)
+	// updated_on is the database's NOW(), so the age is measured on the database clock (ReadAt);
+	// the app clock is only the fallback for a request built by hand.
+	var age time.Duration
+	if cr.ReadAt.IsZero() {
+		age = time.Since(cr.UpdatedOn)
+	} else {
+		age = cr.ReadAt.Sub(cr.UpdatedOn)
+	}
 	switch cr.Status {
 	case CreationStatusPending:
 		return (cr.Error == nil && age < lease) || (cr.Error != nil && age < ambiguousLease)
@@ -98,6 +105,9 @@ type CreationRequest struct {
 	Error            *string
 	CreatedOn        time.Time
 	UpdatedOn        time.Time
+	// ReadAt is the database's statement_timestamp() when the row was read (zero for a hand-built value); the
+	// lease age is ReadAt - UpdatedOn, both on the database clock.
+	ReadAt time.Time
 	// CreatedBy is the requester's email (the actor that inserted the row).
 	CreatedBy string
 
@@ -289,14 +299,14 @@ func (r *productWorkItemRepo) LoadCase(ctx context.Context, caseID string) (Prod
 
 const creationRequestColumns = `id::TEXT, case_id::TEXT, idempotency_key, request_hash, kind, status,
 	github_owner, github_repository, github_issue_number, github_node_id, github_html_url,
-	work_item_id::TEXT, response, error, created_on, updated_on, created_by`
+	work_item_id::TEXT, response, error, created_on, updated_on, created_by, statement_timestamp()`
 
 func scanCreationRequest(row pgx.Row) (CreationRequest, error) {
 	var cr CreationRequest
 	var resp []byte
 	err := row.Scan(&cr.ID, &cr.CaseID, &cr.IdempotencyKey, &cr.RequestHash, &cr.Kind, &cr.Status,
 		&cr.GitHubOwner, &cr.GitHubRepository, &cr.GitHubNumber, &cr.GitHubNodeID, &cr.GitHubHTMLURL,
-		&cr.WorkItemID, &resp, &cr.Error, &cr.CreatedOn, &cr.UpdatedOn, &cr.CreatedBy)
+		&cr.WorkItemID, &resp, &cr.Error, &cr.CreatedOn, &cr.UpdatedOn, &cr.CreatedBy, &cr.ReadAt)
 	if len(resp) > 0 {
 		cr.Response = json.RawMessage(resp)
 	}

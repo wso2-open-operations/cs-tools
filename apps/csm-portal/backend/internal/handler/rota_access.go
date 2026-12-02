@@ -57,7 +57,7 @@ func NewRotaAccessHandler(entity entityRotaAccessClient) *RotaAccessHandler {
 }
 
 var (
-	rotaFamilyRe  = regexp.MustCompile(`(?i)^(cre|sre|sme)$`)
+	rotaFamilyRe  = regexp.MustCompile(`(?i)^(cre|sre|sme|internal)$`)
 	rotaTeamKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 )
 

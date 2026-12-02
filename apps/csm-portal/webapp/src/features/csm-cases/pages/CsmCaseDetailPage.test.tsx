@@ -33,6 +33,13 @@ import type { CsmTimeCard } from "@features/csm-timecards/types/timeCards";
 import type { BeCaseState, BeCaseType } from "@api/backend/types";
 import { sanitizeDescriptionHtml } from "@utils/sanitizeHtml";
 
+// Git internals is on for these tests unless a test turns it off.
+const gitInternalsEnabledMock = vi.fn(() => true);
+vi.mock("@config/gitInternalsConfig", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@config/gitInternalsConfig")>()),
+  isGitInternalsEnabled: () => gitInternalsEnabledMock(),
+}));
+
 // `@api/backend/client` -> `useAuthApiClient` -> `@config/apiConfig`, which
 // throws at module load when `window.config` isn't set — not present under
 // vitest. Same stub other page tests use (e.g. CsmAccountDetailPage.test.tsx).
@@ -312,7 +319,11 @@ vi.mock("@features/csm-cases/api/useSearchLinkedIncidents", () => ({
 // Default: feature off (the route answered 404 -> data null, query succeeded).
 const { productWorkItemsResult } = vi.hoisted(() => ({
   productWorkItemsResult: {
-    value: { data: null, isSuccess: true } as { data: unknown; isSuccess: boolean },
+    value: { data: null, isSuccess: true } as {
+      data: unknown;
+      isSuccess: boolean;
+      isPending?: boolean;
+    },
   },
 }));
 vi.mock("@features/csm-cases/api/useCaseProductWorkItems", () => ({
@@ -1219,6 +1230,25 @@ describe("CsmCaseDetailPage — tab label counts", () => {
     expect(
       screen.getByRole("tab", { name: /time tracking \(9\)/i }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("CsmCaseDetailPage — git internals off", () => {
+  beforeEach(() => {
+    gitInternalsEnabledMock.mockReturnValue(false);
+    // The query is disabled while the flag is off: pending, never succeeded.
+    productWorkItemsResult.value = { data: undefined, isSuccess: false, isPending: true };
+  });
+  afterEach(() => {
+    gitInternalsEnabledMock.mockReturnValue(true);
+    productWorkItemsResult.value = { data: null, isSuccess: true };
+  });
+
+  it("shows a Watchers tab and no Discussions tab while the disabled query stays pending", () => {
+    renderPage();
+    const names = screen.getAllByRole("tab").map((t) => t.textContent ?? "");
+    expect(names.some((n) => /^watchers/i.test(n))).toBe(true);
+    expect(names.some((n) => /^discussions/i.test(n))).toBe(false);
   });
 });
 

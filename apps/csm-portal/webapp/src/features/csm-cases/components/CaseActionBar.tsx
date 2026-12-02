@@ -59,6 +59,7 @@ import type {
 } from "@features/csm-dashboard/types/abtDashboard";
 import { stateLabel } from "@features/csm-dashboard/utils/abtDashboard";
 import UserRefLink from "@components/UserRefLink";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 
 /**
  * Presentation for a transition *into* a given state. The button LABEL is never
@@ -245,9 +246,9 @@ interface SecondaryItem {
  * Intentionally NOT here (removed as duplicate entry points once their target
  * tab already exposes the same action directly, so there's one way to do each
  * thing rather than two):
- *   - Manage watchers   → watchers are a card in the Details tab with inline
- *                          add/remove; the menu item only ever jumped there with
- *                          no dialog of its own (ISSU-018).
+ *   - Manage watchers   → the Watchers tab (a card in Details with git internals
+ *                          on) does inline add/remove already; the menu item only
+ *                          ever jumped there with no dialog of its own (ISSU-018).
  *   - Link to another case → the Related tab's "Linked service requests" card
  *                          has its own "Link to another case…" button wired to
  *                          the same LinkCaseDialog.
@@ -383,7 +384,7 @@ function buildSecondaryItems(
   items.push(
     {
       key: "raise_git_issue",
-      label: "Open product discussion…",
+      label: isGitInternalsEnabled() ? "Open product discussion…" : "Raise internal Git issue…",
       icon: <GitBranch size={16} />,
       divider: !showLinkGitIssue,
       disabled: gitIssueDisabledReason !== null,

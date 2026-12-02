@@ -149,6 +149,12 @@ func (p *ProductDiscussionDeliveries) WithInlineFollowUps() *ProductDiscussionDe
 // WaitFollowUps waits for the asynchronous follow-ups started so far (tests).
 func (p *ProductDiscussionDeliveries) WaitFollowUps() { p.fu.wg.Wait() }
 
+// DrainFollowUps waits for the asynchronous follow-ups started so far, until ctx is done (graceful
+// shutdown). It returns ctx's error when some are still running then.
+func (p *ProductDiscussionDeliveries) DrainFollowUps(ctx context.Context) error {
+	return p.fu.drain(ctx)
+}
+
 // botLoginSet lower-cases the configured bot logins. The project automation
 // account is never one of them: its comments are always treated as the
 // product team's (never skipped).
@@ -237,6 +243,14 @@ func (p *ProductDiscussionDeliveries) Handle(ctx context.Context, d Delivery) (o
 	claim := repository.DeliveryClaim{ID: d.ID, Event: d.Event, Action: wp.Action}
 	out, err = run(repository.WithDeliveryClaim(ctx, claim))
 	if err != nil {
+		// The link vanished or stopped being ACTIVE between the lookup and the write: the same
+		// skip as an unknown issue or a non-ACTIVE link seen by plan, not a failed delivery.
+		if errors.Is(err, repository.ErrProductDiscussionLinkNotFound) {
+			return Outcome{Skipped: "the issue's link no longer exists"}, true, nil
+		}
+		if errors.Is(err, repository.ErrProductDiscussionLinkInactive) {
+			return Outcome{Skipped: "the issue's link is no longer active"}, true, nil
+		}
 		return Outcome{}, true, err
 	}
 	return out, true, nil

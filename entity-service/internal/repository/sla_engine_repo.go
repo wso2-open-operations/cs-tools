@@ -51,16 +51,25 @@ func clockCalendar(schedule string) slacalendar.Calendar {
 	return cal
 }
 
-// calendarScheduleParam appends the list of non-flat schedule names to args
-// and returns the placeholder ("$n::text[]") that refers to it. Rows are
-// routed to the calendar paths with `sp.schedule = ANY(<placeholder>)` and to
-// the flat SQL paths with `NOT (COALESCE(sp.schedule, empty string) = ANY(<placeholder>))`.
-func calendarScheduleParam(args []any) ([]any, string) {
+// calendarRouting appends the list of non-flat schedule names to args and
+// returns the SQL predicates that route an `sla_policy sp` row: calendarExpr
+// is true for a row computed on the Go calendar path and flatExpr is its exact
+// negation (a NULL schedule is flat). 'WSO2 Business days' is on the calendar
+// path for every policy; the other non-flat schedules only when the policy is a
+// product-discussion one (sp.applies_to IS NOT NULL) -- see slacalendar.NonFlatFor.
+func calendarRouting(args []any) (newArgs []any, calendarExpr, flatExpr string) {
 	args = append(args, slacalendar.NonFlatSchedules())
-	return args, fmt.Sprintf("$%d::text[]", len(args))
+	calendarExpr = calendarRoutingExpr(fmt.Sprintf("$%d::text[]", len(args)))
+	return args, calendarExpr, "NOT " + calendarExpr
 }
 
-// businessDayElapsedSnapshot computes a 'WSO2 Business days' clock's
+// calendarRoutingExpr builds the calendar-path predicate for the placeholder
+// of the non-flat schedule list. It is never NULL.
+func calendarRoutingExpr(placeholder string) string {
+	return `COALESCE(sp.schedule = ANY(` + placeholder + `) AND (sp.applies_to IS NOT NULL OR sp.schedule = '` + slaScheduleWSO2BusinessDays + `'), FALSE)`
+}
+
+// calendarElapsedSnapshot computes a calendar-scheduled clock's
 // elapsed/remaining/percentage/breached figures as of instant `at`, given
 // its stored start_on and the business-day pause time already accumulated
 // from every COMPLETED pause/resume cycle (businessPauseSoFar never
@@ -87,15 +96,9 @@ func calendarElapsedSnapshot(cal slacalendar.Calendar, startOn, at time.Time, bu
 	return elapsed, remaining, percentage, breached
 }
 
-// businessDayElapsedSnapshot is calendarElapsedSnapshot on the 'WSO2 Business
-// days' calendar.
-func businessDayElapsedSnapshot(startOn, at time.Time, businessPauseSoFar, duration time.Duration) (elapsed, remaining time.Duration, percentage float64, breached bool) {
-	return calendarElapsedSnapshot(clockCalendar(slaScheduleWSO2BusinessDays), startOn, at, businessPauseSoFar, duration)
-}
-
 // businessDayCorrectedLiveState recomputes (stage, hasBreached,
 // elapsedPercent) for a business-day-scheduled clock currently in a live
-// (IN_PROGRESS/BREACHED) stage, consistent with businessDayElapsedSnapshot's
+// (IN_PROGRESS/BREACHED) stage, consistent with calendarElapsedSnapshot's
 // own corrected percentage -- the one helper every read path (GetClockState,
 // SearchActiveSLAStatuses, TaskSlaRepository) calls instead of trusting
 // sla_live's own flat-time-computed stage/has_breached for a 'WSO2 Business
@@ -118,8 +121,8 @@ func businessDayElapsedSnapshot(startOn, at time.Time, businessPauseSoFar, durat
 // business-day-aware, at the moment they were written (see SetPaused/
 // CompleteClock's own doc comments), so recomputing them here from "now"
 // would be wrong, not just redundant.
-func businessDayCorrectedLiveState(schedule, stage string, startedOn *time.Time, businessPauseSeconds, durationSeconds float64) (correctedStage string, correctedHasBreached bool, correctedPercent float64, ok bool) {
-	cal, isCalendar := slacalendar.NonFlat(schedule)
+func businessDayCorrectedLiveState(schedule string, productDiscussion bool, stage string, startedOn *time.Time, businessPauseSeconds, durationSeconds float64) (correctedStage string, correctedHasBreached bool, correctedPercent float64, ok bool) {
+	cal, isCalendar := slacalendar.NonFlatFor(schedule, productDiscussion)
 	if !isCalendar || startedOn == nil {
 		return "", false, 0, false
 	}
@@ -127,7 +130,7 @@ func businessDayCorrectedLiveState(schedule, stage string, startedOn *time.Time,
 		return "", false, 0, false
 	}
 	if durationSeconds <= 0 {
-		// businessDayElapsedSnapshot's own breached = elapsed >= duration
+		// calendarElapsedSnapshot's own breached = elapsed >= duration
 		// would be vacuously true against a zero/negative duration (elapsed
 		// is clamped to >= 0), reporting BREACHED at 0% -- a missing or
 		// not-yet-set duration must leave sla_live's own value alone rather
@@ -1027,7 +1030,7 @@ func (r *slaEngineRepo) cancelClockFlat(ctx context.Context, workItemID, target,
 		policyFilter = " AND sp.id = $4::uuid"
 		args = append(args, policyID)
 	}
-	args, scheduleParam := calendarScheduleParam(args)
+	args, _, flatExpr := calendarRouting(args)
 	query := `
 		UPDATE sla s
 		SET stage = 'CANCELLED'::sla_stage_enum, is_active = FALSE, end_on = NOW(),
@@ -1045,7 +1048,7 @@ func (r *slaEngineRepo) cancelClockFlat(ctx context.Context, workItemID, target,
 		WHERE s.sla_policy_id = sp.id
 		  AND s.work_item_id = $1::uuid
 		  AND sp.target::TEXT = $2
-		  AND NOT (COALESCE(sp.schedule, '') = ANY(` + scheduleParam + `))
+		  AND ` + flatExpr + `
 		  AND s.stage::TEXT ` + slaEngineOpenStageFilter + policyFilter
 
 	tag, err := r.db.Exec(ctx, query, args...)
@@ -1073,95 +1076,104 @@ func (r *slaEngineRepo) cancelClockFlat(ctx context.Context, workItemID, target,
 func (r *slaEngineRepo) cancelClockCalendar(ctx context.Context, workItemID, target, policyID string, now time.Time, explicitEnd bool) (bool, error) {
 	var found bool
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
-		policyFilter := ""
-		args := []any{workItemID, target}
-		if policyID != "" {
-			policyFilter = " AND sp.id = $3::uuid"
-			args = append(args, policyID)
-		}
-		args, scheduleParam := calendarScheduleParam(args)
-		rows, err := tx.Query(ctx, `
-			SELECT s.id, s.start_on, s.paused_on,
-			       COALESCE(EXTRACT(EPOCH FROM s.pause_duration), 0),
-			       COALESCE(EXTRACT(EPOCH FROM s.business_pause_duration), 0),
-			       EXTRACT(EPOCH FROM sp.duration), sp.schedule
-			FROM sla s
-			JOIN sla_policy sp ON sp.id = s.sla_policy_id
-			WHERE s.work_item_id = $1::uuid
-			  AND sp.target::TEXT = $2
-			  AND sp.schedule = ANY(`+scheduleParam+`)
-			  AND s.stage::TEXT `+slaEngineOpenStageFilter+policyFilter+`
-			FOR UPDATE OF s`, args...)
-		if err != nil {
-			return fmt.Errorf("cancel business-day sla clock: select: %w", err)
-		}
-		type openRow struct {
-			id                                                  string
-			startOn                                             time.Time
-			pausedOn                                            *time.Time
-			pauseSeconds, businessPauseSeconds, durationSeconds float64
-			schedule                                            string
-		}
-		var open []openRow
-		for rows.Next() {
-			var o openRow
-			if err := rows.Scan(&o.id, &o.startOn, &o.pausedOn, &o.pauseSeconds, &o.businessPauseSeconds, &o.durationSeconds, &o.schedule); err != nil {
-				rows.Close()
-				return fmt.Errorf("cancel business-day sla clock: scan: %w", err)
-			}
-			open = append(open, o)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("cancel business-day sla clock: rows: %w", err)
-		}
-
-		for _, o := range open {
-			flatPause := time.Duration(o.pauseSeconds * float64(time.Second))
-			businessPause := time.Duration(o.businessPauseSeconds * float64(time.Second))
-			if o.pausedOn != nil {
-				// An open pause segment at cancellation time -- finalize it
-				// into both totals, same as completeClockCalendar does.
-				flatPause += nonNegative(now.Sub(*o.pausedOn))
-				businessPause += clockCalendar(o.schedule).Elapsed(*o.pausedOn, now)
-			}
-
-			elapsed := clockCalendar(o.schedule).Elapsed(o.startOn, now) - businessPause
-			if elapsed < 0 {
-				elapsed = 0
-			}
-			duration := time.Duration(o.durationSeconds * float64(time.Second))
-			remaining := duration - elapsed
-			if remaining < 0 {
-				remaining = 0
-			}
-			pct := 0.0
-			if o.durationSeconds > 0 {
-				pct = elapsed.Seconds() / o.durationSeconds * 100
-			}
-			hasBreached := elapsed >= duration
-
-			if _, err := tx.Exec(ctx, `
-				UPDATE sla SET stage = 'CANCELLED'::sla_stage_enum, is_active = FALSE, end_on = COALESCE($9::timestamptz, NOW()),
-				    business_elapsed_percentage = $2,
-				    business_duration = $3::interval,
-				    remaining_business_duration = $4::interval,
-				    has_breached = $8,
-				    pause_duration = $5::interval,
-				    business_pause_duration = $6::interval,
-				    paused_on = NULL,
-				    updated_on = NOW(), updated_by = $7
-				WHERE id = $1::uuid`,
-				o.id, pct, formatIntervalLiteral(elapsed), formatIntervalLiteral(remaining),
-				formatIntervalLiteral(flatPause), formatIntervalLiteral(businessPause), sqlActorLiteral, hasBreached, endOnArg(now, explicitEnd),
-			); err != nil {
-				return fmt.Errorf("cancel business-day sla clock: update: %w", err)
-			}
-			found = true
-		}
-		return nil
+		var err error
+		found, err = cancelClockCalendarOn(ctx, tx, workItemID, target, policyID, now, explicitEnd)
+		return err
 	})
 	if err != nil {
 		return false, err
+	}
+	return found, nil
+}
+
+// cancelClockCalendarOn is the body of cancelClockCalendar on an already open
+// transaction (tx), so a caller that holds a lock can cancel inside it.
+func cancelClockCalendarOn(ctx context.Context, tx pdDB, workItemID, target, policyID string, now time.Time, explicitEnd bool) (bool, error) {
+	var found bool
+	policyFilter := ""
+	args := []any{workItemID, target}
+	if policyID != "" {
+		policyFilter = " AND sp.id = $3::uuid"
+		args = append(args, policyID)
+	}
+	args, calendarExpr, _ := calendarRouting(args)
+	rows, err := tx.Query(ctx, `
+		SELECT s.id, s.start_on, s.paused_on,
+		       COALESCE(EXTRACT(EPOCH FROM s.pause_duration), 0),
+		       COALESCE(EXTRACT(EPOCH FROM s.business_pause_duration), 0),
+		       EXTRACT(EPOCH FROM sp.duration), sp.schedule
+		FROM sla s
+		JOIN sla_policy sp ON sp.id = s.sla_policy_id
+		WHERE s.work_item_id = $1::uuid
+		  AND sp.target::TEXT = $2
+		  AND `+calendarExpr+`
+		  AND s.stage::TEXT `+slaEngineOpenStageFilter+policyFilter+`
+		FOR UPDATE OF s`, args...)
+	if err != nil {
+		return false, fmt.Errorf("cancel business-day sla clock: select: %w", err)
+	}
+	type openRow struct {
+		id                                                  string
+		startOn                                             time.Time
+		pausedOn                                            *time.Time
+		pauseSeconds, businessPauseSeconds, durationSeconds float64
+		schedule                                            string
+	}
+	var open []openRow
+	for rows.Next() {
+		var o openRow
+		if err := rows.Scan(&o.id, &o.startOn, &o.pausedOn, &o.pauseSeconds, &o.businessPauseSeconds, &o.durationSeconds, &o.schedule); err != nil {
+			rows.Close()
+			return false, fmt.Errorf("cancel business-day sla clock: scan: %w", err)
+		}
+		open = append(open, o)
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("cancel business-day sla clock: rows: %w", err)
+	}
+
+	for _, o := range open {
+		flatPause := time.Duration(o.pauseSeconds * float64(time.Second))
+		businessPause := time.Duration(o.businessPauseSeconds * float64(time.Second))
+		if o.pausedOn != nil {
+			// An open pause segment at cancellation time -- finalize it
+			// into both totals, same as completeClockCalendar does.
+			flatPause += nonNegative(now.Sub(*o.pausedOn))
+			businessPause += clockCalendar(o.schedule).Elapsed(*o.pausedOn, now)
+		}
+
+		elapsed := clockCalendar(o.schedule).Elapsed(o.startOn, now) - businessPause
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		duration := time.Duration(o.durationSeconds * float64(time.Second))
+		remaining := duration - elapsed
+		if remaining < 0 {
+			remaining = 0
+		}
+		pct := 0.0
+		if o.durationSeconds > 0 {
+			pct = elapsed.Seconds() / o.durationSeconds * 100
+		}
+		hasBreached := elapsed >= duration
+
+		if _, err := tx.Exec(ctx, `
+			UPDATE sla SET stage = 'CANCELLED'::sla_stage_enum, is_active = FALSE, end_on = COALESCE($9::timestamptz, NOW()),
+			    business_elapsed_percentage = $2,
+			    business_duration = $3::interval,
+			    remaining_business_duration = $4::interval,
+			    has_breached = $8,
+			    pause_duration = $5::interval,
+			    business_pause_duration = $6::interval,
+			    paused_on = NULL,
+			    updated_on = NOW(), updated_by = $7
+			WHERE id = $1::uuid`,
+			o.id, pct, formatIntervalLiteral(elapsed), formatIntervalLiteral(remaining),
+			formatIntervalLiteral(flatPause), formatIntervalLiteral(businessPause), sqlActorLiteral, hasBreached, endOnArg(now, explicitEnd),
+		); err != nil {
+			return false, fmt.Errorf("cancel business-day sla clock: update: %w", err)
+		}
+		found = true
 	}
 	return found, nil
 }
@@ -1181,6 +1193,11 @@ func (r *slaEngineRepo) cancelClockCalendar(ctx context.Context, workItemID, tar
 // columns, rather than applying one policy's decision to clocks it was never
 // resolved for.
 func (r *slaEngineRepo) ActiveClockPolicies(ctx context.Context, workItemID, target string) ([]SLAPolicyRef, error) {
+	return activeClockPoliciesOn(ctx, r.db, workItemID, target)
+}
+
+// activeClockPoliciesOn is ActiveClockPolicies on db (the pool or a transaction).
+func activeClockPoliciesOn(ctx context.Context, db pdDB, workItemID, target string) ([]SLAPolicyRef, error) {
 	query := `
 		SELECT ` + slaPolicyRefColumnsPrefixed("sp.") + `
 		FROM sla s
@@ -1190,7 +1207,7 @@ func (r *slaEngineRepo) ActiveClockPolicies(ctx context.Context, workItemID, tar
 		  AND s.stage::TEXT ` + slaEngineOpenStageFilter + `
 		ORDER BY s.created_on`
 
-	rows, err := r.db.Query(ctx, query, workItemID, target)
+	rows, err := db.Query(ctx, query, workItemID, target)
 	if err != nil {
 		return nil, fmt.Errorf("active clock policies: %w", err)
 	}
@@ -1383,9 +1400,6 @@ func (r *slaEngineRepo) SetPausedByPolicyAt(ctx context.Context, workItemID, tar
 // (work item, policy). An ACHIEVED/COMPLETED/CANCELLED earlier row does not
 // block, so a work item can run the same policy again after it finished.
 const slaEngineRegisterWorkItemClockQuery = `
-	WITH registration_lock AS (
-		SELECT pg_advisory_xact_lock(hashtextextended($1::text || '|' || $2::text, 0))
-	)
 	INSERT INTO sla (
 		id, created_on, updated_on, created_by, updated_by,
 		work_item_id, sla_policy_id, schedule, is_active, stage, start_on,
@@ -1395,7 +1409,6 @@ const slaEngineRegisterWorkItemClockQuery = `
 	SELECT gen_random_uuid(), NOW(), NOW(), $3, $3,
 	       $1::uuid, $2::uuid, $5, TRUE, 'IN_PROGRESS'::sla_stage_enum, $6::timestamptz,
 	       $4::interval, 0, INTERVAL '0', $4::interval, FALSE
-	FROM registration_lock
 	WHERE NOT EXISTS (
 		SELECT 1 FROM sla s
 		WHERE s.work_item_id = $1::uuid
@@ -1403,16 +1416,58 @@ const slaEngineRegisterWorkItemClockQuery = `
 		  AND s.stage::TEXT ` + slaEngineOpenStageFilter + `
 	)`
 
-// RegisterWorkItemClock implements SLAEngineRepository.
-func (r *slaEngineRepo) RegisterWorkItemClock(ctx context.Context, workItemID string, policy SLAPolicyRef, startOn time.Time) (bool, error) {
+// slaEngineRegisterWorkItemClockLockQuery serialises registrations of the same
+// (work item, policy). It must run as its own statement, before the INSERT
+// above: under READ COMMITTED the INSERT's NOT EXISTS check then takes its
+// snapshot after the lock was granted and sees a concurrent registration's
+// committed row. (Taking the lock inside the INSERT's own CTE would not, as
+// that statement's snapshot is taken before the lock is granted.)
+const slaEngineRegisterWorkItemClockLockQuery = `SELECT pg_advisory_xact_lock(hashtextextended($1::text || '|' || $2::text, 0))`
+
+// registerWorkItemClockInTx takes the registration lock, then inserts the clock
+// unless an open one exists. tx must be a transaction so the lock is held
+// until it ends.
+func registerWorkItemClockInTx(ctx context.Context, tx sqlExecutor, workItemID string, policy SLAPolicyRef, startOn time.Time) (bool, error) {
 	if startOn.IsZero() {
 		startOn = time.Now().UTC()
 	}
-	tag, err := r.db.Exec(ctx, slaEngineRegisterWorkItemClockQuery, workItemID, policy.ID, sqlActorLiteral, formatIntervalLiteral(policy.Duration), nullableSchedule(policy.Schedule), startOn)
+	if _, err := tx.Exec(ctx, slaEngineRegisterWorkItemClockLockQuery, workItemID, policy.ID); err != nil {
+		return false, fmt.Errorf("register work item sla clock: lock: %w", err)
+	}
+	tag, err := tx.Exec(ctx, slaEngineRegisterWorkItemClockQuery, workItemID, policy.ID, sqlActorLiteral, formatIntervalLiteral(policy.Duration), nullableSchedule(policy.Schedule), startOn)
 	if err != nil {
 		return false, fmt.Errorf("register work item sla clock: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// registerWorkItemClockOn runs registerWorkItemClockInTx on db: db is either a
+// pgx.Tx already (used as is) or a Scoped pool, in which case both
+// statements are wrapped in one new transaction.
+func registerWorkItemClockOn(ctx context.Context, db sqlExecutor, workItemID string, policy SLAPolicyRef, startOn time.Time) (bool, error) {
+	if s, ok := db.(interface {
+		InTx(ctx context.Context, fn func(tx pgx.Tx) error) error
+	}); ok {
+		var inserted bool
+		err := s.InTx(ctx, func(tx pgx.Tx) error {
+			var err error
+			inserted, err = registerWorkItemClockInTx(ctx, tx, workItemID, policy, startOn)
+			return err
+		})
+		return inserted, err
+	}
+	// Anything else could run the lock and the insert on different connections (a pool),
+	// which defeats the lock: only a transaction is accepted.
+	tx, ok := db.(pgx.Tx)
+	if !ok {
+		return false, fmt.Errorf("register work item sla clock: need a transaction or a scoped pool, got %T", db)
+	}
+	return registerWorkItemClockInTx(ctx, tx, workItemID, policy, startOn)
+}
+
+// RegisterWorkItemClock implements SLAEngineRepository.
+func (r *slaEngineRepo) RegisterWorkItemClock(ctx context.Context, workItemID string, policy SLAPolicyRef, startOn time.Time) (bool, error) {
+	return registerWorkItemClockOn(ctx, r.db, workItemID, policy, startOn)
 }
 
 // CompleteClock implements SLAEngineRepository.
@@ -1527,7 +1582,7 @@ func (r *slaEngineRepo) completeClockFlat(ctx context.Context, workItemID, targe
 		policyFilter = " AND sp.id = $4::uuid"
 		args = append(args, policyID)
 	}
-	args, scheduleParam := calendarScheduleParam(args)
+	args, _, flatExpr := calendarRouting(args)
 	query := `
 		UPDATE sla s
 		SET stage = 'ACHIEVED'::sla_stage_enum, end_on = NOW(), is_active = FALSE,
@@ -1545,7 +1600,7 @@ func (r *slaEngineRepo) completeClockFlat(ctx context.Context, workItemID, targe
 		WHERE s.sla_policy_id = sp.id
 		  AND s.work_item_id = $1::uuid
 		  AND sp.target::TEXT = $2
-		  AND NOT (COALESCE(sp.schedule, '') = ANY(` + scheduleParam + `))
+		  AND ` + flatExpr + `
 		  AND s.stage::TEXT ` + slaEngineOpenStageFilter + policyFilter
 
 	tag, err := r.db.Exec(ctx, query, args...)
@@ -1576,7 +1631,7 @@ func (r *slaEngineRepo) completeClockCalendar(ctx context.Context, workItemID, t
 			policyFilter = " AND sp.id = $3::uuid"
 			args = append(args, policyID)
 		}
-		args, scheduleParam := calendarScheduleParam(args)
+		args, calendarExpr, _ := calendarRouting(args)
 		rows, err := tx.Query(ctx, `
 			SELECT s.id, s.start_on, s.paused_on,
 			       COALESCE(EXTRACT(EPOCH FROM s.pause_duration), 0),
@@ -1586,7 +1641,7 @@ func (r *slaEngineRepo) completeClockCalendar(ctx context.Context, workItemID, t
 			JOIN sla_policy sp ON sp.id = s.sla_policy_id
 			WHERE s.work_item_id = $1::uuid
 			  AND sp.target::TEXT = $2
-			  AND sp.schedule = ANY(`+scheduleParam+`)
+			  AND `+calendarExpr+`
 			  AND s.stage::TEXT `+slaEngineOpenStageFilter+policyFilter+`
 			FOR UPDATE OF s`, args...)
 		if err != nil {
@@ -1771,7 +1826,7 @@ func (r *slaEngineRepo) setPausedFlat(ctx context.Context, workItemID, target, p
 		policyFilter = " AND sp.id = $5::uuid"
 		args = append(args, policyID)
 	}
-	args, scheduleParam := calendarScheduleParam(args)
+	args, _, flatExpr := calendarRouting(args)
 	query := `
 		UPDATE sla s
 		SET stage = CASE WHEN $3 THEN 'PAUSED'::sla_stage_enum ELSE 'IN_PROGRESS'::sla_stage_enum END,
@@ -1800,7 +1855,7 @@ func (r *slaEngineRepo) setPausedFlat(ctx context.Context, workItemID, target, p
 		WHERE s.sla_policy_id = sp.id
 		  AND s.work_item_id = $1::uuid
 		  AND sp.target::TEXT = $2
-		  AND NOT (COALESCE(sp.schedule, '') = ANY(` + scheduleParam + `))
+		  AND ` + flatExpr + `
 		  AND s.stage::TEXT ` + slaEngineOpenStageFilter + policyFilter
 
 	tag, err := r.db.Exec(ctx, query, args...)
@@ -1829,7 +1884,7 @@ func (r *slaEngineRepo) setPausedCalendar(ctx context.Context, workItemID, targe
 			policyFilter = " AND sp.id = $3::uuid"
 			args = append(args, policyID)
 		}
-		args, scheduleParam := calendarScheduleParam(args)
+		args, calendarExpr, _ := calendarRouting(args)
 		rows, err := tx.Query(ctx, `
 			SELECT s.id, s.start_on, s.paused_on,
 			       COALESCE(EXTRACT(EPOCH FROM s.pause_duration), 0),
@@ -1839,7 +1894,7 @@ func (r *slaEngineRepo) setPausedCalendar(ctx context.Context, workItemID, targe
 			JOIN sla_policy sp ON sp.id = s.sla_policy_id
 			WHERE s.work_item_id = $1::uuid
 			  AND sp.target::TEXT = $2
-			  AND sp.schedule = ANY(`+scheduleParam+`)
+			  AND `+calendarExpr+`
 			  AND s.stage::TEXT `+slaEngineOpenStageFilter+policyFilter+`
 			FOR UPDATE OF s`, args...)
 		if err != nil {
@@ -1982,7 +2037,7 @@ func (r *slaEngineRepo) ReviseClocks(ctx context.Context, workItemID string, pol
 	// calendar has no SQL formula, so those rows are read and updated
 	// row-by-row in Go (reviseClocksCancelCalendar), same as
 	// completeClockCalendar/setPausedCalendar already do.
-	const flatCancelQuery = `
+	flatCancelQuery := `
 		UPDATE sla s
 		SET stage = 'CANCELLED'::sla_stage_enum, is_active = FALSE, end_on = NOW(),
 		    business_elapsed_percentage = GREATEST(0,
@@ -1998,7 +2053,7 @@ func (r *slaEngineRepo) ReviseClocks(ctx context.Context, workItemID string, pol
 		FROM sla_policy sp
 		WHERE s.sla_policy_id = sp.id
 		  AND s.work_item_id = $1::uuid
-		  AND NOT (COALESCE(sp.schedule, '') = ANY($3::text[]))
+		  AND NOT ` + calendarRoutingExpr("$3::text[]") + `
 		  AND (
 		    (sp.target::TEXT = 'RESPONSE' AND s.stage::TEXT IN ('IN_PROGRESS', 'PAUSED'))
 		    OR (sp.target::TEXT != 'RESPONSE' AND s.stage::TEXT IN ('IN_PROGRESS', 'PAUSED', 'BREACHED'))
@@ -2065,7 +2120,7 @@ func reviseClocksCancelCalendar(ctx context.Context, tx pgx.Tx, workItemID strin
 		FROM sla s
 		JOIN sla_policy sp ON sp.id = s.sla_policy_id
 		WHERE s.work_item_id = $1::uuid
-		  AND sp.schedule = ANY($2::text[])
+		  AND `+calendarRoutingExpr("$2::text[]")+`
 		  AND (
 		    (sp.target::TEXT = 'RESPONSE' AND s.stage::TEXT IN ('IN_PROGRESS', 'PAUSED'))
 		    OR (sp.target::TEXT != 'RESPONSE' AND s.stage::TEXT IN ('IN_PROGRESS', 'PAUSED', 'BREACHED'))

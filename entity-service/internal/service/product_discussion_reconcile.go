@@ -1036,13 +1036,17 @@ func (s *productDiscussionSync) refreshMissingLink(ctx context.Context, run *rec
 		}
 		if isGoneOnGitHub(err) {
 			run.resp.NotOnBoard++
-			if err := s.repo.SetLinkState(ctx, l.WorkItemID, repository.LinkStateInaccessible); err != nil {
+			// Compare-and-set on ACTIVE: a link a webhook moved meanwhile (DELETED, TRANSFERRED) stays.
+			moved, err := s.repo.SetLinkStateIf(ctx, l.WorkItemID, repository.LinkStateActive, repository.LinkStateInaccessible)
+			if err != nil {
 				slog.ErrorContext(ctx, "product discussion reconcile: marking a link inaccessible failed", "workItemId", l.WorkItemID, "err", err)
 				run.resp.Failed++
 				return 0, nil
 			}
-			run.resp.LinksUpdated++
-			s.fx.tagRule(ctx, l.WorkItemID)
+			if moved {
+				run.resp.LinksUpdated++
+				s.fx.tagRule(ctx, l.WorkItemID)
+			}
 			return 0, nil
 		}
 		if ctx.Err() != nil {
@@ -1053,6 +1057,21 @@ func (s *productDiscussionSync) refreshMissingLink(ctx context.Context, run *rec
 		return 0, nil
 	}
 	run.resp.NotOnBoard++
+	if !sameIssue(l, detail) {
+		// A transferred issue, or a reused number: the link no longer points at this issue.
+		moved, err := s.repo.SetLinkStateIf(ctx, l.WorkItemID, repository.LinkStateActive, repository.LinkStateTransferred)
+		switch {
+		case err != nil:
+			slog.ErrorContext(ctx, "product discussion reconcile: marking a link transferred failed", "workItemId", l.WorkItemID, "err", err)
+			run.resp.Failed++
+		case moved:
+			slog.WarnContext(ctx, "product discussion reconcile: a link now reads as another issue; marked transferred",
+				"workItemId", l.WorkItemID, "number", l.IssueNumber, "readNumber", detail.Number)
+			run.resp.LinksUpdated++
+			s.fx.tagRule(ctx, l.WorkItemID)
+		}
+		return 0, nil
+	}
 	snap := issueSnapshotFromDetail(l.WorkItemID, detail)
 	res, err := s.repo.ReconcileLink(ctx, repository.ReconcileParams{WorkItemID: l.WorkItemID, Issue: &snap})
 	if err != nil {

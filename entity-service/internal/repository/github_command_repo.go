@@ -1019,7 +1019,7 @@ func (r *githubCommandRepo) LinkForCommand(ctx context.Context, workItemID strin
 		SELECT l.work_item_id::TEXT, l.owner, l.repository, l.issue_number, l.node_id, l.board_item_id, l.board_status,
 		       l.board_status_raw, l.github_state, l.link_state,
 		       (SELECT m.board_project_number FROM product_repo_mapping m
-		         WHERE lower(m.owner) = lower(l.owner) AND lower(m.repository) = lower(l.repository)
+		         WHERE lower(btrim(m.owner)) = lower(btrim(l.owner)) AND lower(btrim(m.repository)) = lower(btrim(l.repository))
 		           AND m.board_project_number IS NOT NULL
 		         ORDER BY (m.board_project_number = l.board_project_number) DESC NULLS LAST, m.is_active DESC, m.board_project_number
 		         LIMIT 1)
@@ -1042,7 +1042,7 @@ func (r *githubCommandRepo) LinkForCommand(ctx context.Context, workItemID strin
 func (r *githubCommandRepo) SetBoardItemID(ctx context.Context, workItemID, itemID string) error {
 	ctx = WithSystemIdentity(ctx)
 	return r.db.InTx(ctx, func(tx pgx.Tx) error {
-		if _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
+		if _, _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE github_issue_link SET board_item_id = $2 WHERE work_item_id = $1::uuid`, workItemID, itemID); err != nil {

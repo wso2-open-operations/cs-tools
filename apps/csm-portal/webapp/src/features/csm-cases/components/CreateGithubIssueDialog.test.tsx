@@ -17,11 +17,18 @@
 import type React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { CreateGithubIssueDialog } from "@features/csm-cases/components/CreateGithubIssueDialog";
 import { useGetProductRepoMapping } from "@features/csm-cases/api/useGetProductRepoMapping";
 import { useSearchProductDiscussionsForLink } from "@features/csm-cases/api/useProductDiscussionLinks";
+
+// Git internals is on for these tests unless a test turns it off.
+const gitInternalsEnabledMock = vi.fn(() => true);
+vi.mock("@config/gitInternalsConfig", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@config/gitInternalsConfig")>()),
+  isGitInternalsEnabled: () => gitInternalsEnabledMock(),
+}));
 
 // CreateGithubIssueDialog consumes this hook directly; mock the hook module
 // itself (per this app's testing convention — mock the hook when testing a
@@ -1444,5 +1451,27 @@ describe("CreateGithubIssueDialog — Related Internal Issue(s) search", () => {
   it("ignores a priority that is not an option", () => {
     renderDialog({ initialValues: { issueTypeLabel: "Type/Discussion", priorityLevel: "Priority/Bogus" } }, null);
     expect(screen.getByRole("combobox", { name: /^priority$/i })).toHaveTextContent("-- Select --");
+  });
+});
+
+describe("CreateGithubIssueDialog with git internals off", () => {
+  beforeEach(() => {
+    gitInternalsEnabledMock.mockReturnValue(false);
+    mockSearch.mockClear();
+  });
+  afterEach(() => {
+    gitInternalsEnabledMock.mockReturnValue(true);
+  });
+
+  it("reads as before product discussions: title, button, plain Related Internal Issue(s), no discussion search", () => {
+    renderDialog();
+    expect(screen.getByText("Raise internal Git issue")).toBeInTheDocument();
+    expect(screen.queryByText("Open product discussion")).toBeNull();
+    expect(screen.getByRole("button", { name: "Raise issue…" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /related internal issue/i })).toBeNull();
+    expect(screen.getByPlaceholderText("Links or numbers of related internal issues")).toBeInTheDocument();
+    // The discussion search is never enabled (third argument).
+    expect(mockSearch).toHaveBeenCalled();
+    expect(mockSearch.mock.calls.every((c) => c[2] === false)).toBe(true);
   });
 });

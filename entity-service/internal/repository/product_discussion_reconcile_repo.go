@@ -552,12 +552,9 @@ func (r *productDiscussionReconcileRepo) ApplyStatusHistory(ctx context.Context,
 		changed bool
 	}
 	out, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (applied, error) {
-		if _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
+		_, linkState, _, _, err := lockLink(ctx, tx, workItemID)
+		if err != nil {
 			return applied{}, err
-		}
-		var linkState string
-		if err := tx.QueryRow(ctx, `SELECT link_state FROM github_issue_link WHERE work_item_id = $1::uuid`, workItemID).Scan(&linkState); err != nil {
-			return applied{}, fmt.Errorf("read link state: %w", err)
 		}
 		if linkState != LinkStateActive {
 			return applied{}, nil
@@ -636,12 +633,9 @@ func (r *productDiscussionReconcileRepo) ReconcileLink(ctx context.Context, p Re
 	ctx = WithSystemIdentity(ctx)
 	return InTxReturning(ctx, r.db, func(tx pgx.Tx) (ReconcileResult, error) {
 		var out ReconcileResult
-		if _, _, _, err := lockLink(ctx, tx, p.WorkItemID); err != nil {
+		_, linkState, _, _, err := lockLink(ctx, tx, p.WorkItemID)
+		if err != nil {
 			return out, err
-		}
-		var linkState string
-		if err := tx.QueryRow(ctx, `SELECT link_state FROM github_issue_link WHERE work_item_id = $1::uuid`, p.WorkItemID).Scan(&linkState); err != nil {
-			return out, fmt.Errorf("read link state: %w", err)
 		}
 		if linkState != LinkStateActive {
 			return out, nil
@@ -700,23 +694,30 @@ func reconcileIssueInTx(ctx context.Context, tx pgx.Tx, workItemID string, s Iss
 	if err != nil {
 		return false, false, 0, err
 	}
+	// GitHub stamps updated_at to the second, so a snapshot at the stored instant cannot be
+	// ordered against the delivery that wrote it: as on the webhook path (stateMayChange), it
+	// may update the other fields but never the open/closed state, its reason or the close date.
+	stateMayChange := s.UpdatedOn == nil || storedUpdated == nil || s.UpdatedOn.After(*storedUpdated)
 	state := s.State
-	if state != "OPEN" && state != "CLOSED" {
+	if (state != "OPEN" && state != "CLOSED") || !stateMayChange {
 		state = prevState
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE github_issue_link l
 		   SET labels = n.labels, github_state = n.state, state_reason = n.reason, github_closed_on = n.closed,
 		       github_updated_on = n.updated, last_synced_on = NOW(), updated_on = NOW()
-		  FROM (SELECT $2::jsonb AS labels, $3::text AS state, NULLIF($4::text, '') AS reason,
-		               CASE WHEN $3::text = 'OPEN' THEN NULL::timestamptz
+		  FROM (SELECT $2::jsonb AS labels, $3::text AS state,
+		               CASE WHEN $7::boolean THEN (SELECT state_reason FROM github_issue_link WHERE work_item_id = $1::uuid)
+		                    ELSE NULLIF($4::text, '') END AS reason,
+		               CASE WHEN $7::boolean THEN (SELECT github_closed_on FROM github_issue_link WHERE work_item_id = $1::uuid)
+		                    WHEN $3::text = 'OPEN' THEN NULL::timestamptz
 		                    ELSE COALESCE($5::timestamptz, (SELECT github_closed_on FROM github_issue_link WHERE work_item_id = $1::uuid)) END AS closed,
 		               COALESCE($6::timestamptz, (SELECT github_updated_on FROM github_issue_link WHERE work_item_id = $1::uuid)) AS updated) n
 		 WHERE l.work_item_id = $1::uuid
 		   AND (l.labels IS DISTINCT FROM n.labels OR l.github_state IS DISTINCT FROM n.state
 		        OR l.state_reason IS DISTINCT FROM n.reason OR l.github_closed_on IS DISTINCT FROM n.closed
 		        OR l.github_updated_on IS DISTINCT FROM n.updated)`,
-		workItemID, labelsJSON, state, s.StateReason, s.ClosedOn, s.UpdatedOn)
+		workItemID, labelsJSON, state, s.StateReason, s.ClosedOn, s.UpdatedOn, !stateMayChange)
 	if err != nil {
 		return false, false, 0, fmt.Errorf("update github issue link: %w", err)
 	}
@@ -967,7 +968,7 @@ func (r *productDiscussionReconcileRepo) BackfillAttachCase(ctx context.Context,
 	}
 	ctx = WithSystemIdentity(ctx)
 	return InTxReturning(ctx, r.db, func(tx pgx.Tx) (bool, error) {
-		if _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
+		if _, _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
 			return false, err
 		}
 		var hadLink, hadActive bool
@@ -1008,7 +1009,7 @@ func (r *productDiscussionReconcileRepo) BackfillFill(ctx context.Context, workI
 	ctx = WithSystemIdentity(ctx)
 	return InTxReturning(ctx, r.db, func(tx pgx.Tx) (BackfillFillResult, error) {
 		var out BackfillFillResult
-		if _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
+		if _, _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
 			return out, err
 		}
 		if board != nil {
@@ -1124,12 +1125,9 @@ func (r *productDiscussionReconcileRepo) FinishFirstResponseRead(ctx context.Con
 	ctx = WithSystemIdentity(ctx)
 	return InTxReturning(ctx, r.db, func(tx pgx.Tx) (FirstResponseOutcome, error) {
 		var out FirstResponseOutcome
-		if _, _, _, err := lockLink(ctx, tx, in.WorkItemID); err != nil {
+		_, linkState, _, _, err := lockLink(ctx, tx, in.WorkItemID)
+		if err != nil {
 			return out, err
-		}
-		var linkState string
-		if err := tx.QueryRow(ctx, `SELECT link_state FROM github_issue_link WHERE work_item_id = $1::uuid`, in.WorkItemID).Scan(&linkState); err != nil {
-			return out, fmt.Errorf("read link state: %w", err)
 		}
 		if linkState != LinkStateActive {
 			out.Inactive = true

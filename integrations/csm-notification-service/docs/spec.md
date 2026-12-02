@@ -503,6 +503,7 @@ unless noted otherwise.
 | Case acknowledged | A case is claimed for the first time | Chat only, as a reply under the creation alert | A fixed monitoring space |
 | Severity changed | A case's severity changes | Email and chat | The case's recipient list, and a fixed monitoring space |
 | Workaround recorded | A workaround is marked as provided | None — this is an internal tracking signal only | — |
+| P0 GitHub issue filed | A CS engineer files a P0 GitHub issue from a case (other priorities send no event) | Phone call, when the internal page is turned on; a summary work note on the case | The product-internal team that owns the issue's repository: its L1 on duty, then L2, then L3, five minutes apart, stopping once a call is answered; its members in order while it has no rota marked |
 | Case escalated | A case moves to a higher escalation level | Email | A cumulative, level-by-level internal staff list, always narrowed to WSO2 addresses (section 2.2.4) |
 
 A side reaction worth noting: a customer's comment is also checked by a

@@ -191,7 +191,7 @@ func TestSLAEngineCharacterisation_CaseResolverMatrix(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newSLAPolicyResolver(&fakeCandidatePolicyRepo{byTarget: slaCharCasePolicies()})
 			for target, wantIDs := range map[string][]string{"RESPONSE": c.want.response, "WORKAROUND": c.want.workaround, "RESOLUTION": c.want.resolution} {
-				got, err := r.resolve(context.Background(), target, c.facts)
+				got, err := r.resolveSubject(context.Background(), target, caseSLASubject{facts: c.facts})
 				if err != nil {
 					t.Fatalf("%s: resolve: %v", target, err)
 				}
@@ -240,7 +240,7 @@ func TestSLAEngineCharacterisation_IncidentResolverMatrix(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := newSLAPolicyResolver(&fakeCandidatePolicyRepo{byTarget: candidates})
-			got, err := r.resolveIncident(context.Background(), "RESOLUTION", c.facts)
+			got, err := r.resolveSubject(context.Background(), "RESOLUTION", incidentSLASubject{facts: c.facts})
 			if err != nil {
 				t.Fatalf("resolveIncident: %v", err)
 			}
@@ -253,7 +253,7 @@ func TestSLAEngineCharacterisation_IncidentResolverMatrix(t *testing.T) {
 			}
 			// RESPONSE and WORKAROUND have no incident policies at all.
 			for _, target := range []string{"RESPONSE", "WORKAROUND"} {
-				if other, _ := r.resolveIncident(context.Background(), target, c.facts); len(other) != 0 {
+				if other, _ := r.resolveSubject(context.Background(), target, incidentSLASubject{facts: c.facts}); len(other) != 0 {
 					t.Errorf("%s matched %v, want none", target, other)
 				}
 			}

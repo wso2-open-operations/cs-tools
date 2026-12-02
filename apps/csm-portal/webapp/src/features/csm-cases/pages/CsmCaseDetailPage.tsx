@@ -40,6 +40,7 @@ import {
   ArrowUpRight,
   CheckSquare,
   Clock,
+  Eye,
   GitBranch,
   Layers,
   Link as LinkIcon,
@@ -52,6 +53,7 @@ import {
   X,
 } from "@wso2/oxygen-ui-icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import { useLocation } from "react-router";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { releaseInlineImages } from "@features/csm-cases/api/inlineImageUploads";
@@ -327,6 +329,7 @@ type CaseTabId =
   | "details"
   | "product-discussions"
   | "related"
+  | "watchers"
   | "sla"
   | "escalation"
   | "attachments"
@@ -360,6 +363,9 @@ const TAB_DEFS: Array<{
   // chain-link icon as "Link to another case"/"Linked service requests"
   // inside this tab, not the people icon "Related" used.
   { id: "related", label: "Linked Items", icon: <LinkIcon size={16} /> },
+  // Only with git internals off (main's layout). With it on, Watchers is a card
+  // at the end of the Details tab and this entry is filtered out at render time.
+  { id: "watchers", label: "Watchers", icon: <Eye size={16} /> },
   { id: "sla", label: "SLAs", icon: <Clock size={16} /> },
   { id: "escalation", label: "Escalation", icon: <ArrowUpRight size={16} /> },
   { id: "attachments", label: "Attachments", icon: <Paperclip size={16} /> },
@@ -787,8 +793,13 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // component's own local `useState` setters, which the surrounding
   // render-time resets still use safely) risks updating the Router's state
   // while this component is still rendering.
+  const gitInternals = isGitInternalsEnabled();
+  const caseTabIds = useMemo(
+    () => (gitInternals ? CASE_TAB_IDS.filter((id) => id !== "watchers") : CASE_TAB_IDS),
+    [gitInternals],
+  );
   const { activeTab, setActiveTab } = useQueryParamTabs<CaseTabId>(
-    CASE_TAB_IDS,
+    caseTabIds,
     "activities",
   );
   // Permalink fragment (`/cases/:id#<entry-id>`), consumed by the scroll and
@@ -892,6 +903,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // While the list is loading it is NOT hidden, so a `?tab=product-discussions`
   // deep link survives loading.
   const pdHidden =
+    !isGitInternalsEnabled() ||
     isAnnouncement ||
     productWorkItems.data === null ||
     (productWorkItems.error as { status?: number } | null)?.status === 403;
@@ -988,6 +1000,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
     if (
       (isAnnouncement &&
         (activeTab === "related" ||
+          activeTab === "watchers" ||
           activeTab === "sla" ||
           activeTab === "time" ||
           activeTab === "call-requests" ||
@@ -1008,10 +1021,11 @@ export default function CsmCaseDetailPage(): JSX.Element {
   const watchersCardRef = useRef<HTMLDivElement | null>(null);
   const rawTabParam = new URLSearchParams(location.search).get("tab");
   useEffect(() => {
-    if (rawTabParam !== "watchers") return;
+    // Flag off: Watchers is a tab again, so `?tab=watchers` just opens it.
+    if (!gitInternals || rawTabParam !== "watchers") return;
     setActiveTab("details");
     setScrollToWatchers(true);
-  }, [rawTabParam, setActiveTab]);
+  }, [gitInternals, rawTabParam, setActiveTab]);
   const watchersCardRendered = activeTab === "details" && !!data;
   useEffect(() => {
     if (!scrollToWatchers || !watchersCardRendered) return;
@@ -2870,8 +2884,10 @@ export default function CsmCaseDetailPage(): JSX.Element {
               (t.id !== "time" || canUseTimeCardsAndUpdates) &&
               (t.id !== "sla" || canViewSlaTab) &&
               (t.id !== "product-discussions" || !pdHidden) &&
+              (t.id !== "watchers" || !gitInternals) &&
               (!isAnnouncement ||
                 (t.id !== "related" &&
+                  t.id !== "watchers" &&
                   t.id !== "sla" &&
                   t.id !== "time" &&
                   t.id !== "call-requests")),
@@ -2885,7 +2901,9 @@ export default function CsmCaseDetailPage(): JSX.Element {
             // tab counts its own list, also fetched at page level. ChildCasesWidget is
             // still excluded since nothing above already fetches it.
             const count =
-              t.id === "product-discussions"
+              t.id === "watchers"
+                ? c.watchers.length
+                : t.id === "product-discussions"
                 ? productWorkItems.data?.length
                 : t.id === "sla"
                   ? slaList?.count
@@ -3224,7 +3242,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
             removingId={removeTag.isPending ? removeTag.variables : null}
           />
           {/* Announcements never had watchers (they had no Watchers tab either). */}
-          {!isAnnouncement && (
+          {gitInternals && !isAnnouncement && (
           <Box ref={watchersCardRef} id="case-watchers" tabIndex={-1} sx={{ outline: "none" }}>
             <WatchersWidget
               entityKind="case"
@@ -3379,6 +3397,36 @@ export default function CsmCaseDetailPage(): JSX.Element {
           raiseDisabledReason={raiseProductDiscussionDisabledReason(c, { gitInternals: gitInternalsOn })}
           onRaise={() => setGithubIssueOpen(true)}
         />
+      )}
+
+      {activeTab === "watchers" && !gitInternals && (
+        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "1fr" }}>
+          {/* Watchers list — moved off the (single-line) overview Cell so a
+              long watch list has room to wrap as chips, and given its own
+              tab (split out of "Linked Items") since it's not actually a
+              linked record. Add/remove are inline here (no separate dialog);
+              "Manage watchers…" in the action bar just jumps to this tab. */}
+          <WatchersWidget
+            entityKind="case"
+            watchers={c.watchers}
+            onChange={canWrite ? onChangeWatchers : undefined}
+            isSaving={patchCase.isPending}
+            onRefresh={() => void refetchCaseDetail()}
+            isRefreshing={isFetchingCaseDetail}
+            refreshedAt={caseDetailUpdatedAt}
+            currentUserId={currentUser?.id}
+            // The account manager / technical owner are also auto-added to a
+            // case's watch list, but that data isn't on this response (see
+            // detailFromBeCase's account-ref comment) — only the assignee
+            // check is expressible without a new fetch, so Unfollow stays
+            // available to an AM/TO watcher until that's plumbed through.
+            autoWatchingReason={
+              c.assigneeIsMe
+                ? "You're on this case's watch list as its assigned engineer."
+                : undefined
+            }
+          />
+        </Box>
       )}
 
       {activeTab === "sla" && canViewSlaTab && caseId && (

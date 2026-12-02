@@ -88,7 +88,7 @@ func TestSLAPolicyResolver_LegacySubject_NeverUsesFamilyList(t *testing.T) {
 	r := newSLAPolicyResolver(repo)
 
 	facts := repository.CaseFacts{State: "OPEN", Severity: "S0", CaseType: "case"}
-	if _, err := r.resolve(context.Background(), "RESPONSE", facts); err != nil {
+	if _, err := r.resolveSubject(context.Background(), "RESPONSE", caseSLASubject{facts: facts}); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	if len(repo.familyCalls) != 0 || len(repo.legacyCalls) != 1 {

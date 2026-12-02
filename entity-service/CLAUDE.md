@@ -2208,6 +2208,33 @@ gap ("with servicenow data source all are shown").
   name. The rest of the plain-field bundle (Subject/Description/
   DeploymentID/DeployedProductID/RelatedCaseID) writes no activity entry.
 
+- **Both `CaseGithubIssueService` implementations** (`case_github_issue_service.go`
+  native, `sn_case_github_issue_service.go` proxy) publish `case.github_issue_created`
+  via the shared `publishCaseGithubIssueCreated` (`case_github_issue_event.go`) once
+  a **P0** issue is filed **and the case is linked to it**, keyed by the case id, on
+  the shared case topic. **P0 only, by product decision** (`isP0GithubIssuePriority`:
+  the `priorityLevel` label the portal sends, `Priority/Immediate(P0)`, matched on
+  its `P0` marker): the event is the trigger for calling the product's on-duty
+  engineer, and only an immediate-attention issue warrants a call, so P1..P3 and a
+  Patch (no priority) publish nothing. csm-notification-service owns the reaction:
+  its product-internal page calls L1, L2 and L3 of the INTERNAL-family team whose
+  key is the issue's repository name (see that service's `CLAUDE.md`, "The
+  product-internal page"); wired, but off until its `internal.enabled` is set.
+  Published only when the link write changed a row (`SetCaseGithubIssueNumber`'s
+  bool). A write that changed nothing is read back: a case that already carried
+  the number announces nothing and the request succeeds; a case that vanished in
+  between is the orphaned-issue error again, naming the issue. Payload (`events.CaseGithubIssueCreatedPayload`): case id/number/WSO2 id/
+  title/type, severity (uppercase, as `case.acknowledged`), product and CRE team
+  (`caseProductName`/`caseTeamName`), project and account ids, the issue's url/
+  number/`owner/repo`, the filing reason and labels, and the filer's email from
+  the request identity (`""` for a machine caller). Taken from the `GetCaseByID`
+  read the state gate already did, no second read. Best effort, 5s timeout
+  (`publishCaseGithubIssueCreatedTimeout`), never fails the request: the issue
+  exists by then and a retry would file a duplicate. An orphaned issue (filed,
+  link write failed) publishes nothing. A nil publisher (no Event Hub) skips it.
+  Deploy csm-notification-service with the type first: on the case topic an
+  unknown type is retried and dead-lettered.
+
 Every helper above runs **synchronously** (not detached/async the way
 `apps/csm-portal/backend`'s own `internal/handler/cases.go` `publishAsync`
 is), each bounded by its own 5s `context.WithTimeout`
@@ -3514,7 +3541,7 @@ the Query/SecReport Analysis family) on no severity at all.
   (single-clock detail) did this from the start; `SearchActiveSLAStatuses`
   (bulk `GET /sla-status`, the CSM Portal table view) did not, so the exact
   same clock showed two different percentages in the two views. Both now
-  call the same shared `businessDayElapsedSnapshot` helper
+  call the same shared `calendarElapsedSnapshot` helper
   (`sla_engine_repo.go`) for a live business-day row and leave every other
   row (24x7, or `PAUSED`/terminal regardless of schedule) reading
   `sla_live`'s own value unchanged, since those are already correct.
@@ -12884,7 +12911,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
 - **GitHub assets** `GET /product-work-items/{id}/github-assets?url=` (same gate and `internalOnly`):
   streams an image or attachment shown in a discussion. The URL must pass `ParseGitHubAssetURL`
   (https, exact hosts and paths, `/files/` refused) and be in the discussion's content, asked of a `discussionContentSource`
-  (`ContainsAssetURL`; `routes.go` wires the live content service, so a URL is allowed when it occurs, as GitHub holds it and also in its `&amp;` form, in the issue body or a comment; content that cannot be loaded at all is 503 `github_unavailable`; `NewProductDiscussionAssetService` without content still refuses everything); owner, repository and issue number
+  (`ContainsAssetURL`; `routes.go` wires the live content service, so a URL is allowed when it occurs, as GitHub holds it and also in its `&amp;` form, in the issue body or a comment; content that cannot be loaded at all is 503 `github_unavailable`; owner, repository and issue number
   come from the discussion's link, never the URL (a repo-asset of another repository is 400). 60 per minute per
   caller, 25 MB cap (413 from Content-Length before any body), `nosniff`, `Cache-Control: private, no-store`.
   Never log the `url` or a signed URL. `engineeringentity.Client.GetIssueAsset` uses a separate
@@ -13215,7 +13242,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   (`BoardStatusOutcome.Adopted`); a changed priority (`PriorityChanged`) revises the clocks; a `github_state` flip with no
   event of its own rebuilds. **On the webhook path they run asynchronously** (a goroutine over `WithoutCancel`, one 30 s
   timeout for all steps of a delivery, SLA step then tag rule, at most 8 at once, a delivery waits 1 s for a slot and then
-  drops its follow-up with a warning; nothing waits for them at shutdown). They are best effort, an error is logged and
+  drops its follow-up with a warning; a panic in one is recovered and logged; at shutdown `closePublishers` waits up to 10 s for the running ones first). They are best effort, an error is logged and
   never fails the delivery, and a dropped or failed one is **repaired by the hourly reconcile**, which for every ACTIVE
   linked issue it visits (board items and the missing-link refresh), changed or not, rebuilds the clocks, revises them
   (old-priority clock cancelled, missing one registered back-dated) and runs the tag rule; `RewriteClock` skips a row whose values are unchanged (`sla` is audited per column, so an unchanged hourly rewrite would log churn). Backfill registers the clocks
@@ -13236,7 +13263,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   **Closed discussions keep their old results:** `rebuildRelevantClocks` does not create missing clocks for a RESOLVED/CLOSED
   issue that already has any clock of a `PRODUCT_DISCUSSION` policy (`HasAnyProductDiscussionClock`). **`ReviseWorkItemClocks`
   keeps** applicable policies' clocks plus those relevant by identity, so a just-acknowledged RESPONSE clock is completed, not
-  cancelled; a clock of another priority or of a retired policy is still cancelled.
+  cancelled; a clock of another priority or of a retired policy is still cancelled. The whole decision (applicable and relevant lists, the keep set, the cancellations, then the retire, register and rebuild) is made inside the per-issue lock from the facts read there; only the candidate policies are loaded before the transaction (`runLocked` with a `pdRevise`), so a follow-up of an older priority change cannot cancel the newer priority's clock.
 - **A new product discussion's SLA clock is registered at creation** (`WithProductWorkItemSLA`, after the request is
   COMPLETED and before the s_dip rule; best effort, logged), back-dated to the issue's GitHub creation, so a board
   that does not auto-add new issues still has a clock before the first status event or reconciliation.
@@ -13280,6 +13307,6 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   (`work_item_tag.created_by` = `product-discussion-case-tags`); a tag a person attached, or re-attached after removing it, is manual and is never removed.
   A case with no product-discussion link is never touched; `patch` is never removed. Each automatic change writes a work
   note. Tags go through `CaseService.AddCaseTagAs` / `RemoveCaseTagAs` (the latter is `RemoveCaseTag` with an explicit
-  actor, for callers with no user token). Known limits: the lock transaction holds a pooled connection while the tag
-  and note calls take another; a person removing and re-adding `s_dip` in the instant between the rule's read and its
+  actor, for callers with no user token). The lock is taken with `pg_try_advisory_xact_lock` in a short transaction, retried with a jittered backoff (50 ms doubling to 1 s) until the caller's deadline, so waiting holds no connection. Known limits: the lock holder's transaction holds a pooled connection while the tag
+  and note calls take another (two per holder); a person removing and re-adding `s_dip` in the instant between the rule's read and its
   delete can lose the re-add until the next run.

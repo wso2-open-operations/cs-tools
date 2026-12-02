@@ -179,3 +179,27 @@ func TestCS24x7(t *testing.T) {
 		t.Errorf("zero length: got %v want 0", got)
 	}
 }
+
+func TestNonFlatFor(t *testing.T) {
+	if _, ok := NonFlatFor(WSO2BusinessDays, false); !ok {
+		t.Error("WSO2 Business days is non-flat for every policy")
+	}
+	if _, ok := NonFlatFor(WSO2BusinessDays, true); !ok {
+		t.Error("WSO2 Business days is non-flat for a product-discussion policy")
+	}
+	for _, s := range []string{CS12x5IST, CS24x7} {
+		if _, ok := NonFlatFor(s, false); ok {
+			t.Errorf("%q must stay flat for a policy that is not a product-discussion one", s)
+		}
+		if _, ok := NonFlatFor(s, true); !ok {
+			t.Errorf("%q must be non-flat for a product-discussion policy", s)
+		}
+	}
+	for _, s := range []string{"", "24 x 7", "unknown"} {
+		for _, pd := range []bool{false, true} {
+			if _, ok := NonFlatFor(s, pd); ok {
+				t.Errorf("NonFlatFor(%q, %v) must be flat", s, pd)
+			}
+		}
+	}
+}

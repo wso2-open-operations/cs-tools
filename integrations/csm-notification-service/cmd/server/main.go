@@ -1323,6 +1323,10 @@ func main() {
 						// The Special Ops page; only the SRE engine places
 						// it, and it is off unless the file turns it on.
 						SME: escalationCfg.SME,
+						// The product-internal page for a P0 GitHub issue
+						// filed from a case; SRE engine only, off unless
+						// the file turns it on.
+						Internal: escalationCfg.Internal,
 						// An incident's paging replies under its card, in the spaces INCIDENT_CHAT_SPACES and INCIDENT_CHAT_FANOUT give it.
 						IncidentChatFanout: incidentChatFanout,
 						IncidentRoutes:     incidentRoutes,
@@ -1332,10 +1336,14 @@ func main() {
 				)
 				escalationEngine.WithCallOutcomeWatcher(callOutcomes)
 
-				if l.kind == paging.LadderSRE && escalationCfg.SME.Enabled {
+				if l.kind == paging.LadderSRE && (escalationCfg.SME.Enabled || escalationCfg.Internal.Enabled) {
 					// The SME page runs on the dispatcher's sre-events
 					// consumer, not on this engine's: the engine ignores
 					// incident.special_ops_alert even when it reads that topic.
+					// The internal page (case.github_issue_created) rides the
+					// same hook from the main consumer; each handler checks
+					// its own enabled flag, and the file refuses
+					// internal.enabled without sre.enabled (Config.validate).
 					smePager = escalationEngine
 				}
 

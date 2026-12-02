@@ -26,6 +26,7 @@ import {
   WORK_STATE_OPTIONS,
 } from "@features/csm-cases/utils/caseFilterOptions";
 import { filterableCaseTypes, CASE_TYPE_LABEL } from "@features/csm-cases/utils/caseType";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 
 /**
  * The complete `POST /cases/search` field/op catalogue offered by the
@@ -223,7 +224,10 @@ export const ADVANCED_FILTER_FIELDS: AdvancedFilterFieldMeta[] = [
   },
   {
     field: "type",
-    label: "Type",
+    // Call time, not module load: the label depends on the runtime flag.
+    get label() {
+      return isGitInternalsEnabled() ? "Type" : "Case type";
+    },
     ops: [{ op: "in", label: "is one of", valueKind: "multiSelect" }],
     get options() {
       return caseTypeOptions();

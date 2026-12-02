@@ -53,6 +53,7 @@ import type {
   BeCreateCaseGithubIssuePayload,
   BeCreateCaseGithubIssueResponse,
 } from "@api/backend/types";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import { useGetProductRepoMapping } from "@features/csm-cases/api/useGetProductRepoMapping";
 import { useSearchProductDiscussionsForLink } from "@features/csm-cases/api/useProductDiscussionLinks";
 import githubIssueOptions from "@features/csm-cases/utils/githubIssueOptions.json";
@@ -267,6 +268,9 @@ export function CreateGithubIssueDialog({
   confirmDetails,
   initialValues,
 }: CreateGithubIssueDialogProps): JSX.Element {
+  // Flag off: every user-visible string, the Related Internal Issue(s) field and
+  // the confirm step read and behave as before product discussions existed.
+  const gitInternals = isGitInternalsEnabled();
   // The parent mounts this dialog only while it is open, so the initial values
   // apply once per opening.
   const initialIssueType = ISSUE_TYPE_OPTIONS.some((o) => o.value === initialValues?.issueTypeLabel)
@@ -293,7 +297,9 @@ export function CreateGithubIssueDialog({
   const [relatedInternalIssues, setRelatedInternalIssues] = useState<RelatedIssueValue[]>(initialRelated);
   const [relatedTerm, setRelatedTerm] = useState("");
   const relatedDebounced = useDebouncedValue(relatedTerm, 300);
-  const relatedSearch = useSearchProductDiscussionsForLink(relatedDebounced, null, true);
+  const relatedSearch = useSearchProductDiscussionsForLink(relatedDebounced, null, gitInternals);
+  // Flag off: the field is a plain text box (one string), as before.
+  const [relatedInternalIssuesText, setRelatedInternalIssuesText] = useState("");
   const relatedOptions: RelatedIssueValue[] = (relatedSearch.data ?? []).map((d) => ({
     kind: "discussion",
     owner: d.github.owner,
@@ -376,6 +382,7 @@ export function CreateGithubIssueDialog({
     setMigration(defaultMigration ?? false);
     setRelatedInternalIssues(initialRelated());
     setRelatedTerm("");
+    setRelatedInternalIssuesText("");
     setBusinessUseCase("");
     setRelatedGitIssues("");
     setConfirmPayload(null);
@@ -484,17 +491,21 @@ export function CreateGithubIssueDialog({
       payload.hotFixReason = hotFixReason;
     }
     if (regression) payload.regression = true;
-    const relatedLines = relatedInternalIssues.map(relatedIssueLine).filter((l) => l.length > 0);
-    // Text typed but not committed as a chip still counts as one more free entry.
-    const pendingRelated = relatedTerm.trim();
-    if (
-      pendingRelated &&
-      !relatedInternalIssues.some((v) => typeof v === "string" && v.trim() === pendingRelated)
-    ) {
-      relatedLines.push(pendingRelated);
-    }
-    if (relatedLines.length > 0) {
-      payload.relatedInternalIssues = relatedLines.join("\n");
+    if (gitInternals) {
+      const relatedLines = relatedInternalIssues.map(relatedIssueLine).filter((l) => l.length > 0);
+      // Text typed but not committed as a chip still counts as one more free entry.
+      const pendingRelated = relatedTerm.trim();
+      if (
+        pendingRelated &&
+        !relatedInternalIssues.some((v) => typeof v === "string" && v.trim() === pendingRelated)
+      ) {
+        relatedLines.push(pendingRelated);
+      }
+      if (relatedLines.length > 0) {
+        payload.relatedInternalIssues = relatedLines.join("\n");
+      }
+    } else if (relatedInternalIssuesText.trim()) {
+      payload.relatedInternalIssues = relatedInternalIssuesText.trim();
     }
 
     onOpenConfirm?.();
@@ -588,7 +599,7 @@ export function CreateGithubIssueDialog({
         <GitHub size={16} aria-hidden />
       </Box>
       <Typography variant="body2">
-        {`This discussion will be opened in: ${selectedRepoOption.owner}/${selectedRepoOption.repo} (${selectedRepoOption.displayLabel})`}
+        {`${gitInternals ? "This discussion will be opened in" : "This issue will be raised in"}: ${selectedRepoOption.owner}/${selectedRepoOption.repo} (${selectedRepoOption.displayLabel})`}
       </Typography>
     </Box>
   ) : (
@@ -597,7 +608,7 @@ export function CreateGithubIssueDialog({
 
   return (
     <Dialog open={open} onClose={resetAndClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Open product discussion</DialogTitle>
+      <DialogTitle>{gitInternals ? "Open product discussion" : "Raise internal Git issue"}</DialogTitle>
       <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
           {destination}
@@ -756,7 +767,18 @@ export function CreateGithubIssueDialog({
                 />
               </Box>
             )}
-            {isDiscussion && (
+            {isDiscussion && !gitInternals && (
+              <TextField
+                {...fieldProps}
+                label="Related Internal Issue(s)"
+                multiline
+                minRows={2}
+                value={relatedInternalIssuesText}
+                onChange={(e) => setRelatedInternalIssuesText(e.target.value)}
+                placeholder="Links or numbers of related internal issues"
+              />
+            )}
+            {isDiscussion && gitInternals && (
             <Autocomplete<RelatedIssueValue, true, false, true>
               multiple
               freeSolo
@@ -924,7 +946,7 @@ export function CreateGithubIssueDialog({
           disabled={!canSubmit || submitting}
           loading={submitting}
         >
-          Open discussion…
+          {gitInternals ? "Open discussion…" : "Raise issue…"}
         </Button>
       </DialogActions>
 
@@ -947,12 +969,12 @@ export function CreateGithubIssueDialog({
               <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "success.main" }}>
                 <CheckCircle size={20} />
                 <Box component="span" sx={{ color: "text.primary" }}>
-                  Product discussion opened
+                  {gitInternals ? "Product discussion opened" : "Issue raised"}
                 </Box>
               </Box>
             </DialogTitle>
             <DialogContent>
-              {createdIssue.workItem?.id ? (
+              {gitInternals && createdIssue.workItem?.id ? (
                 <Typography variant="body2">
                   Opened as{" "}
                   <Link
@@ -966,7 +988,7 @@ export function CreateGithubIssueDialog({
                 </Typography>
               ) : createdIssue.issue?.url ? (
                 <Typography variant="body2">
-                  Opened as{" "}
+                  {gitInternals ? "Opened as" : "Raised as"}{" "}
                   <Link href={createdIssue.issue.url} target="_blank" rel="noopener noreferrer">
                     {createdIssue.issue.repo && createdIssue.issue.number
                       ? `${createdIssue.issue.repo}#${createdIssue.issue.number}`
@@ -976,7 +998,8 @@ export function CreateGithubIssueDialog({
                 </Typography>
               ) : (
                 <Typography variant="body2">
-                  {createdIssue.message ?? "The product discussion was opened."}
+                  {createdIssue.message ??
+                    (gitInternals ? "The product discussion was opened." : "The issue was raised.")}
                 </Typography>
               )}
             </DialogContent>
@@ -988,8 +1011,10 @@ export function CreateGithubIssueDialog({
           </>
         ) : (
           <>
-            <DialogTitle>Open this product discussion?</DialogTitle>
+            <DialogTitle>{gitInternals ? "Open this product discussion?" : "Raise this Git issue?"}</DialogTitle>
             <DialogContent>
+              {gitInternals ? (
+            <>
               <Typography variant="body2">
                 This opens a GitHub issue with the details below. Make sure no sensitive information is included.
               </Typography>
@@ -1053,6 +1078,16 @@ export function CreateGithubIssueDialog({
               <Typography variant="body2" sx={{ mt: 2 }}>
                 Check these details before you open the discussion.
               </Typography>
+            </>
+              ) : (
+              <Typography variant="body2">
+                This raises a real issue in{" "}
+                {selectedRepoOption
+                  ? `${selectedRepoOption.owner}/${selectedRepoOption.repo} (${selectedRepoOption.displayLabel})`
+                  : "a WSO2 product repository, routed automatically by the case's product"}
+                . Make sure no sensitive information is included.
+              </Typography>
+              )}
               {/* Errors surface here too, not just on the form step behind
                   this dialog — otherwise a failed submit leaves the user
                   looking at this confirm step with no visible reason why it
@@ -1076,7 +1111,7 @@ export function CreateGithubIssueDialog({
                   if (confirmPayload) onSubmit(confirmPayload);
                 }}
               >
-                Open discussion
+                {gitInternals ? "Open discussion" : "Raise issue"}
               </Button>
             </DialogActions>
           </>

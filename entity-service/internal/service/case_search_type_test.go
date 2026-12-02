@@ -16,7 +16,11 @@
 
 package service
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+)
 
 func TestCaseSearchTypeAllowList(t *testing.T) {
 	if !validCaseSearchType["product_discussion"] {
@@ -29,5 +33,19 @@ func TestCaseSearchTypeAllowList(t *testing.T) {
 	}
 	if validCaseType["product_discussion"] {
 		t.Error("case create/transfer must not accept product_discussion")
+	}
+}
+
+// product_discussion is a valid search type only while git internals is served.
+func TestValidateCaseFieldValues_ProductDiscussionOnlyWhenServed(t *testing.T) {
+	g := domain.CaseFilterGroup{Types: []string{"product_discussion"}}
+	if err := validateCaseFieldValues(g, true); err != nil {
+		t.Errorf("served: %v", err)
+	}
+	if err := validateCaseFieldValues(g, false); err == nil {
+		t.Error("not served: want a validation error")
+	}
+	if err := validateCaseFieldValues(domain.CaseFilterGroup{Types: []string{"engagement"}}, false); err != nil {
+		t.Errorf("a case type stays valid: %v", err)
 	}
 }

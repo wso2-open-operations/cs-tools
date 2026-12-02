@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -101,8 +102,9 @@ type followUps struct {
 func newFollowUps() *followUps { return &followUps{sem: make(chan struct{}, webhookFollowUpSlots)} }
 
 // submit runs f after the delivery's write has committed. It never blocks the
-// delivery for long and never delays shutdown: f runs on its own goroutine over a
-// context that outlives the request, and nothing waits for it.
+// delivery for long: f runs on its own goroutine over a context that outlives the
+// request. A panic in f is logged and contained. Shutdown waits for the running ones,
+// bounded, through drain.
 func (f *followUps) submit(ctx context.Context, workItemID string, run func(ctx context.Context)) {
 	if f.inline {
 		run(context.WithoutCancel(ctx))
@@ -119,10 +121,33 @@ func (f *followUps) submit(ctx context.Context, workItemID string, run func(ctx 
 	}
 	f.wg.Add(1)
 	go func() {
+		// Deferred last-in first-out: the recover runs first, then the slot is released, then
+		// the wait group is marked done, so a panic costs neither a slot nor a hung drain.
 		defer f.wg.Done()
 		defer func() { <-f.sem }()
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("product discussion follow-up panicked", "workItemId", workItemID, "panic", r, "stack", string(debug.Stack()))
+			}
+		}()
 		run(bg)
 	}()
+}
+
+// drain waits for the follow-ups started so far, until ctx is done. It reports ctx's error when
+// some are still running then.
+func (f *followUps) drain(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		f.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // webhookFollowUp collects the follow-up steps of one delivery. They run in the

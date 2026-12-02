@@ -20,6 +20,7 @@ import type { Severity } from "@features/csm-dashboard/types/abtDashboard";
 import { STATE_LABEL } from "@features/csm-dashboard/utils/abtDashboard";
 import { beStateFromUi } from "@api/backend/mappers";
 import { filterableCaseTypes, CASE_TYPE_LABEL } from "@features/csm-cases/utils/caseType";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import { ALL_ISSUE_TYPES, ISSUE_TYPE_LABEL } from "@features/csm-cases/utils/caseIssueType";
 
 /**
@@ -135,7 +136,10 @@ const ESCALATION_LEVEL_OPTIONS: { value: string; label: string }[] = [
 export const ANY_OF_FILTER_FIELDS: AnyOfFilterFieldMeta[] = [
   {
     field: "type",
-    label: "Type",
+    // Call time, not module load: the label depends on the runtime flag.
+    get label() {
+      return isGitInternalsEnabled() ? "Type" : "Case type";
+    },
     op: "in",
     opLabel: "is one of",
     valueKind: "multiSelect",

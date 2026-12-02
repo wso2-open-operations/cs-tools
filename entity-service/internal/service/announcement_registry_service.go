@@ -86,7 +86,7 @@ func (s *announcementRegistryService) prepareRegistryRequest(ctx context.Context
 
 	// Same validation and filter parsing as /cases/search, so every filter
 	// means exactly what it means there.
-	prepared, err := prepareCaseSearchFilters(ctx, req)
+	prepared, err := prepareCaseSearchFilters(ctx, req, false)
 	if err != nil {
 		return domain.SearchCasesRequest{}, repository.SearchScope{}, err
 	}

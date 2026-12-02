@@ -326,24 +326,41 @@ func (s *slaEngineService) syncClocksLocked(ctx context.Context, workItemID stri
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	errs = append(errs, s.runLocked(ctx, workItemID, applicable, relevant, true, createMissing, nil))
+	errs = append(errs, s.runLocked(ctx, workItemID, applicable, relevant, true, createMissing, nil, nil))
 	return errors.Join(errs...)
 }
 
 // runLocked is the transactional half: under the per-issue lock it reads the
 // facts, registers the applicable policies (when register) and rebuilds the
 // newest clock of every relevant one. The policy lists are resolved by the
-// caller: the callback uses only tx, never the pool. A non-nil retireKeep (only
-// ReviseWorkItemClocks passes one) first marks CANCELLED the finished clocks of every
-// other product-discussion policy, unless the discussion is resolved or closed (which keeps
-// its results); the state is the one read inside the transaction.
-func (s *slaEngineService) runLocked(ctx context.Context, workItemID string, applicable, relevant []repository.SLAPolicyRef, register, createMissing bool, retireKeep map[string]bool) error {
+// caller: the callback uses only tx, never the pool. A non-nil retireKeep first
+// marks CANCELLED the finished clocks of every other product-discussion
+// policy, unless the discussion is resolved or closed (which keeps its results);
+// the state is the one read inside the transaction.
+//
+// A non-nil revise (only ReviseWorkItemClocks passes one) makes the whole decision
+// inside the lock instead: applicable, relevant and the keep set are recomputed here
+// from the facts read under the lock (the candidate policies were loaded before the
+// transaction), the open clocks of every other policy are cancelled, and the same
+// decision then drives the retire, register and rebuild steps. Two follow-ups racing
+// on a priority change therefore cannot act on a stale priority.
+func (s *slaEngineService) runLocked(ctx context.Context, workItemID string, applicable, relevant []repository.SLAPolicyRef, register, createMissing bool, retireKeep map[string]bool, revise *pdRevise) error {
+	cancelled := 0
 	err := s.pd.WithProductDiscussionLock(ctx, workItemID, func(ctx context.Context, tx repository.ProductDiscussionSLATx) error {
+		cancelled = 0
 		subj, err := s.loadProductDiscussionSubjectTx(ctx, workItemID, tx)
 		if err != nil {
 			return err
 		}
 		var errs []error
+		if revise != nil {
+			var n int
+			applicable, relevant, retireKeep, n, err = s.reviseDecision(ctx, workItemID, tx, subj, revise)
+			if err != nil {
+				return err
+			}
+			cancelled = n
+		}
 		if retireKeep != nil && subj.facts.state != pdStateResolved && subj.facts.state != pdStateClosed {
 			keepIDs := make([]string, 0, len(retireKeep))
 			for id := range retireKeep {
@@ -365,8 +382,71 @@ func (s *slaEngineService) runLocked(ctx context.Context, workItemID string, app
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "sla engine: product discussion clock sync failed", "workItemId", workItemID, "err", err)
+		return err
 	}
-	return err
+	if cancelled > 0 {
+		slog.InfoContext(ctx, productDiscussionSLALogs.reviseCancelled, productDiscussionSLALogs.idKey, workItemID, "count", cancelled)
+	}
+	return nil
+}
+
+// pdRevise carries what ReviseWorkItemClocks loads before the transaction: the
+// candidate policies per target (read from the pool) and the event time of the
+// cancellations.
+type pdRevise struct {
+	candidates map[string][]repository.SLAPolicyRef
+	at         time.Time
+}
+
+// reviseDecision evaluates the pre-loaded candidates against the facts read under the
+// lock (subj), cancels the open clocks of every policy that no longer belongs to the
+// issue, and returns the lists the register, retire and rebuild steps use. It uses
+// only tx.
+func (s *slaEngineService) reviseDecision(ctx context.Context, workItemID string, tx repository.ProductDiscussionSLATx, subj productDiscussionSLASubject, rv *pdRevise) (applicable, relevant []repository.SLAPolicyRef, keep map[string]bool, cancelled int, err error) {
+	lg := productDiscussionSLALogs
+	resolve := func(ctx context.Context, target string, sj slaSubject) ([]repository.SLAPolicyRef, error) {
+		return s.resolver.matchCandidates(ctx, target, sj, rv.candidates[target]), nil
+	}
+	applicable, _ = s.resolveApplicablePoliciesWith(ctx, subj, resolve)
+	if relevant, err = s.relevantPoliciesWith(ctx, subj, resolve); err != nil {
+		return nil, nil, nil, 0, err
+	}
+	// keep = applicable (start condition on the current facts) plus relevant by identity
+	// (start condition with state and acknowledged neutralised). An open RESPONSE clock
+	// whose acknowledgement was just stored no longer satisfies its start condition
+	// (acknowledgedISEMPTY), so "applicable" alone would cancel it and lose a met
+	// acknowledgement; the rebuild completes it instead. A clock of another
+	// priority (identity no longer matches) and of a retired policy (not a candidate
+	// at all) are still cancelled.
+	keep = make(map[string]bool, len(applicable)+len(relevant))
+	for _, p := range applicable {
+		keep[p.ID] = true
+	}
+	for _, p := range relevant {
+		keep[p.ID] = true
+	}
+	for _, clockType := range slaTargetOrder {
+		target := slaClockTypeTarget[clockType]
+		open, err := tx.ActiveClockPolicies(ctx, target)
+		if err != nil {
+			slog.ErrorContext(ctx, lg.activeLookupFailed, lg.idKey, workItemID, "clockType", target, "err", err)
+			return nil, nil, nil, 0, err
+		}
+		for _, p := range open {
+			if p.AppliesTo != pdFamily || keep[p.ID] {
+				continue
+			}
+			done, err := tx.CancelClockByPolicyAt(ctx, target, p.ID, rv.at)
+			if err != nil {
+				slog.ErrorContext(ctx, lg.reviseFailed, lg.idKey, workItemID, "policy", p.Name, "err", err)
+				return nil, nil, nil, 0, err
+			}
+			if done {
+				cancelled++
+			}
+		}
+	}
+	return applicable, relevant, keep, cancelled, nil
 }
 
 // loadProductDiscussionSubjectTx is loadProductDiscussionSubject inside a locked transaction.
@@ -396,11 +476,17 @@ func (s *slaEngineService) registerClock(ctx context.Context, reg func(context.C
 // relevantPolicies lists the policies that belong to the issue whatever its
 // status (start condition evaluated on its identity facts).
 func (s *slaEngineService) relevantPolicies(ctx context.Context, subj productDiscussionSLASubject) ([]repository.SLAPolicyRef, error) {
+	return s.relevantPoliciesWith(ctx, subj, s.resolver.resolveSubject)
+}
+
+// relevantPoliciesWith is relevantPolicies with the per-target resolution supplied
+// by the caller (see resolveApplicablePoliciesWith).
+func (s *slaEngineService) relevantPoliciesWith(ctx context.Context, subj productDiscussionSLASubject, resolve func(context.Context, string, slaSubject) ([]repository.SLAPolicyRef, error)) ([]repository.SLAPolicyRef, error) {
 	identity := subj
 	identity.facts = subj.facts.identityFacts()
 	var out []repository.SLAPolicyRef
 	for _, clockType := range slaTargetOrder {
-		matches, err := s.resolver.resolveSubject(ctx, slaClockTypeTarget[clockType], identity)
+		matches, err := resolve(ctx, slaClockTypeTarget[clockType], identity)
 		if err != nil {
 			return nil, err
 		}
@@ -507,76 +593,35 @@ func (s *slaEngineService) ApplyWorkItemStatusEffects(ctx context.Context, workI
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	errs = append(errs, s.runLocked(ctx, workItemID, nil, relevant, false, false, nil))
+	errs = append(errs, s.runLocked(ctx, workItemID, nil, relevant, false, false, nil, nil))
 	return errors.Join(errs...)
 }
 
-// ReviseWorkItemClocks implements WorkItemSLAEngine.
+// ReviseWorkItemClocks implements WorkItemSLAEngine. The candidate policies are
+// loaded here (pool reads); everything that depends on the issue's facts is decided
+// inside the per-issue lock by runLocked/reviseDecision, from the facts read there.
+//
+// createMissing: a priority change on an already acknowledged discussion registers no
+// RESPONSE clock through "applicable" (acknowledgedISEMPTY is false), so the new
+// priority's clock is created through the relevant-by-identity path and rebuilt to
+// ACHIEVED at the acknowledgement. The closed-discussion guard still protects
+// resolved/closed issues.
 func (s *slaEngineService) ReviseWorkItemClocks(ctx context.Context, workItemID string, at time.Time) error {
-	subj, err := s.loadProductDiscussionSubject(ctx, workItemID)
-	if err != nil {
-		return err
+	if s.pd == nil {
+		return errProductDiscussionSLAUnsupported
 	}
-	lg := productDiscussionSLALogs
-	applicable, lookupFailed := s.resolveApplicablePolicies(ctx, subj)
-	if lookupFailed {
-		// An incomplete list would cancel clocks with no replacement committed.
-		slog.ErrorContext(ctx, lg.reviseSkipped, lg.idKey, workItemID)
-		return errors.New("sla engine: product discussion policy lookup failed")
-	}
-	relevant, err := s.relevantPolicies(ctx, subj)
-	if err != nil {
-		return err
-	}
-	// keep = applicable (start condition on the current facts) plus relevant by identity
-	// (start condition with state and acknowledged neutralised). An open RESPONSE clock
-	// whose acknowledgement was just stored no longer satisfies its start condition
-	// (acknowledgedISEMPTY), so "applicable" alone would cancel it and lose a met
-	// acknowledgement; the rebuild below completes it instead. A clock of another
-	// priority (identity no longer matches) and of a retired policy (not a candidate
-	// at all) are still cancelled.
-	keep := make(map[string]bool, len(applicable)+len(relevant))
-	for _, p := range applicable {
-		keep[p.ID] = true
-	}
-	for _, p := range relevant {
-		keep[p.ID] = true
-	}
-	var errs []error
-	cancelled := 0
+	rv := &pdRevise{candidates: make(map[string][]repository.SLAPolicyRef, len(slaTargetOrder)), at: at.UTC()}
 	for _, clockType := range slaTargetOrder {
 		target := slaClockTypeTarget[clockType]
-		open, err := s.repo.ActiveClockPolicies(ctx, workItemID, target)
+		cands, err := s.resolver.loadCandidates(ctx, target, pdFamily)
 		if err != nil {
-			slog.ErrorContext(ctx, lg.activeLookupFailed, lg.idKey, workItemID, "clockType", target, "err", err)
-			errs = append(errs, err)
-			continue
+			// An incomplete list would cancel clocks with no replacement committed.
+			slog.ErrorContext(ctx, productDiscussionSLALogs.reviseSkipped, productDiscussionSLALogs.idKey, workItemID)
+			return errors.New("sla engine: product discussion policy lookup failed")
 		}
-		for _, p := range open {
-			if p.AppliesTo != pdFamily || keep[p.ID] {
-				continue
-			}
-			done, err := s.repo.CancelClockByPolicyAt(ctx, workItemID, target, p.ID, at.UTC())
-			if err != nil {
-				slog.ErrorContext(ctx, lg.reviseFailed, lg.idKey, workItemID, "policy", p.Name, "err", err)
-				errs = append(errs, err)
-				continue
-			}
-			if done {
-				cancelled++
-			}
-		}
+		rv.candidates[target] = cands
 	}
-	if cancelled > 0 {
-		slog.InfoContext(ctx, lg.reviseCancelled, lg.idKey, workItemID, "count", cancelled)
-	}
-	// createMissing: a priority change on an already acknowledged discussion registers no
-	// RESPONSE clock through "applicable" (acknowledgedISEMPTY is false), so the new
-	// priority's clock is created through the relevant-by-identity path and rebuilt to
-	// ACHIEVED at the acknowledgement. The closed-discussion guard still protects
-	// resolved/closed issues.
-	errs = append(errs, s.runLocked(ctx, workItemID, applicable, relevant, true, true, keep))
-	return errors.Join(errs...)
+	return s.runLocked(ctx, workItemID, nil, nil, true, true, nil, rv)
 }
 
 // pdSegment is a stretch of the issue's life with one set of facts, from `from`

@@ -131,7 +131,7 @@ func TestSLAPolicyResolver_Resolve_MatchesRealCondition(t *testing.T) {
 	r := newSLAPolicyResolver(repo)
 
 	facts := repository.CaseFacts{State: "OPEN", Severity: "S0", CaseType: "case", CSEngineerResponseComment: false}
-	got, err := r.resolve(context.Background(), "RESPONSE", facts)
+	got, err := r.resolveSubject(context.Background(), "RESPONSE", caseSLASubject{facts: facts})
 	if err != nil {
 		t.Fatalf("resolve() error = %v, want nil", err)
 	}
@@ -149,7 +149,7 @@ func TestSLAPolicyResolver_Resolve_NQGroupMatches(t *testing.T) {
 	r := newSLAPolicyResolver(repo)
 
 	facts := repository.CaseFacts{State: "OPEN", CaseType: "security_report_analysis", CSEngineerResponseComment: false}
-	got, err := r.resolve(context.Background(), "RESPONSE", facts)
+	got, err := r.resolveSubject(context.Background(), "RESPONSE", caseSLASubject{facts: facts})
 	if err != nil {
 		t.Fatalf("resolve() error = %v, want nil", err)
 	}
@@ -168,7 +168,7 @@ func TestSLAPolicyResolver_Resolve_SkipsNonCasePolicy(t *testing.T) {
 	// No case in these tests' facts ever has state=101 (that's an
 	// escalation-table-only code), so this also exercises "zero matches".
 	facts := repository.CaseFacts{State: "CLOSED", CaseType: "case"}
-	got, err := r.resolve(context.Background(), "RESPONSE", facts)
+	got, err := r.resolveSubject(context.Background(), "RESPONSE", caseSLASubject{facts: facts})
 	if err != nil {
 		t.Fatalf("resolve() error = %v, want nil", err)
 	}
@@ -182,7 +182,7 @@ func TestSLAPolicyResolver_Resolve_NoMatch(t *testing.T) {
 	r := newSLAPolicyResolver(repo)
 
 	facts := repository.CaseFacts{State: "OPEN", Severity: "S4", CaseType: "announcement"}
-	got, err := r.resolve(context.Background(), "WORKAROUND", facts)
+	got, err := r.resolveSubject(context.Background(), "WORKAROUND", caseSLASubject{facts: facts})
 	if err != nil {
 		t.Fatalf("resolve() error = %v, want nil -- a genuinely absent policy is not a lookup failure", err)
 	}
@@ -201,7 +201,7 @@ func TestSLAPolicyResolver_Resolve_InfrastructureErrorPropagates(t *testing.T) {
 	repo.errOnTarget = "RESPONSE"
 	r := newSLAPolicyResolver(repo)
 
-	got, err := r.resolve(context.Background(), "RESPONSE", repository.CaseFacts{State: "OPEN"})
+	got, err := r.resolveSubject(context.Background(), "RESPONSE", caseSLASubject{facts: repository.CaseFacts{State: "OPEN"}})
 	if err == nil {
 		t.Fatalf("resolve() error = nil, want the repository's error propagated")
 	}
@@ -228,11 +228,11 @@ func TestSLAPolicyResolver_Resolve_BothMatchesReturned(t *testing.T) {
 	r := newSLAPolicyResolver(repo)
 
 	facts := repository.CaseFacts{State: "OPEN", CaseType: "hosting_query"}
-	got1, err := r.resolve(context.Background(), "RESPONSE", facts)
+	got1, err := r.resolveSubject(context.Background(), "RESPONSE", caseSLASubject{facts: facts})
 	if err != nil || len(got1) != 2 {
 		t.Fatalf("resolve() = %+v err=%v, want both policies matched", got1, err)
 	}
-	got2, err2 := r.resolve(context.Background(), "RESPONSE", facts)
+	got2, err2 := r.resolveSubject(context.Background(), "RESPONSE", caseSLASubject{facts: facts})
 	if err2 != nil || len(got2) != 2 {
 		t.Fatalf("second resolve() = %+v err=%v, want both policies matched", got2, err2)
 	}

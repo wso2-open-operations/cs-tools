@@ -128,7 +128,8 @@ const activeSLAStatusCTE = `
 			-- comment -- the stored sla.duration snapshot can be permanently
 			-- wrong, sla_policy.duration can't stay wrong for more than the
 			-- window of whatever corrupted it.
-			COALESCE(sp.schedule, '') AS schedule, s.business_pause_duration
+			COALESCE(sp.schedule, '') AS schedule, s.business_pause_duration,
+			sp.applies_to IS NOT NULL AS product_discussion
 		FROM sla_live s
 		JOIN sla_policy sp ON sp.id = s.sla_policy_id
 		WHERE s.is_active AND sp.target IS NOT NULL
@@ -237,13 +238,13 @@ func scanSLAStatus(row interface{ Scan(...any) error }) (domain.SLAStatus, error
 	var caseNumber, wso2CaseID, caseTitle, engagementType, productName, state, teamName, onboardingStatus *string
 	var teamEmail, teamLeadName, assigneeName, assigneeEmail *string
 	var stage, schedule string
-	var isEvaluation bool
+	var isEvaluation, productDiscussion bool
 	var pauseDurationSeconds *int64
 	var durationSeconds int64
 	var businessPauseSeconds float64
 	err := row.Scan(
 		&s.ID, &s.CaseID, &target, &s.BusinessElapsedPercent, &s.HasBreached, &stage, &s.StartedOn,
-		&s.PausedOn, &pauseDurationSeconds, &durationSeconds, &schedule, &businessPauseSeconds,
+		&s.PausedOn, &pauseDurationSeconds, &durationSeconds, &schedule, &businessPauseSeconds, &productDiscussion,
 		&caseNumber, &wso2CaseID, &caseTitle, &caseType, &engagementType,
 		&productName, &severity, &state, &teamName, &onboardingStatus, &isEvaluation,
 		&teamEmail, &teamLeadName, &assigneeName, &assigneeEmail,
@@ -258,7 +259,7 @@ func scanSLAStatus(row interface{ Scan(...any) error }) (domain.SLAStatus, error
 	}
 	s.DurationSeconds = durationSeconds
 	s.Schedule = schedule
-	if _, breached, pct, ok := businessDayCorrectedLiveState(schedule, stage, s.StartedOn, businessPauseSeconds, float64(durationSeconds)); ok {
+	if _, breached, pct, ok := businessDayCorrectedLiveState(schedule, productDiscussion, stage, s.StartedOn, businessPauseSeconds, float64(durationSeconds)); ok {
 		// Both BusinessElapsedPercent AND HasBreached are corrected together
 		// here -- an earlier version of this method corrected only the
 		// percentage, leaving HasBreached (and, in GetClockState's own
@@ -424,7 +425,7 @@ func (r *slaStatusRepo) SearchActiveSLAStatuses(ctx context.Context, pagination 
 		SELECT als.sla_id::TEXT, als.work_item_id::TEXT, als.target::TEXT, COALESCE(als.business_elapsed_percentage, 0), COALESCE(als.has_breached, FALSE), COALESCE(als.stage::TEXT, ''), als.start_on,
 		       als.paused_on, EXTRACT(EPOCH FROM als.pause_duration)::BIGINT,
 		       COALESCE(EXTRACT(EPOCH FROM als.duration), 0)::BIGINT,
-		       als.schedule, COALESCE(EXTRACT(EPOCH FROM als.business_pause_duration), 0),
+		       als.schedule, COALESCE(EXTRACT(EPOCH FROM als.business_pause_duration), 0), als.product_discussion,
 		       wi.number, wi.wso2_id, wi.subject, wi.type::TEXT, eng.type::TEXT,
 		       prod.name || COALESCE(' ' || pv.version, ''), COALESCE(c.severity::TEXT, ''),
 		       ` + caseLikeStateColumn + `,
@@ -608,7 +609,7 @@ func (r *slaStatusRepo) GetClockState(ctx context.Context, workItemID, target, s
 		       COALESCE(EXTRACT(EPOCH FROM s.business_pause_duration), 0),
 		       COALESCE(EXTRACT(EPOCH FROM sp.duration), 0),
 		       COALESCE(s.live_elapsed_percentage, 0),
-		       COALESCE(sp.schedule, ''),
+		       COALESCE(sp.schedule, ''), sp.applies_to IS NOT NULL,
 		       cre_team.group_email,
 		       COALESCE(teamlead.name, NULLIF(TRIM(CONCAT_WS(' ', teamlead.first_name, teamlead.last_name)), '')),
 		       COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')), ae.email,
@@ -650,12 +651,13 @@ func (r *slaStatusRepo) GetClockState(ctx context.Context, workItemID, target, s
 	var pauseDurationSeconds *int64
 	var businessPauseSeconds, durationSeconds, viewPercent float64
 	var schedule string
+	var productDiscussion bool
 	var teamEmail, teamLeadName, assigneeName, assigneeEmail, onboardingStatus, onboardingTeamEmail, assignmentGroupName, assignmentGroupTeamKey *string
 	var isEvaluation bool
 	err := r.db.QueryRow(ctx, query, args...).Scan(
 		&state.ID, &state.IsActive, &state.Stage, &state.HasBreached, &state.StartedOn,
 		&state.PausedOn, &pauseDurationSeconds,
-		&businessPauseSeconds, &durationSeconds, &viewPercent, &schedule,
+		&businessPauseSeconds, &durationSeconds, &viewPercent, &schedule, &productDiscussion,
 		&teamEmail, &teamLeadName, &assigneeName, &assigneeEmail,
 		&onboardingStatus, &isEvaluation, &onboardingTeamEmail, &assignmentGroupName, &assignmentGroupTeamKey,
 	)
@@ -684,7 +686,7 @@ func (r *slaStatusRepo) GetClockState(ctx context.Context, workItemID, target, s
 	state.AssignmentGroupName = stringOrEmpty(assignmentGroupName)
 	state.AssignmentGroupTeamKey = stringOrEmpty(assignmentGroupTeamKey)
 
-	if correctedStage, breached, pct, ok := businessDayCorrectedLiveState(schedule, state.Stage, state.StartedOn, businessPauseSeconds, durationSeconds); ok {
+	if correctedStage, breached, pct, ok := businessDayCorrectedLiveState(schedule, productDiscussion, state.Stage, state.StartedOn, businessPauseSeconds, durationSeconds); ok {
 		// Stage AND HasBreached are now corrected together with the
 		// percentage -- see businessDayCorrectedLiveState's own doc comment
 		// for the confirmed, live-observed example this fixes (a clock

@@ -242,6 +242,29 @@ describe("QuickNav", () => {
     ).toBeInTheDocument();
   });
 
+  it("uses the placeholder without product discussions, and no PD-number exact match, while git internals is off", async () => {
+    gitInternalsEnabledMock.mockReturnValue(false);
+    try {
+      renderQuickNav();
+      fireEvent.click(screen.getByLabelText("Search or jump to (open quick nav)"));
+      const input = await screen.findByLabelText("Quick nav search");
+      expect(input).toHaveAttribute(
+        "placeholder",
+        "Search cases, incidents, change requests, problems, conversations, or jump to pinned, recent, pages…",
+      );
+      fireEvent.change(input, { target: { value: "PD1234567" } });
+      await waitFor(() =>
+        expect(quickCaseSearchMock).toHaveBeenLastCalledWith(
+          "PD1234567",
+          expect.objectContaining({ forceFreeText: false }),
+        ),
+      );
+      expect(screen.queryByText(/exact match for product discussion number/)).toBeNull();
+    } finally {
+      gitInternalsEnabledMock.mockReturnValue(true);
+    }
+  });
+
   it("sends no product discussion search while git internals is off", async () => {
     gitInternalsEnabledMock.mockReturnValue(false);
     try {

@@ -125,7 +125,7 @@ func TestProductRepoMapping_BoardAndInternalFlagsRoundTrip(t *testing.T) {
 	if _, has := p["boardProjectNumber"]; has {
 		t.Errorf("handler body %v carries boardProjectNumber, want it omitted when unset", p)
 	}
-	if p["isInternal"] != false || p["githubLabel"] != "prm-plain" {
-		t.Errorf("handler body = %v, want isInternal false", p)
+	if _, has := p["isInternal"]; has || p["githubLabel"] != "prm-plain" {
+		t.Errorf("handler body = %v, want isInternal omitted for a public repository (the route's shape on main)", p)
 	}
 }

@@ -193,7 +193,7 @@ func (s *slaEngineService) RecalculateCasePauseTotals(ctx context.Context, caseI
 		}
 
 		result.NewPauseSeconds = pauseSeconds
-		cal, businessDays := slacalendar.NonFlat(clock.Schedule)
+		cal, businessDays := slacalendar.NonFlatFor(clock.Schedule, clock.ProductDiscussion)
 		needsUpdate := abs64(pauseSeconds-clock.PauseSeconds) > recalcPauseThresholdSeconds
 
 		var businessPauseArg *int64
@@ -392,7 +392,7 @@ func replayClockPauseHistory(clock repository.ActiveClockForRecalc, stateEvents 
 		return 0, 0, false, "history shows this clock should already have stopped or been cancelled at its own start -- needs manual review"
 	}
 
-	cal, businessDays := slacalendar.NonFlat(clock.Schedule)
+	cal, businessDays := slacalendar.NonFlatFor(clock.Schedule, clock.ProductDiscussion)
 	var flatTotal, businessTotal time.Duration
 	lastEventTime := clock.StartOn
 

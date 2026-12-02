@@ -217,7 +217,7 @@ func scanAssignments(rows interface {
 // admin would quietly gain a CRE team, and it would not look like a bug in
 // either query on its own.
 const (
-	teamFamilyExpr = `CASE WHEN lower(t.type) LIKE 'sre%' THEN 'SRE' WHEN lower(t.type) LIKE 'sme%' THEN 'SME' ELSE 'CRE' END`
+	teamFamilyExpr = `CASE WHEN lower(t.type) LIKE 'sre%' THEN 'SRE' WHEN lower(t.type) LIKE 'sme%' THEN 'SME' WHEN lower(t.type) LIKE 'internal%' THEN 'INTERNAL' ELSE 'CRE' END`
 	// A leadership team (CRE Leadership) is management above the rota teams,
 	// not a team that works one, so it is no team of the schedule's.
 	//
@@ -229,7 +229,7 @@ const (
 	// (the SRE and SME rotas), it holds rota history, a tag moves people to it
 	// (Migration), or it has an ordinary-weekday window (Americas) -- the last
 	// being how a new team is put on the rota before its first entry.
-	rosteredTeamWhere = `t.type IS NOT NULL AND lower(t.type) LIKE ANY (ARRAY['cre%', 'sre%', 'sme%'])
+	rosteredTeamWhere = `t.type IS NOT NULL AND lower(t.type) LIKE ANY (ARRAY['cre%', 'sre%', 'sme%', 'internal%'])
 		AND lower(t.type) NOT LIKE '%leadership%' AND lower(COALESCE(t.name, '')) NOT LIKE '%leadership%'
 		AND (lower(t.type) LIKE '%-abt'
 		     OR EXISTS (SELECT 1 FROM team_schedule_rota rr WHERE lower(rr.team_type) = lower(t.type) AND rr.is_active)
@@ -1527,10 +1527,10 @@ func (r *scheduleRepository) RotaAdminTeamsFor(ctx context.Context, userEmail st
 		  JOIN role ro      ON ro.id = ur.role_id
 		  JOIN team t       ON `+rosteredTeamWhere+`
 		                   AND `+teamFamilyExpr+` =
-		                       CASE ro.name WHEN 'sre_rota_admin' THEN 'SRE' WHEN 'sme_rota_admin' THEN 'SME' ELSE 'CRE' END
+		                       `+rotaAdminFamilyOfRole+`
 		 WHERE lower(u.email) = lower($1)
 		   AND u.user_type = 'INTERNAL'::user_type_enum
-		   AND ro.name IN ('cre_rota_admin', 'sre_rota_admin', 'sme_rota_admin')
+		   AND ro.name IN (`+rotaAdminRoleNames+`)
 		UNION
 		SELECT t.key
 		  FROM "user" u
@@ -1583,7 +1583,11 @@ const headsCRE = `EXISTS (SELECT 1 FROM team_member hm
 		WHERE hm.user_id = u.id AND hm.role IN ('cre_head', 'cs_head'))`
 
 // rotaAdminFamilyOfRole is which family each rota admin role runs.
-const rotaAdminFamilyOfRole = `CASE ro.name WHEN 'sre_rota_admin' THEN 'SRE' WHEN 'sme_rota_admin' THEN 'SME' ELSE 'CRE' END`
+const rotaAdminFamilyOfRole = `CASE ro.name WHEN 'sre_rota_admin' THEN 'SRE' WHEN 'sme_rota_admin' THEN 'SME' WHEN 'internal_rota_admin' THEN 'INTERNAL' ELSE 'CRE' END`
+
+// rotaAdminRoleNames is the SQL list of the rota admin roles, one per family,
+// for an IN (...) -- kept beside rotaAdminFamilyOfRole so the two cannot drift.
+const rotaAdminRoleNames = `'cre_rota_admin', 'sre_rota_admin', 'sme_rota_admin', 'internal_rota_admin'`
 
 // RotaAdminFamilies implements ScheduleRepository. Only an INTERNAL holder's
 // roles count, as in RotaAdminTeamsFor, and the CRE and CS heads count for
@@ -1596,7 +1600,7 @@ func (r *scheduleRepository) RotaAdminFamilies(ctx context.Context, userEmail st
 		  JOIN role ro      ON ro.id = ur.role_id
 		 WHERE lower(u.email) = lower($1)
 		   AND u.user_type = 'INTERNAL'::user_type_enum
-		   AND ro.name IN ('cre_rota_admin', 'sre_rota_admin', 'sme_rota_admin')
+		   AND ro.name IN (`+rotaAdminRoleNames+`)
 		UNION
 		SELECT 'CRE'
 		  FROM "user" u

@@ -41,6 +41,7 @@ import type {
   BeWidgetShape,
 } from "@api/backend/types";
 import { WIDGET_RESOURCE_CONFIG } from "@features/csm-dashboard/config/widgetResourceConfig";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import DashboardWidgetTile from "@features/csm-dashboard/components/DashboardWidgetTile";
 import { useWidgetData } from "@features/csm-dashboard/api/useWidgetData";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
@@ -54,7 +55,12 @@ import {
   type FilterCondition,
 } from "@features/csm-admin/dashboards/utils/widgetQueryConditions";
 
-const RESOURCE_TYPES = Object.keys(WIDGET_RESOURCE_CONFIG) as BeWidgetResourceType[];
+// Read at render: "product_discussion" is offered only while git internals is on.
+function resourceTypes(): BeWidgetResourceType[] {
+  return (Object.keys(WIDGET_RESOURCE_CONFIG) as BeWidgetResourceType[]).filter(
+    (rt) => rt !== "product_discussion" || isGitInternalsEnabled(),
+  );
+}
 const SHAPES: BeWidgetShape[] = ["count", "list", "pie", "bar"];
 const PALETTE_COLORS: BeWidgetPaletteColor[] = [
   "primary",
@@ -420,7 +426,7 @@ export default function WidgetEditorDialog({
                 select: { notched: true },
               }}
             >
-              {RESOURCE_TYPES.map((rt) => (
+              {resourceTypes().map((rt) => (
                 <MenuItem key={rt} value={rt}>
                   {rt.replace(/_/g, " ")}
                 </MenuItem>

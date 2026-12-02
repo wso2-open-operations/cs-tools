@@ -133,6 +133,12 @@ type ProductDiscussionSLATx interface {
 	// priority as a kept policy (merely deactivated or replaced) is left alone, so only a
 	// priority change, or no priority (empty keep list), retires it. end_on and the figures stay.
 	RetireFinishedClocksExcept(ctx context.Context, keepPolicyIDs []string) (int64, error)
+	// ActiveClockPolicies lists the policies backing the issue's open clocks of target
+	// (SLAEngineRepository.ActiveClockPolicies, on the locked transaction).
+	ActiveClockPolicies(ctx context.Context, target string) ([]SLAPolicyRef, error)
+	// CancelClockByPolicyAt cancels the issue's open calendar clock of policyID at the
+	// event time (SLAEngineRepository.CancelClockByPolicyAt, on the locked transaction).
+	CancelClockByPolicyAt(ctx context.Context, target, policyID string, at time.Time) (bool, error)
 }
 
 // ProductDiscussionSLARepository is the storage the product-discussion SLA methods need.
@@ -241,14 +247,7 @@ func (q pdQueries) LatestClockRow(ctx context.Context, policyID string) (Product
 }
 
 func (q pdQueries) RegisterClock(ctx context.Context, policy SLAPolicyRef, startOn time.Time) (bool, error) {
-	if startOn.IsZero() {
-		startOn = time.Now().UTC()
-	}
-	tag, err := q.db.Exec(ctx, slaEngineRegisterWorkItemClockQuery, q.workItemID, policy.ID, sqlActorLiteral, formatIntervalLiteral(policy.Duration), nullableSchedule(policy.Schedule), startOn)
-	if err != nil {
-		return false, fmt.Errorf("register work item sla clock: %w", err)
-	}
-	return tag.RowsAffected() > 0, nil
+	return registerWorkItemClockOn(ctx, q.db, q.workItemID, policy, startOn)
 }
 
 func (q pdQueries) HasAnyProductDiscussionClock(ctx context.Context) (bool, error) {
@@ -322,6 +321,14 @@ func (q pdQueries) RetireFinishedClocksExcept(ctx context.Context, keepPolicyIDs
 		return 0, fmt.Errorf("retire finished product discussion clocks: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+func (q pdQueries) ActiveClockPolicies(ctx context.Context, target string) ([]SLAPolicyRef, error) {
+	return activeClockPoliciesOn(ctx, q.db, q.workItemID, target)
+}
+
+func (q pdQueries) CancelClockByPolicyAt(ctx context.Context, target, policyID string, at time.Time) (bool, error) {
+	return cancelClockCalendarOn(ctx, q.db, q.workItemID, target, policyID, at.UTC(), true)
 }
 
 // GetProductDiscussionSLAFacts implements ProductDiscussionSLARepository.

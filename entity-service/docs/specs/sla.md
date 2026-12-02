@@ -47,8 +47,11 @@ Resume rule (`when_to_resume`): `RESUME_CONDITIONS_ARE_MET` (default) resumes wh
 Pausing sets `stage = PAUSED` and `paused_on`. Resuming adds the finished segment to `pause_duration` and clears
 `paused_on`, so elapsed time = wall-clock since `start_on` minus pauses. Business-day clocks do the same
 arithmetic on the business calendar (`internal/businessdays`, `America/New_York`). Which calendar a
-schedule uses is decided in one place, `internal/slacalendar` (`For`, `NonFlat`); any schedule it does not
-know is flat wall-clock time.
+schedule uses is decided in one place, `internal/slacalendar` (`For`, `NonFlatFor`); any schedule it does not
+know is flat wall-clock time. `CS 12x5 IST` and `CS 24x7` are calendars only for a product discussion policy
+(`sla_policy.applies_to` set): a case or incident policy (`applies_to` NULL) with one of those names stays flat,
+as before they existed, and only `WSO2 Business days` is a calendar for it. The SQL routing in
+`sla_engine_repo.go` (`calendarRoutingExpr`) applies the same rule.
 
 ## Product discussions
 

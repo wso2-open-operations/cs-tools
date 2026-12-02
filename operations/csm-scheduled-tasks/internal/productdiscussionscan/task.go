@@ -183,18 +183,12 @@ func Send(src Fetcher, email EmailSender, opt Options) func(ctx context.Context)
 				errs = append(errs, fmt.Errorf("product lead report (%d products): %w", len(names), err))
 			}
 		}
-		// Every failure, permanent or transient, is returned so the engine
+		// Every failure is returned so the engine
 		// retries and alerts ALERT_RECIPIENTS. Known cost: a retry re-sends the
 		// audiences already mailed in this run (the handler keeps no record).
 		return errors.Join(errs...)
 	}
 }
-
-// permanentError marks a failure a retry cannot fix.
-type permanentError struct{ err error }
-
-func (p *permanentError) Error() string { return p.err.Error() }
-func (p *permanentError) Unwrap() error { return p.err }
 
 // sendError marks a failure of the email service. It deliberately does not
 // unwrap, so isNotFound never reads an email-service 404 as "feature off".
@@ -235,7 +229,7 @@ func sendOne(ctx context.Context, src Fetcher, email EmailSender, opt Options, p
 	// The response must echo the filter that was asked for; otherwise the
 	// server applied a different one and the mail would show the wrong scope.
 	if !sameProducts(d.Products, products) {
-		return &permanentError{fmt.Errorf("report scope mismatch: asked for %d products, response names %d", len(products), len(d.Products))}
+		return fmt.Errorf("report scope mismatch: asked for %d products, response names %d", len(products), len(d.Products))
 	}
 	slog.Info("sending a product discussion report",
 		"task", TaskName(opt.Cadence), "date", date, "products", len(products),

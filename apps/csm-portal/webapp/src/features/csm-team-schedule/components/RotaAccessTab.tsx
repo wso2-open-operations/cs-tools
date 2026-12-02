@@ -20,7 +20,7 @@ import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import { memberFamiliesOf, useChangeRotaAccess, useRotaAccess, type RotaAccessChange } from "../api/useRotaAccess";
 import { useScheduleAssignmentsByMonth } from "../api/useTeamSchedule";
-import type { RotaAdminGrant, RotaFamily, RotaMarkerGrant, ScheduleTeam } from "../types";
+import { rotaFamilyLabel, type RotaAdminGrant, type RotaFamily, type RotaMarkerGrant, type ScheduleTeam } from "../types";
 import { monthPieces } from "../utils/rota";
 import { teamDisplayName } from "../utils/teamDisplayName";
 import PublicHolidaysEditor from "./PublicHolidaysEditor";
@@ -28,7 +28,7 @@ import RotaReminderSettings from "./RotaReminderSettings";
 import ScheduleSkeleton from "./ScheduleSkeleton";
 import { joinStaffName } from "@utils/staffNameMarker";
 
-const FAMILIES: RotaFamily[] = ["CRE", "SRE", "SME"];
+const FAMILIES: RotaFamily[] = ["CRE", "SRE", "SME", "INTERNAL"];
 
 interface Props {
   /** Every team on the schedule, from the catalogue: the marker lists are
@@ -144,7 +144,7 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
                     className={family === f ? "on" : undefined}
                     onClick={() => setFamily(f)}
                   >
-                    {f}
+                    {rotaFamilyLabel(f)}
                   </button>
                 ))}
               </div>
@@ -157,6 +157,14 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
             role={groups.length > 1 ? "tabpanel" : undefined}
             aria-labelledby={groups.length > 1 ? `ra-fam-${family}` : undefined}
           >
+            {family === "INTERNAL" ? (
+              <div className="ra-note" role="note">
+                <b>Product internals.</b> These are the product (R&amp;D) teams that own each product&apos;s GitHub
+                repository. When a P0 GitHub issue is filed from a case, the team for that repository is called: L1
+                first, then L2, then L3, like an SRE incident. Until a team&apos;s rota is marked, its members are
+                called in order instead.
+              </div>
+            ) : null}
             <MarkerTable
               teams={teams.filter((t) => t.family === family && (markerFamilies.includes(family) || ledHere(t)))}
               markers={access.data.markers.filter((m) => m.family === family)}
@@ -171,7 +179,8 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
         <section className="ra-sec" aria-labelledby="ra-members-h">
           <h3 id="ra-members-h">Team members</h3>
           <p className="cp-note">
-            Add {family} staff to a team, or take them off it. Their upcoming turns on that team are removed with them.
+            Add {rotaFamilyLabel(family)} staff to a team, or take them off it. Their upcoming turns on that team are
+            removed with them.
             Someone with a Case Alerts tier is removed only once it is given to someone else
             {canAdmins ? "" : ", and a team lead only by a CSM admin"}.
           </p>
@@ -213,10 +222,10 @@ function AdminColumn({
   return (
     <div className="ra-fam">
       <div className="ra-famh">
-        {family} rota admins <b>{holders.length}</b>
+        {rotaFamilyLabel(family)} rota admins <b>{holders.length}</b>
       </div>
       {holders.length > 0 ? (
-        <ul className="ra-list" aria-label={`${family} rota admins`}>
+        <ul className="ra-list" aria-label={`${rotaFamilyLabel(family)} rota admins`}>
           {holders.map((a) => (
             <li key={a.userId} className={a.active ? undefined : "off"}>
               <span className="ra-name" title={grantedNote(a, "Not internal staff, so this does nothing.")}>
@@ -227,7 +236,7 @@ function AdminColumn({
                 type="button"
                 className="cp-x"
                 disabled={busy}
-                aria-label={`Remove ${a.name || a.email} as ${family} rota admin`}
+                aria-label={`Remove ${a.name || a.email} as ${rotaFamilyLabel(family)} rota admin`}
                 onClick={() => onChange({ kind: "admin", family, userId: a.userId, grant: false })}
               >
                 ×
@@ -236,10 +245,10 @@ function AdminColumn({
           ))}
         </ul>
       ) : (
-        <span className="cp-note">No {family} rota admins</span>
+        <span className="cp-note">No {rotaFamilyLabel(family)} rota admins</span>
       )}
       <PersonSearch
-        label={`Add a ${family} rota admin`}
+        label={`Add a ${rotaFamilyLabel(family)} rota admin`}
         exclude={holders.map((h) => h.userId)}
         busy={busy}
         onPick={(userId) => onChange({ kind: "admin", family, userId, grant: true })}

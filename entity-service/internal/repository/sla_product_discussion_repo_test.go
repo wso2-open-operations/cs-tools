@@ -22,6 +22,21 @@ import (
 	"time"
 )
 
+// pdsRegisterClock registers a clock inside a transaction (registerWorkItemClockOn accepts
+// only a transaction or a scoped pool, never a bare pool) and commits it.
+func pdsRegisterClock(e *pdsEnv, policy SLAPolicyRef, start time.Time) (bool, error) {
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(e.ctx) }()
+	ok, err := pdQueries{db: tx, workItemID: e.wi}.RegisterClock(e.ctx, policy, start)
+	if err != nil {
+		return false, err
+	}
+	return ok, tx.Commit(e.ctx)
+}
+
 // TestRewriteClockSkipsCancelledRow: a rebuild that read a clock as IN_PROGRESS just before a
 // concurrent cancel committed must not resurrect it. Skipped without ENTITY_TEST_DATABASE_URL.
 func TestRewriteClockSkipsCancelledRow(t *testing.T) {
@@ -39,7 +54,7 @@ func TestRewriteClockSkipsCancelledRow(t *testing.T) {
 		_, _ = e.pool.Exec(context.Background(), `DELETE FROM sla WHERE work_item_id = $1::uuid`, e.wi)
 	})
 	start := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
-	if ok, err := q.RegisterClock(e.ctx, policy, start); err != nil || !ok {
+	if ok, err := pdsRegisterClock(e, policy, start); err != nil || !ok {
 		t.Fatalf("register: %v %v", ok, err)
 	}
 	var id string
@@ -82,7 +97,7 @@ func TestRewriteClockUnchangedWritesNothing(t *testing.T) {
 		_, _ = e.pool.Exec(context.Background(), `DELETE FROM sla WHERE work_item_id = $1::uuid`, e.wi)
 	})
 	start := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
-	if ok, err := q.RegisterClock(e.ctx, policy, start); err != nil || !ok {
+	if ok, err := pdsRegisterClock(e, policy, start); err != nil || !ok {
 		t.Fatalf("register: %v %v", ok, err)
 	}
 	var id string

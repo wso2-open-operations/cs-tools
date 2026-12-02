@@ -82,7 +82,7 @@ function buildItems(
   items.push(
     {
       key: "raise_git_issue",
-      label: "Open product discussion…",
+      label: "Raise internal Git issue…",
       icon: <GitBranch size={16} />,
       divider: true,
       disabled: true,
