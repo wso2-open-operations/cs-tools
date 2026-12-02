@@ -23,8 +23,9 @@ import { useNavigate } from "react-router";
 import { useOrganizations } from "@features/plg/api/hooks";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
-import { SUBSCRIPTION_TIERS, type SubscriptionTier, type UserRef } from "@features/plg/api/types";
+import { SUBSCRIPTION_TIERS, type LifecycleStage, type SubscriptionTier, type UserRef } from "@features/plg/api/types";
 import { CSUserSelect } from "@features/plg/components/CSUserSelect";
+import { StageSelect } from "@features/plg/components/StageSelect";
 import { formatDate, humanizeEnum } from "@features/plg/utils/format";
 import { selectLabelProps } from "@features/plg/components/selectLabelProps";
 
@@ -52,6 +53,7 @@ export default function OrganizationsPage() {
 
   const [query, setQuery] = useState("");
   const [tier, setTier] = useState("");
+  const [stage, setStage] = useState<LifecycleStage | "">("");
   const [ownerId, setOwnerId] = useState("");
   const [ownerRef, setOwnerRef] = useState<UserRef | null>(null);
   // Bumped by Clear to remount the owner picker.
@@ -69,6 +71,7 @@ export default function OrganizationsPage() {
     () => ({
       filters: {
         query: query.trim() || undefined,
+        lifecycleStages: stage ? [stage] : undefined,
         subscriptionTiers: tier ? [tier as SubscriptionTier] : undefined,
         ownerIds: ownerId && ownerId !== "UNASSIGNED" ? [ownerId] : undefined,
         unowned: ownerId === "UNASSIGNED" ? true : undefined,
@@ -77,7 +80,7 @@ export default function OrganizationsPage() {
       sortBy: "registered" as const,
       sortOrder: "desc" as const,
     }),
-    [query, tier, ownerId, page],
+    [query, stage, tier, ownerId, page],
   );
 
   const { data, isPending, error } = useOrganizations(request);
@@ -100,13 +103,22 @@ export default function OrganizationsPage() {
 
       <Card sx={{ p: 2, mb: 2 }}>
         <Grid container spacing={1.5}>
-          <Grid size={{ xs: 12, md: 5 }}>
+          <Grid size={{ xs: 12, md: 3 }}>
             <TextField
               fullWidth
               size="small"
               label="Search by organisation id"
               value={query}
               onChange={(e) => resetTo(setQuery)(e.target.value)}
+            />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <StageSelect
+              value={stage}
+              onChange={(s) => {
+                setStage(s);
+                setPage(0);
+              }}
             />
           </Grid>
           <Grid size={{ xs: 12, sm: 6, md: 2 }}>
@@ -150,6 +162,7 @@ export default function OrganizationsPage() {
               onClick={() => {
                 setQuery("");
                 setTier("");
+                setStage("");
                 setOwnerId("");
                 // Without this the picker would keep offering the engineer it
                 // last pinned, as an option nothing had selected.
