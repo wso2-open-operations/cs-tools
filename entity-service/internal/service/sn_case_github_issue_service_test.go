@@ -156,7 +156,7 @@ func TestSNCaseGithubIssueService_CreateCaseGithubIssue_Validation(t *testing.T)
 
 	// client and caseSvc are intentionally nil: every case above must fail
 	// validation before the service ever touches s.client.Post or s.caseSvc.
-	svc := NewServiceNowCaseGithubIssueService(nil, nil, nil)
+	svc := NewServiceNowCaseGithubIssueService(nil, nil)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -193,7 +193,7 @@ func TestSNCaseGithubIssueService_CreateCaseGithubIssue_StateGate(t *testing.T) 
 	for _, state := range blockedStates {
 		t.Run("blocks state "+string(state), func(t *testing.T) {
 			// client stays nil: a blocked state must fail before s.client.Post is touched.
-			svc := NewServiceNowCaseGithubIssueService(nil, &fakeCaseServiceForGithubIssue{state: state}, nil)
+			svc := NewServiceNowCaseGithubIssueService(nil, &fakeCaseServiceForGithubIssue{state: state})
 			_, err := svc.CreateCaseGithubIssue(contextWithUserIDToken("token"), validReq)
 			if _, ok := err.(*apierror.ConflictError); !ok {
 				t.Fatalf("expected *apierror.ConflictError for state %q, got %T: %v", state, err, err)
@@ -203,7 +203,7 @@ func TestSNCaseGithubIssueService_CreateCaseGithubIssue_StateGate(t *testing.T) 
 
 	t.Run("propagates case lookup error", func(t *testing.T) {
 		lookupErr := &apierror.NotFoundError{Msg: "case not found"}
-		svc := NewServiceNowCaseGithubIssueService(nil, &fakeCaseServiceForGithubIssue{err: lookupErr}, nil)
+		svc := NewServiceNowCaseGithubIssueService(nil, &fakeCaseServiceForGithubIssue{err: lookupErr})
 		_, err := svc.CreateCaseGithubIssue(contextWithUserIDToken("token"), validReq)
 		if err != lookupErr {
 			t.Fatalf("expected lookup error to propagate, got %T: %v", err, err)

@@ -2034,27 +2034,6 @@ func TestDispatcher_Handle_CaseTypeChanged_RevisesSLAClocksWithNewType(t *testin
 	}
 }
 
-// TestDispatcher_Handle_CaseGithubIssueCreated_AcceptedWithoutReaction pins
-// the holding state of case.github_issue_created: a known type (so the case
-// topic's consumer never dead-letters it) that sends nothing yet -- no call,
-// no Chat, no email -- until the paging reaction is wired.
-func TestDispatcher_Handle_CaseGithubIssueCreated_AcceptedWithoutReaction(t *testing.T) {
-	email, chat, call := &mockEmailSender{}, &mockGoogleChatSender{}, &mockCallSender{}
-	d := newTestDispatcher(email, chat, call)
-
-	record := eventbus.Record{Value: []byte(`{"type":"case.github_issue_created","entityId":"CASE-1","payload":{"caseId":"CASE-1","caseNumber":"CS0001001","wso2CaseId":"WSO2-1000","caseTitle":"Gateway 502","caseType":"CASE","severity":"CRITICAL","product":"Choreo","team":"Phoenix","projectId":"PROJ-1","accountId":"ACC-1","issueUrl":"https://github.com/o/r/issues/42","issueNumber":42,"issueRepo":"o/r","reason":"default","issueTypeLabel":"Type/Bug","priorityLevel":"Priority/Immediate(P0)","filedByEmail":"engineer@example.com"}}`)}
-
-	if err := d.Handle(context.Background(), record); err != nil {
-		t.Fatalf("Handle() error = %v", err)
-	}
-	if n := len(call.calls); n != 0 {
-		t.Errorf("placed %d calls, want none until the paging reaction is wired", n)
-	}
-	if n := len(email.calls); n != 0 {
-		t.Errorf("sent %d emails, want none", n)
-	}
-}
-
 // TestDispatcher_Handle_SeverityChanged_NoEngineConfigured_NoError verifies
 // an unconfigured slaEngine is a silent no-op, same posture as every other
 // slaEngine call site in this file.

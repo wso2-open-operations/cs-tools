@@ -427,8 +427,6 @@ func (r TeamScheduleResolver) Resolve(ctx context.Context, level Level, rc Routi
 	switch {
 	case rc.Ladder == LadderSME:
 		out, err = r.resolveSME(ctx, level, rc)
-	case rc.Ladder == LadderInternal:
-		out, err = r.resolveInternal(ctx, level, rc)
 	case rc.Ladder == LadderSRE:
 		out, err = r.resolveSRE(ctx, level, rc)
 	default:
@@ -472,9 +470,9 @@ func (r TeamScheduleResolver) RuleFor(rc RoutingContext) (Rule, bool) {
 // RuleForCtx is RuleFor with a context, since answering "is this an ABT team"
 // may mean asking entity-service when the ABT is resolved by type.
 func (r TeamScheduleResolver) RuleForCtx(ctx context.Context, rc RoutingContext) (Rule, bool) {
-	if rc.Ladder == LadderSRE || rc.Ladder == LadderSME || rc.Ladder == LadderInternal {
-		// The rule table is the CRE ladder's; an SRE, SME or internal plan
-		// must not report one of its rows.
+	if rc.Ladder == LadderSRE || rc.Ladder == LadderSME {
+		// The rule table is the CRE ladder's; an SRE or SME plan must not
+		// report one of its rows.
 		return Rule{}, false
 	}
 	// keyOf, not teamKeyFor: a case carries its team's NAME ("Rigel") and a

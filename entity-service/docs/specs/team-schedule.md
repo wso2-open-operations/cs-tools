@@ -401,20 +401,6 @@ Asgardeo, Choreo Runtime, Bijira, Devant, WSO2 Cloud · Agent platform,
 WSO2 Cloud · Core and Moesif, plus U2 and B-Central (0217). The source is the "CSM SRE + SME on call" doc.
 PaaS SRE is N/A there, so it has no rota until it has a schedule.
 
-**INTERNAL**, a fourth family added in 0311–0312, is the product-internal
-(R&D) teams: one rota and one team per GitHub repository a case's issue can be
-filed in (the repositories of `product_repo_mapping`). csm-notification-service
-calls that team's L1, then L2, then L3 when a **P0** GitHub issue is filed from
-a case (`case.github_issue_created`); while a team has no rota marked, its
-members are called in order instead. **The team key is the repository's
-name** (`wso2-apim-internal`, `choreo`, ...), which is how the event's
-`owner/repo` finds the team with nothing to configure. Day 06:00–18:00 and
-Night 18:00–06:00 windows (`INT_<x>_DAY` / `INT_<x>_NIGHT`), rota codes
-`INT_APIM`, `INT_IAM`, `INT_INTEG`, `INT_CHOREO`, `INT_SOLN`, `INT_AGENTMGR`,
-`INT_CSP`, team types `internal-<x>`. The teams are seeded with no members:
-they are added on the Rota Access tab's Internal group. The `internal_rota_admin`
-role runs the family, as the other three roles run theirs.
-
 | Rota | Family | Team type | Zones (LK time) | Duty rotates | Escalation |
 |---|---|---|---|---|---|
 | `SRE_SAAS` | SRE | `sre-abt` | TZ1, TZ2, TZ3 (unchanged) | irregular | 5 min |
@@ -530,8 +516,8 @@ who is on the Night cover that month.
 
 ## Who may read and change each family
 
-There are four rota admins, one per family: `cre_rota_admin`, `sre_rota_admin`,
-`sme_rota_admin` and `internal_rota_admin`. No schema change: the family of a team is read from
+There are three rota admins, one per family: `cre_rota_admin`, `sre_rota_admin`
+and `sme_rota_admin`. No schema change: the family of a team is read from
 `team.type`, as everywhere else.
 
 | Role (in CRE, SRE or SME) | Reads | Writes, updates, deletes |
