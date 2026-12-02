@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-// TestMountServesUnderBasePath verifies the Product API answers under
+// TestMountServesUnderBasePath verifies the CSM Product API answers under
 // BasePath only, leaves the root routes of the shared mux alone, and gives
 // each request the budget.
 func TestMountServesUnderBasePath(t *testing.T) {
@@ -62,6 +62,6 @@ func TestMountServesUnderBasePath(t *testing.T) {
 		}
 	}
 	if !deadlineSet {
-		t.Error("Product API request ran without a deadline")
+		t.Error("CSM Product API request ran without a deadline")
 	}
 }

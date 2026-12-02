@@ -38,7 +38,7 @@ func newTestClient(t *testing.T, upstream *httptest.Server) *Client {
 	})
 }
 
-// TestProductAPIReadRequestURIs pins the exact GET URIs of the Product API
+// TestProductAPIReadRequestURIs pins the exact GET URIs of the CSM Product API
 // reads, including when the optional query parameter is omitted.
 func TestProductAPIReadRequestURIs(t *testing.T) {
 	var got []string
