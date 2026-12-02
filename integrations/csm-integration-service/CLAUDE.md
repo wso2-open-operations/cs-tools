@@ -375,12 +375,25 @@ endpoint `product-api` (display name "Product API", basePath `/product-api`, con
 door for external M2M consumers of CSM data and is built the same way (Go, behind the
 Choreo gateway, reading entity-service as an M2M client).
 `productapi.Mount` registers it under `/product-api/` on the main mux, so its paths
-(`/products`, `/products/{id}`, `/searchProduct`, ...) never meet the integration API's
-routes (`POST /products/search`, ...). Do not register Product API routes at the root.
+(`GET /products`, `POST /products/search`, ...) never meet the integration API's routes
+at the root (its own `POST /products/search`, ...). Do not register Product API routes at the root.
 
-**The v1 contract is frozen.** The output is what the retired `wso2-product-service`'s
+**Paths and methods follow this service's style**: plural kebab-case nouns, ids in the path,
+plain reads as `GET` with no query parameters (a query string is ignored), and every
+filtered read as `POST .../search` with a JSON body (`search.go`: `decodeSearchBody` caps the
+body at 1 MiB, reads an empty body as `{}`, and refuses an unknown field, a wrong type or
+trailing data with a 400; a missing required field is a 400 naming it). The searches:
+`/products/search` (`key`, `inclusion`, `exclusion`; no key = every listing),
+`/products/support-matrix/search` and `/products/release-matrix/search` (`inclusion`,
+`exclusion`), `/product-versions/search` (`product`, required), `/product-names/search`
+(`abbreviations`, required), `/carbon-platform-history/search` (`productType`). `GET` on
+`/products/search` and `/carbon-platform-history/search` is answered 405 by `searchIsPost`,
+because otherwise it would match the `GET .../{id}` route beside it. The retired service's
+paths and query parameters are not served; README.md has the old-to-new table.
+
+**The v1 response contract is frozen.** The bodies are what the retired `wso2-product-service`'s
 consumers parse (wso2.com Support/Release Matrix, security advisory automations, UMT):
-the same paths after the API's context, key names and order (encoded from struct field
+key names and order (encoded from struct field
 order; Jackson wrote them alphabetically), `yyyy-M-d` dates without zero padding,
 Title-case support status, one row per public listing (`publicId`) with a
 `deploymentProfile` list, no HTML escaping. Keep it byte-identical. A contract change is a

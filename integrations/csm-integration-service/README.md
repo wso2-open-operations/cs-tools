@@ -297,8 +297,9 @@ Alert-mapping endpoints are PostgreSQL-backed upstream and are expected to work 
 The read contract (v1) of the retired `wso2-product-service` (the "WSO2 Product API", a
 Spring Boot service on its own MySQL database), served from the CSM product catalogue.
 The catalogue is edited in the CSM Portal and stored by entity-service; the Product API
-reads it through entity-service's products API and reshapes it into that contract, so the
-old consumers move by changing only the base URL. Code: `internal/productapi`; contract:
+reads it through entity-service's products API and reshapes it into that contract: the
+response bodies are the retired service's, and the paths follow this service's naming
+(see [Moving from the retired service](#moving-from-the-retired-service)). Code: `internal/productapi`; contract:
 `product-api.openapi.yaml`; Choreo endpoint `product-api` (basePath `/product-api`).
 
 It is served here, as an API of its own, because this service is the published front door
@@ -311,7 +312,7 @@ system that needs WSO2 product data, not only the consumers of the retired servi
 | Consumer | Endpoints read |
 |---|---|
 | wso2.com Support Matrix and Release Matrix (Drupal module `wso2_marketing_services`) | `/products/support-matrix`, `/products/release-matrix`, `/carbon-platform-history`, `/carbon-kernel-releases` |
-| security-advisory-automations | `/products`, `/productNameForAbbreviation` |
+| security-advisory-automations | `GET /products`, `POST /product-names/search` (was `/products`, `/productNameForAbbreviation`) |
 | UMT | not confirmed, so every read is kept |
 
 ### Upstream calls
@@ -332,8 +333,8 @@ body.
 
 ### Contract
 
-Version 1 keeps the retired service's contract exactly: the same paths (after the API's
-context), field names and key order, `yyyy-M-d` dates without zero padding, Title-case
+Version 1 keeps the retired service's response contract exactly: field names and key
+order, `yyyy-M-d` dates without zero padding, Title-case
 support status, one row per public listing with a `deploymentProfile` list. Writes answer
 405. An upstream failure answers 500, or 503 when entity-service is unavailable, never the
 upstream 401/403/404/400. The deliberate differences from the retired service are listed in
@@ -341,22 +342,56 @@ upstream 401/403/404/400. The deliberate differences from the retired service ar
 
 ### Endpoints
 
-All `GET`, under `/product-api` on this service (right after the context on the gateway).
+Under `/product-api` on this service (right after the context on the gateway). Plain reads
+are `GET` and take no query parameters; filtered reads are `POST .../search` with a JSON body
+(an empty body is `{}`; an unknown field, a wrong type or a missing required field is a 400
+with a message, a body over 1 MiB a 413).
 
-| Path | Returns |
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /products` | | every live listing |
+| `POST /products/search` | `{"key"?, "inclusion"?, "exclusion"?}` | with `key`: listings whose product name starts with it; without: every listing; tags filter both |
+| `GET /products/support-matrix` | | listings shown on the Support Matrix |
+| `POST /products/support-matrix/search` | `{"inclusion"?, "exclusion"?}` | the Support Matrix, filtered by tags |
+| `GET /products/release-matrix` | | public listings |
+| `POST /products/release-matrix/search` | `{"inclusion"?, "exclusion"?}` | the Release Matrix, filtered by tags |
+| `GET /products/{id}` | | one listing |
+| `GET /products/{id}/deployment-profiles` | | a listing's deployment profiles |
+| `POST /product-versions/search` | `{"product", "inclusion"?, "exclusion"?}` | versions of one product |
+| `POST /product-names/search` | `{"abbreviations": [...]}` | abbreviation → product name |
+| `GET /release-lines` | | live release lines |
+| `GET /product-groups` | | `[]` (product groups were not migrated) |
+| `GET /carbon-platform-history` | | every Carbon platform history row |
+| `POST /carbon-platform-history/search` | `{"productType"?}` | rows of one product type (`api-manager`, `identity-server`, `esb`) |
+| `GET /carbon-platform-history/{id}`, `/versions`, `/versions/{version}`, `/latest` | | Carbon platform history lookups |
+| `GET /carbon-kernel-releases[...]` | | Carbon kernel releases (`/{id}`, `/platforms`, `/platforms/{platform}`, `/latest-by-platform`) |
+
+`inclusion` / `exclusion` are lists of listing tags (trimmed, case-insensitive). `POST /products`,
+`PUT`/`DELETE /products/{id}`, `POST /release-lines` and `POST /product-groups` answer 405: the
+catalogue is managed in the CSM Portal.
+
+### Moving from the retired service
+
+The response bodies are unchanged. A consumer changes the base URL, the renamed paths, and
+moves query parameters into a JSON body. The old paths and query parameters are not served
+(a `GET` ignores query parameters). The wso2.com Support Matrix and Release Matrix calls
+(`GET /products/support-matrix`, `/products/release-matrix`, `/carbon-platform-history`,
+`/carbon-kernel-releases`, all without parameters) are unchanged.
+
+| Retired service | Product API |
 |---|---|
-| `/products?inclusion=&exclusion=` | every live listing |
-| `/products/support-matrix` | listings shown on the Support Matrix |
-| `/products/release-matrix` | public listings |
-| `/products/{id}` | one listing |
-| `/searchProduct?key=` | listings whose product name starts with `key` |
-| `/getAllProductVersion?product=` | versions of one product |
-| `/productNameForAbbreviation?abbrList=` | abbreviation → product name |
-| `/deploymentProfile?id=` | a listing's deployment profiles |
-| `/release-line` | live release lines |
-| `/product-group` | `[]` (product groups were not migrated) |
-| `/carbon-platform-history[...]` | Carbon platform history (`/{id}`, `/versions`, `/version/{version}`, `/latest`) |
-| `/carbon-kernel-releases[...]` | Carbon kernel releases (`/{id}`, `/platforms`, `/platform/{platform}`, `/latest-by-platform`) |
-
-`POST /products`, `PUT`/`DELETE /products/{id}`, `POST /release-line` and
-`POST /product-group` answer 405: the catalogue is managed in the CSM Portal.
+| `GET /products`, `/products/support-matrix`, `/products/release-matrix`, `/products/{id}` (no parameters) | unchanged |
+| `GET /products?inclusion=&exclusion=` | `POST /products/search` `{"inclusion": [...], "exclusion": [...]}` |
+| `GET /products/support-matrix?inclusion=&exclusion=` | `POST /products/support-matrix/search` `{"inclusion": [...], "exclusion": [...]}` |
+| `GET /products/release-matrix?inclusion=&exclusion=` | `POST /products/release-matrix/search` `{"inclusion": [...], "exclusion": [...]}` |
+| `GET /searchProduct?key=` | `POST /products/search` `{"key": "..."}` |
+| `GET /getAllProductVersion?product=` | `POST /product-versions/search` `{"product": "..."}` |
+| `GET /productNameForAbbreviation?abbrList=a,b` | `POST /product-names/search` `{"abbreviations": ["a", "b"]}` |
+| `GET /deploymentProfile?id={id}` | `GET /products/{id}/deployment-profiles` |
+| `GET /release-line` | `GET /release-lines` |
+| `GET /product-group` | `GET /product-groups` |
+| `GET /carbon-platform-history?productType=` | `POST /carbon-platform-history/search` `{"productType": "..."}` |
+| `GET /carbon-platform-history`, `/{id}`, `/versions`, `/latest` | unchanged |
+| `GET /carbon-platform-history/version/{version}` | `GET /carbon-platform-history/versions/{version}` |
+| `GET /carbon-kernel-releases`, `/{id}`, `/platforms`, `/latest-by-platform` | unchanged |
+| `GET /carbon-kernel-releases/platform/{platform}` | `GET /carbon-kernel-releases/platforms/{platform}` |
