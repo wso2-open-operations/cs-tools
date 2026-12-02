@@ -193,8 +193,8 @@ func (s *scheduleService) SearchAssignments(ctx context.Context, req domain.Sear
 	if err := validateUserID(req.UserID); err != nil {
 		return domain.ScheduleAssignmentsResponse{}, err
 	}
-	if req.Family != "" && req.Family != "CRE" && req.Family != "SRE" && req.Family != "SME" && req.Family != "INTERNAL" {
-		return domain.ScheduleAssignmentsResponse{}, &apierror.ValidationError{Msg: "family must be CRE, SRE, SME or INTERNAL"}
+	if req.Family != "" && req.Family != "CRE" && req.Family != "SRE" && req.Family != "SME" {
+		return domain.ScheduleAssignmentsResponse{}, &apierror.ValidationError{Msg: "family must be CRE, SRE or SME"}
 	}
 	rows, err := s.repo.SearchAssignments(ctx, req)
 	if err != nil {
