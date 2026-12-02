@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 )
 
 func snsEnvelope(message any) []byte {
@@ -54,7 +56,7 @@ func TestTransform_CarriesRoutingSignals(t *testing.T) {
 		"AlarmDescription": `{"service":"choreo","assignment_group":" SRE - Apollo "}`,
 		"AWSAccountId":     "111122223333",
 	})
-	a, err := Transform(snsEnvelope(alarm), Config{}, nil)
+	a, err := Transform(snsEnvelope(alarm), Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func TestTransform_CarriesRoutingSignals(t *testing.T) {
 
 // Without AWSAccountId the account comes from the AlarmArn; without a usable Message, from the TopicArn.
 func TestTransform_SourceAccountFallsBack(t *testing.T) {
-	a, err := Transform(snsEnvelope(sampleAlarm(nil)), Config{}, nil)
+	a, err := Transform(snsEnvelope(sampleAlarm(nil)), Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ func TestTransform_SourceAccountFallsBack(t *testing.T) {
 	}
 
 	raw := []byte(`{"Type":"Notification","TopicArn":"arn:aws:sns:eu-west-1:444455556666:sre-artemis","Message":"not json"}`)
-	a, err = Transform(raw, Config{}, nil)
+	a, err = Transform(raw, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +107,7 @@ func TestArnAccount(t *testing.T) {
 func TestTransform_RejectsNonNotificationTypes(t *testing.T) {
 	for _, typ := range []string{"UnsubscribeConfirmation", "SomethingNew"} {
 		raw := []byte(`{"Type":"` + typ + `","TopicArn":"arn:aws:sns:us-east-1:123456789012:alerts","Message":"You have chosen to deactivate subscription."}`)
-		if _, err := Transform(raw, Config{}, nil); !errors.Is(err, ErrUnsupportedType) {
+		if _, err := Transform(raw, Config{}); !errors.Is(err, ErrUnsupportedType) {
 			t.Errorf("%s: err = %v, want ErrUnsupportedType", typ, err)
 		}
 	}
@@ -113,18 +115,57 @@ func TestTransform_RejectsNonNotificationTypes(t *testing.T) {
 
 func TestTransform_NoTypeStillTransforms(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"Message": `{"AlarmName":"HighCPUAlarm","NewStateValue":"ALARM"}`})
-	if a, err := Transform(raw, Config{}, nil); err != nil || a.MetricName != "HighCPUAlarm" {
+	if a, err := Transform(raw, Config{}); err != nil || a.MetricName != "HighCPUAlarm" {
 		t.Errorf("alert = %+v, err = %v", a, err)
 	}
 }
 
 // A recovered alarm whose AlarmDescription is the JSON literal null still recovers, instead of panicking on a nil map.
 func TestTransform_NullAlarmDescriptionOnRecovery(t *testing.T) {
-	a, err := Transform(snsEnvelope(sampleAlarm(map[string]any{"AlarmDescription": "null", "NewStateValue": "OK"})), Config{}, nil)
+	a, err := Transform(snsEnvelope(sampleAlarm(map[string]any{"AlarmDescription": "null", "NewStateValue": "OK"})), Config{})
 	if err != nil {
 		t.Fatalf("Transform: %v", err)
 	}
 	if a.Severity != "ok" {
 		t.Errorf("severity = %q, want ok for a recovered alarm", a.Severity)
+	}
+}
+
+// AWS Budgets alerts are not supported: a budget notification is plain-text SNS and takes the parse-error fallback,
+// identified by its own SNS MessageId so two accounts' or budgets' notifications never share an incident.
+func TestTransform_BudgetNotificationIsPlainText(t *testing.T) {
+	notification := func(messageID, topic, account string) []byte {
+		return []byte(`{"Type":"Notification","MessageId":"` + messageID + `","TopicArn":"` + topic + `","Subject":"AWS Budgets: monthly-cost has exceeded your alert threshold","Message":"AWS Budget Notification November 30, 2026\nAWS Account ` + account + `\n\nYou requested that we alert you when the ACTUAL Cost associated with your monthly-cost budget is greater than $80.00 for the current month."}`)
+	}
+	a, err := Transform(notification("m-1", "arn:aws:sns:us-east-1:999988887777:budgets", "111111111111"), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.MetricName != "SNS Message Parse Error" || a.UniqueIdentifier != "m-1" || a.SourceAccount != "999988887777" || a.SourceTopic != "arn:aws:sns:us-east-1:999988887777:budgets" {
+		t.Errorf("alert = %+v, want the plain-text fallback identified by its MessageId, with the topic's account", a)
+	}
+	// Another account's notification on the same central topic is its own incident; a redelivery of the first is not.
+	other, err := Transform(notification("m-2", "arn:aws:sns:us-east-1:999988887777:budgets", "222222222222"), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Transform(notification("m-1", "arn:aws:sns:us-east-1:999988887777:budgets", "111111111111"), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.Fingerprint(a) == model.Fingerprint(other) || model.Fingerprint(a) != model.Fingerprint(again) {
+		t.Errorf("fingerprints %s / %s / %s; want other accounts' notifications apart and a redelivery together",
+			model.Fingerprint(a), model.Fingerprint(other), model.Fingerprint(again))
+	}
+}
+
+// A plain-text notification without a MessageId is still kept apart by its topic, which names the account.
+func TestTransform_PlainTextWithoutMessageIDUsesTheTopic(t *testing.T) {
+	a, err := Transform([]byte(`{"Type":"Notification","TopicArn":"arn:aws:sns:us-east-1:111122223333:ops","Message":"disk almost full"}`), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.UniqueIdentifier != "arn:aws:sns:us-east-1:111122223333:ops" {
+		t.Errorf("UniqueIdentifier = %q, want the topic", a.UniqueIdentifier)
 	}
 }
