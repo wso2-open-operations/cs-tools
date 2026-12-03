@@ -60,8 +60,10 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   queue.
 - **Open incident found by correlation tag.** alert-core's open incidents carry the same `[fp:<12>:<ms>]` tag, so
   during the overlap at cutover a v2 alert joins the incident v1 opened instead of paging again.
-- **Attach while the incident is open, capped by `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (24h).** Without a cap an incident
-  left open for days would swallow a new outage of the same fingerprint.
+- **Attach while the incident is open, capped by `ALERT_PROCESSOR_MAX_INCIDENT_AGE` (10m: one incident per fingerprint
+  for that window).** Without a cap an incident left open for days would swallow a new outage of the same fingerprint.
+  The cap applies to firing alerts only: a resolving alert raises nothing, so it reaches the open incident at any age,
+  or an incident older than the cap would never get its "OK alert received." note.
 - **A re-fire after a resolve is a new, linked incident, never a reopen.** Within `ALERT_RELATED_INCIDENT_WINDOW` of an
   incident of the fingerprint being resolved or closed, the new incident gets it as its parent, as related cases do:
   the problem is back, so it pages, and the link keeps the history. A resolved incident is left as it is, because a

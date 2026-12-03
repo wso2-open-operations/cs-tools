@@ -290,6 +290,35 @@ func TestAlertProcessor_ResolvingAlertJoinsTheOpenIncidentWithAnOKNote(t *testin
 	}
 }
 
+// The age cap keeps a new outage of a fingerprint from joining an old incident; a resolving alert raises nothing, so
+// it must still reach the open incident however old it is, or that incident never gets its recovery note.
+func TestAlertProcessor_ResolvingAlertReachesAnOpenIncidentOlderThanTheAgeCap(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	a := firingAlert
+	a.Severity = "ok"
+	repo.openByPrefix[alertTagPrefix(model.Fingerprint(a))] = testOpenIncident
+	p := newTestProcessor(true, repo, creator)
+
+	if err := decide(t, p, "ALT000000006", a); err != nil {
+		t.Fatalf("Decide = %v, want nil", err)
+	}
+	if repo.lastPrefixAge != 0 {
+		t.Fatalf("a resolving alert looked for an open incident within %s, want no age limit", repo.lastPrefixAge)
+	}
+	if repo.links["ALT000000006"] != testOpenIncident || len(creator.notes) != 1 {
+		t.Fatalf("links %v, notes %+v; want the resolving alert linked with its OK note", repo.links, creator.notes)
+	}
+
+	// A firing alert keeps the cap.
+	repo.openByPrefix = map[string]string{}
+	if err := decide(t, p, "ALT000000007", firingAlert); err != nil {
+		t.Fatalf("Decide = %v, want nil", err)
+	}
+	if repo.lastPrefixAge != 24*time.Hour {
+		t.Fatalf("a firing alert looked for an open incident within %s, want the configured 24h", repo.lastPrefixAge)
+	}
+}
+
 func TestAlertProcessor_FindsAnIncidentAnEarlierAttemptRaised(t *testing.T) {
 	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
 	repo.byCorrelation["[fp:"+model.Fingerprint(firingAlert)[:12]+":1795593600123]"] = testOpenIncident

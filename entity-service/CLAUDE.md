@@ -108,7 +108,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_SQS_DEAD_LETTER_QUEUE_URL` | with SQS | none | Where a message that cannot be read or stored goes, with its reason; nothing else keeps such a message, so SQS queues refuse to start without it. Not one of the alert queues |
 | `ALERT_CONSUMER_CONCURRENCY` | no | `8` | Queue messages stored and decided at once (1-64); twice this must stay below `DB_POOL_MAX_CONNS` |
 | `ALERT_PROCESSOR_CALLER_ID` | v2 | none | The `"user"` UUID alert-born incidents are raised by (alert-core's `CALLER_ID`) |
-| `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `24h` | How old an open incident may be and still take new alerts of its fingerprint; `0` is no limit |
+| `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `10m` | One incident per fingerprint for this window: an open incident created within it takes new alerts of its fingerprint; after it a firing alert raises a new incident; a resolving alert reaches the open incident whatever its age; `0` is no limit |
 | `ALERT_RELATED_INCIDENT_WINDOW` | no | `2m` | How long after an incident of a fingerprint is resolved (or closed) a firing alert of it opens a new incident linked to it as its parent; it pages like any other. `0` links nothing; at most 7 days; a value that does not parse keeps the default |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
 | `CR_STRICT_VISIBILITY_FROM` | no | — | RFC 3339 instant **with a zone**: change requests created at or after it are visible to a customer only when designated to them; earlier ones are "legacy" and keep today's visibility. Unset/empty = no cutover, every change request is legacy (the safe default and the rollback; a WARN is logged at startup). An unparsable value refuses to start. Set once per environment at release and never move it — see "Customer visibility and the cutover" |
@@ -491,7 +491,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   Under `pg_advisory_xact_lock` on the fingerprint (computed from the alert's fields), the alert's row is locked
   (`AlertToDecide`, which also gives its tier and `gateway_received_on`); an alert already linked to an incident (its message
   delivered again) is skipped, so it is decided once. Then:
-  1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
+  1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE` for a
+     firing alert and at any age for a resolving one (so an incident always gets its recovery), takes
      the alert (ATTACHED), with a work note of its own: alert-core's `BuildWorkNote` text word for word ("Duplicate
      alert received." for a firing alert, "OK alert received." for a resolving one), through
      `UpdateIncident{WorkNotes}` (the system actor);

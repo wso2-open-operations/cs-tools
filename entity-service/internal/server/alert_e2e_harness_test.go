@@ -42,7 +42,7 @@ import (
 // TestServeAlertE2EHarness drives the SRE alert pipeline (v2) end to end on the local stack: it sends scrubbed sample
 // alerts of every source to SQS (LocalStack) and Service Bus (the emulator), and checks in the database what the
 // entity-service build under test did with them. scripts/csm-compose/alert-e2e.sh starts everything and runs it, once
-// with ALERT_E2E_MODE=v2 (E1-E4) and once with hybrid (E11). Skipped unless ALERT_E2E=1.
+// with ALERT_E2E_MODE=v2 (E1-E4, E6) and once with hybrid (E11). Skipped unless ALERT_E2E=1.
 //
 // The harness reads the database as postgres (no RLS) and never writes to it, except E3, which resolves its own
 // incidents to test the related incident window. Every message it sends carries a delivery_id, as the gateways set
@@ -58,6 +58,7 @@ func TestServeAlertE2EHarness(t *testing.T) {
 		t.Run("E2 duplicates and a resolve with a note each, and unreadable messages dead-lettered", h.duplicatesAndUnreadable)
 		t.Run("E3 a re-fire inside and outside the related incident window", h.relatedIncident)
 		t.Run("E4 storm of 400 standard and 40 priority alerts", h.storm)
+		t.Run("E6 one gateway delivery id sent through both tiers and both clouds is stored once", h.gatewayDeliveryID)
 		t.Run("no alert left unlinked", func(t *testing.T) { h.noneUnlinked(t) })
 	case "hybrid":
 		t.Run("E11 hybrid stores alerts and raises nothing", h.hybrid)
@@ -204,12 +205,18 @@ func (h *alertE2E) sample(t *testing.T, source string, resolved bool, token stri
 	return bytes.ReplaceAll(body, []byte(e2eToken), []byte(token))
 }
 
-// send puts one message on a queue. An empty source sends no source property; contentType is left out when empty.
+// send puts one message on a queue under a delivery id of its own. An empty source sends no source property.
 func (h *alertE2E) send(t *testing.T, cloud, tier, source, token string, body []byte) e2eSent {
+	t.Helper()
+	return h.sendAs(t, cloud, tier, source, token, body, h.deliveryID(token))
+}
+
+// sendAs puts one message on a queue under the given delivery id, as a gateway sending one request again does.
+func (h *alertE2E) sendAs(t *testing.T, cloud, tier, source, token string, body []byte, deliveryID string) e2eSent {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	s := e2eSent{cloud: cloud, tier: tier, source: source, token: token, body: body, deliveryID: h.deliveryID(token)}
+	s := e2eSent{cloud: cloud, tier: tier, source: source, token: token, body: body, deliveryID: deliveryID}
 	switch cloud {
 	case e2eCloudSQS:
 		in := &awssqs.SendMessageInput{QueueUrl: aws.String(h.sqsURL[tier]), MessageBody: aws.String(string(body)),
@@ -707,6 +714,37 @@ func (h *alertE2E) sbPeek(t *testing.T, queue string, deadLetter bool) int {
 		t.Fatalf("peek %s: %v", queue, err)
 	}
 	return len(msgs)
+}
+
+// gatewayDeliveryID sends one request three times under one gateway delivery id, through the priority and standard queues
+// of Service Bus and the priority queue of SQS: it must be stored once, raise one incident, and every delivery must be
+// completed.
+func (h *alertE2E) gatewayDeliveryID(t *testing.T) {
+	token := h.token("e6")
+	deliveryID := "e2e:" + token
+	body := h.sample(t, "prometheus", false, token)
+	deadLettered := h.deadLettered(t)
+	first := h.sendAs(t, e2eCloudServiceBus, e2eTierPriority, "prometheus", token, body, deliveryID)
+	h.sendAs(t, e2eCloudServiceBus, e2eTierStandard, "prometheus", token, body, deliveryID)
+	h.sendAs(t, e2eCloudSQS, e2eTierPriority, "prometheus", token, body, deliveryID)
+
+	rows := h.waitLinked(t, time.Minute, first)[first.deliveryID]
+	if len(rows) != 1 || str(rows[0].IncidentID) == "" {
+		t.Fatalf("rows = %+v, want one alert linked to an incident", rows)
+	}
+	h.checkQueuesEmpty(t)
+	// An empty queue is not a completed delivery: a duplicate could have ended in a dead-letter queue instead.
+	h.checkNothingDeadLettered(t, deadLettered)
+	// Counted by the sample's service (the token), not the delivery id, so a copy stored under another key is counted too.
+	var stored, incidents int
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM alert WHERE service = $1`,
+		token).Scan(&stored, &incidents); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 1 || incidents != 1 {
+		t.Errorf("%d rows and %d incidents for delivery id %s after all three deliveries, want 1 and 1", stored, incidents, deliveryID)
+	}
+	t.Logf("E6: one delivery id sent 3 times (Service Bus priority and standard, SQS priority): %d row, %d incident", stored, incidents)
 }
 
 func (h *alertE2E) checkQueuesEmpty(t *testing.T) {

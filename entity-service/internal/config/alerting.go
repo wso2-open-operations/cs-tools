@@ -86,8 +86,9 @@ type AlertingConfig struct {
 	// AlertProcessorCallerID is the "user" UUID alert-born incidents are raised by (ALERT_PROCESSOR_CALLER_ID);
 	// required for v2.
 	AlertProcessorCallerID string
-	// AlertProcessorMaxIncidentAge is how old an open incident may be and still take a new alert of its fingerprint
-	// (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 24h, 0 = no limit).
+	// AlertProcessorMaxIncidentAge is how old an open incident may be and still take a new firing alert of its
+	// fingerprint (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 10m, 0 = no limit): one incident per fingerprint for this
+	// window. A resolving alert reaches the open incident whatever its age.
 	AlertProcessorMaxIncidentAge time.Duration
 	// AlertRelatedIncidentWindow is how long after an incident of a fingerprint was resolved (or closed) a firing
 	// alert of it opens a new incident linked to it as its parent (ALERT_RELATED_INCIDENT_WINDOW, default 2m, 0 = no
@@ -109,7 +110,7 @@ func loadAlertingConfig() AlertingConfig {
 		AlertSQSSecretAccessKey:         os.Getenv("ALERT_SQS_SECRET_ACCESS_KEY"),
 		AlertConsumerConcurrency:        envIntInRange("ALERT_CONSUMER_CONCURRENCY", 8, 1, maxAlertConsumerConcurrency),
 		AlertProcessorCallerID:          strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
-		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 24*time.Hour),
+		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 10*time.Minute),
 		AlertRelatedIncidentWindow:      envDurationOrZero("ALERT_RELATED_INCIDENT_WINDOW", 2*time.Minute),
 	}
 }

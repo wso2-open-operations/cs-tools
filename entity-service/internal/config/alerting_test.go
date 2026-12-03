@@ -40,7 +40,7 @@ func alertingConfig() Config {
 		AlertSQSDeadLetterQueueURL:      "https://sqs.us-east-1.amazonaws.com/000000000000/alert-dlq",
 		AlertConsumerConcurrency:        8,
 		AlertProcessorCallerID:          "00000000-0000-4000-8000-000000000002",
-		AlertProcessorMaxIncidentAge:    24 * time.Hour,
+		AlertProcessorMaxIncidentAge:    10 * time.Minute,
 	}
 	return c
 }
@@ -154,8 +154,8 @@ func TestLoad_AlertingDefaults(t *testing.T) {
 	if c.AlertingVersion != AlertingVersionV1 || c.AlertConsumerEnabled() || c.AlertProcessorLive() {
 		t.Errorf("version %q (enabled %v, live %v), want v1 with the pipeline off", c.AlertingVersion, c.AlertConsumerEnabled(), c.AlertProcessorLive())
 	}
-	if c.AlertConsumerConcurrency != 8 || c.AlertProcessorMaxIncidentAge != 24*time.Hour {
-		t.Errorf("defaults = %d, %s; want 8 and 24h", c.AlertConsumerConcurrency, c.AlertProcessorMaxIncidentAge)
+	if c.AlertConsumerConcurrency != 8 || c.AlertProcessorMaxIncidentAge != 10*time.Minute {
+		t.Errorf("defaults = %d, %s; want 8 and 10m", c.AlertConsumerConcurrency, c.AlertProcessorMaxIncidentAge)
 	}
 	if c.AlertRelatedIncidentWindow != 2*time.Minute {
 		t.Errorf("related incident window %s, want 2m", c.AlertRelatedIncidentWindow)

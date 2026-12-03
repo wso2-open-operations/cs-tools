@@ -161,3 +161,21 @@ failure class turns up during review that isn't on this list, add it here in the
       it was processed: a redelivered fire stamped late sorts after the resolve that cleared it.
 - [ ] Text from an outside payload is cleaned of NUL characters and invalid UTF-8 before it reaches a `text` or `jsonb`
       column; otherwise one bad field makes the database refuse the whole batch, and the good alerts with it.
+- [ ] A kafka-go consumer group joins only once its topic exists (`eventbus.Consumer.Run` waits for it): a member that
+      joined while the Event Hub was missing was assigned nothing and never rebalanced, so the alert processor read
+      nothing until a restart, and `WatchPartitionChanges` did not cover it.
+- [ ] A redelivery checks whether its message is already stored before it takes ids from a sequence: `ON CONFLICT DO
+      NOTHING` still uses up the ids reserved for it, and the alert numbers had a gap per redelivery.
+- [ ] A message is deduplicated on the id its sender keeps across retries (the gateway's `delivery_id`), not only on the
+      queue's message id, which a re-send to another queue does not keep.
+- [ ] A key taken from a sender's field and a key the code builds share one column only if they cannot collide (the
+      gateway's `delivery_id` may not contain the `/` every `<queue>/<message id>` key has), and a change of key looks the
+      row up under the old key too, or a message stored before the change is stored again after it.
+- [ ] A kafka-go call made on its own connection (a partition lookup) closes that connection when its context ends:
+      kafka-go bounds the TCP and TLS handshakes by the context but not the SASL handshake.
+- [ ] A table rename or move in a 4-digit migration keeps every RLS-track (`1NNNNN`) file that names the old table working on a
+      fresh database (phase 2 runs after every 4-digit file, so it finds only the new name) and re-makes anything keyed
+      by the table's name, such as its `audit_config` exclusion; moving the alert pipeline off `sre_alert` needed both
+      (100029_sre_alert_rls was removed, and 0315 excludes `alert` from the audit log).
+- [ ] A limit on what a new alert may join (the open-incident age cap) applies to firing alerts only: a resolving alert
+      raises nothing, so a capped lookup drops it and leaves an incident older than the cap with no recovery note.

@@ -20,7 +20,8 @@
 # Sends real (scrubbed) sample alerts of every source to AWS SQS (LocalStack) and Azure Service Bus (the emulator),
 # lets the entity-service build under test store and decide them, and checks every
 # step in the database and the queues: the raw body as sent, the canonical alert, the incident each alert is linked
-# to, a work note per repeat, unreadable messages dead-lettered, the queues left empty; in hybrid, the logged shadow
+# to, a work note per repeat, one request sent twice stored once, unreadable messages dead-lettered, the queues left
+# empty; in hybrid, the logged shadow
 # decisions. The scenarios are in entity-service/internal/server/alert_e2e_harness_test.go.
 #
 # Needs the base stack's postgres and kafka running and migrated (docker compose up -d postgres kafka; the base
@@ -30,7 +31,7 @@
 # Usage:
 #   alert-e2e.sh            up, run, then down (ALERT_E2E_KEEP=1 keeps everything for a look afterwards)
 #   alert-e2e.sh up         build entity-service, copy the database, start the queues and the service
-#   alert-e2e.sh run        run the harness: v2 (E1-E4), then hybrid (E11)
+#   alert-e2e.sh run        run the harness: v2 (E1-E4, E6), then hybrid (E11)
 #   alert-e2e.sh down       remove the containers, the database and the topic
 set -euo pipefail
 
