@@ -79,6 +79,13 @@ func TestAuditLogAdmin_ForwardsEachCallAndNeverCachesTheAnswer(t *testing.T) {
 		t.Errorf("search: Cache-Control = %q, want no-store: the rows hold old and new values", w.Header().Get("Cache-Control"))
 	}
 
+	// The default search has no body and must run, not be refused as invalid JSON.
+	w = httptest.NewRecorder()
+	h.Search(w, withUser(httptest.NewRequest(http.MethodPost, "/audit-log/search", nil)))
+	if w.Code != http.StatusOK || fake.got != "search" || fake.body != "" {
+		t.Fatalf("search without a body: status %d, forwarded %q %q", w.Code, fake.got, fake.body)
+	}
+
 	w = httptest.NewRecorder()
 	h.ListTables(w, withUser(httptest.NewRequest(http.MethodGet, "/audit-log/tables", nil)))
 	if w.Code != http.StatusOK || fake.got != "tables" || w.Header().Get("Cache-Control") != "no-store" {

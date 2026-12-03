@@ -2735,7 +2735,8 @@ paths:
         Backed by entity-service. Admin-only. Every filter is an exact match and optional (tableName, recordId,
         fieldName, action UPDATE or DELETE, createdBy, from, to). The period is at most 366 days (30 by default).
         Pass the previous page's nextCursor in pagination.cursor for the next page. A delete is one row with the field
-        name __row__ and the whole old row as oldValue; a masked column's value is "[hidden]". Never cached.
+        name __row__ and the whole old row as oldValue, or in older rows one row per column; a masked column's value is
+        "[hidden]". Never cached.
       requestBody:
         required: false
         content:
@@ -2778,8 +2779,8 @@ paths:
                         recordId: { type: string }
                         fieldName: { type: string }
                         action: { type: string, enum: [UPDATE, DELETE] }
-                        oldValue: { description: The value before, as JSON (null when none). }
-                        newValue: { description: The value after, as JSON (null for a delete). }
+                        oldValue: { description: "The value before, as JSON (null when none)." }
+                        newValue: { description: "The value after, as JSON (null for a delete)." }
                         createdBy: { type: string }
                         transactionId: { type: integer, format: int64 }
                         requestId: { type: string, nullable: true }
@@ -2897,7 +2898,7 @@ paths:
                         columnName: { type: string }
                         dataType: { type: string }
                         isKey: { type: boolean }
-                        isBinary: { type: boolean, description: Never logged, whatever is chosen. }
+                        isBinary: { type: boolean, description: "Never logged, whatever is chosen." }
         "400":
           description: Bad request (the table name is not an identifier).
           content:
