@@ -1815,13 +1815,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		portalBannerHandler = handler.NewPortalBannerHandler(
 			service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
 		)
-		// Product catalogue routes of the products API. Who may edit is checked
-		// by csm-portal-backend and the gateway, not here. Postgres data
-		// source only: in ServiceNow mode the product searches read ServiceNow.
+		// Product catalogue routes of the products API. Writes are accepted
+		// only from csm-portal-backend (CSM_PORTAL_BACKEND_CLIENT_ID), whose
+		// catalogue-manager role check is the one check, as for banners.
+		// Postgres data source only: in ServiceNow mode the product searches
+		// read ServiceNow.
 		if cfg.DataSource != config.DataSourceServiceNow {
 			productCatalogHandler = handler.NewProductCatalogHandler(
 				service.NewProductCatalogService(repository.NewProductCatalogRepository(db),
-					repository.NewProductRepository(db), repository.NewProductVersionRepository(db), accessSvc),
+					repository.NewProductRepository(db), repository.NewProductVersionRepository(db), accessSvc,
+					cfg.CSMPortalBackendClientID),
 			)
 		}
 		// Monthly product regression reports: one business unit's regression

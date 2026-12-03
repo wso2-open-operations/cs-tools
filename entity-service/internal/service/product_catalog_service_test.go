@@ -83,8 +83,14 @@ func (fakeCatalogProductRepo) GetProduct(_ context.Context, id string) (*domain.
 	return &domain.Product{ID: id}, nil
 }
 
+const catalogEditor = "catalog.editor@example.com"
+
+// catalogCtx is a signed-in person calling through csm-portal-backend (its
+// client id), the one caller a catalogue write is accepted from.
 func catalogCtx(roles ...string) context.Context {
-	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "catalog.editor@example.com", Roles: roles})
+	return auth.WithIdentity(context.Background(), auth.Identity{
+		Validated: true, UserEmail: catalogEditor, ClientID: testCSMPortalBackendClientID, Roles: roles,
+	})
 }
 
 func newCatalogService(repo *fakeCatalogRepo) ProductCatalogService {
@@ -92,37 +98,59 @@ func newCatalogService(repo *fakeCatalogRepo) ProductCatalogService {
 }
 
 func newCatalogServiceWith(repo *fakeCatalogRepo, versions *fakeVersionRepo) ProductCatalogService {
-	return NewProductCatalogService(repo, fakeCatalogProductRepo{}, versions, alwaysUnrestrictedAccess{})
+	return NewProductCatalogService(repo, fakeCatalogProductRepo{}, versions, alwaysUnrestrictedAccess{},
+		testCSMPortalBackendClientID)
 }
 
 const manager = "cs_product_catalog_manager"
 
-// noPersonCtx is an internal caller with no person behind it (a service
-// credential alone), so a write would have no actor.
+// noPersonCtx is csm-portal-backend's client with no person behind it, so a
+// write would have no actor.
 func noPersonCtx() context.Context {
-	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true})
+	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, ClientID: testCSMPortalBackendClientID})
 }
 
-// The catalogue-manager role is checked by csm-portal-backend and the
-// gateway, as for the portal's other roles; entity-service does not check it
-// again, so any internal caller acting as a person may write.
-func TestProductCatalogChangesDoNotCheckTheRoleAgain(t *testing.T) {
+// csm-portal-backend's PermManageProductCatalog is the one catalogue-manager
+// check: a write that comes through it, for a signed-in person, is accepted
+// without entity-service reading the token's roles again.
+func TestProductCatalogWriteThroughTheCSMPortalIsAccepted(t *testing.T) {
 	repo := &fakeCatalogRepo{exists: true}
-	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx("cs_engineer"), catalogVersionID, json.RawMessage(`{"earliestPossibleSupportEolDate":null}`))
-	if err != nil || repo.applied == nil || repo.actor != "catalog.editor@example.com" {
+	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx(), catalogVersionID,
+		json.RawMessage(`{"earliestPossibleSupportEolDate":null}`))
+	if err != nil || repo.applied == nil || repo.actor != catalogEditor {
 		t.Fatalf("applied=%v actor=%s err=%v", repo.applied, repo.actor, err)
 	}
 }
 
-func TestProductCatalogChangesNeedAPerson(t *testing.T) {
-	repo := &fakeCatalogRepo{exists: true}
-	_, err := newCatalogService(repo).UpdateProductVersion(noPersonCtx(), catalogVersionID, json.RawMessage(`{"description":"x"}`))
-	var forbidden *apierror.ForbiddenError
-	if !errors.As(err, &forbidden) {
-		t.Fatalf("err = %v", err)
-	}
-	if repo.applied != nil {
-		t.Fatal("repo was called")
+// Any caller other than csm-portal-backend acting for a person is refused,
+// whatever its token holds.
+func TestProductCatalogWriteRefusesOtherCallers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ctx              context.Context
+		configuredClient string
+	}{
+		"no signed-in person": {noPersonCtx(), testCSMPortalBackendClientID},
+		"an M2M service forwarding a staff token": {auth.WithIdentity(context.Background(), auth.Identity{
+			Validated: true, UserEmail: catalogEditor, ClientID: "internal-m2m-client", Roles: []string{manager},
+		}), testCSMPortalBackendClientID},
+		"a staff token with no client id": {auth.WithIdentity(context.Background(), auth.Identity{
+			Validated: true, UserEmail: catalogEditor, Roles: []string{manager},
+		}), testCSMPortalBackendClientID},
+		"no CSM portal client id configured": {catalogCtx(manager), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakeCatalogRepo{exists: true}
+			svc := NewProductCatalogService(repo, fakeCatalogProductRepo{}, &fakeVersionRepo{}, alwaysUnrestrictedAccess{},
+				tc.configuredClient)
+			_, err := svc.UpdateProductVersion(tc.ctx, catalogVersionID, json.RawMessage(`{"description":"x"}`))
+			var forbidden *apierror.ForbiddenError
+			if !errors.As(err, &forbidden) {
+				t.Fatalf("err = %v, want ForbiddenError", err)
+			}
+			if repo.applied != nil {
+				t.Fatal("repo was called")
+			}
+		})
 	}
 }
 

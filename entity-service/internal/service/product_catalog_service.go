@@ -38,23 +38,32 @@ type productCatalogService struct {
 	products repository.ProductRepository
 	versions repository.ProductVersionRepository
 	access   AccessService
+	// csmPortalBackendClientID is CSM_PORTAL_BACKEND_CLIENT_ID: the only
+	// client a catalogue write is accepted from.
+	csmPortalBackendClientID string
 }
 
-// NewProductCatalogService constructs a ProductCatalogService. Who may edit
-// the catalogue is decided before a request gets here: the CSM portal
-// backend's catalogue-manager role and the gateway's scopes, as for the
-// portal's other roles. This service requires an internal caller acting as a
-// person, so every change names who made it.
+// NewProductCatalogService constructs a ProductCatalogService. Writes follow
+// PortalBannerService: they are accepted only from csm-portal-backend (its
+// client id) on behalf of a signed-in person, and that backend's
+// PermManageProductCatalog gate is the one catalogue-manager check. No second
+// role list is kept here, so the two services cannot disagree on who is a
+// catalogue manager. An empty csmPortalBackendClientID refuses every write.
 func NewProductCatalogService(repo repository.ProductCatalogRepository, products repository.ProductRepository,
-	versions repository.ProductVersionRepository, access AccessService) ProductCatalogService {
-	return &productCatalogService{repo: repo, products: products, versions: versions, access: access}
+	versions repository.ProductVersionRepository, access AccessService, csmPortalBackendClientID string) ProductCatalogService {
+	return &productCatalogService{repo: repo, products: products, versions: versions, access: access,
+		csmPortalBackendClientID: csmPortalBackendClientID}
 }
 
 func (s *productCatalogService) requireReader(ctx context.Context) error {
 	return RequireInternalCaller(ctx, s.access, "the product catalogue is only available to internal callers")
 }
 
-// requireEditor returns the caller's email, the actor of every write.
+// requireEditor returns the caller's email, the actor of every write. It
+// mirrors PortalBannerService.requireCSMPortalBackendCaller: an internal
+// caller, a signed-in person, and the CSM portal backend's client id. Any
+// other client (an M2M service forwarding a staff token, or a staff token
+// sent through another application) is refused.
 func (s *productCatalogService) requireEditor(ctx context.Context) (string, error) {
 	if err := s.requireReader(ctx); err != nil {
 		return "", err
@@ -62,6 +71,9 @@ func (s *productCatalogService) requireEditor(ctx context.Context) (string, erro
 	id := auth.IdentityFromContext(ctx)
 	if id.UserEmail == "" {
 		return "", &apierror.ForbiddenError{Msg: "a catalogue change must be made by a signed-in person"}
+	}
+	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
+		return "", &apierror.ForbiddenError{Msg: "the catalogue can only be changed through the CSM Portal"}
 	}
 	return id.UserEmail, nil
 }
