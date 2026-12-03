@@ -5954,3 +5954,101 @@ export interface BeChangeRequestStandardChange {
   /** The version's parameters with the values the change request was raised with. */
   parameters: Array<BeStandardChangeParameter & { value: string | null }> | null;
 }
+
+/** One row of the audit log (`POST /audit-log/search`): one changed field of one
+ * record. A delete is one row whose `fieldName` is `__row__` and whose `oldValue`
+ * is the whole old row. A masked column's value is the string `"[hidden]"`. */
+export interface BeAuditLogEntry {
+  id: string;
+  createdOn: string;
+  schemaName: string;
+  tableName: string;
+  recordId: string;
+  fieldName: string;
+  action: "UPDATE" | "DELETE";
+  /** Any JSON value, or null when there was none. */
+  oldValue: unknown;
+  newValue: unknown;
+  createdBy: string;
+  /** Rows of one database transaction share it. */
+  transactionId: number;
+  requestId: string | null;
+}
+
+/** Filters of `POST /audit-log/search`; every one is optional and an exact match.
+ * `from`/`to` are ISO instants; the period may not be longer than 366 days. */
+export interface BeAuditLogFilters {
+  tableName?: string;
+  recordId?: string;
+  fieldName?: string;
+  action?: "UPDATE" | "DELETE";
+  createdBy?: string;
+  from?: string;
+  to?: string;
+}
+
+/** Request body of `POST /audit-log/search`. `cursor` is the previous page's `nextCursor`. */
+export interface BeAuditLogSearchRequest {
+  filters: BeAuditLogFilters;
+  pagination: { limit: number; cursor?: string };
+}
+
+/** Response of `POST /audit-log/search`: one page, newest first. `nextCursor` is
+ * empty on the last page; `from`/`to` are the period that was searched. */
+export interface BeAuditLogSearchResponse {
+  entries: BeAuditLogEntry[];
+  nextCursor: string;
+  from: string;
+  to: string;
+}
+
+export type BeAuditTableStatus = "AUDITED" | "NOT_AUDITED" | "UNREGISTERED";
+
+/** One table of the audit schema (`GET /audit-log/tables`). */
+export interface BeAuditTable {
+  schemaName: string;
+  tableName: string;
+  status: BeAuditTableStatus;
+  keyColumns: string[];
+  excludedColumns: string[];
+  maskedColumns: string[];
+  /** Why auditing was stopped; only for NOT_AUDITED. */
+  reason: string | null;
+  registeredOn: string | null;
+  /** False for an audited table whose trigger is missing or disabled. */
+  triggerPresent: boolean;
+}
+
+/** Response of `GET /audit-log/tables`. */
+export interface BeAuditTablesResponse {
+  tables: BeAuditTable[];
+}
+
+/** One column of a table (`GET /audit-log/tables/{table}/columns`). */
+export interface BeAuditTableColumn {
+  columnName: string;
+  dataType: string;
+  isKey: boolean;
+  /** Never logged, whatever is chosen. */
+  isBinary: boolean;
+}
+
+/** Response of `GET /audit-log/tables/{table}/columns`. */
+export interface BeAuditTableColumnsResponse {
+  columns: BeAuditTableColumn[];
+}
+
+/** Body of `PUT /audit-log/tables/{table}`: start auditing, or change what is
+ * logged. Excluded columns are never logged; masked ones are logged as changed
+ * with the value hidden. `keyColumns` defaults to the primary key. */
+export interface BeRegisterAuditTablePayload {
+  keyColumns?: string[];
+  excludedColumns: string[];
+  maskedColumns: string[];
+}
+
+/** Body of `PATCH /audit-log/tables/{table}`: stop (reason required) or start again. */
+export interface BeUpdateAuditTablePayload {
+  enabled: boolean;
+  reason?: string;
+}
