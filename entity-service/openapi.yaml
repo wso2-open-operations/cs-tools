@@ -38180,7 +38180,7 @@ components:
             rawBody:
               type: string
               nullable: true
-              description: The source's request body as text; every alert of a message keeps it.
+              description: The source's request body as text, kept on every alert of a message; null when no body was stored.
     SreAlertFacets:
       type: object
       properties:

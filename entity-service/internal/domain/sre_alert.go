@@ -117,7 +117,7 @@ type SreAlertDetail struct {
 	Description      *string `json:"description"`
 	// DefaultedFields lists the fields filled with a default, in the order the transform filled them; empty when the payload carried them all.
 	DefaultedFields []SreAlertDefaultedField `json:"defaultedFields"`
-	// RawBody is the source's request body as text; every alert of a message keeps it.
+	// RawBody is the source's request body as text, kept on every alert of a message; nil when no body was stored.
 	RawBody *string `json:"rawBody"`
 }
 
