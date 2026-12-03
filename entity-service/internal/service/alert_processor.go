@@ -30,7 +30,6 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
@@ -70,11 +69,11 @@ const alertProcessTimeout = 60 * time.Second
 // alertServiceCacheTTL is how long a service name's id is reused.
 const alertServiceCacheTTL = 10 * time.Minute
 
-// errAlertUnreadable marks an event the processor can never decide on, so it is dropped at once instead of retried.
+// errAlertUnreadable marks an alert the processor can never decide on, so it is logged at once instead of retried.
 var errAlertUnreadable = errors.New("the alert cannot be read")
 
-// AlertProcessor turns the alerts the queue consumer stored into incidents: it joins an alert to the open incident of
-// its fingerprint, with a work note, or raises one, and links the alert to that incident.
+// AlertProcessor turns the alerts the queue consumer stores into incidents, called by the consumer for each one: it joins
+// an alert to the open incident of its fingerprint, with a work note, or raises one, and links the alert to that incident.
 type AlertProcessor struct {
 	repo      repository.AlertProcessorRepository
 	incidents AlertIncidents
@@ -91,7 +90,7 @@ type cachedServiceID struct {
 	missing bool
 }
 
-// NewAlertProcessor returns an AlertProcessor; HandleEvent is its alert.created consumer's handler.
+// NewAlertProcessor returns an AlertProcessor; the queue consumer calls Decide for every alert it stores.
 func NewAlertProcessor(repo repository.AlertProcessorRepository, incidents AlertIncidents, cfg AlertProcessorConfig) *AlertProcessor {
 	return &AlertProcessor{
 		repo:      repo,
@@ -102,32 +101,22 @@ func NewAlertProcessor(repo repository.AlertProcessorRepository, incidents Alert
 	}
 }
 
-// HandleEvent acts on one alert.created event: it decides the alert the event carries. An event that is not
-// alert.created, or cannot be read, is skipped, and so is an alert already linked to an incident (a redelivered event).
-// An error no retry can fix (an unreadable alert, a create CSM refuses) is logged and the event is acknowledged; any
-// other error is returned, so the consumer retries the event in place before it drops it.
-func (p *AlertProcessor) HandleEvent(ctx context.Context, value []byte) error {
-	var env events.Envelope
-	if err := json.Unmarshal(value, &env); err != nil {
-		slog.WarnContext(ctx, "alert processor: skipping an alert event that cannot be read", "err", err)
-		return nil
-	}
-	if env.Type != events.TypeAlertCreated || env.EntityID == "" {
-		slog.WarnContext(ctx, "alert processor: skipping an event that is not alert.created", "type", env.Type)
-		return nil
-	}
+// Decide decides one stored alert, which the queue consumer hands over right after storing it; an alert already linked
+// to an incident (its message delivered again) is skipped. An error no retry can fix (an unreadable alert, a create CSM
+// refuses) is logged and nil is returned; any other error is returned, so the consumer retries and, failing that, gives
+// the queue message back for a redelivery that decides the alert again.
+func (p *AlertProcessor) Decide(ctx context.Context, stored domain.StoredAlert) error {
 	processCtx, cancel := context.WithTimeout(ctx, alertProcessTimeout)
 	defer cancel()
-	err := p.process(processCtx, env.EntityID, env.Payload)
+	err := p.process(processCtx, stored.ID, stored.Alert)
 	if err == nil {
 		return nil
 	}
 	if isPermanentAlertError(err) {
 		// No incident was raised for this alert; log at ERROR so log-based alerting pages someone.
-		slog.ErrorContext(ctx, "alert processor: the alert cannot be decided, no incident was raised for it", "alertId", env.EntityID, "err", err)
+		slog.ErrorContext(ctx, "alert processor: the alert cannot be decided, no incident was raised for it", "alertId", stored.ID, "err", err)
 		return nil
 	}
-	slog.WarnContext(ctx, "alert processor: deciding an alert failed; the event is retried", "alertId", env.EntityID, "err", err)
 	return err
 }
 
@@ -149,14 +138,11 @@ func isPermanentAlertError(err error) bool {
 // Before all of these, a create of this alert that already reached CSM on an earlier attempt is found by its tag and linked.
 //
 // In hybrid (not Live) the same decision is only logged, as a shadow decision, and nothing is raised, noted or linked.
-func (p *AlertProcessor) process(ctx context.Context, id string, payload json.RawMessage) error {
-	// The payload is the transformed alert, which always has its raw payload; one without it was not published by the consumer.
+func (p *AlertProcessor) process(ctx context.Context, id string, stored json.RawMessage) error {
+	// The alert as its columns hold it, so its fingerprint is the one every alert of it shares.
 	var alert model.Alert
-	if err := json.Unmarshal(payload, &alert); err != nil {
+	if err := json.Unmarshal(stored, &alert); err != nil {
 		return fmt.Errorf("%w: %v", errAlertUnreadable, err)
-	}
-	if alert.RawPayload == "" {
-		return fmt.Errorf("%w: the event carries no alert", errAlertUnreadable)
 	}
 	level, recognized := alertSeverity(alert.Severity)
 	if !recognized {

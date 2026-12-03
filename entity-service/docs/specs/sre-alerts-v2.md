@@ -10,19 +10,18 @@ pipeline (v2)".
 ```
 gateways ──► priority queues (Service Bus, SQS) ─┐
          └─► standard queues (Service Bus, SQS) ─┴─► AlertConsumer ──► alert (raw body + one column per field)
-                                                       │ COMMIT, then publish alert.created, then ACK
-                                                       │ (unreadable: dead-letter; redelivery: publish again by delivery_id)
-                                                       └──────────────────────────────► Event Hub ALERT_EVENT_HUB_TOPIC
-                                                                                              │ alert.created
-                                         AlertProcessor (lock, decide, link) ◄────────────────┘──► IncidentService
+                                                       │ COMMIT, then decide each alert in the same worker, then ACK
+                                                       │ (unreadable: dead-letter; redelivery: decide again by delivery_id)
+                                                       ▼
+                                         AlertProcessor.Decide (lock, decide, link) ──► IncidentService
                                          attach with a note · ignore · create (linked when recently resolved)
 ```
 
 | Requirement | How |
 |---|---|
 | Any number of clouds and queues | Queues are configuration per tier and cloud; one adapter per provider type (`internal/alertqueue`) |
-| Priority before standard | The consumer's free worker takes a priority message first and publishes its alerts as soon as they commit |
-| Never lose an alert | ACK only after the alerts commit AND `alert.created` is published, so a crash or a failed publish leaves the message to be redelivered; a redelivery is recognised by its `delivery_id` and publishes the stored alerts again; the processor retries a failed decision in place |
+| Priority before standard | The consumer's free worker takes a priority message first and decides its alerts as soon as they commit |
+| Never lose an alert | ACK only after the alerts commit AND are decided, so a crash or a failed decision leaves the message to be redelivered; a redelivery is recognised by its `delivery_id` and decides the stored alerts again, skipping those already linked |
 | Raw body kept | `alert.raw_body` on every alert; a message that cannot be read is dead-lettered with its reason |
 | One incident : many alerts | `alert.incident_id`; an open incident of the fingerprint takes later alerts, each with a work note of its own |
 | A problem that comes back | A re-fire within `ALERT_RELATED_INCIDENT_WINDOW` (2 min) of a resolve opens a new incident linked to the resolved one (`parent_incident_id`); it pages, nothing is reopened |
@@ -33,35 +32,24 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 
 ## Decisions and why
 
-- **Store, commit, acknowledge, then decide separately.** Creating the incident before the queue acknowledgement
-  would tie intake to the incident path: a slow create expires the queue lock and is created twice, an incident
-  outage uses up the delivery count and dead-letters alerts mid-outage, and a half-failed multi-alert message
-  re-raises what already worked.
-- **Queued hand-off over Event Hubs, the queue message as the retry.** The processor consumes `alert.created` instead
-  of polling. The conditions that keep the hop fast and safe:
-  - one topic. The consumer publishes a message's alerts itself, right after the commit and before the ACK, so an
-    alert reaches the topic in milliseconds and a message is only ACKed once its alerts are on the topic. A failed
-    publish gives the message back, and so does a crash before the ACK. After 3 failures in a row a circuit breaker
-    pauses every receiver, 1 s doubling to 30 s, so an Event Hub outage leaves messages in the queues instead of
-    burning their delivery count; a success closes it;
-  - a redelivery is recognised by the gateway's `delivery_id`, which every alert of a message keeps: the store takes a
-    transaction lock on it and, finding its alerts already stored, stores nothing and returns them to publish again;
-  - a 5 ms producer batch wait (`eventbus.PromptBatchTimeout`; kafka-go's default holds a lone record for a second). The
-    producers that carry `incident.created` use it too, since every create publishes it inside the decision: with the
-    default, a consumer raised about one new incident a second and a priority alert waited ~7 s in a 40-alert storm;
-    with it, the whole storm was decided within 0.1 s.
+- **Store, commit, decide, then acknowledge, in one worker, with no hop between.** The consumer calls the processor
+  directly for each alert it stored, so there is no topic, producer, consumer group or second retry path to run, and
+  an alert is decided as soon as it is stored. What used to argue for deciding after the acknowledgement is handled
+  in the worker:
+  - a slow create cannot expire the queue lock: the held message's lock (or visibility) is renewed every 20 s until
+    it is settled;
+  - an incident or database outage does not burn the delivery count: a failed decision is retried while the message
+    is held (1 s, 2 s, 4 s), and after 3 messages in a row fail the breaker pauses every receiver, 1 s doubling to 30 s;
+  - a half-failed multi-alert message re-raises nothing: its redelivery finds the stored alerts by `delivery_id`, the
+    processor skips those already linked, and a create whose link was lost is found by the alert's own tag.
 
-  An earlier build kept the outbox, claim and decision state on the alert row and ran a sweep to publish what was
-  missed and retry failed decisions. Migration 0316 drops that state: the queue's redelivery covers a missed publish,
-  and the processor's in-place retry covers a failed decision. A relay woken by `pg_notify` was tried before that and
-  needed a LISTEN connection outside the pool.
-
-  The event carries the stored alert with its raw body and delivery id, so the processor decides from it and reads
-  only the alert's tier, arrival and incident back, under its lock.
+  An earlier build handed alerts to the processor over Event Hubs (`alert.created`), kept the outbox, claim and
+  decision state on the alert row, and ran a sweep to publish what was missed and retry failed decisions. Migration
+  0316 drops that state, and the direct call drops the topic: the queue's redelivery covers what was not decided.
 - **The `alert` table.** The pipeline stores alerts in the `alert` table that the earlier pipeline created (uuid id,
   ALT number, one column per field), and keeps nothing else there: number, tier, fields, raw body, arrival, incident
-  and `delivery_id`. The fields stay in their columns, with no alert JSON: `alert.created` carries the alert rebuilt
-  from them, so a field without a column (`assignment_group`, `source_topic`, `source_account`) is not carried.
+  and `delivery_id`. The fields stay in their columns, with no alert JSON: the processor decides the alert rebuilt
+  from them, so a field without a column (`assignment_group`, `source_topic`, `source_account`) is not used.
 - **Transforms ported, not shared.** The source transforms are a copy of alert-ingestion's (`internal/alertsource`),
   so a v2 alert has v1's canonical fields and fingerprint during the shadow run. Keep the two in step until v1 is
   retired.
@@ -79,7 +67,7 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   reopen would restart its SLA and hide that it was resolved. `0` turns the link off; raising the window (up to 7
   days) links recurrences over a longer span and never holds a page back.
 - **A firing alert already resolved by a later alert raises nothing.** Alerts of one fingerprint are not strictly
-  ordered (retries, partitions), so a resolve can be decided first. Before creating, the processor looks for a
+  ordered (retries, redeliveries, several workers), so a resolve can be decided first. Before creating, the processor looks for a
   resolving alert with the fingerprint's fields received after the firing one; with one, the firing alert is IGNORED.
 - **A work note per repeat, as alert-core writes it.** Each alert that joins an open incident adds alert-core's note
   word for word ("Duplicate alert received." or "OK alert received."), written in the fingerprint-locked transaction
@@ -96,14 +84,14 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - A storm of repeats writes one note per alert on the open incident.
 - A work note commits in the incident service's own transaction: a failure before the link commits writes it again
   on the retry (a duplicate note, never a lost one).
-- A decision that keeps failing is retried in place for about ten minutes (8 attempts, 5 s doubling to 5 min), which
-  holds the later alerts of its partition; then the event is dropped and the alert stays unlinked, with an ERROR log.
+- A decision that keeps failing is retried briefly while the message is held, then the message is given back; the
+  queue redelivers it until its delivery limit, then dead-letters it. Its alerts stay stored and unlinked meanwhile.
+- A message's alerts are decided one after another in one worker, so a large batch holds that worker for longer.
 - A message without a `delivery_id` is recognised on redelivery by its queue and message id instead, so the same
   message resent by the gateway as a new queue message is stored twice.
 - In dual-write, a work note is mirrored to ServiceNow, so its alert id is a link only when `CSM_PORTAL_BASE_URL` is set.
-- A graceful stop takes about 12 s (queue long polls, the consumers leaving their group). A platform that kills the
-  process sooner leaves its `alert.created` consumers in the group, and the next start waits about a minute for their
-  sessions to expire before deciding anything. Seen locally with a 10 s stop timeout.
+- A graceful stop waits for the messages in flight to be stored and decided; a platform that kills the process sooner
+  leaves them to be redelivered, which decides them then.
 - Right after a replica stops, its last queue long poll can still take a message, which then waits out the queue's
   visibility timeout or lock before another replica gets it (seen locally: up to about a minute, not every time).
 - In `hybrid` nothing is raised, so a repeat of a fingerprint logs `WOULD_CREATE` again, not `WOULD_ATTACH`: compare
@@ -116,11 +104,10 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   notifications from different accounts or budgets never share an incident while a redelivery folds into its own.
   v1's alert-ingestion maps budgets and leaves a plain-text message unidentified, so for those the shadow run's
   fingerprints differ from v1's.
-- A priority alert can sit behind standard alerts already on the topic: there is one topic and no backpressure.
+- A priority message waits only for a free worker; a worker busy deciding a large standard message is not interrupted.
 - The breaker is per replica; each replica finds the outage on its own.
-- A redelivered message whose alerts were already published (a lost ACK) publishes them again; the processor skips
-  an event for an alert already linked to an incident. An IGNORED alert is never linked, so a repeated event decides
-  it again.
+- A redelivered message whose alerts were already decided (a lost ACK) decides them again; the processor skips an
+  alert already linked to an incident. An IGNORED alert is never linked, so a redelivery decides it again.
 
 ## Testing before staging
 
@@ -135,7 +122,7 @@ what is not covered yet: `entity-service/CLAUDE.md`, "SRE alert pipeline (v2)".
 1. **Mute rules** once they are on main: hold back matching alerts (MUTED) and re-check them when the rule ends.
 2. **Paging for what was not raised:** alerts left unlinked and dead-lettered messages per source.
 3. **Severity escalation** on an attached incident (alert-core's `MoreSevere`).
-4. **Observability:** breaker state, publish and decision lag, decision retries, oldest unlinked alert per tier.
+4. **Observability:** breaker state, decision lag, decision retries, oldest unlinked alert per tier.
 5. **Shadow-run gates** in `hybrid`, daily (v1 purges after 7 days): every v1 fingerprint stored by v2, dead letters
    explained per source, logged decisions matching v1's incidents.
 6. **Cutover runbook and retention** for the `alert` table.

@@ -103,7 +103,7 @@ func TestAlertRepositoryIntegration_StoresEveryAlertWithItsBody(t *testing.T) {
 	}
 }
 
-// A redelivered message is found by its delivery id: nothing is stored again, and the stored alerts come back to publish.
+// A redelivered message is found by its delivery id: nothing is stored again, and the stored alerts come back to decide again.
 func TestAlertRepositoryIntegration_RedeliveredMessageStoresNothingNew(t *testing.T) {
 	pool := newAlertIntegrationPool(t)
 	repo := NewAlertRepository(NewScoped(pool))

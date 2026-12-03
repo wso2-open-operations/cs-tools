@@ -30,8 +30,6 @@ func alertingConfig() Config {
 	c := baseValidConfig()
 	c.DBPoolMaxConns = 20
 	c.IncidentDefaultServiceID = "00000000-0000-4000-8000-000000000001"
-	c.EventHubBroker = "ns-example.servicebus.windows.net:9093"
-	c.EventHubConnectionString = "Endpoint=sb://ns-example.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=dGVzdA=="
 	c.AlertingConfig = AlertingConfig{
 		AlertingVersion:                 AlertingVersionHybrid,
 		AlertServiceBusConnectionString: testAlertServiceBusConnectionString,
@@ -41,10 +39,7 @@ func alertingConfig() Config {
 		AlertSQSStandardQueueURLs:       []string{"https://sqs.us-east-1.amazonaws.com/000000000000/alert-standard"},
 		AlertSQSDeadLetterQueueURL:      "https://sqs.us-east-1.amazonaws.com/000000000000/alert-dlq",
 		AlertConsumerConcurrency:        8,
-		AlertEventHubTopic:              "alert-events",
-		AlertProcessorConsumerGroup:     "entity-service-alert-processor",
 		AlertProcessorCallerID:          "00000000-0000-4000-8000-000000000002",
-		AlertProcessorConcurrency:       4,
 		AlertProcessorMaxIncidentAge:    24 * time.Hour,
 	}
 	return c
@@ -90,19 +85,13 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 			c.AlertSQSRegion = "us-east-1"
 		}},
 		{name: "one SQS key without the other", change: func(c *Config) { c.AlertSQSAccessKeyID = "AKIAEXAMPLE" }, wantErr: "set together"},
-		{name: "no Event Hub broker", change: func(c *Config) { c.EventHubBroker = "" }, wantErr: "EVENT_HUB_BROKER"},
-		{name: "no Event Hub connection string", change: func(c *Config) { c.EventHubConnectionString = "" }, wantErr: "EVENT_HUB_CONNECTION_STRING"},
-		{name: "no alert topic", change: func(c *Config) { c.AlertEventHubTopic = "" }, wantErr: "ALERT_EVENT_HUB_TOPIC"},
 		{name: "SQS without a dead-letter queue", change: func(c *Config) { c.AlertSQSDeadLetterQueueURL = "" }, wantErr: "ALERT_SQS_DEAD_LETTER_QUEUE_URL"},
 		{name: "a dead-letter queue that is an alert queue", change: func(c *Config) { c.AlertSQSDeadLetterQueueURL = c.AlertSQSStandardQueueURLs[0] }, wantErr: "also an alert queue"},
 		{name: "Service Bus alone needs no SQS dead-letter queue", change: func(c *Config) {
 			c.AlertSQSPriorityQueueURLs, c.AlertSQSStandardQueueURLs, c.AlertSQSDeadLetterQueueURL = nil, nil, ""
 		}},
-		{name: "no consumer group", change: func(c *Config) { c.AlertProcessorConsumerGroup = "" }, wantErr: "ALERT_PROCESSOR_CONSUMER_GROUP"},
-		{name: "alert topic shared with sre-events", change: func(c *Config) { c.SREEventHubTopic = "Alert-Events" }, wantErr: "must be its own"},
-		{name: "alert topic shared with the case topic", change: func(c *Config) { c.EventHubTopic = "alert-events" }, wantErr: "must be its own"},
-		{name: "consumer and processor take the whole pool", change: func(c *Config) { c.AlertConsumerConcurrency = 12 }, wantErr: "DB_POOL_MAX_CONNS"},
-		{name: "consumer and processor leave room in the pool", change: func(c *Config) { c.AlertConsumerConcurrency = 11 }},
+		{name: "the workers take the whole pool", change: func(c *Config) { c.AlertConsumerConcurrency = 10 }, wantErr: "DB_POOL_MAX_CONNS"},
+		{name: "the workers leave room in the pool", change: func(c *Config) { c.AlertConsumerConcurrency = 9 }},
 		{name: "a related incident window of 7 days", change: func(c *Config) { c.AlertRelatedIncidentWindow = 7 * 24 * time.Hour }},
 		{name: "a related incident window over 7 days", change: func(c *Config) { c.AlertRelatedIncidentWindow = 7*24*time.Hour + time.Second }, wantErr: "ALERT_RELATED_INCIDENT_WINDOW"},
 		{name: "v2 without a caller", change: func(c *Config) { c.AlertingVersion = AlertingVersionV2; c.AlertProcessorCallerID = "" }, wantErr: "ALERT_PROCESSOR_CALLER_ID"},
@@ -158,22 +147,18 @@ func TestAlertQueuesWithoutPipeline(t *testing.T) {
 }
 
 func TestLoad_AlertingDefaults(t *testing.T) {
-	for _, key := range []string{"ALERTING_VERSION", "ALERT_CONSUMER_CONCURRENCY", "ALERT_EVENT_HUB_TOPIC", "ALERT_PROCESSOR_CONSUMER_GROUP",
-		"ALERT_PROCESSOR_CONCURRENCY", "ALERT_PROCESSOR_MAX_INCIDENT_AGE", "ALERT_RELATED_INCIDENT_WINDOW"} {
+	for _, key := range []string{"ALERTING_VERSION", "ALERT_CONSUMER_CONCURRENCY", "ALERT_PROCESSOR_MAX_INCIDENT_AGE", "ALERT_RELATED_INCIDENT_WINDOW"} {
 		t.Setenv(key, "")
 	}
 	c := Load()
 	if c.AlertingVersion != AlertingVersionV1 || c.AlertConsumerEnabled() || c.AlertProcessorLive() {
 		t.Errorf("version %q (enabled %v, live %v), want v1 with the pipeline off", c.AlertingVersion, c.AlertConsumerEnabled(), c.AlertProcessorLive())
 	}
-	if c.AlertConsumerConcurrency != 8 || c.AlertProcessorConcurrency != 4 || c.AlertProcessorMaxIncidentAge != 24*time.Hour {
-		t.Errorf("defaults = %d, %d, %s; want 8, 4 and 24h", c.AlertConsumerConcurrency, c.AlertProcessorConcurrency, c.AlertProcessorMaxIncidentAge)
+	if c.AlertConsumerConcurrency != 8 || c.AlertProcessorMaxIncidentAge != 24*time.Hour {
+		t.Errorf("defaults = %d, %s; want 8 and 24h", c.AlertConsumerConcurrency, c.AlertProcessorMaxIncidentAge)
 	}
 	if c.AlertRelatedIncidentWindow != 2*time.Minute {
 		t.Errorf("related incident window %s, want 2m", c.AlertRelatedIncidentWindow)
-	}
-	if c.AlertEventHubTopic != "alert-events" || c.AlertProcessorConsumerGroup != "entity-service-alert-processor" {
-		t.Errorf("topic %q, group %q; want alert-events and entity-service-alert-processor", c.AlertEventHubTopic, c.AlertProcessorConsumerGroup)
 	}
 }
 

@@ -56,7 +56,7 @@ type AlertFingerprintTx interface {
 	LinkIncident(ctx context.Context, number, incidentID string) error
 }
 
-// alertToDecideQuery locks the alert row, so a second event for it waits and then sees the incident it was linked to.
+// alertToDecideQuery locks the alert row, so a second decision of it waits and then sees the incident it was linked to.
 const alertToDecideQuery = `SELECT tier, received_on, incident_id::text FROM alert WHERE number = $1 FOR UPDATE`
 
 // openIncidentByTagPrefixQuery repeats idx_incident_open_alert_correlation's predicate (migration 0309) word for word,

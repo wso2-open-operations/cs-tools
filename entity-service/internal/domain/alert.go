@@ -25,7 +25,7 @@ import (
 type AlertTier string
 
 // Alert tiers (alert.tier), named after the queue an alert arrived on. The consumer takes priority before standard and
-// publishes its alerts first, so a priority alert is decided first.
+// decides its alerts as it stores them, so a priority alert is decided first.
 const (
 	AlertTierPriority AlertTier = "priority"
 	AlertTierStandard AlertTier = "standard"
@@ -55,7 +55,7 @@ const (
 	AlertErrorStoreRefused = "StoreRefused"
 )
 
-// AlertToDecide is the stored state of the alert an alert.created event names, read and locked by the processor.
+// AlertToDecide is the stored state of the alert being decided, read and locked by the processor.
 type AlertToDecide struct {
 	Tier       AlertTier
 	ReceivedOn time.Time
@@ -85,12 +85,12 @@ const (
 	AlertShadowWouldIgnore = "WOULD_IGNORE"
 )
 
-// AlertToPublish is one stored alert the consumer publishes as alert.created, with what the event carries: the
-// transformed alert as stored, its raw body and its delivery id.
-type AlertToPublish struct {
-	ID      string
+// StoredAlert is one alert as the alert table holds it, which the consumer hands to the alert processor to decide.
+type StoredAlert struct {
+	ID string
+	// Alert is the canonical alert its columns hold.
 	Alert   json.RawMessage
 	RawBody []byte
-	// DeliveryID is the stored delivery_id, put on the event as the payload's delivery_id; empty when there is none.
+	// DeliveryID is the key its message was stored under: the gateway's delivery id, else <queue>/<message id>.
 	DeliveryID string
 }

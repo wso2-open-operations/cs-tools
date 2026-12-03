@@ -131,14 +131,14 @@ type fakeAlertStore struct {
 	inserts     [][]domain.NewAlert
 	deliveryIDs []string
 	storeErrs   []error
-	existing    map[string][]domain.AlertToPublish
+	existing    map[string][]domain.StoredAlert
 	// block, when set, holds every StoreAlerts until it is closed.
 	block chan struct{}
 	// onInsert runs after each store is recorded.
 	onInsert func(n int)
 }
 
-func (s *fakeAlertStore) StoreAlerts(_ context.Context, deliveryID string, rows []domain.NewAlert) ([]domain.AlertToPublish, bool, error) {
+func (s *fakeAlertStore) StoreAlerts(_ context.Context, deliveryID string, rows []domain.NewAlert) ([]domain.StoredAlert, bool, error) {
 	if s.block != nil {
 		<-s.block
 	}
@@ -154,11 +154,11 @@ func (s *fakeAlertStore) StoreAlerts(_ context.Context, deliveryID string, rows 
 	s.inserts = append(s.inserts, slices.Clone(rows))
 	s.deliveryIDs = append(s.deliveryIDs, deliveryID)
 	n := len(s.inserts)
-	var published []domain.AlertToPublish
+	var stored []domain.StoredAlert
 	if err == nil {
 		for _, r := range rows {
 			s.next++
-			published = append(published, domain.AlertToPublish{ID: fmt.Sprintf("ALT%09d", s.next), Alert: r.Alert, RawBody: r.RawBody, DeliveryID: r.DeliveryID})
+			stored = append(stored, domain.StoredAlert{ID: fmt.Sprintf("ALT%09d", s.next), Alert: r.Alert, RawBody: r.RawBody, DeliveryID: r.DeliveryID})
 		}
 	}
 	onInsert := s.onInsert
@@ -169,7 +169,7 @@ func (s *fakeAlertStore) StoreAlerts(_ context.Context, deliveryID string, rows 
 	if err != nil {
 		return nil, false, err
 	}
-	return published, true, nil
+	return stored, true, nil
 }
 
 type fakeTransforms map[string]alertsource.Transform
@@ -190,15 +190,48 @@ var twoAlertTransform = fakeTransforms{
 	"empty":  func([]byte) ([]model.Alert, error) { return nil, nil },
 }
 
+// fakeDecider records the alerts it is asked to decide; errs are returned by successive Decide calls, failAll by every one.
+type fakeDecider struct {
+	mu      sync.Mutex
+	decided []string
+	errs    []error
+	failAll bool
+}
+
+func (d *fakeDecider) Decide(_ context.Context, a domain.StoredAlert) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.decided = append(d.decided, a.ID)
+	if d.failAll {
+		return errors.New("incident service unavailable")
+	}
+	if len(d.errs) > 0 {
+		err := d.errs[0]
+		d.errs = d.errs[1:]
+		return err
+	}
+	return nil
+}
+
+func (d *fakeDecider) ids() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.decided)
+}
+
+func storedAlert(id string) domain.StoredAlert {
+	return domain.StoredAlert{ID: id, Alert: json.RawMessage(`{"service":"svc","metric_name":"cpu","source":"Azure"}`), RawBody: []byte(`{"raw":"` + id + `"}`)}
+}
+
 func newTestConsumer(store *fakeAlertStore, priority, standard []AlertQueue, concurrency int) *AlertConsumer {
-	c, _ := newPublishingTestConsumer(store, &fakeAlertProducer{}, priority, standard, concurrency)
+	c, _ := newDecidingTestConsumer(store, &fakeDecider{}, priority, standard, concurrency)
 	return c
 }
 
-func newPublishingTestConsumer(store *fakeAlertStore, producer *fakeAlertProducer, priority, standard []AlertQueue, concurrency int) (*AlertConsumer, *fakeAlertProducer) {
-	c := NewAlertConsumer(store, producer, twoAlertTransform, priority, standard, AlertConsumerConfig{Concurrency: concurrency})
+func newDecidingTestConsumer(store *fakeAlertStore, decider *fakeDecider, priority, standard []AlertQueue, concurrency int) (*AlertConsumer, *fakeDecider) {
+	c := NewAlertConsumer(store, decider, twoAlertTransform, priority, standard, AlertConsumerConfig{Concurrency: concurrency})
 	c.now = func() time.Time { return testAlertReceivedOn }
-	return c, producer
+	return c, decider
 }
 
 func handleOne(t *testing.T, c *AlertConsumer, q *fakeAlertQueue, tier domain.AlertTier, m AlertQueueMessage) {
@@ -208,7 +241,7 @@ func handleOne(t *testing.T, c *AlertConsumer, q *fakeAlertQueue, tier domain.Al
 
 func TestAlertConsumer_StoresEveryAlertThenCompletes(t *testing.T) {
 	store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
-	c, producer := newPublishingTestConsumer(store, &fakeAlertProducer{}, nil, nil, 1)
+	c, decider := newDecidingTestConsumer(store, &fakeDecider{}, nil, nil, 1)
 	body := []byte(`{"alerts":[]}`)
 
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m1", source: " Prometheus ", contentType: "application/json", body: body})
@@ -229,11 +262,11 @@ func TestAlertConsumer_StoresEveryAlertThenCompletes(t *testing.T) {
 			t.Errorf("alert %d raw body = %q, want the message body", i, r.RawBody)
 		}
 	}
-	if got := producer.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000002"}) {
-		t.Errorf("published %v, want both stored alerts in order", got)
+	if got := decider.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000002"}) {
+		t.Errorf("decided %v, want both stored alerts in order", got)
 	}
 	if completed, abandoned, _ := q.snapshot(); !slices.Equal(completed, []string{"m1"}) || len(abandoned) != 0 {
-		t.Errorf("completed %v, abandoned %v; want m1 completed after the store and the publish", completed, abandoned)
+		t.Errorf("completed %v, abandoned %v; want m1 completed after the store and the decisions", completed, abandoned)
 	}
 }
 
@@ -460,19 +493,19 @@ func TestAlertConsumer_ShutdownFinishesInFlightAndGivesTheRestBack(t *testing.T)
 	}
 }
 
-func TestAlertConsumer_ARedeliveryThatStoresNothingStillPublishes(t *testing.T) {
+func TestAlertConsumer_ARedeliveryThatStoresNothingStillDecides(t *testing.T) {
 	q := newFakeAlertQueue("priority-queue")
-	// An earlier delivery of the message stored its alert, then its publish failed: the store finds it by delivery id.
-	store := &fakeAlertStore{existing: map[string][]domain.AlertToPublish{"azure-apim:r8": {toPublish("ALT000000009")}}}
-	c, producer := newPublishingTestConsumer(store, &fakeAlertProducer{}, nil, nil, 1)
+	// An earlier delivery of the message stored its alert, then its decision failed: the store finds it by delivery id.
+	store := &fakeAlertStore{existing: map[string][]domain.StoredAlert{"azure-apim:r8": {storedAlert("ALT000000009")}}}
+	c, decider := newDecidingTestConsumer(store, &fakeDecider{}, nil, nil, 1)
 
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m8", source: "prometheus", deliveryID: "azure-apim:r8"})
 
 	if len(store.inserts) != 0 {
 		t.Fatalf("inserts = %v, want nothing stored twice", store.inserts)
 	}
-	if got := producer.ids(); !slices.Equal(got, []string{"ALT000000009"}) {
-		t.Fatalf("published %v, want the alert the earlier delivery stored", got)
+	if got := decider.ids(); !slices.Equal(got, []string{"ALT000000009"}) {
+		t.Fatalf("decided %v, want the alert the earlier delivery stored", got)
 	}
 	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m8"}) {
 		t.Fatalf("completed %v, want m8", completed)
@@ -482,42 +515,68 @@ func TestAlertConsumer_ARedeliveryThatStoresNothingStillPublishes(t *testing.T) 
 // A message with no delivery id is still recognised on redelivery, by its queue and message id.
 func TestAlertConsumer_ARedeliveryWithoutADeliveryIDStoresNothingNew(t *testing.T) {
 	q := newFakeAlertQueue("priority-queue")
-	store := &fakeAlertStore{existing: map[string][]domain.AlertToPublish{"priority-queue/m12": {toPublish("ALT000000012")}}}
-	c, producer := newPublishingTestConsumer(store, &fakeAlertProducer{}, nil, nil, 1)
+	store := &fakeAlertStore{existing: map[string][]domain.StoredAlert{"priority-queue/m12": {storedAlert("ALT000000012")}}}
+	c, decider := newDecidingTestConsumer(store, &fakeDecider{}, nil, nil, 1)
 
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m12", source: "prometheus"})
 
-	if len(store.inserts) != 0 || !slices.Equal(producer.ids(), []string{"ALT000000012"}) {
-		t.Fatalf("inserts %v, published %v; want nothing stored twice and the stored alert published again", store.inserts, producer.ids())
+	if len(store.inserts) != 0 || !slices.Equal(decider.ids(), []string{"ALT000000012"}) {
+		t.Fatalf("inserts %v, decided %v; want nothing stored twice and the stored alert decided again", store.inserts, decider.ids())
 	}
 }
 
-func TestAlertConsumer_AFailedPublishGivesTheMessageBack(t *testing.T) {
+// A brief failure is retried while the message is held; it is completed once the alert is decided.
+func TestAlertConsumer_RetriesABriefDecisionFailureWhileHoldingTheMessage(t *testing.T) {
 	q := newFakeAlertQueue("priority-queue")
-	c, _ := newPublishingTestConsumer(&fakeAlertStore{}, &fakeAlertProducer{failAll: true}, nil, nil, 1)
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{errs: []error{errors.New("connection reset")}}, nil, nil, 1)
+	slept := noSleep(c)
+
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m13", source: "prometheus"})
+
+	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m13"}) || !slices.Equal(*slept, alertDecideRetryDelays[:1]) {
+		t.Fatalf("completed %v after waits %v; want m13 completed after one retry", completed, *slept)
+	}
+	if got := decider.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000001", "ALT000000002"}) {
+		t.Fatalf("decided %v, want the first alert retried, then the second", got)
+	}
+}
+
+// A decision that keeps failing gives the message back, never completed undecided, and the alerts after it wait.
+func TestAlertConsumer_AFailedDecisionGivesTheMessageBack(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{failAll: true}, nil, nil, 1)
+	slept := noSleep(c)
 
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m9", source: "prometheus"})
 
 	completed, abandoned, _ := q.snapshot()
-	if len(completed) != 0 || !slices.Equal(abandoned, []string{"m9"}) {
-		t.Fatalf("completed %v, abandoned %v; want m9 given back, never completed unpublished", completed, abandoned)
+	if len(completed) != 0 || !slices.Equal(abandoned, []string{"m9"}) || !slices.Equal(*slept, alertDecideRetryDelays) {
+		t.Fatalf("completed %v, abandoned %v after waits %v; want m9 given back after every retry", completed, abandoned, *slept)
+	}
+	for _, id := range decider.ids() {
+		if id != "ALT000000001" {
+			t.Fatalf("decided %v, want only the first alert tried: the rest wait for the redelivery", decider.ids())
+		}
+	}
+	if d := c.breaker.pause(); d != 0 {
+		t.Fatalf("pause after one failed message = %s, want none below the threshold", d)
 	}
 }
 
-func TestAlertConsumer_AnUnreadableMessageNeedsNoPublish(t *testing.T) {
+func TestAlertConsumer_AnUnreadableMessageNeedsNoDecision(t *testing.T) {
 	q := newFakeAlertQueue("standard-queue")
-	c, producer := newPublishingTestConsumer(&fakeAlertStore{}, &fakeAlertProducer{failAll: true}, nil, nil, 1)
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{failAll: true}, nil, nil, 1)
 
 	handleOne(t, c, q, domain.AlertTierStandard, fakeQueueMessage{id: "m10", source: "nagios"})
 
-	if _, _, deadLetters := q.snapshot(); len(deadLetters) != 1 || len(producer.ids()) != 0 {
-		t.Fatalf("dead-lettered %v, published %v; want it dead-lettered with nothing published, even with the broker down", deadLetters, producer.ids())
+	if _, _, deadLetters := q.snapshot(); len(deadLetters) != 1 || len(decider.ids()) != 0 {
+		t.Fatalf("dead-lettered %v, decided %v; want it dead-lettered with nothing decided", deadLetters, decider.ids())
 	}
 }
 
-func TestAlertConsumer_AMessageWithNothingToPublishLeavesTheBreakerOpen(t *testing.T) {
+func TestAlertConsumer_AMessageWithNothingToDecideLeavesTheBreakerOpen(t *testing.T) {
 	q := newFakeAlertQueue("standard-queue")
-	c, _ := newPublishingTestConsumer(&fakeAlertStore{}, &fakeAlertProducer{}, nil, nil, 1)
+	c, _ := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{}, nil, nil, 1)
 	for range alertBreakerThreshold {
 		c.breaker.failed(context.Background())
 	}
@@ -525,13 +584,13 @@ func TestAlertConsumer_AMessageWithNothingToPublishLeavesTheBreakerOpen(t *testi
 	handleOne(t, c, q, domain.AlertTierStandard, fakeQueueMessage{id: "m11", source: "nagios"})
 
 	if d := c.breaker.pause(); d == 0 {
-		t.Fatal("a dead-lettered message closed the breaker; only a publish that reached the hub may")
+		t.Fatal("a dead-lettered message closed the breaker; only a message decided in full may")
 	}
 }
 
-func TestAlertPublishBreaker_PausesAfterRepeatedFailuresAndClosesOnSuccess(t *testing.T) {
+func TestAlertDecideBreaker_PausesAfterRepeatedFailuresAndClosesOnSuccess(t *testing.T) {
 	now := testAlertReceivedOn
-	b := newAlertPublishBreaker(func() time.Time { return now })
+	b := newAlertDecideBreaker(func() time.Time { return now })
 	ctx := context.Background()
 	b.failed(ctx)
 	b.failed(ctx)

@@ -32,7 +32,6 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
@@ -180,24 +179,14 @@ func newTestProcessor(live bool, repo *fakeProcessorRepo, creator *fakeIncidentC
 	return p
 }
 
-// alertCreatedEventFor wraps payload as the alert.created record for alert id.
-func alertCreatedEventFor(t *testing.T, id string, p any) []byte {
-	t.Helper()
-	payload, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	value, err := json.Marshal(events.Envelope{Type: events.TypeAlertCreated, EntityID: id, Payload: payload})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return value
-}
-
-// decide hands the processor the alert.created event the consumer publishes for alert id carrying a.
+// decide hands the processor alert id as the consumer does right after storing it, its fields as a.
 func decide(t *testing.T, p *AlertProcessor, id string, a model.Alert) error {
 	t.Helper()
-	return p.HandleEvent(context.Background(), alertCreatedEventFor(t, id, a))
+	body, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Decide(context.Background(), domain.StoredAlert{ID: id, Alert: body})
 }
 
 // captureLogs sends the default logger to a buffer for the rest of the test.
@@ -215,7 +204,7 @@ func TestAlertProcessor_RaisesAnIncidentAsAlertCoreDoes(t *testing.T) {
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000001", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if len(creator.requests) != 1 {
@@ -261,7 +250,7 @@ func TestAlertProcessor_JoinsTheOpenIncidentWithANoteOfItsOwn(t *testing.T) {
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000002", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if len(creator.requests) != 0 {
@@ -284,7 +273,7 @@ func TestAlertProcessor_ResolvingAlertJoinsTheOpenIncidentWithAnOKNote(t *testin
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000005", a); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if repo.links["ALT000000005"] != testOpenIncident || len(creator.notes) != 1 || !strings.HasPrefix(*creator.notes[0].WorkNotes, "OK alert received.<br>Alert: <a href=") {
@@ -298,7 +287,7 @@ func TestAlertProcessor_FindsAnIncidentAnEarlierAttemptRaised(t *testing.T) {
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000003", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if len(creator.requests) != 0 {
@@ -318,7 +307,7 @@ func TestAlertProcessor_RecoversItsOwnCreateBeforeJoiningAsARepeat(t *testing.T)
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000007", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if repo.links["ALT000000007"] != testOpenIncident || len(creator.notes) != 0 || len(creator.requests) != 0 {
@@ -335,7 +324,7 @@ func TestAlertProcessor_ResolvingAlertWithNoOpenIncidentRaisesNothing(t *testing
 		a.Severity = severity
 
 		if err := decide(t, p, "ALT000000004", a); err != nil {
-			t.Fatalf("severity %s: HandleEvent = %v, want nil", severity, err)
+			t.Fatalf("severity %s: Decide = %v, want nil", severity, err)
 		}
 
 		if len(creator.requests) != 0 || len(creator.notes) != 0 || len(repo.links) != 0 {
@@ -344,7 +333,7 @@ func TestAlertProcessor_ResolvingAlertWithNoOpenIncidentRaisesNothing(t *testing
 	}
 }
 
-// A redelivered event finds its alert already linked and does nothing again: no second incident, no second note.
+// A redelivered message finds its alert already linked and does nothing again: no second incident, no second note.
 func TestAlertProcessor_SkipsAnAlertAlreadyLinked(t *testing.T) {
 	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
 	repo.openByPrefix[firingPrefix] = testOpenIncident
@@ -352,7 +341,7 @@ func TestAlertProcessor_SkipsAnAlertAlreadyLinked(t *testing.T) {
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000006", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if len(creator.requests) != 0 || len(creator.notes) != 0 {
@@ -386,7 +375,7 @@ func TestAlertProcessor_HybridLogsTheDecisionAndRaisesNothing(t *testing.T) {
 			p := newTestProcessor(false, repo, creator)
 
 			if err := decide(t, p, "ALT000000010", a); err != nil {
-				t.Fatalf("HandleEvent = %v, want nil", err)
+				t.Fatalf("Decide = %v, want nil", err)
 			}
 
 			if len(creator.requests) != 0 || len(creator.notes) != 0 || len(repo.links) != 0 {
@@ -410,7 +399,7 @@ func TestAlertProcessor_ResolvesTheServiceByName(t *testing.T) {
 		a.Service = service
 		a.UniqueIdentifier = service
 		if err := decide(t, p, "ALT00000002"+string(rune('0'+i)), a); err != nil {
-			t.Fatalf("HandleEvent = %v, want nil", err)
+			t.Fatalf("Decide = %v, want nil", err)
 		}
 	}
 
@@ -423,13 +412,13 @@ func TestAlertProcessor_ResolvesTheServiceByName(t *testing.T) {
 	}
 }
 
-// A create that fails for a reason a retry can fix is returned, so the consumer retries the event; nothing is linked.
+// A create that fails for a reason a retry can fix is returned, so the consumer retries it; nothing is linked.
 func TestAlertProcessor_ReturnsAFailedCreateForRetry(t *testing.T) {
 	repo := newFakeProcessorRepo()
 	p := newTestProcessor(true, repo, &fakeIncidentCreator{err: errors.New("connection reset")})
 
 	if err := decide(t, p, "ALT000000030", firingAlert); err == nil || !strings.Contains(err.Error(), "connection reset") {
-		t.Fatalf("HandleEvent = %v, want the create error so the event is retried", err)
+		t.Fatalf("Decide = %v, want the create error so the consumer retries", err)
 	}
 	if len(repo.links) != 0 {
 		t.Fatalf("links = %v, want nothing linked after a failed create", repo.links)
@@ -441,50 +430,23 @@ func TestAlertProcessor_AcknowledgesWhatNoRetryFixes(t *testing.T) {
 	refused := newFakeProcessorRepo()
 	p := newTestProcessor(true, refused, &fakeIncidentCreator{err: &apierror.ValidationError{Msg: "invalid serviceId"}})
 	if err := decide(t, p, "ALT000000031", firingAlert); err != nil {
-		t.Fatalf("refused create: HandleEvent = %v, want nil", err)
+		t.Fatalf("refused create: Decide = %v, want nil", err)
 	}
 
 	missing := newFakeProcessorRepo()
 	missing.missing["ALT000000032"] = true
 	creator := &fakeIncidentCreator{}
 	if err := decide(t, newTestProcessor(true, missing, creator), "ALT000000032", firingAlert); err != nil || len(creator.requests) != 0 {
-		t.Fatalf("alert not stored: HandleEvent = %v, creates %d; want it acknowledged with nothing raised", err, len(creator.requests))
+		t.Fatalf("alert not stored: Decide = %v, creates %d; want it acknowledged with nothing raised", err, len(creator.requests))
 	}
 
 	unreadable := newFakeProcessorRepo()
 	p = newTestProcessor(true, unreadable, &fakeIncidentCreator{})
-	for name, value := range map[string][]byte{
-		"payload not an alert":    alertCreatedEventFor(t, "ALT000000033", []string{"not", "an", "alert"}),
-		"alert without a payload": alertCreatedEventFor(t, "ALT000000033", model.Alert{MetricName: "cpu"}),
-	} {
-		if err := p.HandleEvent(context.Background(), value); err != nil {
-			t.Errorf("%s: HandleEvent = %v, want nil", name, err)
-		}
+	if err := p.Decide(context.Background(), domain.StoredAlert{ID: "ALT000000033", Alert: json.RawMessage(`["not","an","alert"]`)}); err != nil {
+		t.Errorf("an unreadable alert: Decide = %v, want nil", err)
 	}
 	if len(unreadable.lockedFP) != 0 {
 		t.Fatal("an unreadable alert took the fingerprint lock")
-	}
-}
-
-func TestAlertProcessor_HandleEventSkipsWhatIsNotAnAlert(t *testing.T) {
-	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
-	p := newTestProcessor(true, repo, creator)
-
-	other, err := json.Marshal(events.Envelope{Type: events.TypeIncidentCreated, EntityID: "ALT000000051"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, value := range map[string][]byte{
-		"another event type": other,
-		"not JSON":           []byte("not json"),
-		"no alert id":        alertCreatedEventFor(t, "", firingAlert),
-	} {
-		if err := p.HandleEvent(context.Background(), value); err != nil {
-			t.Errorf("%s: HandleEvent = %v, want nil (acknowledged)", name, err)
-		}
-	}
-	if len(repo.lockedFP) != 0 || len(creator.requests) != 0 {
-		t.Errorf("locks %v, creates %d; want nothing", repo.lockedFP, len(creator.requests))
 	}
 }
 
@@ -492,18 +454,18 @@ func TestAlertProcessor_ReturnsADatabaseFailure(t *testing.T) {
 	repo := newFakeProcessorRepo()
 	repo.lockErr = errors.New("database down")
 	if err := decide(t, newTestProcessor(true, repo, &fakeIncidentCreator{}), "ALT000000052", firingAlert); err == nil {
-		t.Fatal("HandleEvent = nil, want the database error so the consumer retries")
+		t.Fatal("Decide = nil, want the database error so the consumer retries")
 	}
 }
 
-// A note that fails for a reason a retry can fix rolls the attach back, so the retried event attaches and notes again.
+// A note that fails for a reason a retry can fix rolls the attach back, so the retry attaches and notes again.
 func TestAlertProcessor_AFailedNoteRollsTheAttachBack(t *testing.T) {
 	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{noteErr: errors.New("incident service unavailable")}
 	repo.openByPrefix[firingPrefix] = testOpenIncident
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000040", firingAlert); err == nil {
-		t.Fatal("HandleEvent = nil, want the note error so the event is retried")
+		t.Fatal("Decide = nil, want the note error so the consumer retries")
 	}
 	if len(repo.links) != 0 {
 		t.Fatalf("links = %v, want the attach rolled back with its note", repo.links)
@@ -517,7 +479,7 @@ func TestAlertProcessor_ARefusedNoteKeepsTheAttach(t *testing.T) {
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000041", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 	if repo.links["ALT000000041"] != testOpenIncident {
 		t.Fatalf("links = %v, want the alert kept on the open incident", repo.links)
@@ -531,7 +493,7 @@ func TestAlertProcessor_AReFireSoonAfterAResolveOpensALinkedIncident(t *testing.
 	p := newTestProcessor(true, repo, creator)
 
 	if err := decide(t, p, "ALT000000020", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if len(creator.requests) != 1 {
@@ -556,7 +518,7 @@ func TestAlertProcessor_AWindowOfZeroLinksNothing(t *testing.T) {
 	p.cfg.RelatedIncidentWindow = 0
 
 	if err := decide(t, p, "ALT000000021", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	if repo.windowAsked || len(creator.requests) != 1 || creator.requests[0].ParentIncidentID != nil {
@@ -572,7 +534,7 @@ func TestAlertProcessor_AFiringAlertALaterAlertResolvedRaisesNothing(t *testing.
 		p := newTestProcessor(live, repo, creator)
 
 		if err := decide(t, p, "ALT000000022", firingAlert); err != nil {
-			t.Fatalf("live %v: HandleEvent = %v, want nil", live, err)
+			t.Fatalf("live %v: Decide = %v, want nil", live, err)
 		}
 
 		if len(creator.requests) != 0 || len(repo.links) != 0 {
@@ -596,7 +558,7 @@ func TestAlertProcessor_HybridLogsWouldRelateWithTheResolvedIncident(t *testing.
 	p := newTestProcessor(false, repo, creator)
 
 	if err := decide(t, p, "ALT000000023", firingAlert); err != nil {
-		t.Fatalf("HandleEvent = %v, want nil", err)
+		t.Fatalf("Decide = %v, want nil", err)
 	}
 
 	logged := logs.String()

@@ -129,7 +129,7 @@ func TestAlertProcessorRepositoryIntegration_ReadsAndLinksTheAlertToDecide(t *te
 	})
 }
 
-// A decision that fails rolls its link back, so the retried event decides the alert afresh.
+// A decision that fails rolls its link back, so the retry decides the alert afresh.
 func TestAlertProcessorRepositoryIntegration_AFailedDecisionLinksNothing(t *testing.T) {
 	pool := newAlertProcessorIntegrationPool(t)
 	repo := NewAlertProcessorRepository(NewScoped(pool))

@@ -32,10 +32,10 @@ import (
 // AlertRepository is the alert consumer's storage. Callers run it under the system identity: alert is internal only.
 type AlertRepository interface {
 	// StoreAlerts stores one queue message's alerts, numbering them (ALT followed by nine digits, from alert_seq) in
-	// order, and returns them as alert.created publishes them, with stored true. A message whose delivery id already has
-	// alerts (a redelivery) stores nothing: those alerts are returned instead, oldest first, with stored false. Alerts
-	// with no delivery id are always stored.
-	StoreAlerts(ctx context.Context, deliveryID string, alerts []domain.NewAlert) (published []domain.AlertToPublish, stored bool, err error)
+	// order, and returns them, with stored true. A message whose delivery id already has alerts (a redelivery) stores
+	// nothing: those alerts are returned instead, oldest first, with stored false. Alerts with no delivery id are always
+	// stored; the consumer always passes one.
+	StoreAlerts(ctx context.Context, deliveryID string, alerts []domain.NewAlert) (stored []domain.StoredAlert, isNew bool, err error)
 }
 
 // alertIDFormat turns a sequence value into an alert number.
@@ -65,11 +65,11 @@ func NewAlertRepository(db *Scoped) AlertRepository {
 	return &alertRepository{db: db}
 }
 
-func (r *alertRepository) StoreAlerts(ctx context.Context, deliveryID string, alerts []domain.NewAlert) ([]domain.AlertToPublish, bool, error) {
+func (r *alertRepository) StoreAlerts(ctx context.Context, deliveryID string, alerts []domain.NewAlert) ([]domain.StoredAlert, bool, error) {
 	if len(alerts) == 0 {
 		return nil, false, nil
 	}
-	var published []domain.AlertToPublish
+	var result []domain.StoredAlert
 	stored := false
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		if deliveryID != "" {
@@ -81,7 +81,7 @@ func (r *alertRepository) StoreAlerts(ctx context.Context, deliveryID string, al
 				return err
 			}
 			if len(existing) > 0 {
-				published = existing
+				result = existing
 				return nil
 			}
 		}
@@ -92,9 +92,9 @@ func (r *alertRepository) StoreAlerts(ctx context.Context, deliveryID string, al
 		if err := insertAlerts(ctx, tx, ids, alerts); err != nil {
 			return err
 		}
-		published = make([]domain.AlertToPublish, len(alerts))
+		result = make([]domain.StoredAlert, len(alerts))
 		for i, a := range alerts {
-			published[i] = domain.AlertToPublish{ID: ids[i], Alert: a.Alert, RawBody: a.RawBody, DeliveryID: a.DeliveryID}
+			result[i] = domain.StoredAlert{ID: ids[i], Alert: a.Alert, RawBody: a.RawBody, DeliveryID: a.DeliveryID}
 		}
 		stored = true
 		return nil
@@ -102,7 +102,7 @@ func (r *alertRepository) StoreAlerts(ctx context.Context, deliveryID string, al
 	if err != nil {
 		return nil, false, err
 	}
-	return published, stored, nil
+	return result, stored, nil
 }
 
 func reserveAlertIDs(ctx context.Context, tx pgx.Tx, n int) ([]string, error) {
@@ -155,15 +155,15 @@ func insertAlerts(ctx context.Context, tx pgx.Tx, ids []string, alerts []domain.
 	return nil
 }
 
-func storedAlertsByDelivery(ctx context.Context, tx pgx.Tx, deliveryID string) ([]domain.AlertToPublish, error) {
+func storedAlertsByDelivery(ctx context.Context, tx pgx.Tx, deliveryID string) ([]domain.StoredAlert, error) {
 	rows, err := tx.Query(ctx, storedAlertsByDeliveryQuery, deliveryID)
 	if err != nil {
 		return nil, fmt.Errorf("find the alerts of delivery %s: %w", deliveryID, err)
 	}
 	defer rows.Close()
-	var out []domain.AlertToPublish
+	var out []domain.StoredAlert
 	for rows.Next() {
-		a := domain.AlertToPublish{DeliveryID: deliveryID}
+		a := domain.StoredAlert{DeliveryID: deliveryID}
 		var fields alertFields
 		if err := rows.Scan(append(append([]any{&a.ID}, fields.dests()...), &a.RawBody)...); err != nil {
 			return nil, fmt.Errorf("read an alert of delivery %s: %w", deliveryID, err)
@@ -198,7 +198,7 @@ func (f *alertFields) dests() []any {
 	return []any{&f.source, &f.service, &f.environment, &f.metricName, &f.severity, &f.category, &f.uniqueIdentifier}
 }
 
-// json is the canonical alert the columns hold, as alert.created carries it.
+// json is the canonical alert the columns hold, as the processor decides it.
 func (f *alertFields) json() (json.RawMessage, error) {
 	str := func(p *string) string {
 		if p == nil {

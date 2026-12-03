@@ -18,7 +18,7 @@
 # The SRE alert pipeline (v2) end to end, on the local stack, before staging.
 #
 # Sends real (scrubbed) sample alerts of every source to AWS SQS (LocalStack) and Azure Service Bus (the emulator),
-# lets the entity-service build under test store, publish and decide them through the local Kafka, and checks every
+# lets the entity-service build under test store and decide them, and checks every
 # step in the database and the queues: the raw body as sent, the canonical alert, the incident each alert is linked
 # to, a work note per repeat, unreadable messages dead-lettered, the queues left empty; in hybrid, the logged shadow
 # decisions. The scenarios are in entity-service/internal/server/alert_e2e_harness_test.go.
@@ -30,7 +30,7 @@
 # Usage:
 #   alert-e2e.sh            up, run, then down (ALERT_E2E_KEEP=1 keeps everything for a look afterwards)
 #   alert-e2e.sh up         build entity-service, copy the database, start the queues and the service
-#   alert-e2e.sh run        run the harness: v2 (E1-E5), then hybrid (E11)
+#   alert-e2e.sh run        run the harness: v2 (E1-E4), then hybrid (E11)
 #   alert-e2e.sh down       remove the containers, the database and the topic
 set -euo pipefail
 
@@ -38,7 +38,6 @@ cd "$(dirname "$0")/../.."
 ROOT=$PWD
 COMPOSE=(docker compose -f docker-compose.yml -f scripts/csm-compose/alert-e2e.compose.yml)
 DB=csm_alert_e2e
-TOPIC=alert-events-e2e
 WORK="${ALERT_E2E_WORK:-${TMPDIR:-/tmp}/alert-e2e}"
 export ALERT_E2E_BIN_DIR="$WORK/bin"
 export ALERT_E2E_RELATED_WINDOW="${ALERT_E2E_RELATED_WINDOW:-60s}"
@@ -71,7 +70,7 @@ start_service() { # mode
   local replacing=""
   if "${COMPOSE[@]}" ps --status running --services | grep -qx alert-entity-service; then replacing=1; fi
   "${COMPOSE[@]}" up -d --force-recreate --no-deps alert-entity-service >/dev/null
-  if ! wait_for 60 "entity-service ($1)" sh -c "${COMPOSE[*]} logs alert-entity-service 2>&1 | grep -q 'alert processor running'"; then
+  if ! wait_for 60 "entity-service ($1)" sh -c "${COMPOSE[*]} logs alert-entity-service 2>&1 | grep -q 'alert pipeline running'"; then
     "${COMPOSE[@]}" logs --tail 40 alert-entity-service >&2
     exit 1
   fi
@@ -127,10 +126,6 @@ up() {
     exit 1
   fi
 
-  log "creating the Kafka topic $TOPIC"
-  "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
-    --create --if-not-exists --topic "$TOPIC" --partitions 4 --replication-factor 1 >/dev/null
-
   export ALERT_E2E_SERVICE_ID ALERT_E2E_CALLER_ID
   start_service v2
 }
@@ -140,8 +135,7 @@ run_mode() { # mode
   set -a; . "$WORK/ids.env"; set +a
   start_service "$1"
   log "harness: $1"
-  local rc=0 kafka
-  kafka=$("${COMPOSE[@]}" ps -q kafka)
+  local rc=0
   (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE="$1" \
     ALERT_E2E_DATABASE_URL="postgres://postgres:devpassword@127.0.0.1:5433/$DB?sslmode=disable" \
     AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=us-east-1 \
@@ -149,7 +143,6 @@ run_mode() { # mode
     ALERT_E2E_SQS_STANDARD_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-standard-e2e \
     ALERT_E2E_SQS_DLQ_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-dlq-e2e \
     ALERT_E2E_SERVICEBUS="$SB_LOCAL" ALERT_E2E_SB_PRIORITY=alert-priority-e2e ALERT_E2E_SB_STANDARD=alert-standard-e2e \
-    ALERT_E2E_KAFKA_CONTAINER="$kafka" \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 25m) || rc=$?
   if [ "$rc" -eq 0 ] && [ "$1" = hybrid ]; then
     # Hybrid keeps nothing in the database of what it would have done; its shadow decisions are only logged.
@@ -173,11 +166,8 @@ run() {
 }
 
 down() {
-  # A failure scenario may have left Kafka paused.
-  docker unpause "$("${COMPOSE[@]}" ps -aq kafka)" >/dev/null 2>&1 || true
   "${COMPOSE[@]}" rm -sfv alert-entity-service alert-servicebus alert-sqledge alert-localstack >/dev/null 2>&1 || true
   psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" >/dev/null 2>&1 || true
-  "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic "$TOPIC" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   echo "alert e2e removed"
 }

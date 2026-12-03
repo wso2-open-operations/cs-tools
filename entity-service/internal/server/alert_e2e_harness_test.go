@@ -21,7 +21,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -43,7 +42,7 @@ import (
 // TestServeAlertE2EHarness drives the SRE alert pipeline (v2) end to end on the local stack: it sends scrubbed sample
 // alerts of every source to SQS (LocalStack) and Service Bus (the emulator), and checks in the database what the
 // entity-service build under test did with them. scripts/csm-compose/alert-e2e.sh starts everything and runs it, once
-// with ALERT_E2E_MODE=v2 (E1-E5) and once with hybrid (E11). Skipped unless ALERT_E2E=1.
+// with ALERT_E2E_MODE=v2 (E1-E4) and once with hybrid (E11). Skipped unless ALERT_E2E=1.
 //
 // The harness reads the database as postgres (no RLS) and never writes to it, except E3, which resolves its own
 // incidents to test the related incident window. Every message it sends carries a delivery_id, as the gateways set
@@ -59,7 +58,6 @@ func TestServeAlertE2EHarness(t *testing.T) {
 		t.Run("E2 duplicates and a resolve with a note each, and unreadable messages dead-lettered", h.duplicatesAndUnreadable)
 		t.Run("E3 a re-fire inside and outside the related incident window", h.relatedIncident)
 		t.Run("E4 storm of 400 standard and 40 priority alerts", h.storm)
-		t.Run("E5 Event Hub down during intake", h.eventHubDown)
 		t.Run("no alert left unlinked", func(t *testing.T) { h.noneUnlinked(t) })
 	case "hybrid":
 		t.Run("E11 hybrid stores alerts and raises nothing", h.hybrid)
@@ -88,7 +86,6 @@ type alertE2E struct {
 	senders  map[string]*azservicebus.Sender
 	run      string
 	window   time.Duration
-	kafka    string
 	samples  map[string][]byte
 	sources  []string
 	mu       sync.Mutex
@@ -144,7 +141,6 @@ func newAlertE2E(t *testing.T) *alertE2E {
 		// Unique per harness run, so a second run on the same database never shares a fingerprint with the first.
 		run:     need("ALERT_E2E_RUN") + strconv.FormatInt(time.Now().Unix()%100000, 10),
 		window:  e2eDuration(t, "ALERT_E2E_RELATED_WINDOW", 60*time.Second),
-		kafka:   os.Getenv("ALERT_E2E_KAFKA_CONTAINER"),
 		samples: map[string][]byte{},
 	}
 	for tier, q := range h.sbQueue {
@@ -623,76 +619,6 @@ func (h *alertE2E) storm(t *testing.T) {
 	if p := p95(priorityWaits); p > 5*time.Second {
 		t.Errorf("priority p95 received to incident created = %s, want under 5s", p)
 	}
-}
-
-func (h *alertE2E) eventHubDown(t *testing.T) {
-	if h.kafka == "" {
-		t.Skip("ALERT_E2E_KAFKA_CONTAINER not set")
-	}
-	docker := func(args ...string) {
-		t.Helper()
-		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil { //nolint:gosec // fixed arguments, the local stack's container
-			t.Fatalf("docker %s: %v: %s", strings.Join(args, " "), err, out)
-		}
-	}
-	deadLettered := h.deadLettered(t)
-	docker("pause", h.kafka)
-	paused := true
-	t.Cleanup(func() {
-		if paused {
-			_ = exec.Command("docker", "unpause", h.kafka).Run() //nolint:gosec // see above
-		}
-	})
-
-	var sent []e2eSent
-	for _, cloud := range []string{e2eCloudSQS, e2eCloudServiceBus} {
-		for i := range 10 {
-			tier := e2eTierPriority
-			if i%2 == 1 {
-				tier = e2eTierStandard
-			}
-			token := h.token("e5", cloud)
-			sent = append(sent, h.send(t, cloud, tier, "prometheus", token, h.sample(t, "prometheus", false, token)))
-		}
-	}
-	// While the hub is down: none is decided, every message stays in its queue (stored or not: the breaker pauses
-	// intake after a few failed publishes, so some are not even received), none is dead-lettered.
-	time.Sleep(30 * time.Second)
-	stored := 0
-	for _, s := range sent {
-		rows := h.rows(t, s)
-		if len(rows) > 0 {
-			stored++
-		}
-		for _, r := range rows {
-			if r.IncidentID != nil {
-				t.Errorf("alert %s decided while Event Hub was down", r.ID)
-			}
-		}
-	}
-	if n := h.sqsMessages(t, h.sqsURL[e2eTierPriority]) + h.sqsMessages(t, h.sqsURL[e2eTierStandard]); n != 10 {
-		t.Errorf("SQS holds %d messages while the hub is down, want all 10: none may be acknowledged", n)
-	}
-	if n := h.sbPeek(t, h.sbQueue[e2eTierPriority], false) + h.sbPeek(t, h.sbQueue[e2eTierStandard], false); n != 10 {
-		t.Errorf("Service Bus holds %d messages while the hub is down, want all 10", n)
-	}
-	h.checkNothingDeadLettered(t, deadLettered)
-	t.Logf("E5: with Kafka paused for 30 s, %d of %d alerts stored (the breaker paused intake), none decided or acknowledged", stored, len(sent))
-
-	docker("unpause", h.kafka)
-	paused = false
-	decided := h.waitLinked(t, 3*time.Minute, sent...)
-	incidents := map[string]bool{}
-	for _, s := range sent {
-		for _, r := range decided[s.deliveryID] {
-			incidents[str(r.IncidentID)] = true
-		}
-	}
-	if len(incidents) != len(sent) {
-		t.Errorf("incidents after the outage = %d, want one per alert (%d)", len(incidents), len(sent))
-	}
-	h.checkQueuesEmpty(t)
-	h.checkNothingDeadLettered(t, deadLettered)
 }
 
 func (h *alertE2E) hybrid(t *testing.T) {
