@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,6 +50,7 @@ var validWSO2CloudRequestType = map[domain.WSO2CloudRequestType]bool{
 	domain.WSO2CloudRequestDisableUser:         true,
 	domain.WSO2CloudRequestEnableUser:          true,
 	domain.WSO2CloudRequestDeleteUser:          true,
+	domain.WSO2CloudRequestRaiseAICreditLimit:  true,
 }
 
 var validWSO2CloudRequestStatus = map[domain.WSO2CloudRequestStatus]bool{
@@ -59,8 +61,9 @@ var validWSO2CloudRequestStatus = map[domain.WSO2CloudRequestStatus]bool{
 
 // wso2CloudRequestNeedsReason lists the types whose requester must say why.
 var wso2CloudRequestNeedsReason = map[domain.WSO2CloudRequestType]bool{
-	domain.WSO2CloudRequestLockUser:    true,
-	domain.WSO2CloudRequestDisableUser: true,
+	domain.WSO2CloudRequestLockUser:           true,
+	domain.WSO2CloudRequestDisableUser:        true,
+	domain.WSO2CloudRequestRaiseAICreditLimit: true,
 }
 
 const (
@@ -406,7 +409,7 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 		{"customerConsent", req.CustomerConsent}, {"product", req.Product}, {"subscriptionId", req.SubscriptionID},
 		{"planCode", req.PlanCode}, {"previousPlanCode", req.PreviousPlanCode},
 		{"salesforceAccountId", req.SalesforceAccountID}, {"salesforceProjectId", req.SalesforceProjectID}, {"region", req.Region},
-		{"contractEnd", req.ContractEnd},
+		{"contractEnd", req.ContractEnd}, {"creditLimitExpiresOn", req.CreditLimitExpiresOn}, {"creditPlanCode", req.CreditPlanCode},
 	} {
 		if err := rejectNUL(f.name, f.value); err != nil {
 			return req, err
@@ -449,6 +452,21 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	sfProjectID := trimmedOrNil(req.SalesforceProjectID)
 	region := trimmedOrNil(req.Region)
 	contractEnd := trimmedOrNil(req.ContractEnd)
+	creditFields := req.CreditLimit != nil || trimmedOrNil(req.CreditLimitExpiresOn) != nil ||
+		req.PreviousCreditLimit != nil || trimmedOrNil(req.CreditPlanCode) != nil
+	if req.Type == domain.WSO2CloudRequestRaiseAICreditLimit {
+		if product != nil || subscriptionID != nil || planCode != nil || previousPlanCode != nil ||
+			req.UpgradeKind != nil || sfAccountID != nil || sfProjectID != nil || contractEnd != nil {
+			return req, &apierror.ValidationError{Msg: "product, subscriptionId, planCode, previousPlanCode, upgradeKind, salesforceAccountId, salesforceProjectId and contractEnd are only accepted on an upgrade_organization request"}
+		}
+		if err := normalizeWSO2CloudCreditLimit(req, region, &out, time.Now().UTC()); err != nil {
+			return req, err
+		}
+		return out, nil
+	}
+	if creditFields {
+		return req, &apierror.ValidationError{Msg: "creditLimit, creditLimitExpiresOn, previousCreditLimit and creditPlanCode are only accepted on a raise_ai_credit_limit request"}
+	}
 	if req.Type != domain.WSO2CloudRequestUpgradeOrganization {
 		if product != nil || subscriptionID != nil || planCode != nil || previousPlanCode != nil ||
 			req.UpgradeKind != nil || sfAccountID != nil || sfProjectID != nil || region != nil || contractEnd != nil {
@@ -492,6 +510,53 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	return out, nil
 }
 
+// maxWSO2CloudCreditLimit bounds a credit limit request's allowance, to catch a mistyped number.
+const maxWSO2CloudCreditLimit = 100_000_000
+
+// normalizeWSO2CloudCreditLimit checks a raise_ai_credit_limit request's own fields and copies them to out: a region
+// (us or eu), the new allowance (1 to maxWSO2CloudCreditLimit), the last day it applies (after today and at most a
+// year ahead), and, optionally, the allowance and plan the requester saw.
+func normalizeWSO2CloudCreditLimit(req domain.CreateWSO2CloudRequestRequest, region *string, out *domain.CreateWSO2CloudRequestRequest, now time.Time) error {
+	if region == nil {
+		return &apierror.ValidationError{Msg: "region is required for a raise_ai_credit_limit request"}
+	}
+	r := strings.ToLower(*region)
+	if !slices.Contains(wso2CloudRegions, r) {
+		return apierror.InvalidValue("region", *region, "WSO2 Cloud region", wso2CloudRegions)
+	}
+	if req.CreditLimit == nil {
+		return &apierror.ValidationError{Msg: "creditLimit is required for a raise_ai_credit_limit request"}
+	}
+	if *req.CreditLimit < 1 || *req.CreditLimit > maxWSO2CloudCreditLimit {
+		return &apierror.ValidationError{Msg: fmt.Sprintf("creditLimit must be between 1 and %d", maxWSO2CloudCreditLimit)}
+	}
+	if req.PreviousCreditLimit != nil && *req.PreviousCreditLimit < 0 {
+		return &apierror.ValidationError{Msg: "previousCreditLimit must not be negative"}
+	}
+	expires := trimmedOrNil(req.CreditLimitExpiresOn)
+	if expires == nil {
+		return &apierror.ValidationError{Msg: "creditLimitExpiresOn is required for a raise_ai_credit_limit request"}
+	}
+	end, err := time.Parse(time.DateOnly, *expires)
+	if err != nil {
+		return &apierror.ValidationError{Msg: "creditLimitExpiresOn must be a date (YYYY-MM-DD)"}
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if end.Before(today) {
+		return &apierror.ValidationError{Msg: "creditLimitExpiresOn must not be before today"}
+	}
+	if end.After(today.AddDate(1, 0, 0)) {
+		return &apierror.ValidationError{Msg: "creditLimitExpiresOn must be within a year"}
+	}
+	planCode := trimmedOrNil(req.CreditPlanCode)
+	if planCode != nil && utf8.RuneCountInString(*planCode) > maxWSO2CloudPlanCodeLength {
+		return &apierror.ValidationError{Msg: fmt.Sprintf("creditPlanCode must be at most %d characters", maxWSO2CloudPlanCodeLength)}
+	}
+	out.Region, out.CreditLimit, out.CreditLimitExpiresOn, out.PreviousCreditLimit, out.CreditPlanCode =
+		&r, req.CreditLimit, expires, req.PreviousCreditLimit, planCode
+	return nil
+}
+
 // maxWSO2CloudContractYears bounds how far ahead a contract end may be, to catch a mistyped year.
 const maxWSO2CloudContractYears = 10
 
@@ -517,6 +582,6 @@ func wso2CloudRequestTypeNames() []string {
 		string(domain.WSO2CloudRequestUpgradeOrganization), string(domain.WSO2CloudRequestDeleteOrganization),
 		string(domain.WSO2CloudRequestLockUser), string(domain.WSO2CloudRequestUnlockUser),
 		string(domain.WSO2CloudRequestDisableUser), string(domain.WSO2CloudRequestEnableUser),
-		string(domain.WSO2CloudRequestDeleteUser),
+		string(domain.WSO2CloudRequestDeleteUser), string(domain.WSO2CloudRequestRaiseAICreditLimit),
 	}
 }

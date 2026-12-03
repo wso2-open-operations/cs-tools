@@ -38929,14 +38929,14 @@ components:
             $ref: '#/components/schemas/AlertMuteRule'
     WSO2CloudRequestType:
       type: string
-      enum: [upgrade_organization, delete_organization, lock_user, unlock_user, disable_user, enable_user, delete_user]
+      enum: [upgrade_organization, delete_organization, lock_user, unlock_user, disable_user, enable_user, delete_user, raise_ai_credit_limit]
     WSO2CloudRequestStatus:
       type: string
       enum: [pending, approved, rejected]
       description: A cancelled request is deleted, so there is no cancelled status.
     WSO2CloudRequest:
       type: object
-      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, contractEnd, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
+      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, contractEnd, creditLimit, creditLimitExpiresOn, previousCreditLimit, creditPlanCode, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
       properties:
         id:
           type: string
@@ -39009,6 +39009,25 @@ components:
           description: >
             The last day of the customer's contract (YYYY-MM-DD), sent to WSO2 Cloud with the upgrade; null
             on other types and on upgrades that name none.
+        creditLimit:
+          type: integer
+          format: int64
+          nullable: true
+          description: raise_ai_credit_limit only; the new monthly allowance of console agent AI credits.
+        creditLimitExpiresOn:
+          type: string
+          format: date
+          nullable: true
+          description: raise_ai_credit_limit only; the last day the new allowance applies.
+        previousCreditLimit:
+          type: integer
+          format: int64
+          nullable: true
+          description: raise_ai_credit_limit only; the allowance the requester saw.
+        creditPlanCode:
+          type: string
+          nullable: true
+          description: raise_ai_credit_limit only; the org's plan the requester saw.
         salesforceLinkStatus:
           type: string
           enum: [linked, failed, null]
@@ -39098,11 +39117,30 @@ components:
         region:
           type: string
           pattern: '^([Uu][Ss]|[Ee][Uu])$'
-          description: Required for upgrade_organization (both kinds); us or eu, matched without regard to case and stored lower-case.
+          description: Required for upgrade_organization (both kinds) and raise_ai_credit_limit; us or eu, matched without regard to case and stored lower-case.
         contractEnd:
           type: string
           format: date
           description: Optional, upgrade_organization only; the last day of the contract, after today and at most ten years ahead.
+        creditLimit:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000
+          description: Required for raise_ai_credit_limit; the full new monthly allowance of AI credits.
+        creditLimitExpiresOn:
+          type: string
+          format: date
+          description: Required for raise_ai_credit_limit; the last day it applies, today or later and at most a year ahead.
+        previousCreditLimit:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Optional, raise_ai_credit_limit only; the allowance the requester saw.
+        creditPlanCode:
+          type: string
+          maxLength: 100
+          description: Optional, raise_ai_credit_limit only; the org's plan the requester saw.
     WSO2CloudUpgradeKind:
       type: string
       enum: [customer, internal]

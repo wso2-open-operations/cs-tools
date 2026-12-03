@@ -163,6 +163,16 @@ func TestWSO2CloudRequestService_CreateValidation(t *testing.T) {
 		{"contract end not a date", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("30/11/2027") }), "contractEnd must be a date"},
 		{"contract end in the past", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("2001-01-01") }), "contractEnd must be after today"},
 		{"contract end too far ahead", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("2999-01-01") }), "within 10 years"},
+		{"raise needs a region", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.Region = nil }), "region is required for a raise_ai_credit_limit request"},
+		{"raise needs a limit", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimit = nil }), "creditLimit is required"},
+		{"raise limit too small", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimit = int64p(0) }), "creditLimit must be between 1 and 100000000"},
+		{"raise limit too large", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimit = int64p(100_000_001) }), "creditLimit must be between 1 and 100000000"},
+		{"raise needs an end date", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimitExpiresOn = nil }), "creditLimitExpiresOn is required"},
+		{"raise end date in the past", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimitExpiresOn = strp("2001-01-01") }), "must not be before today"},
+		{"raise end date too far", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimitExpiresOn = strp("2999-01-01") }), "within a year"},
+		{"raise needs a reason", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.Reason = nil }), "reason is required for a raise ai credit limit request"},
+		{"raise takes no plan", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = strp("x") }), "only accepted on an upgrade_organization request"},
+		{"credit limit only on a raise", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimit = int64p(10) }), "only accepted on a raise_ai_credit_limit request"},
 		{"contract end only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", ContractEnd: strp("2030-01-01")}, "only accepted on an upgrade_organization request"},
 	}
 	for _, tc := range cases {
@@ -417,5 +427,36 @@ func TestCheckWSO2CloudContractEnd(t *testing.T) {
 		if err := checkWSO2CloudContractEnd(value, now); (err == nil) != ok {
 			t.Errorf("%s: %v, want ok=%v", value, err, ok)
 		}
+	}
+}
+
+func int64p(v int64) *int64 { return &v }
+
+// wcrRaise is a complete AI credit limit request, changed by change.
+func wcrRaise(change func(*domain.CreateWSO2CloudRequestRequest)) domain.CreateWSO2CloudRequestRequest {
+	r := domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "o1", TargetLabel: "acme",
+		Reason: strp("https://example.com/T-1 PoC"), Region: strp("us"),
+		CreditLimit: int64p(40000), CreditLimitExpiresOn: strp(time.Now().UTC().AddDate(0, 1, 0).Format(time.DateOnly)),
+	}
+	change(&r)
+	return r
+}
+
+func TestWSO2CloudRequestService_CreateCreditLimit(t *testing.T) {
+	repo := &fakeWCRRepo{}
+	svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
+	expires := time.Now().UTC().Format(time.DateOnly) // today is allowed: the override lasts to the end of it
+	_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) {
+		r.Region, r.CreditLimitExpiresOn = strp(" EU "), strp(" "+expires+" ")
+		r.PreviousCreditLimit, r.CreditPlanCode = int64p(20000), strp(" free ")
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := repo.created[0]
+	if *got.Region != "eu" || *got.CreditLimit != 40000 || *got.CreditLimitExpiresOn != expires ||
+		*got.PreviousCreditLimit != 20000 || *got.CreditPlanCode != "free" {
+		t.Fatalf("stored %+v", got)
 	}
 }

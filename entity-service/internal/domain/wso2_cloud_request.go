@@ -31,6 +31,8 @@ const (
 	WSO2CloudRequestDisableUser         WSO2CloudRequestType = "disable_user"
 	WSO2CloudRequestEnableUser          WSO2CloudRequestType = "enable_user"
 	WSO2CloudRequestDeleteUser          WSO2CloudRequestType = "delete_user"
+	// WSO2CloudRequestRaiseAICreditLimit raises an organization's monthly allowance of console agent AI credits.
+	WSO2CloudRequestRaiseAICreditLimit WSO2CloudRequestType = "raise_ai_credit_limit"
 )
 
 // WSO2CloudRequestStatus is where a WSO2 Cloud request stands. A cancelled request is deleted, so there is no
@@ -97,6 +99,12 @@ type WSO2CloudRequest struct {
 	// ContractEnd is the last day of the customer's contract (YYYY-MM-DD), set on upgrades that name one; nil on
 	// older upgrades and on every other type. WSO2 Cloud runs the term one year from the upgrade without it.
 	ContractEnd *string `json:"contractEnd"`
+	// The credit limit fields are set on raise_ai_credit_limit only: the full new monthly allowance of console agent
+	// AI credits, the last day it applies (YYYY-MM-DD), and the allowance and plan the requester saw.
+	CreditLimit          *int64  `json:"creditLimit"`
+	CreditLimitExpiresOn *string `json:"creditLimitExpiresOn"`
+	PreviousCreditLimit  *int64  `json:"previousCreditLimit"`
+	CreditPlanCode       *string `json:"creditPlanCode"`
 	// The Salesforce link of an approved customer upgrade: nil until tried, then linked or failed (with the reason).
 	SalesforceLinkStatus *WSO2CloudSalesforceLinkStatus `json:"salesforceLinkStatus"`
 	SalesforceLinkError  *string                        `json:"salesforceLinkError"`
@@ -139,6 +147,13 @@ type CreateWSO2CloudRequestRequest struct {
 	// Upgrade only, optional: the last day of the customer's contract, YYYY-MM-DD, after today and at most
 	// ten years ahead.
 	ContractEnd *string `json:"contractEnd,omitempty"`
+	// raise_ai_credit_limit only: the new allowance (required, 1 to 100,000,000), the last day it applies (required,
+	// after today and at most a year ahead), and, optionally, the allowance and plan the requester saw. It also
+	// needs region and reason.
+	CreditLimit          *int64  `json:"creditLimit,omitempty"`
+	CreditLimitExpiresOn *string `json:"creditLimitExpiresOn,omitempty"`
+	PreviousCreditLimit  *int64  `json:"previousCreditLimit,omitempty"`
+	CreditPlanCode       *string `json:"creditPlanCode,omitempty"`
 }
 
 // SetWSO2CloudBillingAccountRequest is the body of POST /wso2-cloud-requests/{id}/billing-account: the wire billing

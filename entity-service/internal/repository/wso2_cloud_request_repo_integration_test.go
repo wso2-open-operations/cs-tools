@@ -88,7 +88,7 @@ func wso2CloudRequestTestPool(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply 0180 part %q: %v", part.from, err)
 		}
 	}
-	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql"} {
+	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql", "0313_wso2_cloud_request_ai_credit_limit.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -434,4 +434,56 @@ func TestWSO2CloudRequestIntegration_ContractEnd(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET type = 'lock_user', subscription_id = NULL, plan_code = NULL,
 		product = NULL WHERE id = $1::uuid`, created.ID)
 	wantCheckViolation(t, "contract end on a lock", err, "wso2_cloud_request_contract_end_on_upgrade")
+}
+
+func TestWSO2CloudRequestIntegration_CreditLimit(t *testing.T) {
+	pool := wso2CloudRequestTestPool(t)
+	repo := repository.NewWSO2CloudRequestRepository(pool)
+	ctx := context.Background()
+
+	reason, region, expires, plan := "Ticket https://example.com/T-1: PoC this month", "us", "2030-11-30", "free"
+	limit, previous := int64(40000), int64(20000)
+	created, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "org-1", TargetLabel: "acme", Reason: &reason,
+		Region: &region, CreditLimit: &limit, CreditLimitExpiresOn: &expires, PreviousCreditLimit: &previous,
+		CreditPlanCode: &plan,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	read, err := repo.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if read.CreditLimit == nil || *read.CreditLimit != limit || read.CreditLimitExpiresOn == nil || *read.CreditLimitExpiresOn != expires ||
+		read.PreviousCreditLimit == nil || *read.PreviousCreditLimit != previous || read.CreditPlanCode == nil || *read.CreditPlanCode != plan ||
+		read.Region == nil || *read.Region != region {
+		t.Fatalf("read back %+v", read)
+	}
+
+	// One pending raise per organization.
+	_, err = repo.Create(ctx, "other@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "org-1", TargetLabel: "acme", Reason: &reason,
+		Region: &region, CreditLimit: &limit, CreditLimitExpiresOn: &expires,
+	})
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("second pending raise: got %v, want ConflictError", err)
+	}
+
+	// The table refuses what the service would: a raise with no region or no limit, credit fields elsewhere.
+	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET region = NULL WHERE id = $1::uuid`, created.ID)
+	wantCheckViolation(t, "raise with no region", err, "wso2_cloud_request_upgrade_salesforce_fields")
+	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET credit_limit = NULL WHERE id = $1::uuid`, created.ID)
+	wantCheckViolation(t, "raise with no limit", err, "wso2_cloud_request_credit_limit_fields")
+	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET credit_limit = 0 WHERE id = $1::uuid`, created.ID)
+	wantCheckViolation(t, "raise with a zero limit", err, "wso2_cloud_request_credit_limit_fields")
+	lock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com", Reason: &reason,
+	})
+	if err != nil {
+		t.Fatalf("create lock: %v", err)
+	}
+	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET credit_limit = 10 WHERE id = $1::uuid`, lock.ID)
+	wantCheckViolation(t, "credit limit on a lock", err, "wso2_cloud_request_credit_limit_fields")
 }

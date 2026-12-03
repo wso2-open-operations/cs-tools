@@ -13706,6 +13706,11 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
 - An upgrade may name `contractEnd` (`contract_end DATE`, migration 0312, upgrades only): the last day of the
   customer's contract, after today and at most ten years ahead. The CSM backend sends it to WSO2 Cloud as the
   upgrade's `contract_end`.
+- **`raise_ai_credit_limit`** (migration 0313) raises an org's monthly allowance of console agent AI credits: it
+  names `region`, `creditLimit` (the full new allowance, 1 to 100,000,000), `creditLimitExpiresOn` (today to a year
+  ahead) and a `reason`, plus, for the approver, the `previousCreditLimit` and `creditPlanCode` the requester saw.
+  Someone else approves it (no customer path); the CSM backend then creates a "replace" entitlement override in
+  WSO2 Cloud's billing. One pending raise per org, like every other type.
 - A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
   soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
   stay refused.

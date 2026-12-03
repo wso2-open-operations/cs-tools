@@ -76,7 +76,8 @@ func NewWSO2CloudRequestRepository(db *pgxpool.Pool) WSO2CloudRequestRepository 
 const wso2CloudRequestColumns = `id::text, number, type, target_id, target_label, reason, customer_consent,
 	product, subscription_id, plan_code, previous_plan_code, billing_account_id,
 	upgrade_kind, sf_account_id, sf_project_id, region, sf_link_status, sf_link_error, sf_linked_on,
-	to_char(contract_end, 'YYYY-MM-DD'), status, requested_by, requested_on, resolved_by, resolved_on, remark, apply_claimed_by, apply_claimed_until`
+	to_char(contract_end, 'YYYY-MM-DD'), credit_limit, to_char(credit_limit_expires_on, 'YYYY-MM-DD'),
+	previous_credit_limit, credit_plan_code, status, requested_by, requested_on, resolved_by, resolved_on, remark, apply_claimed_by, apply_claimed_until`
 
 func scanWSO2CloudRequest(row pgx.Row) (domain.WSO2CloudRequest, error) {
 	var r domain.WSO2CloudRequest
@@ -84,7 +85,8 @@ func scanWSO2CloudRequest(row pgx.Row) (domain.WSO2CloudRequest, error) {
 	err := row.Scan(&r.ID, &r.Number, &r.Type, &r.TargetID, &r.TargetLabel, &r.Reason, &r.CustomerConsent,
 		&r.Product, &r.SubscriptionID, &r.PlanCode, &r.PreviousPlanCode,
 		&r.BillingAccountID, &upgradeKind, &r.SalesforceAccountID, &r.SalesforceProjectID, &r.Region, &linkStatus, &r.SalesforceLinkError,
-		&r.SalesforceLinkedOn, &r.ContractEnd, &r.Status, &r.RequestedBy, &r.RequestedOn, &r.ResolvedBy, &r.ResolvedOn, &r.Remark,
+		&r.SalesforceLinkedOn, &r.ContractEnd, &r.CreditLimit, &r.CreditLimitExpiresOn, &r.PreviousCreditLimit,
+		&r.CreditPlanCode, &r.Status, &r.RequestedBy, &r.RequestedOn, &r.ResolvedBy, &r.ResolvedOn, &r.Remark,
 		&r.ApplyClaimedBy, &r.ApplyClaimedUntil)
 	if err != nil {
 		return r, err
@@ -111,12 +113,15 @@ func (r *wso2CloudRequestRepo) Create(ctx context.Context, requestedBy string, r
 	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
 		`INSERT INTO wso2_cloud_request
 		   (type, target_id, target_label, reason, customer_consent, product, subscription_id, plan_code,
-		    previous_plan_code, requested_by, upgrade_kind, sf_account_id, sf_project_id, region, contract_end)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::date)
+		    previous_plan_code, requested_by, upgrade_kind, sf_account_id, sf_project_id, region, contract_end,
+		    credit_limit, credit_limit_expires_on, previous_credit_limit, credit_plan_code)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::date,
+		         $16::bigint, $17::date, $18::bigint, $19)
 		 RETURNING `+wso2CloudRequestColumns,
 		string(req.Type), req.TargetID, req.TargetLabel, req.Reason, req.CustomerConsent, req.Product, req.SubscriptionID,
 		req.PlanCode, req.PreviousPlanCode, requestedBy,
-		upgradeKindParam(req.UpgradeKind), req.SalesforceAccountID, req.SalesforceProjectID, req.Region, req.ContractEnd))
+		upgradeKindParam(req.UpgradeKind), req.SalesforceAccountID, req.SalesforceProjectID, req.Region, req.ContractEnd,
+		req.CreditLimit, req.CreditLimitExpiresOn, req.PreviousCreditLimit, req.CreditPlanCode))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wso2_cloud_request_one_pending_key" {

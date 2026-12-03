@@ -101,8 +101,8 @@ ALTER TABLE wso2_cloud_request
 ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_upgrade_has_plan;
 ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_resolution_matches_status;
 ALTER TABLE wso2_cloud_request DROP CONSTRAINT IF EXISTS wso2_cloud_request_claim_while_pending;
--- An upgrade used to carry a billing period and a "tell the customer" flag. An
--- Enterprise plan is always billed annually, and customers are not emailed from
+-- An upgrade used to carry a billing period and a "tell the customer" flag. The
+-- CSM backend sets the billing period itself, and customers are not emailed from
 -- here, so a table an earlier run made loses both.
 ALTER TABLE wso2_cloud_request
     DROP COLUMN IF EXISTS billing_period,
