@@ -416,10 +416,13 @@ function SreAlertDetail({ alert, back }: { alert: BeSreAlertDetail; back: ReactN
           <Field label="Category" defaulted={defaulted.has("category")}>
             {alert.category}
           </Field>
-          <Field label="Unique identifier" mono>
+          <Field label="Alert identifier" mono>
             {alert.uniqueIdentifier}
           </Field>
-          <Field label="Received on">{formatDateTime(alert.receivedOn)}</Field>
+          <Field label="Gateway received on">{formatDateTime(alert.receivedOn)}</Field>
+          <Field label="Delivery ID" mono>
+            {alert.deliveryId}
+          </Field>
           <Field label="Created on">{formatDateTime(alert.createdOn)}</Field>
         </Box>
         <AlertIncidentSection

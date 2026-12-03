@@ -57,6 +57,7 @@ const ALERT: BeSreAlertDetail = {
     openedOn: "2026-11-27T10:05:00Z",
   },
   uniqueIdentifier: "alarm-7",
+  deliveryId: "azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0",
   defaultedFields: [],
   rawBody: '{"alarm":"cpu","value":93}',
 };
@@ -191,7 +192,9 @@ describe("SreAlertDetailPage", () => {
     expect(overview.getByText("Azure Monitor")).toBeInTheDocument();
     expect(overview.getByText("svc-a")).toBeInTheDocument();
     expect(overview.getByText("alarm-7")).toBeInTheDocument();
-    expect(overview.getByText("Received on")).toBeInTheDocument();
+    expect(overview.getByText("Alert identifier")).toBeInTheDocument();
+    expect(overview.getByText("Gateway received on")).toBeInTheDocument();
+    expect(overview.getByText("Delivery ID").nextElementSibling).toHaveTextContent("azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0");
     expect(overview.getByText("Created on")).toBeInTheDocument();
     // The gateway route, assignment group, source topic and account, and the queue message id are not stored, so not shown.
     expect(screen.queryByText("Assignment group")).not.toBeInTheDocument();
@@ -259,6 +262,13 @@ describe("SreAlertDetailPage", () => {
     mockAlert({ data: { ...ALERT, rawBody: "alarm=cpu value=93" } });
     renderPage();
     expect(screen.getByTestId("sre-alert-raw-payload").textContent).toBe("alarm=cpu value=93");
+  });
+
+  it("shows a dash for an alert stored before its delivery ID was kept", () => {
+    mockAlert({ data: { ...ALERT, deliveryId: null } });
+    renderPage();
+    const overview = within(screen.getByRole("region", { name: "Overview" }));
+    expect(overview.getByText("Delivery ID").nextElementSibling).toHaveTextContent("—");
   });
 
   it("explains a missing payload", () => {

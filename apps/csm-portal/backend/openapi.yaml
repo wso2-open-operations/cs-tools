@@ -24311,6 +24311,10 @@ components:
           properties:
             uniqueIdentifier:
               type: string
+            deliveryId:
+              type: string
+              nullable: true
+              description: The key the alert's queue message was stored under, the gateway's id for the request (e.g. azure-apim:<request id>) or else <queue>/<message id>; shared by the message's alerts. Null for an alert stored before it was kept.
             defaultedFields:
               type: array
               description: The fields the payload did not carry and the default the source's transform used for each, in the order filled; empty when the payload carried them all.

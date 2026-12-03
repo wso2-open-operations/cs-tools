@@ -63,7 +63,7 @@ i.id::text, w.number, w.subject, i.state::text, i.priority::text, i.impact::text
 
 // sreAlertRows is alert's rows in the columns the queries below use: the ALT number is both id and number.
 const sreAlertRows = `(SELECT s.number AS id, s.number, s.source, s.service, s.environment, s.metric_name, s.severity, s.category,
-s.alert_identifier, s.tier, s.gateway_received_on, s.created_on, s.incident_id, s.raw_body
+s.alert_identifier, s.tier, s.gateway_received_on, s.created_on, s.incident_id, s.raw_body, s.delivery_id
 FROM alert s)`
 
 // sreAlertFrom joins each alert to its incident (alert.incident_id) and the incident's work item, which holds its number and subject.
@@ -190,8 +190,8 @@ func (r *sreAlertRepository) Get(ctx context.Context, idOrNumber string) (*domai
 	var d domain.SreAlertDetail
 	var inc sreAlertIncidentCols
 	var raw []byte
-	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &raw)
-	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.alert_identifier, ''),
+	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.DeliveryID, &raw)
+	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.alert_identifier, ''), a.delivery_id,
 a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

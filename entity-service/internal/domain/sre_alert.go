@@ -114,6 +114,9 @@ type SreAlertDefaultedField struct {
 type SreAlertDetail struct {
 	SreAlertListItem
 	UniqueIdentifier string `json:"uniqueIdentifier"`
+	// DeliveryID is the key its message was stored under: the gateway's id for the request, else <queue>/<message id>;
+	// nil for an alert stored before the pipeline kept one.
+	DeliveryID *string `json:"deliveryId"`
 	// DefaultedFields lists the fields filled with a default, in the order the transform filled them; empty when the payload carried them all.
 	DefaultedFields []SreAlertDefaultedField `json:"defaultedFields"`
 	// RawBody is the source's request body as text, kept on every alert of a message; nil when no body was stored.
