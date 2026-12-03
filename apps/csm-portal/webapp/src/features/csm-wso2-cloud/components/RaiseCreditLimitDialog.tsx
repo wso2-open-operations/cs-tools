@@ -59,10 +59,29 @@ export default function RaiseCreditLimitDialog({
   region?: CloudRegion;
   onClose: () => void;
 }): JSX.Element {
+  // Held here, not in the form, so the backdrop and Escape cannot close the dialog while a request is in flight.
+  const post = usePostCloudRequest();
+  const handleClose = () => {
+    if (post.isPending) return;
+    post.reset();
+    onClose();
+  };
   return (
-    <Dialog open={!!usage} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={!!usage} onClose={handleClose} maxWidth="sm" fullWidth>
       {/* Keyed on the organisation, so the form starts again for each one. */}
-      {usage && <RaiseForm key={usage.organizationId} usage={usage} region={region} onClose={onClose} />}
+      {usage && (
+        <RaiseForm
+          key={usage.organizationId}
+          usage={usage}
+          region={region}
+          post={post}
+          onCancel={handleClose}
+          onDone={() => {
+            post.reset();
+            onClose();
+          }}
+        />
+      )}
     </Dialog>
   );
 }
@@ -70,16 +89,22 @@ export default function RaiseCreditLimitDialog({
 function RaiseForm({
   usage,
   region,
-  onClose,
+  post,
+  onCancel,
+  onDone,
 }: {
   usage: AICreditUsage;
   region?: CloudRegion;
-  onClose: () => void;
+  post: ReturnType<typeof usePostCloudRequest>;
+  /** Closes the dialog unless a request is in flight. */
+  onCancel: () => void;
+  /** Closes the dialog after the request was raised. */
+  onDone: () => void;
 }): JSX.Element {
   const navigate = useNavTransition();
-  const post = usePostCloudRequest();
   const overrides = useGetAICreditOverrides(usage.organizationId, region);
-  const [today] = useState(() => new Date());
+  // Refreshed on submit, so a dialog left open past midnight (UTC) is checked against the new day.
+  const [today, setToday] = useState(() => new Date());
   const max = maxRaise(usage.planCode, usage.limit);
   const [limit, setLimit] = useState(String(Math.min(usage.limit * 2, max)));
   const [expiresOn, setExpiresOn] = useState(endOfMonth(today));
@@ -92,14 +117,13 @@ function RaiseForm({
   const ended = (overrides.data ?? []).filter((o) => !o.active).slice(0, 5);
   const label = usage.organizationName ?? usage.organizationId;
 
-  const handleClose = () => {
-    if (post.isPending) return;
-    onClose();
-  };
-
   const handleSubmit = () => {
     setTouched(true);
-    if (problem) return;
+    const now = new Date();
+    if (raiseProblem({ limit, expiresOn, ticketUrl, reason }, max, now)) {
+      setToday(now);
+      return;
+    }
     post.mutate(
       {
         type: "raise_ai_credit_limit",
@@ -115,7 +139,7 @@ function RaiseForm({
       },
       {
         onSuccess: (created) => {
-          onClose();
+          onDone();
           navigate(`${WSO2_CLOUD_BASE}/requests/${created.id}`);
         },
       },
@@ -192,7 +216,7 @@ function RaiseForm({
         {post.isError && <Alert severity="error">{post.error.message}</Alert>}
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleClose} disabled={post.isPending}>
+        <Button onClick={onCancel} disabled={post.isPending}>
           Cancel
         </Button>
         <Button variant="contained" onClick={handleSubmit} disabled={post.isPending || (touched && !!problem)}>

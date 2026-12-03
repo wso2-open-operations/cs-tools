@@ -25,7 +25,7 @@ import {
   usageBand,
 } from "@features/csm-wso2-cloud/utils/aiCredits";
 
-const today = new Date(2026, 11, 3); // 3 Dec 2026, local time
+const today = new Date(Date.UTC(2026, 11, 3, 12)); // 3 Dec 2026, midday UTC
 
 describe("AI credit helpers", () => {
   it("prices credits at USD 0.001", () => {
@@ -52,7 +52,7 @@ describe("AI credit helpers", () => {
 
   it("ends a raise on the last day of the month by default", () => {
     expect(endOfMonth(today)).toBe("2026-12-31");
-    expect(endOfMonth(new Date(2028, 1, 10))).toBe("2028-02-29");
+    expect(endOfMonth(new Date(Date.UTC(2028, 1, 10, 12)))).toBe("2028-02-29");
   });
 
   it("checks a ticket link", () => {

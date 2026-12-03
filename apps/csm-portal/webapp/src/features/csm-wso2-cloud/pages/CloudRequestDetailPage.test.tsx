@@ -19,7 +19,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEEDED, SF_ACTIVE, SF_PROJECT, fakeCloudBackend } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import { WSO2_CLOUD_REQUESTS_REFRESH_MS } from "@features/csm-wso2-cloud/api/queryKeys";
 import {
@@ -204,6 +204,13 @@ describe("CloudRequestDetailPage", () => {
 });
 
 /** A pending customer upgrade raised by someone else, so the signed-in engineer can approve it. */
+// raiseCustomerUpgrade's contract end (2027-11-30) must stay ahead of "today": the describes that use it fix the
+// clock (only Date is faked, so the queries' timers run as usual).
+function fixTheClock(): void {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
+}
+
 function raiseCustomerUpgrade(): string {
   return fakeCloudBackend.raise(
     {
@@ -225,8 +232,12 @@ function raiseCustomerUpgrade(): string {
 
 describe("CloudRequestDetailPage: Salesforce", () => {
   beforeEach(() => {
+    fixTheClock();
     fakeCloudBackend.reset();
     access.isAdmin = false;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("shows a customer upgrade's account, project and region, and that it is linked when approved", async () => {
@@ -289,8 +300,12 @@ describe("CloudRequestDetailPage: Salesforce", () => {
 
 describe("CloudRequestDetailPage: a customer upgrade needs no approval", () => {
   beforeEach(() => {
+    fixTheClock();
     fakeCloudBackend.reset();
     access.isAdmin = false;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("shows who applied it, not who approved it", async () => {

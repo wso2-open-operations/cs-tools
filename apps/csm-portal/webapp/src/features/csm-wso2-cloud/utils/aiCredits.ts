@@ -15,7 +15,7 @@
 // under the License.
 
 
-import { toDateInput } from "@features/csm-wso2-cloud/utils/contractEnd";
+import { addYears, toDateInput } from "@features/csm-wso2-cloud/utils/contractEnd";
 
 /**
  * The plans' monthly AI credit allowances, as WSO2 Cloud's billing catalog sets them. Only used to cap a raise at ten
@@ -59,9 +59,9 @@ export function maxRaise(planCode: string | undefined, currentLimit: number): nu
   return Math.max(base, 1) * MAX_RAISE_MULTIPLE;
 }
 
-/** The last day of the month `today` is in: a raise lasts to the end of the month by default. */
+/** The last day (UTC) of the month `today` is in: a raise lasts to the end of the month by default. */
 export function endOfMonth(today: Date): string {
-  return toDateInput(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+  return toDateInput(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)));
 }
 
 /** Why a raise cannot be requested, or undefined when it can. */
@@ -76,8 +76,7 @@ export function raiseProblem(
   }
   if (limit > max) return `The new allowance can be at most ${formatCredits(max)} credits (ten times the plan's).`;
   const todayValue = toDateInput(today);
-  const yearAhead = new Date(today);
-  yearAhead.setFullYear(today.getFullYear() + 1);
+  const yearAhead = addYears(today, 1);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(values.expiresOn) || values.expiresOn < todayValue) {
     return "Choose the last day the new allowance applies (today or later).";
   }

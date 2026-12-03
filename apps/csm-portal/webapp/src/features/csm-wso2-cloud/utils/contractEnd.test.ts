@@ -20,7 +20,7 @@ import {
 } from "@features/csm-wso2-cloud/utils/contractEnd";
 import type { CloudSalesforceAccount } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
-const today = new Date(2026, 11, 3); // 3 Dec 2026, local time
+const today = new Date(Date.UTC(2026, 11, 3, 12)); // 3 Dec 2026, midday UTC
 
 const account = (endDates: (string | undefined)[]): CloudSalesforceAccount => ({
   id: "001000000000001AAA",
@@ -47,6 +47,20 @@ describe("suggestContractEnd", () => {
 
   it("ignores an end date the backend would refuse", () => {
     expect(suggestContractEnd(account(["2099-01-01"]), today).fromSalesforce).toBe(false);
+  });
+
+  it("keeps a valid end date when a later one would be refused", () => {
+    expect(suggestContractEnd(account(["2028-11-30", "2099-01-01"]), today)).toEqual({
+      value: "2028-11-30",
+      fromSalesforce: true,
+    });
+  });
+
+  it("counts days in UTC, as the backend does", () => {
+    // 20:00 on 3 Dec in UTC-8 is already 4 Dec in UTC, so 4 Dec is not after today.
+    const lateWest = new Date(Date.UTC(2026, 11, 4, 4));
+    expect(contractEndProblem("2026-12-04", lateWest)).toBe("The contract end must be after today.");
+    expect(contractEndProblem("2026-12-05", lateWest)).toBeUndefined();
   });
 });
 

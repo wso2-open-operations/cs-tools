@@ -19,11 +19,21 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeCloudBackend, SF_ACTIVE, SF_LAPSED, SF_PROJECT } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
-import { toDateInput } from "@features/csm-wso2-cloud/utils/contractEnd";
+import { addYears, toDateInput } from "@features/csm-wso2-cloud/utils/contractEnd";
 import CloudOrganizationUpgradePage from "./CloudOrganizationUpgradePage";
+
+// The fixtures' contract ends (2027-06-30, 2028-03-31) must stay ahead of "today", so the clock is fixed for every
+// test here. Only Date is faked: the queries' timers run as usual.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 vi.mock("@api/backend/client", async () => {
   const { fakeCloudBackend } = await import("@features/csm-wso2-cloud/test/fakeCloudRequestsBackend");
@@ -533,9 +543,7 @@ describe("CloudOrganizationUpgradePage: contract end", () => {
     renderPage({ upgradeKind: "internal" });
     await chooseKind("Internal");
     await choosePlan();
-    const inAYear = new Date();
-    inAYear.setFullYear(inAYear.getFullYear() + 1);
-    expect(contractEndInput().value).toBe(toDateInput(inAYear));
+    expect(contractEndInput().value).toBe(toDateInput(addYears(new Date(), 1)));
     expect(screen.getByText(/One year from today/)).toBeInTheDocument();
     fireEvent.change(contractEndInput(), { target: { value: "2028-03-31" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));

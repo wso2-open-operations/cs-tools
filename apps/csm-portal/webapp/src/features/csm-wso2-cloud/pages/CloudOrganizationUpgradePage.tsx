@@ -186,7 +186,8 @@ function UpgradeForm({
 
   // The contract's last day, sent to WSO2 Cloud with the upgrade. Starts as the customer's
   // active opportunity's end date, else one year from today, until the user changes it.
-  const [today] = useState(() => new Date());
+  // Refreshed on submit, so a form left open past midnight (UTC) is checked against the new day.
+  const [today, setToday] = useState(() => new Date());
   const suggestedEnd = suggestContractEnd(kind === "customer" ? customerAccount : undefined, today);
   const [contractEndChoice, setContractEndChoice] = useState<string>();
   const contractEnd = contractEndChoice ?? suggestedEnd.value;
@@ -224,6 +225,11 @@ function UpgradeForm({
 
   const handleSubmit = () => {
     if (!subscription || !region) return;
+    const now = new Date();
+    if (contractEndProblem(contractEnd, now)) {
+      setToday(now); // shows the problem against today; the chosen end is kept
+      return;
+    }
     post.mutate(
       {
         type: "upgrade_organization",

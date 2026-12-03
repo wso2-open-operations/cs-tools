@@ -1080,8 +1080,9 @@ sharing by link"); the webapp only shows them.
   billing period (always monthly) or customer email to set.
 - **Contract end** (required on the form, sent as `contractEnd`): the last day of the customer's contract, which WSO2
   Cloud keeps the Enterprise plan until. `utils/contractEnd.ts` starts it at the latest end date of the customer's
-  active opportunities (a customer upgrade), else one year from today, and refuses a date not after today or more
-  than 10 years ahead (entity-service refuses the same). The request page shows it, "Not recorded" on older upgrades.
+  active opportunities that it would accept (a customer upgrade), else one year from today, and refuses a date not
+  after today or more than 10 years ahead (entity-service refuses the same). "Today" is the UTC date, as the backend
+  counts it, and is taken again on submit. The request page shows it, "Not recorded" on older upgrades.
 - **The subscriptions list is read once per page** (`useGetCloudSubscriptions`: no refetch on window focus, 5-minute
   stale time): every WSO2 Cloud billing call, reads included, writes an audit row there.
 - **A customer upgrade names a Salesforce project.** `SalesforceUpgradeSection` lists the account's projects
@@ -1105,8 +1106,10 @@ sharing by link"); the webapp only shows them.
   usage yet.
 - **Raise** (`components/RaiseCreditLimitDialog.tsx`, this month only) raises a `raise_ai_credit_limit` request: the
   new allowance (starts at twice the current one, at most 10 times the plan's, `utils/aiCredits.ts`), until (default
-  end of month, at most a year), a ticket link (https) and a reason, joined into `reason`. Someone else approves it;
-  the backend then creates a "replace" override in billing. The request page shows the allowance before and after.
+  end of month UTC, at most a year), a ticket link (https with a real host name) and a reason, joined into `reason`.
+  Someone else approves it; the backend then creates a "replace" override in billing. The request page shows the
+  allowance before and after. Raise is hidden on rows kept from the previous region or period while the new ones load,
+  and the dialog cannot be closed (backdrop, Escape, Cancel) while the request is being sent.
 
 ## Testing
 

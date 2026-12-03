@@ -19,15 +19,19 @@ import type { CloudSalesforceAccount } from "@features/csm-wso2-cloud/types/wso2
 /** How far ahead a contract end may be (the backend refuses more, to catch a mistyped year). */
 export const MAX_CONTRACT_YEARS = 10;
 
-/** A date as YYYY-MM-DD, in the browser's own calendar. */
+/**
+ * A date as YYYY-MM-DD in the UTC calendar: the calendar the backend checks contract ends and allowance ends
+ * against, so a browser west of UTC does not offer a day the backend already counts as today.
+ */
 export function toDateInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
-function addYears(date: Date, years: number): Date {
+/** `date` moved `years` years on, in the UTC calendar. */
+export function addYears(date: Date, years: number): Date {
   const next = new Date(date);
-  next.setFullYear(date.getFullYear() + years);
+  next.setUTCFullYear(date.getUTCFullYear() + years);
   return next;
 }
 
@@ -39,13 +43,13 @@ export function suggestContractEnd(
   account: CloudSalesforceAccount | undefined,
   today: Date,
 ): { value: string; fromSalesforce: boolean } {
-  const todayValue = toDateInput(today);
+  // Only end dates the backend would accept, so one too far ahead does not hide a valid one.
   const ends = (account?.activeOpportunities ?? [])
     .map((o) => o.endDate?.slice(0, 10))
-    .filter((d): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && d > todayValue)
+    .filter((d): d is string => !!d && !contractEndProblem(d, today))
     .sort();
   const latest = ends[ends.length - 1];
-  if (latest && !contractEndProblem(latest, today)) return { value: latest, fromSalesforce: true };
+  if (latest) return { value: latest, fromSalesforce: true };
   return { value: toDateInput(addYears(today, 1)), fromSalesforce: false };
 }
 

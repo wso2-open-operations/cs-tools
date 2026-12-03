@@ -217,7 +217,9 @@ export default function CloudAICreditsPage(): JSX.Element {
                         key={row.organizationId}
                         row={row}
                         showOverride={showOverride}
-                        onRaise={period === "current" ? () => setRaising(row) : undefined}
+                        // Rows kept from the previous region or period while the new ones load have no Raise:
+                        // the dialog would raise for this row's org with the newly chosen region.
+                        onRaise={period === "current" && !list.isPlaceholderData ? () => setRaising(row) : undefined}
                       />
                     ))
                   )}
