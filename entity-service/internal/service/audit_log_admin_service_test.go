@@ -202,6 +202,7 @@ func TestAuditLogAdminRegisterChecksTheColumns(t *testing.T) {
 		"masked key column":       {MaskedColumns: []string{"id"}},
 		"excluded explicit key":   {KeyColumns: []string{"note"}, ExcludedColumns: []string{"note"}},
 		"binary key":              {KeyColumns: []string{"blob"}},
+		"left out and masked":     {ExcludedColumns: []string{"note"}, MaskedColumns: []string{"note"}},
 	} {
 		wantInvalid(t, svc.RegisterTable(ctx, "thing", req), name)
 	}
@@ -252,12 +253,17 @@ func TestAuditLogAdminUpdateTable(t *testing.T) {
 		svc := newAuditAdmin(repo)
 		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: "  "}), "blank reason")
 		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: strings.Repeat("r", 501)}), "long reason")
+		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: strings.Repeat("é", 501)}), "long reason, two bytes a letter")
 		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{}), "no enabled")
 		if len(repo.disabled) != 0 {
 			t.Fatal("an invalid request stopped auditing")
 		}
 		if err := svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: "retired"}); err != nil || len(repo.disabled) != 1 {
 			t.Fatalf("stop: err = %v, disabled = %v", err, repo.disabled)
+		}
+		// 500 letters of two bytes each is 500 characters: within the limit the screen shows.
+		if err := svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: strings.Repeat("é", 500)}); err != nil || len(repo.disabled) != 2 {
+			t.Fatalf("a reason of 500 two-byte letters: err = %v, disabled = %v", err, repo.disabled)
 		}
 	})
 

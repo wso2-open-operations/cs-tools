@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
@@ -309,6 +310,18 @@ func checkAuditColumns(columns []domain.AuditTableColumn, req domain.RegisterAud
 		return nil, nil, nil, err
 	}
 
+	// A column is left out or has its value hidden, not both: the screen cannot make that
+	// choice and a request that does is ambiguous about what is recorded.
+	leftOut := make(map[string]bool, len(excluded))
+	for _, c := range excluded {
+		leftOut[c] = true
+	}
+	for _, c := range masked {
+		if leftOut[c] {
+			return nil, nil, nil, &apierror.ValidationError{Msg: "a column cannot be both left out and masked: " + quoteForMessage(c)}
+		}
+	}
+
 	effectiveKeys := keys
 	if len(effectiveKeys) == 0 {
 		for _, c := range columns {
@@ -372,7 +385,9 @@ func (s *auditLogAdminService) UpdateTable(ctx context.Context, table string, re
 	if reason == "" {
 		return &apierror.ValidationError{Msg: "a reason is required to stop auditing a table"}
 	}
-	if len(reason) > auditMaxReasonLen {
+	// Characters, not bytes: the screen counts what a person typed, so a reason in a
+	// script that takes several bytes a letter fits the same 500.
+	if utf8.RuneCountInString(reason) > auditMaxReasonLen {
 		return &apierror.ValidationError{Msg: "reason is too long"}
 	}
 	switch current.Status {
