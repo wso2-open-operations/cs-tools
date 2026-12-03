@@ -1897,9 +1897,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	if cfg.AlertConsumerEnabled() && db != nil {
 		stopAlertPipeline = startAlertPipeline(cfg, db, activeIncidentSvc)
 	} else if cfg.AlertQueuesWithoutPipeline() {
-		// Queues set up with the pipeline off look like a running pipeline that publishes nothing, so say why at startup.
-		slog.Warn("alert pipeline off: alert queues are configured but ALERTING_VERSION leaves the pipeline off, so they are not read and nothing is published to ALERT_EVENT_HUB_TOPIC; set ALERTING_VERSION to hybrid or v2 to run it",
-			"alertingVersion", cfg.AlertingVersion, "topic", cfg.AlertEventHubTopic)
+		// Queues set up with the pipeline off look like a running pipeline that decides nothing, so say why at startup.
+		slog.Warn("alert pipeline off: alert queues are configured but ALERTING_VERSION leaves the pipeline off, so they are not read; set ALERTING_VERSION to hybrid or v2 to run it",
+			"alertingVersion", cfg.AlertingVersion)
 	}
 	if cfg.IncidentDefaultServiceID != "" && (db != nil || cfg.DataSource == config.DataSourceServiceNow) {
 		go service.CheckIncidentDefaultService(context.Background(), activeIncidentSvc, cfg.IncidentDefaultServiceID)

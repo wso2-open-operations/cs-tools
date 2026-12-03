@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 )
 
 // SreAlertRepository reads the alert pipeline's alert table for the portal; alert is internal only, so a caller that is not internal sees nothing.
@@ -40,7 +41,7 @@ type SreAlertRepository interface {
 
 // sreAlertSortColumns maps domain.SreAlertSortFields to their columns.
 var sreAlertSortColumns = map[string]string{
-	"receivedOn":  "a.received_on",
+	"receivedOn":  "a.gateway_received_on",
 	"number":      "a.number",
 	"severity":    "a.severity",
 	"environment": "a.environment",
@@ -57,16 +58,14 @@ func NewSreAlertRepository(db *Scoped) SreAlertRepository {
 }
 
 // sreAlertListColumns are the columns of a list item, then its incident's (NULL when the alert has none); scanSreAlert reads them.
-const sreAlertListColumns = `a.id, a.number, coalesce(a.source, ''), coalesce(a.service, ''), coalesce(a.environment, ''),
-coalesce(a.metric_name, ''), a.severity, a.category, a.tier, a.received_on, a.created_on,
+const sreAlertListColumns = `a.id::text, a.number, coalesce(a.source, ''), coalesce(a.service, ''), coalesce(a.environment, ''),
+coalesce(a.metric_name, ''), a.severity, a.category, a.tier, a.gateway_received_on, a.created_on,
 i.id::text, w.number, w.subject, i.state::text, i.priority::text, i.impact::text, i.urgency::text, i.opened_on`
 
-// sreAlertRows is alert's readable rows in the columns the queries below use: the ALT number is both id and number,
-// and raw_body is the message's body, kept on its first row only. Error rows, messages that could not be read, are left out.
-const sreAlertRows = `(SELECT s.number AS id, s.number, s.source, s.service, s.environment, s.metric_name, s.severity, s.category,
-s.unique_identifier, s.description, s.assignment_group, s.tier, s.received_on, s.created_on, s.incident_id,
-coalesce(s.raw_body, (SELECT f.raw_body FROM alert f WHERE f.message_id = s.message_id AND f.message_index = 0)) AS raw_body
-FROM alert s WHERE s.status <> 'ERROR')`
+// sreAlertRows is alert's rows in the columns the queries below use: id is the alert's UUID, number its ALT number.
+const sreAlertRows = `(SELECT s.id, s.number, s.source, s.service, s.environment, s.metric_name, s.severity, s.category,
+s.alert_identifier, s.tier, s.gateway_received_on, s.created_on, s.incident_id, s.raw_body, s.delivery_id
+FROM alert s)`
 
 // sreAlertFrom joins each alert to its incident (alert.incident_id) and the incident's work item, which holds its number and subject.
 const sreAlertFrom = ` FROM ` + sreAlertRows + ` a LEFT JOIN incident i ON i.id = a.incident_id LEFT JOIN work_item w ON w.id = a.incident_id`
@@ -149,7 +148,7 @@ func sreAlertWhere(f domain.SreAlertSearchFilters) (string, []any) {
 	if q := strings.TrimSpace(f.SearchQuery); q != "" {
 		p := arg("%" + escapeLike(q) + "%")
 		conds = append(conds, "(a.number ILIKE "+p+" OR a.service ILIKE "+p+" OR a.metric_name ILIKE "+p+
-			" OR a.description ILIKE "+p+" OR a.unique_identifier ILIKE "+p+")")
+			" OR a.alert_identifier ILIKE "+p+")")
 	}
 	anyOf := func(column string, values []string) {
 		if len(values) > 0 {
@@ -177,10 +176,10 @@ func sreAlertWhere(f domain.SreAlertSearchFilters) (string, []any) {
 		conds = append(conds, "a.incident_id IS NULL")
 	}
 	if f.ReceivedFrom != nil {
-		conds = append(conds, "a.received_on >= "+arg(*f.ReceivedFrom))
+		conds = append(conds, "a.gateway_received_on >= "+arg(*f.ReceivedFrom))
 	}
 	if f.ReceivedTo != nil {
-		conds = append(conds, "a.received_on < "+arg(*f.ReceivedTo))
+		conds = append(conds, "a.gateway_received_on < "+arg(*f.ReceivedTo))
 	}
 	if len(conds) == 0 {
 		return "", nil
@@ -188,13 +187,21 @@ func sreAlertWhere(f domain.SreAlertSearchFilters) (string, []any) {
 	return " WHERE " + strings.Join(conds, " AND "), args
 }
 
+// sreAlertKey is the condition Get finds an alert by: its UUID (the primary key) or its ALT number.
+func sreAlertKey(idOrNumber string) string {
+	if validate.IsUUID(idOrNumber) {
+		return "a.id = $1::uuid"
+	}
+	return "a.number = $1"
+}
+
 func (r *sreAlertRepository) Get(ctx context.Context, idOrNumber string) (*domain.SreAlertDetail, error) {
 	var d domain.SreAlertDetail
 	var inc sreAlertIncidentCols
 	var raw []byte
-	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.Description, &d.AssignmentGroup, &raw)
-	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.unique_identifier, ''), a.description,
-a.assignment_group, a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
+	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.AlertIdentifier, &d.DeliveryID, &raw)
+	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, a.alert_identifier, a.delivery_id,
+a.raw_body`+sreAlertFrom+` WHERE `+sreAlertKey(idOrNumber), idOrNumber).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -225,7 +232,7 @@ func (r *sreAlertRepository) Facets(ctx context.Context, since time.Time, limit 
 	} {
 		// The column names are fixed above, never from the request.
 		rows, err := r.db.Query(ctx, `SELECT DISTINCT `+f.column+` FROM `+sreAlertRows+` a
-WHERE received_on >= $1 AND coalesce(`+f.column+`, '') <> '' ORDER BY 1 LIMIT $2`, since, limit)
+WHERE gateway_received_on >= $1 AND coalesce(`+f.column+`, '') <> '' ORDER BY 1 LIMIT $2`, since, limit)
 		if err != nil {
 			return domain.SreAlertFacets{}, fmt.Errorf("alert %s values: %w", f.column, err)
 		}

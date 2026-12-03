@@ -46,8 +46,8 @@ func (l *lockedBuf) String() string {
 	return l.b.String()
 }
 
-// captureLogs routes slog to a buffer for the test.
-func captureLogs(t *testing.T) *lockedBuf {
+// captureDebugLogs routes slog to a buffer for the test.
+func captureDebugLogs(t *testing.T) *lockedBuf {
 	t.Helper()
 	buf := &lockedBuf{}
 	old := slog.Default()
@@ -92,7 +92,7 @@ func TestContent_FetchedOnIsTheDatabaseInstant(t *testing.T) {
 }
 
 func TestContent_PanicInTheFetchIsAnError(t *testing.T) {
-	logs := captureLogs(t)
+	logs := captureDebugLogs(t)
 	e := newContentEnv(time.Hour, 10)
 	e.eng.panicOn = "boom-value"
 	var uf *UpstreamFailureError
@@ -305,7 +305,7 @@ func TestContent_RetryAfterOnlyForRateLimits(t *testing.T) {
 }
 
 func TestContent_ResponseTooLargeIsLoggedAndUnavailable(t *testing.T) {
-	logs := captureLogs(t)
+	logs := captureDebugLogs(t)
 	e := newContentEnv(time.Minute, 10)
 	e.eng.err = &engineeringentity.Error{StatusCode: 502, ResponseTooLarge: true, Message: "response larger than the read limit"}
 	_, err := e.svc.Content(pwCtx(), pdItem1)

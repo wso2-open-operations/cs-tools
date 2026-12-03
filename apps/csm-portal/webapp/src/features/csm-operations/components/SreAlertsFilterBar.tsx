@@ -156,7 +156,7 @@ export default function SreAlertsFilterBar({
           <TextField
             fullWidth
             size="small"
-            placeholder="Search by number, service, metric, description or identifier…"
+            placeholder="Search by number, service, metric or alert identifier…"
             value={filters.search}
             onChange={(e) => onChange({ ...filters, search: e.target.value })}
             slotProps={{
@@ -270,7 +270,7 @@ export default function SreAlertsFilterBar({
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <LocalizationProvider dateAdapter={AdapterDateFns}>
                 <DatePicker
-                  label="Received from (UTC)"
+                  label="Gateway received from (UTC)"
                   value={receivedFrom}
                   maxDate={fromMaxDate}
                   onChange={handleFromChange}
@@ -281,7 +281,7 @@ export default function SreAlertsFilterBar({
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <LocalizationProvider dateAdapter={AdapterDateFns}>
                 <DatePicker
-                  label="Received to (UTC)"
+                  label="Gateway received to (UTC)"
                   value={receivedTo}
                   minDate={receivedFrom ?? undefined}
                   maxDate={today}

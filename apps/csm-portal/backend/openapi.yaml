@@ -25206,7 +25206,7 @@ components:
           properties:
             searchQuery:
               type: string
-              description: Matches number, service, metric name, description and unique identifier (case-insensitive).
+              description: Matches number, service, metric name and alert identifier (case-insensitive).
             environments:
               type: array
               items:
@@ -25334,16 +25334,14 @@ components:
         - $ref: '#/components/schemas/SreAlert'
         - type: object
           properties:
-            uniqueIdentifier:
-              type: string
-            description:
+            alertIdentifier:
               type: string
               nullable: true
-              description: Null when the source sent none.
-            assignmentGroup:
+              description: The source's own id for the alert, shared by its repeats; null when the source sent none.
+            deliveryId:
               type: string
               nullable: true
-              description: Null when the source sent none.
+              description: The key the alert's queue message was stored under, the gateway's id for the request (e.g. azure-apim:<request id>) or else <queue>/<message id>; shared by the message's alerts. Null for an alert stored before it was kept.
             defaultedFields:
               type: array
               description: The fields the payload did not carry and the default the source's transform used for each, in the order filled; empty when the payload carried them all.
@@ -25359,7 +25357,7 @@ components:
             rawBody:
               type: string
               nullable: true
-              description: The source's request body as text; only the first alert of a message keeps it.
+              description: The source's request body as text, kept on every alert of a message; null when no body was stored.
     SearchSreAlertsResponse:
       type: object
       properties:

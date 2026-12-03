@@ -1317,7 +1317,7 @@ func TestReconcile_FirstResponseIsTheEarliestReplyThatIsNeitherABotNorAnEcho(t *
 // A comment whose createdAt cannot be read is skipped (never treated as created "now"), with
 // a WARN naming its id; the next comment still counts.
 func TestReconcile_FirstResponseSkipsACommentWithAnUnreadableCreatedAt(t *testing.T) {
-	logs := captureLogs(t)
+	logs := captureDebugLogs(t)
 	clock := &fakeSyncClock{t: time.Now()}
 	repo := firstResponseRepo("wi1")
 	eng := &fakeSyncEng{clock: clock}
@@ -1343,7 +1343,7 @@ func TestReconcile_FirstResponseSkipsACommentWithAnUnreadableCreatedAt(t *testin
 }
 
 func TestBackfill_FirstResponseSkipsACommentWithAnUnreadableCreatedAt(t *testing.T) {
-	logs := captureLogs(t)
+	logs := captureDebugLogs(t)
 	eng, repo, svc := backfillFixture()
 	eng.list = func(q engineeringentity.ListIssueDetailsQuery) ([]engineeringentity.IssueDetail, error) {
 		if q.State != "open" || q.Page > 1 {
