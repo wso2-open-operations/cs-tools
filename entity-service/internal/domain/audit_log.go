@@ -15,6 +15,11 @@
 // under the License.
 package domain
 
+import (
+	"encoding/json"
+	"time"
+)
+
 // AuditTriggerProblem is one mismatch between audit_config and the audit
 // triggers that exist on the tables.
 type AuditTriggerProblem struct {
@@ -46,3 +51,119 @@ type AuditLogMaintenanceResponse struct {
 	// no database detail. The full error is in the service log.
 	StepErrors []string `json:"stepErrors"`
 }
+
+// Audit log administration: what the CSM portal's admin screen reads and changes.
+
+// AuditLogEntry is one row of the audit log: one changed field of one record, or,
+// for a delete, the whole old row under the field name "__row__".
+type AuditLogEntry struct {
+	ID            string          `json:"id"`
+	CreatedOn     time.Time       `json:"createdOn"`
+	SchemaName    string          `json:"schemaName"`
+	TableName     string          `json:"tableName"`
+	RecordID      string          `json:"recordId"`
+	FieldName     string          `json:"fieldName"`
+	Action        string          `json:"action"`
+	OldValue      json.RawMessage `json:"oldValue"`
+	NewValue      json.RawMessage `json:"newValue"`
+	CreatedBy     string          `json:"createdBy"`
+	TransactionID int64           `json:"transactionId"`
+	RequestID     *string         `json:"requestId"`
+}
+
+// AuditLogFilters narrows a search. Every field is optional and matches exactly.
+// A window longer than AuditLogMaxWindowDays is refused; with no From the window
+// is the 30 days before To, and with no To it ends now.
+type AuditLogFilters struct {
+	TableName string     `json:"tableName,omitempty"`
+	RecordID  string     `json:"recordId,omitempty"`
+	FieldName string     `json:"fieldName,omitempty"`
+	Action    string     `json:"action,omitempty"`
+	CreatedBy string     `json:"createdBy,omitempty"`
+	From      *time.Time `json:"from,omitempty"`
+	To        *time.Time `json:"to,omitempty"`
+}
+
+// AuditLogPagination pages by cursor: the Cursor of the previous page's response,
+// empty for the first page.
+type AuditLogPagination struct {
+	Limit  int    `json:"limit"`
+	Cursor string `json:"cursor,omitempty"`
+}
+
+// AuditLogSearchRequest is the body of POST /audit-log/search.
+type AuditLogSearchRequest struct {
+	Filters    AuditLogFilters    `json:"filters"`
+	Pagination AuditLogPagination `json:"pagination"`
+}
+
+// AuditLogSearchResponse is one page, newest first. NextCursor is empty on the
+// last page. From and To are the window that was searched.
+type AuditLogSearchResponse struct {
+	Entries    []AuditLogEntry `json:"entries"`
+	NextCursor string          `json:"nextCursor"`
+	From       time.Time       `json:"from"`
+	To         time.Time       `json:"to"`
+}
+
+// Audit states of a table.
+const (
+	AuditStatusAudited      = "AUDITED"
+	AuditStatusNotAudited   = "NOT_AUDITED"
+	AuditStatusUnregistered = "UNREGISTERED"
+)
+
+// AuditTable is one table of the schema and whether its changes are logged.
+type AuditTable struct {
+	SchemaName      string     `json:"schemaName"`
+	TableName       string     `json:"tableName"`
+	Status          string     `json:"status"`
+	KeyColumns      []string   `json:"keyColumns"`
+	ExcludedColumns []string   `json:"excludedColumns"`
+	MaskedColumns   []string   `json:"maskedColumns"`
+	Reason          *string    `json:"reason"`
+	RegisteredOn    *time.Time `json:"registeredOn"`
+	// TriggerPresent is false for an AUDITED table whose trigger is missing or
+	// disabled; the weekly upkeep puts it back.
+	TriggerPresent bool `json:"triggerPresent"`
+}
+
+// AuditTablesResponse is the body of GET /audit-log/tables.
+type AuditTablesResponse struct {
+	Tables []AuditTable `json:"tables"`
+}
+
+// AuditTableColumn is one column of a table, for choosing what to leave out or hide.
+type AuditTableColumn struct {
+	ColumnName string `json:"columnName"`
+	DataType   string `json:"dataType"`
+	IsKey      bool   `json:"isKey"`
+	// IsBinary columns are never logged, whatever is chosen.
+	IsBinary bool `json:"isBinary"`
+}
+
+// AuditTableColumnsResponse is the body of GET /audit-log/tables/{table}/columns.
+type AuditTableColumnsResponse struct {
+	Columns []AuditTableColumn `json:"columns"`
+}
+
+// RegisterAuditTableRequest is the body of PUT /audit-log/tables/{table}: start
+// auditing the table, or change what is logged. KeyColumns is optional (default:
+// the primary key). Excluded columns are never logged; masked columns are logged as
+// changed with their value hidden.
+type RegisterAuditTableRequest struct {
+	KeyColumns      []string `json:"keyColumns"`
+	ExcludedColumns []string `json:"excludedColumns"`
+	MaskedColumns   []string `json:"maskedColumns"`
+}
+
+// UpdateAuditTableRequest is the body of PATCH /audit-log/tables/{table}. Enabled
+// false stops auditing and needs a Reason; true starts it again with the settings the
+// table had.
+type UpdateAuditTableRequest struct {
+	Enabled *bool  `json:"enabled"`
+	Reason  string `json:"reason"`
+}
+
+// AuditLogMaxWindowDays is the longest period one search may cover.
+const AuditLogMaxWindowDays = 366
