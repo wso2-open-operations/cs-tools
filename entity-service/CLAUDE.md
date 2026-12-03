@@ -580,6 +580,11 @@ Chat cards in the SR's SRE-team space.
   `case.comment_added`'s recipient gate. Carries the author and the SR's tags;
   the consumer decides the devops-sm customer-comment alert.
 
+Every `sr.*` payload carries the account's SRE team as `sreTeamId`/`sreTeamName`
+(the `"group"`) and `sreTeamKey` (`team.key` of the team whose id is that group's
+id, e.g. `apollo_sre_group`): the consumer's `SRE_EVENTS_WEBHOOK` key for the
+team's SR and customer-comments Chat spaces.
+
 Wired in `routes.go` only when there is an SRE topic and a publisher: the
 acknowledgement must never be posted with no card announcing the SR.
 
