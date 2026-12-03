@@ -79,7 +79,7 @@ type SreAlertIncidentRef struct {
 	OpenedOn *time.Time `json:"openedOn"`
 }
 
-// SreAlertListItem is one alert in a search result: its id and ALT number (the same value) and the fields a list shows; Severity and Category are null when the source sent none.
+// SreAlertListItem is one alert in a search result: its UUID (id), its ALT number and the fields a list shows; Severity and Category are null when the source sent none.
 type SreAlertListItem struct {
 	ID          string               `json:"id"`
 	Number      string               `json:"number"`
@@ -110,11 +110,15 @@ type SreAlertDefaultedField struct {
 	Value string `json:"value"`
 }
 
-// SreAlertDetail is one alert with every stored field; Description is null when the source sent none.
+// SreAlertDetail is one alert with every stored field.
 type SreAlertDetail struct {
 	SreAlertListItem
-	UniqueIdentifier string  `json:"uniqueIdentifier"`
-	Description      *string `json:"description"`
+	// AlertIdentifier is the source's own id for the alert (alert.alert_identifier), shared by its repeats; nil when the
+	// source sent none.
+	AlertIdentifier *string `json:"alertIdentifier"`
+	// DeliveryID is the key its message was stored under: the gateway's id for the request, else <queue>/<message id>;
+	// nil for an alert stored before the pipeline kept one.
+	DeliveryID *string `json:"deliveryId"`
 	// DefaultedFields lists the fields filled with a default, in the order the transform filled them; empty when the payload carried them all.
 	DefaultedFields []SreAlertDefaultedField `json:"defaultedFields"`
 	// RawBody is the source's request body as text, kept on every alert of a message; nil when no body was stored.

@@ -143,7 +143,7 @@ describe("SreAlertsTab", () => {
     mockSearch();
     renderTab();
 
-    for (const header of ["Number", "Received", "Severity", "Service", "Environment", "Metric", "Source", "Tier", "Incident"]) {
+    for (const header of ["Number", "Gateway received", "Severity", "Service", "Environment", "Metric", "Source", "Tier", "Incident"]) {
       expect(screen.getByRole("columnheader", { name: header })).toBeInTheDocument();
     }
     const linkedRow = screen.getByRole("row", { name: /View alert ALT000000042/ });

@@ -484,7 +484,7 @@ describe("CsmIncidentDetailPage — tabs", () => {
       pagination: { offset: 0, limit: 10 },
     });
     expect(screen.getByTestId("search-probe")).toHaveTextContent("tab=alerts");
-    for (const col of ["Number", "Received", "Severity", "Metric", "Environment"]) {
+    for (const col of ["Number", "Gateway received", "Severity", "Metric", "Environment"]) {
       expect(screen.getByRole("columnheader", { name: col })).toBeInTheDocument();
     }
     expect(screen.getByRole("link", { name: "ALT000000042" })).toHaveAttribute(

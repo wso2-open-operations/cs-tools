@@ -30,7 +30,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// Runs against a database with migrations 0306, 0308, 0309, 0315, 0316 and 100029 (alert) applied, and only when
+// Runs against a database with migrations 0306, 0308, 0309, 0315, 0316, 0317 and 100029 (alert) applied, and only when
 // ENTITY_TEST_DATABASE_URL is set. Every alert row it writes has a delivery id starting it-alert- and is removed again.
 
 func newAlertIntegrationPool(t *testing.T) *pgxpool.Pool {
@@ -143,8 +143,8 @@ func TestAlertRepositoryIntegration_StoresAMissingFieldAsNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	var nulls int
-	if err := NewScoped(pool).QueryRow(ctx, `SELECT num_nulls(source, service, environment, unique_identifier) FROM alert WHERE delivery_id = 'it-alert-40'`).Scan(&nulls); err != nil || nulls != 4 {
-		t.Fatalf("NULL fields = %d (%v), want source, service, environment and unique identifier NULL", nulls, err)
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT num_nulls(source, service, environment, alert_identifier) FROM alert WHERE delivery_id = 'it-alert-40'`).Scan(&nulls); err != nil || nulls != 4 {
+		t.Fatalf("NULL fields = %d (%v), want source, service, environment and alert identifier NULL", nulls, err)
 	}
 	again, stored, err := repo.StoreAlerts(ctx, "it-alert-40", []domain.NewAlert{bare})
 	if err != nil || stored || len(again) != 1 {

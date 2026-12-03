@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 )
 
 func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
@@ -51,8 +52,8 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 
 	items, total, err := repo.Search(ctx, domain.SreAlertSearchFilters{Services: []string{"it-alert-sre-svc"}, Environments: []string{"prod"}},
 		domain.SreAlertSort{Field: "receivedOn", Order: "desc"}, 0, 10)
-	if err != nil || total != 2 || len(items) != 2 || items[0].Number != numbers[2] || items[1].Number != numbers[0] || items[0].Incident != nil || items[0].ID != numbers[2] {
-		t.Fatalf("Search = %+v total %d, %v; want the two prod alerts newest first, each with its ALT number as id and no incident", items, total, err)
+	if err != nil || total != 2 || len(items) != 2 || items[0].Number != numbers[2] || items[1].Number != numbers[0] || items[0].Incident != nil || !validate.IsUUID(items[0].ID) {
+		t.Fatalf("Search = %+v total %d, %v; want the two prod alerts newest first, each with its UUID as id and no incident", items, total, err)
 	}
 	if items[0].Tier != domain.SreAlertTierStandard || items[1].Tier != domain.SreAlertTierPriority || items[1].Source != "Prometheus" {
 		t.Fatalf("tiers %q and %q, source %q; want the standard and priority tiers, and the alert's own source", items[0].Tier, items[1].Tier, items[1].Source)
@@ -84,16 +85,26 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	}
 
 	byNumber, err := repo.Get(ctx, numbers[1])
-	if err != nil || byNumber == nil || byNumber.Environment != "staging" || byNumber.UniqueIdentifier != "u1" || byNumber.RawBody == nil || *byNumber.RawBody != `{"status":"firing"}` {
+	if err != nil || byNumber == nil || byNumber.Environment != "staging" || byNumber.AlertIdentifier == nil || *byNumber.AlertIdentifier != "u1" || byNumber.RawBody == nil || *byNumber.RawBody != `{"status":"firing"}` {
 		t.Fatalf("Get(number) = %+v, %v; want the staging alert with its own raw body", byNumber, err)
+	}
+	if byNumber.DeliveryID == nil || *byNumber.DeliveryID != "it-alert-sre" {
+		t.Fatalf("Get(number) delivery id %v, want it-alert-sre", byNumber.DeliveryID)
 	}
 	if byNumber.DefaultedFields == nil || len(byNumber.DefaultedFields) != 0 {
 		t.Fatalf("Get(number) defaulted fields %v, want an empty list", byNumber.DefaultedFields)
 	}
-	// A field the source sent is a value; one it left empty is nil (null in JSON), not "". The pipeline writes no description.
-	if byNumber.Severity == nil || *byNumber.Severity != "critical" || byNumber.Description != nil || byNumber.Category != nil {
-		t.Fatalf("Get(number) severity %v category %v description %v; want critical, nil, nil",
-			byNumber.Severity, byNumber.Category, byNumber.Description)
+	// A field the source sent is a value; one it left empty is nil (null in JSON), not "".
+	if byNumber.Severity == nil || *byNumber.Severity != "critical" || byNumber.Category != nil {
+		t.Fatalf("Get(number) severity %v category %v; want critical, nil", byNumber.Severity, byNumber.Category)
+	}
+	// The portal's alert page opens an alert by its UUID; its ALT number finds it too.
+	byID, err := repo.Get(ctx, items[0].ID)
+	if err != nil || byID == nil || byID.Number != numbers[2] || byID.ID != items[0].ID {
+		t.Fatalf("Get(uuid) = %+v, %v; want %s", byID, err, numbers[2])
+	}
+	if missing, err := repo.Get(ctx, "00000000-0000-4000-8000-000000000000"); err != nil || missing != nil {
+		t.Fatalf("Get(unknown uuid) = %+v, %v; want nil", missing, err)
 	}
 	if missing, err := repo.Get(ctx, "not-an-alert"); err != nil || missing != nil {
 		t.Fatalf("Get(not-an-alert) = %+v, %v; want nil for an unknown id", missing, err)

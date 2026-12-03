@@ -59,7 +59,7 @@ type AlertFingerprintTx interface {
 }
 
 // alertToDecideQuery locks the alert row, so a second decision of it waits and then sees the incident it was linked to.
-const alertToDecideQuery = `SELECT tier, received_on, incident_id::text FROM alert WHERE number = $1 FOR UPDATE`
+const alertToDecideQuery = `SELECT tier, gateway_received_on, incident_id::text FROM alert WHERE number = $1 FOR UPDATE`
 
 // openIncidentByTagPrefixQuery repeats idx_incident_open_alert_correlation's predicate (migration 0309) word for word,
 // so the planner reads the small partial index instead of the incident table.
@@ -87,9 +87,9 @@ const alertIsResolvingSQL = `lower(btrim(coalesce(severity, ''))) IN ('ok', 'cle
 // resolvedLaterQuery matches the fingerprint's fields, a NULL column as an empty field, and reads
 // alert_identity_received_idx (migration 0316), whose expressions it repeats.
 const resolvedLaterQuery = `SELECT EXISTS (SELECT 1 FROM alert
-WHERE coalesce(unique_identifier, '') = $1 AND coalesce(metric_name, '') = $2 AND coalesce(source, '') = $3
+WHERE coalesce(alert_identifier, '') = $1 AND coalesce(metric_name, '') = $2 AND coalesce(source, '') = $3
   AND coalesce(service, '') = $4 AND coalesce(environment, '') = $5
-  AND received_on > $6 AND ` + alertIsResolvingSQL + `)`
+  AND gateway_received_on > $6 AND ` + alertIsResolvingSQL + `)`
 
 const incidentByCorrelationIDQuery = `SELECT id::text FROM incident WHERE correlation_id = $1 ORDER BY id LIMIT 1`
 

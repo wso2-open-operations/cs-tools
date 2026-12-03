@@ -15386,9 +15386,8 @@ paths:
     post:
       summary: Search the SRE alerts the alert consumer stored.
       description: >
-        Alerts from the alert pipeline's alert table (messages that could not be read are left out), newest received first by default. Every filter list is any-of;
-        filters.searchQuery matches, ignoring case, the number, service, metric name, description and
-        unique identifier. filters.incident is all, linked or unlinked. Internal callers only.
+        Alerts from the alert pipeline's alert table, newest received (by the gateway) first by default. Every filter list is any-of;
+        filters.searchQuery matches, ignoring case, the number, service, metric name and alert identifier. filters.incident is all, linked or unlinked. Internal callers only.
       operationId: searchSreAlerts
       requestBody:
         required: true
@@ -15460,13 +15459,13 @@ paths:
   /sre-alerts/{id}:
     get:
       summary: One SRE alert.
-      description: The alert with every stored field and its raw payload. id is the alert's ALT number. Internal callers only.
+      description: The alert with every stored field and its raw payload, found by its UUID or its ALT number. Internal callers only.
       operationId: getSreAlert
       parameters:
         - name: id
           in: path
           required: true
-          description: The alert's number, such as ALT000000042.
+          description: The alert's UUID, or its number such as ALT000000042.
           schema:
             type: string
       responses:
@@ -38085,8 +38084,9 @@ components:
       properties:
         id:
           type: string
-          description: The alert's ALT number, the same as number.
-          example: ALT000000042
+          format: uuid
+          description: The alert's UUID; the portal's alert page is at /operations/alerts/{id}.
+          example: 01a21bb0-c1a4-7954-8ee2-f7cb2d4b63f7
         number:
           type: string
           example: ALT000000042
@@ -38159,12 +38159,14 @@ components:
         - $ref: '#/components/schemas/SreAlertListItem'
         - type: object
           properties:
-            uniqueIdentifier:
-              type: string
-            description:
+            alertIdentifier:
               type: string
               nullable: true
-              description: Null when the source sent none.
+              description: The source's own id for the alert, shared by its repeats; null when the source sent none.
+            deliveryId:
+              type: string
+              nullable: true
+              description: The key the alert's queue message was stored under, the gateway's id for the request (e.g. azure-apim:<request id>) or else <queue>/<message id>; shared by the message's alerts. Null for an alert stored before it was kept.
             defaultedFields:
               type: array
               description: Always empty for now, since the alert pipeline does not record which fields took a default; kept so the portal's contract does not change.
