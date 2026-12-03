@@ -112,7 +112,7 @@ export default function AuditTableSettingsDialog({ table, onClose }: AuditTableS
                             <span>
                               <Checkbox
                                 size="small"
-                                disabled={fixed}
+                                disabled={fixed || save.isPending}
                                 checked={column.isBinary || excluded.includes(column.columnName)}
                                 onChange={() => toggle(column.columnName, "exclude")}
                                 inputProps={{ "aria-label": `Leave out ${column.columnName}` }}
@@ -125,7 +125,7 @@ export default function AuditTableSettingsDialog({ table, onClose }: AuditTableS
                             <span>
                               <Checkbox
                                 size="small"
-                                disabled={fixed}
+                                disabled={fixed || save.isPending}
                                 checked={masked.includes(column.columnName)}
                                 onChange={() => toggle(column.columnName, "mask")}
                                 inputProps={{ "aria-label": `Hide the value of ${column.columnName}` }}

@@ -156,7 +156,7 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
                         </Tooltip>
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell sx={{ maxWidth: 360 }}>
                       {table.status === "AUDITED" && (
                         <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
                           {table.excludedColumns.length === 0 && table.maskedColumns.length === 0 && (
@@ -167,7 +167,7 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
                         </Box>
                       )}
                       {table.status === "NOT_AUDITED" && (
-                        <Typography variant="body2" color="text.secondary">
+                        <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
                           Stopped: {table.reason}
                         </Typography>
                       )}

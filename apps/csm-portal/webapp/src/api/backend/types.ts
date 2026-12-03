@@ -5474,8 +5474,10 @@ export interface BeSpecialistHandoffSummary {
 
 
 /** One row of the audit log (`POST /audit-log/search`): one changed field of one
- * record. A delete is one row whose `fieldName` is `__row__` and whose `oldValue`
- * is the whole old row. A masked column's value is the string `"[hidden]"`. */
+ * record. A delete is logged in one of two shapes: one row whose `fieldName` is
+ * `__row__` and whose `oldValue` is the whole old row, or (rows written before that
+ * shape was introduced) one row per column with that column's `oldValue`. The screen
+ * shows both. A masked column's value is the string `"[hidden]"`. */
 export interface BeAuditLogEntry {
   id: string;
   createdOn: string;

@@ -74,7 +74,7 @@ export default function AuditEntryDialog({ entry, onClose }: AuditEntryDialogPro
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>
-        {wholeRow ? "Row deleted" : "Changed field"}: {entry.tableName}
+        {wholeRow ? "Row deleted" : entry.action === "DELETE" ? "Deleted column value" : "Changed field"}: {entry.tableName}
       </DialogTitle>
       <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <Box sx={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 2, rowGap: 0.5 }}>
@@ -105,8 +105,8 @@ export default function AuditEntryDialog({ entry, onClose }: AuditEntryDialogPro
             </>
           )}
         </Box>
-        <JsonBlock label={wholeRow ? "The row before it was deleted" : "Before"} value={entry.oldValue} />
-        {!wholeRow && <JsonBlock label="After" value={entry.newValue} />}
+        <JsonBlock label={wholeRow ? "The row before it was deleted" : entry.action === "DELETE" ? "The value before the row was deleted" : "Before"} value={entry.oldValue} />
+        {!wholeRow && entry.action === "UPDATE" && <JsonBlock label="After" value={entry.newValue} />}
         <Typography variant="caption" color="text.secondary">
           Masked columns show as &quot;hidden&quot;, and a value over 8 KB is not kept.
         </Typography>

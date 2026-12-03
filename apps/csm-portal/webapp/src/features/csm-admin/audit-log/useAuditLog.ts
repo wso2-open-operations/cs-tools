@@ -67,7 +67,9 @@ export function useGetAuditTables(enabled = true): UseQueryResult<BeAuditTable[]
     queryKey: [ApiQueryKeys.CSM_ADMIN_AUDIT_TABLES],
     queryFn: async (): Promise<BeAuditTable[]> => {
       const response = await api.get<BeAuditTablesResponse>(`${PATH}/tables`);
-      return response?.tables ?? [];
+      // No body is a failure, not "no tables": an empty list reads as a schema with nothing in it.
+      if (!response) throw new Error("The audit log tables could not be read.");
+      return response.tables ?? [];
     },
     enabled,
     staleTime: 30_000,
@@ -85,7 +87,9 @@ export function useGetAuditTableColumns(
       const response = await api.get<BeAuditTableColumnsResponse>(
         `${PATH}/tables/${encodeURIComponent(table ?? "")}/columns`,
       );
-      return response?.columns ?? [];
+      // No body is a failure, so the settings dialog is not offered with no columns to choose from.
+      if (!response) throw new Error("The table's columns could not be read.");
+      return response.columns ?? [];
     },
     enabled: table !== null,
     staleTime: 30_000,

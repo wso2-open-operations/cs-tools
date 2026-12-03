@@ -142,6 +142,32 @@ describe("CsmAuditLogPage: the log", () => {
     expect(await screen.findByText("Acme Ltd")).toBeInTheDocument();
   });
 
+  it("shows a delete written one column at a time like any other row", async () => {
+    mockApi([{ entries: [entry({ fieldName: "name", action: "DELETE", oldValue: "Acme", newValue: null })], nextCursor: "" }]);
+    renderPage();
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /View the change to name of account record 42/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Deleted column value: account/)).toBeInTheDocument();
+    expect(within(dialog).queryByText("After")).not.toBeInTheDocument();
+  });
+
+  it("opens a row from its own View button, without a pointer", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /View the change to name of account record 42/ }));
+    expect(await screen.findByText("Changed field: account")).toBeInTheDocument();
+  });
+
+  it("reads the log again when Search is pressed with nothing changed", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    await screen.findByText("Acme Ltd");
+    expect(postMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+  });
+
   it("says so when nothing matched", async () => {
     mockApi([{ entries: [], nextCursor: "" }]);
     renderPage();
@@ -217,6 +243,28 @@ describe("CsmAuditLogPage: audited tables", () => {
     const row = screen.getByText("gadget").closest("tr") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: "Turn on again" }));
     await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/audit-log/tables/gadget", { enabled: true }));
+  });
+
+  it("does not let the choices change while they are being saved", async () => {
+    let finish: () => void = () => undefined;
+    putMock.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    await openTables();
+    const row = screen.getByText("widget").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Start auditing" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByLabelText("Hide the value of secret");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start auditing" }));
+    await waitFor(() => expect(within(dialog).getByLabelText("Hide the value of secret")).toBeDisabled());
+    expect(within(dialog).getByLabelText("Leave out name")).toBeDisabled();
+    finish();
+  });
+
+  it("treats a tables answer with no body as a failure, not an empty schema", async () => {
+    getMock.mockImplementation(async (path: string) => (path === "/audit-log/tables" ? null : { columns }));
+    renderPage();
+    expect(await screen.findByText(/audit log is not available/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Audited tables" }));
+    expect(await screen.findByText("Could not load the tables.")).toBeInTheDocument();
   });
 
   it("flags an audited table whose trigger is missing", async () => {
