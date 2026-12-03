@@ -25,7 +25,9 @@
  * (an organisation's subscriptions, the configured Enterprise plans, its
  * Salesforce record and a Salesforce account) and the Salesforce side of a
  * customer upgrade: an account with an active subscription to raise and to
- * approve one, and the link made after approval (or retried).
+ * approve one, and the link made after approval (or retried). And the AI
+ * credit usage list, totals and one org's overrides; approving a raise sets
+ * that org's allowance and active override, as billing would.
  *
  * Use it by mocking the client:
  *
@@ -36,7 +38,12 @@
  */
 import type { BackendApi } from "@api/backend/client";
 import type { BeCloudRequest } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
-import type { CloudPlansByProduct, CloudSubscription } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import type {
+  AICreditOverride,
+  AICreditUsage,
+  CloudPlansByProduct,
+  CloudSubscription,
+} from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /** A refusal, shaped like `BackendApiError` where the pages read it. */
 export class FakeBackendError extends Error {
@@ -167,6 +174,14 @@ function defaultPlans(): CloudPlansByProduct {
   };
 }
 
+/** Sample AI credit usage, highest share of the allowance used first, as billing sorts it. */
+export const AI_CREDIT_ROWS: AICreditUsage[] = [
+  { organizationId: "org-northwind", used: 20000, limit: 20000, exceeded: true, planCode: "free" },
+  { organizationId: "org-blue-harbor", organizationName: "Blue Harbor", used: 96400, limit: 100000, exceeded: false, planCode: "enterprise" },
+  { organizationId: "org-quanta", used: 17850, limit: 20000, exceeded: false, planCode: "free" },
+  { organizationId: "org-cedar", used: 12600, limit: 50000, exceeded: false, planCode: "growth" },
+];
+
 class FakeCloudBackend {
   requests: BeCloudRequest[] = seeded();
   /** The signed-in user, as the token says. */
@@ -193,9 +208,24 @@ class FakeCloudBackend {
   organizationSalesforceGate: Promise<void> | null = null;
   /** How many of the next account reads fail (500) before they answer again. */
   salesforceAccountFailures = 0;
+  /** Every organisation's AI credit usage this month; null answers 503 (WSO2 Cloud not connected). */
+  aiCredits: AICreditUsage[] | null = AI_CREDIT_ROWS.map((r) => ({ ...r }));
+  /** Last month's usage. */
+  aiCreditsPrevious: AICreditUsage[] = [{ organizationId: "org-northwind", used: 15000, limit: 20000, exceeded: false, planCode: "free" }];
+  /** Regions where billing has no AI credits yet (answers 404). */
+  aiCreditsMissingIn: string[] = [];
+  /** Organisations' AI credit overrides. */
+  aiCreditOverrides: Record<string, AICreditOverride[]> = {};
+  /** Every AI credit read, so a test can count the billing calls a page makes. */
+  aiCreditReads: string[] = [];
   private seq = 3;
 
   reset(): void {
+    this.aiCredits = AI_CREDIT_ROWS.map((r) => ({ ...r }));
+    this.aiCreditsPrevious = [{ organizationId: "org-northwind", used: 15000, limit: 20000, exceeded: false, planCode: "free" }];
+    this.aiCreditsMissingIn = [];
+    this.aiCreditOverrides = {};
+    this.aiCreditReads = [];
     this.requests = seeded();
     this.me = "engineer@example.com";
     this.isAdmin = false;
@@ -276,6 +306,14 @@ class FakeCloudBackend {
         body = { ...body, salesforceAccountId: account.id, salesforceProjectId: project.id };
       }
     }
+    if (body.type === "raise_ai_credit_limit") {
+      if (!body.region) throw new FakeBackendError(400, "region is required for a raise_ai_credit_limit request");
+      if (!body.creditLimit || body.creditLimit < 1 || body.creditLimit > 100_000_000) {
+        throw new FakeBackendError(400, "creditLimit must be between 1 and 100000000");
+      }
+      if (!body.creditLimitExpiresOn) throw new FakeBackendError(400, "creditLimitExpiresOn is required for a raise_ai_credit_limit request");
+      if (!body.reason?.trim()) throw new FakeBackendError(400, "reason is required for a raise ai credit limit request");
+    }
     if (this.requests.some((r) => r.status === "pending" && r.type === body.type && r.targetId === body.targetId)) {
       throw new FakeBackendError(409, `a ${body.type.replaceAll("_", " ")} request for this target is already pending`);
     }
@@ -342,8 +380,48 @@ class FakeCloudBackend {
       remark: body.remark ?? null,
     };
     this.requests = this.requests.map((r) => (r.id === id ? resolved : r));
+    if (resolved.status === "approved" && resolved.type === "raise_ai_credit_limit") this.applyRaise(resolved);
     // A customer upgrade is linked in Salesforce once approved.
     return resolved.status === "approved" && resolved.upgradeKind === "customer" ? this.link(id) : resolved;
+  }
+
+  /** What billing does with an approved raise: a "replace" override that ends any active one. */
+  private applyRaise(request: BeCloudRequest): void {
+    const limit = request.creditLimit ?? 0;
+    const expiresAt = `${request.creditLimitExpiresOn}T23:59:59Z`;
+    const earlier = (this.aiCreditOverrides[request.targetId] ?? []).map((o) => ({ ...o, active: false }));
+    this.aiCreditOverrides[request.targetId] = [{ operation: "replace", limit, expiresAt, active: true }, ...earlier];
+    this.aiCredits = (this.aiCredits ?? []).map((r) =>
+      r.organizationId === request.targetId ? { ...r, limit, exceeded: r.used >= limit } : r,
+    );
+  }
+
+  /** The AI credit reads: the usage list, its totals and one org's overrides. */
+  private readAICredits(path: string): unknown {
+    this.aiCreditReads.push(path);
+    const url = new URL(path, "http://fake");
+    if (this.aiCredits === null) {
+      throw new FakeBackendError(503, "WSO2 Cloud is not connected yet, so AI credit usage cannot be loaded.");
+    }
+    const region = url.searchParams.get("region") ?? (this.regions.length === 1 ? this.regions[0] : undefined);
+    if (!region) throw new FakeBackendError(400, "Choose the WSO2 Cloud region the organization is in.");
+    if (this.aiCreditsMissingIn.includes(region)) {
+      throw new FakeBackendError(404, `AI credit usage is not available in the ${region.toUpperCase()} region yet.`);
+    }
+    const overrides = url.pathname.match(/^\/wso2-cloud\/organizations\/([^/]+)\/ai-credit-overrides$/);
+    if (overrides) return { overrides: this.aiCreditOverrides[decodeURIComponent(overrides[1])] ?? [] };
+    const rows = url.searchParams.get("period") === "previous" ? this.aiCreditsPrevious : this.aiCredits;
+    if (url.pathname === "/wso2-cloud/ai-credits/stats") {
+      return {
+        totalUsage: rows.reduce((n, r) => n + r.used, 0),
+        organizationsTracked: rows.length,
+        atSoftLimit: rows.filter((r) => r.used * 100 >= r.limit * 80).length,
+        atHardLimit: rows.filter((r) => r.exceeded).length,
+      };
+    }
+    const limit = Number(url.searchParams.get("limit") ?? 25);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    return { organizations: rows.slice(offset, offset + limit), total: rows.length };
   }
 
   private link(id: string): BeCloudRequest {
@@ -390,6 +468,7 @@ class FakeCloudBackend {
   /** Answers a GET; a refusal (404 included) throws, as the real backend answers it. */
   private read = async <T>(path: string): Promise<T | null> => {
       if (path === "/wso2-cloud/plans") return { plans: this.plans } as T;
+      if (path.startsWith("/wso2-cloud/ai-credits") || path.includes("/ai-credit-overrides")) return this.readAICredits(path) as T;
       if (path === "/wso2-cloud/regions") return { regions: this.subscriptions === null ? [] : this.regions } as T;
       const subs = path.match(/^\/wso2-cloud\/organizations\/([^/?]+)\/subscriptions(?:\?region=([a-z]+))?$/);
       if (subs) {
@@ -447,7 +526,8 @@ class FakeCloudBackend {
       if (path === BASE) {
         // The portal backend's own check: an upgrade's region must be one this environment reaches.
         const region = (body as { type?: string; region?: string }).region;
-        if ((body as { type?: string }).type === "upgrade_organization" && region && !this.regions.includes(region)) {
+        const type = (body as { type?: string }).type;
+        if ((type === "upgrade_organization" || type === "raise_ai_credit_limit") && region && !this.regions.includes(region)) {
           throw new FakeBackendError(400, `The ${region.toUpperCase()} region is not available in this environment.`);
         }
         const created = this.raise(body as Parameters<FakeCloudBackend["raise"]>[0]);

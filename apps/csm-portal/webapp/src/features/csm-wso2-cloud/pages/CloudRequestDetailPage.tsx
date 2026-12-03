@@ -59,7 +59,7 @@ import {
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /** What approving each kind of request does, for the ones with nothing to compare. */
-const REQUEST_EFFECTS: Record<Exclude<CloudRequestType, "upgrade_organization">, string> = {
+const REQUEST_EFFECTS: Record<Exclude<CloudRequestType, "upgrade_organization" | "raise_ai_credit_limit">, string> = {
   delete_organization: "The organization and everything in it is permanently deleted.",
   lock_user: "The user can no longer sign in until unlocked.",
   unlock_user: "The user can sign in again, and failed sign-in attempts are reset.",
@@ -199,7 +199,15 @@ export default function CloudRequestDetailPage(): JSX.Element {
           )}
         </MetaGrid>
         {request.reason && (
-          <MetaCell label={request.type === "upgrade_organization" ? "Note" : "Reason for the request"}>
+          <MetaCell
+            label={
+              request.type === "upgrade_organization"
+                ? "Note"
+                : request.type === "raise_ai_credit_limit"
+                  ? "Ticket and reason"
+                  : "Reason for the request"
+            }
+          >
             <Box component="span" sx={{ whiteSpace: "pre-wrap" }}>
               {request.reason}
             </Box>
@@ -221,6 +229,8 @@ export default function CloudRequestDetailPage(): JSX.Element {
       >
         {request.type === "upgrade_organization" ? (
           <UpgradeDetails request={request} />
+        ) : request.type === "raise_ai_credit_limit" ? (
+          <CreditLimitDetails request={request} />
         ) : (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
             <Typography variant="body2">{REQUEST_EFFECTS[request.type]}</Typography>
@@ -304,6 +314,30 @@ function SalesforceLinkCard({ request }: { request: CloudRequest }): JSX.Element
 }
 
 /**
+ * What an AI credit raise asks WSO2 Cloud's billing for: the allowance before
+ * (as the requester saw it) and after, and until when. Approving it replaces
+ * any override the organisation has.
+ */
+function CreditLimitDetails({ request }: { request: CloudRequest }): JSX.Element {
+  const credit = request.creditLimit;
+  if (!credit) {
+    return <Typography variant="body2">This request names no allowance.</Typography>;
+  }
+  const rows: SettingRow[] = [
+    {
+      label: "Monthly AI credit allowance",
+      before: credit.previousLimit !== undefined ? credit.previousLimit.toLocaleString("en-US") : "—",
+      value: credit.limit.toLocaleString("en-US"),
+      changed: credit.previousLimit !== credit.limit,
+    },
+    { label: "Until", value: `${formatDate(credit.expiresOn)} (end of day, UTC)` },
+    { label: "Plan", value: credit.planCode ?? "—" },
+    { label: "WSO2 Cloud region", value: regionLabel(credit.region) },
+  ];
+  return <SettingsTable rows={rows} rejected={request.status === "rejected"} />;
+}
+
+/**
  * What an upgrade asks WSO2 Cloud for: the subscription it moves, the plan
  * before and after, and how it is billed. "Before" is the plan the
  * subscription had when the request was raised. The billing account is
@@ -315,7 +349,7 @@ function UpgradeDetails({ request }: { request: CloudRequest }): JSX.Element {
     return <Typography variant="body2">This upgrade names no subscription or plan.</Typography>;
   }
   const planChanged = upgrade.previousPlanCode !== upgrade.planCode;
-  const rows: { label: string; before?: string; value: string; changed?: boolean }[] = [
+  const rows: SettingRow[] = [
     { label: "Product", value: upgrade.product ?? "—" },
     { label: "Subscription", value: upgrade.subscriptionId },
     { label: "Plan", before: upgrade.previousPlanCode ?? "—", value: upgrade.planCode, changed: planChanged },
@@ -341,6 +375,13 @@ function UpgradeDetails({ request }: { request: CloudRequest }): JSX.Element {
     },
   ];
 
+  return <SettingsTable rows={rows} rejected={request.status === "rejected"} />;
+}
+
+type SettingRow = { label: string; before?: string; value: string; changed?: boolean };
+
+/** The settings a request changes, before (when it was requested) and after. */
+function SettingsTable({ rows, rejected }: { rows: SettingRow[]; rejected: boolean }): JSX.Element {
   return (
     <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
       <TableContainer>
@@ -361,8 +402,8 @@ function UpgradeDetails({ request }: { request: CloudRequest }): JSX.Element {
                   {row.value}
                   {row.changed && (
                     <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                      {/* A rejected upgrade changed nothing: the difference was only asked for. */}
-                      {request.status === "rejected" ? "requested" : "changed"}
+                      {/* A rejected request changed nothing: the difference was only asked for. */}
+                      {rejected ? "requested" : "changed"}
                     </Typography>
                   )}
                 </TableCell>

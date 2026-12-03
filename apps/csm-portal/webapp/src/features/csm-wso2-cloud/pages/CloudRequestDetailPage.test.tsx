@@ -302,3 +302,47 @@ describe("CloudRequestDetailPage: a customer upgrade needs no approval", () => {
     expect(screen.queryByText("Approved by")).not.toBeInTheDocument();
   });
 });
+
+describe("CloudRequestDetailPage: raising an AI credit allowance", () => {
+  beforeEach(() => {
+    fakeCloudBackend.reset();
+    access.isAdmin = false;
+  });
+
+  const raiseNorthwind = () =>
+    fakeCloudBackend.raise(
+      {
+        type: "raise_ai_credit_limit", targetId: "org-northwind", targetLabel: "org-northwind", region: "us",
+        creditLimit: 60000, creditLimitExpiresOn: "2026-12-31", previousCreditLimit: 20000, creditPlanCode: "free",
+        reason: "https://support.example.com/T-42\nPoC this month",
+      },
+      "lee@example.com",
+    );
+
+  it("shows the allowance before and after, its end, the plan and the region", async () => {
+    const request = raiseNorthwind();
+    renderPage(request.id);
+
+    expect(await screen.findByText("Ticket and reason")).toBeInTheDocument();
+    const allowance = rowFor("Monthly AI credit allowance");
+    expect(within(allowance).getByText("20,000")).toBeInTheDocument();
+    expect(within(allowance).getByText("60,000")).toBeInTheDocument();
+    expect(within(allowance).getByText("changed")).toBeInTheDocument();
+    expect(within(rowFor("Until")).getByText(/\(end of day, UTC\)/)).toBeInTheDocument();
+    expect(within(rowFor("Plan")).getByText("free")).toBeInTheDocument();
+    expect(within(rowFor("WSO2 Cloud region")).getByText(/\(us\)/)).toBeInTheDocument();
+    // A raise is applied, so nothing says it is only recorded.
+    expect(screen.queryByText(NOT_CARRIED_OUT_PENDING)).not.toBeInTheDocument();
+  });
+
+  it("applies the raise when someone else approves it", async () => {
+    const request = raiseNorthwind();
+    renderPage(request.id);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Approved by")).toBeInTheDocument();
+    expect(fakeCloudBackend.aiCreditOverrides["org-northwind"]?.[0]).toMatchObject({
+      operation: "replace", limit: 60000, expiresAt: "2026-12-31T23:59:59Z", active: true,
+    });
+  });
+});

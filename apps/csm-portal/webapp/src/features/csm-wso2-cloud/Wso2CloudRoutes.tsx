@@ -15,6 +15,7 @@
 // under the License.
 
 import { Navigate, Route } from "react-router";
+import CloudAICreditsPage from "./pages/CloudAICreditsPage";
 import CloudOrganizationDetailPage from "./pages/CloudOrganizationDetailPage";
 import CloudOrganizationUpgradePage from "./pages/CloudOrganizationUpgradePage";
 import CloudOrganizationsPage from "./pages/CloudOrganizationsPage";
@@ -42,6 +43,7 @@ export function wso2CloudRoutes() {
       />
       <Route path="users" element={<CloudUsersPage />} />
       <Route path="users/:userId" element={<CloudUserDetailPage />} />
+      <Route path="ai-credits" element={<CloudAICreditsPage />} />
       <Route path="requests" element={<CloudRequestsPage />} />
       <Route path="requests/:requestId" element={<CloudRequestDetailPage />} />
     </Route>

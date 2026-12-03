@@ -1096,6 +1096,17 @@ sharing by link"); the webapp only shows them.
   characters its last 3 restore the case of, so it still matches after its case has changed. Until the page's own read of the
   record settles, an internal upgrade cannot be submitted (the read can make it a customer one); a second Check of
   the same account ID after a failed read retries it.
+- **AI credits** (`pages/CloudAICreditsPage.tsx`, nav "AI credits", behind `canWrite`): the console agent's
+  per-org AI credit usage from WSO2 Cloud's billing (`console_agent_ai_credits`, 1 credit = USD 0.001, resets monthly
+  in UTC), per region and for this or last month. Four tiles from the stats read and a table of orgs (25 a page).
+  Each read is audited by billing, so nothing refetches on focus (5-minute stale time; Refresh invalidates the list
+  and the stats) and an org's overrides are read only when its Raise dialog opens. The Override column appears only
+  if billing returns one with the list. A 503 says WSO2 Cloud is not connected; a 404 says the region has no AI credit
+  usage yet.
+- **Raise** (`components/RaiseCreditLimitDialog.tsx`, this month only) raises a `raise_ai_credit_limit` request: the
+  new allowance (starts at twice the current one, at most 10 times the plan's, `utils/aiCredits.ts`), until (default
+  end of month, at most a year), a ticket link (https) and a reason, joined into `reason`. Someone else approves it;
+  the backend then creates a "replace" override in billing. The request page shows the allowance before and after.
 
 ## Testing
 

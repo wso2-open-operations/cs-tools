@@ -26,7 +26,7 @@
  * them). While the pages serve sample data, a deployment should list
  * `wso2-cloud` there to hide or WIP-mark the whole section.
  */
-import { Building2, ClipboardList, Cloud, Users } from "@wso2/oxygen-ui-icons-react";
+import { Building2, ClipboardList, Cloud, Sparkles, Users } from "@wso2/oxygen-ui-icons-react";
 import type { CsmNavSection } from "@config/csmNavItems";
 
 export const WSO2_CLOUD_BASE = "/wso2-cloud";
@@ -55,6 +55,14 @@ export const WSO2_CLOUD_NAV_SECTION: CsmNavSection = {
       href: `${WSO2_CLOUD_BASE}/users`,
       routes: [`${WSO2_CLOUD_BASE}/users`],
       icon: Users,
+    },
+    {
+      id: "wso2-cloud.ai-credits",
+      tab: "ai-credits",
+      label: "AI credits",
+      href: `${WSO2_CLOUD_BASE}/ai-credits`,
+      routes: [`${WSO2_CLOUD_BASE}/ai-credits`],
+      icon: Sparkles,
     },
     {
       id: "wso2-cloud.requests",

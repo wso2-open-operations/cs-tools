@@ -26,8 +26,14 @@
  * a message written for the user, which `BackendApiError.message` holds.
  */
 import type { BackendApi } from "@api/backend/client";
+import { formatDate } from "@features/csm-wso2-cloud/utils/format";
 import {
   CLOUD_REGIONS,
+  type AICreditOverride,
+  type AICreditPeriod,
+  type AICreditStats,
+  type AICreditUsagePage,
+  type CloudCreditLimit,
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudPlansByProduct,
   type CloudRegion,
@@ -76,6 +82,11 @@ export interface BeCloudRequest {
   region?: string | null;
   /** The last day of the customer's contract (YYYY-MM-DD); null when the upgrade names none. */
   contractEnd?: string | null;
+  /** A raise of the AI credit allowance: the new allowance, its last day, and what the requester saw. */
+  creditLimit?: number | null;
+  creditLimitExpiresOn?: string | null;
+  previousCreditLimit?: number | null;
+  creditPlanCode?: string | null;
   /** An approved customer upgrade's Salesforce link: null until tried. */
   salesforceLinkStatus?: "linked" | "failed" | null;
   salesforceLinkError?: string | null;
@@ -111,8 +122,12 @@ interface BeCreateCloudRequestBody {
   upgradeKind?: CloudUpgradeKind;
   salesforceAccountId?: string;
   salesforceProjectId?: string;
-  region?: CloudRegion;
+  region?: CloudRegion | string;
   contractEnd?: string;
+  creditLimit?: number;
+  creditLimitExpiresOn?: string;
+  previousCreditLimit?: number;
+  creditPlanCode?: string;
 }
 
 /** One line saying what a request changes, e.g. "Upgrade identity to identity-enterprise". */
@@ -121,7 +136,12 @@ export function describeCloudRequest(
   label: string,
   planCode?: string,
   product?: string,
+  creditLimit?: CloudCreditLimit,
 ): string {
+  if (type === "raise_ai_credit_limit") {
+    if (!creditLimit) return `Raise AI credits for ${label}`;
+    return `Raise AI credits for ${label} to ${creditLimit.limit.toLocaleString("en-US")} until ${formatDate(creditLimit.expiresOn)}`;
+  }
   if (type === "upgrade_organization") {
     if (!planCode) return `Upgrade ${label}`;
     return `Upgrade ${product ?? label} to ${planCode}`;
@@ -134,6 +154,16 @@ const isUserRequest = (type: CloudRequestType) => type.endsWith("_user");
 
 /** Maps the backend's record onto the frontend's own shape. */
 export function toCloudRequest(be: BeCloudRequest): CloudRequest {
+  const creditLimit: CloudCreditLimit | undefined =
+    be.type === "raise_ai_credit_limit" && typeof be.creditLimit === "number" && be.creditLimitExpiresOn
+      ? {
+          limit: be.creditLimit,
+          expiresOn: be.creditLimitExpiresOn,
+          region: be.region ?? undefined,
+          previousLimit: be.previousCreditLimit ?? undefined,
+          planCode: be.creditPlanCode ?? undefined,
+        }
+      : undefined;
   const upgrade =
     be.type === "upgrade_organization" && be.subscriptionId && be.planCode
       ? {
@@ -165,10 +195,11 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
       id: be.targetId,
       label: be.targetLabel,
     },
-    summary: describeCloudRequest(be.type, be.targetLabel, upgrade?.planCode, upgrade?.product),
+    summary: describeCloudRequest(be.type, be.targetLabel, upgrade?.planCode, upgrade?.product, creditLimit),
     reason: be.reason ?? undefined,
     customerConsent: be.customerConsent ?? undefined,
     upgrade,
+    creditLimit,
     requestedBy: be.requestedBy,
     requestedOn: be.requestedOn,
     status: be.status,
@@ -220,6 +251,14 @@ export async function createCloudRequest(api: BackendApi, input: NewCloudRequest
   const consent = input.customerConsent?.trim();
   if (consent) body.customerConsent = consent;
   const upgrade = input.upgrade;
+  const credit = input.creditLimit;
+  if (credit) {
+    body.region = credit.region;
+    body.creditLimit = credit.limit;
+    body.creditLimitExpiresOn = credit.expiresOn;
+    if (credit.previousLimit !== undefined) body.previousCreditLimit = credit.previousLimit;
+    if (credit.planCode) body.creditPlanCode = credit.planCode;
+  }
   if (upgrade) {
     body.product = upgrade.product;
     body.subscriptionId = upgrade.subscriptionId;
@@ -376,4 +415,53 @@ export async function getSalesforceAccount(api: BackendApi, accountId: string): 
 export async function linkCloudRequestSalesforce(api: BackendApi, id: string): Promise<CloudRequest> {
   const be = await api.put<Record<string, never>, BeCloudRequest>(`${BASE}/${encodeURIComponent(id)}/salesforce-link`, {});
   return toCloudRequest(be);
+}
+
+/**
+ * A page of the organisations' console agent AI credit usage in a region and
+ * period, highest percent used first. 503 when WSO2 Cloud is not connected,
+ * 404 when billing has no AI credits in that region yet. Read with
+ * `getResponse` (as the subscriptions are): `get` turns a 404 into null, which
+ * would read as "no usage" and hide the backend's message.
+ */
+export async function listAICredits(
+  api: BackendApi,
+  options: { region?: CloudRegion; period: AICreditPeriod; limit: number; offset: number },
+): Promise<AICreditUsagePage> {
+  const q = new URLSearchParams({ period: options.period, limit: String(options.limit), offset: String(options.offset) });
+  if (options.region) q.set("region", options.region);
+  const response = await api.getResponse(`/wso2-cloud/ai-credits?${q.toString()}`);
+  const res = (await response.json()) as AICreditUsagePage | null;
+  return { periodStart: res?.periodStart, organizations: res?.organizations ?? [], total: res?.total ?? 0 };
+}
+
+/** The period's AI credit totals in a region. */
+export async function getAICreditStats(
+  api: BackendApi,
+  options: { region?: CloudRegion; period: AICreditPeriod },
+): Promise<AICreditStats> {
+  const q = new URLSearchParams({ period: options.period });
+  if (options.region) q.set("region", options.region);
+  const response = await api.getResponse(`/wso2-cloud/ai-credits/stats?${q.toString()}`);
+  const res = (await response.json()) as AICreditStats | null;
+  return {
+    totalUsage: res?.totalUsage ?? 0,
+    organizationsTracked: res?.organizationsTracked ?? 0,
+    atSoftLimit: res?.atSoftLimit ?? 0,
+    atHardLimit: res?.atHardLimit ?? 0,
+  };
+}
+
+/** One organisation's AI credit overrides, active and ended (read when a raise is being requested). */
+export async function listAICreditOverrides(
+  api: BackendApi,
+  organizationId: string,
+  region?: CloudRegion,
+): Promise<AICreditOverride[]> {
+  const query = region ? `?region=${encodeURIComponent(region)}` : "";
+  const response = await api.getResponse(
+    `/wso2-cloud/organizations/${encodeURIComponent(organizationId)}/ai-credit-overrides${query}`,
+  );
+  const res = (await response.json()) as { overrides: AICreditOverride[] | null } | null;
+  return res?.overrides ?? [];
 }

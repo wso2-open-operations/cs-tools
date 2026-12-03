@@ -108,7 +108,8 @@ export type CloudRequestType =
   | "unlock_user"
   | "disable_user"
   | "enable_user"
-  | "delete_user";
+  | "delete_user"
+  | "raise_ai_credit_limit";
 
 export const CLOUD_REQUEST_TYPE_LABELS: Record<CloudRequestType, string> = {
   upgrade_organization: "Upgrade organisation",
@@ -118,6 +119,7 @@ export const CLOUD_REQUEST_TYPE_LABELS: Record<CloudRequestType, string> = {
   disable_user: "Disable user",
   enable_user: "Enable user",
   delete_user: "Delete user",
+  raise_ai_credit_limit: "Raise AI credits",
 };
 
 export type CloudRequestStatus = "pending" | "approved" | "rejected";
@@ -150,6 +152,8 @@ export interface CloudRequest {
    * through WSO2 Cloud's billing admin API.
    */
   upgrade?: CloudUpgrade;
+  /** Present on a request to raise an organisation's AI credit allowance. */
+  creditLimit?: CloudCreditLimit;
   requestedBy: string;
   requestedOn: string;
   status: CloudRequestStatus;
@@ -171,6 +175,66 @@ export interface NewCloudRequest {
   reason?: string;
   customerConsent?: string;
   upgrade?: NewCloudUpgrade;
+  creditLimit?: CloudCreditLimit;
+}
+
+/**
+ * A raise of an organisation's monthly allowance of console agent AI credits. Someone else approves it; then WSO2
+ * Cloud's billing makes `limit` the whole allowance until the end (UTC) of `expiresOn`.
+ */
+export interface CloudCreditLimit {
+  /** The full new allowance, not an amount to add. */
+  limit: number;
+  /** The last day it applies (YYYY-MM-DD). */
+  expiresOn: string;
+  region?: CloudRegion | string;
+  /** What the requester saw: the allowance then and the organisation's plan. */
+  previousLimit?: number;
+  planCode?: string;
+}
+
+/** Usage periods of the AI credit list and totals: the calendar month (UTC) so far, or the one before. */
+export type AICreditPeriod = "current" | "previous";
+
+/** An entitlement override of the AI credit allowance. */
+export interface AICreditOverride {
+  id?: string;
+  operation?: string;
+  limit: number;
+  expiresAt?: string;
+  reason?: string;
+  createdAt?: string;
+  createdBy?: string;
+  active: boolean;
+}
+
+/** One organisation's AI credit usage in a period. */
+export interface AICreditUsage {
+  organizationId: string;
+  /** Set only when billing returns one. */
+  organizationName?: string;
+  used: number;
+  /** The effective allowance: the plan's, or the active override's. */
+  limit: number;
+  exceeded: boolean;
+  planCode?: string;
+  /** Set only when billing returns the active override with the list. */
+  override?: AICreditOverride;
+}
+
+export interface AICreditUsagePage {
+  periodStart?: string;
+  organizations: AICreditUsage[];
+  total: number;
+}
+
+export interface AICreditStats {
+  totalUsage: number;
+  organizationsTracked: number;
+  /** Organisations at 80 % of their allowance or more. */
+  atSoftLimit: number;
+  /** Organisations that used it all. */
+  atHardLimit: number;
 }
 
 /**

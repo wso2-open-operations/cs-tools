@@ -46,6 +46,7 @@ import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavIte
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
 import { customerUpgradeAccount, pickUpgradeProject } from "@features/csm-wso2-cloud/utils/salesforceProjects";
 import { contractEndProblem, suggestContractEnd } from "@features/csm-wso2-cloud/utils/contractEnd";
+import { errorStatus } from "@features/csm-wso2-cloud/utils/errorStatus";
 import {
   CLOUD_REGION_LABELS,
   CLOUD_REGIONS,
@@ -53,12 +54,6 @@ import {
   type CloudRegion,
   type CloudUpgradeKind,
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
-
-/** The status read by a backend error, or undefined for any other error. */
-function errorStatus(error: unknown): number | undefined {
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" ? status : undefined;
-}
 
 /**
  * Upgrade one of an organisation's subscriptions to an Enterprise plan billed
