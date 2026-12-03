@@ -445,7 +445,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`alertIntakeTokens`), so a standard long poll on an empty queue never holds the capacity a priority message needs.
   An SQS receive has a deadline (`receiveTimeout`, the 20 s poll plus 20 s), so a stalled connection gives its tokens
   back. A held message's lock (Service Bus) or visibility (SQS) is renewed every 20 s until it is settled. An alert's
-  `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
+  `gateway_received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
   survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
   retired). AWS handles CloudWatch alarms only: an AWS Budgets notification is plain-text SNS and takes the
@@ -473,12 +473,14 @@ from `routes.go` after the incident service is fully built, and stopped first in
   text is cleaned of NUL characters and invalid UTF-8 (`storableAlert`; the raw body is taken as received), so one
   bad field cannot make the database refuse a whole batch; each field is also cut to its column's length, and the
   fields alert has no column for (`assignment_group`, `source_topic`, `source_account`) are left out.
-- **Store** (`repository/alert_repo.go`, migrations 0306, 0308, 0309, 0315, 0316, 100029). The table is `alert`; it is
+- **Store** (`repository/alert_repo.go`, migrations 0306, 0308, 0309, 0315, 0316, 0317, 100029). The table is `alert`; it is
   internal only (RLS); every reader and writer uses the system identity. It holds the alert alone: `id` (a UUID the
   table generates), its ALT `number` (from `alert_seq`), `tier` (`priority` or `standard`), the fields `source`,
-  `service`, `environment`, `metric_name`, `severity`, `category`, `unique_identifier` (each NULL when the source
-  sent none, read back as empty, so the fingerprint is unchanged) and `description` (not written by the pipeline), `raw_body`, `received_on`, `created_on`,
-  `incident_id` and `delivery_id`. No pipeline state is kept on the row: 0316 drops the outbox, claim, decision,
+  `service`, `environment`, `metric_name`, `severity`, `category` and `alert_identifier` (the source's own id for the
+  alert, the canonical alert's `unique_identifier`; each field NULL when the source sent none, read back as empty, so
+  the fingerprint is unchanged), `raw_body`, `gateway_received_on`, `created_on`, `incident_id` and `delivery_id`.
+  0317 renamed `unique_identifier` and `received_on` to these names and dropped `description`, which the pipeline
+  never wrote; the API keeps `uniqueIdentifier` and `receivedOn`. No pipeline state is kept on the row: 0316 drops the outbox, claim, decision,
   error-row and note columns 0315 had added, and `assignment_group`, after deleting the error rows and copying each
   message's body onto all its alerts. It refuses to run while the old build has unfinished work there (undecided
   alerts, or attached alerts waiting for their rolled-up note): run the old build until it is done, or
@@ -486,7 +488,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
   migrations 0309, 0310, 0316). Called by the consumer's worker (`Decide`) with each alert as its columns hold it.
   Under `pg_advisory_xact_lock` on the fingerprint (computed from the alert's fields), the alert's row is locked
-  (`AlertToDecide`, which also gives its tier and `received_on`); an alert already linked to an incident (its message
+  (`AlertToDecide`, which also gives its tier and `gateway_received_on`); an alert already linked to an incident (its message
   delivered again) is skipped, so it is decided once. Then:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
      the alert (ATTACHED), with a work note of its own: alert-core's `BuildWorkNote` text word for word ("Duplicate

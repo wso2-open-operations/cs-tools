@@ -97,7 +97,7 @@ up() {
   psql_db -d "$DB" -c "DROP TABLE IF EXISTS sre_alert CASCADE" -c "DROP SEQUENCE IF EXISTS sre_alert_seq" \
     -c "DROP TABLE IF EXISTS alert CASCADE" -c "DROP SEQUENCE IF EXISTS alert_seq"
   for f in 0306_alert.sql 0308_alert_columns.sql 0309_alert_drop_unused_columns.sql 0309_incident_open_alert_correlation_idx.sql \
-    0310_incident_resolved_alert_correlation_idx.sql 0315_alert_pipeline.sql 0316_alert_trim_pipeline_columns.sql 100029_alert_rls.sql; do
+    0310_incident_resolved_alert_correlation_idx.sql 0315_alert_pipeline.sql 0316_alert_trim_pipeline_columns.sql 0317_alert_rename_columns.sql 100029_alert_rls.sql; do
     psql_db -d "$DB" < "entity-service/migrations/$f" 2>&1 | grep -v 'NOTICE' || true
   done
   psql_db -d "$DB" -c "GRANT USAGE ON SCHEMA public TO csm_app" -c "GRANT ALL ON ALL TABLES IN SCHEMA public TO csm_app" \

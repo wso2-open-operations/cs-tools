@@ -51,8 +51,8 @@ var storedAlertsByDeliveryQuery = `SELECT number, ` + alertFieldColumns("") + `,
 
 // insertAlertsQuery stores the alerts in one statement, each field in its own column, keyed by the ALT number
 // (alert.id is a UUID the table generates).
-const insertAlertsQuery = `INSERT INTO alert (number, source, service, environment, metric_name, severity, category, unique_identifier,
-                   tier, raw_body, received_on, delivery_id)
+const insertAlertsQuery = `INSERT INTO alert (number, source, service, environment, metric_name, severity, category, alert_identifier,
+                   tier, raw_body, gateway_received_on, delivery_id)
 SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[],
                      $9::text[], $10::bytea[], $11::timestamptz[], $12::text[])`
 
@@ -182,7 +182,7 @@ func storedAlertsByDelivery(ctx context.Context, tx pgx.Tx, deliveryID string) (
 // alertFieldColumns are an alert's fields as alert stores them, in the order alertFields scans them; prefix names the
 // table's alias, with its dot.
 func alertFieldColumns(prefix string) string {
-	cols := []string{"source", "service", "environment", "metric_name", "severity", "category", "unique_identifier"}
+	cols := []string{"source", "service", "environment", "metric_name", "severity", "category", "alert_identifier"}
 	for i, c := range cols {
 		cols[i] = prefix + c
 	}

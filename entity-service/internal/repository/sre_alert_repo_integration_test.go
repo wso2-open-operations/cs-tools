@@ -90,10 +90,9 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	if byNumber.DefaultedFields == nil || len(byNumber.DefaultedFields) != 0 {
 		t.Fatalf("Get(number) defaulted fields %v, want an empty list", byNumber.DefaultedFields)
 	}
-	// A field the source sent is a value; one it left empty is nil (null in JSON), not "". The pipeline writes no description.
-	if byNumber.Severity == nil || *byNumber.Severity != "critical" || byNumber.Description != nil || byNumber.Category != nil {
-		t.Fatalf("Get(number) severity %v category %v description %v; want critical, nil, nil",
-			byNumber.Severity, byNumber.Category, byNumber.Description)
+	// A field the source sent is a value; one it left empty is nil (null in JSON), not "".
+	if byNumber.Severity == nil || *byNumber.Severity != "critical" || byNumber.Category != nil {
+		t.Fatalf("Get(number) severity %v category %v; want critical, nil", byNumber.Severity, byNumber.Category)
 	}
 	if missing, err := repo.Get(ctx, "not-an-alert"); err != nil || missing != nil {
 		t.Fatalf("Get(not-an-alert) = %+v, %v; want nil for an unknown id", missing, err)

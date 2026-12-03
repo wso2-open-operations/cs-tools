@@ -57,7 +57,6 @@ const ALERT: BeSreAlertDetail = {
     openedOn: "2026-11-27T10:05:00Z",
   },
   uniqueIdentifier: "alarm-7",
-  description: "CPU above 90% for 5 minutes",
   defaultedFields: [],
   rawBody: '{"alarm":"cpu","value":93}',
 };

@@ -29,7 +29,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// Runs against a database with migrations 0292, 0306, 0308, 0309, 0310, 0315, 0316 and 100029 (alert) applied, and only
+// Runs against a database with migrations 0292, 0306, 0308, 0309, 0310, 0315, 0316, 0317 and 100029 (alert) applied, and only
 // when ENTITY_TEST_DATABASE_URL is set. Every row it writes is removed again.
 
 const (

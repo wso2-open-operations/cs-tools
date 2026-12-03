@@ -24181,7 +24181,7 @@ components:
           properties:
             searchQuery:
               type: string
-              description: Matches number, service, metric name, description and unique identifier (case-insensitive).
+              description: Matches number, service, metric name and alert identifier (uniqueIdentifier) (case-insensitive).
             environments:
               type: array
               items:
@@ -24311,10 +24311,6 @@ components:
           properties:
             uniqueIdentifier:
               type: string
-            description:
-              type: string
-              nullable: true
-              description: Null when the source sent none.
             defaultedFields:
               type: array
               description: The fields the payload did not carry and the default the source's transform used for each, in the order filled; empty when the payload carried them all.

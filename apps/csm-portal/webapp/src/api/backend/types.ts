@@ -4070,8 +4070,6 @@ export interface BeSreAlertDefaultedField {
 
 export interface BeSreAlertDetail extends BeSreAlert {
   uniqueIdentifier: string;
-  /** Null when the source sent none. */
-  description: string | null;
   /** The fields the payload did not carry and the default used for each, in the order filled; empty when it carried them all. */
   defaultedFields: BeSreAlertDefaultedField[];
   /** The source's request body as text, kept on every alert of a message; null when no body was stored. */

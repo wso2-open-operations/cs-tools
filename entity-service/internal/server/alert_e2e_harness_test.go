@@ -249,7 +249,7 @@ func stringAttribute(v string) sqstypes.MessageAttributeValue {
 // rows returns the alert rows of one sent message, in the order they were stored.
 func (h *alertE2E) rows(t *testing.T, s e2eSent) []e2eRow {
 	t.Helper()
-	q := `SELECT number, tier, raw_body, incident_id::text, received_on FROM alert WHERE delivery_id = $1 ORDER BY number`
+	q := `SELECT number, tier, raw_body, incident_id::text, gateway_received_on FROM alert WHERE delivery_id = $1 ORDER BY number`
 	rs, err := h.db.Query(context.Background(), q, s.deliveryID)
 	if err != nil {
 		t.Fatalf("read alert rows: %v", err)

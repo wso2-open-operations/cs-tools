@@ -110,11 +110,10 @@ type SreAlertDefaultedField struct {
 	Value string `json:"value"`
 }
 
-// SreAlertDetail is one alert with every stored field; Description is null when the source sent none.
+// SreAlertDetail is one alert with every stored field. UniqueIdentifier is the alert_identifier column.
 type SreAlertDetail struct {
 	SreAlertListItem
-	UniqueIdentifier string  `json:"uniqueIdentifier"`
-	Description      *string `json:"description"`
+	UniqueIdentifier string `json:"uniqueIdentifier"`
 	// DefaultedFields lists the fields filled with a default, in the order the transform filled them; empty when the payload carried them all.
 	DefaultedFields []SreAlertDefaultedField `json:"defaultedFields"`
 	// RawBody is the source's request body as text, kept on every alert of a message; nil when no body was stored.
