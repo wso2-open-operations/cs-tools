@@ -39,7 +39,7 @@ import {
   type CaseTabsPersistedState,
 } from "@context/case-tabs/caseTabsTypes";
 import { useCaseTabsBehavior } from "@context/case-tabs/CaseTabsBehaviorContext";
-import { pathForTab } from "@context/case-tabs/caseRoutePatterns";
+import { isCaseRouteKind, pathForTab } from "@context/case-tabs/caseRoutePatterns";
 
 // Deliberately sessionStorage, not localStorage: an open-tabs list is
 // per-browser-session working state, not something that should survive
@@ -56,7 +56,16 @@ function readPersistedState(): CaseTabsState | undefined {
     // only carries `caseId` + `kind`, not the prior session's internal ids —
     // and its concrete path is reconstructed from those two, the same way
     // `openTab` builds it for a freshly-opened tab.
-    const tabs: CaseTabState[] = parsed.tabs.map(({ caseId, kind }) => ({
+    // Tabs persisted with a kind this build no longer knows (e.g. one renamed
+    // since) are dropped rather than rebuilt into a broken path.
+    const valid = parsed.tabs.filter(
+      (t): t is CaseTabsPersistedState["tabs"][number] =>
+        typeof t === "object" &&
+        t !== null &&
+        typeof t.caseId === "string" &&
+        isCaseRouteKind(t.kind),
+    );
+    const tabs: CaseTabState[] = valid.map(({ caseId, kind }) => ({
       id: nextTabId(),
       caseId,
       kind,

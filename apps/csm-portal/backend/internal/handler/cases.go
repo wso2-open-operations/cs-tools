@@ -99,6 +99,10 @@ type entityCaseClient interface {
 	SearchAllCallRequests(ctx context.Context, body []byte) ([]byte, error)
 	PatchCallRequest(ctx context.Context, callRequestID string, body []byte) ([]byte, error)
 	CreateCaseGithubIssue(ctx context.Context, caseID string, body []byte) ([]byte, error)
+	// CreateCaseProductWorkItem calls POST /cases/{id}/product-work-items on the
+	// entity service -- the target of POST /cases/{id}/github-issues when
+	// GIT_INTERNALS_ENABLED is on (see WithGitInternals).
+	CreateCaseProductWorkItem(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	AddCaseTag(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	RemoveCaseTag(ctx context.Context, caseID, tagID string) ([]byte, error)
 	SearchTags(ctx context.Context, body []byte) ([]byte, error)
@@ -124,6 +128,10 @@ type CaseHandler struct {
 	// engineering, when non-nil, files GitHub issues from a case instead of
 	// the entity service — see WithEngineeringClient.
 	engineering engineeringGitIssueClient
+	// gitInternals, when true, sends POST /cases/{id}/github-issues to the
+	// entity service's product-work-items endpoint ahead of both other paths --
+	// see WithGitInternals.
+	gitInternals bool
 	// access backs the security-report type check in SearchCases -- see
 	// WithAccessGuard. nil fails that check closed (denied), never open:
 	// unlike UsersHandler's own optional use of this field (a display-only
@@ -2043,12 +2051,33 @@ func (h *CaseHandler) CreateCaseGithubIssue(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// All three create paths refuse the same invalid dialog choices. A body that
+	// does not decode into the request is left to the path that handles it, so one
+	// the entity forward accepted is not newly refused.
+	var early caseGitHubIssueRequest
+	if json.Unmarshal(body, &early) == nil {
+		if msg := validateGitHubIssueChoices(early.scopedToIssueType()); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+
+	if h.gitInternals {
+		h.createGitHubIssueViaProductWorkItems(w, r, user, caseID, body)
+		return
+	}
+
 	if h.engineering != nil {
 		h.createGitHubIssueViaEngineering(w, r, user, caseID, body)
 		return
 	}
 
-	result, err := h.entity.CreateCaseGithubIssue(r.Context(), caseID, body)
+	forward, msg := entityGitHubIssueRequest(body)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	result, err := h.entity.CreateCaseGithubIssue(r.Context(), caseID, forward)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity CreateCaseGithubIssue failed", "userID", user.UserID, "caseID", caseID, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to create GitHub issue.")

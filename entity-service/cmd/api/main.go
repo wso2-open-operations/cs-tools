@@ -29,12 +29,17 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/db"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/engineeringentity"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/eventbus"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/server"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
+
+// commandWorkerStopTimeout bounds how long shutdown waits for the git internals
+// write-back worker to return (same bound as the product discussion follow-up drain).
+const commandWorkerStopTimeout = 10 * time.Second
 
 func main() {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -93,6 +98,38 @@ func main() {
 			go worker.Run(githubCtx)
 			log.Printf("github outbound worker enabled (every %s)", cfg.GithubOutboundInterval)
 		}
+	}
+
+	// Git internals write-back: delivers the portal's queued actions on product discussions
+	// (comment, move to WOW, close) to GitHub through the engineering entity. Same
+	// predicate as the routes that queue them (cfg.GitInternalsServed), so with the
+	// flag off the worker does not exist.
+	// commandWorkerDone is closed when the write-back worker's Run returns; shutdown
+	// cancels stopCommands and waits for it (bounded): the call in flight is cut, but
+	// its outcome is still recorded (record runs on an uncancelled context) before the
+	// process exits. Nil when the worker does not run.
+	var commandWorkerDone chan struct{}
+	commandCtx, stopCommands := context.WithCancel(githubCtx)
+	defer stopCommands()
+	if cfg.GitInternalsServed(pool != nil) {
+		commandWorker := service.NewProductDiscussionCommandWorker(
+			repository.NewGitHubCommandRepository(repository.NewScoped(pool)),
+			engineeringentity.New(cfg.EngineeringEntityBaseURL, engineeringentity.ClientCredentialsConfig{
+				TokenURL:     cfg.EngineeringEntityTokenURL,
+				ClientID:     cfg.EngineeringEntityClientID,
+				ClientSecret: cfg.EngineeringEntityClientSecret,
+				Scopes:       cfg.EngineeringEntityScopes,
+			}),
+			cfg.GitInternalsCommandInterval,
+		)
+		commandWorkerDone = make(chan struct{})
+		go func() {
+			defer close(commandWorkerDone)
+			commandWorker.Run(commandCtx)
+		}()
+		log.Printf("git internals write-back worker enabled (every %s)", cfg.GitInternalsCommandInterval)
+	} else if cfg.GitInternalsEnabled {
+		log.Printf("WARN: GIT_INTERNALS_ENABLED=true but git internals not served (no database pool or DATA_SOURCE=servicenow)")
 	}
 
 	// CSM-native SLA engine recompute worker: removed. It used to rewrite
@@ -317,6 +354,16 @@ func main() {
 	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Fatalf("graceful shutdown failed: %v", err)
+	}
+	// Stop the git internals write-back worker and wait for its Run to return, bounded
+	// like the follow-up drain in closePublishers.
+	stopCommands()
+	if commandWorkerDone != nil {
+		select {
+		case <-commandWorkerDone:
+		case <-time.After(commandWorkerStopTimeout):
+			log.Printf("WARN: git internals write-back worker still running after %s at shutdown; stopping without it", commandWorkerStopTimeout)
+		}
 	}
 	// Closes both of the router's producers -- the shared event topic and
 	// the onboarding one.

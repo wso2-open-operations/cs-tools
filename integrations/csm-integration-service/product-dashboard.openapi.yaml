@@ -1,0 +1,651 @@
+openapi: 3.0.1
+info:
+  title: CSM Product Dashboard API
+  version: 1.0.0
+  description: >
+    The product lead dashboard reads (overview, time series and work item
+    list), published as an API of their own so that the dashboard's
+    application subscribes to them alone. The service serves them on the same
+    port as the CSM Integration Service API, and each operation here is the
+    same as in openapi.yaml. Fronted by Choreo's API Manager gateway
+    (subscription + client credentials); this service performs no inbound
+    auth of its own.
+security:
+  - oauth2ClientCredentials: []
+servers:
+  - url: "{server}:{port}/"
+    variables:
+      server:
+        default: http://localhost
+      port:
+        default: "8080"
+paths:
+  /health:
+    get:
+      summary: Health check endpoint.
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Ok
+
+  /product-dashboard/overview:
+    get:
+      summary: Product lead dashboard overview.
+      description: >
+        Postgres-backed, forwarded to the entity service verbatim, query string included. Counts, SLA standing and volume by product and priority, plus the filter options. Published as the CSM Product Dashboard API.
+      operationId: getProductDashboardOverview
+      parameters:
+        - name: products
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. A product name, or Unmapped:<owner>/<repository> for a repository with no product. Omit for all products.
+          schema:
+            type: array
+            items:
+              type: string
+        - name: priorities
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. A priority tier such as P1, or none. The tiers are data-driven, so any string is accepted and validated upstream.
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "200":
+          description: The dashboard overview.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductDashboardOverview'
+        "400":
+          description: BadRequest (invalid filter; the message names the problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream rejected this service's credentials)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: NotFound (upstream has no such resource)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (upstream unreachable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /product-dashboard/timeseries:
+    get:
+      summary: Product lead dashboard time series.
+      description: >
+        Postgres-backed, forwarded to the entity service verbatim, query string included. One point per day for each series.
+      operationId: getProductDashboardTimeseries
+      parameters:
+        - name: clock
+          in: query
+          required: false
+          description: >-
+            Required unless metric is open.
+          schema:
+            type: string
+            enum: [acknowledgement, resolution]
+        - name: days
+          in: query
+          required: false
+          description: >-
+            Window length in days, 7 to 365. Defaults to 30.
+          schema:
+            type: integer
+            minimum: 7
+            maximum: 365
+            default: 30
+        - name: metric
+          in: query
+          required: false
+          description: >-
+            What to count.
+          schema:
+            type: string
+            enum: [violated, atRisk, open]
+        - name: groupBy
+          in: query
+          required: false
+          description: >-
+            How to split the series.
+          schema:
+            type: string
+            enum: [priority, none]
+        - name: products
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. A product name, or Unmapped:<owner>/<repository> for a repository with no product. Omit for all products.
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "200":
+          description: The time series.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductDashboardTimeseries'
+        "400":
+          description: BadRequest (invalid parameter; the message names the problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream rejected this service's credentials)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: NotFound (upstream has no such resource)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (upstream unreachable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /product-dashboard/items:
+    get:
+      summary: Product lead dashboard work item list.
+      description: >
+        Postgres-backed, forwarded to the entity service verbatim, query string included. The work items behind a dashboard figure, paged.
+      operationId: getProductDashboardItems
+      parameters:
+        - name: bucket
+          in: query
+          required: false
+          description: >-
+            Which items to list. violated, atRisk, onTrack, paused, finished and none each need clock; productSide, attention and untracked do not.
+          schema:
+            type: string
+            enum: [violated, atRisk, onTrack, paused, finished, none, productSide, attention, untracked]
+        - name: clock
+          in: query
+          required: false
+          description: >-
+            The clock a bucket refers to; required for the SLA buckets.
+          schema:
+            type: string
+            enum: [acknowledgement, resolution]
+        - name: products
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. A product name, or Unmapped:<owner>/<repository> for a repository with no product. Omit for all products.
+          schema:
+            type: array
+            items:
+              type: string
+        - name: priorities
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. A priority tier such as P1, or none. The tiers are data-driven, so any string is accepted and validated upstream.
+          schema:
+            type: array
+            items:
+              type: string
+        - name: statuses
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. Discussion status values to keep (e.g. OPEN, WAITING_ON_CS). An unknown value is rejected upstream with a 400.
+          schema:
+            type: array
+            items:
+              type: string
+        - name: acknowledgementBuckets
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. Acknowledgement bucket names to keep.
+          schema:
+            type: array
+            items:
+              type: string
+        - name: resolutionBuckets
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: >-
+            Repeatable. Resolution bucket names to keep.
+          schema:
+            type: array
+            items:
+              type: string
+        - name: q
+          in: query
+          required: false
+          description: >-
+            Free-text search over the item title and number.
+          schema:
+            type: string
+        - name: sort
+          in: query
+          required: false
+          description: >-
+            Sort key. Defaults to slaPercentage.
+          schema:
+            type: string
+            enum: [slaPercentage, acknowledgementPercentage, resolutionPercentage, created, updated]
+            default: slaPercentage
+        - name: order
+          in: query
+          required: false
+          description: >-
+            Sort order. Defaults to desc.
+          schema:
+            type: string
+            enum: [desc, asc]
+            default: desc
+        - name: limit
+          in: query
+          required: false
+          description: >-
+            Page size, at most 100. Defaults to 20.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          required: false
+          description: >-
+            Number of items to skip.
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of work items.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductDashboardItems'
+        "400":
+          description: BadRequest (invalid parameter; the message names the problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream rejected this service's credentials)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: NotFound (upstream has no such resource)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (upstream unreachable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    oauth2ClientCredentials:
+      type: oauth2
+      flows:
+        clientCredentials:
+          # Placeholder — fill in with the actual token endpoint for this service's
+          # Choreo-managed API once it's provisioned. Not a real/guessed URL.
+          tokenUrl: "<token_url>"
+          scopes: {}
+
+  schemas:
+    ProductDashboardSlaCounts:
+      type: object
+      properties:
+        violated: {type: integer}
+        atRisk: {type: integer}
+        onTrack: {type: integer}
+        paused: {type: integer}
+        finished: {type: integer}
+        none: {type: integer}
+      required: [violated, atRisk, onTrack, paused, finished, none]
+
+    ProductDashboardSlaCountsPair:
+      type: object
+      properties:
+        acknowledgement:
+          $ref: '#/components/schemas/ProductDashboardSlaCounts'
+        resolution:
+          $ref: '#/components/schemas/ProductDashboardSlaCounts'
+      required: [acknowledgement, resolution]
+
+    ProductDashboardStat:
+      type: object
+      properties:
+        n: {type: integer}
+        delta: {type: integer}
+        spark:
+          type: array
+          description: Sixteen counts, oldest first.
+          items: {type: integer}
+      required: [n, delta, spark]
+
+    ProductDashboardStatPair:
+      type: object
+      properties:
+        acknowledgement:
+          $ref: '#/components/schemas/ProductDashboardStat'
+        resolution:
+          $ref: '#/components/schemas/ProductDashboardStat'
+      required: [acknowledgement, resolution]
+
+    ProductDashboardProductRef:
+      type: object
+      properties:
+        productName:
+          type: string
+          nullable: true
+        owner: {type: string}
+        repository: {type: string}
+      required: [productName, owner, repository]
+
+    ProductDashboardPriorityTarget:
+      type: object
+      nullable: true
+      properties:
+        budgetSeconds: {type: integer}
+        schedule: {type: string}
+      required: [budgetSeconds, schedule]
+
+    ProductDashboardOverview:
+      type: object
+      properties:
+        generatedOn: {type: string, format: date-time}
+        filters:
+          type: object
+          properties:
+            products:
+              type: array
+              items: {type: string}
+            priorities:
+              type: array
+              items: {type: string}
+          required: [products, priorities]
+        options:
+          type: object
+          properties:
+            products:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProductDashboardProductRef'
+            priorities:
+              type: array
+              items:
+                type: object
+                properties:
+                  priority:
+                    type: string
+                    description: A data-driven tier such as P1; not an enumeration.
+                  acknowledgement:
+                    $ref: '#/components/schemas/ProductDashboardPriorityTarget'
+                  resolution:
+                    $ref: '#/components/schemas/ProductDashboardPriorityTarget'
+                required: [priority, acknowledgement, resolution]
+            statuses:
+              type: array
+              items:
+                type: object
+                properties:
+                  status: {type: string}
+                  waitsOn: {type: string}
+                required: [status, waitsOn]
+          required: [products, priorities, statuses]
+        hero:
+          type: object
+          properties:
+            violated:
+              $ref: '#/components/schemas/ProductDashboardStatPair'
+            atRisk:
+              $ref: '#/components/schemas/ProductDashboardStatPair'
+            productSide:
+              $ref: '#/components/schemas/ProductDashboardStat'
+          required: [violated, atRisk, productSide]
+        open: {type: integer}
+        byProduct:
+          type: array
+          items:
+            type: object
+            properties:
+              productName:
+                type: string
+                nullable: true
+              owner: {type: string}
+              repository: {type: string}
+              open: {type: integer}
+              sla:
+                $ref: '#/components/schemas/ProductDashboardSlaCountsPair'
+              worst: {type: boolean}
+            required: [productName, owner, repository, open, sla, worst]
+        byPriority:
+          type: array
+          items:
+            type: object
+            properties:
+              priority:
+                type: string
+                nullable: true
+              open: {type: integer}
+              sla:
+                $ref: '#/components/schemas/ProductDashboardSlaCountsPair'
+            required: [priority, open, sla]
+        volume:
+          type: array
+          items:
+            type: object
+            properties:
+              productName:
+                type: string
+                nullable: true
+              owner: {type: string}
+              repository: {type: string}
+              total: {type: integer}
+              weeks:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    weekStart: {type: string, format: date}
+                    total: {type: integer}
+                    byPriority:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          priority:
+                            type: string
+                            nullable: true
+                          n: {type: integer}
+                        required: [priority, n]
+                  required: [weekStart, total, byPriority]
+            required: [productName, owner, repository, total, weeks]
+      required: [generatedOn, filters, options, hero, open, byProduct, byPriority, volume]
+
+    ProductDashboardTimeseries:
+      type: object
+      properties:
+        days: {type: integer}
+        metric: {type: string}
+        groupBy: {type: string}
+        clock:
+          type: string
+          nullable: true
+          description: Null when metric=open is asked without a clock.
+        dates:
+          type: array
+          items: {type: string}
+        series:
+          type: array
+          items:
+            type: object
+            properties:
+              key: {type: string}
+              label: {type: string}
+              points:
+                type: array
+                items: {type: integer}
+            required: [key, label, points]
+      required: [days, metric, groupBy, clock, dates, series]
+
+    ProductDashboardSla:
+      type: object
+      properties:
+        state:
+          type: string
+          enum: [NONE, OK, AT_RISK, PAUSED, MET, BREACHED]
+        budgetSeconds: {type: integer}
+        consumedSeconds: {type: integer}
+        remainingSeconds: {type: integer}
+        percentage: {type: number}
+        running: {type: boolean}
+        priority: {type: string, nullable: true}
+        policyName: {type: string, nullable: true}
+        schedule: {type: string, nullable: true}
+        startOn: {type: string, format: date-time, nullable: true}
+        endOn: {type: string, format: date-time, nullable: true}
+        pausedSince: {type: string, format: date-time, nullable: true}
+      required: [state, budgetSeconds, consumedSeconds, remainingSeconds, percentage, running, priority, policyName, schedule, startOn, endOn, pausedSince]
+
+    ProductDashboardClockStanding:
+      type: object
+      properties:
+        bucket: {type: string}
+        sla:
+          $ref: '#/components/schemas/ProductDashboardSla'
+      required: [bucket, sla]
+
+    ProductDashboardItem:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        number:
+          type: string
+          description: The work item number, e.g. PD0000123.
+        title: {type: string}
+        productName: {type: string, nullable: true}
+        owner: {type: string}
+        repository: {type: string}
+        issueNumber: {type: integer}
+        htmlUrl: {type: string, nullable: true}
+        status:
+          type: string
+          description: >-
+            The discussion's effective state, e.g. OPEN, REOPENED, IN_PROGRESS,
+            WAITING_ON_PRODUCT_TEAM, WAITING_ON_CS or OTHER. An open set, not an enumeration.
+        boardStatusRaw: {type: string, nullable: true}
+        waitsOn: {type: string}
+        priority:
+          type: string
+          nullable: true
+          description: A data-driven tier such as P1; not an enumeration.
+        openedOn: {type: string, format: date-time}
+        updatedOn: {type: string, format: date-time, nullable: true}
+        acknowledgement:
+          $ref: '#/components/schemas/ProductDashboardClockStanding'
+        resolution:
+          $ref: '#/components/schemas/ProductDashboardClockStanding'
+      required: [id, number, title, productName, owner, repository, issueNumber, htmlUrl, status, boardStatusRaw, waitsOn, priority, openedOn, updatedOn, acknowledgement, resolution]
+
+    ProductDashboardItems:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductDashboardItem'
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+      required: [items, total, limit, offset]
+
+    ErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string

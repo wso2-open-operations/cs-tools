@@ -111,7 +111,8 @@ export type BeCaseType =
   | "service_request"
   | "security_report_analysis"
   | "announcement"
-  | "engagement";
+  | "engagement"
+  | "product_discussion";
 
 export type BeCaseState =
   | "open"
@@ -2448,12 +2449,24 @@ export interface BeCreateCaseGithubIssuePayload {
   regression?: boolean;
   /** When true: appends "Hotfix Required : Yes" to the issue body. */
   hotFixRequired?: boolean;
-  /** Issue-type label to apply on GitHub (e.g. "Type/Patch", "Type/Incident"). */
+  /** Issue-type label to apply on GitHub: "Type/Patch", "Type/Discussion" or "Type/Feature". */
   issueTypeLabel?: string;
-  /** Priority label for Discussion: Priority/Critical(P1), Priority/High(P2), or Priority/Medium(P3). */
+  /** Priority label for Discussion: Priority/Immediate(P0), Priority/High(P1), Priority/Medium(P2) or Priority/Low(P3). */
   priorityLevel?: string;
-  /** Project onboarding status is In-Progress. Adds Onboarding/affected. */
+  /** Why the issue is P0, P1 or P2 (free text). Written to the issue body. */
+  priorityJustification?: string;
+  /** Steps to reproduce, written to the issue body. */
+  reproducingSteps?: string;
+  /** Why a hotfix is required (one of the dialog's fixed options). Sent only with hotFixRequired. */
+  hotFixReason?: string;
+  /** Related internal issue links or numbers, written to the issue body. */
+  relatedInternalIssues?: string;
+  /** Project onboarding status is In-Progress. Adds Affected/Onboarding. */
   onboardingInProgress?: boolean;
+  /** Feature Request: business use case, written to the issue body. */
+  businessUseCase?: string;
+  /** Feature Request: related Git issue links or numbers, written to the issue body. */
+  relatedGitIssues?: string;
 }
 
 /** `POST /cases/{id}/github-issues` response. */
@@ -2467,6 +2480,10 @@ export interface BeCreateCaseGithubIssueResponse {
     /** Repo the issue was created in. */
     repo: string;
   };
+  /** Present only with GIT_INTERNALS_ENABLED=true. */
+  kind?: "PRODUCT_DISCUSSION" | "UNTRACKED_PATCH";
+  /** The registered product discussion; null for an untracked patch. Present only with GIT_INTERNALS_ENABLED=true. */
+  workItem?: { id: string; number: string } | null;
 }
 
 /** `GET /products/github-repo` — the repository an issue for this product is filed in. */
@@ -4693,6 +4710,7 @@ export type BeWidgetResourceType =
   | "case_feedback"
   | "plg_organization"
   | "plg_registration"
+  | "product_discussion"
   | "mttr";
 
 /**
