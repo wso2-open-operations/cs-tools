@@ -262,6 +262,14 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
     no longer due; they stay valid to record, as older rows carry them. The task copies the
     CRE rota admins on each notice.
 
+## Announcements never name their author
+
+An announcement's `createdBy`, and the `createdBy` of every comment (update) on one, is
+`domain.SystemUserReference()` (`email: "system"`, `name: "System"`, null id) on `GET /cases/{id}`,
+case search, the announcement registry, and comment search/create, for both portals. The real person is still
+stored in `work_item.created_by` / `comment.created_by`; only the response hides it. A new read path
+that returns an announcement's or its comment's author must do the same.
+
 ## Audit log maintenance
 
 Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_audit_log` (one row per changed field, one partition per UTC month) and `audit_config` (the tables that are audited). A table is audited only after `register_audit()` is called for it, normally in the migration that creates it.

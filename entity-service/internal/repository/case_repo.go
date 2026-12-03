@@ -2052,6 +2052,10 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	if cv.CreatedBy != nil {
 		cv.CreatedBy.IsInternal = creatorInternal
 	}
+	// An announcement never names its real creator (see SystemUserReference).
+	if caseType != nil && strings.EqualFold(*caseType, "ANNOUNCEMENT") {
+		cv.CreatedBy = domain.SystemUserReference()
+	}
 	if aeID != nil {
 		aName := ""
 		if aeName != nil {
@@ -2339,13 +2343,16 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 			  AND $5::timestamptz IS NULL AND updated_on <= NOW()
 			  AND EXISTS (SELECT 1 FROM created)
 		)
-		SELECT id, work_item_id, type, content, created_by, created_on FROM created`
+		SELECT cr.id, cr.work_item_id, cr.type, cr.content, cr.created_by, cr.created_on,
+		       EXISTS (SELECT 1 FROM work_item aw WHERE aw.id = cr.work_item_id AND aw.type = 'ANNOUNCEMENT')
+		FROM created cr`
 
 	var c domain.CaseComment
 	var typeRaw, createdByEmail string
+	var onAnnouncement bool
 	err := r.db.QueryRow(ctx, query,
 		req.CreatedBy, typeEnum, req.CaseID, req.Content, createdOn,
-	).Scan(&c.ID, &c.CaseID, &typeRaw, &c.Content, &createdByEmail, &c.CreatedOn)
+	).Scan(&c.ID, &c.CaseID, &typeRaw, &c.Content, &createdByEmail, &c.CreatedOn, &onAnnouncement)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CaseComment{}, &apierror.NotFoundError{Msg: "case not found"}
 	}
@@ -2358,6 +2365,10 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 	// UUID FK, so the reference carries no id here, matching this file's
 	// other email-only CreatedBy references (e.g. SearchCaseView.CreatedBy).
 	c.CreatedBy = domain.NewUserReference("", createdByEmail, "")
+	// A comment on an announcement never names its real author (see SystemUserReference).
+	if onAnnouncement {
+		c.CreatedBy = domain.SystemUserReference()
+	}
 	return c, nil
 }
 
@@ -2388,7 +2399,8 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 	dataQuery := fmt.Sprintf(`
 		SELECT cc.id, cc.work_item_id, cc.type, cc.content, cc.created_by, cc.created_on,
 		       u.id, COALESCE(u.name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')),
-		       COALESCE(u.user_type::text, '') = 'INTERNAL'
+		       COALESCE(u.user_type::text, '') = 'INTERNAL',
+		       EXISTS (SELECT 1 FROM work_item aw WHERE aw.id = cc.work_item_id AND aw.type = 'ANNOUNCEMENT')
 		FROM comment cc
 		`+userByEmailJoin("u", "cc.created_by")+`
 		WHERE cc.work_item_id = $1%s
@@ -2421,10 +2433,10 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 			var c domain.CaseComment
 			var typeRaw, authorEmail string
 			var authorID, authorName *string
-			var authorInternal bool
+			var authorInternal, onAnnouncement bool
 			if err := rows.Scan(
 				&c.ID, &c.CaseID, &typeRaw, &c.Content, &authorEmail, &c.CreatedOn,
-				&authorID, &authorName, &authorInternal,
+				&authorID, &authorName, &authorInternal, &onAnnouncement,
 			); err != nil {
 				return fmt.Errorf("scan case comment: %w", err)
 			}
@@ -2441,6 +2453,10 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 			}
 			if c.CreatedBy != nil {
 				c.CreatedBy.IsInternal = authorInternal
+			}
+			// A comment on an announcement never names its real author (see SystemUserReference).
+			if onAnnouncement {
+				c.CreatedBy = domain.SystemUserReference()
 			}
 			result = append(result, c)
 		}
@@ -4102,6 +4118,10 @@ func (r *caseRepo) SearchCases(ctx context.Context, req domain.SearchCasesReques
 			// The search projection carries only the creator's email, no id or
 			// display name, so the canonical reference keeps a null id.
 			cv.CreatedBy = domain.NewUserReference("", creatorEmail, "")
+			// An announcement never names its real creator (see SystemUserReference).
+			if strings.EqualFold(caseType, "ANNOUNCEMENT") {
+				cv.CreatedBy = domain.SystemUserReference()
+			}
 			if aeID != nil {
 				cv.AssignedEngineer = domain.NewUserReference(*aeID, stringOrEmpty(aeEmail), stringOrEmpty(aeName))
 			}

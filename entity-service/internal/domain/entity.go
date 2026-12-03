@@ -3211,6 +3211,19 @@ func NewUserReference(id, email, name string) *UserReference {
 	return ref
 }
 
+// SystemUserReference is the author an announcement and every update posted on
+// one show: the literal "system", never the real person. An announcement is
+// published by the platform on behalf of WSO2, so naming the CSM who typed it
+// would put a staff member's name and email in front of customers. The email is
+// the "system" sentinel both portal backends already read as the platform's own
+// automation account. IsInternal stays false and ID null: there is no user row.
+func SystemUserReference() *UserReference {
+	return &UserReference{Email: SystemAuthorLabel, Name: "System"}
+}
+
+// SystemAuthorLabel is the sentinel email of SystemUserReference.
+const SystemAuthorLabel = "system"
+
 // DeployedProductRef is a compact reference to a deployed product with a
 // computed display name combining the product name and version, plus the
 // product catalogue entry that instance was deployed from.

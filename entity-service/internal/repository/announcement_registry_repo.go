@@ -131,9 +131,8 @@ func (r *announcementRegistryRepo) SearchAnnouncementCases(ctx context.Context, 
 		}
 		cv.CreatedOn = createdAt.UTC().Format(time.RFC3339)
 		cv.UpdatedOn = updatedAt.UTC().Format(time.RFC3339)
-		// Same as SearchCases: the projection carries only the creator's
-		// email, so the reference keeps a null id and empty name.
-		cv.CreatedBy = domain.NewUserReference("", creatorEmail, "")
+		// An announcement never names its real creator (see SystemUserReference).
+		cv.CreatedBy = domain.SystemUserReference()
 		if projID != nil {
 			cv.Project = &domain.EntityRef{ID: *projID, Name: stringOrEmpty(projName)}
 		}
