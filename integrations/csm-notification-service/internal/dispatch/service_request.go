@@ -173,11 +173,20 @@ func (d *Dispatcher) srAudience(ctx context.Context, t events.Type, ref events.S
 // SRE team's SRE_EVENTS_WEBHOOK "comments" space. Deliberately no fallback to
 // the SR space, so comments never mix back in with the SR cards; a team with
 // no comments space gets no comment alerts (logged at info, ids only).
+//
+// A named SRE team with no key -- its group has no team row, so it cannot be
+// listed in SRE_EVENTS_WEBHOOK -- is logged at warning instead: unlike a team
+// simply not onboarded, that needs fixing in the data.
 func (d *Dispatcher) srCommentsAudience(ctx context.Context, ref events.SRRef) (string, bool) {
 	key := strings.TrimSpace(ref.SRETeamKey)
 	if key == "" {
-		slog.InfoContext(ctx, "dispatch: SR has no SRE team key, no customer comment chat alert",
-			"caseId", ref.CaseID, "number", ref.Number, "sreTeamId", ref.SRETeamID)
+		if strings.TrimSpace(ref.SRETeamName) != "" {
+			slog.WarnContext(ctx, "dispatch: SRE team has no team key (no team row for its group), customer comment chat alert skipped",
+				"caseId", ref.CaseID, "number", ref.Number, "sreTeamId", ref.SRETeamID)
+		} else {
+			slog.InfoContext(ctx, "dispatch: SR has no SRE team, no customer comment chat alert",
+				"caseId", ref.CaseID, "number", ref.Number)
+		}
 		return "", false
 	}
 	audience := notifications.SRCommentsAudience(key)

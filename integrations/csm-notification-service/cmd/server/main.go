@@ -1888,19 +1888,21 @@ func parseSREventsWebhook(raw string) []notifications.GoogleChatAudienceSpace {
 	for _, e := range entries {
 		seen[strings.ToLower(strings.TrimSpace(e.key))]++
 	}
+	// Skips log the entry's index, never its key: a misplaced webhook URL
+	// would sit in the key.
 	var spaces []notifications.GoogleChatAudienceSpace
-	for _, e := range entries {
+	for i, e := range entries {
 		norm := strings.ToLower(strings.TrimSpace(e.key))
 		sr, comments := strings.TrimSpace(e.hooks.SR), strings.TrimSpace(e.hooks.Comments)
 		switch {
 		case norm == "":
-			slog.Error("SRE_EVENTS_WEBHOOK entry has an empty team key and will be skipped")
+			slog.Error("SRE_EVENTS_WEBHOOK entry has an empty team key and will be skipped", "index", i)
 			continue
 		case seen[norm] > 1:
-			slog.Error("SRE_EVENTS_WEBHOOK team key is listed more than once and will be skipped", "teamKey", norm)
+			slog.Error("SRE_EVENTS_WEBHOOK team key is listed more than once and will be skipped", "index", i)
 			continue
 		case sr == "" && comments == "":
-			slog.Error("SRE_EVENTS_WEBHOOK entry has neither an sr nor a comments webhook URL and will be skipped", "teamKey", norm)
+			slog.Error("SRE_EVENTS_WEBHOOK entry has neither an sr nor a comments webhook URL and will be skipped", "index", i)
 			continue
 		}
 		if sr != "" {
