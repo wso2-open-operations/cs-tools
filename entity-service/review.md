@@ -176,4 +176,4 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A table rename or move in a 4-digit migration keeps every RLS-track (`1NNNNN`) file that names the old table working on a
       fresh database (phase 2 runs after every 4-digit file, so it finds only the new name) and re-makes anything keyed
       by the table's name, such as its `audit_config` exclusion; moving the alert pipeline off `sre_alert` needed both
-      (0315 deletes 100029_sre_alert_rls and excludes `alert` from the audit log).
+      (100029_sre_alert_rls was removed, and 0315 excludes `alert` from the audit log).

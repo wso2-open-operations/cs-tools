@@ -61,12 +61,10 @@ const sreAlertListColumns = `a.id, a.number, coalesce(a.source, ''), coalesce(a.
 coalesce(a.metric_name, ''), a.severity, a.category, a.tier, a.received_on, a.created_on,
 i.id::text, w.number, w.subject, i.state::text, i.priority::text, i.impact::text, i.urgency::text, i.opened_on`
 
-// sreAlertRows is alert's readable rows in the columns the queries below use: the ALT number is both id and number,
-// and raw_body is the message's body, kept on its first row only. Error rows, messages that could not be read, are left out.
+// sreAlertRows is alert's rows in the columns the queries below use: the ALT number is both id and number.
 const sreAlertRows = `(SELECT s.number AS id, s.number, s.source, s.service, s.environment, s.metric_name, s.severity, s.category,
-s.unique_identifier, s.description, s.assignment_group, s.tier, s.received_on, s.created_on, s.incident_id,
-coalesce(s.raw_body, (SELECT f.raw_body FROM alert f WHERE f.message_id = s.message_id AND f.message_index = 0)) AS raw_body
-FROM alert s WHERE s.status <> 'ERROR')`
+s.unique_identifier, s.description, s.tier, s.received_on, s.created_on, s.incident_id, s.raw_body
+FROM alert s)`
 
 // sreAlertFrom joins each alert to its incident (alert.incident_id) and the incident's work item, which holds its number and subject.
 const sreAlertFrom = ` FROM ` + sreAlertRows + ` a LEFT JOIN incident i ON i.id = a.incident_id LEFT JOIN work_item w ON w.id = a.incident_id`
@@ -192,9 +190,9 @@ func (r *sreAlertRepository) Get(ctx context.Context, idOrNumber string) (*domai
 	var d domain.SreAlertDetail
 	var inc sreAlertIncidentCols
 	var raw []byte
-	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.Description, &d.AssignmentGroup, &raw)
+	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.UniqueIdentifier, &d.Description, &raw)
 	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.unique_identifier, ''), a.description,
-a.assignment_group, a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
+a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

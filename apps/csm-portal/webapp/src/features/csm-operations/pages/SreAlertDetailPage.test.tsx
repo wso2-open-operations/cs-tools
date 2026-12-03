@@ -58,7 +58,6 @@ const ALERT: BeSreAlertDetail = {
   },
   uniqueIdentifier: "alarm-7",
   description: "CPU above 90% for 5 minutes",
-  assignmentGroup: "",
   defaultedFields: [],
   rawBody: '{"alarm":"cpu","value":93}',
 };
@@ -195,9 +194,8 @@ describe("SreAlertDetailPage", () => {
     expect(overview.getByText("alarm-7")).toBeInTheDocument();
     expect(overview.getByText("Received on")).toBeInTheDocument();
     expect(overview.getByText("Created on")).toBeInTheDocument();
-    // The assignment group is empty.
-    expect(overview.getByText("Assignment group").nextElementSibling).toHaveTextContent("—");
-    // The gateway route, source topic and account, and the queue message id and index are not stored, so not shown.
+    // The gateway route, assignment group, source topic and account, and the queue message id are not stored, so not shown.
+    expect(screen.queryByText("Assignment group")).not.toBeInTheDocument();
     expect(screen.queryByText("Route")).not.toBeInTheDocument();
     expect(screen.queryByText("Message ID")).not.toBeInTheDocument();
   });
@@ -268,7 +266,7 @@ describe("SreAlertDetailPage", () => {
     mockAlert({ data: { ...ALERT, rawBody: null } });
     renderPage();
     expect(screen.queryByTestId("sre-alert-raw-payload")).not.toBeInTheDocument();
-    expect(screen.getByText("Only the first alert of a message keeps its payload.")).toBeInTheDocument();
+    expect(screen.getByText("No payload was stored for this alert.")).toBeInTheDocument();
   });
 
   it("goes Back to the filtered list it came from, with that page's state", async () => {

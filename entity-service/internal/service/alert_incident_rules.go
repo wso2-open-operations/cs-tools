@@ -25,6 +25,7 @@ package service
 import (
 	"fmt"
 	"html"
+	"net/url"
 	"strings"
 	"time"
 
@@ -127,71 +128,47 @@ func alertCorrelationTag(fingerprint string, firstSeen time.Time) string {
 	return fmt.Sprintf("%s%d]", alertTagPrefix(fingerprint), firstSeen.UnixMilli())
 }
 
-// alertNoteRawPayloadLimit caps the raw payload in the creation note; the full body stays on the alert's page.
-const alertNoteRawPayloadLimit = 4000
-
-// alertCreationNote is the work note an incident is created with: the alert id and its fields as an HTML table. An
-// incident linked to a recently resolved one (parentID) says so first.
-func alertCreationNote(alertID string, a model.Alert, parentID string) string {
-	fields := [][2]string{
-		{"service", a.Service},
-		{"metric_name", a.MetricName},
-		{"severity", a.Severity},
-		{"category", a.Category},
-		{"environment", a.Environment},
-		{"source", a.Source},
-		{"unique_identifier", a.UniqueIdentifier},
-		{"raw_payload", truncateRunes(a.RawPayload, alertNoteRawPayloadLimit)},
-	}
-	var b strings.Builder
-	b.WriteString(`<table style='border:1px solid #dcdcdc; border-collapse:collapse; width:100%; font-family:Arial, sans-serif; font-size:13px;'>`)
-	for _, f := range fields {
-		fmt.Fprintf(&b, `<tr><td style='background:#f5f5f5; font-weight:bold; width:30%%; padding:8px; border:1px solid #dcdcdc;'>%s</td>`+
-			`<td style='padding:8px; border:1px solid #dcdcdc;'>%s</td></tr>`,
-			html.EscapeString(f[0]), html.EscapeString(f[1]))
-	}
-	b.WriteString(`</table>`)
-	related := ""
+// alertCreationNote is the work note an incident is created with, in the shape of the duplicate note: the alert, linked to
+// its portal page, with its metric and source. An incident linked to a recently resolved one (parentID) says so after.
+func alertCreationNote(links alertLinks, alertID string, a model.Alert, parentID string) string {
+	note := fmt.Sprintf("New alert received.<br>Alert: %s<br>Metric: %s<br>Source: %s",
+		alertLink(links, alertID), html.EscapeString(alertOrNA(a.MetricName)), html.EscapeString(alertOrNA(a.Source)))
 	if parentID != "" {
-		related = "<p>The alert fired again soon after its previous incident was resolved; that incident is linked as the parent.</p>"
+		note += "<br>The alert fired again soon after its previous incident was resolved; that incident is linked as the parent."
 	}
-	return fmt.Sprintf("<p>Incident auto-created from Alert: %s</p>%s%s", html.EscapeString(alertID), related, b.String())
+	return note
 }
 
-// alertRollupNote is the work note for the alerts attached to an incident since its last note. One alert gets
-// alert-core's note word for word (model.BuildWorkNote: "Duplicate" for a firing alert, "OK" for a resolving one);
-// several get one note with their counts, when they arrived, and the newest one's alert, metric and source.
-func alertRollupNote(s domain.AlertNoteSummary, latest model.Alert) string {
-	metric, source := alertOrNA(latest.MetricName), alertOrNA(latest.Source)
-	if s.Firing+s.Resolving == 1 {
-		kind := "Duplicate"
-		if s.Resolving == 1 {
-			kind = "OK"
-		}
-		return fmt.Sprintf("%s alert received.<br>Alert: %s<br>Metric: %s<br>Source: %s",
-			kind, html.EscapeString(s.LatestID), html.EscapeString(metric), html.EscapeString(source))
+// alertPortalPath is where the CSM portal shows an alert (its SreAlertDetailPage route).
+const alertPortalPath = "/operations/alerts/"
+
+// alertLinks is how a work note links an alert id to its portal page: under baseURL, or by the portal path alone when
+// there is none and relative is set (the notes are read in the portal only).
+type alertLinks struct {
+	baseURL  string
+	relative bool
+}
+
+// alertLink is the alert id as a link to its page in the CSM portal; with neither a portal URL nor relative links, the
+// id as text, since a relative link mirrored to ServiceNow would open a ServiceNow path.
+func alertLink(links alertLinks, alertID string) string {
+	base := strings.TrimRight(strings.TrimSpace(links.baseURL), "/")
+	if alertID == "" || (base == "" && !links.relative) {
+		return html.EscapeString(alertID)
 	}
-	var lines []string
-	switch {
-	case s.Firing == 1:
-		lines = append(lines, "<b>Duplicate alert received.</b>")
-	case s.Firing > 1:
-		lines = append(lines, fmt.Sprintf("<b>%d duplicate alerts received.</b>", s.Firing))
+	href := base + alertPortalPath + url.PathEscape(alertID)
+	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(href), html.EscapeString(alertID))
+}
+
+// alertRepeatNote is the work note an alert adds to the open incident it joined, alert-core's note word for word
+// (model.BuildWorkNote: "Duplicate" for a firing alert, "OK" for a resolving one) with the alert id linked.
+func alertRepeatNote(links alertLinks, alertID string, a model.Alert, resolving bool) string {
+	kind := "Duplicate"
+	if resolving {
+		kind = "OK"
 	}
-	switch {
-	case s.Resolving == 1:
-		lines = append(lines, "<b>OK alert received.</b>")
-	case s.Resolving > 1:
-		lines = append(lines, fmt.Sprintf("<b>%d OK alerts received.</b>", s.Resolving))
-	}
-	const layout = "2006-01-02 15:04:05 MST"
-	lines = append(lines,
-		"First: "+s.FirstSeen.UTC().Format(layout),
-		"Last: "+s.LastSeen.UTC().Format(layout),
-		"Latest alert: "+html.EscapeString(s.LatestID),
-		"Metric: "+html.EscapeString(metric),
-		"Source: "+html.EscapeString(source))
-	return strings.Join(lines, "<br>")
+	return fmt.Sprintf("%s alert received.<br>Alert: %s<br>Metric: %s<br>Source: %s", kind, alertLink(links, alertID),
+		html.EscapeString(alertOrNA(a.MetricName)), html.EscapeString(alertOrNA(a.Source)))
 }
 
 // alertOrNA is alert-core's firstNonEmpty(v, "N/A").

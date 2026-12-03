@@ -7,8 +7,8 @@
 #   - alert-localstack: AWS SQS (the AWS gateways' queues);
 #   - alert-sqledge + alert-servicebus: the Azure Service Bus emulator and the SQL Edge it stores in. Both start only
 #     with ACCEPT_EULA=Y, which accepts Microsoft's license terms for local use;
-#   - alert-entity-service: the entity-service build under test, alerts only, against csm_alert_e2e and the base
-#     stack's Kafka (alert-events-e2e). The base stack's own entity-service is not touched.
+#   - alert-entity-service: the entity-service build under test, alerts only, against csm_alert_e2e (and the base
+#     stack's Kafka, for incident.created). The base stack's own entity-service is not touched.
 services:
   alert-localstack:
     image: localstack/localstack:3.8.1
@@ -41,8 +41,8 @@ services:
   alert-entity-service:
     image: alpine:3.20
     command: ["/app/entity-service"]
-    # A graceful stop takes about 12 s (queue long polls, the consumers leaving their group). Killed sooner, the
-    # alert.created consumers never leave the group, and the next start waits ~60 s for their sessions to expire.
+    # A graceful stop finishes the messages in flight (stored and decided) after the queue long polls return; killed
+    # sooner, those messages are delivered again.
     stop_grace_period: 30s
     environment:
       SERVER_PORT: "8080"
@@ -71,17 +71,15 @@ services:
       ALERT_PROCESSOR_CALLER_ID: ${ALERT_E2E_CALLER_ID:-}
       ALERT_SQS_PRIORITY_QUEUE_URLS: http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-priority-e2e
       ALERT_SQS_STANDARD_QUEUE_URLS: http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-standard-e2e
+      # Required with SQS queues; alert-e2e.sh creates it before the service starts.
+      ALERT_SQS_DEAD_LETTER_QUEUE_URL: http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-dlq-e2e
       ALERT_SQS_ACCESS_KEY_ID: test
       ALERT_SQS_SECRET_ACCESS_KEY: test
       AWS_ENDPOINT_URL: http://alert-localstack:4566
       ALERT_SERVICEBUS_CONNECTION_STRING: Endpoint=sb://alert-servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;
       ALERT_SERVICEBUS_PRIORITY_QUEUES: alert-priority-e2e
       ALERT_SERVICEBUS_STANDARD_QUEUES: alert-standard-e2e
-      ALERT_EVENT_HUB_TOPIC: alert-events-e2e
-      ALERT_PROCESSOR_CONSUMER_GROUP: alert-e2e-${ALERT_E2E_RUN:-local}
-      ALERT_SWEEP_INTERVAL: 5s
       ALERT_RELATED_INCIDENT_WINDOW: ${ALERT_E2E_RELATED_WINDOW:-60s}
-      ALERT_WORK_NOTE_ROLLUP_INTERVAL: ${ALERT_E2E_ROLLUP_INTERVAL:-15s}
       # Site24x7 reads the service from its tags only with a TagList; the samples tag it (internal/alertsource/testdata/samples).
       SITE24X7_ALERT_CONFIG: '{"TagList":{"Service":"Service","Category":"Category","Environment":"Environment"}}'
     volumes:
