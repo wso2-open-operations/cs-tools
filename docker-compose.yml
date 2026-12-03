@@ -322,9 +322,6 @@ services:
       # token. Both of those reads are internal-staff-only, so without it every rung resolves to
       # nobody and the ladder silently reaches no one.
       M2M_CLIENT_IDS: csm-integration-service-dev-client,csm-notification-service-dev-client
-      # Token roles that may edit the product catalogue. The
-      # same value as csm-portal-backend's; sign in to mock-oidc with this group.
-      AUTH_PRODUCT_CATALOG_MANAGER_ROLES: cs_product_catalog_manager
       # CSM_PORTAL_BACKEND_CLIENT_ID / CSM_PORTAL_USER_DOMAIN are deliberately NOT set. They make the
       # CSM BFF unrestricted for any user whose email is in that domain (and refuse everyone else),
       # but this stack's staff and customer personas share example.com, so the domain cannot tell them

@@ -335,8 +335,8 @@ const (
 	// once. Held ONLY by the
 	// product_catalog_manager role and admin -- NOT the CS engineer. Reading
 	// the catalogue stays PermView. It grants no read access: a holder needs a
-	// viewing role separately to see the catalogue at all. entity-service
-	// re-checks the same role on every change.
+	// viewing role separately to see the catalogue at all. This is the only
+	// role check: entity-service does not check it again.
 	PermManageProductCatalog
 )
 

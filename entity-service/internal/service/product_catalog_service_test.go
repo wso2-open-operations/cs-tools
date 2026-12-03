@@ -84,7 +84,7 @@ func (fakeCatalogProductRepo) GetProduct(_ context.Context, id string) (*domain.
 }
 
 func catalogCtx(roles ...string) context.Context {
-	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "pm@wso2.com", Roles: roles})
+	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "catalog.editor@example.com", Roles: roles})
 }
 
 func newCatalogService(repo *fakeCatalogRepo) ProductCatalogService {
@@ -92,15 +92,31 @@ func newCatalogService(repo *fakeCatalogRepo) ProductCatalogService {
 }
 
 func newCatalogServiceWith(repo *fakeCatalogRepo, versions *fakeVersionRepo) ProductCatalogService {
-	return NewProductCatalogService(repo, fakeCatalogProductRepo{}, versions, alwaysUnrestrictedAccess{},
-		[]string{"cs_product_catalog_manager", "cs_admin"})
+	return NewProductCatalogService(repo, fakeCatalogProductRepo{}, versions, alwaysUnrestrictedAccess{})
 }
 
 const manager = "cs_product_catalog_manager"
 
-func TestProductCatalogChangesNeedTheManagerRole(t *testing.T) {
+// noPersonCtx is an internal caller with no person behind it (a service
+// credential alone), so a write would have no actor.
+func noPersonCtx() context.Context {
+	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true})
+}
+
+// The catalogue-manager role is checked by csm-portal-backend and the
+// gateway, as for the portal's other roles; entity-service does not check it
+// again, so any internal caller acting as a person may write.
+func TestProductCatalogChangesDoNotCheckTheRoleAgain(t *testing.T) {
 	repo := &fakeCatalogRepo{exists: true}
-	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx("cs_engineer"), catalogVersionID, json.RawMessage(`{"description":"x"}`))
+	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx("cs_engineer"), catalogVersionID, json.RawMessage(`{"earliestPossibleSupportEolDate":null}`))
+	if err != nil || repo.applied == nil || repo.actor != "catalog.editor@example.com" {
+		t.Fatalf("applied=%v actor=%s err=%v", repo.applied, repo.actor, err)
+	}
+}
+
+func TestProductCatalogChangesNeedAPerson(t *testing.T) {
+	repo := &fakeCatalogRepo{exists: true}
+	_, err := newCatalogService(repo).UpdateProductVersion(noPersonCtx(), catalogVersionID, json.RawMessage(`{"description":"x"}`))
 	var forbidden *apierror.ForbiddenError
 	if !errors.As(err, &forbidden) {
 		t.Fatalf("err = %v", err)
@@ -110,10 +126,10 @@ func TestProductCatalogChangesNeedTheManagerRole(t *testing.T) {
 	}
 }
 
-// A caller without the manager role is refused before the request is read,
-// so it learns nothing from validation messages (a bad id, a non-object body
-// or a productId in the body would otherwise answer 400).
-func TestCreateProductVersionsChecksTheRoleBeforeTheRequest(t *testing.T) {
+// A caller that may not write is refused before the request is read, so it
+// learns nothing from validation messages (a bad id, a non-object body or a
+// productId in the body would otherwise answer 400).
+func TestCreateProductVersionsChecksTheCallerBeforeTheRequest(t *testing.T) {
 	for name, tc := range map[string]struct{ id, body string }{
 		"bad product id":     {"not-a-uuid", `{"version":"1.0.0"}`},
 		"body not an object": {catalogProductID, `[1]`},
@@ -121,7 +137,7 @@ func TestCreateProductVersionsChecksTheRoleBeforeTheRequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := &fakeCatalogRepo{exists: true}
-			_, err := newCatalogService(repo).CreateProductVersions(catalogCtx("cs_engineer"), tc.id, json.RawMessage(tc.body))
+			_, err := newCatalogService(repo).CreateProductVersions(noPersonCtx(), tc.id, json.RawMessage(tc.body))
 			var forbidden *apierror.ForbiddenError
 			if !errors.As(err, &forbidden) {
 				t.Fatalf("err = %v, want ForbiddenError", err)
@@ -145,14 +161,6 @@ func TestCreateProductVersionsRefusesANullPublicID(t *testing.T) {
 	}
 	if repo.applied != nil {
 		t.Fatal("repo was called")
-	}
-}
-
-func TestProductCatalogAdminMayEdit(t *testing.T) {
-	repo := &fakeCatalogRepo{exists: true}
-	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx("cs_admin"), catalogVersionID, json.RawMessage(`{"description":"x"}`))
-	if err != nil || repo.applied == nil || repo.actor != "pm@wso2.com" {
-		t.Fatalf("applied=%v actor=%s err=%v", repo.applied, repo.actor, err)
 	}
 }
 
