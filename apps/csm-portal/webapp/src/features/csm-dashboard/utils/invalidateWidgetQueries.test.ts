@@ -52,6 +52,28 @@ describe("invalidateWidgetQueries", () => {
   });
 });
 
+describe("invalidateWidgetQueries and the Cases list cache", () => {
+  it("drops cached Cases list pages nobody is showing, so a refreshed tile opens fresh rows", async () => {
+    const queryClient = new QueryClient();
+    const listPage = [ApiQueryKeys.CSM_CASES, "", ["S1"], 0, 20];
+    seedQuery(queryClient, listPage);
+    seedQuery(queryClient, [KEY, "widget-1"]);
+
+    await invalidateWidgetQueries(queryClient, new Set(["widget-1"]));
+
+    expect(queryClient.getQueryState(listPage)).toBeUndefined();
+  });
+
+  it("keeps other widgets' data", async () => {
+    const queryClient = new QueryClient();
+    seedQuery(queryClient, [KEY, "other"]);
+
+    await invalidateWidgetQueries(queryClient, new Set(["widget-1"]));
+
+    expect(queryClient.getQueryState([KEY, "other"])?.isInvalidated).toBe(false);
+  });
+});
+
 describe("invalidateCallRequestWidgetQueries", () => {
   const isInvalidated = (qc: QueryClient, key: readonly unknown[]): boolean =>
     qc.getQueryState(key)?.isInvalidated === true;
