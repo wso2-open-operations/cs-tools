@@ -58,6 +58,10 @@ type CommentRow struct {
 	DeletedBy *string
 	// LastEditedAt is non-nil once UpdateComment has run at least once.
 	LastEditedAt *time.Time
+	// OnAnnouncement is true when the comment belongs to an ANNOUNCEMENT work
+	// item, whose comments never name their real author (see
+	// domain.SystemUserReference).
+	OnAnnouncement bool
 }
 
 // CommentEditHistoryRow is one prior version of a comment's body, recorded by
@@ -176,9 +180,14 @@ func (r *commentRepo) hiddenChangeRequestComment(ctx context.Context, alias stri
 
 const commentColumns = `id, work_item_id, content, type, created_by, created_on, deleted_at, deleted_by, last_edited_at`
 
+// commentOnAnnouncementExpr is the extra column scanComment reads after
+// commentColumns: whether the row's work item is an announcement. %s is the
+// expression naming the work item id (a column of the row being returned).
+const commentOnAnnouncementExpr = `EXISTS (SELECT 1 FROM work_item aw WHERE aw.id = %s AND aw.type = 'ANNOUNCEMENT')`
+
 func scanComment(row interface{ Scan(...any) error }) (CommentRow, error) {
 	var c CommentRow
-	err := row.Scan(&c.ID, &c.WorkItemID, &c.Content, &c.Type, &c.CreatedBy, &c.CreatedOn, &c.DeletedAt, &c.DeletedBy, &c.LastEditedAt)
+	err := row.Scan(&c.ID, &c.WorkItemID, &c.Content, &c.Type, &c.CreatedBy, &c.CreatedOn, &c.DeletedAt, &c.DeletedBy, &c.LastEditedAt, &c.OnAnnouncement)
 	return c, err
 }
 
@@ -187,7 +196,7 @@ func scanComment(row interface{ Scan(...any) error }) (CommentRow, error) {
 // scanComment's plain commentColumns shape.
 func scanCommentWithName(row interface{ Scan(...any) error }) (CommentRow, error) {
 	var c CommentRow
-	err := row.Scan(&c.ID, &c.WorkItemID, &c.Content, &c.Type, &c.CreatedBy, &c.CreatedOn, &c.DeletedAt, &c.DeletedBy, &c.LastEditedAt, &c.CreatedByName, &c.CreatedByInternal)
+	err := row.Scan(&c.ID, &c.WorkItemID, &c.Content, &c.Type, &c.CreatedBy, &c.CreatedOn, &c.DeletedAt, &c.DeletedBy, &c.LastEditedAt, &c.CreatedByName, &c.CreatedByInternal, &c.OnAnnouncement)
 	return c, err
 }
 
@@ -229,7 +238,7 @@ func (r *commentRepo) CreateComment(ctx context.Context, referenceID string, ref
 	// `updated_on <= NOW()` keeps updated_on from moving backwards: NOW() is the
 	// transaction's start, so a comment that waited on the row lock behind a
 	// later-stamped write must not overwrite that newer stamp (or its writer).
-	const query = `
+	query := `
 		WITH created AS (
 			INSERT INTO comment (id, created_on, created_by, type, work_item_id, content)
 			SELECT gen_random_uuid(), NOW(), $1, $2::comment_type_enum, wi.id, $3
@@ -240,7 +249,7 @@ func (r *commentRepo) CreateComment(ctx context.Context, referenceID string, ref
 			UPDATE work_item SET updated_on = NOW(), updated_by = $1
 			WHERE id = $4 AND $6::boolean AND updated_on <= NOW() AND EXISTS (SELECT 1 FROM created)
 		)
-		SELECT ` + commentColumns + ` FROM created`
+		SELECT ` + commentColumns + `, ` + fmt.Sprintf(commentOnAnnouncementExpr, "created.work_item_id") + ` FROM created`
 
 	c, err := scanComment(r.db.QueryRow(ctx, query, createdBy, typeEnum, content, referenceID, workItemTypes, referenceType == domain.ReferenceTypeCase))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -290,7 +299,8 @@ func (r *commentRepo) SearchComments(ctx context.Context, referenceID string, re
 		SELECT c.id, c.work_item_id, c.content, c.type, c.created_by, c.created_on,
 			c.deleted_at, c.deleted_by, c.last_edited_at,
 			COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), '') AS resolved_name,
-			COALESCE(u.user_type::text, '') = 'INTERNAL' AS created_by_internal
+			COALESCE(u.user_type::text, '') = 'INTERNAL' AS created_by_internal,
+			wi.type = 'ANNOUNCEMENT' AS on_announcement
 		%s
 		%s
 		%s
@@ -343,7 +353,7 @@ func (r *commentRepo) SearchComments(ctx context.Context, referenceID string, re
 // GetCommentByID implements CommentRepository.
 func (r *commentRepo) GetCommentByID(ctx context.Context, id string) (CommentRow, error) {
 	hide, args := r.hiddenChangeRequestComment(ctx, "comment", []any{id})
-	row, err := scanComment(r.db.QueryRow(ctx, `SELECT `+commentColumns+` FROM comment WHERE id = $1`+hide, args...))
+	row, err := scanComment(r.db.QueryRow(ctx, `SELECT `+commentColumns+`, `+fmt.Sprintf(commentOnAnnouncementExpr, "comment.work_item_id")+` FROM comment WHERE id = $1`+hide, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CommentRow{}, &apierror.NotFoundError{Msg: "comment not found: " + id}
 	}
@@ -379,7 +389,7 @@ func (r *commentRepo) UpdateComment(ctx context.Context, id string, newContent s
 
 		var txErr error
 		row, txErr = scanComment(tx.QueryRow(ctx,
-			`UPDATE comment SET content = $1, last_edited_at = NOW() WHERE id = $2 RETURNING `+commentColumns,
+			`UPDATE comment SET content = $1, last_edited_at = NOW() WHERE id = $2 RETURNING `+commentColumns+`, `+fmt.Sprintf(commentOnAnnouncementExpr, "comment.work_item_id"),
 			newContent, id,
 		))
 		if txErr != nil {
