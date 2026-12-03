@@ -14682,7 +14682,8 @@ paths:
         The Rota access tab. The entity service's payload, forwarded unchanged: `canManage`
         (`rotaAdmins` for a CSM or portal admin, `markerFamilies` for the families whose rota managers the
         caller may change, `markerTeams` for the teams they lead, `memberFamilies` for the families whose
-        teams' members they may add and remove), `rotaAdmins[]` and `markers[]`. A caller who may change nothing gets empty
+        teams' members they may add and remove, `memberTeams` for the SME teams they lead and may
+        add to and remove from), `rotaAdmins[]` and `markers[]`. A caller who may change nothing gets empty
         lists, which is how the page decides not to show the tab.
       responses:
         "200":

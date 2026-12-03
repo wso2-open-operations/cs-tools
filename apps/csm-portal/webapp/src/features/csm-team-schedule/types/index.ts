@@ -526,6 +526,10 @@ export interface RotaAccess {
     /** The families whose teams' members the reader may add and remove (the
      *  same rule as markerFamilies). Absent from an older server. */
     memberFamilies?: RotaFamily[];
+    /** The teams whose members the reader may add and remove as their lead
+     *  (the SME teams they lead), beyond memberFamilies. Absent from an older
+     *  server. */
+    memberTeams?: string[];
   };
   rotaAdmins: RotaAdminGrant[];
   markers: RotaMarkerGrant[];
