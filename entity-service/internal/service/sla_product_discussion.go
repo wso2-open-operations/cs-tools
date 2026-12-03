@@ -313,10 +313,9 @@ func (s *slaEngineService) syncClocksLocked(ctx context.Context, workItemID stri
 	if s.pd == nil {
 		return errProductDiscussionSLAUnsupported
 	}
-	if _, err := s.loadProductDiscussionSubject(ctx, workItemID); err != nil {
-		return err
-	}
-	// Only the candidate policies are read here; which of them apply is decided under
+	// No facts are read here: runLocked reads them under the lock (tx.Facts answers
+	// ErrProductDiscussionNotFound for a work item that is not a product discussion, as the
+	// pool read did). Only the candidate policies are read here; which of them apply is decided under
 	// the lock on the facts read there, so a recalculation racing a priority change
 	// cannot register a clock of the old priority.
 	candidates, err := s.loadProductDiscussionCandidates(ctx)
@@ -498,14 +497,9 @@ func (s *slaEngineService) registerClock(ctx context.Context, reg func(context.C
 	return registered, nil
 }
 
-// relevantPolicies lists the policies that belong to the issue whatever its
-// status (start condition evaluated on its identity facts).
-func (s *slaEngineService) relevantPolicies(ctx context.Context, subj productDiscussionSLASubject) ([]repository.SLAPolicyRef, error) {
-	return s.relevantPoliciesWith(ctx, subj, s.resolver.resolveSubject)
-}
-
-// relevantPoliciesWith is relevantPolicies with the per-target resolution supplied
-// by the caller (see resolveApplicablePoliciesWith).
+// relevantPoliciesWith lists the policies that belong to the issue whatever its
+// status (start condition evaluated on its identity facts), with the per-target
+// resolution supplied by the caller (see resolveApplicablePoliciesWith).
 func (s *slaEngineService) relevantPoliciesWith(ctx context.Context, subj productDiscussionSLASubject, resolve func(context.Context, string, slaSubject) ([]repository.SLAPolicyRef, error)) ([]repository.SLAPolicyRef, error) {
 	identity := subj
 	identity.facts = subj.facts.identityFacts()
@@ -537,6 +531,11 @@ func (s *slaEngineService) rebuildRelevantClocks(ctx context.Context, tx reposit
 			createMissing = false
 		}
 	}
+	// One timeline read (on first need: an issue with no clock to rebuild reads none) and
+	// one instant for every policy of the issue, so its RESPONSE and RESOLUTION clocks are
+	// restated at the same moment. Registering a clock does not change the timeline.
+	tl := &pdTimeline{tx: tx}
+	now := s.clock()
 	for _, p := range policies {
 		if createMissing {
 			if row, ok, err := tx.LatestClockRow(ctx, p.ID); err != nil {
@@ -549,16 +548,34 @@ func (s *slaEngineService) rebuildRelevantClocks(ctx context.Context, tx reposit
 				}
 			}
 		}
-		if err := s.rebuildLatestClock(ctx, tx, subj, p); err != nil {
+		if err := s.rebuildLatestClock(ctx, tx, tl, now, subj, p); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errs
 }
 
+// pdTimeline reads the issue's status timeline once per transaction, on first use.
+type pdTimeline struct {
+	tx     repository.ProductDiscussionSLATx
+	events []repository.ProductDiscussionStatusEvent
+	loaded bool
+}
+
+func (t *pdTimeline) get(ctx context.Context) ([]repository.ProductDiscussionStatusEvent, error) {
+	if !t.loaded {
+		events, err := t.tx.Timeline(ctx)
+		if err != nil {
+			return nil, err
+		}
+		t.events, t.loaded = events, true
+	}
+	return t.events, nil
+}
+
 // rebuildLatestClock restates policy's newest sla row (unless none or
-// CANCELLED) from the issue's status timeline.
-func (s *slaEngineService) rebuildLatestClock(ctx context.Context, tx repository.ProductDiscussionSLATx, subj productDiscussionSLASubject, p repository.SLAPolicyRef) error {
+// CANCELLED) from the issue's status timeline, as of now.
+func (s *slaEngineService) rebuildLatestClock(ctx context.Context, tx repository.ProductDiscussionSLATx, tl *pdTimeline, now time.Time, subj productDiscussionSLASubject, p repository.SLAPolicyRef) error {
 	row, ok, err := tx.LatestClockRow(ctx, p.ID)
 	if err != nil {
 		slog.ErrorContext(ctx, "sla engine: rebuild product discussion clock: latest row lookup failed", "workItemId", subj.id, "policy", p.Name, "err", err)
@@ -567,12 +584,11 @@ func (s *slaEngineService) rebuildLatestClock(ctx context.Context, tx repository
 	if !ok || row.Stage == pdStageCancelled {
 		return nil
 	}
-	events, err := tx.Timeline(ctx)
+	events, err := tl.get(ctx)
 	if err != nil {
 		slog.ErrorContext(ctx, "sla engine: rebuild product discussion clock: timeline failed", "workItemId", subj.id, "policy", p.Name, "err", err)
 		return err
 	}
-	now := s.clock()
 	segs := pdWithCurrentState(productDiscussionSegments(subj.facts, events, subj.acknowledgedOn), subj.facts, events, subj.createdOn, now, subj.closedOn, subj.updatedOn, subj.acknowledgedOn)
 	st := rebuildProductDiscussionClock(p, subj.createdOn, now, segs)
 	if err := tx.RewriteClock(ctx, row.ID, st); err != nil {
@@ -596,29 +612,17 @@ func (s *slaEngineService) ApplyWorkItemStatusEffects(ctx context.Context, workI
 
 	// A policy that now applies and has no open clock is a reopen (or the first
 	// event of an issue never registered): register it back-dated and rebuild it
-	// so the history before now counts.
-	applicable, lookupFailed := s.resolveApplicablePolicies(ctx, base)
-	if lookupFailed {
-		errs = append(errs, errors.New("sla engine: product discussion policy lookup failed"))
-	}
-	reg := func(ctx context.Context, p repository.SLAPolicyRef, startOn time.Time) (bool, error) {
-		return s.repo.RegisterWorkItemClock(ctx, workItemID, p, startOn)
-	}
-	for _, p := range applicable {
-		if _, err := s.registerClock(ctx, reg, base, p); err != nil {
-			errs = append(errs, err)
-		}
-	}
+	// so the history before now counts. Which policies apply is decided under the
+	// per-issue lock on the facts read there (as RecalculateWorkItemClocks does), so a
+	// priority change committed after the read of base cannot register a clock of the
+	// old priority.
+	//
 	// The inline updates above are the event-time writes. A rebuild running at the
 	// same time may have read the timeline before this event committed and then
 	// overwritten them, so always end with a locked rebuild: it reads committed
 	// state and produces the same figures. It also repairs a registration whose
 	// own rebuild failed.
-	relevant, err := s.relevantPolicies(ctx, base)
-	if err != nil {
-		return errors.Join(append(errs, err)...)
-	}
-	errs = append(errs, s.runLocked(ctx, workItemID, nil, relevant, false, false, nil, nil))
+	errs = append(errs, s.syncClocksLocked(ctx, workItemID, false))
 	return errors.Join(errs...)
 }
 
@@ -861,6 +865,8 @@ func rebuildProductDiscussionClock(policy repository.SLAPolicyRef, createdOn, no
 	if policy.Duration > 0 {
 		st.ElapsedPercentage = elapsed.Seconds() / policy.Duration.Seconds() * 100
 	}
-	st.HasBreached = elapsed >= policy.Duration
+	// A zero-duration (mis-seeded) policy is never breached, as computeProductDiscussionSLA
+	// treats a zero budget.
+	st.HasBreached = policy.Duration > 0 && elapsed >= policy.Duration
 	return st
 }

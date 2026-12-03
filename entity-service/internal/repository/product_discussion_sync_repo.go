@@ -507,7 +507,14 @@ func insertStateEventInTx(ctx context.Context, tx pgx.Tx, workItemID, toState st
 // derived from the work item, state and instant, so seeing the same flip again
 // writes nothing. It returns whether an event was written and its instant.
 func recordStateFlipInTx(ctx context.Context, tx pgx.Tx, workItemID, toState string, prevBoard *string, closedOn, updatedOn *time.Time, actor, source string) (bool, time.Time, error) {
-	now := time.Now().UTC()
+	// "Now" is the database clock, as elsewhere in the reconcile: it is part of the
+	// dedupe key, so replicas whose clocks differ must still agree on it.
+	var latest *time.Time
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT MAX(occurred_on), clock_timestamp() FROM work_item_status_event WHERE work_item_id = $1::uuid`, workItemID).Scan(&latest, &now); err != nil {
+		return false, time.Time{}, fmt.Errorf("read latest status event: %w", err)
+	}
+	now = now.UTC()
 	at := now
 	if toState == "CLOSED" && closedOn != nil {
 		at = *closedOn
@@ -517,10 +524,6 @@ func recordStateFlipInTx(ctx context.Context, tx pgx.Tx, workItemID, toState str
 	at = at.UTC().Truncate(time.Second)
 	if at.After(now) {
 		at = now.Truncate(time.Second)
-	}
-	var latest *time.Time
-	if err := tx.QueryRow(ctx, `SELECT MAX(occurred_on) FROM work_item_status_event WHERE work_item_id = $1::uuid`, workItemID).Scan(&latest); err != nil {
-		return false, at, fmt.Errorf("read latest status event: %w", err)
 	}
 	if latest != nil && at.Before(*latest) {
 		at = latest.UTC().Truncate(time.Second)

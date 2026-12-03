@@ -79,7 +79,9 @@ export function useGitHubAssetHtml(
         return dataUrl;
       },
       enabled: !!workItemId && canDownloadAttachment,
-      staleTime: 50 * 60_000,
+      // Equal: a longer staleTime than gcTime is never reached (an unobserved image
+      // is dropped first), and 10 minutes bounds how long the base64 data sits in memory.
+      staleTime: 10 * 60_000,
       gcTime: 10 * 60_000,
       retry: (failureCount: number, err: unknown) => failureCount < 1 && !isClientError(err),
     })),
@@ -92,8 +94,12 @@ export function useGitHubAssetHtml(
     else if (q?.data) states.set(url, q.data);
     else states.set(url, "loading");
   });
-  const stateKey = Array.from(states.entries())
-    .map(([u, s]) => `${u}=${s}`)
+  // A cheap key for the memo: never the data URLs themselves (megabytes per render).
+  const stateKey = urls
+    .map((url, i) => {
+      const q = queries[i];
+      return `${url}=${canDownloadAttachment ? `${q?.status}:${q?.dataUpdatedAt}` : "off"}`;
+    })
     .join("|");
 
   const out = useMemo(

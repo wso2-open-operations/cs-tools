@@ -638,6 +638,7 @@ export function CreateGithubIssueDialog({
               onChange={(e) => setDescription(e.target.value)}
               required
               placeholder={isFeature ? "What should the feature do?" : "What needs to be fixed?"}
+              helperText="The case number, product, ABT team and your email (as Opened by) are added to the issue body automatically."
             />
             {isFeature && (
               <TextField
@@ -791,11 +792,11 @@ export function CreateGithubIssueDialog({
               getOptionLabel={relatedIssueLabel}
               getOptionKey={(o) => (typeof o === "string" ? `text:${o}` : discussionRef(o))}
               isOptionEqualToValue={(a, b) =>
-                typeof a !== "string" &&
-                typeof b !== "string" &&
-                a.owner === b.owner &&
-                a.repository === b.repository &&
-                a.issueNumber === b.issueNumber
+                typeof a === "string" || typeof b === "string"
+                  ? a === b
+                  : a.owner === b.owner &&
+                    a.repository === b.repository &&
+                    a.issueNumber === b.issueNumber
               }
               loading={relatedSearch.isFetching || relatedTerm.trim() !== relatedDebounced.trim()}
               loadingText="Searching…"
@@ -1038,6 +1039,7 @@ export function CreateGithubIssueDialog({
                         ? undefined
                         : confirmPayload?.updateLevel,
                     ],
+                    ["Related internal issue(s)", confirmPayload?.relatedInternalIssues],
                     [
                       "Repo",
                       selectedRepoOption
@@ -1067,7 +1069,8 @@ export function CreateGithubIssueDialog({
                               justifySelf: "start",
                               bgcolor: (t) => alpha(t.palette.warning.main, 0.16),
                             }
-                          : undefined
+                          : // Related internal issues are one per line.
+                            { whiteSpace: "pre-line", overflowWrap: "anywhere" }
                       }
                     >
                       {value?.trim() ? value : "—"}

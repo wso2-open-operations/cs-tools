@@ -1014,6 +1014,90 @@ func TestEntityGitHubIssueRequest_PatchFields(t *testing.T) {
 	}
 }
 
+// On the entity-service path the label fields a type clears are removed, in
+// any spelling, so the entity service files the same labels as the other
+// paths; a request with nothing to clear or strip is forwarded byte for byte.
+func TestEntityGitHubIssueRequest_ScopesLabelFields(t *testing.T) {
+	t.Run("a Feature Request loses priority, hotfix and regression", func(t *testing.T) {
+		body := `{"title":"t","issueTypeLabel":"Type/Feature","PriorityLevel":"Priority/High(P1)","hotFixRequired":true,"REGRESSION":true}`
+		forward, msg := entityGitHubIssueRequest([]byte(body))
+		if msg != "" {
+			t.Fatalf("unexpected refusal: %q", msg)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(forward, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for key := range fields {
+			for _, f := range []string{"priorityLevel", "hotFixRequired", "regression"} {
+				if strings.EqualFold(key, f) {
+					t.Errorf("field %q was forwarded: %s", key, forward)
+				}
+			}
+		}
+		if string(fields["issueTypeLabel"]) != `"Type/Feature"` || string(fields["title"]) != `"t"` {
+			t.Errorf("forwarded = %s", forward)
+		}
+	})
+	t.Run("a Patch loses its priority but keeps hotfix and regression", func(t *testing.T) {
+		body := `{"title":"t","issueTypeLabel":"Type/Patch","priorityLevel":"Priority/Low(P3)","hotFixRequired":true,"regression":true}`
+		forward, msg := entityGitHubIssueRequest([]byte(body))
+		if msg != "" {
+			t.Fatalf("unexpected refusal: %q", msg)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(forward, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := fields["priorityLevel"]; ok {
+			t.Errorf("priorityLevel was forwarded: %s", forward)
+		}
+		if string(fields["hotFixRequired"]) != "true" || string(fields["regression"]) != "true" {
+			t.Errorf("forwarded = %s", forward)
+		}
+	})
+	t.Run("a Discussion with nothing to strip is forwarded byte for byte", func(t *testing.T) {
+		body := `{"title":"t", "issueTypeLabel":"Type/Discussion","priorityLevel":"Priority/High(P1)","hotFixRequired":true}`
+		forward, msg := entityGitHubIssueRequest([]byte(body))
+		if msg != "" || string(forward) != body {
+			t.Errorf("forward = %s, msg = %q", forward, msg)
+		}
+	})
+}
+
+// A priority that is not a known label is refused on every path, before any
+// upstream call; the policy labels, their bare forms and an older webapp's
+// labels are accepted.
+func TestValidateGitHubIssueChoices_Priority(t *testing.T) {
+	for _, p := range []string{"", "Priority/Immediate(P0)", "Priority/High(P1)", "Priority/Medium(P2)", "Priority/Low(P3)",
+		"Priority/Immediate", " Priority/Low ", "Priority/Critical(P1)", "Priority/High(P2)", "Priority/Medium(P3)", "Priority/Critical"} {
+		if msg := validateGitHubIssueChoices(caseGitHubIssueRequest{IssueTypeLabel: "Type/Discussion", PriorityLevel: p}); msg != "" {
+			t.Errorf("priority %q refused: %q", p, msg)
+		}
+	}
+	for _, p := range []string{"Anything", "Priority/Urgent", "priority/high(p1)", "good first issue"} {
+		if msg := validateGitHubIssueChoices(caseGitHubIssueRequest{IssueTypeLabel: "Type/Discussion", PriorityLevel: p}); msg != errMsgGitHubPriorityInvalid {
+			t.Errorf("priority %q: msg = %q, want %q", p, msg, errMsgGitHubPriorityInvalid)
+		}
+	}
+	// A Feature Request's priority is cleared before the check, so it never refuses one.
+	if msg := validateGitHubIssueChoices(caseGitHubIssueRequest{IssueTypeLabel: "Type/Feature", PriorityLevel: "Anything"}.scopedToIssueType()); msg != "" {
+		t.Errorf("feature priority refused: %q", msg)
+	}
+	if _, msg := entityGitHubIssueRequest([]byte(`{"title":"t","issueTypeLabel":"Type/Discussion","priorityLevel":"Anything"}`)); msg != errMsgGitHubPriorityInvalid {
+		t.Errorf("entity path msg = %q", msg)
+	}
+	eng := &mockEngineeringClient{issue: entity.GitHubIssue{Number: 1}}
+	r := withUser(httptest.NewRequest(http.MethodPost, "/cases/c/github-issues", strings.NewReader(`{"title":"t","description":"d","issueTypeLabel":"Type/Discussion","priorityLevel":"Anything"}`)))
+	r.SetPathValue("id", "11111111-1111-1111-1111-111111111111")
+	w := httptest.NewRecorder()
+	NewCaseHandler(&mockEntityCaseClient{}).WithEngineeringClient(eng).CreateCaseGithubIssue(w, r)
+	assertStatus(t, w, http.StatusBadRequest)
+	if len(eng.calls) != 0 {
+		t.Errorf("engineering called: %v", eng.calls)
+	}
+}
+
 // A field of the other issue type reaches neither the body nor the labels.
 func TestCaseGitHubIssueRequest_ScopedToIssueType(t *testing.T) {
 	all := caseGitHubIssueRequest{

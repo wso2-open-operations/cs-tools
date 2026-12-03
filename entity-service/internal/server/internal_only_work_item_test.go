@@ -118,6 +118,12 @@ func TestCaseIDGuard_WiredOnlyWhenGitInternalsIsActive(t *testing.T) {
 		{http.MethodPost, "/cases/" + guardedProductDiscussionID + "/tags"},
 		{http.MethodGet, "/cases/" + guardedProductDiscussionID + "/escalations"},
 		{http.MethodPost, "/cases/" + guardedProductDiscussionID + "/comments/search"},
+		{http.MethodPost, "/cases/" + guardedProductDiscussionID + "/activities/search"},
+		{http.MethodGet, "/cases/" + guardedProductDiscussionID + "/feedback"},
+		{http.MethodPost, "/cases/" + guardedProductDiscussionID + "/feedback"},
+		{http.MethodPost, "/cases/" + guardedProductDiscussionID + "/escalations"},
+		{http.MethodPost, "/cases/" + guardedProductDiscussionID + "/tasks/search"},
+		{http.MethodPost, "/cases/" + guardedProductDiscussionID + "/tasks"},
 	}
 	t.Run("flag off: no route is wrapped, the lookup never runs", func(t *testing.T) {
 		g := &countingRejecter{refusal: map[string]bool{guardedProductDiscussionID: true}}

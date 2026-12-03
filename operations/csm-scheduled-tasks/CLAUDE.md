@@ -895,6 +895,10 @@ computed there, this component only renders (`notify.RenderProductDiscussionRepo
   EMAIL_BASE_URL startup check; `registry.Task.To/Cc` stay empty so failures alert `ALERT_RECIPIENTS` only.
 - `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` (optional, https): dashboard `{base}/dashboard/product-discussions`, case
   `{base}/cases/{caseId}`; unset means plain text.
+- Lead addresses come from entity-service data nothing here reviews, and the mail carries case numbers and subjects, so a
+  lead is mailed only at an address in `PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS` (comma-separated, each starting with `@`,
+  matched as a suffix of a single-`@` address; unset = `@wso2.com`; a malformed entry refuses to start). A lead outside
+  them is skipped and logged by count only, not returned (a lasting data problem).
 - Both tasks are in `reportTaskNames()` (run-now `--recipients`/`--cc`); the startup check expects them only
   when the flag is on (`reportTaskNamesFor`).
 
@@ -922,6 +926,10 @@ no alert. Only a 404 on the first call is treated so; any other status, or a 404
 - **Stale-claim cap.** The ledger treats a claim as orphaned after 2 x `DRIVER_INTERVAL`, so a later tick could
   re-claim the period while the run still goes; the deadline is therefore the earlier of the next slot - 1 minute
   and claim + 2 x `DRIVER_INTERVAL` - 1 minute (`engine.StaleClaimAfter`).
+- **Schedule check at startup.** A `SUB_CRON_SCHEDULES` override whose firings are at most a call plus the margin
+  (3 minutes) apart refuses to start (`productdiscussions.CheckSchedule`): every run would fail at its first call. A
+  wider gap is accepted: a run starts at the first driver tick after its firing, so one can still fail when that tick
+  lands within 3 minutes of the next firing (with a fixed trigger phase, every run of that schedule would).
 - **No retry.** `MaxAttempts` is 1: a failed or cut-short run is not retried. The next hourly run starts from
   the beginning and does the same work (a retry could also overlap it).
 - **Registered last** in the tick (after the short, bounded redelivery task): a run can take most of an hour, and a tick's tasks run one after another,
@@ -1412,6 +1420,7 @@ the existing logo URLs) exactly as it was before this config existed.
 | `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED` | No (default `false`) | Registers `product_discussion_sla_snapshot` when `true`, the daily SLA snapshot of open product discussions (`POST /product-work-items/sla-snapshots`); needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion SLA snapshot" above |
 | `PRODUCT_DISCUSSION_REPORTS_ENABLED` | No (default `false`) | Registers `product_discussion_weekly_report` and `product_discussion_monthly_report`; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reports" |
 | `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` | No | https base of the portal; links the dashboard and cases in those reports, plain text when unset |
+| `PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS` | No (default `@wso2.com`) | Domains a product lead may be mailed at; others are skipped — see "Product discussion reports" |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset renders plain text |
 | `HOUSEKEEPING_RETENTION_DAYS` | No (default `30`) | Plain integer number of days of resolved history the `housekeeping_cleanup` sub-cron keeps — see "Housekeeping" above |
 | `AUDIT_LOG_MAINTENANCE_ENABLED` | No (default `false`) | Registers the `audit_log_maintenance` sub-cron — see "Audit log maintenance" above |

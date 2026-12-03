@@ -88,6 +88,48 @@ type Options struct {
 	// Anchor is the fallback for a run outside the engine (no period in the
 	// context): the scheduled firing the run belongs to.
 	Anchor func() time.Time
+	// LeadDomains are the address domains ("@example.com") a product lead may
+	// be mailed at; empty means DefaultLeadDomains. The lead addresses come
+	// from entity-service data that nothing here reviews, and the mail carries
+	// case numbers and subjects, so a lead outside them is skipped.
+	LeadDomains []string
+}
+
+// DefaultLeadDomains is the corporate domain, used when no list is configured.
+var DefaultLeadDomains = []string{"@wso2.com"}
+
+// ParseLeadDomains reads PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS: a
+// comma-separated list of domains, each starting with "@" (it is matched as a
+// suffix, so "wso2.com" would admit "someone@notwso2.com"). Blank entries are
+// ignored; an empty list gives DefaultLeadDomains.
+func ParseLeadDomains(raw string) ([]string, error) {
+	var out []string
+	for _, d := range strings.Split(raw, ",") {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" {
+			continue
+		}
+		if len(d) < 2 || d[0] != '@' || strings.Count(d, "@") != 1 || strings.ContainsAny(d, " \t<>\"'/\\") {
+			return nil, fmt.Errorf("lead domain %q must look like @example.com", d)
+		}
+		out = append(out, d)
+	}
+	if len(out) == 0 {
+		return slices.Clone(DefaultLeadDomains), nil
+	}
+	return out, nil
+}
+
+// leadAddressAllowed reports whether addr is one plain address in one of domains.
+func leadAddressAllowed(addr string, domains []string) bool {
+	if len(domains) == 0 {
+		domains = DefaultLeadDomains
+	}
+	a := strings.ToLower(addr)
+	if strings.Count(a, "@") != 1 || strings.HasPrefix(a, "@") {
+		return false
+	}
+	return slices.ContainsFunc(domains, func(d string) bool { return strings.HasSuffix(a, strings.ToLower(d)) })
 }
 
 // reportZone is the calendar the reports are cut in.
@@ -150,6 +192,22 @@ func Send(src Fetcher, email EmailSender, opt Options) func(ctx context.Context)
 		case err != nil:
 			errs = append(errs, fmt.Errorf("fetch product leads: %w", err))
 			return errors.Join(errs...)
+		}
+		// A lead outside the allowed domains is not mailed (the report carries
+		// case numbers and subjects). Logged by count only, never the address;
+		// a lasting data problem, so not returned (a retry re-mails everyone).
+		outside := 0
+		leads = slices.DeleteFunc(leads, func(l productdiscussionreport.Lead) bool {
+			addr := strings.TrimSpace(l.Email)
+			if addr != "" && !leadAddressAllowed(addr, opt.LeadDomains) {
+				outside++
+				return true
+			}
+			return false
+		})
+		if outside > 0 {
+			slog.Warn("product leads skipped: address outside the allowed lead domains (PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS)",
+				"task", TaskName(opt.Cadence), "count", outside)
 		}
 		for _, lead := range leads {
 			addr := strings.TrimSpace(lead.Email)

@@ -7391,7 +7391,9 @@ paths:
           required: false
           description: |
             Only used when `GIT_INTERNALS_ENABLED=true`: 1 to 200 printable characters naming this
-            request. Repeating the request with the same key never files a second issue. When
+            request. Repeating the request with the same key never files a second issue. The
+            backend namespaces the key by the signed-in user before forwarding it, so two users
+            sending the same key never share a result. When
             absent, the backend derives the key from the signed-in user, the case id and the
             validated request body, so an identical repeat of the request (same user, case and
             fields) replays the first result (201 with the first issue) instead of filing a second
@@ -32653,7 +32655,7 @@ components:
             sends updateLevel "-" with a Feature Request.
         priorityLevel:
           type: string
-          description: GitHub priority label for a Discussion, per the Internal Issue Handling Policy. Sent as Priority/Immediate(P0), Priority/High(P1), Priority/Medium(P2) or Priority/Low(P3). Bare Priority/Immediate (etc.) is rewritten to the (Pn) form; any other value is applied as sent. Discussion also gets Type/Incident.
+          description: GitHub priority label for a Discussion, per the Internal Issue Handling Policy. Sent as Priority/Immediate(P0), Priority/High(P1), Priority/Medium(P2) or Priority/Low(P3). Bare Priority/Immediate (etc.) is rewritten to the (Pn) form; the labels an older webapp sends (Priority/Critical(P1), Priority/High(P2), Priority/Medium(P3), bare Priority/Critical) are applied as sent; any other non-empty value is a 400. Discussion also gets Type/Incident.
         priorityJustification:
           type: string
           description: >
@@ -32668,6 +32670,11 @@ components:
             Why a hotfix is required, one of the dialog's fixed options. Written under the
             "Hotfix Required : Yes" line as "Hotfix Reason : <value>". Ignored unless
             hotFixRequired is true. A value that is not an option is a 400.
+          enum:
+            - Customer-Requested Hotfix
+            - Critical Production Bug / Downtime
+            - Defect Blocking Operations / Development
+            - Unable to Upgrade to Latest U2
         relatedInternalIssues:
           type: string
           description: Related internal issues, written to the issue body under "Related Internal Issue(s) :".

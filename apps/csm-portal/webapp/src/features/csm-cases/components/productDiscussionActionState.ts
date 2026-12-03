@@ -189,6 +189,9 @@ export function useProductDiscussionActionState(
       .map((kind) => (commands ?? []).find((c) => c.kind === kind))
       .filter((c): c is ProductGitHubCommand => !!c && isAwaitingGithubFor(item, c, at))
       .map((c) => Date.parse(c.deliveredOn as string) + AWAITING_GITHUB_GRACE_MS - at);
+    // With nothing awaiting GitHub the 0 ms tick is still wanted: it moves `now`
+    // (state, per the React Compiler clock rule) up to date after a refetch, so a
+    // cancelled notice past CANCELLED_NOTICE_MAX_AGE_MS stops showing.
     const delay = expiries.length > 0 ? Math.min(...expiries) + 50 : 0;
     const t = setTimeout(() => setNow(Date.now()), delay);
     return () => clearTimeout(t);

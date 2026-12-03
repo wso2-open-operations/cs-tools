@@ -138,14 +138,16 @@ export function MarkdownCommentInput({
           minRows={maximized ? 18 : 6}
           maxRows={maximized ? 32 : 12}
           disabled={submitting}
-          inputProps={{
-            "aria-label": "Markdown source",
-            style: {
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-              fontSize: "0.825rem",
-              lineHeight: 1.45,
+          slotProps={{
+            htmlInput: {
+              "aria-label": "Markdown source",
+              style: {
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                fontSize: "0.825rem",
+                lineHeight: 1.45,
+              },
+              spellCheck: false,
             },
-            spellCheck: false,
           }}
           fullWidth
           variant="outlined"

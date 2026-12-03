@@ -32,8 +32,8 @@ import (
 const (
 	// waitingOnProductTeamTag is the case tag meaning "waiting on a product team".
 	waitingOnProductTeamTag = "s_dip"
-	// productDiscussionTagActor is created_by on the tag rows and work notes the rule
-	// writes. It is also how the rule tells its own tag attachment from a person's:
+	// productDiscussionTagActor is created_by on the tag rows the rule writes (it
+	// writes no work notes). It is also how the rule tells its own tag attachment from a person's:
 	// a tag attached under any other actor is manual.
 	productDiscussionTagActor = "product-discussion-case-tags"
 	// productCaseTagRuleTimeout bounds one hook run made after the caller's own
@@ -69,7 +69,6 @@ type ProductDiscussionCaseTagRule interface {
 type productDiscussionCaseTagCases interface {
 	AddCaseTagAs(ctx context.Context, caseID, label, actorEmail string) (domain.Tag, error)
 	RemoveCaseTagAs(ctx context.Context, caseID, tagID, actorEmail string) error
-	CreateCaseCommentAs(ctx context.Context, req domain.CreateCaseCommentRequest, actorEmail string) (domain.CreateCaseCommentResponse, error)
 }
 
 type productDiscussionCaseTagService struct {

@@ -13728,7 +13728,8 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   (https, exact hosts and paths, `/files/` refused) and be in the discussion's content, asked of a `discussionContentSource`
   (`ContainsAssetURL`; `routes.go` wires the live content service, so a URL is allowed when it occurs, as GitHub holds it and also in its `&amp;` form, in the issue body or a comment; content that cannot be loaded at all is 503 `github_unavailable`; owner, repository and issue number
   come from the discussion's link, never the URL (a repo-asset of another repository is 400). 60 per minute per
-  caller, 25 MB cap (413 from Content-Length before any body), `nosniff`, `Cache-Control: private, no-store`.
+  caller, 25 MB cap (413 from Content-Length before any body; a body sent without a length that runs past the cap is
+  cut at the cap and the connection aborted, `http.ErrAbortHandler`, which `Recovery` re-raises), `nosniff`, `Cache-Control: private, no-store`.
   Never log the `url` or a signed URL. `engineeringentity.Client.GetIssueAsset` uses a separate
   `streamClient` with no overall Timeout (only a 30s header timeout), so a streamed body is not cut.
 - **Live content** `GET /product-work-items/{id}/content` (same gate, `internalOnly`; `service/product_discussion_content.go`):
@@ -13809,7 +13810,9 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   kept in step with `work_item_type_is_internal_only()`; an integration test compares them) is
   refused with the route's normal 404 on `PATCH /cases/{id}`, `POST /cases/{id}/comments`,
   `POST /cases/{id}/comments/search`, `POST /cases/{id}/tags`, `DELETE /cases/{id}/tags/{tagId}`,
-  `GET /cases/{id}/escalations` and `POST /cases/{id}/sla/recalculate`
+  `GET /cases/{id}/escalations`, `POST /cases/{id}/escalations`, `POST /cases/{id}/activities/search`,
+  `GET|POST /cases/{id}/feedback`, `POST /cases/{id}/github-issues`, `POST /cases/{id}/tasks[/search]` and
+  `POST /cases/{id}/sla/recalculate`; `GET /cases/{id}` is not wrapped, `GetCaseByID` answers only case-like types
   (`guardCaseID` / `refuseInternalOnlyWorkItem` in `internal/server`, one lookup per request).
   The guard is wired **only when git internals is active** (`GIT_INTERNALS_ENABLED`, base URL, a
   pool, not the ServiceNow data source): with the flag off these routes are not wrapped. It
@@ -14092,7 +14095,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   is the `product_repo_mapping` row of its owner/repository, preferring board number, then label, then active, then
   name; none is "Unmapped". `product_repo_mapping.lead_emails` (migration 0311, set by SQL) feeds only the
   recipients route; it is deliberately not in `domain.ProductRepoMapping` or `GET /products/github-repo`, which has
-  no access check. Test: `product_discussion_dashboard_test.go`, `..._integration_test.go`, `server/product_discussion_dashboard_routes_test.go`.
+  no access check (it leaves out `isInternal` and `boardProjectNumber` for a caller that is not internal). Test: `product_discussion_dashboard_test.go`, `..._integration_test.go`, `server/product_discussion_dashboard_routes_test.go`.
 - **Product-lead dashboard routes (same gate):** `GET /product-work-items/lead-dashboard`, `.../timeseries` and `.../items`
   (`internalOnly`) and `POST /product-work-items/sla-snapshots` (`serviceOnly`; csm-scheduled-tasks, once a day).
   Every definition is in `service/product_lead_dashboard.go` (`leadModel`, pure: `now` is passed in), fed by the phase 4

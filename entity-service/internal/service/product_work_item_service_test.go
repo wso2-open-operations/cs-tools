@@ -177,6 +177,8 @@ type fakePWCases struct {
 	tagErr  error
 	noteErr error
 	actors  []string
+	// noteLeft is the time each work note's context had left when it was called.
+	noteLeft []time.Duration
 }
 
 func (f *fakePWCases) AddCaseTagAs(_ context.Context, _, label, actor string) (domain.Tag, error) {
@@ -185,8 +187,11 @@ func (f *fakePWCases) AddCaseTagAs(_ context.Context, _, label, actor string) (d
 	f.actors = append(f.actors, actor)
 	return domain.Tag{}, f.tagErr
 }
-func (f *fakePWCases) CreateCaseCommentAs(_ context.Context, r domain.CreateCaseCommentRequest, actor string) (domain.CreateCaseCommentResponse, error) {
+func (f *fakePWCases) CreateCaseCommentAs(ctx context.Context, r domain.CreateCaseCommentRequest, actor string) (domain.CreateCaseCommentResponse, error) {
 	f.calls = append(f.calls, "note")
+	if d, ok := ctx.Deadline(); ok {
+		f.noteLeft = append(f.noteLeft, time.Until(d))
+	}
 	if r.Type != domain.CommentTypeWorkNote {
 		panic("not a work note")
 	}
@@ -780,13 +785,30 @@ func TestProductWorkItem_EngineeringErrorMapping(t *testing.T) {
 			}
 		})
 	}
-	t.Run("404 means the mapped repository is missing: a 400, definite", func(t *testing.T) {
+	t.Run("GitHub's 404 means the mapped repository is missing: a 400, definite", func(t *testing.T) {
+		e := newPWEnv()
+		e.eng.createErr = &engineeringentity.Error{StatusCode: 404, GitHubStatus: 404}
+		_, _, err := e.create(t, pwReq())
+		var ve *apierror.ValidationError
+		if !errors.As(err, &ve) || ve.Msg != msgProductRepoNotMapped || len(e.repo.outcomes) != 1 || !e.repo.outcomes[0].definite {
+			t.Fatalf("err=%v outcomes=%+v", err, e.repo.outcomes)
+		}
+	})
+	t.Run("a 404 without GitHub's status is the engineering entity's: an upstream failure, not a mapping error", func(t *testing.T) {
 		e := newPWEnv()
 		e.eng.createErr = &engineeringentity.Error{StatusCode: 404}
 		_, _, err := e.create(t, pwReq())
 		var ve *apierror.ValidationError
-		if !errors.As(err, &ve) || len(e.repo.outcomes) != 1 || !e.repo.outcomes[0].definite {
-			t.Fatalf("err=%v outcomes=%+v", err, e.repo.outcomes)
+		if errors.As(err, &ve) {
+			t.Fatalf("err = %v, want no mapping error", err)
+		}
+		var ufe *UpstreamFailureError
+		if !errors.As(err, &ufe) || ufe.Msg != msgProductUpstream {
+			t.Fatalf("err = %v, want %q", err, msgProductUpstream)
+		}
+		// Nothing was created (the call never reached GitHub's create): definite.
+		if len(e.repo.outcomes) != 1 || !e.repo.outcomes[0].definite {
+			t.Fatalf("outcomes = %+v", e.repo.outcomes)
 		}
 	})
 }
@@ -879,7 +901,8 @@ func TestProductWorkItem_InheritedAmbiguousRowIsNeverMarkedFailed(t *testing.T) 
 	}{
 		{"case closed", func(e *pwEnv) { e.repo.kase.State = domain.CaseStateClosed }},
 		{"repository not mapped", func(e *pwEnv) { e.repo.kase.ProductName, e.repo.kase.DisplayName = "Other", "Other 1" }},
-		{"create answers 404", func(e *pwEnv) { e.eng.createErr = &engineeringentity.Error{StatusCode: 404} }},
+		{"create answers 404", func(e *pwEnv) { e.eng.createErr = &engineeringentity.Error{StatusCode: 404, GitHubStatus: 404} }},
+		{"create answers an engineering entity 404", func(e *pwEnv) { e.eng.createErr = &engineeringentity.Error{StatusCode: 404} }},
 		{"create answers 422", func(e *pwEnv) { e.eng.createErr = &engineeringentity.Error{StatusCode: 422} }},
 		{"create answers 429", func(e *pwEnv) { e.eng.createErr = &engineeringentity.Error{StatusCode: 429} }},
 	} {
@@ -919,5 +942,20 @@ func TestProductWorkItem_BeginsWithBothLeases(t *testing.T) {
 	p := e.repo.beginArgs[0]
 	if p.Lease != productRequestLease || p.AmbiguousLease != productAmbiguousLease || productAmbiguousLease != 60*time.Second || productRequestLease != 2*time.Minute {
 		t.Fatalf("leases = %v / %v", p.Lease, p.AmbiguousLease)
+	}
+}
+
+// The work note runs the case service's follow-ups, so it gets its own deadline, longer than
+// the database steps' and not shared with them: a slow note cannot use up COMPLETED's time.
+func TestProductWorkItem_TailStepsHaveTheirOwnDeadlines(t *testing.T) {
+	e := newPWEnv()
+	if _, _, err := e.create(t, pwReq()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.cases.noteLeft) != 1 || e.cases.noteLeft[0] <= productRecordTimeout {
+		t.Errorf("note deadline left = %v, want more than %v", e.cases.noteLeft, productRecordTimeout)
+	}
+	if productRecordTimeout*3+productLinkEffectsTimeout+productDetailTimeout >= productRequestLease {
+		t.Error("the tail's deadlines must stay inside productRequestLease, or a retry could resume a tail still running")
 	}
 }

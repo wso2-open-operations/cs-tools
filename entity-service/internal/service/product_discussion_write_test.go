@@ -234,7 +234,7 @@ func TestProductDiscussionWrite_AddComment(t *testing.T) {
 func TestProductDiscussionWrite_CommentFallsBackToEmailAndValidates(t *testing.T) {
 	f := newFakeCommandRepo()
 	svc := newWriteSvc(f)
-	resp, _, err := svc.AddComment(writeCtx("jane@wso2.com"), pwWI, "", domain.AddProductDiscussionCommentRequest{Body: "hi"})
+	resp, _, err := svc.AddComment(writeCtx("jane@wso2.com"), pwWI, "k-hi", domain.AddProductDiscussionCommentRequest{Body: "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestProductDiscussionWrite_CommentFallsBackToEmailAndValidates(t *testing.T
 		t.Errorf("payload = %s", got)
 	}
 	for name, body := range map[string]string{"empty": "", "blank": " \n\t", "too long": strings.Repeat("a", 60001)} {
-		_, _, err := svc.AddComment(writeCtx("jane@wso2.com"), pwWI, "", domain.AddProductDiscussionCommentRequest{Body: body})
+		_, _, err := svc.AddComment(writeCtx("jane@wso2.com"), pwWI, "k-"+name, domain.AddProductDiscussionCommentRequest{Body: body})
 		var ve *apierror.ValidationError
 		if !errors.As(err, &ve) {
 			t.Errorf("%s: err = %v, want 400", name, err)
@@ -257,8 +257,14 @@ func TestProductDiscussionWrite_CommentFallsBackToEmailAndValidates(t *testing.T
 	if _, _, err := svc.AddComment(writeCtx("a@wso2.com"), "not-a-uuid", "", domain.AddProductDiscussionCommentRequest{Body: "x"}); err == nil {
 		t.Error("a malformed id was accepted")
 	}
+	// No Idempotency-Key: a comment could be queued twice by a client retry, so it is refused.
+	_, _, err = svc.AddComment(writeCtx("a@wso2.com"), pwWI, "  ", domain.AddProductDiscussionCommentRequest{Body: "x"})
+	var keyErr *apierror.ValidationError
+	if !errors.As(err, &keyErr) || keyErr.Msg != msgPDKeyInvalid {
+		t.Errorf("no key: err = %v, want 400 %q", err, msgPDKeyInvalid)
+	}
 	f.linkErr = repository.ErrProductDiscussionLinkNotFound
-	_, _, err = svc.AddComment(writeCtx("a@wso2.com"), pwWI, "", domain.AddProductDiscussionCommentRequest{Body: "x"})
+	_, _, err = svc.AddComment(writeCtx("a@wso2.com"), pwWI, "k-nf", domain.AddProductDiscussionCommentRequest{Body: "x"})
 	var nf *apierror.NotFoundError
 	if !errors.As(err, &nf) {
 		t.Errorf("not a product discussion: %v, want 404", err)
@@ -592,7 +598,7 @@ func TestProductDiscussionWrite_StoresTheExpectedStateAtQueueTime(t *testing.T) 
 	want(t, f.cmds[cmd.ID].Expected, "OPEN", "WOC")
 
 	f = newFakeCommandRepo()
-	res, _, err := newWriteSvc(f).AddComment(ctx, pwWI, "", domain.AddProductDiscussionCommentRequest{Body: "hi"})
+	res, _, err := newWriteSvc(f).AddComment(ctx, pwWI, "k-hi", domain.AddProductDiscussionCommentRequest{Body: "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}

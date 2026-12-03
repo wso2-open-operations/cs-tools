@@ -2816,7 +2816,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// ServiceNow. The literal path does not collide with /products/{id}.
 	if db != nil {
 		productRepoMappingHandler := handler.NewProductRepoMappingHandler(
-			service.NewProductRepoMappingService(repository.NewProductRepoMappingRepository(db)))
+			service.NewProductRepoMappingService(repository.NewProductRepoMappingRepository(db))).WithInternalFieldsFor(accessSvc)
 		mux.HandleFunc("GET /products/github-repo", productRepoMappingHandler.Get)
 	}
 	mux.HandleFunc("POST /deployments", deploymentHandler.CreateDeployment)
@@ -2833,6 +2833,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("PATCH /deployed-products/{id}", deployedProductHandler.PatchDeployedProduct)
 	mux.HandleFunc("POST /deployed-products/{id}/metrics/search", deployedProductHandler.SearchDeployedProductMetrics)
 	mux.HandleFunc("POST /deployed-products/{id}/metrics/usage-counts/search", deployedProductHandler.SearchDeployedProductUsageCounts)
+	// Not wrapped: GetCaseByID itself answers only the case-like types (404 otherwise).
 	mux.HandleFunc("GET /cases/{id}", caseHandler.GetCase)
 	mux.HandleFunc("PATCH /cases/{id}", guardCaseID(caseHandler.PatchCase))
 	mux.HandleFunc("POST /cases", caseHandler.CreateCase)
@@ -2857,13 +2858,13 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /cases/feedback/aggregate", feedbackHandler.AggregateFeedback)
 	mux.HandleFunc("POST /cases/{id}/comments", guardCaseID(caseHandler.CreateCaseComment))
 	mux.HandleFunc("POST /cases/{id}/comments/search", guardCaseID(caseHandler.SearchCaseComments))
-	mux.HandleFunc("POST /cases/{id}/activities/search", caseHandler.SearchCaseActivities)
+	mux.HandleFunc("POST /cases/{id}/activities/search", guardCaseID(caseHandler.SearchCaseActivities))
 	// Attachment metadata is listed from PostgreSQL only. The files are in Azure
 	// Blob Storage and are read and written through the stored-attachment routes
 	// registered above.
 	mux.HandleFunc("POST /attachments/search", caseHandler.SearchCaseAttachments)
-	mux.HandleFunc("GET /cases/{id}/feedback", caseHandler.GetCaseFeedback)
-	mux.HandleFunc("POST /cases/{id}/feedback", caseHandler.SubmitCaseFeedback)
+	mux.HandleFunc("GET /cases/{id}/feedback", guardCaseID(caseHandler.GetCaseFeedback))
+	mux.HandleFunc("POST /cases/{id}/feedback", guardCaseID(caseHandler.SubmitCaseFeedback))
 	mux.HandleFunc("POST /cases/{id}/tags", guardCaseID(caseHandler.AddCaseTag))
 	mux.HandleFunc("DELETE /cases/{id}/tags/{tagId}", guardCaseID(caseHandler.RemoveCaseTag))
 	mux.HandleFunc("POST /tags/search", caseHandler.SearchTags)
@@ -2902,7 +2903,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("PATCH /call-requests/{id}", callRequestHandler.PatchCallRequest)
 
 	if caseGithubIssueHandler != nil {
-		mux.HandleFunc("POST /cases/{id}/github-issues", caseGithubIssueHandler.CreateCaseGithubIssue)
+		mux.HandleFunc("POST /cases/{id}/github-issues", guardCaseID(caseGithubIssueHandler.CreateCaseGithubIssue))
 	}
 
 	// Git internals (GIT_INTERNALS_ENABLED): files a case's GitHub issue through the
@@ -2988,7 +2989,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	mux.HandleFunc("GET /cases/{id}/escalations", guardCaseID(caseEscalationHandler.SearchCaseEscalations))
-	mux.HandleFunc("POST /cases/{id}/escalations", caseEscalationHandler.CreateCaseEscalation)
+	mux.HandleFunc("POST /cases/{id}/escalations", guardCaseID(caseEscalationHandler.CreateCaseEscalation))
 
 	// internalOnly: migration 0145's change_request_write_internal_only RLS
 	// policy only ever permits an internal caller to INSERT into
@@ -3077,10 +3078,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 
 	// Registered unconditionally; the non-ServiceNow data source is served by
 	// service.NewUnavailableTaskService, which answers 503 (see above).
-	mux.HandleFunc("POST /cases/{id}/tasks/search", taskHandler.SearchCaseTasks)
+	mux.HandleFunc("POST /cases/{id}/tasks/search", guardCaseID(taskHandler.SearchCaseTasks))
 	mux.HandleFunc("POST /tasks/search", taskHandler.SearchTasks)
 	mux.HandleFunc("GET /tasks/{id}", taskHandler.GetTask)
-	mux.HandleFunc("POST /cases/{id}/tasks", taskHandler.CreateCaseTask)
+	mux.HandleFunc("POST /cases/{id}/tasks", guardCaseID(taskHandler.CreateCaseTask))
 	mux.HandleFunc("PATCH /tasks/{id}", taskHandler.UpdateTask)
 
 	mux.HandleFunc("GET /incidents/{id}", internalOnly(accessSvc, incidentHandler.GetIncident))

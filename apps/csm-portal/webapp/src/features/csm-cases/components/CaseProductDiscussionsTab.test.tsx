@@ -340,6 +340,26 @@ describe("CaseProductDiscussionsTab", () => {
       });
     });
 
+    it("keeps the follow-up dialog open when the new discussion turns the card into the table", async () => {
+      const closedGithub = { ...summary().github, state: "CLOSED" };
+      mockApi([summary({ github: closedGithub })], { github: closedGithub });
+      renderTab();
+      fireEvent.click(await screen.findByRole("button", { name: /Open follow-up discussion/ }));
+      expect(await screen.findByTestId("raise-probe")).toBeInTheDocument();
+      // The raise succeeded: the case's list now holds two discussions.
+      mockApi(
+        [
+          summary({ github: closedGithub }),
+          summary({ id: "wi-2", github: { ...summary().github, issueNumber: 13 } }),
+        ],
+        { github: closedGithub },
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Refresh discussions/ }));
+      expect(await screen.findByText("Discussions (2)")).toBeInTheDocument();
+      expect(screen.getByRole("table")).toBeInTheDocument();
+      expect(screen.getByTestId("raise-probe")).toHaveAttribute("data-case-id", "case-1");
+    });
+
     it("disables the follow-up when the case does not allow raising", async () => {
       const closedGithub = { ...summary().github, state: "CLOSED" };
       mockApi([summary({ github: closedGithub })], { github: closedGithub });

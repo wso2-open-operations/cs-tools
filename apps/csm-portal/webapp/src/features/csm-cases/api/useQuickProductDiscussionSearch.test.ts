@@ -14,16 +14,49 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { describe, expect, it } from "vitest";
+import { createElement, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The hook module imports the backend client; only the pure classifier is
-// exercised here, so stub the client out.
-import { vi } from "vitest";
-vi.mock("@api/backend/client", () => ({ useBackendApi: () => ({}) }));
+const postMock = vi.fn();
+vi.mock("@api/backend/client", () => ({ useBackendApi: () => ({ post: postMock }) }));
+const gitInternalsEnabledMock = vi.fn(() => true);
+vi.mock("@config/gitInternalsConfig", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@config/gitInternalsConfig")>()),
+  isGitInternalsEnabled: () => gitInternalsEnabledMock(),
+}));
 
-const { classifyQuickProductDiscussionQuery } = await import(
+const { classifyQuickProductDiscussionQuery, useQuickProductDiscussionSearch } = await import(
   "./useQuickProductDiscussionSearch"
 );
+
+function wrapper({ children }: { children: ReactNode }) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return createElement(QueryClientProvider, { client: queryClient }, children);
+}
+
+describe("useQuickProductDiscussionSearch", () => {
+  beforeEach(() => {
+    postMock.mockReset();
+    gitInternalsEnabledMock.mockReturnValue(true);
+  });
+
+  it("searches while git internals is on", async () => {
+    postMock.mockResolvedValue({ items: [{ id: "pd-1" }] });
+    const { result } = renderHook(() => useQuickProductDiscussionSearch("login"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(postMock).toHaveBeenCalledWith("/product-work-items/search", expect.anything());
+  });
+
+  it("sends nothing while git internals is off", async () => {
+    gitInternalsEnabledMock.mockReturnValue(false);
+    const { result } = renderHook(() => useQuickProductDiscussionSearch("login"), { wrapper });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(postMock).not.toHaveBeenCalled();
+    expect(result.current.fetchStatus).toBe("idle");
+  });
+});
 
 describe("classifyQuickProductDiscussionQuery", () => {
   it.each(["PD0000003", "pd0000003", "Pd1234567"])("treats %s as a PD number", (q) => {

@@ -9,7 +9,12 @@ info:
     port as the CSM Integration Service API, and each operation here is the
     same as in openapi.yaml. Fronted by Choreo's API Manager gateway
     (subscription + client credentials); this service performs no inbound
-    auth of its own.
+    auth of its own. The reads are not scoped per user: they run with this
+    service's own credentials, and without `products` they cover every
+    product, so a subscribed application can read every product's internal
+    GitHub issue titles, URLs and PD numbers. Scoping to a lead's products is
+    a convenience of the dashboard's UI only, not an access control; grant
+    subscriptions to this API on that basis.
 security:
   - oauth2ClientCredentials: []
 servers:

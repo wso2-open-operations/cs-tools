@@ -14,26 +14,23 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { newRequestId } from "@features/csm-cases/utils/productWorkItems";
 
 /**
- * One idempotency key per (dialog opening, request payload). `getKey(payload)`
- * returns the same key while the dialog stays open and the payload's JSON is
+ * One idempotency key per (dialog opening, request payload), for a dialog body
+ * that is mounted only while open. `getKey(payload)` returns the same key while
+ * it stays mounted and the payload's JSON is
  * identical to the last submitted one (a double click, or a retry after an
  * error). A different payload gets a new key, because the server remembers a
  * key even for a refused request and answers 409 `idempotency_key_reused` for
  * a different body under it. Only the LAST submitted payload is remembered:
  * editing back to an earlier payload mints another new key (never reuses the
- * older one). Closing the dialog forgets everything, so each opening starts
- * with a new key.
+ * older one). Closing the dialog unmounts it and forgets everything, so each
+ * opening starts with a new key.
  */
-export function useOpenIdempotencyKey(open: boolean): (payload: unknown) => string {
+export function useOpenIdempotencyKey(): (payload: unknown) => string {
   const lastRef = useRef<{ json: string; key: string } | null>(null);
-
-  useEffect(() => {
-    if (!open) lastRef.current = null;
-  }, [open]);
 
   return useCallback((payload: unknown): string => {
     const json = JSON.stringify(payload);

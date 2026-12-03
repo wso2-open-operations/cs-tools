@@ -100,3 +100,41 @@ func TestProductDiscussionAssetHandler_Errors(t *testing.T) {
 		})
 	}
 }
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// An asset with no Content-Length that runs past the cap is not sent as a truncated 200:
+// the handler streams exactly the cap, then aborts the connection.
+func TestProductDiscussionAssetHandler_UnknownSizeOverCapAborts(t *testing.T) {
+	body := io.LimitReader(zeroReader{}, service.MaxGitHubAssetBytes+1)
+	svc := &assetStubSvc{asset: engineeringentity.IssueAsset{Body: io.NopCloser(body), Size: -1}}
+	var w *httptest.ResponseRecorder
+	func() {
+		defer func() {
+			if rec := recover(); rec != http.ErrAbortHandler { //nolint:errorlint // sentinel
+				t.Errorf("recover() = %v, want http.ErrAbortHandler", rec)
+			}
+		}()
+		w = httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/product-work-items/pd1/github-assets?url=x", nil)
+		r.SetPathValue("id", "pd1")
+		NewProductDiscussionAssetHandler(svc).GetGitHubAsset(w, r)
+	}()
+	if int64(w.Body.Len()) != service.MaxGitHubAssetBytes {
+		t.Errorf("streamed %d bytes, want %d", w.Body.Len(), service.MaxGitHubAssetBytes)
+	}
+}
+
+// An asset of exactly the cap with no Content-Length is served whole.
+func TestProductDiscussionAssetHandler_UnknownSizeAtCap(t *testing.T) {
+	body := io.LimitReader(zeroReader{}, service.MaxGitHubAssetBytes)
+	w := getAsset(&assetStubSvc{asset: engineeringentity.IssueAsset{Body: io.NopCloser(body), Size: -1}})
+	if w.Code != 200 || int64(w.Body.Len()) != service.MaxGitHubAssetBytes {
+		t.Errorf("code=%d len=%d", w.Code, w.Body.Len())
+	}
+}

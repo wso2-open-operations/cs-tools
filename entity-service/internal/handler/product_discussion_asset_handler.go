@@ -79,7 +79,14 @@ func (h *ProductDiscussionAssetHandler) GetGitHubAsset(w http.ResponseWriter, r 
 	h2.Set("X-Content-Type-Options", "nosniff")
 	h2.Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, io.LimitReader(asset.Body, service.MaxGitHubAssetBytes+1)); err != nil {
+	if _, err := io.Copy(w, io.LimitReader(asset.Body, service.MaxGitHubAssetBytes)); err != nil {
 		log.Printf("GitHub asset stream failed: id=%s status=%d", sanitizeLog(id), http.StatusOK) // #nosec G706 -- id sanitized
+		return
+	}
+	// An asset sent without a length can run past the cap after the 200 went out: abort
+	// the connection so the client sees a failed transfer, not a complete-looking file.
+	if n, _ := io.ReadFull(asset.Body, make([]byte, 1)); n > 0 {
+		log.Printf("GitHub asset truncated at the size cap, connection aborted: id=%s", sanitizeLog(id)) // #nosec G706 -- id sanitized
+		panic(http.ErrAbortHandler)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/slacalendar"
 )
 
 // pdReviseTx is a locked transaction whose facts, open clocks and cancellations the test controls.
@@ -153,5 +154,100 @@ func TestRecalculateWorkItemClocks_InLockDecisionWins(t *testing.T) {
 	}
 	if len(cancelled) != 0 {
 		t.Errorf("cancelled = %v, a recalculation cancels nothing", cancelled)
+	}
+}
+
+// pdApplyEngineRepo records registrations made on the pool, outside the per-issue lock.
+type pdApplyEngineRepo struct {
+	*pdFakeEngineRepo
+	poolRegistered *[]string
+}
+
+func (r *pdApplyEngineRepo) RegisterWorkItemClock(_ context.Context, _ string, p repository.SLAPolicyRef, _ time.Time) (bool, error) {
+	*r.poolRegistered = append(*r.poolRegistered, p.ID)
+	return true, nil
+}
+
+// TestApplyWorkItemStatusEffects_RegistersUnderTheLock: a status event racing a priority change
+// decides which policies apply from the facts read under the lock and registers there, never on
+// the pool, so it cannot register a clock of the old priority (outside the lock P1, inside P2).
+func TestApplyWorkItemStatusEffects_RegistersUnderTheLock(t *testing.T) {
+	mk := func(id, start string) repository.SLAPolicyRef {
+		return repository.SLAPolicyRef{
+			ID: id, Name: id, Target: "RESOLUTION", Source: "CSM", AppliesTo: "PRODUCT_DISCUSSION",
+			WhenToCancel: "NEVER", WhenToResume: "PAUSE_CONDITIONS_ARE_NOT_MET",
+			StartCondition: start, StopCondition: pdSeedStop, PauseCondition: pdSeedPause,
+		}
+	}
+	p1, p2 := mk("p1", pdSeedStartP1), mk("p2", pdSeedStartP2)
+	board, prio1, prio2 := "IN_PROGRESS", "P1", "P2"
+	created := pdAt(6, 10, 0)
+	var cancelled, registered, poolRegistered []string
+	pd := pdRecalcPDRepo{
+		pdRevisePDRepo: pdRevisePDRepo{
+			outside:   repository.ProductDiscussionSLAFacts{Priority: &prio1, GitHubState: "OPEN", BoardStatus: &board, CreatedOn: created},
+			inside:    repository.ProductDiscussionSLAFacts{Priority: &prio2, GitHubState: "OPEN", BoardStatus: &board, CreatedOn: created},
+			cancelled: &cancelled,
+		},
+		registered: &registered,
+	}
+	rec := &eventTimeRecorder{}
+	repo := &pdApplyEngineRepo{pdFakeEngineRepo: &pdFakeEngineRepo{eventTimeRecorder: rec, family: []repository.SLAPolicyRef{p1, p2}}, poolRegistered: &poolRegistered}
+	svc := &slaEngineService{repo: repo, pd: pd, now: func() time.Time { return pdAt(20, 0, 0) }}
+	svc.resolver = newSLAPolicyResolver(svc.repo)
+
+	if err := svc.ApplyWorkItemStatusEffects(context.Background(), "w", pdAt(6, 14, 0), true); err != nil {
+		t.Fatal(err)
+	}
+	if len(poolRegistered) != 0 {
+		t.Errorf("registered on the pool = %v, want nothing (registration happens under the lock)", poolRegistered)
+	}
+	if len(registered) != 1 || registered[0] != "p2" {
+		t.Errorf("registered under the lock = %v, want only the P2 clock", registered)
+	}
+	if len(cancelled) != 0 {
+		t.Errorf("cancelled = %v, a status event cancels nothing", cancelled)
+	}
+}
+
+// pdCountingTx counts timeline reads and has one open clock per policy.
+type pdCountingTx struct {
+	pdFakeTx
+	timelineReads *int
+}
+
+func (t pdCountingTx) Timeline(context.Context) ([]repository.ProductDiscussionStatusEvent, error) {
+	*t.timelineReads++
+	return nil, nil
+}
+func (t pdCountingTx) LatestClockRow(_ context.Context, policyID string) (repository.ProductDiscussionClockRow, bool, error) {
+	return repository.ProductDiscussionClockRow{ID: "row-" + policyID, Stage: "IN_PROGRESS"}, true, nil
+}
+
+// TestRebuildRelevantClocks_OneTimelineReadAndOneInstant: the clocks of one issue are restated
+// from one timeline read at one instant, however many policies it has.
+func TestRebuildRelevantClocks_OneTimelineReadAndOneInstant(t *testing.T) {
+	reads, clockCalls := 0, 0
+	svc := &slaEngineService{now: func() time.Time { clockCalls++; return pdAt(20, 0, 0).Add(time.Duration(clockCalls) * time.Second) }}
+	prio := "P1"
+	subj := productDiscussionSubjectFrom("w", repository.ProductDiscussionSLAFacts{Priority: &prio, GitHubState: "OPEN", CreatedOn: pdAt(6, 10, 0)})
+	pols := []repository.SLAPolicyRef{{ID: "resp", Target: "RESPONSE"}, {ID: "res", Target: "RESOLUTION"}}
+	if errs := svc.rebuildRelevantClocks(context.Background(), pdCountingTx{timelineReads: &reads}, subj, pols, false); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if reads != 1 {
+		t.Errorf("timeline reads = %d, want 1", reads)
+	}
+	if clockCalls != 1 {
+		t.Errorf("clock reads = %d, want 1 (one instant for every policy)", clockCalls)
+	}
+}
+
+// A zero-duration (mis-seeded) policy is never stored as breached.
+func TestRebuildProductDiscussionClock_ZeroDurationNeverBreached(t *testing.T) {
+	p := pdPolicy(slacalendar.CS24x7, 0)
+	st := rebuildProductDiscussionClock(p, pdAt(6, 10, 0), pdAt(20, 0, 0), productDiscussionSegments(productDiscussionFacts{priority: "P1"}, nil, nil))
+	if st.HasBreached {
+		t.Errorf("a zero-duration policy is breached: %+v", st)
 	}
 }

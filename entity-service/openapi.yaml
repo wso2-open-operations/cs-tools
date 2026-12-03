@@ -9792,11 +9792,11 @@ paths:
           description: Product discussion work item UUID.
         - name: Idempotency-Key
           in: header
-          required: false
+          required: true
           schema:
             type: string
             maxLength: 200
-          description: A repeat with the same key on the same issue returns the first command with 200 instead of 202 and queues nothing.
+          description: Required, 1 to 200 characters (a missing or blank key is a 400). A repeat with the same key on the same issue returns the first command with 200 instead of 202 and queues nothing.
       requestBody:
         required: true
         content:
@@ -29504,10 +29504,10 @@ components:
           description: Product label applied to issues filed in this repository.
         boardProjectNumber:
           type: integer
-          description: Number of the GitHub project board issues for this product are tracked on. Omitted when unset.
+          description: Number of the GitHub project board issues for this product are tracked on. Omitted when unset, and always omitted for a caller that is not internal.
         isInternal:
           type: boolean
-          description: True when the repository is private to WSO2.
+          description: True when the repository is private to WSO2. Omitted (false) for a caller that is not internal.
 
     SNProduct:
       description: Product returned by the ServiceNow data source. Timestamp fields are absent; class is a ServiceNow label (e.g. "Software Model").

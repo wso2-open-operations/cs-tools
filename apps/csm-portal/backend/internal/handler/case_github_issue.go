@@ -45,6 +45,7 @@ const (
 	errMsgGitHubBodyTooLong   = "The issue is too long."
 
 	errMsgGitHubHotfixReasonInvalid = "Choose a hotfix reason from the list."
+	errMsgGitHubPriorityInvalid     = "Choose a priority from the list."
 
 	regressionLabel          = "regression"
 	originLabel              = "Origin/CS"
@@ -187,13 +188,30 @@ func (req caseGitHubIssueRequest) scopedToIssueType() caseGitHubIssueRequest {
 	return req
 }
 
+// gitHubPriorityLevels are the priorities a request may carry (after
+// trimming): the four policy labels, their bare forms, and the labels a webapp
+// one release behind still sends (Priority/Critical(P1), Priority/High(P2),
+// Priority/Medium(P3) and bare Priority/Critical), which are filed as sent.
+// Anything else is a 400: on the engineering path the value becomes a GitHub
+// label name, and GitHub creates an unknown label for a token with push access.
+var gitHubPriorityLevels = []string{
+	priorityImmediateLabel, priorityHighLabel, priorityMediumLabel, priorityLowLabel,
+	"Priority/Immediate", "Priority/High", "Priority/Medium", "Priority/Low",
+	"Priority/Critical(P1)", "Priority/High(P2)", "Priority/Medium(P3)", "Priority/Critical",
+}
+
 // validateGitHubIssueChoices checks that the hotfix reason, when it will be
-// written, is one of the dialog's own options. It is not required here: the
-// dialog requires it, and refusing a request without one would break a webapp
-// one release behind this backend. The priority justification is free text.
+// written, is one of the dialog's own options, and that the priority, when one
+// is sent, is a known priority label (gitHubPriorityLevels). Neither is
+// required here: the dialog requires them, and refusing a request without one
+// would break a webapp one release behind this backend. The priority
+// justification is free text.
 func validateGitHubIssueChoices(req caseGitHubIssueRequest) string {
 	if r := req.hotFixReason(); r != "" && !slices.Contains(gitHubHotfixReasons, r) {
 		return errMsgGitHubHotfixReasonInvalid
+	}
+	if p := strings.TrimSpace(req.PriorityLevel); p != "" && !slices.Contains(gitHubPriorityLevels, p) {
+		return errMsgGitHubPriorityInvalid
 	}
 	return ""
 }
@@ -479,17 +497,41 @@ var gitHubIssueBodyOnlyFields = []string{"reproducingSteps", "priorityJustificat
 // path used when no engineering client is configured. The fields the entity
 // service does not know are written into the description as the same sections
 // the engineering path writes, and removed from the request, so a P0 to P2 or
-// hotfix filing keeps its details instead of being refused. A request without
-// any of them is forwarded byte for byte. The second result is a message for a
-// 400 when the request cannot be used.
+// hotfix filing keeps its details instead of being refused. The label fields
+// the entity service knows (priorityLevel, hotFixRequired, regression) are
+// scoped to the issue type as on the other paths (scopedToIssueType): one the
+// type clears is removed, in any spelling, so every path files the same
+// labels. A request with none of the body-only fields and nothing to clear is
+// forwarded byte for byte. The second result is a message for a 400 when the
+// request cannot be used.
 func entityGitHubIssueRequest(body []byte) ([]byte, string) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
 		return nil, ErrMsgBadRequest
 	}
+	// A body whose fields do not decode (a string for a boolean, say) and has
+	// nothing to strip is left for the entity service to refuse, as before.
+	var sent caseGitHubIssueRequest
+	decodeErr := json.Unmarshal(body, &sent)
+	req := sent.scopedToIssueType()
+	removed := slices.Clone(gitHubIssueBodyOnlyFields)
+	if decodeErr == nil {
+		if msg := validateGitHubIssueChoices(req); msg != "" {
+			return nil, msg
+		}
+		if req.PriorityLevel != sent.PriorityLevel {
+			removed = append(removed, "priorityLevel")
+		}
+		if req.HotFixRequired != sent.HotFixRequired {
+			removed = append(removed, "hotFixRequired")
+		}
+		if req.Regression != sent.Regression {
+			removed = append(removed, "regression")
+		}
+	}
 	stripped := false
 	for key := range fields {
-		if slices.ContainsFunc(gitHubIssueBodyOnlyFields, func(f string) bool { return strings.EqualFold(f, key) }) {
+		if slices.ContainsFunc(removed, func(f string) bool { return strings.EqualFold(f, key) }) {
 			delete(fields, key)
 			stripped = true
 		}
@@ -497,16 +539,8 @@ func entityGitHubIssueRequest(body []byte) ([]byte, string) {
 	if !stripped {
 		return body, ""
 	}
-	var req caseGitHubIssueRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if decodeErr != nil {
 		return nil, ErrMsgBadRequest
-	}
-	// Only the sections written into the description are scoped here: the
-	// fields the entity service knows (priorityLevel, hotFixRequired,
-	// regression) are forwarded as sent.
-	req = req.scopedToIssueType()
-	if msg := validateGitHubIssueChoices(req); msg != "" {
-		return nil, msg
 	}
 	if sections := gitHubIssueSections(req); len(sections) > 0 {
 		description, err := json.Marshal(joinGitHubIssueSections(append([]string{strings.TrimSpace(req.Description)}, sections...)))
@@ -530,7 +564,8 @@ func entityGitHubIssueRequest(body []byte) ([]byte, string) {
 // githubPriorityLabel maps the dialog's priority onto the GitHub label names
 // of the Internal Issue Handling Policy (P0 to P3). Bare Priority/Immediate
 // (etc.) is rewritten to the (Pn) form; anything else is left as written, so a
-// webapp one release behind still files the label it sent.
+// webapp one release behind still files the label it sent (only the labels in
+// gitHubPriorityLevels get this far: validateGitHubIssueChoices refuses others).
 func githubPriorityLabel(level string) string {
 	switch strings.TrimSpace(level) {
 	case "Priority/Immediate", priorityImmediateLabel:

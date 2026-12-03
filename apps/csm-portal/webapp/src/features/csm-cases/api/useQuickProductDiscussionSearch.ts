@@ -17,6 +17,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import type {
   ProductDiscussionSearchRequest,
   ProductDiscussionSearchResponse,
@@ -50,8 +51,7 @@ export function classifyQuickProductDiscussionQuery(
  * GitHub issue number). A PD number is sent upper-cased. Pass `forceFreeText`
  * to opt back into the free-text path for a PD-number-shaped query.
  *
- * With git internals off the route does not exist; the palette then passes an
- * empty query, so nothing is sent. A failed search is not retried and the
+ * With git internals off the route does not exist, so nothing is sent. A failed search is not retried and the
  * palette treats it as "no results" (no banner).
  * Disabled until the trimmed text reaches
  * {@link QUICK_PRODUCT_DISCUSSION_MIN_QUERY_LEN}.
@@ -77,7 +77,7 @@ export function useQuickProductDiscussionSearch(
       );
       return res?.items ?? [];
     },
-    enabled: q.length >= QUICK_PRODUCT_DISCUSSION_MIN_QUERY_LEN,
+    enabled: q.length >= QUICK_PRODUCT_DISCUSSION_MIN_QUERY_LEN && isGitInternalsEnabled(),
     staleTime: 15_000,
     // A failed search (for example a 404 from a backend with git internals off) must not retry.
     retry: false,

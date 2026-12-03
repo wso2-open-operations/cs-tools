@@ -691,19 +691,21 @@ func expectedBoardProjectNumber(expected json.RawMessage) *int {
 }
 
 // liveReadFailure is a permanent failure of a live read (GetIssueDetail,
-// GetProjectStatusHistory): the answer says the issue does not exist (404, GitHub's or the
-// engineering entity's: nothing in the error tells them apart) or, for the status history,
-// that its page cap was hit (422, not retryable). Write calls are classified by
-// classifyCommandError, not here.
+// GetProjectStatusHistory): GitHub says the issue does not exist (a 404 carrying
+// X-GitHub-Status 404; the engineering entity sets it for REST and GraphQL not-found
+// answers alike) or, for the status history, its page cap was hit (the engineering
+// entity's own 422, which carries no GitHub status, or GitHub's 422; not retryable).
+// A 404 without GitHub's status is the engineering entity's or the gateway's (unknown
+// organisation, route, rollout) and says nothing about the issue, so it is retried like
+// any other failure, as classifyCommandError does for writes.
 func liveReadFailure(err error, history bool) (outcome, bool) {
 	var ee *engineeringentity.Error
 	if !errors.As(err, &ee) {
 		return outcome{}, false
 	}
-	for _, code := range []int{ee.StatusCode, ee.GitHubStatus} {
-		if code == http.StatusNotFound || (history && code == http.StatusUnprocessableEntity) {
-			return outcome{fail: reasonIssueGone}, true
-		}
+	if ee.GitHubStatus == http.StatusNotFound ||
+		(history && (ee.StatusCode == http.StatusUnprocessableEntity || ee.GitHubStatus == http.StatusUnprocessableEntity)) {
+		return outcome{fail: reasonIssueGone}, true
 	}
 	return outcome{}, false
 }

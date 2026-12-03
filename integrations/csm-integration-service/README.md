@@ -51,7 +51,11 @@ each as its own API from the contract it names:
 | CSM Cloud Status API | `cloud-status.openapi.yaml` | `GET /health` and the five `GET /cloud-status/*` reads |
 | CSM Product Dashboard API | `product-dashboard.openapi.yaml` | `GET /health` and the three `GET /product-dashboard/*` reads |
 
-A subscription admits an application to every operation of its API. A consumer that
+A subscription admits an application to every operation of its API. The CSM Product
+Dashboard API is an organisation-wide read: its reads carry no user and, without
+`products`, cover every product (internal GitHub issue titles, URLs, PD numbers), so a
+subscription to it hands out all of that; a lead's product filter is a UI convenience,
+not an access control. A consumer that
 needs only the cloud status reads, such as a status page, subscribes to the CSM Cloud
 Status API, which serves only the public status data the status pages already show. The
 main API keeps the same reads for its existing consumers. A new endpoint's API is
