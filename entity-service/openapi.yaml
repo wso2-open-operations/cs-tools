@@ -22818,7 +22818,8 @@ paths:
         before `to`, which defaults to now) and may not be longer than 366 days, so a search skips every monthly
         partition outside it. A page is `pagination.limit` rows (default 50, at most 200) and `nextCursor`
         starts the next one; it is empty on the last page. A delete is one row with the field name `__row__`
-        and the whole old row as `oldValue`. A masked column's value is `"[hidden]"`. The response is never cached.
+        and the whole old row as `oldValue`, or, in rows written before that shape, one row per column. A masked column's
+        value is `"[hidden]"`. The response is never cached.
       operationId: searchAuditLog
       requestBody:
         required: false
@@ -41633,9 +41634,9 @@ components:
           properties:
             tableName: {type: string}
             recordId: {type: string, description: The row's key; a composite key is a JSON array.}
-            fieldName: {type: string, description: A column name, or __row__ for a delete.}
+            fieldName: {type: string, description: "A column name, or __row__ for a delete."}
             action: {type: string, enum: [UPDATE, DELETE]}
-            createdBy: {type: string, description: Who made the change, as logged.}
+            createdBy: {type: string, description: "Who made the change, as logged."}
             from: {type: string, format: date-time}
             to: {type: string, format: date-time}
         pagination:
@@ -41654,8 +41655,8 @@ components:
         recordId: {type: string}
         fieldName: {type: string}
         action: {type: string, enum: [UPDATE, DELETE]}
-        oldValue: {description: The value before, as JSON; null when there was none.}
-        newValue: {description: The value after, as JSON; null for a delete.}
+        oldValue: {description: "The value before, as JSON; null when there was none."}
+        newValue: {description: "The value after, as JSON; null for a delete."}
         createdBy: {type: string}
         transactionId: {type: integer, format: int64, description: Rows of one transaction share it.}
         requestId: {type: string, nullable: true}
@@ -41698,7 +41699,7 @@ components:
         columnName: {type: string}
         dataType: {type: string}
         isKey: {type: boolean}
-        isBinary: {type: boolean, description: Never logged, whatever is chosen.}
+        isBinary: {type: boolean, description: "Never logged, whatever is chosen."}
 
     AuditTableColumnsResponse:
       type: object
@@ -41713,7 +41714,7 @@ components:
       properties:
         keyColumns: {type: array, items: {type: string}, description: Default is the primary key.}
         excludedColumns: {type: array, items: {type: string}, description: Never logged.}
-        maskedColumns: {type: array, items: {type: string}, description: Logged as changed, value hidden.}
+        maskedColumns: {type: array, items: {type: string}, description: "Logged as changed, value hidden."}
 
     UpdateAuditTableRequest:
       type: object
