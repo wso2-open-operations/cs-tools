@@ -193,8 +193,9 @@ func (c *GoogleChatClient) SendSRAcknowledgedAlert(ctx context.Context, audience
 }
 
 // SendSRCustomerCommentAlert posts a customer's comment on a devops-sm SR to
-// the SRE team's customer-comments space: header "💬 Customer comment ·
-// <number> · <wso2CaseId>" over the SR subject, then the author (bold), the
+// the SRE team's customer-comments space: header "💬 Customer comment on
+// <number> (<wso2CaseId>)" -- just the number when there is no case id --
+// over the SR subject, then the author (bold), the
 // comment as plain text, and a "View comment" link.
 //
 // Never threaded: every comment is a new top-level message, even several on
@@ -219,11 +220,22 @@ func (c *GoogleChatClient) SendSRCustomerCommentAlert(ctx context.Context, audie
 
 	msg := chatCardMessage{
 		CardsV2: []chatCardWrapper{{CardID: "sr-customer-comment-alert", Card: chatCard{
-			Header:   &chatCardHeader{Title: "💬 Customer comment · " + chatHeaderCaseRef(a.Number, a.WSO2CaseID), Subtitle: a.Subject},
+			Header:   &chatCardHeader{Title: srCustomerCommentTitle(a.Number, a.WSO2CaseID), Subtitle: a.Subject},
 			Sections: []chatCardSection{{Widgets: []chatCardWidget{{TextParagraph: &chatTextParagraph{Text: strings.Join(lines, "<br>")}}}}},
 		}}},
 	}
 	return c.sendCardToAudience(ctx, audience, a.Number, a.CaseID, msg)
+}
+
+// srCustomerCommentTitle is the customer-comment card's header:
+// "💬 Customer comment on <number> (<wso2CaseId>)", or without the
+// parenthesised case id when there is none.
+func srCustomerCommentTitle(number, wso2CaseID string) string {
+	title := "💬 Customer comment on " + number
+	if id := strings.TrimSpace(wso2CaseID); id != "" {
+		title += " (" + id + ")"
+	}
+	return title
 }
 
 // srBlockTags are the tags that end a run of text: each becomes a space, so

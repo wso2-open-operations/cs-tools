@@ -206,7 +206,7 @@ func TestSendSRCustomerCommentAlert_SendsExpectedCard(t *testing.T) {
 		t.Errorf("Thread = %+v, messageReplyOption = %q; want a top-level message", msg.Thread, replyOption)
 	}
 	card := msg.CardsV2[0].Card
-	if card.Header == nil || card.Header.Title != "💬 Customer comment · SR0001001 · WSO2-77" || card.Header.Subtitle != "Open port 443" {
+	if card.Header == nil || card.Header.Title != "💬 Customer comment on SR0001001 (WSO2-77)" || card.Header.Subtitle != "Open port 443" {
 		t.Errorf("Header = %+v", card.Header)
 	}
 	want := "<b>Jane &lt;Doe&gt;</b><br>" + strings.Repeat("a", 300) + `...<br><a href="https://csm.example/cases/SR-1#C-2">View comment</a>`
@@ -225,7 +225,7 @@ func TestSendSRCustomerCommentAlert_EmailWhenNoName(t *testing.T) {
 	}
 	msg, _, _ := got()
 	card := msg.CardsV2[0].Card
-	if card.Header.Title != "💬 Customer comment · SR0001001" {
+	if card.Header.Title != "💬 Customer comment on SR0001001" {
 		t.Errorf("Title = %q", card.Header.Title)
 	}
 	if want := `<b>jane@acme.com</b><br>hi<br><a href="https://csm.example/cases/SR-1#C-2">View comment</a>`; sectionText(card.Sections[0]) != want {
