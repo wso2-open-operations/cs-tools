@@ -250,6 +250,12 @@ func Validate(entityID string, t Type, raw json.RawMessage) error {
 		if entityID == "" || p.AssigneeID == "" {
 			return fmt.Errorf("events: missing required field for %s", t)
 		}
+	case TypeCaseGitHubIssueOpened:
+		var p CaseGitHubIssueOpenedPayload
+		if err := decodeStrict(raw, &p); err != nil {
+			return err
+		}
+		return validateCaseGitHubIssueOpened(entityID, p)
 	case TypeIncidentSpecialOpsAlert:
 		var p IncidentSpecialOpsAlertPayload
 		if err := decodeStrict(raw, &p); err != nil {

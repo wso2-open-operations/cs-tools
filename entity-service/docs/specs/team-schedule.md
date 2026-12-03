@@ -653,6 +653,74 @@ such as `staging`), `CASE_ALERTS_RUNTIME_CLIENT_IDS` (narrows who may read the
 URLs), and `CASE_ALERTS_SECRET_KEY` / `_KEY_ID` (only to open a URL sealed
 before 0237).
 
+## SME leads for CRE case Git issues (0311)
+
+The Alert Settings SME tab: who is called when a CRE engineer opens a **P0** Git
+issue from a case. Separate from the SRE -> SME incident page (which pages the
+SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
+
+- **Teams.** Integration, API Management and Identity & Access Management, keys
+  `integration`, `api-management`, `iam`, typed `sme-integration`, `sme-apim`,
+  `sme-iam`. They are CRE-flow teams with no rota: the Alert Settings route and
+  room options and the paging readiness check leave out every team in
+  `sme_git_issue_team`, so they never show there or count as readiness gaps.
+- **Team by repository.** `sme_git_issue_team` maps each team to the one
+  repository it owns (`owner/repo`, unique ignoring case); its products are the
+  `product_repo_mapping` rows filed in that repository.
+- **Leads.** `sme_git_issue_lead` (team, user, `products`): empty `products` is
+  all of the team's products. Only an active internal user can be a lead, and
+  only while they stay one: the list (and so the calls) leaves out a lead who
+  is no longer active or internal, keeping the row for their return. A
+  product must be one of the team's. For an issue's product, the leads named for
+  it are called, else the all-products leads, else nobody.
+- **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
+  `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
+  `interval_minutes` (1-30, default 10), `rounds` (1-10, default 3). Kept out of
+  `paging_ladder_value` on purpose: csm-notification-service decodes those
+  values strictly, and an unknown key there would make it refuse every saved
+  setting. That P0 is the only priority that calls, and what stops the calls,
+  are rules, not settings.
+- **API.** `GET /team-schedule/sme-git-issue-alerts` (internal staff: teams,
+  leads with `hasPhone`, settings, `canEdit`); `PUT .../settings` (every field
+  required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
+  for a portal admin (an admin role on the token is enough, as elsewhere), an
+  SME rota admin or the CS head, with a user token. A blank `teamKey` is a 400.
+  The settings `PUT` may carry `expectedUpdatedOn`, the `updatedOn` the edit was
+  based on: if someone saved since, nothing is written and the answer is a 409
+  (`sme_settings_changed`) naming who, so one admin's save never silently
+  overwrites another's. The portal sends it; without it the save always writes.
+  The three tables are audited.
+- **The Git issues (0312).** The CSM portal backend records each issue it
+  files from a case with `POST /cases/{caseId}/github-issue-records` (the
+  engineer's own token; `case_github_issue`, one row per repository and number,
+  a repeat answers 200 and changes nothing). A new record is published as
+  `case.github_issue_opened` on the operations topic (`SRE_EVENT_HUB_TOPIC`).
+  The event is queued in `event_outbox` (entity type `case_github_issue_opened`,
+  keyed by the case, the payload as the snapshot) in the same transaction as the
+  record, then published at once; the engineer's answer never waits on a retry.
+  A failed publish stays queued: `CaseGitIssueOpenedDrainer` tries it again
+  every 30 seconds with the outbox backoff, and a repeat record of the issue
+  tries it at once, until it is published or parked after 10 tries (about two
+  hours, past which the call would come too late). Without the operations topic
+  nothing is queued. The consumer drops a repeat, so publishing twice is safe.
+  csm-notification-service reads the GET above and calls the leads for a
+  P0 (its `flows/sme.flow.yaml`).
+- **P0 issues seen on GitHub.** A P0 issue also calls when it was not filed
+  from a case: the GitHub webhook (`operations/csm-webhooks/github` ->
+  `POST /github/deliveries`) shows an issue opened with a P0 label
+  (`Priority/Immediate(P0)`), or given one later, in a repository an SME team
+  owns, and the same event is queued, carrying the case if the portal recorded
+  the issue and none otherwise (`caseId` empty, `openedBy` `github:<login>`,
+  keyed by `md5("github-issue:<repo>#<n>")`). The calls are timed from when the
+  webhook came. Other labels, closed issues and comments start nothing. The
+  consumer calls each issue once, so an issue filed from a case (its record and
+  its webhooks) is called once; when the case's event comes after the GitHub
+  one, the calls adopt the case for their notes. With no case, the calls are
+  recorded in csm-notification-service's logs only. Each SME repository needs
+  the webhook (Issues events) set up, and entity-service the GitHub integration. Only the backend's engineering-service path
+  records issues; this service's own `POST /cases/{id}/github-issues` (customer
+  repository sync) does not.
+
 ## Rota import (SRE)
 
 A whole SRE rota for a period, written from one JSON file:
@@ -790,6 +858,14 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0312 Git issues filed from a case.** `case_github_issue` (one row per
+  repository and number, audited), recorded by the CSM portal backend; a new
+  row publishes `case.github_issue_opened` on the operations topic, queued in
+  `event_outbox` so a failed publish is retried. Additive and re-runnable.
+- **0311 SME leads for CRE case Git issues.** Adds the three `sme-*` product teams (`sme-integration`, `sme-apim`, `sme-iam`)
+  (only when no team holds the key), `sme_git_issue_team` (seeded with the three
+  repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,
+  all audited. Re-runnable; see "SME leads for CRE case Git issues".
 - **Rota import: replace cuts leave, template from the catalogue (no migration).** A `replace` also cuts the time away of each person in the file on the days their entries are worked (never a move); the response counts it as `leaveWrittenOver` and lists each cut in `leaveCuts`. `merge` is unchanged. The downloadable template is built from the catalogue for the rota on screen. `cutAbsencesTx` is the absence-cutting core `ApplyAbsence` and the import share.
 - **Rota import (no migration).** `POST /team-schedule/rotas/{code}/import` writes a whole SRE rota for a period from one JSON file (schema version 1, people by email), all or nothing, `?dryRun=true` to preview; see "Rota import (SRE)". `ApplyRange` / `ApplyAbsence` were split into a transaction-taking core and a begin/commit wrapper so the import reuses their rules unchanged.
 - **0238 Case Alerts: SME ladder values.** `paging_ladder_value` takes ladder

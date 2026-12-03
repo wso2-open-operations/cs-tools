@@ -1,0 +1,633 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+// Package smegitissue calls the SME leads of a product team when a CRE
+// engineer opens a P0 Git issue from a case: the rules come from
+// flows/sme.flow.yaml, the teams, leads and saved settings from entity-service
+// (the Alert Settings SME tab), and the calls stop once the issue is taken on
+// GitHub. Separate from internal/paging, whose ladders are driven by cases and
+// incidents; what it shares is the Twilio client and entity-service's numbers.
+package smegitissue
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/events"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/paging"
+)
+
+// Entity is what this package needs from entity-service.
+type Entity interface {
+	SMEGitIssueAlerts(ctx context.Context) ([]byte, error)
+	DialNumbers(ctx context.Context, emails []string) (map[string]paging.DialNumber, error)
+	AppendCaseWorkNote(ctx context.Context, caseID, note string) error
+}
+
+// Caller places a voice call.
+type Caller interface {
+	MakeCall(ctx context.Context, to, message string) (notifications.Call, error)
+}
+
+// Pager schedules and places the calls.
+type Pager struct {
+	rdb     *redis.Client
+	entity  Entity
+	caller  Caller
+	github  IssueChecker // nil: no stop check, every round is called
+	flow    flows.CaseGitIssues
+	sending bool // CALL_SENDING_ENABLED
+	now     func() time.Time
+}
+
+// New builds a Pager. github may be nil (no token configured).
+func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, flow flows.CaseGitIssues, callSending bool) *Pager {
+	return &Pager{rdb: rdb, entity: entity, caller: caller, github: github, flow: flow, sending: callSending, now: time.Now}
+}
+
+// TickInterval is how often RunTicker looks for due schedules. It only decides
+// how promptly a due step is picked up: the call times come from the flow file.
+const TickInterval = 15 * time.Second
+
+const (
+	wakeKey     = "smegi:wake"
+	statePrefix = "smegi:state:"
+	pagePrefix  = "smegi:page:"
+	// casePrefix holds the case a schedule adopted after it started: an issue
+	// seen on GitHub is called before (or without) its case's own event, and
+	// when that event comes the notes go on the case from then on.
+	casePrefix = "smegi:case:"
+	// nonePrefix marks that the "nobody is called" note was written for an
+	// issue and case, so it is written once. It is not the schedule's marker:
+	// a later event for the same issue that does find someone to call (one
+	// carrying a product, say) still schedules the calls.
+	nonePrefix   = "smegi:none:"
+	pageTTL      = 7 * 24 * time.Hour
+	stateTTL     = 48 * time.Hour
+	tickBatch    = 50
+	stepDeadline = 2 * time.Minute
+	// claimLease is how long a claimed schedule's wake entry is held off for
+	// the replica that claimed it: past the step's deadline, so a step still
+	// running is never taken twice, and short, so a schedule whose replica
+	// died or could not store it is picked up again minutes later.
+	claimLease = stepDeadline + time.Minute
+)
+
+// scheduleScript claims a new issue and stores its schedule in one step:
+// the seven-day duplicate marker is written only with the schedule, so a
+// crash can never leave the marker without the calls. The wake entry is
+// written first: it is the one write that can fail (a key of another type),
+// and a failure then leaves nothing behind. 1 scheduled, 0 a repeat.
+var scheduleScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+redis.call('ZADD', KEYS[3], ARGV[3], ARGV[4])
+redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+redis.call('SET', KEYS[1], '1', 'PX', ARGV[5])
+return 1`)
+
+// claimScript leases a due schedule to this replica: its wake entry moves to
+// now + the lease, only while it is still due, so one replica acts on it and
+// the entry is never removed before the next round is stored.
+var claimScript = redis.NewScript(`
+local s = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if s and tonumber(s) <= tonumber(ARGV[2]) then
+  redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
+  return 1
+end
+return 0`)
+
+func ladderID(repository string, number int) string {
+	return fmt.Sprintf("%s#%d", strings.ToLower(repository), number)
+}
+
+// lead is one person a round calls.
+type lead struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// ladder is one issue's schedule, kept in Redis.
+type ladder struct {
+	ID          string        `json:"id"`
+	CaseID      string        `json:"caseId"`
+	CaseNumber  string        `json:"caseNumber"`
+	Repository  string        `json:"repository"`
+	IssueNumber int           `json:"issueNumber"`
+	IssueURL    string        `json:"issueUrl"`
+	Team        string        `json:"team"`
+	Leads       []lead        `json:"leads"`
+	Channel     string        `json:"channel"`
+	OpenedOn    time.Time     `json:"openedOn"`
+	Times       []int64       `json:"times"` // seconds after OpenedOn
+	Round       int           `json:"round"` // the next round to call
+	Log         []string      `json:"log"`
+	CheckEvery  time.Duration `json:"checkEvery"`
+}
+
+// The saved Alert Settings, as entity-service returns them.
+type savedAlerts struct {
+	Teams []struct {
+		Key        string   `json:"key"`
+		Name       string   `json:"name"`
+		Repository string   `json:"repository"`
+		Products   []string `json:"products"`
+		Leads      []struct {
+			Name     string   `json:"name"`
+			Email    string   `json:"email"`
+			Products []string `json:"products"`
+		} `json:"leads"`
+	} `json:"teams"`
+	Settings struct {
+		Enabled            bool   `json:"enabled"`
+		Channel            string `json:"channel"`
+		InitialWaitMinutes int    `json:"initialWaitMinutes"`
+		IntervalMinutes    int    `json:"intervalMinutes"`
+		Rounds             int    `json:"rounds"`
+	} `json:"settings"`
+}
+
+// leadsFor: the leads named for the product, else the all-products leads.
+func leadsFor(product string, leads []lead, products [][]string) []lead {
+	p := strings.ToLower(strings.TrimSpace(product))
+	var own, all []lead
+	for i, l := range leads {
+		if len(products[i]) == 0 {
+			all = append(all, l)
+			continue
+		}
+		for _, x := range products[i] {
+			if p != "" && strings.ToLower(x) == p {
+				own = append(own, l)
+				break
+			}
+		}
+	}
+	if len(own) > 0 {
+		return own
+	}
+	return all
+}
+
+// HandleOpened starts the calls for a P0 issue. An error is retried (the
+// record redelivered); a reason not to call is logged and acknowledged.
+func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpenedPayload) error {
+	logAttrs := []any{"caseId", ev.CaseID, "repository", ev.Repository, "issue", ev.IssueNumber}
+	if !p.flow.Matches(ev.Priority) {
+		slog.InfoContext(ctx, "sme git issue: not a priority that calls; recorded only", append(logAttrs, "priority", ev.Priority)...)
+		return nil
+	}
+	raw, err := p.entity.SMEGitIssueAlerts(ctx)
+	if err != nil {
+		return fmt.Errorf("sme git issue: read the SME alert settings: %w", err)
+	}
+	var saved savedAlerts
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return fmt.Errorf("sme git issue: decode the SME alert settings: %w", err)
+	}
+	if !saved.Settings.Enabled {
+		slog.InfoContext(ctx, "sme git issue: calls for case Git issues are switched off", logAttrs...)
+		return nil
+	}
+	sched, channel, ignored := p.flow.Effective(flows.Schedule{
+		InitialWait: flows.Duration(time.Duration(saved.Settings.InitialWaitMinutes) * time.Minute),
+		Interval:    flows.Duration(time.Duration(saved.Settings.IntervalMinutes) * time.Minute),
+		Rounds:      saved.Settings.Rounds,
+	}, saved.Settings.Channel)
+	if len(ignored) > 0 {
+		slog.WarnContext(ctx, "sme git issue: saved settings outside the flow file's limits; the file's are used", append(logAttrs, "ignored", ignored)...)
+	}
+	opened, err := time.Parse(time.RFC3339, ev.OpenedOn)
+	if err != nil {
+		return fmt.Errorf("sme git issue: openedOn: %w", err)
+	}
+
+	id := ladderID(ev.Repository, ev.IssueNumber)
+	l := ladder{ID: id, CaseID: ev.CaseID, CaseNumber: ev.CaseNumber, Repository: ev.Repository,
+		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Channel: channel, OpenedOn: opened,
+		CheckEvery: p.flow.Observe.CheckEvery.D()}
+	for _, t := range sched.CallTimes() {
+		l.Times = append(l.Times, int64(t/time.Second))
+	}
+	found := false
+	for _, t := range saved.Teams {
+		if !strings.EqualFold(t.Repository, ev.Repository) {
+			continue
+		}
+		found, l.Team = true, t.Name
+		var all []lead
+		var prods [][]string
+		for _, x := range t.Leads {
+			all = append(all, lead{Name: x.Name, Email: strings.ToLower(strings.TrimSpace(x.Email))})
+			prods = append(prods, x.Products)
+		}
+		l.Leads = leadsFor(ev.ProductName, all, prods)
+	}
+	if !found || len(l.Leads) == 0 {
+		// Nobody to call: the note is written once per issue and case.
+		first, err := p.rdb.SetNX(ctx, nonePrefix+id+"|"+ev.CaseID, "1", pageTTL).Result()
+		if err != nil {
+			return fmt.Errorf("sme git issue: claim the issue: %w", err)
+		}
+		if !first {
+			slog.InfoContext(ctx, "sme git issue: already handled this issue; ignoring the repeat", logAttrs...)
+			return nil
+		}
+		if !found {
+			slog.InfoContext(ctx, "sme git issue: no SME team owns the repository; nobody called", logAttrs...)
+			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
+		} else {
+			slog.InfoContext(ctx, "sme git issue: the team has no SME lead for the product; nobody called", append(logAttrs, "team", l.Team)...)
+			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: %s has no SME lead for %s, so nobody is called for P0 Git issue %s.", l.Team, productOr(ev.ProductName), ev.IssueURL))
+		}
+		return nil
+	}
+	state, err := json.Marshal(l)
+	if err != nil {
+		return fmt.Errorf("sme git issue: encode the schedule: %w", err)
+	}
+	scheduled, err := scheduleScript.Run(ctx, p.rdb, []string{pagePrefix + id, statePrefix + id, wakeKey},
+		state, stateTTL.Milliseconds(), p.nextWake(l).Unix(), id, pageTTL.Milliseconds()).Int()
+	if err != nil {
+		// Nothing was claimed: the marker is written last, with the schedule.
+		return fmt.Errorf("sme git issue: store the schedule: %w", err)
+	}
+	if scheduled == 0 {
+		slog.InfoContext(ctx, "sme git issue: already scheduled for this issue; ignoring the repeat", logAttrs...)
+		if ev.CaseID != "" {
+			return p.adoptCase(ctx, id, ev, l.Leads)
+		}
+		return nil
+	}
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for P0 Git issue %s: %s lead(s) %s, at %s after it was opened (%s). They stop when the issue has an assignee and a comment from someone other than its author, or is closed.",
+		ev.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), channel))
+	slog.InfoContext(ctx, "sme git issue: calls scheduled", append(logAttrs, "team", l.Team, "leads", len(l.Leads), "rounds", len(l.Times))...)
+	return nil
+}
+
+func productOr(p string) string {
+	if strings.TrimSpace(p) == "" {
+		return "this product"
+	}
+	return p
+}
+
+func names(ls []lead) string {
+	out := make([]string, 0, len(ls))
+	for _, l := range ls {
+		if l.Name != "" {
+			out = append(out, l.Name)
+		} else {
+			out = append(out, "a lead")
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func minutesList(times []int64) string {
+	out := make([]string, 0, len(times))
+	for _, t := range times {
+		out = append(out, fmt.Sprintf("%d", t/60))
+	}
+	return strings.Join(out, ", ") + " min"
+}
+
+// nextWake is the next round's time, or sooner for the stop check.
+func (p *Pager) nextWake(l ladder) time.Time {
+	at := l.OpenedOn.Add(time.Duration(l.Times[l.Round]) * time.Second)
+	if p.github != nil && l.CheckEvery > 0 {
+		if c := p.now().Add(l.CheckEvery); c.Before(at) {
+			return c
+		}
+	}
+	return at
+}
+
+// save stores the schedule and then its next wake; until the wake is stored
+// the claim's lease keeps the schedule reachable.
+func (p *Pager) save(ctx context.Context, l ladder, wake time.Time) error {
+	if err := p.saveState(ctx, l); err != nil {
+		return err
+	}
+	return p.rdb.ZAdd(ctx, wakeKey, redis.Z{Score: float64(wake.Unix()), Member: l.ID}).Err()
+}
+
+func (p *Pager) saveState(ctx context.Context, l ladder) error {
+	raw, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	return p.rdb.Set(ctx, statePrefix+l.ID, raw, stateTTL).Err()
+}
+
+// adoptCase gives a schedule started with no case (the issue was seen on
+// GitHub first) the case of a later event for the same issue: the first case
+// to come is kept, and it gets the "scheduled" note now and the summary at
+// the end. A schedule that already has a case, or has ended, is left alone.
+func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIssueOpenedPayload, leads []lead) error {
+	raw, err := p.rdb.Get(ctx, statePrefix+id).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("sme git issue: read the schedule to adopt its case: %w", err)
+	}
+	var l ladder
+	if err := json.Unmarshal(raw, &l); err != nil || l.CaseID != "" {
+		return nil
+	}
+	// The case names the product, so its leads are the ones to call: the
+	// GitHub event had none and called the all-products leads. A product
+	// with no lead of its own keeps the schedule's leads.
+	link := caseLink{CaseID: ev.CaseID, CaseNumber: ev.CaseNumber}
+	if strings.TrimSpace(ev.ProductName) != "" && len(leads) > 0 {
+		link.Leads = leads
+		l.Leads = leads
+	}
+	raw, err = json.Marshal(link)
+	if err != nil {
+		return err
+	}
+	first, err := p.rdb.SetNX(ctx, casePrefix+id, raw, stateTTL).Result()
+	if err != nil {
+		return fmt.Errorf("sme git issue: adopt the case: %w", err)
+	}
+	if !first {
+		return nil
+	}
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for P0 Git issue %s, seen on GitHub: %s lead(s) %s, at %s after it was seen (%s). The summary will be written here when they end.",
+		l.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), l.Channel))
+	slog.InfoContext(ctx, "sme git issue: schedule adopted the case", "ladder", id, "caseId", ev.CaseID)
+	return nil
+}
+
+// caseLink is the case a schedule adopted (casePrefix), and the leads its
+// product picks when that differs from the GitHub event's choice.
+type caseLink struct {
+	CaseID     string `json:"caseId"`
+	CaseNumber string `json:"caseNumber"`
+	Leads      []lead `json:"leads,omitempty"`
+}
+
+// withAdoptedCase fills in the case a schedule adopted after it started, and
+// the leads its product picked. No link is not an error; a link that cannot
+// be read is: carrying on would call the schedule's own leads instead of the
+// case's, so the step waits for the claim's lease to lapse and tries again.
+func (p *Pager) withAdoptedCase(ctx context.Context, l *ladder) error {
+	if l.CaseID != "" {
+		return nil
+	}
+	raw, err := p.rdb.Get(ctx, casePrefix+l.ID).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("sme git issue: read the adopted case: %w", err)
+	}
+	var c caseLink
+	if json.Unmarshal(raw, &c) == nil {
+		l.CaseID, l.CaseNumber = c.CaseID, c.CaseNumber
+		if len(c.Leads) > 0 {
+			l.Leads = c.Leads
+		}
+	}
+	return nil
+}
+
+// note writes a work note on the case; an issue with no case is recorded in
+// the log lines only.
+func (p *Pager) note(ctx context.Context, caseID, text string) {
+	if caseID == "" {
+		return
+	}
+	if err := p.entity.AppendCaseWorkNote(context.WithoutCancel(ctx), caseID, text); err != nil {
+		slog.WarnContext(ctx, "sme git issue: could not write the case work note", append([]any{"caseId", caseID}, errAttrs(err)...)...)
+	}
+}
+
+// RunTicker processes due schedules every interval until ctx ends.
+func (p *Pager) RunTicker(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := p.Tick(ctx); err != nil {
+				slog.ErrorContext(ctx, "sme git issue: tick failed", "err", err)
+			}
+		}
+	}
+}
+
+// Tick handles every schedule due now. A schedule is claimed by leasing its
+// wake entry (claimScript), so one replica acts on it. The entry stays in the
+// index until the next wake is stored, so a store that fails, or a replica
+// that dies mid-step, leaves the schedule to be picked up when the lease
+// ends; a round is marked called before it is placed, so a recovery never
+// rings the same round twice and never loses the rounds after it.
+func (p *Pager) Tick(ctx context.Context) error {
+	due, err := p.rdb.ZRangeByScore(ctx, wakeKey, &redis.ZRangeBy{
+		Min: "-inf", Max: fmt.Sprintf("%d", p.now().Unix()), Count: tickBatch,
+	}).Result()
+	if err != nil {
+		return fmt.Errorf("sme git issue: read due schedules: %w", err)
+	}
+	for _, id := range due {
+		if !p.claim(ctx, id) {
+			continue
+		}
+		sctx, cancel := context.WithTimeout(ctx, stepDeadline)
+		p.step(sctx, id)
+		cancel()
+	}
+	return nil
+}
+
+// claim takes a due schedule for this replica: true only for the one lease
+// that found it still due, so two replicas reading the same due list never
+// both act.
+func (p *Pager) claim(ctx context.Context, id string) bool {
+	now := p.now()
+	n, err := claimScript.Run(ctx, p.rdb, []string{wakeKey}, id, now.Unix(), now.Add(claimLease).Unix()).Int()
+	if err != nil {
+		slog.ErrorContext(ctx, "sme git issue: claim a due schedule failed", append([]any{"ladder", id}, errAttrs(err)...)...)
+		return false
+	}
+	return n == 1
+}
+
+func (p *Pager) step(ctx context.Context, id string) {
+	raw, err := p.rdb.Get(ctx, statePrefix+id).Bytes()
+	if errors.Is(err, redis.Nil) {
+		// Ended, or expired: nothing left to wake for.
+		_ = p.rdb.ZRem(ctx, wakeKey, id).Err()
+		return
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "sme git issue: read schedule; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+		return
+	}
+	var l ladder
+	if err := json.Unmarshal(raw, &l); err != nil || len(l.Times) == 0 {
+		slog.ErrorContext(ctx, "sme git issue: unreadable schedule; dropped", "ladder", id)
+		_ = p.rdb.Del(ctx, statePrefix+id).Err()
+		_ = p.rdb.ZRem(ctx, wakeKey, id).Err()
+		return
+	}
+	if err := p.withAdoptedCase(ctx, &l); err != nil {
+		slog.ErrorContext(ctx, "sme git issue: could not read the adopted case; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+		return
+	}
+	if l.Round >= len(l.Times) {
+		// The last round was placed but its end was not stored.
+		p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
+		return
+	}
+	if p.github != nil {
+		st, err := p.github.Check(ctx, l.Repository, l.IssueNumber, l.OpenedOn)
+		switch {
+		case err != nil:
+			// A failed check never stops the calls; it is tried again.
+			slog.WarnContext(ctx, "sme git issue: GitHub check failed; carrying on", append([]any{"ladder", id}, errAttrs(err)...)...)
+		case st.Closed:
+			p.finish(ctx, l, "the issue was closed")
+			return
+		case st.Taken:
+			p.finish(ctx, l, "the issue was taken on GitHub (assigned, and commented on by "+st.TakenBy+")")
+			return
+		}
+	}
+	if !p.now().Before(l.OpenedOn.Add(time.Duration(l.Times[l.Round]) * time.Second)) {
+		round := l.Round + 1
+		// Marked placed before anyone is rung: if the result below cannot
+		// be stored, the schedule resumes at the next round, not this one.
+		placed := l
+		placed.Round = round
+		placed.Log = append(append([]string(nil), l.Log...), fmt.Sprintf("round %d at %s: placed, result not recorded", round, p.now().UTC().Format("15:04 UTC")))
+		if err := p.saveState(ctx, placed); err != nil {
+			slog.ErrorContext(ctx, "sme git issue: could not mark the round placed; tried again when the claim lapses", append([]any{"ladder", id, "round", round}, errAttrs(err)...)...)
+			return
+		}
+		l.Log = append(l.Log, p.callRound(ctx, l))
+		l.Round = round
+		if l.Round >= len(l.Times) {
+			p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
+			return
+		}
+	}
+	if err := p.save(ctx, l, p.nextWake(l)); err != nil {
+		slog.ErrorContext(ctx, "sme git issue: could not store the schedule; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+	}
+}
+
+// callRound rings the leads for the round after l.Round and returns its log line.
+func (p *Pager) callRound(ctx context.Context, l ladder) string {
+	round := l.Round + 1
+	emails := make([]string, 0, len(l.Leads))
+	for _, x := range l.Leads {
+		emails = append(emails, x.Email)
+	}
+	numbers, err := p.entity.DialNumbers(ctx, emails)
+	if err != nil {
+		slog.WarnContext(ctx, "sme git issue: number lookup failed; nobody called this round", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
+		return fmt.Sprintf("round %d: numbers could not be read; nobody called", round)
+	}
+	from := "from case " + l.CaseNumber
+	if l.CaseNumber == "" {
+		from = fmt.Sprintf("on GitHub, issue number %d", l.IssueNumber)
+	}
+	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team %s. Please assign the issue to yourself and comment on it to stop these calls.",
+		notifications.CompanyName(), l.Team, from)
+	called, missing, failed := 0, 0, 0
+	for _, x := range l.Leads {
+		n, ok := numbers[x.Email]
+		switch {
+		case !ok || n.Number == "":
+			missing++
+		case l.Channel == "log" || !p.sending || p.caller == nil:
+			// log channel, or sending switched off: nobody is rung.
+			called++
+		default:
+			if _, err := p.caller.MakeCall(ctx, n.Number, msg); err != nil {
+				failed++
+				slog.WarnContext(ctx, "sme git issue: call failed", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
+			} else {
+				called++
+			}
+		}
+	}
+	verb := "called"
+	if l.Channel == "log" || !p.sending {
+		verb = "logged (no call placed)"
+	}
+	slog.InfoContext(ctx, "sme git issue: round placed", "ladder", l.ID, "round", round, "called", called, "noNumber", missing, "failed", failed, "channel", l.Channel)
+	return fmt.Sprintf("round %d at %s: %d %s, %d with no number, %d failed",
+		round, p.now().UTC().Format("15:04 UTC"), called, verb, missing, failed)
+}
+
+// errAttrs describes a failure for a log line without its text: an upstream
+// error's text can carry a lead's email (the number lookup's query), a
+// rejected phone number (Twilio's answer) or a response body, so only its
+// status, or its kind, is logged.
+func errAttrs(err error) []any {
+	var ae *apierror.Error
+	switch {
+	case errors.As(err, &ae):
+		return []any{"status", ae.StatusCode}
+	case errors.Is(err, context.DeadlineExceeded):
+		return []any{"errKind", "timeout"}
+	case errors.Is(err, context.Canceled):
+		return []any{"errKind", "canceled"}
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		// Its text is the request URL, query included.
+		return []any{"errKind", "transport", "timeout", ue.Timeout()}
+	}
+	inner := err
+	for u := errors.Unwrap(inner); u != nil; u = errors.Unwrap(inner) {
+		inner = u
+	}
+	return []any{"errKind", fmt.Sprintf("%T", inner)}
+}
+
+func (p *Pager) finish(ctx context.Context, l ladder, why string) {
+	// step has already applied the adopted case; this read only matters when
+	// it has not, and a failure then leaves the summary in the logs alone.
+	if err := p.withAdoptedCase(ctx, &l); err != nil {
+		slog.WarnContext(ctx, "sme git issue: could not read the adopted case for the summary", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
+	}
+	_ = p.rdb.Del(ctx, statePrefix+l.ID, casePrefix+l.ID).Err()
+	_ = p.rdb.ZRem(ctx, wakeKey, l.ID).Err()
+	summary := "nobody was called yet"
+	if len(l.Log) > 0 {
+		summary = strings.Join(l.Log, "; ")
+	}
+	p.note(ctx, l.CaseID, fmt.Sprintf("SME call alerts ended for P0 Git issue %s: %s. %s.", l.IssueURL, why, summary))
+	slog.InfoContext(ctx, "sme git issue: calls ended", "ladder", l.ID, "rounds", l.Round, "reason", why)
+}

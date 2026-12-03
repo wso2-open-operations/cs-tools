@@ -1,0 +1,64 @@
+# SME call alert flows: the rules this service reads at start-up.
+#
+# One file per alert family (cre, sre, sme), all in the shape of
+# alert-flow.schema.json: a trigger starts a flow, a schedule fires its
+# rounds, each round calls someone, and the service observes the responders
+# to stop. Only the values named under `settings` may be changed outside this
+# file (the Alert Settings SME tab), and only within their limits; everything
+# else here changes through a reviewed change to this file.
+#
+# Read by internal/flows (embedded at build time). The incident SME page
+# (incident escalated to Special Ops) still runs from paging-alert.yaml's sme
+# section and is not described here yet.
+family: SME
+version: 1
+workbookTab: SME page
+
+flows:
+  caseGitIssues:
+    title: CRE case Git issue -> SME leads
+    owner: SME rota admin
+
+    trigger:
+      event: case.github_issue_opened
+      topic: sre-events
+      when:
+        # Only P0 issues call. Not a setting: P1-P3 issues are recorded on
+        # the case and call nobody.
+        priority: [P0]
+      dedupBy: issue
+
+    # The defaults; the Alert Settings SME tab overrides them within the
+    # limits under `settings`.
+    schedule:
+      initialWait: 10m
+      interval: 10m
+      rounds: 3
+
+    calls:
+      who: smeLeads
+      # The team that owns the issue's repository (Alert Settings, saved by
+      # migration 0311); then the leads named for the issue's product, else
+      # the team's all-products leads, else nobody.
+      team: byRepository
+      resolve: [productLeads, teamLeads]
+      ifNone: noCall
+      together: true
+      channel: log
+
+    observe:
+      checkEvery: 1m
+      stopWhen:
+        - allOf: [issueAssigned, humanComment]
+        - issueClosed
+      afterLastRound: summaryNote
+
+    records:
+      caseWorkNote: [start, summary]
+
+    settings:
+      enabled: {default: false}
+      channel: {allowed: [call, both, log]}
+      schedule.initialWait: {min: 0m, max: 60m}
+      schedule.interval: {min: 1m, max: 30m}
+      schedule.rounds: {min: 1, max: 10}

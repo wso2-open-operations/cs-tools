@@ -184,8 +184,11 @@ describe("CasePagingTab", () => {
   it("lists every SRE and SME chain under SRE, each with its readiness and a way to its rota", () => {
     const onOpenRota = vi.fn();
     render(<CasePagingTab onOpenRota={onOpenRota} visibleChains={["SRE_SAAS", "SRE_IAAS", "PAAS", "SME"]} />);
-    // No settings rights: one family, no family tabs, no sub-tabs.
-    expect(screen.queryByRole("tablist", { name: "Family" })).not.toBeInTheDocument();
+    // No settings rights: no sub-tabs. A reader of the SME chain also gets the
+    // SME tab (the leads called for a case's P0 Git issue); SRE opens first.
+    const families = screen.getByRole("tablist", { name: "Family" });
+    expect(within(families).getAllByRole("tab").map((t) => t.textContent)).toEqual(["SRE", "SME"]);
+    expect(within(families).getByRole("tab", { name: "SRE" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("tablist", { name: "Show" })).not.toBeInTheDocument();
     expect(chainHeadings()).toEqual([
       "SaaS SRE alert chain",
@@ -223,11 +226,11 @@ describe("CasePagingTab", () => {
     expect(screen.getByText("There is no alert chain of yours to show.")).toBeInTheDocument();
   });
 
-  it("offers CRE and SRE family tabs to a CSM admin, opening on CRE's alert chain", () => {
+  it("offers CRE, SRE and SME family tabs to a CSM admin, opening on CRE's alert chain", () => {
     alertSettings.data = rights("CRE", "SRE", "SME");
     render(<CasePagingTab onOpenRota={vi.fn()} initialChain="SME" />);
     const families = screen.getByRole("tablist", { name: "Family" });
-    expect(within(families).getAllByRole("tab").map((t) => t.textContent)).toEqual(["CRE", "SRE"]);
+    expect(within(families).getAllByRole("tab").map((t) => t.textContent)).toEqual(["CRE", "SRE", "SME"]);
     expect(within(families).getByRole("tab", { name: "CRE" })).toHaveAttribute("aria-selected", "true");
     // CRE has its "Who gets alerts" -- the chain where first responders are
     // marked -- and its settings.

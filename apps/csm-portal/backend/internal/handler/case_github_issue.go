@@ -725,6 +725,14 @@ func (h *CaseHandler) createGitHubIssueViaEngineering(w http.ResponseWriter, r *
 	slog.InfoContext(r.Context(), "GitHub issue created from case", "userID", user.UserID, "caseID", caseID, "repo", owner+"/"+repo, "number", issue.Number)
 	issueURL := fmt.Sprintf("https://github.com/%s/%s/issues/%d", owner, repo, issue.Number)
 	h.recordGitHubIssueWorkNote(r.Context(), user, caseID, issueURL)
+	h.recordGitIssue(r.Context(), user, caseID, gitIssueRecord{
+		Repository:  owner + "/" + repo,
+		IssueNumber: issue.Number,
+		IssueURL:    issueURL,
+		IssueType:   strings.TrimSpace(req.IssueTypeLabel),
+		Priority:    knownGitHubPriority(req.PriorityLevel),
+		ProductName: productName,
+	})
 	writeJSONValue(w, http.StatusCreated, caseGitHubIssueResponse{
 		Message: "GitHub issue created.",
 		Issue: caseGitHubIssueResult{
@@ -733,6 +741,55 @@ func (h *CaseHandler) createGitHubIssueViaEngineering(w http.ResponseWriter, r *
 			Repo:   owner + "/" + repo,
 		},
 	})
+}
+
+// gitIssueRecorder is the entity service call that records a Git issue filed
+// from a case (POST /cases/{caseId}/github-issue-records). Checked by type
+// assertion so the many case-client fakes need not implement it;
+// *entity.CustomerEntityClient does.
+type gitIssueRecorder interface {
+	RecordCaseGitIssue(ctx context.Context, caseID string, body []byte) ([]byte, error)
+}
+
+// gitIssueRecord is the record's body.
+type gitIssueRecord struct {
+	Repository  string `json:"repository"`
+	IssueNumber int    `json:"issueNumber"`
+	IssueURL    string `json:"issueUrl"`
+	IssueType   string `json:"issueType,omitempty"`
+	Priority    string `json:"priority,omitempty"`
+	ProductName string `json:"productName,omitempty"`
+}
+
+// knownGitHubPriority is the issue's priority label when it is one of the
+// four, else empty (a Patch or Feature Request carries none).
+func knownGitHubPriority(level string) string {
+	switch l := githubPriorityLabel(level); l {
+	case priorityImmediateLabel, priorityHighLabel, priorityMediumLabel, priorityLowLabel:
+		return l
+	default:
+		return ""
+	}
+}
+
+// recordGitIssue records the issue in the entity service, which publishes it
+// so a P0 can call the SME leads of the team that owns the repository.
+// Best effort, like the work note: the issue exists either way, so a failed
+// record is logged and never fails the create.
+func (h *CaseHandler) recordGitIssue(ctx context.Context, user *middleware.UserInfo, caseID string, rec gitIssueRecord) {
+	recorder, ok := h.entity.(gitIssueRecorder)
+	if !ok {
+		return
+	}
+	body, err := json.Marshal(rec)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to build the Git issue record", "userID", user.UserID, "caseID", caseID, "err", err)
+		return
+	}
+	if _, err := recorder.RecordCaseGitIssue(ctx, caseID, body); err != nil {
+		slog.ErrorContext(ctx, "Git issue filed but not recorded: no SME call will be made for it",
+			"userID", user.UserID, "caseID", caseID, "repo", rec.Repository, "number", rec.IssueNumber, "err", err)
+	}
 }
 
 // recordGitHubIssueWorkNote leaves the issue URL on the case. Best-effort:

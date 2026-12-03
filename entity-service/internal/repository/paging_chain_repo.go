@@ -481,6 +481,7 @@ func (r *pagingChainRepository) ReadinessFacts(ctx context.Context, from, to str
 		  FROM team t
 		  LEFT JOIN team_schedule_rota ro ON lower(ro.team_type) = lower(t.type) AND ro.is_active
 		 WHERE t.key IS NOT NULL AND lower(COALESCE(t.type, '')) LIKE 'sme%'
+		   AND NOT EXISTS (SELECT 1 FROM sme_git_issue_team g WHERE g.team_id = t.id)
 		 ORDER BY t.key`); err != nil {
 		return f, fmt.Errorf("query paging readiness SME teams: %w", err)
 	}

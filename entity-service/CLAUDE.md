@@ -123,6 +123,41 @@ and the assignable-role allow-list are organisation vocabulary and live in the C
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
 
+## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
+
+Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".
+Two choices to keep:
+
+- **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
+  to the CRE case flow, not the SRE -> SME incident page. The two reads that list SME teams by
+  `type LIKE 'sme%'` without needing a rota (`routeGroupWhere`: Alert Settings route and room
+  options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
+  never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
+  A new reader of SME teams by type must leave them out the same way.
+- **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**
+  csm-notification-service decodes the saved ladder values strictly, so a key it does not know
+  yet would make it refuse every saved setting, CRE and SRE included.
+- **The `case.github_issue_opened` event is queued in `event_outbox`, never only published.**
+  A P0 issue whose one publish failed would otherwise call nobody. `Record` writes the queue
+  row in the record's transaction; the service publishes it at once and
+  `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
+  the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
+  own `entity_type`, so a new type there needs its own drainer and nothing else.
+- **A P0 issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
+  label, or adds one, in a repository in `sme_git_issue_team` queues the same event
+  (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
+  because the sync skips unmapped repositories and our own account's issues. If the event cannot be
+  queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
+  redelivered (the sync answers the redelivery as already applied); a failed publish is the
+  drainer's to retry and fails nothing.
+- **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
+  `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
+  never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
+  stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
+  integration on (the route) and each SME repository's webhook sending Issues events to
+  `operations/csm-webhooks/github`.
+
 ## Team Schedule public holidays
 
 Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`,

@@ -381,6 +381,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// Skills: the catalogue and each engineer's profile. Postgres-only.
 	var skillHandler *handler.SkillHandler
 	var pagingChainHandler *handler.PagingChainHandler
+	var smeGitIssueAlertHandler *handler.SMEGitIssueAlertHandler
+	var caseGitIssueRecordHandler *handler.CaseGitIssueRecordHandler
 	var caseAlertSettingsHandler *handler.CaseAlertSettingsHandler
 	var migrationCaseReportHandler *handler.MigrationCaseReportHandler
 	var deprecatedProductUsageReportHandler *handler.DeprecatedProductUsageReportHandler
@@ -1724,6 +1726,40 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewPagingChainService(repository.NewPagingChainRepository(db), repository.NewPagingContactRepository(db),
 				accessSvc, handoffConfig, eventPublisher),
 		)
+		// SME call alerts for P0 Git issues opened from CRE cases: the product
+		// SME teams, their leads and the settings (migration 0311).
+		smeGitIssueAlertHandler = handler.NewSMEGitIssueAlertHandler(
+			service.NewSMEGitIssueAlertService(repository.NewSMEGitIssueAlertRepository(db),
+				repository.NewPagingChainRepository(db), accessSvc, cfg.AuthAdminRoles),
+		)
+		// The Git issues filed from a case (migration 0312), recorded by the
+		// CSM portal backend; each new one is published on the operations
+		// topic for csm-notification-service, which calls the SME leads for a
+		// P0. srEventPublisher is nil without that topic: recorded, not sent.
+		// The event is queued in event_outbox with the record and published
+		// at once; one that failed is retried by the drainer, stopped with
+		// the ingest retry worker before the producers close.
+		gitIssueOutbox := repository.NewCaseGitIssueOpenedOutbox(repository.NewScoped(db))
+		gitIssueRecords := repository.NewCaseGitIssueRecordRepository(repository.NewScoped(db))
+		caseGitIssueRecordHandler = handler.NewCaseGitIssueRecordHandler(
+			service.NewCaseGitIssueRecordService(gitIssueRecords, accessSvc, srEventPublisher, gitIssueOutbox),
+		)
+		// A P0 issue seen on GitHub calls the SME leads too, filed from a case
+		// or not: the trigger sits in front of the issue sync on the GitHub
+		// webhook. Only the delivery handler gets it; githubSync itself stays
+		// unwrapped for the in-place options set on it above.
+		if githubDeliveryHandler != nil && srEventPublisher != nil {
+			githubDeliveryHandler = handler.NewGithubDeliveryHandler(
+				service.WithSMEGitIssueTrigger(githubSync, gitIssueRecords, srEventPublisher, gitIssueOutbox), cfg.M2MClientIDs)
+		}
+		if srEventPublisher != nil {
+			drainer := service.NewCaseGitIssueOpenedDrainer(gitIssueOutbox, srEventPublisher, 30*time.Second)
+			ingestRetryWG.Add(1)
+			go func() {
+				defer ingestRetryWG.Done()
+				drainer.Run(repository.WithSystemIdentity(ingestRetryCtx))
+			}()
+		}
 		// Case Alerts settings: the chat rooms and ServiceNow group routes the
 		// paging ladders use, changed on the Alert Settings tab instead of a
 		// Choreo secret. csm-notification-service reads them only when it runs
@@ -2314,6 +2350,19 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/paging-contacts/{userId}", pagingChainHandler.DeletePagingPhone)
 		mux.HandleFunc("POST /team-schedule/paging-contacts/{userId}/test", pagingChainHandler.RequestTestCall)
 		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}/test-result", pagingChainHandler.RecordTestResult)
+	}
+	if smeGitIssueAlertHandler != nil {
+		// The Alert Settings SME tab. Internal staff read it; an SME rota
+		// admin, the CS head or a portal admin changes it (the service checks).
+		mux.HandleFunc("GET /team-schedule/sme-git-issue-alerts", smeGitIssueAlertHandler.Get)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/settings", smeGitIssueAlertHandler.UpdateSettings)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.SetLead)
+		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.RemoveLead)
+	}
+	if caseGitIssueRecordHandler != nil {
+		// Recording a Git issue filed from a case: the engineer's own token,
+		// forwarded by the CSM portal backend (the service checks).
+		mux.HandleFunc("POST /cases/{caseId}/github-issue-records", caseGitIssueRecordHandler.Record)
 	}
 	if migrationCaseReportHandler != nil {
 		// internalOnly: the scan names accounts, their owners and who is
