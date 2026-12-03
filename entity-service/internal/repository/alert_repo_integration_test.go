@@ -131,6 +131,30 @@ func TestAlertRepositoryIntegration_RedeliveredMessageStoresNothingNew(t *testin
 	}
 }
 
+// A field the source sent none of is stored NULL, and comes back empty.
+func TestAlertRepositoryIntegration_StoresAMissingFieldAsNull(t *testing.T) {
+	pool := newAlertIntegrationPool(t)
+	repo := NewAlertRepository(NewScoped(pool))
+	ctx := WithSystemIdentity(context.Background())
+	bare := integrationAlert("it-alert-40", "cpu")
+	bare.Alert = json.RawMessage(`{"metric_name":"cpu"}`)
+	if _, _, err := repo.StoreAlerts(ctx, "it-alert-40", []domain.NewAlert{bare}); err != nil {
+		t.Fatal(err)
+	}
+	var nulls int
+	if err := NewScoped(pool).QueryRow(ctx, `SELECT num_nulls(source, service, environment, unique_identifier) FROM alert WHERE delivery_id = 'it-alert-40'`).Scan(&nulls); err != nil || nulls != 4 {
+		t.Fatalf("NULL fields = %d (%v), want source, service, environment and unique identifier NULL", nulls, err)
+	}
+	again, stored, err := repo.StoreAlerts(ctx, "it-alert-40", []domain.NewAlert{bare})
+	if err != nil || stored || len(again) != 1 {
+		t.Fatalf("redelivery = %d alerts, stored %v, %v", len(again), stored, err)
+	}
+	var a map[string]any
+	if err := json.Unmarshal(again[0].Alert, &a); err != nil || a["source"] != "" || a["metric_name"] != "cpu" {
+		t.Fatalf("read back %v (%v), want the NULL fields empty", a, err)
+	}
+}
+
 func TestAlertRepositoryIntegration_RefusesAnUnknownTier(t *testing.T) {
 	pool := newAlertIntegrationPool(t)
 	badTier := integrationAlert("it-alert-21", "cpu")

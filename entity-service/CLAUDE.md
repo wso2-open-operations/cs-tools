@@ -473,8 +473,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Store** (`repository/alert_repo.go`, migrations 0306, 0308, 0309, 0315, 0316, 100029). The table is `alert`; it is
   internal only (RLS); every reader and writer uses the system identity. It holds the alert alone: `id` (a UUID the
   table generates), its ALT `number` (from `alert_seq`), `tier` (`priority` or `standard`), the fields `source`,
-  `service`, `environment`, `metric_name`, `severity`, `category`, `unique_identifier` (the fingerprint's five never
-  NULL, `''` when empty) and `description` (not written by the pipeline), `raw_body`, `received_on`, `created_on`,
+  `service`, `environment`, `metric_name`, `severity`, `category`, `unique_identifier` (each NULL when the source
+  sent none, read back as empty, so the fingerprint is unchanged) and `description` (not written by the pipeline), `raw_body`, `received_on`, `created_on`,
   `incident_id` and `delivery_id`. No pipeline state is kept on the row: 0316 drops the outbox, claim, decision,
   error-row and note columns 0315 had added, and `assignment_group`, after deleting the error rows and copying each
   message's body onto all its alerts.
@@ -497,8 +497,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
      alert received." for a firing alert, "OK alert received." for a resolving one), through
      `UpdateIncident{WorkNotes}` (the system actor);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
-  3. so does a firing alert when a resolving alert with the same fingerprint fields was received after it (IGNORED,
-     `alert_identity_received_idx`): the resolve was decided first;
+  3. so does a firing alert when a resolving alert with the same fingerprint fields (a NULL column matching an empty
+     field) was received after it (IGNORED, `alert_identity_received_idx`): the resolve was decided first;
   4. otherwise `CreateIncident` (alert-core's request mapping, correlation id `[fp:<12>:<ms>]`, looked up first so a
      lost create is found, not repeated), with a short creation note ("New alert received.", the alert, metric and
      source). When an incident of the fingerprint was resolved or closed within `ALERT_RELATED_INCIDENT_WINDOW`

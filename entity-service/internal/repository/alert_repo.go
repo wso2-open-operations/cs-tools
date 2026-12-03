@@ -128,8 +128,8 @@ func insertAlerts(ctx context.Context, tx pgx.Tx, ids []string, alerts []domain.
 	n := len(alerts)
 	var (
 		tiers                                        = make([]string, n)
-		sources, services, environments, metricNames = make([]string, n), make([]string, n), make([]string, n), make([]string, n)
-		uniqueIDs                                    = make([]string, n)
+		sources, services, environments, metricNames = make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n)
+		uniqueIDs                                    = make([]*string, n)
 		severities, categories, deliveryIDs          = make([]*string, n), make([]*string, n), make([]*string, n)
 		rawBodies                                    = make([][]byte, n)
 		receivedOn                                   = make([]time.Time, n)
@@ -139,8 +139,9 @@ func insertAlerts(ctx context.Context, tx pgx.Tx, ids []string, alerts []domain.
 		if err := json.Unmarshal(a.Alert, &f); err != nil {
 			return fmt.Errorf("insert alerts: read alert %d: %w", i, err)
 		}
-		// The fingerprint's fields are stored even when empty, so the row always has them; the rest only when set.
-		sources[i], services[i], environments[i], metricNames[i], uniqueIDs[i] = f.Source, f.Service, f.Environment, f.MetricName, f.UniqueIdentifier
+		// A field the source sent none of is NULL; reading it back gives "" again, so the fingerprint is unchanged.
+		sources[i], services[i], environments[i], metricNames[i], uniqueIDs[i] =
+			nullIfEmpty(f.Source), nullIfEmpty(f.Service), nullIfEmpty(f.Environment), nullIfEmpty(f.MetricName), nullIfEmpty(f.UniqueIdentifier)
 		severities[i], categories[i] = nullIfEmpty(f.Severity), nullIfEmpty(f.Category)
 		tiers[i] = string(a.Tier)
 		rawBodies[i] = a.RawBody

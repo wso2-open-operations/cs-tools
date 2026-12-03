@@ -82,9 +82,11 @@ LIMIT 1`
 // it does not know counts as firing, as in the processor.
 const alertIsResolvingSQL = `lower(btrim(coalesce(severity, ''))) IN ('ok', 'clear')`
 
-// resolvedLaterQuery matches the fingerprint's fields and reads alert_identity_received_idx (migration 0316).
+// resolvedLaterQuery matches the fingerprint's fields, a NULL column as an empty field, and reads
+// alert_identity_received_idx (migration 0316), whose expressions it repeats.
 const resolvedLaterQuery = `SELECT EXISTS (SELECT 1 FROM alert
-WHERE unique_identifier = $1 AND metric_name = $2 AND source = $3 AND service = $4 AND environment = $5
+WHERE coalesce(unique_identifier, '') = $1 AND coalesce(metric_name, '') = $2 AND coalesce(source, '') = $3
+  AND coalesce(service, '') = $4 AND coalesce(environment, '') = $5
   AND received_on > $6 AND ` + alertIsResolvingSQL + `)`
 
 const incidentByCorrelationIDQuery = `SELECT id::text FROM incident WHERE correlation_id = $1 ORDER BY id LIMIT 1`

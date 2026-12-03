@@ -25,8 +25,7 @@ SET lock_timeout = '5s';
 -- alert is FORCE ROW LEVEL SECURITY, so the statements below see its rows only as the internal identity.
 SELECT set_config('app.is_internal', 'true', false);
 
--- Error rows (messages that could not be read) have no alert fields, so they cannot stay once those are NOT NULL; the
--- queue now dead-letters such messages instead.
+-- Error rows are messages that could not be read, not alerts; the queue now dead-letters such messages instead.
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.columns
@@ -81,17 +80,19 @@ ALTER TABLE alert
     DROP COLUMN IF EXISTS shadow_decision,
     DROP COLUMN IF EXISTS shadow_incident_id,
     DROP COLUMN IF EXISTS assignment_group,
-    ALTER COLUMN source SET NOT NULL,
-    ALTER COLUMN service SET NOT NULL,
-    ALTER COLUMN metric_name SET NOT NULL,
-    ALTER COLUMN environment SET NOT NULL,
-    ALTER COLUMN unique_identifier SET NOT NULL;
+    -- Every alert field is NULL when the source sent none, like severity and category.
+    ALTER COLUMN source DROP NOT NULL,
+    ALTER COLUMN service DROP NOT NULL,
+    ALTER COLUMN metric_name DROP NOT NULL,
+    ALTER COLUMN environment DROP NOT NULL,
+    ALTER COLUMN unique_identifier DROP NOT NULL;
 
 -- A redelivered message is found by its delivery_id, so its alerts are published again instead of stored twice.
 CREATE INDEX IF NOT EXISTS alert_delivery_id_idx ON alert (delivery_id) WHERE delivery_id IS NOT NULL;
 -- Is there a resolving alert of the same fingerprint received after this firing one? The fingerprint is its source,
--- service, metric name, environment and unique identifier; the two most selective lead.
-CREATE INDEX IF NOT EXISTS alert_identity_received_idx ON alert (unique_identifier, metric_name, received_on);
+-- service, metric name, environment and unique identifier, an empty one as NULL; the two most selective lead.
+CREATE INDEX IF NOT EXISTS alert_identity_received_idx
+    ON alert ((coalesce(unique_identifier, '')), (coalesce(metric_name, '')), received_on);
 
 COMMENT ON TABLE alert IS
     'SRE alerts the queue consumer stored, one row per alert, linked to the incident the alert processor raised or joined.';

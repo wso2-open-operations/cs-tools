@@ -281,4 +281,15 @@ func TestAlertProcessorRepositoryIntegration_FindsAResolvingAlertReceivedLater(t
 	if later(vm3, firedOn) {
 		t.Fatal("found another resource's resolving alert")
 	}
+
+	// A field the source sent none of is stored NULL and still matches the empty field of the alert's fingerprint.
+	noService := itProcessorAlert
+	noService.Service, noService.UniqueIdentifier = "", "vm-4"
+	storeProcessorAlert(t, pool, "it-alert-processor-53", noService, firedOn)
+	resolvedNoService := noService
+	resolvedNoService.Severity = "clear"
+	storeProcessorAlert(t, pool, "it-alert-processor-54", resolvedNoService, firedOn.Add(time.Minute))
+	if !later(noService, firedOn) {
+		t.Fatal("a resolving alert with no service was not found for a firing one with no service")
+	}
 }
