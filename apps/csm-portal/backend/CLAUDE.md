@@ -786,6 +786,16 @@ is missing. It fails closed on any lookup error. The admin names them through `C
 (`GET /case-escalation-access/deescalators`, `PUT`/`DELETE .../{userId}`), all `PermAdmin`, forwarded to
 entity-service, which does not re-check the admin role: it trusts this backend's client id (the one admin check is `PermAdmin` here), refuses any other caller, and keeps its own refusal reason.
 
+## Audit log screen (`/audit-log/...`, Admin > Audit log)
+
+`AuditLogAdminHandler` proxies entity-service's audit log API for the admin screen: `POST /audit-log/search`, `GET /audit-log/tables`,
+`GET /audit-log/tables/{table}/columns`, `PUT` and `PATCH /audit-log/tables/{table}` (start auditing a table with its excluded and masked
+columns; stop it with a reason, or start it again). All five are `PermAdmin`, and entity-service accepts only this backend's client id
+acting for the signed-in person (the same trust as the de-escalators), so a table name is only checked for shape here. The log holds old and
+new values of every audited field, so responses are `Cache-Control: no-store`, nothing from a row is logged, and a refused change keeps
+entity-service's own reason (a column that does not exist, a missing reason) while a failure inside gets a fixed message. entity-service
+serves it only with `CSM_AUDIT_LOG_ENABLED=true`; without it every call is a 404.
+
 ## MTTR report (`GET /reports/mttr`) backs the dashboard builder's `mttr` resourceType
 
 A thin `PermView` proxy of entity-service's own `GET /reports/mttr` (`MTTRReportHandler`,
