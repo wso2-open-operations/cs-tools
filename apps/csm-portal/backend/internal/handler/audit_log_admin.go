@@ -53,6 +53,16 @@ func NewAuditLogAdminHandler(entity entityAuditLogClient) *AuditLogAdminHandler 
 	return &AuditLogAdminHandler{entity: entity}
 }
 
+// optionalJSONBody reads the body when there is one. A request with none is valid (the
+// default search, the default columns): it is forwarded empty, and entity-service accepts
+// that. A body that is present must be JSON.
+func optionalJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	if r.ContentLength == 0 {
+		return nil, true
+	}
+	return readJSONBody(w, r)
+}
+
 func writeAuditJSON(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, status, body)
@@ -65,7 +75,7 @@ func (h *AuditLogAdminHandler) Search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
 		return
 	}
-	body, ok := readJSONBody(w, r)
+	body, ok := optionalJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -154,10 +164,12 @@ func (h *AuditLogAdminHandler) change(w http.ResponseWriter, r *http.Request, op
 		return
 	}
 	var body []byte
-	if bodyRequired || r.ContentLength != 0 {
+	if bodyRequired {
 		if body, ok = readJSONBody(w, r); !ok {
 			return
 		}
+	} else if body, ok = optionalJSONBody(w, r); !ok {
+		return
 	}
 	if _, err := call(r.Context(), table, body); err != nil {
 		slog.ErrorContext(r.Context(), "entity "+op+" failed", "userID", user.UserID, "table", table, "err", err)
