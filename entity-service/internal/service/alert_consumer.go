@@ -18,12 +18,15 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -360,7 +363,9 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 		return
 	}
 	if !isPermanentStoreError(err) {
-		// The database is unreachable or busy: give the message back; the queue delivers it again.
+		// The database is unreachable or busy: give the message back; the queue delivers it again. It counts towards the
+		// breaker, so an outage pauses intake instead of using up the queues' delivery counts.
+		c.breaker.failed(ctx)
 		slog.ErrorContext(ctx, "alert consumer: storing a message failed, it will be delivered again", "queue", h.queue.Name(), "messageId", h.msg.ID(), "err", err)
 		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Abandon(sctx, h.msg) }, "abandon")
 		return
@@ -489,12 +494,19 @@ func deliveryID(m AlertQueueMessage) string {
 }
 
 // storeKey is what the message's alerts are stored under, in delivery_id, and how a redelivery finds them: the gateway's
-// delivery id, else the queue's own identity for the message, <queue>/<message id>, which a redelivery keeps too.
+// delivery id, else the queue's own identity for the message, <queue>/<message id>, which a redelivery keeps too. An
+// identity too long for the column (a long Service Bus queue name) is replaced by its SHA-256, never cut, so two
+// messages of one queue can never share a key.
 func storeKey(h *heldAlertMessage) string {
 	if id := deliveryID(h.msg); id != "" {
 		return id
 	}
-	return truncateRunes(storableText(h.queue.Name()+"/"+h.msg.ID()), maxAlertDeliveryID)
+	key := storableText(h.queue.Name() + "/" + h.msg.ID())
+	if utf8.RuneCountInString(key) <= maxAlertDeliveryID {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "queue-message-sha256:" + hex.EncodeToString(sum[:])
 }
 
 // settle stops the lock renewal, then completes, abandons or dead-letters the message; a failure is logged, and the

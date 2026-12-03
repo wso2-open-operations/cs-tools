@@ -462,9 +462,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   text and cut to 255 characters, `deliveryID`) is stored on every alert of the message, and is how a redelivery is
   recognised: `StoreAlerts` takes a transaction lock on it and, when the delivery id already has alerts, stores
   nothing and returns them, so the redelivery decides them again (the processor skips those already linked). A message without one is stored under the
-  queue's own identity for it, `<queue>/<message id>` (`storeKey`), which its redeliveries keep too. Deciding does
+  queue's own identity for it, `<queue>/<message id>` (`storeKey`; its SHA-256 when too long for the column), which its
+  redeliveries keep too. Deciding does
   not share the store's 30 s deadline: each decision has its own 60 s timeout. After 3 messages in a row whose
-  decisions failed the breaker (`alertDecideBreaker`) pauses every receiver, 1 s doubling to 30 s, so a database or
+  store or decisions failed the breaker (`alertDecideBreaker`) pauses every receiver, 1 s doubling to 30 s, so a database or
   CSM outage keeps messages in the queues instead of using up their delivery count; a message decided in full closes it. A failed store is retried while the message is held (0.5 s, 1 s, 2 s, `alertStoreRetryDelays`), so a
   database blip costs no delivery; a refusal is not retried, and the message is dead-lettered (`StoreRefused`). Stored
   text is cleaned of NUL characters and invalid UTF-8 (`storableAlert`; the raw body is taken as received), so one

@@ -357,6 +357,38 @@ func noSleep(c *AlertConsumer) *[]time.Duration {
 	return &slept
 }
 
+// A queue name too long for the key column is hashed with the message id, never cut, so two messages never share a key.
+func TestStoreKey_HashesAQueueIdentityTooLongForTheColumn(t *testing.T) {
+	q := newFakeAlertQueue(strings.Repeat("q", 260))
+	c := newTestConsumer(&fakeAlertStore{}, nil, nil, 1)
+	one := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m1"}))
+	two := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m2"}))
+	if one == two || utf8.RuneCountInString(one) > maxAlertDeliveryID || !strings.HasPrefix(one, "queue-message-sha256:") {
+		t.Fatalf("keys %q and %q; want two different hashed keys within %d characters", one, two, maxAlertDeliveryID)
+	}
+	if again := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m1"})); again != one {
+		t.Fatalf("redelivery key %q, want the same key %q", again, one)
+	}
+}
+
+// A database outage at store time counts towards the breaker, so repeated failures pause intake.
+func TestAlertConsumer_AStoreFailureCountsTowardsTheBreaker(t *testing.T) {
+	down := errors.New("connection refused")
+	var errs []error
+	for range alertBreakerThreshold * (len(alertStoreRetryDelays) + 1) {
+		errs = append(errs, down)
+	}
+	store, q := &fakeAlertStore{storeErrs: errs}, newFakeAlertQueue("priority-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	noSleep(c)
+	for i := range alertBreakerThreshold {
+		handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: fmt.Sprintf("m%d", i), source: "prometheus"})
+	}
+	if d := c.breaker.pause(); d <= 0 {
+		t.Fatalf("pause after %d failed stores = %s, want the breaker open", alertBreakerThreshold, d)
+	}
+}
+
 func TestAlertConsumer_GivesTheMessageBackWhenTheDatabaseIsDown(t *testing.T) {
 	down := errors.New("connection refused")
 	store, q := &fakeAlertStore{storeErrs: []error{down, down, down, down}}, newFakeAlertQueue("priority-queue")

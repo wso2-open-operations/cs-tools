@@ -21,7 +21,7 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 |---|---|
 | Any number of clouds and queues | Queues are configuration per tier and cloud; one adapter per provider type (`internal/alertqueue`) |
 | Priority before standard | The consumer's free worker takes a priority message first and decides its alerts as soon as they commit |
-| Never lose an alert | ACK only after the alerts commit AND are decided, so a crash or a failed decision leaves the message to be redelivered; a redelivery is recognised by its `delivery_id` and decides the stored alerts again, skipping those already linked |
+| Never lose an alert | ACK only after the alerts commit AND are decided, so a crash or a decision that failed for a reason a retry can fix leaves the message to be redelivered; a redelivery is recognised by its `delivery_id` and decides the stored alerts again, skipping those already linked. A decision no retry fixes (a create CSM refuses as invalid) is logged at ERROR and acknowledged, leaving the alert stored and unlinked for investigation |
 | Raw body kept | `alert.raw_body` on every alert; a message that cannot be read is dead-lettered with its reason |
 | One incident : many alerts | `alert.incident_id`; an open incident of the fingerprint takes later alerts, each with a work note of its own |
 | A problem that comes back | A re-fire within `ALERT_RELATED_INCIDENT_WINDOW` (2 min) of a resolve opens a new incident linked to the resolved one (`parent_incident_id`); it pages, nothing is reopened |
@@ -84,8 +84,10 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - A storm of repeats writes one note per alert on the open incident.
 - A work note commits in the incident service's own transaction: a failure before the link commits writes it again
   on the retry (a duplicate note, never a lost one).
-- A decision that keeps failing is retried briefly while the message is held, then the message is given back; the
-  queue redelivers it until its delivery limit, then dead-letters it. Its alerts stay stored and unlinked meanwhile.
+- A decision that keeps failing for a reason a retry can fix is retried briefly while the message is held, then the
+  message is given back; the queue redelivers it until its delivery limit, then dead-letters it. Its alerts stay
+  stored and unlinked meanwhile. A decision no retry fixes is logged at ERROR and the message acknowledged: the alert
+  stays stored and unlinked, and only that log shows it.
 - A message's alerts are decided one after another in one worker, so a large batch holds that worker for longer.
 - A message without a `delivery_id` is recognised on redelivery by its queue and message id instead, so the same
   message resent by the gateway as a new queue message is stored twice.
