@@ -155,11 +155,9 @@ describe("buildCaseSearchFilters — new advanced-filter fields", () => {
   });
 
   // Unlike `state`/`tag`, `projectOnboardingStatus` has no `excludeOnboarding
-  // Statuses` field/op:notIn entry of its own -- its domain is the 4 fixed
-  // values in `onboardingStatus.ts`, so a dashboard widget's `notIn` filter
-  // is folded into `onboardingStatuses`' own complement at the translation
-  // boundary (`translateCaseDashboardFilters`), and this builder only ever
-  // sees (and only ever emits) an `in` entry for it.
+  // Statuses` field/op:notIn entry of its own, so this builder only ever
+  // emits an `in` entry for it (a dashboard widget's `notIn` is not
+  // translated into it).
   it("emits projectOnboardingStatus as a single op:in entry, never notIn", () => {
     const filters: CasesFilters = {
       ...DEFAULT_CASES_FILTERS,
