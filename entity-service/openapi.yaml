@@ -38165,10 +38165,6 @@ components:
               type: string
               nullable: true
               description: Null when the source sent none.
-            assignmentGroup:
-              type: string
-              nullable: true
-              description: Null when the source sent none.
             defaultedFields:
               type: array
               description: Always empty for now, since the alert pipeline does not record which fields took a default; kept so the portal's contract does not change.
@@ -38184,7 +38180,7 @@ components:
             rawBody:
               type: string
               nullable: true
-              description: The source's request body as text; only the first alert of a message keeps it.
+              description: The source's request body as text, kept on every alert of a message; null when no body was stored.
     SreAlertFacets:
       type: object
       properties:

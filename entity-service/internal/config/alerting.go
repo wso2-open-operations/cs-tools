@@ -33,10 +33,10 @@ type AlertingVersion string
 
 // Alerting versions; v1 is the default, so nothing changes until a deployment opts in.
 const (
-	// AlertingVersionV1 runs the v1 services only: the consumer, sweep and processor are off.
+	// AlertingVersionV1 runs the v1 services only: the consumer and processor are off.
 	AlertingVersionV1 AlertingVersion = "v1"
-	// AlertingVersionHybrid runs the pipeline in shadow: alerts are stored and decided, and the decision is recorded
-	// (SHADOWED) but no incident is raised.
+	// AlertingVersionHybrid runs the pipeline in shadow: alerts are stored and decided, and the decision is logged
+	// (WOULD_*) but no incident is raised.
 	AlertingVersionHybrid AlertingVersion = "hybrid"
 	// AlertingVersionV2 runs the pipeline live: it raises incidents.
 	AlertingVersionV2 AlertingVersion = "v2"
@@ -44,19 +44,13 @@ const (
 
 // Bounds of the alerting settings.
 const (
-	maxAlertConsumerConcurrency    = 64
-	maxAlertProcessorConcurrency   = 16
-	maxAlertRelatedIncidentWindow  = 7 * 24 * time.Hour
-	maxAlertWorkNoteRollupInterval = 24 * time.Hour
+	maxAlertConsumerConcurrency   = 64
+	maxAlertRelatedIncidentWindow = 7 * 24 * time.Hour
 )
 
-// AlertProcessorConnectionsPerWorker is how many pool connections one alert processor consumer can hold at once: the
-// fingerprint lock's transaction and the incident create it runs.
-const AlertProcessorConnectionsPerWorker = 2
-
-// AlertSweepConnections is the pool connections the alert sweep holds at once: a rolled-up work note holds the
-// fingerprint lock's transaction while the incident service writes the note.
-const AlertSweepConnections = 2
+// AlertConnectionsPerWorker is how many pool connections one alert consumer worker can hold at once: deciding an alert
+// holds the fingerprint lock's transaction while the incident create or work note it runs takes another.
+const AlertConnectionsPerWorker = 2
 
 // AlertingConfig is the SRE alert pipeline's configuration: the queue consumer, which hands each stored
 // alert over through Event Hubs, and the processor that turns it into an incident.
@@ -76,8 +70,8 @@ type AlertingConfig struct {
 	// (ALERT_SQS_PRIORITY_QUEUE_URLS, ALERT_SQS_STANDARD_QUEUE_URLS, comma-separated); none leaves AWS out.
 	AlertSQSPriorityQueueURLs []string
 	AlertSQSStandardQueueURLs []string
-	// AlertSQSDeadLetterQueueURL is where a message that can never be stored goes (ALERT_SQS_DEAD_LETTER_QUEUE_URL);
-	// empty leaves it to the queue's redrive policy.
+	// AlertSQSDeadLetterQueueURL is where a message that cannot be read or stored goes, with its reason
+	// (ALERT_SQS_DEAD_LETTER_QUEUE_URL); required with SQS queues, since nothing else keeps such a message.
 	AlertSQSDeadLetterQueueURL string
 	// AlertSQSRegion is the queues' region (ALERT_SQS_REGION); empty reads it from the first priority queue URL.
 	AlertSQSRegion string
@@ -86,26 +80,12 @@ type AlertingConfig struct {
 	AlertSQSAccessKeyID     string
 	AlertSQSSecretAccessKey string
 
-	// AlertConsumerConcurrency is how many queue messages are stored at once (ALERT_CONSUMER_CONCURRENCY, default 8).
+	// AlertConsumerConcurrency is how many queue messages are stored and decided at once (ALERT_CONSUMER_CONCURRENCY, default 8).
 	AlertConsumerConcurrency int
-
-	// AlertEventHubTopic is the Event Hub the consumer (and the sweep) publish alert.created to and the processor consumes
-	// (ALERT_EVENT_HUB_TOPIC, default alert-events). It must be its own: csm-notification-service dead-letters event
-	// types it does not know.
-	AlertEventHubTopic string
-	// AlertProcessorConsumerGroup is the processor's consumer group on it (ALERT_PROCESSOR_CONSUMER_GROUP, default
-	// entity-service-alert-processor).
-	AlertProcessorConsumerGroup string
-	// AlertSweepInterval is how often the sweep publishes what the consumer could not: alerts never published, retries
-	// that are due, and alerts nobody acted on (ALERT_SWEEP_INTERVAL, default 1m).
-	AlertSweepInterval time.Duration
 
 	// AlertProcessorCallerID is the "user" UUID alert-born incidents are raised by (ALERT_PROCESSOR_CALLER_ID);
 	// required for v2.
 	AlertProcessorCallerID string
-	// AlertProcessorConcurrency is how many alert.created consumers each replica runs (ALERT_PROCESSOR_CONCURRENCY,
-	// default 4).
-	AlertProcessorConcurrency int
 	// AlertProcessorMaxIncidentAge is how old an open incident may be and still take a new alert of its fingerprint
 	// (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 24h, 0 = no limit).
 	AlertProcessorMaxIncidentAge time.Duration
@@ -113,10 +93,6 @@ type AlertingConfig struct {
 	// alert of it opens a new incident linked to it as its parent (ALERT_RELATED_INCIDENT_WINDOW, default 2m, 0 = no
 	// link, at most 7 days). It never holds a page back: the new incident pages as any other.
 	AlertRelatedIncidentWindow time.Duration
-	// AlertWorkNoteRollupInterval is the least time between two work notes repeat alerts add to one open incident;
-	// the alerts in between are summed up in the next note (ALERT_WORK_NOTE_ROLLUP_INTERVAL, default 5m, 0 = a note
-	// for every alert, at most 24h).
-	AlertWorkNoteRollupInterval time.Duration
 }
 
 func loadAlertingConfig() AlertingConfig {
@@ -132,14 +108,9 @@ func loadAlertingConfig() AlertingConfig {
 		AlertSQSAccessKeyID:             strings.TrimSpace(os.Getenv("ALERT_SQS_ACCESS_KEY_ID")),
 		AlertSQSSecretAccessKey:         os.Getenv("ALERT_SQS_SECRET_ACCESS_KEY"),
 		AlertConsumerConcurrency:        envIntInRange("ALERT_CONSUMER_CONCURRENCY", 8, 1, maxAlertConsumerConcurrency),
-		AlertEventHubTopic:              strings.TrimSpace(getEnvOrDefault("ALERT_EVENT_HUB_TOPIC", "alert-events")),
-		AlertProcessorConsumerGroup:     strings.TrimSpace(getEnvOrDefault("ALERT_PROCESSOR_CONSUMER_GROUP", "entity-service-alert-processor")),
-		AlertSweepInterval:              envDuration("ALERT_SWEEP_INTERVAL", time.Minute),
 		AlertProcessorCallerID:          strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
-		AlertProcessorConcurrency:       envIntInRange("ALERT_PROCESSOR_CONCURRENCY", 4, 1, maxAlertProcessorConcurrency),
 		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 24*time.Hour),
 		AlertRelatedIncidentWindow:      envDurationOrZero("ALERT_RELATED_INCIDENT_WINDOW", 2*time.Minute),
-		AlertWorkNoteRollupInterval:     envDurationOrZero("ALERT_WORK_NOTE_ROLLUP_INTERVAL", 5*time.Minute),
 	}
 }
 
@@ -169,12 +140,12 @@ func envList(key string) []string {
 	return out
 }
 
-// AlertConsumerEnabled reports whether the alert pipeline (consumer, sweep, processor) runs: in hybrid and v2.
+// AlertConsumerEnabled reports whether the alert pipeline (consumer, processor) runs: in hybrid and v2.
 func (c *AlertingConfig) AlertConsumerEnabled() bool {
 	return c.AlertingVersion == AlertingVersionHybrid || c.AlertingVersion == AlertingVersionV2
 }
 
-// AlertQueuesWithoutPipeline reports whether alert queues are configured while ALERTING_VERSION leaves the pipeline off, so they are never read and nothing reaches ALERT_EVENT_HUB_TOPIC.
+// AlertQueuesWithoutPipeline reports whether alert queues are configured while ALERTING_VERSION leaves the pipeline off, so they are never read.
 func (c *AlertingConfig) AlertQueuesWithoutPipeline() bool {
 	return !c.AlertConsumerEnabled() && (c.HasAlertServiceBus() || c.HasAlertSQS())
 }
@@ -235,20 +206,13 @@ func (c *Config) validateAlerting() error {
 			return err
 		}
 	}
-	if err := c.validateAlertTopic(); err != nil {
-		return err
-	}
-	// The consumer, the sweep and the processor share the pool with API traffic, so together they must leave room.
-	used := c.AlertConsumerConcurrency + AlertSweepConnections + AlertProcessorConnectionsPerWorker*c.AlertProcessorConcurrency
-	if int64(used) >= int64(c.DBPoolMaxConns) {
-		return fmt.Errorf("ALERT_CONSUMER_CONCURRENCY (%d) plus the sweep's %d connections plus %d per ALERT_PROCESSOR_CONCURRENCY (%d) must stay below DB_POOL_MAX_CONNS (%d)",
-			c.AlertConsumerConcurrency, AlertSweepConnections, AlertProcessorConnectionsPerWorker, c.AlertProcessorConcurrency, c.DBPoolMaxConns)
+	// The consumer's workers share the pool with API traffic, so together they must leave room.
+	if used := AlertConnectionsPerWorker * c.AlertConsumerConcurrency; int64(used) >= int64(c.DBPoolMaxConns) {
+		return fmt.Errorf("%d connections per ALERT_CONSUMER_CONCURRENCY worker (%d) must stay below DB_POOL_MAX_CONNS (%d)",
+			AlertConnectionsPerWorker, c.AlertConsumerConcurrency, c.DBPoolMaxConns)
 	}
 	if c.AlertRelatedIncidentWindow > maxAlertRelatedIncidentWindow {
 		return fmt.Errorf("ALERT_RELATED_INCIDENT_WINDOW (%s) must be at most %s", c.AlertRelatedIncidentWindow, maxAlertRelatedIncidentWindow)
-	}
-	if c.AlertWorkNoteRollupInterval > maxAlertWorkNoteRollupInterval {
-		return fmt.Errorf("ALERT_WORK_NOTE_ROLLUP_INTERVAL (%s) must be at most %s", c.AlertWorkNoteRollupInterval, maxAlertWorkNoteRollupInterval)
 	}
 	if c.AlertingVersion == AlertingVersionV2 && c.AlertProcessorCallerID == "" {
 		return fmt.Errorf("ALERTING_VERSION v2 needs ALERT_PROCESSOR_CALLER_ID, the user its incidents are raised by")
@@ -306,38 +270,12 @@ func (c *Config) validateAlertSQS() error {
 	if (c.AlertSQSAccessKeyID == "") != (c.AlertSQSSecretAccessKey == "") {
 		return fmt.Errorf("ALERT_SQS_ACCESS_KEY_ID and ALERT_SQS_SECRET_ACCESS_KEY must be set together")
 	}
-	return nil
-}
-
-// validateAlertTopic checks the Event Hub the consumer publishes alert.created to and the processor reads it from: the
-// connection, and a topic of its own, apart from every topic another reader consumes.
-func (c *Config) validateAlertTopic() error {
-	if c.EventHubBroker == "" || c.EventHubConnectionString == "" {
-		return fmt.Errorf("ALERTING_VERSION %s needs EVENT_HUB_BROKER and EVENT_HUB_CONNECTION_STRING: stored alerts reach the alert processor as alert.created events", c.AlertingVersion)
+	// An unreadable message is dead-lettered, not stored; without a dead-letter queue it would only be given back.
+	if c.AlertSQSDeadLetterQueueURL == "" {
+		return fmt.Errorf("ALERT_SQS_DEAD_LETTER_QUEUE_URL is required with SQS queues: a message that cannot be read or stored is sent there")
 	}
-	topic := c.AlertEventHubTopic
-	if topic == "" {
-		return fmt.Errorf("ALERT_EVENT_HUB_TOPIC must not be empty")
-	}
-	if c.AlertProcessorConsumerGroup == "" {
-		return fmt.Errorf("ALERT_PROCESSOR_CONSUMER_GROUP must not be empty")
-	}
-	// alert.created on a topic csm-notification-service or another reader consumes would be dead-lettered there.
-	others := map[string]string{
-		"EVENT_HUB_TOPIC":                    c.EventHubTopic,
-		"INCIDENT_EVENT_HUB_TOPIC":           c.IncidentEventHubTopic,
-		"SRE_EVENT_HUB_TOPIC":                c.SREEventHubTopic,
-		"CR_EVENT_HUB_TOPIC":                 c.CREventHubTopic,
-		"OUTAGE_EVENT_HUB_TOPIC":             c.OutageEventHubTopic,
-		"PROJECT_EVENT_HUB_TOPIC":            c.ProjectEventHubTopic,
-		"SALESFORCE_WRITE_EVENT_HUB_TOPIC":   c.SalesforceWriteEventHubTopic,
-		"SALESFORCE_WRITE_RESULTS_TOPIC":     c.SalesforceWriteResultsTopic,
-		"SALESFORCE_WRITE_RESULTS_DLQ_TOPIC": c.SalesforceWriteResultsDLQTopic,
-	}
-	for name, other := range others {
-		if other != "" && strings.EqualFold(strings.TrimSpace(other), topic) {
-			return fmt.Errorf("ALERT_EVENT_HUB_TOPIC must be its own: %s is %q too", name, other)
-		}
+	if seen[c.AlertSQSDeadLetterQueueURL] {
+		return fmt.Errorf("ALERT_SQS_DEAD_LETTER_QUEUE_URL %q is also an alert queue", c.AlertSQSDeadLetterQueueURL)
 	}
 	return nil
 }
