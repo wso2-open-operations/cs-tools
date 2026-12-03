@@ -476,8 +476,9 @@ type Config struct {
 
 	// CSMPortalBaseURL builds the link back to a change request in comments
 	// posted to GitHub, and to the incident in a specialist handoff's GitHub
-	// issue, and to a product discussion in the case work notes written when one
-	// is opened or linked. Empty omits the link rather than rendering a broken one.
+	// issue, to a product discussion in the case work notes written when one
+	// is opened or linked, and each alert id in the SRE alert work notes to its
+	// alert page. Empty omits the link rather than rendering a broken one.
 	CSMPortalBaseURL string
 	// GitHub label vocabulary overrides. Empty keeps .github/labels.yml's value.
 	GithubLabelTypeIncident       string

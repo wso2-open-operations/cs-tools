@@ -75,6 +75,7 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 			DefaultServiceID: cfg.IncidentDefaultServiceID,
 			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
 			Owner:            alertProcessorOwner(),
+			PortalBaseURL:    cfg.CSMPortalBaseURL,
 
 			RelatedIncidentWindow:  cfg.AlertRelatedIncidentWindow,
 			WorkNoteRollupInterval: cfg.AlertWorkNoteRollupInterval,
