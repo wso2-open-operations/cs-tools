@@ -87,10 +87,14 @@ export function raiseProblem(
   return undefined;
 }
 
+// A real host name: dot-separated labels ending in a letters-only top-level domain, so a
+// placeholder such as "https://..." or "https://x" is refused.
+const TICKET_HOST = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+
 export function isTicketUrl(value: string): boolean {
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" && !!url.hostname;
+    return url.protocol === "https:" && TICKET_HOST.test(url.hostname);
   } catch {
     return false;
   }

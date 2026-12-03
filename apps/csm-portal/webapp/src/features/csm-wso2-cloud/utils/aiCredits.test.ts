@@ -59,6 +59,9 @@ describe("AI credit helpers", () => {
     expect(isTicketUrl("https://support.example.com/T-1")).toBe(true);
     expect(isTicketUrl("http://support.example.com/T-1")).toBe(false);
     expect(isTicketUrl("T-1")).toBe(false);
+    expect(isTicketUrl("https://...")).toBe(false);
+    expect(isTicketUrl("https://x")).toBe(false);
+    expect(isTicketUrl("https://-a.example.com/T-1")).toBe(false);
   });
 
   it("puts the ticket link first in the reason", () => {
