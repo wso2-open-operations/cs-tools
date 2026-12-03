@@ -408,3 +408,30 @@ func TestWSO2CloudRequestIntegration_Claim(t *testing.T) {
 		t.Fatalf("claim on an approved request: %+v / %v", got, err)
 	}
 }
+
+func TestWSO2CloudRequestIntegration_ContractEnd(t *testing.T) {
+	pool := wso2CloudRequestTestPool(t)
+	repo := repository.NewWSO2CloudRequestRepository(pool)
+	ctx := context.Background()
+
+	product, sub, plan, end := "identity", "sub-1", "enterprise-identity", "2030-11-30"
+	created, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1", TargetLabel: "acme",
+		Product: &product, SubscriptionID: &sub, PlanCode: &plan, ContractEnd: &end,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if created.ContractEnd == nil || *created.ContractEnd != end {
+		t.Fatalf("created contract end %v, want %s", created.ContractEnd, end)
+	}
+	read, err := repo.Get(ctx, created.ID)
+	if err != nil || read.ContractEnd == nil || *read.ContractEnd != end {
+		t.Fatalf("read contract end %v / %v", read.ContractEnd, err)
+	}
+
+	// A contract end belongs to an upgrade only.
+	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET type = 'lock_user', subscription_id = NULL, plan_code = NULL,
+		product = NULL WHERE id = $1::uuid`, created.ID)
+	wantCheckViolation(t, "contract end on a lock", err, "wso2_cloud_request_contract_end_on_upgrade")
+}

@@ -13703,6 +13703,9 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
   projects were recorded has no project and its link names the account only.
 - Upgrades raised before 0312 have a NULL kind and are treated as internal.
+- An upgrade may name `contractEnd` (`contract_end DATE`, migration 0312, upgrades only): the last day of the
+  customer's contract, after today and at most ten years ahead. The CSM backend sends it to WSO2 Cloud as the
+  upgrade's `contract_end`.
 - A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
   soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
   stay refused.

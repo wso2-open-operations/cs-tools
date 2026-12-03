@@ -160,6 +160,10 @@ func TestWSO2CloudRequestService_CreateValidation(t *testing.T) {
 		{"long plan code", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = strp(strings.Repeat("p", 101)) }), "planCode must be at most 100 characters"},
 		{"plan only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", PlanCode: strp("x")}, "only accepted on an upgrade_organization request"},
 		{"long reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", TargetLabel: "a@b.c", Reason: strp(strings.Repeat("x", 2001))}, "reason must be at most 2000 characters"},
+		{"contract end not a date", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("30/11/2027") }), "contractEnd must be a date"},
+		{"contract end in the past", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("2001-01-01") }), "contractEnd must be after today"},
+		{"contract end too far ahead", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("2999-01-01") }), "within 10 years"},
+		{"contract end only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", ContractEnd: strp("2030-01-01")}, "only accepted on an upgrade_organization request"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,7 +188,7 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: " o1 ", TargetLabel: " acme ",
 		Reason: strp("  "), Product: strp(" identity "), SubscriptionID: strp(" sub-1 "), PlanCode: strp(" enterprise-identity "),
 		PreviousPlanCode: strp(""),
-		UpgradeKind: kindp(domain.WSO2CloudUpgradeInternal), Region: strp(" EU "),
+		UpgradeKind:      kindp(domain.WSO2CloudUpgradeInternal), Region: strp(" EU "), ContractEnd: strp(" 2030-11-30 "),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +202,9 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 	}
 	if *got.Product != "identity" || *got.SubscriptionID != "sub-1" || *got.PlanCode != "enterprise-identity" || got.PreviousPlanCode != nil {
 		t.Fatalf("plan fields: %+v", got)
+	}
+	if got.ContractEnd == nil || *got.ContractEnd != "2030-11-30" {
+		t.Fatalf("contract end: %v", got.ContractEnd)
 	}
 	if repo.createdBy != "engineer@wso2.com" {
 		t.Fatalf("requested by %q, want the token's email", repo.createdBy)
@@ -396,4 +403,19 @@ func TestWSO2CloudRequestService_SetBillingAccount(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+}
+
+func TestCheckWSO2CloudContractEnd(t *testing.T) {
+	now := time.Date(2026, 12, 3, 23, 30, 0, 0, time.UTC)
+	for value, ok := range map[string]bool{
+		"2026-12-03": false, // today
+		"2026-12-04": true,
+		"2036-12-03": true, // ten years ahead
+		"2036-12-04": false,
+		"2027-02-30": false,
+	} {
+		if err := checkWSO2CloudContractEnd(value, now); (err == nil) != ok {
+			t.Errorf("%s: %v, want ok=%v", value, err, ok)
+		}
+	}
 }

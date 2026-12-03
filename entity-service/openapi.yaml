@@ -38936,7 +38936,7 @@ components:
       description: A cancelled request is deleted, so there is no cancelled status.
     WSO2CloudRequest:
       type: object
-      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
+      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, contractEnd, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
       properties:
         id:
           type: string
@@ -39002,6 +39002,13 @@ components:
           description: >
             An upgrade's WSO2 Cloud region (us, eu), on both kinds of upgrade; null on other types and on
             upgrades raised before regions were recorded.
+        contractEnd:
+          type: string
+          format: date
+          nullable: true
+          description: >
+            The last day of the customer's contract (YYYY-MM-DD), sent to WSO2 Cloud with the upgrade; null
+            on other types and on upgrades that name none.
         salesforceLinkStatus:
           type: string
           enum: [linked, failed, null]
@@ -39092,6 +39099,10 @@ components:
           type: string
           pattern: '^([Uu][Ss]|[Ee][Uu])$'
           description: Required for upgrade_organization (both kinds); us or eu, matched without regard to case and stored lower-case.
+        contractEnd:
+          type: string
+          format: date
+          description: Optional, upgrade_organization only; the last day of the contract, after today and at most ten years ahead.
     WSO2CloudUpgradeKind:
       type: string
       enum: [customer, internal]

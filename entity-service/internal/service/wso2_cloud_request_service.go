@@ -406,6 +406,7 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 		{"customerConsent", req.CustomerConsent}, {"product", req.Product}, {"subscriptionId", req.SubscriptionID},
 		{"planCode", req.PlanCode}, {"previousPlanCode", req.PreviousPlanCode},
 		{"salesforceAccountId", req.SalesforceAccountID}, {"salesforceProjectId", req.SalesforceProjectID}, {"region", req.Region},
+		{"contractEnd", req.ContractEnd},
 	} {
 		if err := rejectNUL(f.name, f.value); err != nil {
 			return req, err
@@ -447,12 +448,19 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	sfAccountID := trimmedOrNil(req.SalesforceAccountID)
 	sfProjectID := trimmedOrNil(req.SalesforceProjectID)
 	region := trimmedOrNil(req.Region)
+	contractEnd := trimmedOrNil(req.ContractEnd)
 	if req.Type != domain.WSO2CloudRequestUpgradeOrganization {
 		if product != nil || subscriptionID != nil || planCode != nil || previousPlanCode != nil ||
-			req.UpgradeKind != nil || sfAccountID != nil || sfProjectID != nil || region != nil {
-			return req, &apierror.ValidationError{Msg: "product, subscriptionId, planCode, previousPlanCode, upgradeKind, salesforceAccountId, salesforceProjectId and region are only accepted on an upgrade_organization request"}
+			req.UpgradeKind != nil || sfAccountID != nil || sfProjectID != nil || region != nil || contractEnd != nil {
+			return req, &apierror.ValidationError{Msg: "product, subscriptionId, planCode, previousPlanCode, upgradeKind, salesforceAccountId, salesforceProjectId, region and contractEnd are only accepted on an upgrade_organization request"}
 		}
 		return out, nil
+	}
+	if contractEnd != nil {
+		if err := checkWSO2CloudContractEnd(*contractEnd, time.Now().UTC()); err != nil {
+			return req, err
+		}
+		out.ContractEnd = contractEnd
 	}
 	if err := normalizeWSO2CloudUpgradeKind(req.UpgradeKind, sfAccountID, sfProjectID, region, &out); err != nil {
 		return req, err
@@ -482,6 +490,26 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	}
 	out.Product, out.SubscriptionID, out.PlanCode, out.PreviousPlanCode = product, subscriptionID, planCode, previousPlanCode
 	return out, nil
+}
+
+// maxWSO2CloudContractYears bounds how far ahead a contract end may be, to catch a mistyped year.
+const maxWSO2CloudContractYears = 10
+
+// checkWSO2CloudContractEnd checks an upgrade's contract end: a calendar date (YYYY-MM-DD) after today (UTC) and at
+// most maxWSO2CloudContractYears ahead.
+func checkWSO2CloudContractEnd(value string, now time.Time) error {
+	end, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return &apierror.ValidationError{Msg: "contractEnd must be a date (YYYY-MM-DD)"}
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if !end.After(today) {
+		return &apierror.ValidationError{Msg: "contractEnd must be after today"}
+	}
+	if end.After(today.AddDate(maxWSO2CloudContractYears, 0, 0)) {
+		return &apierror.ValidationError{Msg: fmt.Sprintf("contractEnd must be within %d years", maxWSO2CloudContractYears)}
+	}
+	return nil
 }
 
 func wso2CloudRequestTypeNames() []string {

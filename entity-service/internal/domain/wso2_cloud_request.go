@@ -94,6 +94,9 @@ type WSO2CloudRequest struct {
 	// Region is the WSO2 Cloud region the org is in, set on every upgrade (customer or internal) raised since
 	// regions were recorded; nil on older upgrades and on every other type.
 	Region *string `json:"region"`
+	// ContractEnd is the last day of the customer's contract (YYYY-MM-DD), set on upgrades that name one; nil on
+	// older upgrades and on every other type. WSO2 Cloud runs the term one year from the upgrade without it.
+	ContractEnd *string `json:"contractEnd"`
 	// The Salesforce link of an approved customer upgrade: nil until tried, then linked or failed (with the reason).
 	SalesforceLinkStatus *WSO2CloudSalesforceLinkStatus `json:"salesforceLinkStatus"`
 	SalesforceLinkError  *string                        `json:"salesforceLinkError"`
@@ -133,6 +136,9 @@ type CreateWSO2CloudRequestRequest struct {
 	SalesforceAccountID *string               `json:"salesforceAccountId,omitempty"`
 	SalesforceProjectID *string               `json:"salesforceProjectId,omitempty"`
 	Region              *string               `json:"region,omitempty"`
+	// Upgrade only, optional: the last day of the customer's contract, YYYY-MM-DD, after today and at most
+	// ten years ahead.
+	ContractEnd *string `json:"contractEnd,omitempty"`
 }
 
 // SetWSO2CloudBillingAccountRequest is the body of POST /wso2-cloud-requests/{id}/billing-account: the wire billing

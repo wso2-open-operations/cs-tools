@@ -34,6 +34,11 @@
 -- entity service requires it on new upgrades; the check below only forbids it
 -- where it means nothing (other request types, older upgrades).
 --
+-- An upgrade may name contract_end, the last day of the customer's contract,
+-- sent to WSO2 Cloud as the upgrade's contract end (WSO2 Cloud runs the term
+-- one year from the upgrade without it). NULL on other types and on upgrades
+-- raised before it was recorded.
+--
 -- upgrade_kind is NULL for every other type, and for upgrades raised before
 -- this migration (they are treated as internal: no check, no link).
 --
@@ -52,7 +57,8 @@ ALTER TABLE wso2_cloud_request
     ADD COLUMN IF NOT EXISTS region         VARCHAR(20),
     ADD COLUMN IF NOT EXISTS sf_link_status VARCHAR(10),
     ADD COLUMN IF NOT EXISTS sf_link_error  TEXT,
-    ADD COLUMN IF NOT EXISTS sf_linked_on   TIMESTAMPTZ;
+    ADD COLUMN IF NOT EXISTS sf_linked_on   TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS contract_end   DATE;
 
 DO $$
 BEGIN
@@ -83,6 +89,10 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_link_status_check') THEN
         ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_status_check
             CHECK (sf_link_status IS NULL OR sf_link_status IN ('linked', 'failed'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_contract_end_on_upgrade') THEN
+        ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_contract_end_on_upgrade
+            CHECK (contract_end IS NULL OR type = 'upgrade_organization');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'wso2_cloud_request'::regclass AND conname = 'wso2_cloud_request_link_error_length') THEN
         ALTER TABLE wso2_cloud_request ADD CONSTRAINT wso2_cloud_request_link_error_length
