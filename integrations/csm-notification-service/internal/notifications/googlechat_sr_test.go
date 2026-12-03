@@ -200,8 +200,11 @@ func TestSendSRCustomerCommentAlert_SendsExpectedCard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SendSRCustomerCommentAlert: %v", err)
 	}
-	msg, _, replyOption := got()
-	assertSRThread(t, msg, replyOption)
+	msg, raw, replyOption := got()
+	// Every comment is a new top-level message: no thread, no reply option.
+	if msg.Thread != nil || strings.Contains(raw, `"thread"`) || replyOption != "" {
+		t.Errorf("Thread = %+v, messageReplyOption = %q; want a top-level message", msg.Thread, replyOption)
+	}
 	card := msg.CardsV2[0].Card
 	if card.Header == nil || card.Header.Title != "💬 Customer comment · SR0001001 · WSO2-77" || card.Header.Subtitle != "Open port 443" {
 		t.Errorf("Header = %+v", card.Header)
@@ -280,5 +283,14 @@ func TestSRThreadKey(t *testing.T) {
 	}
 	if got := srThreadKey("", "CS-PORTAL-000003"); got != chatThreadKey("CS-PORTAL-000003") {
 		t.Errorf("srThreadKey without an id = %q, want the number-based key", got)
+	}
+}
+
+func TestSREventsAudiences(t *testing.T) {
+	if got := SRSpaceAudience(" Apollo_SRE_Group "); got != "sre-events/sr/apollo_sre_group" {
+		t.Errorf("SRSpaceAudience = %q", got)
+	}
+	if got := SRCommentsAudience(" Apollo_SRE_Group "); got != "sre-events/comments/apollo_sre_group" {
+		t.Errorf("SRCommentsAudience = %q", got)
 	}
 }
