@@ -90,6 +90,8 @@ describe("CloudRequestDetailPage", () => {
     expect(within(rowFor("Billing")).getByText("Wire transfer")).toBeInTheDocument();
     // The account is created by the approval.
     expect(within(rowFor("Billing account")).getByText("Created when approved")).toBeInTheDocument();
+    // Raised before the contract end was recorded.
+    expect(within(rowFor("Contract end")).getByText("Not recorded")).toBeInTheDocument();
   });
 
   it("shows a decision made by someone else without a reload", async () => {
@@ -215,6 +217,7 @@ function raiseCustomerUpgrade(): string {
       salesforceAccountId: SF_ACTIVE.id,
       salesforceProjectId: SF_PROJECT.id,
       region: "eu",
+      contractEnd: "2027-11-30",
     },
     "sam.taylor@example.com",
   ).id;
@@ -233,6 +236,7 @@ describe("CloudRequestDetailPage: Salesforce", () => {
     expect(within(rowFor("Salesforce account")).getByText(SF_ACTIVE.id)).toBeInTheDocument();
     expect(within(rowFor("Salesforce project")).getByText(SF_PROJECT.id)).toBeInTheDocument();
     expect(within(rowFor("WSO2 Cloud region")).getByText("Europe (eu)")).toBeInTheDocument();
+    expect(within(rowFor("Contract end")).getByText("Nov 30, 2027")).toBeInTheDocument();
     expect(screen.getByText(/could not be applied when it was raised/)).toBeInTheDocument();
     expect(screen.getByText("Salesforce")).toBeInTheDocument();
   });

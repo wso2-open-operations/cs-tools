@@ -33,5 +33,9 @@ export function useGetCloudSubscriptions(organizationId: string | undefined, reg
     queryFn: () => listCloudSubscriptions(api, organizationId as string, region),
     enabled: !!organizationId && enabled,
     retry: false,
+    // Every billing call, reads included, is written to WSO2 Cloud's audit log, so the list is
+    // loaded when the page opens and not again when the browser tab regains focus.
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60 * 1000,
   });
 }

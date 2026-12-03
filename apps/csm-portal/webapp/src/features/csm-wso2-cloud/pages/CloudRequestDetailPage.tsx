@@ -48,7 +48,7 @@ import {
   SampleDataNotice,
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
-import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
+import { formatDate, formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import {
   CLOUD_REGION_LABELS,
@@ -333,6 +333,8 @@ function UpgradeDetails({ request }: { request: CloudRequest }): JSX.Element {
         ]
       : []),
     { label: "WSO2 Cloud region", value: regionLabel(upgrade.region) },
+    // Absent on an upgrade raised before it was recorded: WSO2 Cloud ran the term one year from the upgrade.
+    { label: "Contract end", value: upgrade.contractEnd ? formatDate(upgrade.contractEnd) : "Not recorded" },
     {
       label: "Billing account",
       value: upgrade.billingAccountId ?? (request.status === "pending" ? "Created when approved" : "—"),

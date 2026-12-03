@@ -74,6 +74,8 @@ export interface BeCloudRequest {
   /** A customer upgrade's Salesforce Project Id; null on one raised before projects were recorded. */
   salesforceProjectId?: string | null;
   region?: string | null;
+  /** The last day of the customer's contract (YYYY-MM-DD); null when the upgrade names none. */
+  contractEnd?: string | null;
   /** An approved customer upgrade's Salesforce link: null until tried. */
   salesforceLinkStatus?: "linked" | "failed" | null;
   salesforceLinkError?: string | null;
@@ -110,6 +112,7 @@ interface BeCreateCloudRequestBody {
   salesforceAccountId?: string;
   salesforceProjectId?: string;
   region?: CloudRegion;
+  contractEnd?: string;
 }
 
 /** One line saying what a request changes, e.g. "Upgrade identity to identity-enterprise". */
@@ -143,6 +146,7 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
           salesforceAccountId: be.salesforceAccountId ?? undefined,
           salesforceProjectId: be.salesforceProjectId ?? undefined,
           region: be.region ?? undefined,
+          contractEnd: be.contractEnd ?? undefined,
           salesforceLink: be.salesforceLinkStatus
             ? {
                 status: be.salesforceLinkStatus,
@@ -223,6 +227,7 @@ export async function createCloudRequest(api: BackendApi, input: NewCloudRequest
     if (upgrade.previousPlanCode) body.previousPlanCode = upgrade.previousPlanCode;
     body.upgradeKind = upgrade.kind;
     body.region = upgrade.region;
+    if (upgrade.contractEnd) body.contractEnd = upgrade.contractEnd;
     if (upgrade.kind === "customer") {
       body.salesforceAccountId = upgrade.salesforceAccountId?.trim();
       body.salesforceProjectId = upgrade.salesforceProjectId;

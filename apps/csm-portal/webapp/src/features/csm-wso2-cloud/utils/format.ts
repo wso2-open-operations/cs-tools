@@ -28,3 +28,15 @@ export function formatDateTime(value?: string): string {
         minute: "2-digit",
       });
 }
+
+/**
+ * A calendar date (YYYY-MM-DD) for detail pages, e.g. "Nov 30, 2027"; a dash when there is none.
+ * Read as UTC so the day shown is the day stored, whatever the browser's time zone.
+ */
+export function formatDate(value?: string): string {
+  if (!value) return "—";
+  const d = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+}

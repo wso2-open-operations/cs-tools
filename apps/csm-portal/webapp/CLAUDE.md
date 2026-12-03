@@ -1077,7 +1077,13 @@ sharing by link"); the webapp only shows them.
   the checked account if the account it is under has no active subscription; under one that has, the link fails
   (`ORG_OTHER_ACCOUNT`) until a person moves it in Salesforce. An optional **Note** (a reference such as the
   customer's email) is sent as the request's `reason` and reaches WSO2 Cloud in the plan change's notes; there is no
-  billing period or customer email to set.
+  billing period (always monthly) or customer email to set.
+- **Contract end** (required on the form, sent as `contractEnd`): the last day of the customer's contract, which WSO2
+  Cloud keeps the Enterprise plan until. `utils/contractEnd.ts` starts it at the latest end date of the customer's
+  active opportunities (a customer upgrade), else one year from today, and refuses a date not after today or more
+  than 10 years ahead (entity-service refuses the same). The request page shows it, "Not recorded" on older upgrades.
+- **The subscriptions list is read once per page** (`useGetCloudSubscriptions`: no refetch on window focus, 5-minute
+  stale time): every WSO2 Cloud billing call, reads included, writes an audit row there.
 - **A customer upgrade names a Salesforce project.** `SalesforceUpgradeSection` lists the account's projects
   (`projects` on the account) and sends the chosen one as `salesforceProjectId`; on approval the org is linked to it in
   Salesforce. `utils/salesforceProjects.ts` (`pickUpgradeProject`) decides the value: the project

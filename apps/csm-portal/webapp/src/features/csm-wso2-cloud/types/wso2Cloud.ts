@@ -206,6 +206,11 @@ export interface NewCloudUpgrade {
   salesforceProjectId?: string;
   /** The WSO2 Cloud region the organisation is in: its billing API applies the upgrade. Every upgrade names one. */
   region: CloudRegion;
+  /**
+   * The last day of the customer's contract (YYYY-MM-DD), sent to WSO2 Cloud with the upgrade. Absent on an
+   * upgrade raised before it was recorded: WSO2 Cloud then runs the term one year from the upgrade.
+   */
+  contractEnd?: string;
 }
 
 /** The Salesforce link of an approved customer upgrade, once it was tried. */

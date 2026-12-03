@@ -22,6 +22,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeCloudBackend, SF_ACTIVE, SF_LAPSED, SF_PROJECT } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
+import { toDateInput } from "@features/csm-wso2-cloud/utils/contractEnd";
 import CloudOrganizationUpgradePage from "./CloudOrganizationUpgradePage";
 
 vi.mock("@api/backend/client", async () => {
@@ -506,5 +507,48 @@ describe("CloudOrganizationUpgradePage: the Salesforce project", () => {
     expect(picker).toHaveTextContent("Acme Platform (ACMEPLAT)");
     expect(picker).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("This organization is already linked to this project in Salesforce.")).toBeInTheDocument();
+  });
+});
+
+describe("CloudOrganizationUpgradePage: contract end", () => {
+  beforeEach(() => {
+    fakeCloudBackend.reset();
+  });
+
+  const contractEndInput = () => screen.getByLabelText(/^Contract end/) as HTMLInputElement;
+
+  it("starts a customer upgrade at the active opportunity's end date and sends it", async () => {
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/In Salesforce under Acme Corp/);
+    expect(contractEndInput().value).toBe("2027-06-30");
+    expect(screen.getByText(/From the customer's active Salesforce opportunity/)).toBeInTheDocument();
+    await choosePlan();
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    expect(await screen.findByText(/^at \/wso2-cloud\/requests\/[0-9a-f-]+$/)).toBeInTheDocument();
+    expect(fakeCloudBackend.requests[0]).toMatchObject({ contractEnd: "2027-06-30" });
+  });
+
+  it("starts an internal upgrade one year ahead, and sends the day chosen", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await chooseKind("Internal");
+    await choosePlan();
+    const inAYear = new Date();
+    inAYear.setFullYear(inAYear.getFullYear() + 1);
+    expect(contractEndInput().value).toBe(toDateInput(inAYear));
+    expect(screen.getByText(/One year from today/)).toBeInTheDocument();
+    fireEvent.change(contractEndInput(), { target: { value: "2028-03-31" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    expect(await screen.findByText("at /wso2-cloud/requests?tab=mine")).toBeInTheDocument();
+    expect(fakeCloudBackend.requests[0]).toMatchObject({ contractEnd: "2028-03-31" });
+  });
+
+  it("will not submit a contract end that is not ahead", async () => {
+    renderPage({ upgradeKind: "internal" });
+    await chooseKind("Internal");
+    await choosePlan();
+    fireEvent.change(contractEndInput(), { target: { value: "2020-01-01" } });
+    expect(screen.getByText("The contract end must be after today.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit for approval" })).toBeDisabled();
   });
 });

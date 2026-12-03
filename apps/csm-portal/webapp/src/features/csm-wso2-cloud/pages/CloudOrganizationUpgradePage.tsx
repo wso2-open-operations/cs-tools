@@ -45,6 +45,7 @@ import {
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
 import { customerUpgradeAccount, pickUpgradeProject } from "@features/csm-wso2-cloud/utils/salesforceProjects";
+import { contractEndProblem, suggestContractEnd } from "@features/csm-wso2-cloud/utils/contractEnd";
 import {
   CLOUD_REGION_LABELS,
   CLOUD_REGIONS,
@@ -188,6 +189,14 @@ function UpgradeForm({
     (kind === "internal" && salesforceSettled) ||
     (kind === "customer" && !!customerAccount && !!project.projectId);
 
+  // The contract's last day, sent to WSO2 Cloud with the upgrade. Starts as the customer's
+  // active opportunity's end date, else one year from today, until the user changes it.
+  const [today] = useState(() => new Date());
+  const suggestedEnd = suggestContractEnd(kind === "customer" ? customerAccount : undefined, today);
+  const [contractEndChoice, setContractEndChoice] = useState<string>();
+  const contractEnd = contractEndChoice ?? suggestedEnd.value;
+  const contractEndError = contractEndProblem(contractEnd, today);
+
   const notConnected = errorStatus(subscriptions.error) === 503;
   const notInRegion = errorStatus(subscriptions.error) === 404;
   const subs = subscriptions.data ?? [];
@@ -204,6 +213,7 @@ function UpgradeForm({
     !subscriptionBlockedReason(subscription) &&
     productPlans.some((p) => p.code === planCode) &&
     salesforceReady &&
+    !contractEndError &&
     !post.isPending;
 
   const chooseSubscription = (id: string) => {
@@ -233,6 +243,7 @@ function UpgradeForm({
           salesforceAccountId: kind === "customer" ? customerAccount?.id : undefined,
           salesforceProjectId: kind === "customer" ? project.projectId : undefined,
           region,
+          contractEnd,
         },
       },
       {
@@ -400,6 +411,28 @@ function UpgradeForm({
           projectFixed={project.fixed}
           recordProjectUnavailable={project.recordProjectUnavailable}
           onProjectChange={setProjectChoice}
+        />
+      </SectionCard>
+
+      <SectionCard title="Contract">
+        <TextField
+          required
+          type="date"
+          size="small"
+          label="Contract end"
+          value={contractEnd}
+          onChange={(e) => setContractEndChoice(e.target.value)}
+          error={!!contractEndError}
+          helperText={
+            contractEndError ??
+            (contractEndChoice === undefined
+              ? suggestedEnd.fromSalesforce
+                ? "From the customer's active Salesforce opportunity. Change it if the contract ends on another day."
+                : "One year from today. Change it to the last day of the contract."
+              : "The last day of the contract. WSO2 Cloud keeps the Enterprise plan until then.")
+          }
+          slotProps={{ inputLabel: { shrink: true } }}
+          sx={{ maxWidth: 480 }}
         />
       </SectionCard>
 

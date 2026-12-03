@@ -257,6 +257,9 @@ class FakeCloudBackend {
     if (body.type === "upgrade_organization") {
       if (!body.upgradeKind) throw new FakeBackendError(400, "upgradeKind is required for an upgrade_organization request (customer or internal)");
       if (!body.region) throw new FakeBackendError(400, "Choose the WSO2 Cloud region the organization is in.");
+      if (body.contractEnd && body.contractEnd <= new Date().toISOString().slice(0, 10)) {
+        throw new FakeBackendError(400, "contractEnd must be after today");
+      }
       if (body.upgradeKind === "customer") {
         const account = this.subscribedAccount(body.salesforceAccountId);
         if (!body.salesforceProjectId) {
