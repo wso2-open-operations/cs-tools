@@ -1335,6 +1335,34 @@ func (c *CustomerEntityClient) DeleteCaseDeescalator(ctx context.Context, userID
 	return c.do(ctx, http.MethodDelete, "/case-escalation-access/deescalators/"+url.PathEscape(userID), nil)
 }
 
+// SearchAuditLog calls POST /audit-log/search on the entity service: one page of the
+// audit log. The body (filters and cursor) is forwarded as is.
+func (c *CustomerEntityClient) SearchAuditLog(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/search", body)
+}
+
+// ListAuditTables calls GET /audit-log/tables: every table with its audit state.
+func (c *CustomerEntityClient) ListAuditTables(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables", nil)
+}
+
+// ListAuditTableColumns calls GET /audit-log/tables/{table}/columns.
+func (c *CustomerEntityClient) ListAuditTableColumns(ctx context.Context, table string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables/"+url.PathEscape(table)+"/columns", nil)
+}
+
+// PutAuditTable calls PUT /audit-log/tables/{table}: start auditing a table or change
+// what is logged for it.
+func (c *CustomerEntityClient) PutAuditTable(ctx context.Context, table string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/audit-log/tables/"+url.PathEscape(table), body)
+}
+
+// PatchAuditTable calls PATCH /audit-log/tables/{table}: stop auditing a table or start
+// it again.
+func (c *CustomerEntityClient) PatchAuditTable(ctx context.Context, table string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPatch, "/audit-log/tables/"+url.PathEscape(table), body)
+}
+
 // PutRotaAdmin calls PUT /team-schedule/rota-access/admins/{family}/{userId}.
 func (c *CustomerEntityClient) PutRotaAdmin(ctx context.Context, family, userID string) ([]byte, error) {
 	return c.do(ctx, http.MethodPut, "/team-schedule/rota-access/admins/"+url.PathEscape(family)+"/"+url.PathEscape(userID), nil)

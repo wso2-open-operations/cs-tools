@@ -176,6 +176,7 @@ func main() {
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
+	auditLogAdminHandler := handler.NewAuditLogAdminHandler(customerEntityClient)
 	announcementExcludedProjectKeys := loadAnnouncementExcludedProjectKeys()
 	customerEntityDataSource := loadCustomerEntityDataSource()
 	validateAnnouncementDataSourceCompatibility(customerEntityDataSource, announcementExcludedProjectKeys)
@@ -642,6 +643,14 @@ func main() {
 	route("GET /case-escalation-access/deescalators", handler.PermAdmin, caseEscalationAccessHandler.ListDeescalators)
 	route("PUT /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.PutDeescalator)
 	route("DELETE /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.DeleteDeescalator)
+	// Admin-only: the audit log screen (Admin > Audit log): search the log, see which
+	// tables are audited, start or stop auditing one. entity-service accepts only this
+	// backend's client id acting for the signed-in person.
+	route("POST /audit-log/search", handler.PermAdmin, auditLogAdminHandler.Search)
+	route("GET /audit-log/tables", handler.PermAdmin, auditLogAdminHandler.ListTables)
+	route("GET /audit-log/tables/{table}/columns", handler.PermAdmin, auditLogAdminHandler.ListColumns)
+	route("PUT /audit-log/tables/{table}", handler.PermAdmin, auditLogAdminHandler.PutTable)
+	route("PATCH /audit-log/tables/{table}", handler.PermAdmin, auditLogAdminHandler.PatchTable)
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
 	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
