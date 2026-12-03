@@ -120,8 +120,15 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
 
   const search = (): void => {
     if (windowProblem) return;
+    // The same filters on the first page are the same request, so state alone changes
+    // nothing and nothing would be fetched: Search then reads the log again.
+    const sameRequest =
+      page === 0 &&
+      JSON.stringify(buildAuditSearchRequest(draft, pageSize, "")) ===
+        JSON.stringify(buildAuditSearchRequest(applied, pageSize, ""));
     setApplied(draft);
     setCursors([""]);
+    if (sameRequest) void query.refetch();
   };
 
   const reset = (): void => {
@@ -239,20 +246,21 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
                 <TableCell>Before</TableCell>
                 <TableCell>After</TableCell>
                 <TableCell>Changed by</TableCell>
+                <TableCell align="right" />
               </TableRow>
             </TableHead>
             <TableBody>
               {query.isLoading ? (
                 Array.from({ length: pageSize }).map((_, index) => (
                   <TableRow key={index}>
-                    <TableCell colSpan={8}>
+                    <TableCell colSpan={9}>
                       <Skeleton variant="text" />
                     </TableCell>
                   </TableRow>
                 ))
               ) : entries.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8}>
+                  <TableCell colSpan={9}>
                     <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
                       Nothing was changed in this period with these filters. Only updates and deletes of audited tables are
                       logged, and only from the moment a table was set up.
@@ -293,7 +301,24 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
                         )}
                       </TableCell>
                       <TableCell>{wholeRow ? <ValueCell value={null} /> : <ValueCell value={entry.newValue} />}</TableCell>
-                      <TableCell>{entry.createdBy}</TableCell>
+                      <TableCell sx={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <Tooltip title={entry.createdBy}>
+                          <span>{entry.createdBy}</span>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell align="right">
+                        {/* The row also opens on a click, for a pointer; this is the way in from the keyboard. */}
+                        <Button
+                          size="small"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelected(entry);
+                          }}
+                          aria-label={`View the change to ${wholeRow ? "the whole row" : entry.fieldName} of ${entry.tableName} record ${entry.recordId}`}
+                        >
+                          View
+                        </Button>
+                      </TableCell>
                     </TableRow>
                   );
                 })
