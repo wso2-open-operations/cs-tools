@@ -89,6 +89,20 @@ func derivedIdempotencyKey(userID, caseID string, body productWorkItemCreateBody
 	return "bff-" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// callerIdempotencyKey namespaces a caller-supplied Idempotency-Key by the
+// signed-in user. entity-service keys a create's replay by (case, key) alone,
+// so a bare key would let user B, sending user A's key on the same case, get
+// A's replayed result (or a 409 for B's first request). The hash keeps the key
+// stable for the same user and key, and within entity-service's 200 characters.
+func callerIdempotencyKey(userID, key string) string {
+	h := sha256.New()
+	for _, part := range []string{userID, key} {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return "bffk-" + hex.EncodeToString(h.Sum(nil))
+}
+
 // productWorkItemCreateBody is the exact body entity-service's
 // POST /cases/{id}/product-work-items accepts: it rejects unknown fields, so the
 // request is rebuilt from the parsed fields and the raw body is never forwarded.
@@ -170,7 +184,7 @@ func (h *CaseHandler) createGitHubIssueViaProductWorkItems(w http.ResponseWriter
 			writeError(w, http.StatusBadRequest, "Idempotency-Key must be 1 to 200 printable characters.")
 			return
 		}
-		createBody.IdempotencyKey = key
+		createBody.IdempotencyKey = callerIdempotencyKey(user.UserID, key)
 	} else {
 		derived, err := derivedIdempotencyKey(user.UserID, caseID, createBody)
 		if err != nil {

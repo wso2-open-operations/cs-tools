@@ -131,9 +131,8 @@ func (r *announcementRegistryRepo) SearchAnnouncementCases(ctx context.Context, 
 		}
 		cv.CreatedOn = createdAt.UTC().Format(time.RFC3339)
 		cv.UpdatedOn = updatedAt.UTC().Format(time.RFC3339)
-		// Same as SearchCases: the projection carries only the creator's
-		// email, so the reference keeps a null id and empty name.
-		cv.CreatedBy = domain.NewUserReference("", creatorEmail, "")
+		// An announcement never names its real creator (see SystemUserReference).
+		cv.CreatedBy = domain.SystemUserReference()
 		if projID != nil {
 			cv.Project = &domain.EntityRef{ID: *projID, Name: stringOrEmpty(projName)}
 		}
@@ -294,12 +293,9 @@ ORDER BY page.updated_on DESC NULLS LAST, page.id`, argIdx, argIdx+1, caseSearch
 			row := domain.AnnouncementRegistryRow{
 				Kind:                   domain.AnnouncementRegistryRowKindBatch,
 				Subject:                stringOrEmpty(reqSubject),
-				CreatedBy:              stringOrEmpty(reqCreatedBy),
+				CreatedBy:              domain.SystemAuthorLabel,
 				AnnouncementRequestID:  *requestID,
 				IsSecurityAnnouncement: stringOrEmpty(reqType) == "SECURITY",
-			}
-			if email := stringOrEmpty(reqEmail); email != "" {
-				row.CreatedBy = email
 			}
 			if reqCreatedOn != nil {
 				row.CreatedOn = reqCreatedOn.UTC().Format(time.RFC3339)
@@ -320,7 +316,7 @@ ORDER BY page.updated_on DESC NULLS LAST, page.id`, argIdx, argIdx+1, caseSearch
 		row := domain.AnnouncementRegistryRow{
 			Kind:        domain.AnnouncementRegistryRowKindCase,
 			Subject:     stringOrEmpty(subject),
-			CreatedBy:   stringOrEmpty(creator),
+			CreatedBy:   domain.SystemAuthorLabel,
 			CreatedOn:   timeOrEmpty(createdOn),
 			UpdatedOn:   timeOrEmpty(updatedOn),
 			CaseID:      *pageID,

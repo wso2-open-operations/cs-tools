@@ -195,6 +195,13 @@ describe("CreateGithubIssueDialog — fields", () => {
     expect(screen.getByLabelText(/^description/i)).toHaveValue("");
   });
 
+  it("tells the user the case details and their email are added to the issue body", () => {
+    renderDialog();
+    expect(screen.getByLabelText(/^description/i)).toHaveAccessibleDescription(
+      /your email \(as Opened by\) are added to the issue body/,
+    );
+  });
+
   it("shows the fields in the agreed order", () => {
     renderDialog();
     pick(/^priority$/i, /P1 – High Priority/);
@@ -1403,6 +1410,31 @@ describe("CreateGithubIssueDialog — Related Internal Issue(s) search", () => {
         "see also PD-99",
       ].join("\n"),
     );
+  });
+
+  it("adds the same typed entry only once", () => {
+    withResults();
+    const onSubmit = vi.fn();
+    renderDialog({ onSubmit });
+    addFreeEntry("see also PD-99");
+    addFreeEntry("see also PD-99");
+    expect(screen.getAllByRole("button", { name: "see also PD-99" })).toHaveLength(1);
+    expect(raise(onSubmit).relatedInternalIssues).toBe("see also PD-99");
+  });
+
+  it("lists the related internal issues on the confirm step, typed text included", () => {
+    withResults(OPEN_ONE);
+    renderDialog();
+    pickDiscussion(/#12/);
+    withResults();
+    fireEvent.change(relatedInput(), { target: { value: "auth" } });
+    fillRequiredFields();
+    fireEvent.click(createButton());
+    const confirm = screen.getByRole("dialog", { name: /open this product discussion/i });
+    expect(within(confirm).getByText("Related internal issue(s)")).toBeInTheDocument();
+    expect(
+      within(confirm).getByText(/https:\/\/github\.com\/wso2\/product-is\/issues\/12\s+auth/),
+    ).toBeInTheDocument();
   });
 
   it("builds the github.com URL for a discussion without htmlUrl", () => {

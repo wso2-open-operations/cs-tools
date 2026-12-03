@@ -653,6 +653,93 @@ such as `staging`), `CASE_ALERTS_RUNTIME_CLIENT_IDS` (narrows who may read the
 URLs), and `CASE_ALERTS_SECRET_KEY` / `_KEY_ID` (only to open a URL sealed
 before 0237).
 
+## SME leads for CRE case Git issues (0311)
+
+The Alert Settings SME tab: who is called when a CRE engineer opens a **P0** Git
+issue from a case. Separate from the SRE -> SME incident page (which pages the
+SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
+
+- **Teams.** Integration, API Management and Identity & Access Management, keys
+  `integration`, `api-management`, `iam`, typed `sme-integration`, `sme-apim`,
+  `sme-iam`. They are CRE-flow teams with no rota: the Alert Settings route and
+  room options and the paging readiness check leave out every team in
+  `sme_git_issue_team`, so they never show there or count as readiness gaps.
+- **Team by repository.** `sme_git_issue_team` maps each team to the one
+  repository it owns (`owner/repo`, unique ignoring case); its products are the
+  `product_repo_mapping` rows filed in that repository.
+- **Adding a team.** `POST .../teams` (`name`, `key`, `repository`) adds a team
+  of type `sme-<key>` and maps the repository; a key held by any team, or a
+  repository another team owns (both ignoring case), is a 409
+  (`sme_team_taken`). `PATCH .../teams/{teamKey}` renames it or re-points its
+  repository; the key never changes. Re-pointing is refused (409,
+  `sme_team_scoped_leads`, naming them) while a lead is called for a product
+  the new repository has not got. There is no delete yet.
+- **Members (0313).** `sme_git_issue_member` (team, user): the people who may be
+  made the team's lead. A table of its own, not `team_member`, which rotas,
+  timesheets, approvals, escalations and profiles read. `PUT` / `DELETE
+  .../teams/{teamKey}/members/{userId}`: only an active internal user; a repeat
+  add changes nothing; a lead is not taken off (409, `sme_member_is_lead`) until
+  removed as a lead. 0313 made every existing lead a member, then made each
+  lead row reference its member row, so the rule holds even when the two
+  writes race.
+- **Leads.** `sme_git_issue_lead` (team, user, `products`): empty `products` is
+  all of the team's products. Only a member of the team can be a lead (409,
+  `sme_lead_not_member`, otherwise), and only while they stay an active
+  internal user: the list (and so the calls) leaves out a lead who is no longer
+  active or internal, keeping the row for their return. A product must be one
+  of the team's; the write locks the team row (as a repository change does)
+  and checks the products again against the current repository (409,
+  `sme_team_repository_changed`). For an issue's product, the leads named for
+  it are called, else the all-products leads, else nobody.
+- **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
+  `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
+  `interval_minutes` (1-30, default 10), `rounds` (1-10, default 3). Kept out of
+  `paging_ladder_value` on purpose: csm-notification-service decodes those
+  values strictly, and an unknown key there would make it refuse every saved
+  setting. That P0 is the only priority that calls, and what stops the calls,
+  are rules, not settings.
+- **API.** `GET /team-schedule/sme-git-issue-alerts` (internal staff: teams,
+  leads with `hasPhone`, settings, `canEdit`); `PUT .../settings` (every field
+  required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
+  for a portal admin (an admin role on the token is enough, as elsewhere), an
+  SME rota admin or the CS head, with a user token. A blank `teamKey` is a 400.
+  The settings `PUT` may carry `expectedUpdatedOn`, the `updatedOn` the edit was
+  based on: if someone saved since, nothing is written and the answer is a 409
+  (`sme_settings_changed`) naming who, so one admin's save never silently
+  overwrites another's. The portal sends it; without it the save always writes.
+  The four tables are audited.
+- **The Git issues (0312).** The CSM portal backend records each issue it
+  files from a case (a case-like work item; any other id is a 404) with
+  `POST /cases/{caseId}/github-issue-records` (the
+  engineer's own token; `case_github_issue`, one row per repository and number,
+  a repeat answers 200 and changes nothing). A new record is published as
+  `case.github_issue_opened` on the operations topic (`SRE_EVENT_HUB_TOPIC`).
+  The event is queued in `event_outbox` (entity type `case_github_issue_opened`,
+  keyed by the case, the payload as the snapshot) in the same transaction as the
+  record, then published at once; the engineer's answer never waits on a retry.
+  A failed publish stays queued: `CaseGitIssueOpenedDrainer` tries it again
+  every 30 seconds with the outbox backoff, and a repeat record of the issue
+  tries it at once, until it is published or parked after 10 tries (about two
+  hours, past which the call would come too late). Without the operations topic
+  nothing is queued. The consumer drops a repeat, so publishing twice is safe.
+  csm-notification-service reads the GET above and calls the leads for a
+  P0 (its `flows/sme.flow.yaml`).
+- **P0 issues seen on GitHub.** A P0 issue also calls when it was not filed
+  from a case: the GitHub webhook (`operations/csm-webhooks/github` ->
+  `POST /github/deliveries`) shows an issue opened with a P0 label
+  (`Priority/Immediate(P0)`), or given one later, in a repository an SME team
+  owns, and the same event is queued, carrying the case if the portal recorded
+  the issue and none otherwise (`caseId` empty, `openedBy` `github:<login>`,
+  keyed by `md5("github-issue:<repo>#<n>")`). The calls are timed from when the
+  webhook came. Other labels, closed issues and comments start nothing. The
+  consumer calls each issue once, so an issue filed from a case (its record and
+  its webhooks) is called once; when the case's event comes after the GitHub
+  one, the calls adopt the case for their notes. With no case, the calls are
+  recorded in csm-notification-service's logs only. Each SME repository needs
+  the webhook (Issues events) set up, and entity-service the GitHub integration. Only the backend's engineering-service path
+  records issues; this service's own `POST /cases/{id}/github-issues` (customer
+  repository sync) does not.
+
 ## Rota import (SRE)
 
 A whole SRE rota for a period, written from one JSON file:
@@ -790,6 +877,17 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0313 SME team members.** `sme_git_issue_member` (team, user, unique
+  together, audited), with every existing lead added as a member. Additive and
+  re-runnable.
+- **0312 Git issues filed from a case.** `case_github_issue` (one row per
+  repository and number, audited), recorded by the CSM portal backend; a new
+  row publishes `case.github_issue_opened` on the operations topic, queued in
+  `event_outbox` so a failed publish is retried. Additive and re-runnable.
+- **0311 SME leads for CRE case Git issues.** Adds the three `sme-*` product teams (`sme-integration`, `sme-apim`, `sme-iam`)
+  (only when no team holds the key), `sme_git_issue_team` (seeded with the three
+  repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,
+  all audited. Re-runnable; see "SME leads for CRE case Git issues".
 - **Rota import: replace cuts leave, template from the catalogue (no migration).** A `replace` also cuts the time away of each person in the file on the days their entries are worked (never a move); the response counts it as `leaveWrittenOver` and lists each cut in `leaveCuts`. `merge` is unchanged. The downloadable template is built from the catalogue for the rota on screen. `cutAbsencesTx` is the absence-cutting core `ApplyAbsence` and the import share.
 - **Rota import (no migration).** `POST /team-schedule/rotas/{code}/import` writes a whole SRE rota for a period from one JSON file (schema version 1, people by email), all or nothing, `?dryRun=true` to preview; see "Rota import (SRE)". `ApplyRange` / `ApplyAbsence` were split into a transaction-taking core and a begin/commit wrapper so the import reuses their rules unchanged.
 - **0238 Case Alerts: SME ladder values.** `paging_ladder_value` takes ladder
@@ -816,6 +914,7 @@ download the template from the environment you import into):
 - **Rota reminder bookkeeping (0242).** `team_schedule_reminder_sent` records what csm-scheduled-tasks last sent for one rota period (family, reminder kind, the period's first day): when, how often, and the calendar invites with their attendees. A run reads it to tell "already sent" from "not yet" (the weekend notice re-checks every evening until the rota is complete) and to cancel an invite for somebody taken off the rota since. `GET` / `PUT /team-schedule/reminders/{family}/{kind}/{periodStart}` and `GET /team-schedule/rota-admins/{family}` (the active rota admins to email when a rota is not complete) are for the scheduled tasks' service credential only: a user token is a 403. Additive: one new table, created only if missing, nothing else touched; safe to re-run.
 - **Rota reminder settings (0242).** `team_schedule_reminder_setting` holds one row per family for the rota reminders: weekday and weekend on/off, calendar invites on/off, how many people each weekend shift needs per day (`weekend_required`, JSONB by shift code), a rotation's hours on its own clock (`windows`, e.g. the Americas Weekend and Americas On-call at 08:00-18:00 America/Los_Angeles), and addresses copied on every reminder. Saved on the Rota Access tab and read by csm-scheduled-tasks at every run; a family with no row keeps the task's own configuration. `GET /team-schedule/reminder-settings/{family}` (any internal caller, 404 when none saved) and `PUT` (a CSM admin or the family's rota admin, with a user token; recorded in `team_schedule_audit`, which is why the table has an `id`). Additive: one new table, created only if missing; safe to re-run.
 - **Rota reminder invitation Cc (0284).** `team_schedule_reminder_setting.invite_copy_to` (TEXT[], default empty; `inviteCopyTo` on the wire) is copied (Cc) on the emails that carry a calendar invitation or its cancellation, and on no other, never as a guest. `copy_to` ("Cc on reminder emails") now covers the weekday reminders and the weekend summary only, without the invitation: a weekday reminder that carries one goes to its people with the invitation, and its `copy_to` addresses get a separate copy without it. `weekend_copy_to` is unchanged. A card that does not send `inviteCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
+- **Rota-mark warning Cc (0310).** `team_schedule_reminder_setting.mark_check_copy_to` (TEXT[], default empty; `markCheckCopyTo` on the wire, "Cc on rota-mark warnings only" on the Rota Access tab) is copied (Cc) on the "weekday rota is not complete" email to the rota admins (csm-scheduled-tasks' `rota_weekday_mark_check`), and on no other email. `copy_to` is still copied on that email too. A card that does not send `markCheckCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
 - **One migration for the rota reminders, renamed before release.** All three reminder tables are in `0242_team_schedule_rota_reminders.sql`. They were written as separate files (0240, then 0241 and 0242/0243) and combined when `dev-app-csm-portal` took 0240 (`0240_team_chat_webhook_url`) and 0241 (`0241_runbook`); `first_sent_at` / `last_sent_at` became `first_sent_on` / `last_sent_on` (and `firstSentOn` / `lastSentOn` on the wire) to follow the `_on` convention. None had been released. A local database that applied an earlier name runs the combined file again harmlessly (every statement creates only what is missing); one that applied the `_at` text needs `DROP TABLE team_schedule_reminder_sent` first.
 - **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Access tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
 - **`excludeAbsent` on the rota search.** `POST /team-schedule/assignments/search` takes `excludeAbsent: true` to leave out anyone away on the assignment's rota day: leave, excluded from the rota, or an allocation that moves them to another team (a span that moves somebody to another team does not count against that team's shifts). An allocation that moves nobody (Allo-INT, Allo-EXT, ENG, ...) does not count, since it does not hide a turn on the same day (`reminderAbsenceOn` in `schedule_repo.go`). `/team-schedule/on-duty` (both its modes) still counts every allocation (`absenceOn`), so for a person with such an allocation on a turn day the reminder and the pager differ until the on-duty rule is changed too. Off by default: the rota views draw leave over the rota. No schema change. Its caller is csm-scheduled-tasks' rota reminders (`rota_weekday_reminder`, `rota_weekend_notice`); an entity-service without the field refuses it (unknown field, 400), so deploy entity-service first.

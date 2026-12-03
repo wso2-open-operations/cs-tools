@@ -134,6 +134,55 @@ and the assignable-role allow-list are organisation vocabulary and live in the C
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
 
+## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
+
+Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".
+Two choices to keep:
+
+- **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
+  to the CRE case flow, not the SRE -> SME incident page. The two reads that list SME teams by
+  `type LIKE 'sme%'` without needing a rota (`routeGroupWhere`: Alert Settings route and room
+  options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
+  never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
+  A new reader of SME teams by type must leave them out the same way.
+- **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
+  by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
+  one of these teams must not appear in any of them. A lead must be a member, and the database holds
+  it: `sme_git_issue_lead (team_id, user_id)` references the member row (0313), so a racing lead
+  write and member delete can't both commit (the delete answers "is a lead", the lead write "not a
+  member"). Re-pointing a team's repository is refused (409 `sme_team_scoped_leads`) while a lead is
+  called for a product the new repository has not got; a lead write takes the same team-row lock and
+  re-checks its products against the current repository (409 `sme_team_repository_changed`), so the
+  two can't race past each other. A blank product entry is a 400, never "all
+  products". The SME writes refuse a body that is not a JSON object (`decodeSMEObject`): `null`
+  decodes into an empty request, which for a lead would mean all products.
+- **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**
+  csm-notification-service decodes the saved ladder values strictly, so a key it does not know
+  yet would make it refuse every saved setting, CRE and SRE included.
+- **The `case.github_issue_opened` event is queued in `event_outbox`, never only published.**
+  A P0 issue whose one publish failed would otherwise call nobody. `Record` writes the queue
+  row in the record's transaction; the service publishes it at once and
+  `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
+  the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
+  own `entity_type`, so a new type there needs its own drainer and nothing else.
+- **A P0 issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
+  label, or adds one, in a repository in `sme_git_issue_team` queues the same event
+  (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
+  because the sync skips unmapped repositories and our own account's issues. If the event cannot be
+  queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
+  redelivered (the sync answers the redelivery as already applied); a failed publish is the
+  drainer's to retry and fails nothing.
+- **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
+  `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
+  never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
+  stays unwrapped because the `WithGithub*` options set fields on it in place. With git internals on,
+  the trigger also goes in front of the product discussion delivery front (`withDeliveryTrigger`),
+  which replaces the delivery handler later in `routes.go`; built from the bare sync, it would drop
+  the trigger. Needs the GitHub
+  integration on (the route) and each SME repository's webhook sending Issues events to
+  `operations/csm-webhooks/github`.
+
 ## Team Schedule public holidays
 
 Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`,
@@ -210,19 +259,30 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
     (`DELETE`) need a user token of whoever may change the team's rota (`RotaWriterCheck`: its
     lead, its rota manager, a CRE rota admin or the CRE/CS head, a portal or CSM admin); a
     confirm is refused with 409 `holiday_turns_uncovered`, naming the turns, while a turn has
-    nobody. A turn that loses its person after the confirm reads `NEEDS_ATTENTION` and the
-    reminders resume. Statuses: `NEEDS_MARKING`, `AWAITING_CONFIRMATION`, `CONFIRMED`,
-    `NEEDS_ATTENTION`.
+    nobody. Statuses: `NEEDS_MARKING`, `AWAITING_CONFIRMATION`, `CONFIRMED`,
+    `NEEDS_ATTENTION`. **Nothing uses the confirmation any more**: the portal dropped the
+    "Public holidays coming up" card that offered it (adding the holiday places the tags, and a
+    lead removes the tag from whoever works), and it no longer decides any reminder. The routes
+    and the table stay until they are removed on purpose.
   - **Reads.** `POST /team-schedule/holiday-availability/search` (internal staff, at most 70
     days): one entry per team and day with each member's status (TAGGED / AVAILABLE / AWAY),
     the uncovered turns, the confirmation and `canConfirm` for the caller.
   - **Reminders** (service credential only, for csm-scheduled-tasks'
     `holiday_availability_reminder`): `POST .../reminders/due {today}` lists, per team and
-    holiday in the next 14 days, the latest stage whose day has come -- `notice` (14 days
-    before, always), `week` (7 days), `two_days` / `one_day` (working days; a Monday holiday:
-    Thursday and Friday) only while not fully marked -- not yet recorded, with the team's
-    leads and rota managers; `PUT .../reminders/{teamKey}/{date}/{stage}` records one
-    (`team_schedule_holiday_reminder_sent`). A stage whose day passed unsent is not caught up.
+    holiday in the next 14 days, the one `notice` not yet recorded (whether or not the team is
+    marked; a holiday stored within 14 days still gets it), with the team's leads and rota
+    managers; `PUT .../reminders/{teamKey}/{date}/{stage}` records it
+    (`team_schedule_holiday_reminder_sent`). The `week` / `two_days` / `one_day` follow-ups are
+    no longer due; they stay valid to record, as older rows carry them. The task copies the
+    CRE rota admins on each notice.
+
+## Announcements never name their author
+
+An announcement's `createdBy`, and the `createdBy` of every comment (update) on one, is
+`domain.SystemUserReference()` (`email: "system"`, `name: "System"`, null id) on `GET /cases/{id}`,
+case search, the announcement registry (batch and case rows alike), the case activity feed (every entry, names included), and the comment endpoints (`/cases/{id}/comments` and `/comments`: search, create, get, update), for both portals. The real person is still
+stored in `work_item.created_by` / `comment.created_by`; only the response hides it. A new read path
+that returns an announcement's or its comment's author must do the same.
 
 ## Audit log maintenance
 
@@ -12335,7 +12395,7 @@ migration 0079 (`skill*`, `user_skill`, `user_skill_history`). Registered only w
 ## Product catalogue (products API, Postgres only)
 
 The product and EOL data the wso2.com Support Matrix and Release Matrix publish (it used to come from the
-retired wso2-product-service; csm-integration-service's Product API (`integrations/csm-integration-service/internal/productapi`) serves that old read contract from here) is
+retired wso2-product-service; csm-integration-service's CSM Product API (`integrations/csm-integration-service/internal/productapi`) serves that old read contract from here) is
 part of the products API. `Product` and `ProductVersion` carry the catalogue fields, so
 `POST /products/search` and `POST /products/{id}/versions/search` return them (existing fields and behaviour
 unchanged: retired rows are still returned unless `excludeRetired`). The rest is `ProductCatalogService`
@@ -12347,8 +12407,13 @@ unchanged: retired rows are still returned unless `excludeRetired`). The rest is
 `carbon_kernel_release`). Registered only with a database
 pool and not in the ServiceNow data source (there the two searches read ServiceNow).
 
-- **Who.** Reads: any internal caller (CSM staff tokens, allow-listed M2M clients). Writes: a token role in
-  `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` or `AUTH_ADMIN_ROLES`, matched exactly; the caller's email is the actor.
+- **Who.** Reads: any internal caller (CSM staff tokens, allow-listed M2M clients). Writes: only csm-portal-backend
+  (`id.ClientID == CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in person (the email is the actor), the
+  pattern "Portal banners" uses. csm-portal-backend's `PermManageProductCatalog` (`AUTH_PRODUCT_CATALOG_MANAGER_ROLES`)
+  is the one catalogue-manager check; no second role list is kept here, so the two cannot disagree. Any other
+  client, an M2M service forwarding a staff token included, is refused, and an unset `CSM_PORTAL_BACKEND_CLIENT_ID`
+  refuses every write (the local compose stack leaves it unset, so catalogue writes are refused there, as banner
+  writes are). The admin-gated siblings (rota, skills, schedule, case alert settings) still check `AUTH_ADMIN_ROLES`.
 - **A write applies at once.** There are no drafts. A body carries only the keys being set (null clears).
   `prepareCatalogChange` validates it against a fixed field table (key → column, SQL cast, kind); the column
   names and casts come from that table, never the request. `ApplyChange` writes the rows in one transaction
@@ -12886,7 +12951,8 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   (https, exact hosts and paths, `/files/` refused) and be in the discussion's content, asked of a `discussionContentSource`
   (`ContainsAssetURL`; `routes.go` wires the live content service, so a URL is allowed when it occurs, as GitHub holds it and also in its `&amp;` form, in the issue body or a comment; content that cannot be loaded at all is 503 `github_unavailable`; owner, repository and issue number
   come from the discussion's link, never the URL (a repo-asset of another repository is 400). 60 per minute per
-  caller, 25 MB cap (413 from Content-Length before any body), `nosniff`, `Cache-Control: private, no-store`.
+  caller, 25 MB cap (413 from Content-Length before any body; a body sent without a length that runs past the cap is
+  cut at the cap and the connection aborted, `http.ErrAbortHandler`, which `Recovery` re-raises), `nosniff`, `Cache-Control: private, no-store`.
   Never log the `url` or a signed URL. `engineeringentity.Client.GetIssueAsset` uses a separate
   `streamClient` with no overall Timeout (only a 30s header timeout), so a streamed body is not cut.
 - **Live content** `GET /product-work-items/{id}/content` (same gate, `internalOnly`; `service/product_discussion_content.go`):
@@ -12967,7 +13033,9 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   kept in step with `work_item_type_is_internal_only()`; an integration test compares them) is
   refused with the route's normal 404 on `PATCH /cases/{id}`, `POST /cases/{id}/comments`,
   `POST /cases/{id}/comments/search`, `POST /cases/{id}/tags`, `DELETE /cases/{id}/tags/{tagId}`,
-  `GET /cases/{id}/escalations` and `POST /cases/{id}/sla/recalculate`
+  `GET /cases/{id}/escalations`, `POST /cases/{id}/escalations`, `POST /cases/{id}/activities/search`,
+  `GET|POST /cases/{id}/feedback`, `POST /cases/{id}/github-issues`, `POST /cases/{id}/tasks[/search]` and
+  `POST /cases/{id}/sla/recalculate`; `GET /cases/{id}` is not wrapped, `GetCaseByID` answers only case-like types
   (`guardCaseID` / `refuseInternalOnlyWorkItem` in `internal/server`, one lookup per request).
   The guard is wired **only when git internals is active** (`GIT_INTERNALS_ENABLED`, base URL, a
   pool, not the ServiceNow data source): with the flag off these routes are not wrapped. It
@@ -13250,7 +13318,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   is the `product_repo_mapping` row of its owner/repository, preferring board number, then label, then active, then
   name; none is "Unmapped". `product_repo_mapping.lead_emails` (migration 0311, set by SQL) feeds only the
   recipients route; it is deliberately not in `domain.ProductRepoMapping` or `GET /products/github-repo`, which has
-  no access check. Test: `product_discussion_dashboard_test.go`, `..._integration_test.go`, `server/product_discussion_dashboard_routes_test.go`.
+  no access check (it leaves out `isInternal` and `boardProjectNumber` for a caller that is not internal). Test: `product_discussion_dashboard_test.go`, `..._integration_test.go`, `server/product_discussion_dashboard_routes_test.go`.
 - **Product-lead dashboard routes (same gate):** `GET /product-work-items/lead-dashboard`, `.../timeseries` and `.../items`
   (`internalOnly`) and `POST /product-work-items/sla-snapshots` (`serviceOnly`; csm-scheduled-tasks, once a day).
   Every definition is in `service/product_lead_dashboard.go` (`leadModel`, pure: `now` is passed in), fed by the phase 4

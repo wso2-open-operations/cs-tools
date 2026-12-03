@@ -20,13 +20,13 @@
 // On a public holiday of their country a CRE member is off: the Team
 // Schedule places a "Public holiday" tag on them (the day leaves their
 // timesheet and they leave the rota). A lead makes somebody available by
-// removing the tag, then confirms the team. Each team is emailed 14 days
-// before (always), then 7 days, 2 working days and 1 working day before
-// while it is not fully marked (a Monday holiday: Thursday and Friday).
+// removing the tag; nothing has to be confirmed. Each team gets one notice
+// per holiday, from 14 days before it (a holiday added later gets it on the
+// next run), copied to the CRE rota admins.
 //
-// Which reminders are due, and to whom, is entity-service's decision
+// Which notices are due, and to whom, is entity-service's decision
 // (POST /team-schedule/holiday-availability/reminders/due); this task sends
-// them and records each one, so a reminder goes once.
+// them and records each one, so a notice goes once.
 package holidayreminder
 
 import (
@@ -87,33 +87,45 @@ func Run(client Client, email EmailSender, cfg Config) func(ctx context.Context)
 		if err != nil {
 			return fmt.Errorf("holiday availability: read the reminders due: %w", err)
 		}
-		var admins []teamschedule.RotaAdmin
+		// The CRE rota admins are copied on every notice, and are the
+		// recipients of a team with no lead or rota manager. Read once per run;
+		// a failed read is tried again for the next notice, never taken as
+		// "no admins".
+		var admins []string
 		adminsRead := false
-		var adminsErr error
+		readAdmins := func() error {
+			if adminsRead {
+				return nil
+			}
+			list, err := client.RotaAdmins(ctx, "CRE")
+			if err != nil {
+				slog.WarnContext(ctx, "holiday availability: rota admins unreadable", "err", err)
+				return err
+			}
+			admins = nil
+			for _, a := range list {
+				if e := strings.TrimSpace(a.Email); e != "" {
+					admins = append(admins, e)
+				}
+			}
+			adminsRead = true
+			return nil
+		}
 		var failed []string
 		sent := 0
 		for _, r := range due {
 			to := emailsOf(r.Recipients)
 			greeting := namesOf(r.Recipients)
+			adminsErr := readAdmins()
+			var cc []string
 			if len(to) == 0 {
 				// A team with no lead or rota manager: its CRE rota admins.
-				// Read once per run; a failed read is tried again for the next
-				// such team and named in the failure, not taken as "no admins".
-				adminsErr = nil
-				if !adminsRead {
-					admins, adminsErr = client.RotaAdmins(ctx, "CRE")
-					if adminsErr != nil {
-						slog.WarnContext(ctx, "holiday availability: rota admins unreadable", "err", adminsErr)
-					} else {
-						adminsRead = true
-					}
-				}
-				for _, a := range admins {
-					if strings.TrimSpace(a.Email) != "" {
-						to = append(to, a.Email)
-					}
-				}
+				to = uniqueFold(admins, nil)
 				greeting = "CRE rota admins"
+			} else {
+				// A failed read sends the notice without the copy, as the
+				// weekday rota reminders do.
+				cc = uniqueFold(admins, to)
 			}
 			label := r.Availability.TeamName + " " + r.Availability.Date
 			if len(to) == 0 {
@@ -128,10 +140,14 @@ func Run(client Client, email EmailSender, cfg Config) func(ctx context.Context)
 			subject := Subject(r)
 			body := Render(r, greeting, cfg.ScheduleURL)
 			if len(cfg.RedirectTo) > 0 {
-				body = "<p><i>[Redirected] Would have been sent to: " + html.EscapeString(strings.Join(to, ", ")) + "</i></p>" + body
-				to = cfg.RedirectTo
+				intended := strings.Join(to, ", ")
+				if len(cc) > 0 {
+					intended += " (Cc: " + strings.Join(cc, ", ") + ")"
+				}
+				body = "<p><i>[Redirected] Would have been sent to: " + html.EscapeString(intended) + "</i></p>" + body
+				to, cc = cfg.RedirectTo, nil
 			}
-			if err := email.SendEmail(ctx, to, nil, subject, body); err != nil {
+			if err := email.SendEmail(ctx, to, cc, subject, body); err != nil {
 				slog.ErrorContext(ctx, "holiday availability: email failed", "team", r.Availability.TeamKey, "date", r.Availability.Date, "stage", r.Stage, "err", err)
 				failed = append(failed, label+" ("+r.Stage+")")
 				continue
@@ -163,6 +179,25 @@ func emailsOf(rs []teamschedule.HolidayRecipient) []string {
 	return out
 }
 
+// uniqueFold returns addrs without the ones already in skip and without
+// repeats, compared ignoring case, keeping the first spelling and the order.
+func uniqueFold(addrs, skip []string) []string {
+	seen := make(map[string]bool, len(addrs)+len(skip))
+	for _, a := range skip {
+		seen[strings.ToLower(a)] = true
+	}
+	var out []string
+	for _, a := range addrs {
+		k := strings.ToLower(a)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, a)
+	}
+	return out
+}
+
 // namesOf returns the greeting for the recipients: the one name when there is one,
 // "all" when there are several, and "team leads" when none has a name.
 func namesOf(rs []teamschedule.HolidayRecipient) string {
@@ -190,28 +225,19 @@ func holidayDay(date string) string {
 	return d.Format("Monday, 2 January 2006")
 }
 
-// stageLine is what the stage says in the email.
+// stageLine says how far off the holiday is. Every stage reads as the one
+// notice: an older entity-service may still return a follow-up stage, and its
+// "not marked yet" wording would ask for a confirmation that no longer exists.
 func stageLine(r teamschedule.DueHolidayReminder) string {
-	switch r.Stage {
-	case "notice":
-		return fmt.Sprintf("The holiday is in %d days.", r.DaysBefore)
-	case "week":
-		return "Reminder: the holiday is in one week, and the team's availability is not marked yet."
-	case "two_days":
-		return "Reminder: the holiday is two working days away, and the team's availability is not marked yet."
-	case "one_day":
-		return "Last reminder: the holiday is on the next working day, and the team's availability is not marked yet."
+	if r.DaysBefore == 1 {
+		return "The holiday is tomorrow."
 	}
-	return ""
+	return fmt.Sprintf("The holiday is in %d days.", r.DaysBefore)
 }
 
 // Subject is the email's subject.
 func Subject(r teamschedule.DueHolidayReminder) string {
-	day := holidayDay(r.Availability.Date)
-	if r.Stage == "notice" {
-		return fmt.Sprintf("[CRE] Public holiday on %s: mark who works (%s)", day, r.Availability.TeamName)
-	}
-	return fmt.Sprintf("[CRE] Reminder: mark who works on %s (%s)", day, r.Availability.TeamName)
+	return fmt.Sprintf("[CRE] Public holiday on %s: mark who works (%s)", holidayDay(r.Availability.Date), r.Availability.TeamName)
 }
 
 // memberStatus is the wording for a member's status in the email's table.
@@ -254,12 +280,8 @@ func Render(r teamschedule.DueHolidayReminder, greeting, scheduleURL string) str
 		}
 		b.WriteString("</ul>")
 	}
-	b.WriteString("<p><b>What to do:</b> in the Team Schedule, remove the Public holiday tag from each member who works that day. " +
-		"Make sure every rota turn has somebody available (or move the turn), then press <b>Confirm team availability</b> for the holiday. " +
-		"Once confirmed, no more reminders are sent.</p>")
-	if a.ConfirmedBy != "" && !a.FullyMarked {
-		fmt.Fprintf(&b, "<p>The team was confirmed by %s, but a rota turn has since lost its person.</p>", e(a.ConfirmedBy))
-	}
+	b.WriteString("<p><b>What to do:</b> in the Team Schedule, remove the Public holiday tag from each member who works that day, " +
+		"and make sure every rota turn has somebody available (or move the turn). No confirmation is needed, and this is the only notice for this holiday.</p>")
 	if scheduleURL != "" {
 		fmt.Fprintf(&b, "<p>Team Schedule: <a href=\"%s\">%s</a></p>", e(scheduleURL), e(scheduleURL))
 	}

@@ -895,7 +895,6 @@ export default function CsmCaseDetailPage(): JSX.Element {
   const productWorkItems = useCaseProductWorkItems(isAnnouncement ? undefined : data?.id);
   const serverManagesIssueTags =
     productWorkItems.isSuccess && productWorkItems.data != null;
-  const gitInternalsOn = serverManagesIssueTags;
   // "Link existing discussion…" is offered only while the feature is on for this case.
   const productDiscussionsFeatureOn = serverManagesIssueTags && canWrite;
   // The Product discussions tab is hidden once it is known to be unavailable: an
@@ -907,6 +906,11 @@ export default function CsmCaseDetailPage(): JSX.Element {
     isAnnouncement ||
     productWorkItems.data === null ||
     (productWorkItems.error as { status?: number } | null)?.status === 403;
+  // The action bar's label and state gate follow the flag, not the list query:
+  // while the list loads or after a 500 / network error the flag value holds
+  // (else the label flickers and the legacy gate offers states a flag-on
+  // backend refuses). Only a known 404 (null) or 403 turns it off.
+  const gitInternalsOn = !pdHidden;
   const postTimeCard = usePostTimeCard();
   const updateTimeCard = useUpdateTimeCard();
   // Attachment pending delete confirmation (drives the confirm dialog).

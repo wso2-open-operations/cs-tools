@@ -40,7 +40,7 @@ func (s *stubReportSource) Recipients(context.Context) ([]productdiscussionrepor
 
 func TestProductDiscussionReportTasks(t *testing.T) {
 	rec := map[string]subCronRecipients{"product_discussion_weekly_report": {To: []string{"all@x.invalid"}, Debug: []string{"d@x.invalid"}}}
-	tasks, withRec := productDiscussionReportTasks(&stubReportSource{}, &recordingSender{}, "", true, nil, rec)
+	tasks, withRec := productDiscussionReportTasks(&stubReportSource{}, &recordingSender{}, "", true, nil, rec, nil)
 	if len(tasks) != 2 || tasks[0].Name != "product_discussion_weekly_report" || tasks[1].Name != "product_discussion_monthly_report" {
 		t.Fatalf("tasks = %+v", tasks)
 	}
@@ -59,7 +59,7 @@ func TestProductDiscussionReportTasks(t *testing.T) {
 
 	// A schedule override applies.
 	tasks, _ = productDiscussionReportTasks(&stubReportSource{}, &recordingSender{}, "", true,
-		map[string]string{"product_discussion_monthly_report": "0 5 2 * *"}, nil)
+		map[string]string{"product_discussion_monthly_report": "0 5 2 * *"}, nil, nil)
 	if tasks[1].Schedule != "0 5 2 * *" || tasks[0].Schedule != "30 3 * * 1" {
 		t.Errorf("override: %q %q", tasks[0].Schedule, tasks[1].Schedule)
 	}
@@ -80,7 +80,7 @@ func TestReportTaskNamesForTheStartupCheck(t *testing.T) {
 func TestProductDiscussionReportRunNowRecipientsReplaceAudience(t *testing.T) {
 	raw := &recordingSender{}
 	src := &stubReportSource{}
-	tasks, _ := productDiscussionReportTasks(src, raw, "", true, nil, nil)
+	tasks, _ := productDiscussionReportTasks(src, raw, "", true, nil, nil, nil)
 	// With --recipients the (otherwise empty) configured audience becomes the
 	// override list, as a [Test copy].
 	h, _, err := tasks[0].RunNowNarrow(registry.RunNowOptions{Recipients: []string{"jane@x.invalid"}})

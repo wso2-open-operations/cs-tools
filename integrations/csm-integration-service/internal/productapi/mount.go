@@ -23,22 +23,22 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/middleware"
 )
 
-// BasePath is where the Product API is served on this service. The Choreo
+// BasePath is where the CSM Product API is served on this service. The Choreo
 // endpoint "product-api" (.choreo/component.yaml) names it as its basePath,
 // so a consumer sees the product paths right after the API's context, e.g.
 // <context>/products/support-matrix.
 //
-// The prefix keeps the Product API's own paths (/products, /products/{id},
-// /searchProduct, ...) apart from the integration API's routes on the same
+// The prefix keeps the CSM Product API's own paths (/products, /products/{id},
+// /products/search, ...) apart from the integration API's routes on the same
 // mux (POST /products/search and others), so neither API can shadow the other.
 const BasePath = "/product-api"
 
-// RequestBudget bounds a whole Product API request, every upstream call
+// RequestBudget bounds a whole CSM Product API request, every upstream call
 // included (see middleware.Deadline). It stays below http.Server.WriteTimeout
 // (30s), so a slow entity-service answers 503 rather than a cut-off body.
 const RequestBudget = 20 * time.Second
 
-// Mount registers the Product API under BasePath on mux. Only this subtree
+// Mount registers the CSM Product API under BasePath on mux. Only this subtree
 // gets RequestBudget; the integration API's routes are unchanged.
 func Mount(mux *http.ServeMux, h *ProductAPIHandler, budget time.Duration) {
 	sub := http.NewServeMux()

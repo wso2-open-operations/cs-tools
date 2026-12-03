@@ -323,6 +323,7 @@ const { productWorkItemsResult } = vi.hoisted(() => ({
       data: unknown;
       isSuccess: boolean;
       isPending?: boolean;
+      error?: unknown;
     },
   },
 }));
@@ -485,13 +486,16 @@ vi.mock("@features/csm-cases/components/CsmCaseCommentInput", () => ({
 vi.mock("@features/csm-cases/components/CaseActionBar", () => ({
   default: ({
     onAction,
+    gitInternals,
   }: {
     onAction: (
       action: { secondary: string } | string,
       targetState?: string,
     ) => void;
+    gitInternals?: boolean;
   }) => (
     <>
+      <span data-testid="action-bar-git-internals">{String(gitInternals)}</span>
       <button type="button" onClick={() => onAction({ secondary: "change_case_type" })}>
         stub open change case type
       </button>
@@ -1255,6 +1259,18 @@ describe("CsmCaseDetailPage — git internals off", () => {
 describe("CsmCaseDetailPage — Product discussions tab", () => {
   afterEach(() => {
     productWorkItemsResult.value = { data: null, isSuccess: true };
+  });
+
+  it.each([
+    ["while the list loads", { data: undefined, isSuccess: false, isPending: true }, "true"],
+    ["after a server error", { data: undefined, isSuccess: false, error: { status: 500 } }, "true"],
+    ["with a list", { data: [], isSuccess: true }, "true"],
+    ["when the backend says the feature is off (404 -> null)", { data: null, isSuccess: true }, "false"],
+    ["for a caller the list refuses (403)", { data: undefined, isSuccess: false, error: { status: 403 } }, "false"],
+  ])("gives the action bar the git internals flag %s", (_, result, expected) => {
+    productWorkItemsResult.value = result;
+    renderPage();
+    expect(screen.getByTestId("action-bar-git-internals")).toHaveTextContent(expected);
   });
 
   function tabNames(): string[] {

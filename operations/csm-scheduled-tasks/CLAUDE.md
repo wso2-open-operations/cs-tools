@@ -299,7 +299,9 @@ schedules assume `TZ=UTC` like every other here.
   not on it get a separate copy without the invitation, `buildReminderCopy`, uncounted and never
   failing the run), `weekendCopyTo` (migration 0271) on the weekend summary only (`Config.WeekendCopy`: never on
   a weekday reminder, an invitation email or a cancellation), and `inviteCopyTo` (migration 0284) on
-  the emails carrying an invitation or a cancellation only (`Config.InviteCopy`; Cc, never a guest). So saving one field never replaces a deployment setting nobody changed. **Nothing
+  the emails carrying an invitation or a cancellation only (`Config.InviteCopy`; Cc, never a guest), and
+  `markCheckCopyTo` (migration 0310, "Cc on rota-mark warnings only") on the rota-mark warning only
+  (`Config.MarkCheckCopy`, beside `Config.Copy`). So saving one field never replaces a deployment setting nobody changed. **Nothing
   saved (a 404, also from an entity-service without the route) sends no scheduled reminder**:
   only the card's switches turn them on. Send now still goes out, with the environment's values.
   A failed read fails the run, so it is retried
@@ -340,7 +342,8 @@ schedules assume `TZ=UTC` like every other here.
   `ROTA_REMINDER_WEEKDAY_REQUIRED` (default `CRE_EVENING=7`; people on leave are not counted, the
   on-call variant does not count, one person counts once) gets one email to the family's rota admins
   (`GET /team-schedule/rota-admins/{family}`; the task's alert audience when there are none) with a
-  Day | Rotation | Marked | Needed table naming the reminder's own date; a fully marked day sends
+  Day | Rotation | Marked | Needed table naming the reminder's own date, Cc the `copyTo` and
+  `markCheckCopyTo` lists (each address once, never anybody in To); a fully marked day sends
   nothing. Only codes the weekday reminders announce are checked, and a retry that runs after the
   09:00 reminder sends nothing (the admins are already copied on it). The weekday switch on the
   card applies; the minimums are not on the card. Then every weekday reminder, scheduled and Send now,
@@ -419,23 +422,27 @@ schedules assume `TZ=UTC` like every other here.
 
 `internal/holidayreminder`, registered as **`holiday_availability_reminder`** (default
 `30 3 * * 1-5`, 09:00 Colombo on weekdays), emails each CRE team's leads and rota managers
-ahead of a public holiday so they mark who works that day. Registered with the rota reminders
-(whenever `EMAIL_BASE_URL` is set); `ALERTS_ENABLED=false` silences it.
+**one notice** ahead of a public holiday so they mark who works that day. Registered with the
+rota reminders (whenever `EMAIL_BASE_URL` is set); `ALERTS_ENABLED=false` silences it.
 
 - **The rule is entity-service's** (its CLAUDE.md, "Working on a public holiday"): a CRE member
   is tagged "Public holiday" for a holiday of their country, off the timesheet and the rota; a
-  lead removes the tag from whoever works and confirms the team. This task asks
+  lead removes the tag from whoever works. Nothing is confirmed. This task asks
   `POST /team-schedule/holiday-availability/reminders/due {today}` (today in
-  `ROTA_REMINDER_TIME_ZONE`, from the run's period key) which reminders are due -- 14 days
-  before (always), then 7 days, 2 and 1 working days before while the team is not fully marked
-  -- sends each, and records it (`PUT .../reminders/{teamKey}/{date}/{stage}`), so each goes once.
-  Every reminder day is a weekday (a weekend holiday gets no tag), hence Monday to Friday.
-- **To** the team's leads and rota managers; a team with neither goes to the CRE rota admins.
-  `ROTA_REMINDER_REDIRECT_TO` and `ROTA_REMINDER_SCHEDULE_URL` apply as for the rota reminders.
-  No new setting.
-- **A plain message**: the holiday, its date, the members with "Off (Public holiday)" /
-  "Working" / "Away", the rota turns with nobody, and what to do (remove the tag, then
-  "Confirm team availability").
+  `ROTA_REMINDER_TIME_ZONE`, from the run's period key) which notices are due -- one per team
+  and holiday, from 14 days before it (a holiday added later gets it on the next run) -- sends
+  each, and records it (`PUT .../reminders/{teamKey}/{date}/{stage}`), so it goes once. The
+  week / two-day / one-day follow-ups are gone; a follow-up stage an older entity-service still
+  returns reads as the notice. Deploy entity-service first.
+- **To** the team's leads and rota managers, **Cc the CRE rota admins**
+  (`GET /team-schedule/rota-admins/CRE`, read once per run), minus anyone already in To; a team
+  with neither leads nor rota managers goes To the rota admins. A failed admin read sends the
+  notice without the copy (as the weekday rota reminders do), but fails a team that only the
+  admins could receive. `ROTA_REMINDER_REDIRECT_TO` and `ROTA_REMINDER_SCHEDULE_URL` apply as for
+  the rota reminders (a redirected notice names its To and Cc and copies nobody). No new setting.
+- **A plain message**: the holiday, its date, how far off it is, the members with "Off (Public
+  holiday)" / "Working" / "Away", the rota turns with nobody, and what to do (remove the tag from
+  whoever works, keep every turn covered; no confirmation, no further notice).
 - **Failures.** A send that fails is not recorded and fails the run (retried next tick, which
   sends only what is still unrecorded). A send whose record fails also fails the run and goes
   once more. Deploy entity-service (migration 0283) first: against an older one the run fails
@@ -843,6 +850,10 @@ computed there, this component only renders (`notify.RenderProductDiscussionRepo
   EMAIL_BASE_URL startup check; `registry.Task.To/Cc` stay empty so failures alert `ALERT_RECIPIENTS` only.
 - `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` (optional, https): dashboard `{base}/dashboard/product-discussions`, case
   `{base}/cases/{caseId}`; unset means plain text.
+- Lead addresses come from entity-service data nothing here reviews, and the mail carries case numbers and subjects, so a
+  lead is mailed only at an address in `PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS` (comma-separated, each starting with `@`,
+  matched as a suffix of a single-`@` address; unset = `@wso2.com`; a malformed entry refuses to start). A lead outside
+  them is skipped and logged by count only, not returned (a lasting data problem).
 - Both tasks are in `reportTaskNames()` (run-now `--recipients`/`--cc`); the startup check expects them only
   when the flag is on (`reportTaskNamesFor`).
 
@@ -870,6 +881,10 @@ no alert. Only a 404 on the first call is treated so; any other status, or a 404
 - **Stale-claim cap.** The ledger treats a claim as orphaned after 2 x `DRIVER_INTERVAL`, so a later tick could
   re-claim the period while the run still goes; the deadline is therefore the earlier of the next slot - 1 minute
   and claim + 2 x `DRIVER_INTERVAL` - 1 minute (`engine.StaleClaimAfter`).
+- **Schedule check at startup.** A `SUB_CRON_SCHEDULES` override whose firings are at most a call plus the margin
+  (3 minutes) apart refuses to start (`productdiscussions.CheckSchedule`): every run would fail at its first call. A
+  wider gap is accepted: a run starts at the first driver tick after its firing, so one can still fail when that tick
+  lands within 3 minutes of the next firing (with a fixed trigger phase, every run of that schedule would).
 - **No retry.** `MaxAttempts` is 1: a failed or cut-short run is not retried. The next hourly run starts from
   the beginning and does the same work (a retry could also overlap it).
 - **Registered last** in the tick (after the short, bounded redelivery task): a run can take most of an hour, and a tick's tasks run one after another,
@@ -1420,6 +1435,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED` | No (default `false`) | Registers `product_discussion_sla_snapshot` when `true`, the daily SLA snapshot of open product discussions (`POST /product-work-items/sla-snapshots`); needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion SLA snapshot" above |
 | `PRODUCT_DISCUSSION_REPORTS_ENABLED` | No (default `false`) | Registers `product_discussion_weekly_report` and `product_discussion_monthly_report`; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reports" |
 | `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` | No | https base of the portal; links the dashboard and cases in those reports, plain text when unset |
+| `PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS` | No (default `@wso2.com`) | Domains a product lead may be mailed at; others are skipped — see "Product discussion reports" |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the deprecated product usage report adds an account's manager or technical owner to To only when the address is in one of them. Unset applies no domain check; malformed addresses are always left out |
 | `HOUSEKEEPING_RETENTION_DAYS` | No (default `30`) | Plain integer number of days of resolved history the `housekeeping_cleanup` sub-cron keeps — see "Housekeeping" above |
@@ -1520,10 +1536,11 @@ the reports have always arrived, in UTC (same `TZ=UTC` caveat as "Housekeeping" 
 reported is decided by entity-service in Asia/Colombo (the same +05:30), so a retry later in the
 month still reports the same month.
 
-Two behaviours are ServiceNow's, reproduced on purpose: a report whose month has no regression
-cases is **not sent** (the scheduled reports had "Omit if no records" ticked), and the audience is
-**only** the task's own `SUB_CRON_RECIPIENTS` entry, as the address lists were fixed per report
-there. With no `to`, the task skips its query and succeeds, like the stale and open case reports.
+A month with no regression cases is **still mailed**, as a short good-news note (subject
+`<report subject> - No Regressions`, no table or action items; the template's `IF_NONE` region):
+the ServiceNow reports omitted themselves when empty, which readers could not tell from a task that
+had not run. The audience is **only** the task's own `SUB_CRON_RECIPIENTS` entry, reproduced from
+ServiceNow, where the address lists were fixed per report. With no `to`, the task skips its query and succeeds, like the stale and open case reports.
 Each `registry.Task` leaves `To`/`Cc` nil, as `migration_case_report` does: the audience is business
 unit mail groups, and a failed period is retried on every tick, so failure alerts go to
 `ALERT_RECIPIENTS` only.

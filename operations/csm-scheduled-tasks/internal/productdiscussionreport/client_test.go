@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/apierror"
@@ -122,6 +123,22 @@ func TestNon200IsAPIError(t *testing.T) {
 	}
 	if got := err.Error(); got != "upstream returned 404" {
 		t.Errorf("message leaks body: %q", got)
+	}
+}
+
+func TestNon200KeepsOnlyAnExcerpt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(strings.Repeat("x", 1<<20)))
+	}))
+	defer srv.Close()
+	_, err := testClient(srv).Recipients(context.Background())
+	var ae *apierror.Error
+	if !errors.As(err, &ae) || ae.StatusCode != http.StatusBadGateway {
+		t.Fatalf("err = %v", err)
+	}
+	if len(ae.Body) != maxErrorBodyBytes {
+		t.Errorf("kept %d bytes of the error body, want %d", len(ae.Body), maxErrorBodyBytes)
 	}
 }
 

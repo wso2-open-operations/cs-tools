@@ -712,7 +712,7 @@ func main() {
 	// Product catalogue (the data behind the public Support Matrix and Release
 	// Matrix), served by entity-service's products API under the same paths:
 	// reads are PermView; writes (applied at once) are PermManageProductCatalog,
-	// which entity-service re-checks.
+	// checked here only (entity-service does not check the role again).
 	productCatalogHandler := handler.NewProductCatalogHandler(customerEntityClient)
 	route("GET /products/{id}", handler.PermView, productCatalogHandler.GetProduct)
 	route("POST /products", handler.PermManageProductCatalog, productCatalogHandler.CreateProduct)
@@ -829,6 +829,17 @@ func main() {
 	route("PATCH /team-schedule/paging-chain/members/{id}", handler.PermWrite, scheduleHandler.UpdatePagingMember)
 	pagingReadinessHandler := handler.NewPagingReadinessHandler(customerEntityClient, pagingPhones)
 	route("GET /team-schedule/paging-readiness", handler.PermView, pagingReadinessHandler.GetPagingReadiness)
+	// Alert Settings SME tab: the SME leads called for a P0 Git issue opened
+	// from a CRE case, and the settings. entity-service decides who may change it.
+	smeGitIssueAlertsHandler := handler.NewSMEGitIssueAlertsHandler(customerEntityClient)
+	route("GET /team-schedule/sme-git-issue-alerts", handler.PermView, smeGitIssueAlertsHandler.Get)
+	route("PUT /team-schedule/sme-git-issue-alerts/settings", handler.PermWrite, smeGitIssueAlertsHandler.PutSettings)
+	route("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.PutLead)
+	route("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.DeleteLead)
+	route("POST /team-schedule/sme-git-issue-alerts/teams", handler.PermWrite, smeGitIssueAlertsHandler.CreateTeam)
+	route("PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}", handler.PermWrite, smeGitIssueAlertsHandler.PatchTeam)
+	route("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.PutMember)
+	route("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.DeleteMember)
 	route("PUT /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.PutPagingContact)
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)

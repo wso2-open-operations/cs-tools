@@ -480,7 +480,7 @@ func (r *productWorkItemRepo) AbandonCreation(ctx context.Context, requestID, ac
 	note = truncateColumn(note, 500)
 	_, err := r.db.Exec(ctx, `
 		UPDATE work_item_creation_request SET status = 'FAILED', error = $2, response = NULL, updated_on = NOW(), updated_by = $3
-		 WHERE id = $1::uuid AND status IN ('PENDING', 'FAILED')`, requestID, note, actor)
+		 WHERE id = $1::uuid AND status IN ('PENDING', 'FAILED', 'GITHUB_CREATED')`, requestID, note, actor)
 	if err != nil {
 		return fmt.Errorf("abandon creation request: %w", err)
 	}

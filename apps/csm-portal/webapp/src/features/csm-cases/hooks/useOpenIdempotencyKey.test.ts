@@ -27,27 +27,21 @@ describe("useOpenIdempotencyKey", () => {
     vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
       throw new Error("randomUUID needs a secure context");
     });
-    const { result } = renderHook(({ open }) => useOpenIdempotencyKey(open), {
-      initialProps: { open: true },
-    });
+    const { result } = renderHook(() => useOpenIdempotencyKey());
     const a = result.current({ title: "a" });
     expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(result.current({ title: "b" })).not.toBe(a);
   });
 
   it("returns the same key for an identical payload within one open", () => {
-    const { result } = renderHook(({ open }) => useOpenIdempotencyKey(open), {
-      initialProps: { open: true },
-    });
+    const { result } = renderHook(() => useOpenIdempotencyKey());
     const first = result.current({ title: "a" });
     expect(first.length).toBeGreaterThan(0);
     expect(result.current({ title: "a" })).toBe(first);
   });
 
   it("mints a new key when the payload was edited, and again when edited back", () => {
-    const { result } = renderHook(({ open }) => useOpenIdempotencyKey(open), {
-      initialProps: { open: true },
-    });
+    const { result } = renderHook(() => useOpenIdempotencyKey());
     const a = result.current({ title: "a" });
     const b = result.current({ title: "b" });
     expect(b).not.toBe(a);
@@ -57,13 +51,11 @@ describe("useOpenIdempotencyKey", () => {
     expect(a2).not.toBe(b);
   });
 
-  it("returns a new key after the dialog is closed and reopened", () => {
-    const { result, rerender } = renderHook(({ open }) => useOpenIdempotencyKey(open), {
-      initialProps: { open: true },
-    });
-    const first = result.current({ title: "a" });
-    rerender({ open: false });
-    rerender({ open: true });
-    expect(result.current({ title: "a" })).not.toBe(first);
+  it("returns a new key after the dialog is closed (unmounted) and reopened", () => {
+    const first = renderHook(() => useOpenIdempotencyKey());
+    const key = first.result.current({ title: "a" });
+    first.unmount();
+    const second = renderHook(() => useOpenIdempotencyKey());
+    expect(second.result.current({ title: "a" })).not.toBe(key);
   });
 });

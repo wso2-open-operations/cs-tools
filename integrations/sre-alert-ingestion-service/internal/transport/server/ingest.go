@@ -71,10 +71,17 @@ func (in *Ingestor) Ingest(ctx context.Context, req Request) Result {
 		return Result{Status: http.StatusOK}
 	}
 	alerts, err := transform(req.Body)
-	req.Body = nil // not needed while Submit waits
 	if err != nil {
 		return Result{Status: http.StatusBadRequest, Error: err.Error()}
 	}
+	// The description is the raw webhook body, so the incident note shows the whole payload; ServiceNow forwards canonical alerts that carry their own.
+	if req.Source != "servicenow" {
+		raw := string(req.Body) // one copy shared by a batch's alerts
+		for i := range alerts {
+			alerts[i].Description = raw
+		}
+	}
+	req.Body = nil // not needed while Submit waits
 
 	ctx, cancel := context.WithTimeout(ctx, in.waitTimeout)
 	defer cancel()

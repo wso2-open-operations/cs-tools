@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -160,6 +161,21 @@ func (c *EntityClient) AppendCaseWorkNote(ctx context.Context, caseID, note stri
 	}
 	_, err = c.do(ctx, http.MethodPost, "/cases/"+url.PathEscape(caseID)+"/comments", body)
 	return err
+}
+
+// SMEGitIssueAlerts calls GET /team-schedule/sme-git-issue-alerts: the
+// product SME teams, their leads and the saved settings of the SME calls for
+// a P0 Git issue from a case. Returned raw; internal/smegitissue decodes it.
+//
+// A failure keeps the status and drops the response body: the caller wraps
+// the error into its retry logs, and a body is not for logs.
+func (c *EntityClient) SMEGitIssueAlerts(ctx context.Context) ([]byte, error) {
+	raw, err := c.do(ctx, http.MethodGet, "/team-schedule/sme-git-issue-alerts", nil)
+	var ae *apierror.Error
+	if errors.As(err, &ae) {
+		return nil, &apierror.Error{StatusCode: ae.StatusCode}
+	}
+	return raw, err
 }
 
 // teamMember is one row of GET /team-schedule/members.

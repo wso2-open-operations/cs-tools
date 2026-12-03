@@ -34,7 +34,7 @@ import (
 // already succeeded; the period comes from the engine's anchor, so a retry
 // reports the same period.
 func productDiscussionReportTasks(src productdiscussionscan.Fetcher, emailClient notify.Sender, linkBase string, alertsEnabled bool,
-	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) (tasks []registry.Task, withRecipients []string) {
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients, leadDomains []string) (tasks []registry.Task, withRecipients []string) {
 	for _, def := range []struct {
 		cadence  productdiscussionscan.Cadence
 		schedule string
@@ -50,7 +50,7 @@ func productDiscussionReportTasks(src productdiscussionscan.Fetcher, emailClient
 		sched := scheduleFor(scheduleOverrides, name, def.schedule)
 		opt := productdiscussionscan.Options{
 			Cadence: def.cadence, To: to, Cc: cc, LinkBase: linkBase,
-			EmailsEnabled: alertsEnabled, Anchor: periodStart(sched),
+			EmailsEnabled: alertsEnabled, Anchor: periodStart(sched), LeadDomains: leadDomains,
 		}
 		tasks = append(tasks, registry.Task{
 			Name:        name,

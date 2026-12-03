@@ -34,7 +34,8 @@ export function setGitInternalsFromBackend(value: unknown): void {
 }
 
 /** Calls `listener` whenever the backend's value changes. For module-level
- * caches derived from the flag (`featureFlags.ts`). */
+ * caches derived from the flag (`featureFlags.ts`). There is no unsubscribe:
+ * the only subscriber lives for the whole page, so the set never grows. */
 export function onGitInternalsChange(listener: () => void): void {
   listeners.add(listener);
 }

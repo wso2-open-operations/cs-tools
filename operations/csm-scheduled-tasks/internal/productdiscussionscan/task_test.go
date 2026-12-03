@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,7 +134,7 @@ func TestReportDate(t *testing.T) {
 func TestSendUsesAnchorFromContextThenFallback(t *testing.T) {
 	f := &fakeFetcher{dashboard: weekDash()}
 	s := &fakeSender{}
-	opt := Options{Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true,
+	opt := Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true,
 		Anchor: func() time.Time { return time.Date(2026, 11, 23, 3, 30, 0, 0, time.UTC) }}
 	// With the engine's period in the context it wins over the fallback, and a
 	// later retry of the same period asks for the same date.
@@ -162,7 +163,7 @@ func TestSendMonthlySubjectAndPeriod(t *testing.T) {
 	f := &fakeFetcher{dashboard: productdiscussionreport.Dashboard{
 		PeriodStart: time.Date(2026, 11, 1, 0, 0, 0, 0, loc), PeriodEnd: time.Date(2026, 12, 1, 0, 0, 0, 0, loc)}}
 	s := &fakeSender{}
-	h := Send(f, s, Options{Cadence: Monthly, To: []string{"all@x.invalid"}, EmailsEnabled: true})
+	h := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Monthly, To: []string{"all@x.invalid"}, EmailsEnabled: true})
 	if err := h(anchorCtx(time.Date(2026, 12, 1, 3, 30, 0, 0, time.UTC))); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +183,7 @@ func TestAudiences(t *testing.T) {
 		{Email: "noproducts@x.invalid"},
 	}}
 	s := &fakeSender{}
-	h := Send(f, s, Options{Cadence: Weekly, To: []string{"all@x.invalid"}, Cc: []string{"cc@x.invalid"}, EmailsEnabled: true})
+	h := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"all@x.invalid"}, Cc: []string{"cc@x.invalid"}, EmailsEnabled: true})
 	// The lead with no products is a lasting data problem: logged and skipped, not an error.
 	if err := h(anchorCtx(time.Date(2026, 11, 16, 3, 30, 0, 0, time.UTC))); err != nil {
 		t.Fatalf("a lead with no usable product names is skipped, not returned: %v", err)
@@ -209,7 +210,7 @@ func TestAudiences(t *testing.T) {
 func TestEmptyToSkipsOnlyTheConfiguredAudience(t *testing.T) {
 	f := &fakeFetcher{dashboard: weekDash(), leads: []productdiscussionreport.Lead{{Email: "lead@x.invalid", ProductNames: []string{"A"}}}}
 	s := &fakeSender{}
-	h := Send(f, s, Options{Cadence: Weekly, EmailsEnabled: true})
+	h := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})
 	if err := h(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +222,7 @@ func TestEmptyToSkipsOnlyTheConfiguredAudience(t *testing.T) {
 func TestDisabledDoesNothing(t *testing.T) {
 	f := &fakeFetcher{leads: []productdiscussionreport.Lead{{Email: "l@x.invalid", ProductNames: []string{"A"}}}}
 	s := &fakeSender{}
-	if err := Send(f, s, Options{Cadence: Weekly, To: []string{"a@x.invalid"}})(context.Background()); err != nil {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"a@x.invalid"}})(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.calls) != 0 || len(s.mails) != 0 {
@@ -240,7 +241,7 @@ func TestOneFailureDoesNotStopTheOthers(t *testing.T) {
 		}
 		return nil
 	}}
-	h := Send(f, s, Options{Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})
+	h := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})
 	err := h(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "smtp down") {
 		t.Fatalf("err = %v", err)
@@ -260,7 +261,7 @@ func TestOneFailureDoesNotStopTheOthers(t *testing.T) {
 		return nil
 	}}
 	s2 := &fakeSender{}
-	if err := Send(f2, s2, Options{Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
+	if err := Send(f2, s2, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
 		t.Error("want the error returned")
 	}
 	if len(s2.mails) != 2 {
@@ -271,7 +272,7 @@ func TestOneFailureDoesNotStopTheOthers(t *testing.T) {
 func TestRecipientsFailureStillSendsConfiguredAndReturnsError(t *testing.T) {
 	f := &fakeFetcher{dashboard: weekDash(), leadsErr: errors.New("leads down")}
 	s := &fakeSender{}
-	err := Send(f, s, Options{Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})(context.Background())
+	err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})(context.Background())
 	if err == nil || len(s.mails) != 1 {
 		t.Errorf("err=%v mails=%d", err, len(s.mails))
 	}
@@ -281,7 +282,7 @@ func TestNotFoundIsLoggedAndNil(t *testing.T) {
 	nf := &apierror.Error{StatusCode: http.StatusNotFound}
 	f := &fakeFetcher{dashErr: func([]string) error { return nf }, leads: []productdiscussionreport.Lead{{Email: "l@x.invalid", ProductNames: []string{"A"}}}}
 	s := &fakeSender{}
-	if err := Send(f, s, Options{Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err != nil {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err != nil {
 		t.Errorf("404 must be nil, got %v", err)
 	}
 	if len(s.mails) != 0 || len(f.calls) != 1 {
@@ -290,7 +291,7 @@ func TestNotFoundIsLoggedAndNil(t *testing.T) {
 
 	// 404 on the recipients route with no configured audience.
 	f2 := &fakeFetcher{leadsErr: nf}
-	if err := Send(f2, s, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil {
+	if err := Send(f2, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil {
 		t.Errorf("404 recipients must be nil, got %v", err)
 	}
 }
@@ -298,7 +299,7 @@ func TestNotFoundIsLoggedAndNil(t *testing.T) {
 func TestCommaInProductNameIsRefusedWithoutRetry(t *testing.T) {
 	f := &fakeFetcher{dashboard: weekDash(), leads: []productdiscussionreport.Lead{{Email: "l@x.invalid", ProductNames: []string{"Open, Banking"}}}}
 	s := &fakeSender{}
-	err := Send(f, s, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background())
+	err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background())
 	if err != nil || len(f.calls) != 0 || len(s.mails) != 0 {
 		t.Errorf("err=%v calls=%d mails=%d", err, len(f.calls), len(s.mails))
 	}
@@ -308,7 +309,7 @@ func TestDebugRedirectCoversEveryAudience(t *testing.T) {
 	f := &fakeFetcher{dashboard: weekDash(), leads: []productdiscussionreport.Lead{{Email: "lead@x.invalid", ProductNames: []string{"A"}}}}
 	raw := &fakeSender{}
 	debug := notify.ForReport(raw, []string{"debug@x.invalid"})
-	if err := Send(f, debug, Options{Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})(context.Background()); err != nil {
+	if err := Send(f, debug, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"all@x.invalid"}, EmailsEnabled: true})(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(raw.mails) != 2 {
@@ -334,7 +335,7 @@ func TestPermanentLeadFailureIsReturnedAndOthersSend(t *testing.T) {
 		return nil
 	}}
 	s := &fakeSender{}
-	if err := Send(f, s, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil {
 		t.Fatal("permanent failures must be returned")
 	}
 	if len(s.mails) != 1 || s.mails[0].to[0] != "good@x.invalid" || f.calls[len(f.calls)-1].products[0] != "Good" {
@@ -346,18 +347,18 @@ func TestTransientFailuresAreReturned(t *testing.T) {
 	for _, code := range []int{408, 429, 500, 503} {
 		f := &fakeFetcher{dashboard: weekDash(), leads: []productdiscussionreport.Lead{{Email: "l@x.invalid", ProductNames: []string{"A"}}},
 			dashErr: func(p []string) error { return &apierror.Error{StatusCode: code} }}
-		if err := Send(f, &fakeSender{}, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil {
+		if err := Send(f, &fakeSender{}, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil {
 			t.Errorf("%d must be returned", code)
 		}
 	}
 	// A permanent 4xx on the recipients fetch is returned too.
 	f := &fakeFetcher{leadsErr: &apierror.Error{StatusCode: 400}}
-	if err := Send(f, &fakeSender{}, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil {
+	if err := Send(f, &fakeSender{}, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil {
 		t.Error("400 recipients must be returned")
 	}
 	// As is a permanent 4xx on the all-products report.
 	f = &fakeFetcher{dashErr: func([]string) error { return &apierror.Error{StatusCode: 400} }}
-	if err := Send(f, &fakeSender{}, Options{Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
+	if err := Send(f, &fakeSender{}, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
 		t.Error("400 report must be returned")
 	}
 }
@@ -367,19 +368,19 @@ func TestScopeEchoMustMatch(t *testing.T) {
 	f := &fakeFetcher{dashboard: weekDash(), leads: []productdiscussionreport.Lead{{Email: "l@x.invalid", ProductNames: []string{"A", "B"}}},
 		echo: func([]string) []string { return []string{"b", "a"} }}
 	s := &fakeSender{}
-	if err := Send(f, s, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil || len(s.mails) != 1 {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil || len(s.mails) != 1 {
 		t.Fatalf("err=%v mails=%d", err, len(s.mails))
 	}
 	// A lead's report whose echo differs is not sent, and is returned.
 	f.echo = func([]string) []string { return []string{"A"} }
 	s = &fakeSender{}
-	if err := Send(f, s, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil || len(s.mails) != 0 {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background()); err == nil || len(s.mails) != 0 {
 		t.Errorf("mismatch: err=%v mails=%d", err, len(s.mails))
 	}
 	// The all-products report must echo no products.
 	f = &fakeFetcher{dashboard: weekDash(), echo: func([]string) []string { return []string{"A"} }}
 	s = &fakeSender{}
-	if err := Send(f, s, Options{Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil || len(s.mails) != 0 {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil || len(s.mails) != 0 {
 		t.Errorf("all-products mismatch: err=%v mails=%d", err, len(s.mails))
 	}
 }
@@ -391,7 +392,7 @@ func TestEmailService404IsNotFeatureOff(t *testing.T) {
 		attempts++
 		return &apierror.Error{StatusCode: http.StatusNotFound}
 	}}
-	err := Send(f, s, Options{Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background())
+	err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background())
 	if err == nil {
 		t.Fatal("an email-service 404 must be returned, not read as feature off")
 	}
@@ -403,7 +404,7 @@ func TestEmailService404IsNotFeatureOff(t *testing.T) {
 func TestEmailService4xxIsReturned(t *testing.T) {
 	f := &fakeFetcher{dashboard: weekDash()}
 	s := &fakeSender{err: func([]string) error { return &apierror.Error{StatusCode: http.StatusForbidden} }}
-	if err := Send(f, s, Options{Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
 		t.Fatal("an email-service 403 must be returned")
 	}
 }
@@ -417,7 +418,7 @@ func TestEntityServicePermanentErrorIsReturnedAndOthersAttempted(t *testing.T) {
 			return nil
 		}}
 	s := &fakeSender{}
-	if err := Send(f, s, Options{Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
+	if err := Send(f, s, Options{LeadDomains: testLeadDomains, Cadence: Weekly, To: []string{"a@x.invalid"}, EmailsEnabled: true})(context.Background()); err == nil {
 		t.Fatal("a 403 on the dashboard fetch must be returned")
 	}
 	if len(s.mails) != 1 || s.mails[0].to[0] != "l@x.invalid" {
@@ -429,10 +430,51 @@ func TestDebugRedirectSendsAllProductsReportWithoutConfiguredRecipients(t *testi
 	f := &fakeFetcher{dashboard: weekDash()}
 	raw := &fakeSender{}
 	debug := notify.ForReport(raw, []string{"debug@x.invalid"})
-	if err := Send(f, debug, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil {
+	if err := Send(f, debug, Options{LeadDomains: testLeadDomains, Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(raw.mails) != 1 || len(raw.mails[0].to) != 1 || raw.mails[0].to[0] != "debug@x.invalid" {
 		t.Fatalf("mails = %+v", raw.mails)
+	}
+}
+
+// testLeadDomains admits the fixtures' lead addresses.
+var testLeadDomains = []string{"@x.invalid"}
+
+func TestParseLeadDomains(t *testing.T) {
+	got, err := ParseLeadDomains("")
+	if err != nil || !slices.Equal(got, DefaultLeadDomains) {
+		t.Errorf("empty: %v %v", got, err)
+	}
+	got, err = ParseLeadDomains(" @WSO2.com, ,@example.org ")
+	if err != nil || !slices.Equal(got, []string{"@wso2.com", "@example.org"}) {
+		t.Errorf("list: %v %v", got, err)
+	}
+	for _, bad := range []string{"wso2.com", "@", "a@wso2.com", "@wso2 .com", "@wso2.com,example.org"} {
+		if _, err := ParseLeadDomains(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// A lead whose address is outside the allowed domains is not mailed; the
+// others are, and the run does not fail.
+func TestLeadOutsideTheAllowedDomainsIsSkipped(t *testing.T) {
+	f := &fakeFetcher{dashboard: weekDash(), leads: []productdiscussionreport.Lead{
+		{Email: "lead@wso2.com", ProductNames: []string{"A"}},
+		{Email: "someone@gmail.com", ProductNames: []string{"A"}},
+		{Email: "evil@gmail.com@wso2.com", ProductNames: []string{"A"}},
+		{Email: "x@notwso2.com", ProductNames: []string{"A"}},
+	}}
+	s := &fakeSender{}
+	if err := Send(f, s, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var to []string
+	for _, m := range s.mails {
+		to = append(to, m.to...)
+	}
+	if !slices.Equal(to, []string{"lead@wso2.com"}) {
+		t.Errorf("mailed %v, want only the corporate lead", to)
 	}
 }

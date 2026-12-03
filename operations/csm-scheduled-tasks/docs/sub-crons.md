@@ -203,7 +203,7 @@ recompute walks every opportunity in service and every project linked to each.
 
 - **Triggers:** the 1st of the month at 03:30 (09:00 in India), each.
 - **Reads:** `GET /reports/product-regressions?products=...`. The tag filter and the month window live in entity-service, which decides the month in `Asia/Colombo` from the instant of the call. The request carries no period key, so a retry that lands after the month boundary in Colombo, while the old ledger period is still active, can report a different month.
-- **Sends:** one email per report, grouped by product, to that task's own `to` and `cc` only. A month with no regression cases sends nothing.
+- **Sends:** one email per report, grouped by product, to that task's own `to` and `cc` only. A month with no regression cases sends a short "no regressions" note (subject `... - No Regressions`) instead of the table.
 - **Why three tasks:** one handler constructor runs over a variant (key, label, product list), registered three times so each report keeps its own schedule and recipients entry by exact name.
 - **Fails when:** the fetch or send errors. With no `to` it skips.
 - **Config:** `PRODUCT_REGRESSION_REPORT_PRODUCTS` (JSON object of variant key to product names, replaces the built-in lists; an unknown key or an empty list refuses to start), `PRODUCT_REGRESSION_REPORT_LINK_BASE_URL` (https, optional).

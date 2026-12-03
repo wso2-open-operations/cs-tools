@@ -18,6 +18,7 @@ package handler
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -49,5 +50,36 @@ func TestOpenAPI_CreateCaseGithubIssue_IdempotencyAndErrorResponses(t *testing.T
 		if !strings.Contains(op, "\n        "+code) {
 			t.Errorf("responses lack %s", code)
 		}
+	}
+}
+
+// TestOpenAPI_HotFixReasonEnumMatchesTheHandler: the hotFixReason enum in the
+// spec lists exactly the reasons validateGitHubIssueChoices accepts.
+func TestOpenAPI_HotFixReasonEnumMatchesTheHandler(t *testing.T) {
+	src, err := os.ReadFile("../../openapi.yaml")
+	if err != nil {
+		t.Fatalf("read openapi.yaml: %v", err)
+	}
+	s := string(src)
+	start := strings.Index(s, "\n        hotFixReason:\n")
+	if start < 0 {
+		t.Fatal("hotFixReason not found in openapi.yaml")
+	}
+	block := s[start+1:]
+	enum := strings.Index(block, "          enum:\n")
+	next := regexp.MustCompile(`\n {8}\S`).FindStringIndex(block) // the next property at the same depth
+	if enum < 0 || (next != nil && enum > next[0]) {
+		t.Fatal("hotFixReason has no enum")
+	}
+	var got []string
+	for _, line := range strings.Split(block[enum+len("          enum:\n"):], "\n") {
+		v, ok := strings.CutPrefix(line, "            - ")
+		if !ok {
+			break
+		}
+		got = append(got, v)
+	}
+	if strings.Join(got, "|") != strings.Join(gitHubHotfixReasons, "|") {
+		t.Errorf("hotFixReason enum = %q, want %q", got, gitHubHotfixReasons)
 	}
 }

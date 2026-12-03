@@ -210,6 +210,12 @@ func (s *productDiscussionWriteService) AddComment(ctx context.Context, workItem
 	if err != nil {
 		return zero, false, err
 	}
+	// The key is required here: ADD_COMMENT has no pending-kind unique index, so a client
+	// retry without one (an answer lost to a timeout or a closed tab) would queue, and post,
+	// the comment a second time. Moves and closes are deduplicated by their indexes.
+	if key == "" {
+		return zero, false, &apierror.ValidationError{Msg: msgPDKeyInvalid}
+	}
 	text := strings.TrimSpace(req.Body)
 	if n := utf8.RuneCountInString(text); n < 1 || n > maxProductDiscussionCommentChars {
 		return zero, false, &apierror.ValidationError{Msg: msgPDCommentInvalid}

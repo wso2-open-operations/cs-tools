@@ -69,11 +69,13 @@ const version: CatalogVersion = {
   createdOn: "",
   updatedOn: "",
 };
+let products: CatalogProduct[] = [product];
+let versions: CatalogVersion[] = [version];
 vi.mock("@features/csm-products/api/useGetCatalogProducts", () => ({
-  useGetCatalogProducts: () => ({ data: [product], isLoading: false, isError: false, refetch: vi.fn() }),
+  useGetCatalogProducts: () => ({ data: products, isLoading: false, isError: false, refetch: vi.fn() }),
 }));
 vi.mock("@features/csm-products/api/useGetCatalogVersions", () => ({
-  useGetAllCatalogVersions: () => ({ data: [version], isLoading: false, isError: false, refetch: vi.fn() }),
+  useGetAllCatalogVersions: () => ({ data: versions, isLoading: false, isError: false, refetch: vi.fn() }),
 }));
 vi.mock("@features/csm-products/components/AddProductDialog", () => ({ default: () => null }));
 vi.mock("@features/csm-products/components/AddVersionDialog", () => ({ default: () => null }));
@@ -84,6 +86,8 @@ import ProductCatalogPage from "@features/csm-products/pages/ProductCatalogPage"
 describe("ProductCatalogPage read-only view", () => {
   beforeEach(() => {
     canManage = false;
+    products = [product];
+    versions = [version];
   });
 
   // The product name is a real button, so the view opens from the keyboard
@@ -116,5 +120,45 @@ describe("ProductCatalogPage read-only view", () => {
     fireEvent.click(screen.getByRole("button", { name: "View Example Server 1.0.0" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Edit" }));
     expect(screen.getByText("edit dialog")).toBeInTheDocument();
+  });
+
+  // A product whose versions are all discontinued (end of life) is still on the
+  // public Support Matrix, so the catalogue lists it and its status can be
+  // filtered on; only the default view (Available) leaves it out.
+  it("lists discontinued versions and filters on Discontinued", () => {
+    products = [
+      product,
+      { ...product, id: "p2", name: "Old Server", code: "old", versionCount: 1, activeVersionCount: 0 },
+    ];
+    versions = [
+      version,
+      { ...version, id: "v2", productId: "p2", productName: "Old Server", productCode: "old", version: "2.0.0",
+        currentSupportStatus: "discontinued", publicId: 1002 },
+    ];
+    render(<ProductCatalogPage />);
+    expect(screen.queryByRole("button", { name: "View Old Server 2.0.0" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByRole("button", { name: "View Old Server 2.0.0" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View Example Server 1.0.0" })).toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Status" }));
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: "Discontinued" })).toBeInTheDocument();
+    fireEvent.click(within(listbox).getByRole("option", { name: "Discontinued" }));
+    fireEvent.keyDown(listbox, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "View Old Server 2.0.0" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View Example Server 1.0.0" })).not.toBeInTheDocument();
+  });
+
+  it("shows the version before its release date", () => {
+    render(<ProductCatalogPage />);
+    const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent?.trim());
+    expect(headers.slice(0, 4)).toEqual(["Product", "Version", "Released", "Status"]);
+    const cells = within(screen.getByRole("button", { name: "View Example Server 1.0.0" }).closest("tr") as HTMLElement)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent?.trim());
+    expect(cells[1]).toBe("1.0.0");
+    expect(cells[2]).not.toBe("1.0.0");
   });
 });

@@ -76,7 +76,7 @@ func TestCreateCaseGithubIssue_GitInternalsForward(t *testing.T) {
 		if err := json.Unmarshal(gotBody, &got); err != nil {
 			t.Fatal(err)
 		}
-		want := map[string]any{"idempotencyKey": "my-key-1", "title": "Crash", "description": "It fails.", "reason": "migration", "updateLevel": "U1", "publicIssueUrl": "https://x/y", "regression": true, "hotFixRequired": true, "issueTypeLabel": "Type/Discussion", "priorityLevel": "Priority/High", "onboardingInProgress": true}
+		want := map[string]any{"idempotencyKey": callerIdempotencyKey(testUser.UserID, "my-key-1"), "title": "Crash", "description": "It fails.", "reason": "migration", "updateLevel": "U1", "publicIssueUrl": "https://x/y", "regression": true, "hotFixRequired": true, "issueTypeLabel": "Type/Discussion", "priorityLevel": "Priority/High", "onboardingInProgress": true}
 		if len(got) != len(want) {
 			t.Errorf("forwarded body = %s", gotBody)
 		}
@@ -88,6 +88,38 @@ func TestCreateCaseGithubIssue_GitInternalsForward(t *testing.T) {
 		resp := decodeJSON[map[string]any](t, w)
 		if resp["kind"] != "PRODUCT_DISCUSSION" || resp["workItem"] == nil || resp["issue"] == nil {
 			t.Errorf("response = %v", resp)
+		}
+	})
+
+	t.Run("namespaces the header key by the signed-in user", func(t *testing.T) {
+		keyFor := func(user *middleware.UserInfo) string {
+			t.Helper()
+			r := httptest.NewRequest(http.MethodPost, "/cases/"+pwiCaseID+"/github-issues", strings.NewReader(`{"title":"t"}`))
+			r = r.WithContext(middleware.WithUserInfo(r.Context(), user))
+			r.SetPathValue("id", pwiCaseID)
+			r.Header.Set("Idempotency-Key", "shared-key")
+			w := httptest.NewRecorder()
+			on.CreateCaseGithubIssue(w, r)
+			assertStatus(t, w, http.StatusCreated)
+			var got struct {
+				IdempotencyKey string `json:"idempotencyKey"`
+			}
+			if err := json.Unmarshal(gotBody, &got); err != nil {
+				t.Fatal(err)
+			}
+			return got.IdempotencyKey
+		}
+		other := *testUser
+		other.UserID = "another-user"
+		a1, a2, b := keyFor(testUser), keyFor(testUser), keyFor(&other)
+		if a1 != a2 {
+			t.Errorf("same user and key gave %q and %q", a1, a2)
+		}
+		if a1 == b || a1 == "shared-key" || b == "shared-key" {
+			t.Errorf("keys not namespaced by user: %q, %q", a1, b)
+		}
+		if len(a1) > 200 || !validIdempotencyKey(a1) {
+			t.Errorf("forwarded key %q is not a valid key", a1)
 		}
 	})
 
@@ -810,6 +842,8 @@ func TestGetProductWorkItemGitHubAsset(t *testing.T) {
 			"", "http://github.com/user-attachments/assets/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 			"https://github.com/user-attachments/files/123/report.zip",
 			"https://github.com/o/r/files/123/report.zip",
+			"https://github.com/wso2/../assets/1/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+			"https://github.com/wso2/./assets/1/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 			"https://evil.example.com/user-attachments/assets/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 			"https://github.com:8443/user-attachments/assets/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 			"https://u:p@github.com/user-attachments/assets/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",

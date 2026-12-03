@@ -20,14 +20,14 @@ validation here without confirming that assumption no longer holds.
 caller. "No app-level auth" means this service performs no authentication check of
 its own; it does not mean 401/403 can't happen.
 
-## Three APIs on one port
+## Four APIs on one port
 
 `.choreo/component.yaml` declares four endpoints on port 8080: the CSM Integration Service
 API (`openapi.yaml`, every route), the CSM Cloud Status API
 (`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads), the
 CSM Product Dashboard API (`product-dashboard.openapi.yaml`: `GET /health` and the three
-`GET /product-dashboard/*` reads), and the Product API (`product-api.openapi.yaml`, basePath
-`/product-api`; see "Product API" below).
+`GET /product-dashboard/*` reads), and the CSM Product API (`product-api.openapi.yaml`, basePath
+`/product-api`; see "CSM Product API" below).
 Choreo publishes each endpoint as its own API with the operations of the contract it
 names, and a subscription admits an application to that API, so a consumer that needs
 only the public status reads (a status page) subscribes to the cloud status API.
@@ -249,7 +249,7 @@ text — only those string values are rewritten in place. A body that is not a
 single JSON object (null, another type, or trailing data) is a 500. Request
 filters are not rewritten.
 
-(The Product API below is a separate API with its own contract and does reshape; that
+(The CSM Product API below is a separate API with its own contract and does reshape; that
 is deliberate and confined to `internal/productapi`. These catalog searches stay
 passthroughs.)
 
@@ -263,7 +263,7 @@ the reshaping logic is needed again.
 `SecurityHeaders → CorrelationID → Logger → Mux`
 
 Requests under `/product-api/` then pass `Deadline` (20s, `productapi.RequestBudget`)
-and the Product API's own mux, with the prefix stripped (`productapi.Mount`).
+and the CSM Product API's own mux, with the prefix stripped (`productapi.Mount`).
 
 - `SecurityHeaders` (`internal/middleware/security_headers.go`): sets
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy:
@@ -350,7 +350,7 @@ make build   # runs tests then compiles ./cmd/server
 
 **`openapi.yaml` must be updated whenever the API changes.** It is the contract
 published to third-party consumers via Choreo's Developer Portal. A cloud status read is
-also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
+also copied into `cloud-status.openapi.yaml` (see "Four APIs on one port").
 
 - Error responses use `$ref: '#/components/schemas/ErrorResponse'`
 - Path parameters that expect UUIDs must declare `format: uuid` on the schema
@@ -373,22 +373,36 @@ also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
 - **Security fixes in PRs** — describe security-related changes in neutral
   functional terms only, not called out as security fixes in the title/description
 
-## Product API (`internal/productapi`)
+## CSM Product API (`internal/productapi`)
 
 Read-only WSO2 product and EOL data (Support Matrix, Release Matrix, Carbon platform
 history and kernel releases) from the CSM product catalogue, served as its own Choreo
-endpoint `product-api` (display name "Product API", basePath `/product-api`, contract
+endpoint `csm-product-api` (display name "CSM Product API", basePath `/product-api`, contract
 `product-api.openapi.yaml`). It was moved here, with its code unchanged, from the former
 `integrations/legacy-product-api` service (removed in #3636), because this service is the published front
 door for external M2M consumers of CSM data and is built the same way (Go, behind the
 Choreo gateway, reading entity-service as an M2M client).
 `productapi.Mount` registers it under `/product-api/` on the main mux, so its paths
-(`/products`, `/products/{id}`, `/searchProduct`, ...) never meet the integration API's
-routes (`POST /products/search`, ...). Do not register Product API routes at the root.
+(`GET /products`, `POST /products/search`, ...) never meet the integration API's routes
+at the root (its own `POST /products/search`, ...). Do not register CSM Product API routes at the root.
 
-**The v1 contract is frozen.** The output is what the retired `wso2-product-service`'s
+**Paths and methods follow this service's style**: plural kebab-case nouns, ids in the path,
+plain reads as `GET` with no query parameters (a query string is ignored), and every
+filtered read as `POST .../search` with a JSON body (`search.go`: `decodeSearchBody` caps the
+body at 1 MiB, reads an empty body as `{}`, and refuses an unknown field, a wrong type,
+trailing data, or a `null` field or list element with a 400, since encoding/json would
+otherwise drop a null filter silently; a missing required field is a 400 naming it). The searches:
+`/products/search` (`key`, `inclusion`, `exclusion`; no key = every listing),
+`/products/support-matrix/search` and `/products/release-matrix/search` (`inclusion`,
+`exclusion`), `/product-versions/search` (`product`, required), `/product-names/search`
+(`abbreviations`, required), `/carbon-platform-history/search` (`productType`). `GET` on
+`/products/search` and `/carbon-platform-history/search` is answered 405 by `searchIsPost`,
+because otherwise it would match the `GET .../{id}` route beside it. The retired service's
+paths and query parameters are not served; README.md has the old-to-new table.
+
+**The v1 response contract is frozen.** The bodies are what the retired `wso2-product-service`'s
 consumers parse (wso2.com Support/Release Matrix, security advisory automations, UMT):
-the same paths after the API's context, key names and order (encoded from struct field
+key names and order (encoded from struct field
 order; Jackson wrote them alphabetically), `yyyy-M-d` dates without zero padding,
 Title-case support status, one row per public listing (`publicId`) with a
 `deploymentProfile` list, no HTML escaping. Keep it byte-identical. A contract change is a

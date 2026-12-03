@@ -129,7 +129,7 @@ func (f *followUps) submit(ctx context.Context, workItemID string, run func(ctx 
 	case f.sem <- struct{}{}:
 	case <-t.C:
 		f.wg.Done()
-		slog.Warn("product discussion: too many follow-ups running; this one is dropped and left to the hourly reconciliation", "workItemId", workItemID)
+		slog.WarnContext(ctx, "product discussion: too many follow-ups running; this one is dropped and left to the hourly reconciliation", "workItemId", workItemID)
 		return
 	}
 	go func() {
@@ -139,7 +139,7 @@ func (f *followUps) submit(ctx context.Context, workItemID string, run func(ctx 
 		defer func() { <-f.sem }()
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("product discussion follow-up panicked", "workItemId", workItemID, "panic", r, "stack", string(debug.Stack()))
+				slog.ErrorContext(bg, "product discussion follow-up panicked", "workItemId", workItemID, "panic", r, "stack", string(debug.Stack()))
 			}
 		}()
 		run(bg)
@@ -222,7 +222,7 @@ func (w *webhookFollowUp) dispatch(ctx context.Context, f *followUps) {
 		defer cancel()
 		for i, step := range w.steps {
 			if err := step(ctx); err != nil {
-				slog.Error("product discussion: follow-up failed; the write stands", "workItemId", w.id, "step", w.names[i], "err", err)
+				slog.ErrorContext(ctx, "product discussion: follow-up failed; the write stands", "workItemId", w.id, "step", w.names[i], "err", err)
 			}
 		}
 	})

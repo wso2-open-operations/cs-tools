@@ -52,6 +52,9 @@ type ReminderSettings struct {
 	// or its cancellation, and on no other. Absent from an older
 	// entity-service, which reads as none.
 	InviteCopyTo []string `json:"inviteCopyTo"`
+	// MarkCheckCopyTo is copied on the rota-mark warning to the rota admins
+	// only. Absent from an older entity-service, which reads as none.
+	MarkCheckCopyTo []string `json:"markCheckCopyTo"`
 }
 
 // ReminderSettingsFor is the family's saved reminder settings, or nil when

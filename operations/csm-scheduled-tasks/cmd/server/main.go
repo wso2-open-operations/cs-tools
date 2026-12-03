@@ -68,6 +68,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgvalidation"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/productdiscussionreport"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/productdiscussions"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/productdiscussionscan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/queryhours"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/queryhoursreport"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/registry"
@@ -970,8 +971,13 @@ func main() {
 			slog.Error("failed to construct entity-service product-discussion-report client", "err", err)
 			os.Exit(1)
 		}
+		leadDomains, err := productdiscussionscan.ParseLeadDomains(os.Getenv("PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS"))
+		if err != nil {
+			slog.Error("invalid PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS; refusing to start", "err", err)
+			os.Exit(1)
+		}
 		pdTasks, pdWithRecipients := productDiscussionReportTasks(productDiscussionReportClient, emailClient, linkBase, alertsEnabled,
-			scheduleOverrides, recipientOverrides)
+			scheduleOverrides, recipientOverrides, leadDomains)
 		regressionTasks = append(regressionTasks, pdTasks...)
 		regressionTasksWithRecipients = append(regressionTasksWithRecipients, pdWithRecipients...)
 	}
@@ -2026,6 +2032,12 @@ func productDiscussionReconcileTask(entityServiceBaseURL, oauthTokenURL, oauthCl
 	}
 	to, cc := recipientsFor(recipientOverrides, productdiscussions.TaskName)
 	sched := scheduleFor(scheduleOverrides, productdiscussions.TaskName, productdiscussions.DefaultSchedule)
+	// A schedule (SUB_CRON_SCHEDULES) whose firings leave no room for one call
+	// would fail every run at its first call, with an alert each time.
+	if err := productdiscussions.CheckSchedule(sched, productDiscussionReconcileCallTimeout, time.Now().UTC()); err != nil {
+		slog.Error("invalid product discussion reconcile schedule; refusing to start", "err", err)
+		os.Exit(1)
+	}
 	return registry.Task{
 		Name:     productdiscussions.TaskName,
 		Schedule: sched,

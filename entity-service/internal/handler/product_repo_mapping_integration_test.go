@@ -128,4 +128,30 @@ func TestProductRepoMapping_BoardAndInternalFlagsRoundTrip(t *testing.T) {
 	if _, has := p["isInternal"]; has || p["githubLabel"] != "prm-plain" {
 		t.Errorf("handler body = %v, want isInternal omitted for a public repository (the route's shape on main)", p)
 	}
+
+	// A caller that is not internal gets neither internal-only field.
+	h.WithInternalFieldsFor(restrictedRepoMappingAccess{})
+	r := get(withBoard + " 1.2.3")
+	if _, has := r["boardProjectNumber"]; has {
+		t.Errorf("restricted caller body %v carries boardProjectNumber", r)
+	}
+	if _, has := r["isInternal"]; has || r["githubLabel"] != "prm-board" {
+		t.Errorf("restricted caller body %v, want isInternal omitted and the mapping kept", r)
+	}
+	h.WithInternalFieldsFor(unrestrictedRepoMappingAccess{})
+	if b := get(withBoard + " 1.2.3"); b["boardProjectNumber"] != float64(42) || b["isInternal"] != true {
+		t.Errorf("internal caller body = %v, want both fields", b)
+	}
+}
+
+type restrictedRepoMappingAccess struct{ service.AccessService }
+
+func (restrictedRepoMappingAccess) ResolveScope(context.Context) (service.AccessScope, error) {
+	return service.AccessScope{}, nil
+}
+
+type unrestrictedRepoMappingAccess struct{ service.AccessService }
+
+func (unrestrictedRepoMappingAccess) ResolveScope(context.Context) (service.AccessScope, error) {
+	return service.AccessScope{Unrestricted: true}, nil
 }

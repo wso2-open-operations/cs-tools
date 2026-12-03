@@ -245,6 +245,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// it authenticates by HMAC rather than by bearer token, and an endpoint
 	// that mutates change requests should appear only when asked for.
 	var githubDeliveryHandler *handler.GithubDeliveryHandler
+	// Set with the SME P0 trigger below; the git-internals delivery front, built
+	// later, puts it in front of itself so a P0 still calls with the flag on.
+	var smeDeliveryTrigger func(service.GithubSyncService) service.GithubSyncService
 	var githubServiceRequestHandler *handler.GithubServiceRequestHandler
 
 	// Assigned inside the GitHub-integration block below and read further down,
@@ -382,6 +385,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// Skills: the catalogue and each engineer's profile. Postgres-only.
 	var skillHandler *handler.SkillHandler
 	var pagingChainHandler *handler.PagingChainHandler
+	var smeGitIssueAlertHandler *handler.SMEGitIssueAlertHandler
+	var caseGitIssueRecordHandler *handler.CaseGitIssueRecordHandler
 	var caseAlertSettingsHandler *handler.CaseAlertSettingsHandler
 	var migrationCaseReportHandler *handler.MigrationCaseReportHandler
 	var deprecatedProductUsageReportHandler *handler.DeprecatedProductUsageReportHandler
@@ -1730,6 +1735,42 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewPagingChainService(repository.NewPagingChainRepository(db), repository.NewPagingContactRepository(db),
 				accessSvc, handoffConfig, eventPublisher),
 		)
+		// SME call alerts for P0 Git issues opened from CRE cases: the product
+		// SME teams, their leads and the settings (migration 0311).
+		smeGitIssueAlertHandler = handler.NewSMEGitIssueAlertHandler(
+			service.NewSMEGitIssueAlertService(repository.NewSMEGitIssueAlertRepository(db),
+				repository.NewPagingChainRepository(db), accessSvc, cfg.AuthAdminRoles),
+		)
+		// The Git issues filed from a case (migration 0312), recorded by the
+		// CSM portal backend; each new one is published on the operations
+		// topic for csm-notification-service, which calls the SME leads for a
+		// P0. srEventPublisher is nil without that topic: recorded, not sent.
+		// The event is queued in event_outbox with the record and published
+		// at once; one that failed is retried by the drainer, stopped with
+		// the ingest retry worker before the producers close.
+		gitIssueOutbox := repository.NewCaseGitIssueOpenedOutbox(repository.NewScoped(db))
+		gitIssueRecords := repository.NewCaseGitIssueRecordRepository(repository.NewScoped(db))
+		caseGitIssueRecordHandler = handler.NewCaseGitIssueRecordHandler(
+			service.NewCaseGitIssueRecordService(gitIssueRecords, accessSvc, srEventPublisher, gitIssueOutbox),
+		)
+		// A P0 issue seen on GitHub calls the SME leads too, filed from a case
+		// or not: the trigger sits in front of the issue sync on the GitHub
+		// webhook. Only the delivery handler gets it; githubSync itself stays
+		// unwrapped for the in-place options set on it above.
+		if githubDeliveryHandler != nil && srEventPublisher != nil {
+			smeDeliveryTrigger = func(inner service.GithubSyncService) service.GithubSyncService {
+				return service.WithSMEGitIssueTrigger(inner, gitIssueRecords, srEventPublisher, gitIssueOutbox)
+			}
+			githubDeliveryHandler = handler.NewGithubDeliveryHandler(withDeliveryTrigger(githubSync, smeDeliveryTrigger), cfg.M2MClientIDs)
+		}
+		if srEventPublisher != nil {
+			drainer := service.NewCaseGitIssueOpenedDrainer(gitIssueOutbox, srEventPublisher, 30*time.Second)
+			ingestRetryWG.Add(1)
+			go func() {
+				defer ingestRetryWG.Done()
+				drainer.Run(repository.WithSystemIdentity(ingestRetryCtx))
+			}()
+		}
 		// Case Alerts settings: the chat rooms and ServiceNow group routes the
 		// paging ladders use, changed on the Alert Settings tab instead of a
 		// Choreo secret. csm-notification-service reads them only when it runs
@@ -1785,14 +1826,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		portalBannerHandler = handler.NewPortalBannerHandler(
 			service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
 		)
-		// Product catalogue routes of the products API: editable by
-		// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and by CSM admins. Postgres data
-		// source only: in ServiceNow mode the product searches read ServiceNow.
+		// Product catalogue routes of the products API. Writes are accepted
+		// only from csm-portal-backend (CSM_PORTAL_BACKEND_CLIENT_ID), whose
+		// catalogue-manager role check is the one check, as for banners.
+		// Postgres data source only: in ServiceNow mode the product searches
+		// read ServiceNow.
 		if cfg.DataSource != config.DataSourceServiceNow {
 			productCatalogHandler = handler.NewProductCatalogHandler(
 				service.NewProductCatalogService(repository.NewProductCatalogRepository(db),
 					repository.NewProductRepository(db), repository.NewProductVersionRepository(db), accessSvc,
-					append(append([]string{}, cfg.AuthProductCatalogManagerRoles...), cfg.AuthAdminRoles...)),
+					cfg.CSMPortalBackendClientID),
 			)
 		}
 		// Monthly product regression reports: one business unit's regression
@@ -2253,7 +2296,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			p.WithWorkItemSLA(gitInternalsSLA, gitInternalsTagRule)
 			drainProductDiscussionFollowUps = p.DrainFollowUps
 		}); svc != nil && svc != githubSync {
-			githubDeliveryHandler = handler.NewGithubDeliveryHandler(svc, cfg.M2MClientIDs)
+			githubDeliveryHandler = handler.NewGithubDeliveryHandler(withDeliveryTrigger(svc, smeDeliveryTrigger), cfg.M2MClientIDs)
 		}
 	}
 	if githubDeliveryHandler != nil {
@@ -2347,6 +2390,23 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/paging-contacts/{userId}", pagingChainHandler.DeletePagingPhone)
 		mux.HandleFunc("POST /team-schedule/paging-contacts/{userId}/test", pagingChainHandler.RequestTestCall)
 		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}/test-result", pagingChainHandler.RecordTestResult)
+	}
+	if smeGitIssueAlertHandler != nil {
+		// The Alert Settings SME tab. Internal staff read it; an SME rota
+		// admin, the CS head or a portal admin changes it (the service checks).
+		mux.HandleFunc("GET /team-schedule/sme-git-issue-alerts", smeGitIssueAlertHandler.Get)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/settings", smeGitIssueAlertHandler.UpdateSettings)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.SetLead)
+		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.RemoveLead)
+		mux.HandleFunc("POST /team-schedule/sme-git-issue-alerts/teams", smeGitIssueAlertHandler.CreateTeam)
+		mux.HandleFunc("PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}", smeGitIssueAlertHandler.UpdateTeam)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.AddMember)
+		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.RemoveMember)
+	}
+	if caseGitIssueRecordHandler != nil {
+		// Recording a Git issue filed from a case: the engineer's own token,
+		// forwarded by the CSM portal backend (the service checks).
+		mux.HandleFunc("POST /cases/{caseId}/github-issue-records", caseGitIssueRecordHandler.Record)
 	}
 	if migrationCaseReportHandler != nil {
 		// internalOnly: the scan names accounts, their owners and who is
@@ -2683,7 +2743,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// ServiceNow. The literal path does not collide with /products/{id}.
 	if db != nil {
 		productRepoMappingHandler := handler.NewProductRepoMappingHandler(
-			service.NewProductRepoMappingService(repository.NewProductRepoMappingRepository(db)))
+			service.NewProductRepoMappingService(repository.NewProductRepoMappingRepository(db))).WithInternalFieldsFor(accessSvc)
 		mux.HandleFunc("GET /products/github-repo", productRepoMappingHandler.Get)
 	}
 	mux.HandleFunc("POST /deployments", deploymentHandler.CreateDeployment)
@@ -2700,6 +2760,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("PATCH /deployed-products/{id}", deployedProductHandler.PatchDeployedProduct)
 	mux.HandleFunc("POST /deployed-products/{id}/metrics/search", deployedProductHandler.SearchDeployedProductMetrics)
 	mux.HandleFunc("POST /deployed-products/{id}/metrics/usage-counts/search", deployedProductHandler.SearchDeployedProductUsageCounts)
+	// Not wrapped: GetCaseByID itself answers only the case-like types (404 otherwise).
 	mux.HandleFunc("GET /cases/{id}", caseHandler.GetCase)
 	mux.HandleFunc("PATCH /cases/{id}", guardCaseID(caseHandler.PatchCase))
 	mux.HandleFunc("POST /cases", caseHandler.CreateCase)
@@ -2724,13 +2785,13 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /cases/feedback/aggregate", feedbackHandler.AggregateFeedback)
 	mux.HandleFunc("POST /cases/{id}/comments", guardCaseID(caseHandler.CreateCaseComment))
 	mux.HandleFunc("POST /cases/{id}/comments/search", guardCaseID(caseHandler.SearchCaseComments))
-	mux.HandleFunc("POST /cases/{id}/activities/search", caseHandler.SearchCaseActivities)
+	mux.HandleFunc("POST /cases/{id}/activities/search", guardCaseID(caseHandler.SearchCaseActivities))
 	// Attachment metadata is listed from PostgreSQL only. The files are in Azure
 	// Blob Storage and are read and written through the stored-attachment routes
 	// registered above.
 	mux.HandleFunc("POST /attachments/search", caseHandler.SearchCaseAttachments)
-	mux.HandleFunc("GET /cases/{id}/feedback", caseHandler.GetCaseFeedback)
-	mux.HandleFunc("POST /cases/{id}/feedback", caseHandler.SubmitCaseFeedback)
+	mux.HandleFunc("GET /cases/{id}/feedback", guardCaseID(caseHandler.GetCaseFeedback))
+	mux.HandleFunc("POST /cases/{id}/feedback", guardCaseID(caseHandler.SubmitCaseFeedback))
 	mux.HandleFunc("POST /cases/{id}/tags", guardCaseID(caseHandler.AddCaseTag))
 	mux.HandleFunc("DELETE /cases/{id}/tags/{tagId}", guardCaseID(caseHandler.RemoveCaseTag))
 	mux.HandleFunc("POST /tags/search", caseHandler.SearchTags)
@@ -2769,7 +2830,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("PATCH /call-requests/{id}", callRequestHandler.PatchCallRequest)
 
 	if caseGithubIssueHandler != nil {
-		mux.HandleFunc("POST /cases/{id}/github-issues", caseGithubIssueHandler.CreateCaseGithubIssue)
+		mux.HandleFunc("POST /cases/{id}/github-issues", guardCaseID(caseGithubIssueHandler.CreateCaseGithubIssue))
 	}
 
 	// Git internals (GIT_INTERNALS_ENABLED): files a case's GitHub issue through the
@@ -2855,7 +2916,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	mux.HandleFunc("GET /cases/{id}/escalations", guardCaseID(caseEscalationHandler.SearchCaseEscalations))
-	mux.HandleFunc("POST /cases/{id}/escalations", caseEscalationHandler.CreateCaseEscalation)
+	mux.HandleFunc("POST /cases/{id}/escalations", guardCaseID(caseEscalationHandler.CreateCaseEscalation))
 
 	// internalOnly: migration 0145's change_request_write_internal_only RLS
 	// policy only ever permits an internal caller to INSERT into
@@ -2943,10 +3004,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 
 	// Registered unconditionally; the non-ServiceNow data source is served by
 	// service.NewUnavailableTaskService, which answers 503 (see above).
-	mux.HandleFunc("POST /cases/{id}/tasks/search", taskHandler.SearchCaseTasks)
+	mux.HandleFunc("POST /cases/{id}/tasks/search", guardCaseID(taskHandler.SearchCaseTasks))
 	mux.HandleFunc("POST /tasks/search", taskHandler.SearchTasks)
 	mux.HandleFunc("GET /tasks/{id}", taskHandler.GetTask)
-	mux.HandleFunc("POST /cases/{id}/tasks", taskHandler.CreateCaseTask)
+	mux.HandleFunc("POST /cases/{id}/tasks", guardCaseID(taskHandler.CreateCaseTask))
 	mux.HandleFunc("PATCH /tasks/{id}", taskHandler.UpdateTask)
 
 	mux.HandleFunc("GET /incidents/{id}", internalOnly(accessSvc, incidentHandler.GetIncident))

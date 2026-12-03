@@ -137,12 +137,10 @@ export interface CasesFilters {
   excludeTags: string[];
   /** Project onboarding status values (`projectOnboardingStatus` op:in).
    * Unlike `states`/`tags`, this field has no `notIn` counterpart of its
-   * own: the domain is exactly the 4 fixed values in `ALL_ONBOARDING_STATUSES`
-   * (`onboardingStatus.ts`), so "not X" and "in every value except X" are
-   * equivalent, and `translateCaseDashboardFilters` (`widgetResourceConfig.ts`)
-   * folds a dashboard widget's `notIn` filter into this field's complement at
-   * the translation boundary rather than carrying a separate exclude field
-   * (and URL param) through the rest of the app. */
+   * own. "Not X" is not "in every value except X": a project with no
+   * onboarding status passes the first and fails the second, so a dashboard
+   * widget's `notIn` filter is not translated into this field
+   * (`translateCaseDashboardFilters`, `widgetResourceConfig.ts`). */
   onboardingStatuses: string[];
   /** Inclusive lower bound on the case's active task's SLA business-elapsed
    * percent (`taskSLABusinessElapsedPercent` op:gte). `null` = unset. */

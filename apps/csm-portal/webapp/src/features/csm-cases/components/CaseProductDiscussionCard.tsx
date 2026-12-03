@@ -42,7 +42,6 @@ import {
   useComposedKey,
   type ProductDiscussionActionContext,
 } from "@features/csm-cases/components/productDiscussionActionState";
-import { RaiseProductDiscussionDialog } from "@features/csm-cases/components/RaiseProductDiscussionDialog";
 import type {
   ProductDiscussionComment,
   ProductDiscussionDetail,
@@ -52,7 +51,6 @@ import {
   productPriorityLabel,
   productPriorityRole,
 } from "@features/csm-cases/utils/productDiscussionInfo";
-import { followUpInitialValues } from "@features/csm-cases/utils/raiseProductDiscussion";
 import {
   isOriginatingHere,
   productDiscussionStatusColor,
@@ -72,6 +70,13 @@ export interface CaseProductDiscussionCardProps {
   raiseDisabledReason?: string | null;
   /** Set when the case is read-only for this user (closed case, read-only access). */
   readOnlyReason?: string | null;
+  /**
+   * Opens the follow-up raise dialog for this discussion. The dialog is hosted by the
+   * caller, not this card: a successful raise adds a second discussion to the case, the
+   * tab then shows the table instead of this card, and a dialog inside the card would
+   * unmount before its "opened" result is seen.
+   */
+  onRaiseFollowUp: (item: ProductDiscussionDetail) => void;
 }
 
 function TitleRow({
@@ -129,7 +134,7 @@ function TitleRow({
   );
 }
 
-/** The card's body once the detail has loaded; owns the composer and the follow-up dialog. */
+/** The card's body once the detail has loaded; owns the composer. */
 function LoadedBody({
   item,
   caseId,
@@ -143,6 +148,7 @@ function LoadedBody({
   onRefresh,
   caseLinkState,
   onViewFull,
+  onRaiseFollowUp,
 }: {
   item: ProductDiscussionDetail;
   caseId: string;
@@ -156,10 +162,10 @@ function LoadedBody({
   onRefresh: () => void;
   caseLinkState: unknown;
   onViewFull: () => void;
+  onRaiseFollowUp: (item: ProductDiscussionDetail) => void;
 }): JSX.Element {
   const retry = useRetryProductDiscussionCommand(item.id);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [followUpOpen, setFollowUpOpen] = useState(false);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -175,7 +181,7 @@ function LoadedBody({
       retry.mutate({ commandId }, { onError: (e) => setActionError(e.message) });
     },
     followUp: {
-      onRaise: () => setFollowUpOpen(true),
+      onRaise: () => onRaiseFollowUp(item),
       disabledReason: readOnlyReason ?? raiseDisabledReason,
     },
   };
@@ -242,12 +248,6 @@ function LoadedBody({
         </Box>
       </Box>
 
-      <RaiseProductDiscussionDialog
-        caseId={caseId}
-        open={followUpOpen}
-        onClose={() => setFollowUpOpen(false)}
-        initialValues={followUpInitialValues(item)}
-      />
       {unlinkOpen && (
         <UnlinkProductDiscussionDialog caseId={caseId} item={item} onClose={() => setUnlinkOpen(false)} />
       )}
@@ -266,6 +266,7 @@ export function CaseProductDiscussionCard({
   canWrite = false,
   raiseDisabledReason = null,
   readOnlyReason = null,
+  onRaiseFollowUp,
 }: CaseProductDiscussionCardProps): JSX.Element {
   const { data: detail, isError, isFetching, refetch } = useProductWorkItem(summary.id);
   // The latest activity shows the GitHub content, so it is read here (not for the title and chips).
@@ -300,6 +301,7 @@ export function CaseProductDiscussionCard({
             if (detail?.linkState === "ACTIVE") void content.refetch();
           }}
           caseLinkState={caseLinkState}
+          onRaiseFollowUp={onRaiseFollowUp}
           onViewFull={() =>
             navigate(`/product-discussions/${encodeURIComponent(summary.id)}`, { state: caseLinkState })
           }

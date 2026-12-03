@@ -41,6 +41,9 @@ var tokenFetchTimeout = 10 * time.Second
 // server-side (at most 50 rows each), so eight megabytes is a generous ceiling.
 const maxResponseBytes = 8 << 20
 
+// maxErrorBodyBytes bounds the excerpt of a non-200 body kept in apierror.Error.
+const maxErrorBodyBytes = 4096
+
 // Period values of the report route.
 const (
 	PeriodWeek  = "week"
@@ -292,12 +295,15 @@ func (c *Client) get(ctx context.Context, pathAndQuery string, into any) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		// Only an excerpt of an error body is kept (as the sibling clients do):
+		// an upstream error page is not held at the full response size.
+		excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return &apierror.Error{StatusCode: resp.StatusCode, Body: string(excerpt)}
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return fmt.Errorf("productdiscussionreport: read response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return &apierror.Error{StatusCode: resp.StatusCode, Body: string(body)}
 	}
 	if err := json.Unmarshal(body, into); err != nil {
 		return fmt.Errorf("productdiscussionreport: decode response: %w", err)

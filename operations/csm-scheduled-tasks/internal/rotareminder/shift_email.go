@@ -638,15 +638,18 @@ func buildMarkCheckEmail(cfg Config, admins []teamschedule.RotaAdmin, reminderDa
 			"go out on %s at 09:00 IST, to the people marked by then.", cfg.Family, date, reminderDay.Format("Monday, 2 January")),
 		ScheduleURL: cfg.ScheduleURL,
 		Columns:     []string{"Day", "Rotation", "Marked", "Needed"},
-		AfterTable: []string{"Please mark the missing rotations before then. You are copied on each reminder, so you can see who " +
-			"was told and add or remove people afterwards."},
+		AfterTable: []string{"Please mark the missing rotations before then. The rota admins are copied on each reminder, so they " +
+			"can see who was told and add or remove people afterwards."},
 		Closing: "This email goes to the " + cfg.Family + " rota admins.",
 	}
 	for _, g := range gaps {
 		data.Rows = append(data.Rows, []string{g.day.Format("Monday, 2 January"), windowTitle(cfg, g.base), fmt.Sprint(g.have), fmt.Sprint(g.need)})
 	}
 	subject := fmt.Sprintf("[%s] Action needed: the weekday rota for %s is not complete", cfg.Family, date)
-	return finish(cfg, to, subject, data), true
+	// Cc the reminder copy list and the rota-mark one; finishCopied drops
+	// anybody already in To, and without() a repeat between the two.
+	copied := without(append(append([]string{}, cfg.Copy...), cfg.MarkCheckCopy...), nil)
+	return finishCopied(cfg, to, copied, subject, data), true
 }
 
 // windowInvite is a window's event: its hours, everybody on it as a guest

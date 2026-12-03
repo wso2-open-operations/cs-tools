@@ -34,32 +34,46 @@ import (
 )
 
 type productCatalogService struct {
-	repo         repository.ProductCatalogRepository
-	products     repository.ProductRepository
-	versions     repository.ProductVersionRepository
-	access       AccessService
-	managerRoles []string
+	repo     repository.ProductCatalogRepository
+	products repository.ProductRepository
+	versions repository.ProductVersionRepository
+	access   AccessService
+	// csmPortalBackendClientID is CSM_PORTAL_BACKEND_CLIENT_ID: the only
+	// client a catalogue write is accepted from.
+	csmPortalBackendClientID string
 }
 
-// NewProductCatalogService constructs a ProductCatalogService. managerRoles is
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES plus AUTH_ADMIN_ROLES: either may edit.
+// NewProductCatalogService constructs a ProductCatalogService. Writes follow
+// PortalBannerService: they are accepted only from csm-portal-backend (its
+// client id) on behalf of a signed-in person, and that backend's
+// PermManageProductCatalog gate is the one catalogue-manager check. No second
+// role list is kept here, so the two services cannot disagree on who is a
+// catalogue manager. An empty csmPortalBackendClientID refuses every write.
 func NewProductCatalogService(repo repository.ProductCatalogRepository, products repository.ProductRepository,
-	versions repository.ProductVersionRepository, access AccessService, managerRoles []string) ProductCatalogService {
-	return &productCatalogService{repo: repo, products: products, versions: versions, access: access, managerRoles: managerRoles}
+	versions repository.ProductVersionRepository, access AccessService, csmPortalBackendClientID string) ProductCatalogService {
+	return &productCatalogService{repo: repo, products: products, versions: versions, access: access,
+		csmPortalBackendClientID: csmPortalBackendClientID}
 }
 
 func (s *productCatalogService) requireReader(ctx context.Context) error {
 	return RequireInternalCaller(ctx, s.access, "the product catalogue is only available to internal callers")
 }
 
-// requireManager returns the caller's email, the actor of every write.
-func (s *productCatalogService) requireManager(ctx context.Context) (string, error) {
+// requireEditor returns the caller's email, the actor of every write. It
+// mirrors PortalBannerService.requireCSMPortalBackendCaller: an internal
+// caller, a signed-in person, and the CSM portal backend's client id. Any
+// other client (an M2M service forwarding a staff token, or a staff token
+// sent through another application) is refused.
+func (s *productCatalogService) requireEditor(ctx context.Context) (string, error) {
 	if err := s.requireReader(ctx); err != nil {
 		return "", err
 	}
 	id := auth.IdentityFromContext(ctx)
-	if id.UserEmail == "" || !holdsAnyRole(id.Roles, s.managerRoles) {
-		return "", &apierror.ForbiddenError{Msg: "only a product catalogue manager can change the catalogue"}
+	if id.UserEmail == "" {
+		return "", &apierror.ForbiddenError{Msg: "a catalogue change must be made by a signed-in person"}
+	}
+	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
+		return "", &apierror.ForbiddenError{Msg: "the catalogue can only be changed through the CSM Portal"}
 	}
 	return id.UserEmail, nil
 }
@@ -159,9 +173,9 @@ func (s *productCatalogService) GetProductVersion(ctx context.Context, id string
 // profile in payload.profiles, all on one public listing.
 func (s *productCatalogService) CreateProductVersions(ctx context.Context, productID string, payload json.RawMessage) (domain.ProductVersionList, error) {
 	// Authorise before reading the request, like every other write: a caller
-	// without the manager role gets 403, never a validation message. write
-	// checks it again and takes the actor from there.
-	if _, err := s.requireManager(ctx); err != nil {
+	// that may not write gets 403, never a validation message. write checks it
+	// again and takes the actor from there.
+	if _, err := s.requireEditor(ctx); err != nil {
 		return domain.ProductVersionList{}, err
 	}
 	if err := validateUUIDs("productId", []string{productID}); err != nil {
@@ -294,7 +308,7 @@ func (s *productCatalogService) ListCarbonKernelReleases(ctx context.Context) (d
 // written. It returns the ids of
 // the rows written; updated_by / retired_by name the person.
 func (s *productCatalogService) write(ctx context.Context, entityType, operation, entityID string, payload json.RawMessage) ([]string, error) {
-	actor, err := s.requireManager(ctx)
+	actor, err := s.requireEditor(ctx)
 	if err != nil {
 		return nil, err
 	}

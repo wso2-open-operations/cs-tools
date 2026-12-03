@@ -597,9 +597,16 @@ func (s *productWorkItemService) finishCreation(ctx context.Context, req domain.
 			return resp
 		},
 	}
-	// The rest runs even if the caller has gone away: the issue exists.
-	regCtx, regCancel := context.WithTimeout(context.WithoutCancel(ctx), productRecordTimeout)
-	defer regCancel()
+	// The rest runs even if the caller has gone away: the issue exists. Each step gets its own
+	// deadline, so a slow step (the work note runs the case service's follow-ups) cannot use up
+	// the next one's and turn a recorded note into a 503 whose retry writes it again. The
+	// database steps keep productRecordTimeout; the note gets productLinkEffectsTimeout, as the
+	// link's work note does. Together with the detail read they stay well inside
+	// productRequestLease (15 s + 10 + 10 + 30 + 10 s against 2 minutes), so a retry cannot
+	// resume this tail while it still runs.
+	stepCtx := func(d time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(ctx), d)
+	}
 	// A failed tail frees the request's lease at once (a note on the row), so the retry the caller
 	// is told to make is not refused as "in progress".
 	notRecorded := func(step string, err error) error {
@@ -650,7 +657,9 @@ func (s *productWorkItemService) finishCreation(ctx context.Context, req domain.
 				params.PublicIssueURL = ParseProductDiscussionFooter(detailBody).PublicIssueURL
 			}
 		}
+		regCtx, regCancel := stepCtx(productRecordTimeout)
 		out, err := s.repo.RegisterProductDiscussion(regCtx, params)
+		regCancel()
 		if err != nil {
 			return domain.CreateProductWorkItemResponse{}, false, notRecorded("register", err)
 		}
@@ -665,7 +674,10 @@ func (s *productWorkItemService) finishCreation(ctx context.Context, req domain.
 	//    filed: <url>" for an untracked patch), through the case service so its follow-ups (comment_added
 	//    event, dual-write ServiceNow mirror, watch list) run as for any note.
 	if kind == domain.ProductWorkItemKindUntrackedPatch {
-		if _, err := s.cases.AddCaseTagAs(regCtx, req.CaseID, patchCaseTag, email); err != nil {
+		tagCtx, tagCancel := stepCtx(productRecordTimeout)
+		_, err := s.cases.AddCaseTagAs(tagCtx, req.CaseID, patchCaseTag, email)
+		tagCancel()
+		if err != nil {
 			return domain.CreateProductWorkItemResponse{}, false, notRecorded("patch tag", err)
 		}
 	}
@@ -681,9 +693,12 @@ func (s *productWorkItemService) finishCreation(ctx context.Context, req domain.
 			noteContent = "Product discussion opened - " + link
 		}
 	}
-	if _, err := s.cases.CreateCaseCommentAs(regCtx, domain.CreateCaseCommentRequest{
+	noteCtx, noteCancel := stepCtx(productLinkEffectsTimeout)
+	_, err := s.cases.CreateCaseCommentAs(noteCtx, domain.CreateCaseCommentRequest{
 		CaseID: req.CaseID, Type: domain.CommentTypeWorkNote, Content: noteContent,
-	}, email); err != nil {
+	}, email)
+	noteCancel()
+	if err != nil {
 		return domain.CreateProductWorkItemResponse{}, false, notRecorded("work note", err)
 	}
 
@@ -695,13 +710,15 @@ func (s *productWorkItemService) finishCreation(ctx context.Context, req domain.
 	// between them), the retry sees GITHUB_CREATED and writes the note a second
 	// time. The tag cannot duplicate (it is idempotent by label); a second
 	// creation note ("Product discussion opened" / "GitHub issue filed") on the case is the whole cost.
-	out, err := s.repo.CompleteRequest(regCtx, params)
+	completeCtx, completeCancel := stepCtx(productRecordTimeout)
+	out, err := s.repo.CompleteRequest(completeCtx, params)
+	completeCancel()
 	if err != nil {
 		return domain.CreateProductWorkItemResponse{}, false, notRecorded("complete", err)
 	}
 
 	// 4. s_dip: the new issue is open, so the rule adds it. After COMPLETED, so
-	//    a slow rule cannot use up regCtx and fail a request whose issue was
+	//    a slow rule cannot delay COMPLETED and fail a request whose issue was
 	//    filed; best effort (logged, never returned). A request that dies before
 	//    this point is converged by its retry or by the next rule run.
 	//    The SLA clock is registered here too (back-dated to the issue's GitHub
@@ -1051,7 +1068,10 @@ func (s *productWorkItemService) fileIssue(ctx context.Context, req domain.Creat
 	if err != nil {
 		var ee *engineeringentity.Error
 		switch {
-		case errors.As(err, &ee) && ee.StatusCode == http.StatusNotFound:
+		case errors.As(err, &ee) && ee.GitHubStatus == http.StatusNotFound:
+			// GitHub's own 404: the mapped repository does not exist (or the token cannot see
+			// it). A 404 without GitHub's status is the engineering entity's or the gateway's
+			// (route, organisation, rollout) and is reported as an upstream failure below.
 			s.recordOutcome(ctx, cr.ID, email, "engineering entity: repository not found", ownsRow(cr))
 			return repository.GitHubIssueRef{}, nil, &apierror.ValidationError{Msg: msgProductRepoNotMapped}
 		case errors.As(err, &ee) && (ee.StatusCode == http.StatusTooManyRequests || ee.GitHubStatus == http.StatusTooManyRequests ||

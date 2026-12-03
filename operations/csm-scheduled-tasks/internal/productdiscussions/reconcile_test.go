@@ -431,3 +431,19 @@ func TestNotFoundAttrs_HostAndPathOnly(t *testing.T) {
 		t.Errorf("attrs = %q", got)
 	}
 }
+
+// A schedule whose firings are no further apart than one call plus the margin
+// fails every run at its first call, so it is refused; the default is accepted.
+func TestCheckSchedule(t *testing.T) {
+	now := time.Date(2026, 11, 12, 10, 7, 0, 0, time.UTC)
+	for _, ok := range []string{DefaultSchedule, "*/30 * * * *", "*/4 * * * *", "0 3 * * *"} {
+		if err := CheckSchedule(ok, 2*time.Minute, now); err != nil {
+			t.Errorf("%s refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"* * * * *", "*/2 * * * *", "*/3 * * * *", "0,2 * * * *", "not a cron"} {
+		if err := CheckSchedule(bad, 2*time.Minute, now); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}

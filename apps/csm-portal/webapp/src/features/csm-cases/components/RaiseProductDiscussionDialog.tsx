@@ -68,7 +68,7 @@ function OpenDialog({
   );
   const serverManagesIssueTags = productWorkItems.isSuccess && productWorkItems.data != null;
   // One Idempotency-Key per open of the dialog, reused by every submit.
-  const githubIssueKey = useOpenIdempotencyKey(true);
+  const githubIssueKey = useOpenIdempotencyKey();
 
   if (!c) return null;
 

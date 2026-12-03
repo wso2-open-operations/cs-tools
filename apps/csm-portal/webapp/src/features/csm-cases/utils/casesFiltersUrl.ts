@@ -224,13 +224,10 @@ export function readCasesFiltersFromUrl(
  *     `POST /cases/search`'s `caseFilterOpSet`/per-field op table); every
  *     other field is `in`-only and has no exclude counterpart to conflate
  *     with in the first place. `projectOnboardingStatus` is the one
- *     exception among those 3: its domain is the 4 fixed values in
- *     `onboardingStatus.ts`, so `translateCaseDashboardFilters`
- *     (`widgetResourceConfig.ts`) folds a `notIn` dashboard filter into
- *     `onboardingStatuses`' own complement instead of carrying a second
- *     `excludeOnboardingStatuses` field/param through the round trip — one
- *     less param that could collide with (or be conflated with) the plain
- *     `onboardingStatuses` one;
+ *     exception among those 3: there is no `excludeOnboardingStatuses`
+ *     field, so a `notIn` dashboard filter is not translated
+ *     (`translateCaseDashboardFilters`, `widgetResourceConfig.ts`) and its
+ *     click-through opens the exact-filter preview instead;
  *   - `slaElapsedPctGte`/`slaElapsedPctLte`, and the `createdOnGte/Lte`,
  *     `updatedOnGte/Lte`, `closedOnGte/Lte` date-range pairs — one param per
  *     bound, not a shared field with an op suffix;

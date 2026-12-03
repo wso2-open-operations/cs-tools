@@ -52,3 +52,14 @@ func newGithubDeliveryService(cfg *config.Config, db *pgxpool.Pool, inner servic
 	}
 	return service.WithProductDiscussionDeliveries(inner, front)
 }
+
+// withDeliveryTrigger puts trigger (the SME P0 call; nil when it is off) in front
+// of the delivery service, so it sees every delivery before the product discussion
+// front or the customer sync does: the sync skips unmapped repositories and our own
+// account's issues, and the front takes the linked ones.
+func withDeliveryTrigger(svc service.GithubSyncService, trigger func(service.GithubSyncService) service.GithubSyncService) service.GithubSyncService {
+	if svc == nil || trigger == nil {
+		return svc
+	}
+	return trigger(svc)
+}

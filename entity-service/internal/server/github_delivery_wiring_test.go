@@ -99,3 +99,35 @@ func TestNewGithubDeliveryService_WarnsWhileNoBotLoginIsSet(t *testing.T) {
 		t.Errorf("no warning expected with git internals off, log: %q", buf.String())
 	}
 }
+
+// The SME P0 trigger must sit in front of the product discussion front, not be
+// dropped when the front replaces the delivery service (git internals on).
+func TestWithDeliveryTrigger(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/x?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	inner := &stubGithubSync{}
+	on := &config.Config{GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://eng.invalid"}
+	front := newGithubDeliveryService(on, pool, inner)
+
+	var wrapped service.GithubSyncService
+	marker := &stubGithubSync{}
+	trigger := func(s service.GithubSyncService) service.GithubSyncService {
+		wrapped = s
+		return marker
+	}
+	if got := withDeliveryTrigger(front, trigger); got != service.GithubSyncService(marker) {
+		t.Error("the trigger's service must be the one the handler gets")
+	}
+	if wrapped != front {
+		t.Error("the trigger must wrap the product discussion front, so it sees every delivery first")
+	}
+	if got := withDeliveryTrigger(front, nil); got != front {
+		t.Error("no trigger must leave the delivery service untouched")
+	}
+	if got := withDeliveryTrigger(nil, trigger); got != nil {
+		t.Error("no delivery service must stay nil")
+	}
+}

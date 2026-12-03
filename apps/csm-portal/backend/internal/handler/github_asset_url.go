@@ -28,8 +28,10 @@ const assetUUIDPattern = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-
 
 var (
 	userAttachmentPathRe = regexp.MustCompile(`^/user-attachments/assets/` + assetUUIDPattern + `$`)
-	repoAssetPathRe      = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+/assets/[0-9]+/` + assetUUIDPattern + `$`)
-	userImagePathRe      = regexp.MustCompile(`^/[0-9]+/[0-9]+-` + assetUUIDPattern + `\.[A-Za-z0-9]+$`)
+	// The repository name needs a letter or digit, so "." and ".." (which
+	// url.Parse does not collapse) are refused.
+	repoAssetPathRe = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]*[A-Za-z0-9][A-Za-z0-9._-]*/assets/[0-9]+/` + assetUUIDPattern + `$`)
+	userImagePathRe = regexp.MustCompile(`^/[0-9]+/[0-9]+-` + assetUUIDPattern + `\.[A-Za-z0-9]+$`)
 )
 
 // validGitHubAssetURL reports whether raw is a GitHub asset URL this proxy may

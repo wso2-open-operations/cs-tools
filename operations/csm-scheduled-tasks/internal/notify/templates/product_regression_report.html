@@ -74,6 +74,7 @@
                         <td class="bodyContent" style="padding:28px 24px; color:#465868; font-size:16px; line-height:21px; text-align:left;">
 
                             <p style="margin:0 0 10px;">Hi Team,</p>
+                            <!-- [IF_CASES] -->
                             <p style="margin:0 0 10px;">
                                 Please find below the Monthly Regression Issues Report for your review. This report
                                 summarizes the regressions identified in <!-- [UNIT] --> products during the past month
@@ -105,6 +106,18 @@
                                     <!-- [ROWS] -->
                                 </tbody>
                             </table>
+                            <!-- [END_CASES] -->
+
+                            <!-- [IF_NONE] -->
+                            <p style="margin:0 0 10px;">
+                                Good news: no regression cases were reported for <!-- [UNIT] --> products during the
+                                past month (<!-- [MONTH] -->).
+                            </p>
+                            <p style="margin:0 0 10px;">
+                                Thank you for the effort that goes into keeping our products stable. Let's keep it up
+                                and hold the monthly regression count at zero.
+                            </p>
+                            <!-- [END_NONE] -->
 
                             <p style="margin:30px 0 0;">Best Regards,<br/>CS Team</p>
 

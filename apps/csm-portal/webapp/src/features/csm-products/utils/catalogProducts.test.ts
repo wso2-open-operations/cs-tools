@@ -164,16 +164,21 @@ describe("catalogListings", () => {
     ]);
   });
 
-  it("leaves out cloud and end-of-life products and discontinued or retired rows", () => {
+  it("leaves out cloud products and retired rows, and lists discontinued versions and products", () => {
     const rows = [
       version({ id: "ok", publicId: 1 }),
       version({ id: "none", publicId: 2, version: "0.9.0", currentSupportStatus: null }),
       version({ id: "disc", publicId: 3, version: "0.8.0", currentSupportStatus: "discontinued" }),
       version({ id: "ret", publicId: 4, version: "0.7.0", retiredOn: "2026-01-01T00:00:00Z" }),
       version({ id: "cloud", publicId: 5, productId: "c" }),
-      version({ id: "eol", publicId: 6, productId: "d" }),
+      // "Old Thing": every live version discontinued (end of life), still listed.
+      version({ id: "eol", publicId: 6, productId: "d", currentSupportStatus: "discontinued" }),
     ];
-    expect(catalogListings(products, rows).map((l) => l.version.id)).toEqual(["ok", "none"]);
+    expect(catalogListings(products, rows).map((l) => l.version.id)).toEqual(["ok", "none", "disc", "eol"]);
+  });
+
+  it("still offers only products that are not end of life for a new version", () => {
+    expect(products.filter(isListedProduct).map((p) => p.id)).toEqual(["p1", "b"]);
   });
 
   it("sorts by product code, then newest release first", () => {

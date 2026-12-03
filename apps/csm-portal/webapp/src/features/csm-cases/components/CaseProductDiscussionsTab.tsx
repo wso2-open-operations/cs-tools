@@ -21,10 +21,13 @@ import RefreshButton from "@components/RefreshButton";
 import { useCaseProductWorkItems } from "@features/csm-cases/api/useCaseProductWorkItems";
 import { CaseProductDiscussionCard } from "@features/csm-cases/components/CaseProductDiscussionCard";
 import LinkProductDiscussionDialog from "@features/csm-cases/components/LinkProductDiscussionDialog";
+import { RaiseProductDiscussionDialog } from "@features/csm-cases/components/RaiseProductDiscussionDialog";
 import {
   LinkExistingButton,
   ProductDiscussionsTable,
 } from "@features/csm-cases/components/ProductDiscussionsWidget";
+import type { ProductDiscussionDetail } from "@features/csm-cases/types/productWorkItems";
+import { followUpInitialValues } from "@features/csm-cases/utils/raiseProductDiscussion";
 
 export interface CaseProductDiscussionsTabProps {
   caseId: string;
@@ -56,6 +59,10 @@ export function CaseProductDiscussionsTab({
 }: CaseProductDiscussionsTabProps): JSX.Element {
   const { data, isPending, isError, refetch, isFetching, dataUpdatedAt } = useCaseProductWorkItems(caseId);
   const [linkOpen, setLinkOpen] = useState(false);
+  // The follow-up dialog lives here, not in the single-discussion card: a raise that
+  // succeeds adds a second discussion, the card gives way to the table, and the dialog
+  // has to stay open to show its result.
+  const [followUpFrom, setFollowUpFrom] = useState<ProductDiscussionDetail | null>(null);
   const items = data ?? [];
 
   const linkDialog = linkOpen && (
@@ -64,6 +71,15 @@ export function CaseProductDiscussionsTab({
       caseNumber={caseNumber}
       productName={productName}
       onClose={() => setLinkOpen(false)}
+    />
+  );
+
+  const followUpDialog = followUpFrom && (
+    <RaiseProductDiscussionDialog
+      caseId={caseId}
+      open
+      onClose={() => setFollowUpFrom(null)}
+      initialValues={followUpInitialValues(followUpFrom)}
     />
   );
 
@@ -130,6 +146,7 @@ export function CaseProductDiscussionsTab({
           </Box>
         )}
         {linkDialog}
+        {followUpDialog}
       </Card>
     );
   }
@@ -156,11 +173,13 @@ export function CaseProductDiscussionsTab({
           canWrite={canWrite}
           raiseDisabledReason={raiseDisabledReason}
           readOnlyReason={readOnlyReason}
+          onRaiseFollowUp={setFollowUpFrom}
         />
       ) : (
         <ProductDiscussionsTable items={items} caseId={caseId} canWrite={canWrite} />
       )}
       {linkDialog}
+      {followUpDialog}
     </Box>
   );
 }

@@ -6848,7 +6848,7 @@ paths:
     post:
       summary: Add a product.
       description: >
-        A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: createProduct
       tags: [Products]
       requestBody:
@@ -6877,7 +6877,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -6899,7 +6899,7 @@ paths:
     get:
       summary: One product with its catalogue fields.
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the CSM Product API). Postgres data source only.
       operationId: getProduct
       tags: [Products]
       parameters:
@@ -6929,7 +6929,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -6949,7 +6949,7 @@ paths:
     patch:
       summary: Change a product.
       description: >
-        Fields present in the body are set (null clears an optional one). A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Fields present in the body are set (null clears an optional one). Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: updateProduct
       tags: [Products]
       parameters:
@@ -6985,7 +6985,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7007,7 +7007,7 @@ paths:
     post:
       summary: Add a version of a product.
       description: >
-        Creates one row per deployment profile in profiles, all on one public listing (a new public id, or publicId to join a live listing of the same product and version). A profile the version already has is refused. A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Creates one row per deployment profile in profiles, all on one public listing (a new public id, or publicId to join a live listing of the same product and version). A profile the version already has is refused. Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: createProductVersions
       tags: [Products]
       parameters:
@@ -7043,7 +7043,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7065,7 +7065,7 @@ paths:
     post:
       summary: Search versions across products.
       description: >
-        Ordered by product name, release date (newest first), version and profile. feed keeps the live rows with a public listing on that feed. Page size up to 1000. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
+        Ordered by product name, release date (newest first), version and profile. feed keeps the live rows with a public listing on that feed. Page size up to 1000. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the CSM Product API). Postgres data source only.
       operationId: searchAllProductVersions
       tags: [Products]
       requestBody:
@@ -7094,7 +7094,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7110,7 +7110,7 @@ paths:
     get:
       summary: One product version row.
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the CSM Product API). Postgres data source only.
       operationId: getProductVersion
       tags: [Products]
       parameters:
@@ -7140,7 +7140,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7160,7 +7160,7 @@ paths:
     patch:
       summary: Change a product version.
       description: >
-        Listing fields apply to every live row of the version (its public listing, or the unpublished rows of the same product and version); deploymentProfile and publicId to this row only. On a retired row the change applies to that row alone. Dates must keep release <= earliest possible EOL <= EOL and EOL announcement <= EOL, and a version on a public feed needs a public abbreviation or a product code; both are checked on the row as written (the body over the stored values). publicId may only name a live listing of the same product and version. A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Listing fields apply to every live row of the version (its public listing, or the unpublished rows of the same product and version); deploymentProfile and publicId to this row only. On a retired row the change applies to that row alone. Dates must keep release <= earliest possible EOL <= EOL and EOL announcement <= EOL, and a version on a public feed needs a public abbreviation or a product code; both are checked on the row as written (the body over the stored values). publicId may only name a live listing of the same product and version. Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: updateProductVersion
       tags: [Products]
       parameters:
@@ -7196,7 +7196,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7218,7 +7218,7 @@ paths:
     post:
       summary: Retire a product version.
       description: >
-        Retires every live row of the version: its public listing, or, when the row has no public id, the unpublished rows of the same product and version. Retired rows leave the catalogue and both public feeds; the product version searches still return them unless excludeRetired is set. A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Retires every live row of the version: its public listing, or, when the row has no public id, the unpublished rows of the same product and version. Retired rows leave the catalogue and both public feeds; the product version searches still return them unless excludeRetired is set. Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: retireProductVersion
       tags: [Products]
       parameters:
@@ -7248,7 +7248,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7270,7 +7270,7 @@ paths:
     get:
       summary: Release lines.
       description: >
-        Ordered by name. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
+        Ordered by name. Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the CSM Product API). Postgres data source only.
       operationId: listReleaseLines
       tags: [Products]
       parameters:
@@ -7300,7 +7300,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7314,7 +7314,7 @@ paths:
     post:
       summary: Add a release line.
       description: >
-        A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: createReleaseLine
       tags: [Products]
       requestBody:
@@ -7343,7 +7343,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7365,7 +7365,7 @@ paths:
     patch:
       summary: Change a release line.
       description: >
-        A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: updateReleaseLine
       tags: [Products]
       parameters:
@@ -7401,7 +7401,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7423,7 +7423,7 @@ paths:
     post:
       summary: Retire a release line.
       description: >
-        A product catalogue manager (AUTH_PRODUCT_CATALOG_MANAGER_ROLES or AUTH_ADMIN_ROLES). Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
+        Writes are accepted only from the CSM portal backend (CSM_PORTAL_BACKEND_CLIENT_ID) for a signed-in person; that backend checks the catalogue-manager role. Applied at once, in one transaction. Dates are YYYY-MM-DD. Postgres data source only.
       operationId: retireReleaseLine
       tags: [Products]
       parameters:
@@ -7453,7 +7453,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7475,7 +7475,7 @@ paths:
     get:
       summary: Carbon platform history (reference data).
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the CSM Product API). Postgres data source only.
       operationId: listCarbonPlatformHistory
       tags: [Products]
       responses:
@@ -7492,7 +7492,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -7508,7 +7508,7 @@ paths:
     get:
       summary: Carbon kernel releases (reference data).
       description: >
-        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the Product API). Postgres data source only.
+        Internal callers only (CSM staff tokens and allow-listed M2M clients such as csm-integration-service, which serves the CSM Product API). Postgres data source only.
       operationId: listCarbonKernelReleases
       tags: [Products]
       responses:
@@ -7525,7 +7525,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not an internal caller, or (writes) not a product catalogue manager.
+          description: Not an internal caller, or (writes) not the CSM portal backend acting for a signed-in person.
           content:
             application/json:
               schema:
@@ -9499,11 +9499,11 @@ paths:
           description: Product discussion work item UUID.
         - name: Idempotency-Key
           in: header
-          required: false
+          required: true
           schema:
             type: string
             maxLength: 200
-          description: A repeat with the same key on the same issue returns the first command with 200 instead of 202 and queues nothing.
+          description: Required, 1 to 200 characters (a missing or blank key is a 400). A repeat with the same key on the same issue returns the first command with 200 instead of 202 and queues nothing.
       requestBody:
         required: true
         content:
@@ -12255,9 +12255,9 @@ paths:
         A user token of the team's lead, its rota manager, a CRE rota admin or
         an admin (the same people who may change the team's rota). Refused
         with 409 while a rota turn the team holds that day has nobody
-        available. Confirmed and every turn covered is "fully marked": the
-        reminders stop. A turn that later loses its person shows
-        NEEDS_ATTENTION and the reminders resume.
+        available. Confirmed and every turn covered is "fully marked". A turn
+        that later loses its person shows NEEDS_ATTENTION. The portal no
+        longer offers it, and it decides no reminder.
       operationId: confirmHolidayAvailability
       responses:
         "200":
@@ -12346,10 +12346,11 @@ paths:
     post:
       summary: The holiday availability reminders due today (service credential only).
       description: >
-        For the daily reminder task. Each team is reminded 14 days before a
-        holiday (always), then 7 days, 2 working days and 1 working day before
-        while it is not fully marked (a Monday holiday: Thursday and Friday).
-        Only the latest stage whose day has come is due, and only once.
+        For the daily reminder task. Each team gets one notice per holiday,
+        due from 14 days before it until the day before (a holiday stored
+        later still gets it), whether or not the team is marked, and only
+        once. The week, two_days and one_day stages are no longer due; they
+        stay valid to record.
       operationId: dueHolidayReminders
       requestBody:
         required: true
@@ -14767,6 +14768,401 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /cases/{caseId}/github-issue-records:
+    parameters:
+      - name: caseId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      summary: Record a Git issue just filed from the case.
+      description: >
+        Called by the CSM portal backend once it has filed the issue, with the
+        engineer's own user token (a service credential alone is refused). A
+        new record is published as `case.github_issue_opened` on the
+        operations topic; csm-notification-service calls the SME leads of the
+        team that owns the repository when the issue is P0. Recording the
+        same issue again (same repository and number) changes nothing and
+        answers 200 with `created: false`.
+      operationId: recordCaseGitIssue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repository, issueNumber, issueUrl]
+              properties:
+                repository: {type: string, description: "owner/repo"}
+                issueNumber: {type: integer, minimum: 1}
+                issueUrl: {type: string, description: "An https://github.com/ link."}
+                issueType: {type: string, maxLength: 64}
+                priority: {type: string, description: "P0-P3, or a label that carries one (Priority/Immediate(P0))."}
+                productName: {type: string, maxLength: 255}
+      responses:
+        "201":
+          description: Recorded (and published when the operations topic is set).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "200":
+          description: Already recorded; nothing changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad id, repository, number, link or priority.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not internal staff, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts:
+    get:
+      summary: The SME leads called for a P0 Git issue opened from a CRE case, and the settings.
+      description: >
+        The product SME teams (`teams[]`: key, name, the repository each owns,
+        its products from the product repo mapping, and `leads[]` of
+        `{userId, name, email, products[], hasPhone}`, where an empty
+        `products` means all of the team's products, and `members[]` of
+        `{userId, name, email, hasPhone}`: the people who may be made a lead;
+        every lead is one), the one row of
+        `settings` (`enabled`, `channel` call|both|log, `initialWaitMinutes`,
+        `intervalMinutes`, `rounds`, `updatedOn`, `updatedBy`) and `canEdit`
+        (a portal admin, an SME rota admin or the CS head, with a user token).
+        Internal callers only; PostgreSQL data source only.
+      operationId: getSMEGitIssueAlerts
+      responses:
+        "200":
+          description: The teams, their leads and the settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not internal staff.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/settings:
+    put:
+      summary: Change the SME Git issue alert settings.
+      description: >
+        Every field is required. A portal admin, an SME rota admin or the CS
+        head, with a user token.
+      operationId: putSMEGitIssueSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, channel, initialWaitMinutes, intervalMinutes, rounds]
+              properties:
+                enabled: {type: boolean}
+                channel: {type: string, enum: [call, both, log]}
+                initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
+                intervalMinutes: {type: integer, minimum: 1, maximum: 30}
+                rounds: {type: integer, minimum: 1, maximum: 10}
+                expectedUpdatedOn:
+                  type: string
+                  format: date-time
+                  description: >
+                    The settings' updatedOn the edit was based on. When set and
+                    the settings were saved since, nothing is written: 409.
+      responses:
+        "200":
+          description: The stored settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A missing field or a value out of range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change these settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Saved by someone else after expectedUpdatedOn (code sme_settings_changed); the message names who.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string}
+      - name: userId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      summary: Make a person an SME lead of the team, for all or some of its products.
+      operationId: putSMEGitIssueLead
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                products:
+                  type: array
+                  items: {type: string}
+                  description: Empty or absent means all of the team's products.
+      responses:
+        "200":
+          description: The team with its leads.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad user id, or a product the team does not have.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME leads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The person is not a member of the team (code sme_lead_not_member); add them first. Or the team's repository changed and no longer has one of the products (code sme_team_repository_changed); reload and pick again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Remove an SME lead from the team.
+      operationId: deleteSMEGitIssueLead
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          description: A bad user id or a blank team key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME leads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The person is not an SME lead of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams:
+    post:
+      summary: Add a product SME team and the repository whose P0 Git issues call it.
+      description: >
+        Creates a team of type `sme-<key>` owning `repository` (owner/repo).
+        Its products come from the product repo mapping. A portal admin, an
+        SME rota admin or the CS head, with a user token.
+      operationId: createSMEGitIssueTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, key, repository]
+              properties:
+                name: {type: string, maxLength: 255}
+                key: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "201":
+          description: The new team, with no members or leads yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A blank name, a bad key or a repository that is not owner/repo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The key, or the repository, is already used by another team (code sme_team_taken).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string}
+    patch:
+      summary: Rename a product SME team, re-point its repository, or both.
+      operationId: updateSMEGitIssueTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string, maxLength: 255}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "200":
+          description: The team as it now is.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Nothing to change, a blank name or a repository that is not owner/repo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such SME team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Another team owns the repository (code sme_team_taken).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string}
+      - name: userId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      summary: Put a person on a product SME team (a repeat changes nothing).
+      operationId: putSMEGitIssueMember
+      responses:
+        "200":
+          description: The team with its members.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad user id or a blank team key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Take a person off a product SME team.
+      operationId: deleteSMEGitIssueMember
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          description: A bad user id or a blank team key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The person is not a member of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: "The person is a lead of this team (code sme_member_is_lead): remove them as a lead first."
           content:
             application/json:
               schema:
@@ -27142,10 +27538,10 @@ components:
           description: Product label applied to issues filed in this repository.
         boardProjectNumber:
           type: integer
-          description: Number of the GitHub project board issues for this product are tracked on. Omitted when unset.
+          description: Number of the GitHub project board issues for this product are tracked on. Omitted when unset, and always omitted for a caller that is not internal.
         isInternal:
           type: boolean
-          description: True when the repository is private to WSO2.
+          description: True when the repository is private to WSO2. Omitted (false) for a caller that is not internal.
 
     SNProduct:
       description: Product returned by the ServiceNow data source. Timestamp fields are absent; class is a ServiceNow label (e.g. "Software Model").
@@ -35113,6 +35509,16 @@ components:
             Copied (Cc) on the emails that carry a calendar invitation or its cancellation, and on
             no other; never added as a guest. Optional on a save: when absent, the stored value is
             kept.
+          maxItems: 20
+          items:
+            type: string
+            format: email
+        markCheckCopyTo:
+          type: array
+          description: >-
+            Copied (Cc) on the rota-mark warning only: the "weekday rota is not complete" email to
+            the rota admins, the evening before the weekday reminders. Optional on a save: when
+            absent, the stored value is kept.
           maxItems: 20
           items:
             type: string

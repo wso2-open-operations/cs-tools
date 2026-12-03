@@ -104,6 +104,9 @@ func TestSendReportMailsTheConfiguredRecipients(t *testing.T) {
 			t.Errorf("body lacks %q", want)
 		}
 	}
+	if strings.Contains(email.body, "Good news") {
+		t.Errorf("a month with cases carries the no-regressions note")
+	}
 	if strings.Contains(email.body, "<tenant>") {
 		t.Errorf("body carries an unescaped subject")
 	}
@@ -112,7 +115,7 @@ func TestSendReportMailsTheConfiguredRecipients(t *testing.T) {
 	}
 }
 
-func TestSendReportOmitsAnEmptyMonth(t *testing.T) {
+func TestSendReportMailsAGoodNewsNoteForAnEmptyMonth(t *testing.T) {
 	report := sampleReport()
 	report.TotalCases, report.Groups = 0, nil
 	email := &fakeEmail{}
@@ -121,8 +124,21 @@ func TestSendReportOmitsAnEmptyMonth(t *testing.T) {
 	if err := handler(context.Background()); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	if email.calls != 0 {
-		t.Errorf("an empty month must not be mailed; calls = %d", email.calls)
+	if email.calls != 1 {
+		t.Fatalf("an empty month must still be mailed once; calls = %d", email.calls)
+	}
+	if want := regressionscan.SubjectNoRegressions(iam()); email.subject != want {
+		t.Errorf("subject = %q, want %q", email.subject, want)
+	}
+	for _, want := range []string{"Good news", "no regression cases were reported", "IAM", "September 2026"} {
+		if !strings.Contains(email.body, want) {
+			t.Errorf("body lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"Action items for the BU", "Regression Cases", "<table class=\"reportTable\"", "<!-- ["} {
+		if strings.Contains(email.body, banned) {
+			t.Errorf("a no-regressions mail carries %q", banned)
+		}
 	}
 }
 
@@ -185,6 +201,9 @@ func TestDefaultVariantsAndNames(t *testing.T) {
 		if !names[want] {
 			t.Errorf("missing task %s", want)
 		}
+	}
+	if got := regressionscan.SubjectNoRegressions(variants[0]); got != "Monthly Product Regression Report - APIM - No Regressions" {
+		t.Errorf("no-regressions subject = %q", got)
 	}
 	if got := regressionscan.Subject(variants[0]); got != "Monthly Product Regression Report - APIM" {
 		t.Errorf("subject = %q", got)

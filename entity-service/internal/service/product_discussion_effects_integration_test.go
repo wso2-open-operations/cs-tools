@@ -252,7 +252,7 @@ func TestProductDiscussionEffectsIntegration_PortalReopenDeliveredThenWebhook(t 
 	ctx := repository.WithSystemIdentity(writeCtx("jane@wso2.com"))
 
 	// Comments are refused while the issue is closed.
-	if _, _, err := write.AddComment(ctx, e.wi1, "", domain.AddProductDiscussionCommentRequest{Body: "hello"}); err == nil {
+	if _, _, err := write.AddComment(ctx, e.wi1, "k-closed", domain.AddProductDiscussionCommentRequest{Body: "hello"}); err == nil {
 		t.Fatal("a comment on a closed discussion was accepted")
 	} else if ce := (*apierror.ConflictError)(nil); !errors.As(err, &ce) || ce.Code != apierror.CodeDiscussionClosed {
 		t.Fatalf("closed comment err = %v, want 409 %s", err, apierror.CodeDiscussionClosed)
@@ -314,7 +314,7 @@ func TestProductDiscussionEffectsIntegration_PortalReopenDeliveredThenWebhook(t 
 		t.Error("s_dip should return when GitHub reopens the issue")
 	}
 	// Comments are accepted again.
-	if _, _, err := write.AddComment(ctx, e.wi1, "", domain.AddProductDiscussionCommentRequest{Body: "hello again"}); err != nil {
+	if _, _, err := write.AddComment(ctx, e.wi1, "k-reopened", domain.AddProductDiscussionCommentRequest{Body: "hello again"}); err != nil {
 		t.Errorf("a comment after the re-open: %v", err)
 	}
 }

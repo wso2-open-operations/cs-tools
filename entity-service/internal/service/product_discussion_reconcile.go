@@ -1181,6 +1181,8 @@ type backfillRun struct {
 	repository string
 	boards     []int
 	dry        bool
+	// budget is the call's time budget; the new issue's first-response read stops on it.
+	budget syncBudget
 }
 
 // Backfill implements ProductDiscussionSyncService.
@@ -1231,8 +1233,8 @@ func (s *productDiscussionSync) Backfill(ctx context.Context, req domain.Product
 		cur = backfillCursor{Phase: phaseOpen, Page: 1, Cutoff: s.now().UTC().AddDate(0, 0, -sinceDays)}
 	}
 
-	run := &backfillRun{resp: &resp, owner: mappedOwner, repository: mappedRepo, boards: boards, dry: req.DryRun}
 	budget := s.newBudget(ctx)
+	run := &backfillRun{resp: &resp, owner: mappedOwner, repository: mappedRepo, boards: boards, dry: req.DryRun, budget: budget}
 	considered := 0
 	stopAt := func(phase string, page, offset int, wait time.Duration) {
 		resp.NextCursor = encodeSyncCursor(backfillCursor{Phase: phase, Page: page, Offset: offset, Cutoff: cur.Cutoff})
@@ -1424,13 +1426,21 @@ func (s *productDiscussionSync) backfillIssue(ctx context.Context, run *backfill
 
 // firstResponseForNew runs the first-response read for one issue just registered and
 // converges its clocks when it set first_response_on. A failed read is only logged (the
-// reconciliation's first-response phase retries it); a 429 is returned as a wait.
+// reconciliation's first-response phase retries it); a 429 is returned as a wait. The read
+// stops before a further page when the call's budget runs low (errFirstResponseBudget):
+// nothing is written, so the link stays unchecked and the reconciliation's first-response
+// phase reads it.
 func (s *productDiscussionSync) firstResponseForNew(ctx context.Context, run *backfillRun, workItemID string, number int) time.Duration {
 	l := repository.FirstResponseLink{WorkItemID: workItemID, Owner: run.owner, Repository: run.repository, IssueNumber: number}
-	_, set, _, err := s.findFirstResponse(ctx, l, func() bool { return ctx.Err() != nil })
+	_, set, _, err := s.findFirstResponse(ctx, l, func() bool { return run.budget.low(ctx) })
 	if err != nil {
 		if w, ok := rateLimited(err); ok {
 			return w
+		}
+		if errors.Is(err, errFirstResponseBudget) {
+			slog.InfoContext(ctx, "product discussion backfill: the call's budget ran low while reading the new issue's comments; the next reconciliation reads them",
+				"owner", run.owner, "repo", run.repository, "number", number)
+			return 0
 		}
 		if ctx.Err() == nil {
 			slog.WarnContext(ctx, "product discussion backfill: reading the new issue's comments for its first response failed; the next reconciliation retries it",

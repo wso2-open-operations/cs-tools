@@ -80,6 +80,12 @@ func Subject(v Variant) string {
 	return "Monthly Product Regression Report - " + v.Label
 }
 
+// SubjectNoRegressions is the subject of the mail sent for a month with no
+// regression cases, so readers can tell the good news from the list.
+func SubjectNoRegressions(v Variant) string {
+	return Subject(v) + " - No Regressions"
+}
+
 // ApplyProductOverrides replaces variants' product lists from raw, a JSON
 // object of variant key to product names: {"apim": ["WSO2 API Manager"]}.
 // Keys are matched ignoring case. Empty raw leaves every list as it is. A
@@ -136,10 +142,10 @@ func keys(variants []Variant) string {
 // the readers are business-unit mail groups, configured, as they always
 // were. When the task has no "to", the handler succeeds without contacting
 // entity-service, the same as the stale and open case reports: no report
-// to send means no reason to run the query. When the month has no
-// regression cases the report is not sent at all -- the source report was
-// set to omit itself when it had no records, and an empty table every
-// month would train readers to ignore the mail.
+// to send means no reason to run the query. A month with no regression
+// cases still gets a mail, a short note that there were none, so readers can
+// tell a clean month from a task that did not run (the source report stayed
+// silent instead, which looked the same as a broken schedule).
 //
 // emailsEnabled is cmd/server/main.go's ALERTS_ENABLED. When false the
 // handler succeeds without contacting entity-service.
@@ -157,18 +163,17 @@ func SendReport(reports ReportFetcher, email EmailSender, v Variant, to, cc []st
 		if err != nil {
 			return fmt.Errorf("regressionscan %s: fetch report: %w", v.Key, err)
 		}
-		if report.TotalCases == 0 {
-			slog.Info("product regression report has no cases; omitted",
-				"report", v.Label, "month", report.Month, "products", len(v.Products))
-			return nil
-		}
 		slog.Info("sending the product regression report",
 			"report", v.Label, "month", report.Month,
 			"cases", report.TotalCases, "products", len(report.Groups),
 			"to", len(to), "cc", len(cc))
 
+		subject := Subject(v)
+		if report.TotalCases == 0 {
+			subject = SubjectNoRegressions(v)
+		}
 		body := notify.RenderProductRegressionReport(report, v.Label, caseLinkBase)
-		if err := email.SendEmail(ctx, to, cc, Subject(v), body); err != nil {
+		if err := email.SendEmail(ctx, to, cc, subject, body); err != nil {
 			return fmt.Errorf("regressionscan %s: send report: %w", v.Key, err)
 		}
 		return nil

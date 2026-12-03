@@ -182,6 +182,24 @@ func runDeadline(ctx context.Context, expr string, now time.Time, callTimeout ti
 	return next.Add(-deadlineMargin), nil
 }
 
+// CheckSchedule refuses a schedule on which no run could make its first call:
+// a run's deadline is its period's next firing less deadlineMargin, and a call
+// is started only when it ends before that, so firings callTimeout+deadlineMargin
+// or less apart leave no room even for a run that starts at its firing. A run
+// starts at the first driver tick after its firing, so a wider gap can still
+// fail a run whose tick lands just before the next firing; that one is not
+// refused here (the default hourly schedule with an hourly driver is such a case).
+func CheckSchedule(expr string, callTimeout time.Duration, now time.Time) error {
+	gap, err := schedule.ShortestGap(expr, now)
+	if err != nil {
+		return fmt.Errorf("product discussion reconcile: %w", err)
+	}
+	if need := callTimeout + deadlineMargin; gap <= need {
+		return fmt.Errorf("product discussion reconcile: schedule %q fires %s apart; a run needs more than %s (one call plus the %s margin)", expr, gap, need, deadlineMargin)
+	}
+	return nil
+}
+
 func runReconcile(client Reconciler, baseURL, expr string, callTimeout, maxRun time.Duration, sleep sleepFunc, now func() time.Time) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		start := now()

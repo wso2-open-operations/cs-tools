@@ -116,6 +116,11 @@ type Config struct {
 	// invitation, a cancellation), and on no other. Never a guest of the
 	// event. Set on the Rota Access tab.
 	InviteCopy []string
+	// MarkCheckCopy is copied on the rota-mark warning (WeekdayMarkCheck's
+	// email to the rota admins) only, beside Copy: somebody who wants to know
+	// a weekday rotation is short, not every reminder. Set on the Rota Access
+	// tab.
+	MarkCheckCopy []string
 	// WeekendCopy is copied on the weekend summary email only, beside Copy:
 	// somebody who wants to know who is on the weekend, not every weekday
 	// reminder or invitation. Set on the Rota Access tab.

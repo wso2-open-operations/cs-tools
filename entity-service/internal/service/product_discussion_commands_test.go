@@ -198,13 +198,21 @@ func TestSetBoardStatus_LiveReadFailureIsAnAttempt(t *testing.T) {
 	if cl := classifyCommandError(out.err); cl.permanent {
 		t.Errorf("a 500 on the live read is permanent: %+v", cl)
 	}
-	// The issue not found (404, with or without the GitHub header) fails the command for good.
-	for _, e := range []*engineeringentity.Error{{StatusCode: 502, GitHubStatus: 404}, {StatusCode: 404}, {StatusCode: 422}} {
+	// GitHub's not found (404 with the GitHub header) and the page cap (422) fail the command for good.
+	for _, e := range []*engineeringentity.Error{{StatusCode: 502, GitHubStatus: 404}, {StatusCode: 404, GitHubStatus: 404}, {StatusCode: 422}} {
 		eng.historyErr = e
 		out = w.setBoardStatus(context.Background(), *cmd, &attemptState{})
 		if out.fail != reasonIssueGone || out.err != nil {
 			t.Errorf("history error %+v: outcome = %+v, want fail %q", e, out, reasonIssueGone)
 		}
+	}
+	// A 404 without the GitHub header is the engineering entity's or the gateway's: retried.
+	eng.historyErr = &engineeringentity.Error{StatusCode: 404}
+	out = w.setBoardStatus(context.Background(), *cmd, &attemptState{})
+	if out.fail != "" || out.err == nil {
+		t.Errorf("an engineering-entity 404: outcome = %+v, want a retryable error", out)
+	} else if cl := classifyCommandError(out.err); cl.permanent {
+		t.Errorf("an engineering-entity 404 is permanent: %+v", cl)
 	}
 }
 
@@ -391,9 +399,13 @@ func TestLiveReadFailure(t *testing.T) {
 		history   bool
 		permanent bool
 	}{
-		{&engineeringentity.Error{StatusCode: 404}, false, true},
-		{&engineeringentity.Error{StatusCode: 404}, true, true},
+		// A 404 without GitHub's status is the engineering entity's or the gateway's: retried.
+		{&engineeringentity.Error{StatusCode: 404}, false, false},
+		{&engineeringentity.Error{StatusCode: 404}, true, false},
+		{&engineeringentity.Error{StatusCode: 404, GitHubStatus: 404}, false, true},
+		{&engineeringentity.Error{StatusCode: 404, GitHubStatus: 404}, true, true},
 		{&engineeringentity.Error{StatusCode: 502, GitHubStatus: 404}, false, true},
+		{&engineeringentity.Error{StatusCode: 422, GitHubStatus: 422}, true, true},
 		{&engineeringentity.Error{StatusCode: 422}, true, true},
 		{&engineeringentity.Error{StatusCode: 422}, false, false},
 		{&engineeringentity.Error{StatusCode: 500}, true, false},

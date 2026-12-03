@@ -1381,6 +1381,56 @@ func (c *CustomerEntityClient) UpdatePagingMember(ctx context.Context, id string
 	return c.do(ctx, http.MethodPatch, "/team-schedule/paging-chain/members/"+url.PathEscape(id), body)
 }
 
+// RecordCaseGitIssue calls POST /cases/{caseId}/github-issue-records: records
+// a Git issue just filed from the case, with the engineer's token.
+func (c *CustomerEntityClient) RecordCaseGitIssue(ctx context.Context, caseID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/cases/"+url.PathEscape(caseID)+"/github-issue-records", body)
+}
+
+// GetSMEGitIssueAlerts calls GET /team-schedule/sme-git-issue-alerts: the
+// product SME teams a P0 Git issue from a CRE case calls, their leads, the
+// settings, and whether the caller may change them.
+func (c *CustomerEntityClient) GetSMEGitIssueAlerts(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/team-schedule/sme-git-issue-alerts", nil)
+}
+
+// PutSMEGitIssueLead calls PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}.
+func (c *CustomerEntityClient) PutSMEGitIssueLead(ctx context.Context, teamKey, userID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/leads/"+url.PathEscape(userID), body)
+}
+
+// DeleteSMEGitIssueLead calls DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}.
+func (c *CustomerEntityClient) DeleteSMEGitIssueLead(ctx context.Context, teamKey, userID string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/leads/"+url.PathEscape(userID), nil)
+	return err
+}
+
+// CreateSMEGitIssueTeam calls POST /team-schedule/sme-git-issue-alerts/teams.
+func (c *CustomerEntityClient) CreateSMEGitIssueTeam(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/sme-git-issue-alerts/teams", body)
+}
+
+// PatchSMEGitIssueTeam calls PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}.
+func (c *CustomerEntityClient) PatchSMEGitIssueTeam(ctx context.Context, teamKey string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPatch, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey), body)
+}
+
+// PutSMEGitIssueMember calls PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (c *CustomerEntityClient) PutSMEGitIssueMember(ctx context.Context, teamKey, userID string) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/members/"+url.PathEscape(userID), nil)
+}
+
+// DeleteSMEGitIssueMember calls DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (c *CustomerEntityClient) DeleteSMEGitIssueMember(ctx context.Context, teamKey, userID string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/members/"+url.PathEscape(userID), nil)
+	return err
+}
+
+// PutSMEGitIssueSettings calls PUT /team-schedule/sme-git-issue-alerts/settings.
+func (c *CustomerEntityClient) PutSMEGitIssueSettings(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/settings", body)
+}
+
 // PutPagingContact calls PUT /team-schedule/paging-contacts/{userId}: set the
 // paging-only phone number entity-service keeps for a person.
 func (c *CustomerEntityClient) PutPagingContact(ctx context.Context, userID string, body []byte) ([]byte, error) {

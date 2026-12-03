@@ -16,6 +16,7 @@
 
 import { describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
+import { rewriteGitHubAssetHtml } from "@features/csm-cases/utils/githubAssets";
 import { sanitizeGitHubHtml } from "@utils/sanitizeGitHubHtml";
 
 const UUID = "0f15cbcc-c36b-4310-af2f-404599013196";
@@ -72,6 +73,37 @@ describe("sanitizeGitHubHtml", () => {
     expect(dom.querySelector("iframe, svg, form, input")).toBeNull();
     expect(dom.querySelector("[data-x]")).toBeNull();
     expect(dom.querySelector("[aria-label]")).toBeNull();
+  });
+
+  it("drops script image sources, protocol-relative links, srcdoc, math and embeds", () => {
+    const out = sanitizeGitHubHtml(
+      [
+        '<img src="javascript:alert(1)" alt="j">',
+        '<a href="//evil.example/x">p</a>',
+        '<p srcdoc="<script>alert(1)</script>">s</p>',
+        "<math><mi>x</mi></math>",
+        '<object data="https://e.com/x.swf"></object>',
+        '<embed src="https://e.com/x.swf">',
+      ].join(""),
+    );
+    const dom = parse(out);
+    expect(dom.querySelector('img[src^="javascript:" i]')).toBeNull();
+    expect(dom.querySelector('a[href^="//"]')).toBeNull();
+    expect(dom.querySelector("[srcdoc]")).toBeNull();
+    expect(dom.querySelector("math, object, embed")).toBeNull();
+  });
+
+  it("leaves no srcset to fetch once the asset rewrite has run", () => {
+    const sanitized = sanitizeGitHubHtml(
+      [
+        '<img src="https://e.com/a.png" srcset="javascript:alert(1) 1x">',
+        '<picture><source srcset="http://e.com/b.png 1x, https://e.com/c.png 2x"><img src="data:image/png;base64,AA==" srcset="http://e.com/d.png 2x"></picture>',
+      ].join(""),
+    );
+    // A javascript: candidate is already gone after sanitizing.
+    expect(sanitized).not.toMatch(/javascript:/i);
+    const dom = parse(rewriteGitHubAssetHtml(sanitized, new Map()));
+    expect(dom.querySelector("[srcset], source")).toBeNull();
   });
 
   it("adds target and rel to links", () => {

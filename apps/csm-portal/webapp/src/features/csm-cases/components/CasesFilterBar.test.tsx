@@ -731,11 +731,9 @@ describe("CasesFilterBar — 'Onboarding status' control", () => {
   });
 
   // The control edits the real `onboardingStatuses` (`in`) field directly —
-  // there is no separate exclude field/URL param for this control to write
-  // to. A dashboard widget's `projectOnboardingStatus notIn` filter is
-  // folded into this same field as its complement at the translation
-  // boundary (`translateCaseDashboardFilters`), specifically so this bar
-  // control's URL param never collides with a second, exclude-flavored one.
+  // there is no separate exclude field/URL param for it to write to (a
+  // dashboard widget's `projectOnboardingStatus notIn` is not translated into
+  // it, see `translateCaseDashboardFilters`).
   it("selecting a value sets onboardingStatuses to its raw backend token", () => {
     const { onChange } = renderBar({ ...DEFAULT_CASES_FILTERS });
 

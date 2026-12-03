@@ -38,7 +38,9 @@ type ProductLeadDashboardRepository interface {
 	ListStatuses(ctx context.Context) ([]domain.ProductLeadStatus, error)
 	// ReplaceSnapshot makes rows the whole snapshot of date (YYYY-MM-DD) in one
 	// transaction: it upserts them on (snapshot_date, work_item_id) and removes that day's
-	// other rows, so a second run the same day replaces the first.
+	// other rows, so a second run the same day replaces the first. Empty rows is
+	// destructive by design: it removes every row of that day, so a caller passes only a
+	// complete snapshot (a failed load must be returned as an error, never as no rows).
 	ReplaceSnapshot(ctx context.Context, date string, rows []domain.ProductLeadSnapshotRow) error
 	// DeleteSnapshotsBefore deletes the snapshot rows older than date (YYYY-MM-DD) and
 	// returns how many it deleted.

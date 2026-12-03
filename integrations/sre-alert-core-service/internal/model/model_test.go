@@ -71,3 +71,53 @@ func TestBuildCreationNote_EscapesHTMLInAlertFields(t *testing.T) {
 		t.Fatalf("expected escaped script tag, got: %s", got)
 	}
 }
+
+func TestBuildCreationNote_RendersAJSONPayloadDescriptionInFull(t *testing.T) {
+	a := Alert{Service: "svc", Description: `{"alertname":"HighCPU","labels":{"pod":"web-1"},"value":1700000000123,"tags":["a","b"]}`}
+	got := BuildCreationNote("ALT1", a)
+
+	for _, want := range []string{">alertname<", "HighCPU", ">labels<", ">pod<", "web-1", ">value<", "1700000000123", ">tags<"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q from the payload in the note, got: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "&#34;alertname&#34;") {
+		t.Fatalf("expected the JSON payload rendered as a table, not as escaped text, got: %s", got)
+	}
+}
+
+func TestBuildCreationNote_KeepsANonJSONDescriptionAsEscapedText(t *testing.T) {
+	a := Alert{Service: "svc", Description: "disk <b>full</b>"}
+	got := BuildCreationNote("ALT1", a)
+
+	if !strings.Contains(got, "disk &lt;b&gt;full&lt;/b&gt;") {
+		t.Fatalf("expected the plain description escaped as text, got: %s", got)
+	}
+}
+
+func TestBuildCreationNote_EscapesHTMLInsideAJSONPayload(t *testing.T) {
+	a := Alert{Service: "svc", Description: `{"message":"<script>x</script>"}`}
+	got := BuildCreationNote("ALT1", a)
+
+	if strings.Contains(got, "<script>") {
+		t.Fatalf("expected payload values HTML-escaped, got: %s", got)
+	}
+}
+
+func TestBuildCreationNote_KeepsJSONWithTrailingTextAsEscapedText(t *testing.T) {
+	a := Alert{Service: "svc", Description: `{"message":"disk full"}] operator context`}
+	got := BuildCreationNote("ALT1", a)
+
+	if !strings.Contains(got, "] operator context") {
+		t.Fatalf("expected the whole malformed description kept as text, got: %s", got)
+	}
+}
+
+func TestBuildCreationNote_RendersJSONFollowedByWhitespace(t *testing.T) {
+	a := Alert{Service: "svc", Description: "{\"message\":\"disk full\"}\n  "}
+	got := BuildCreationNote("ALT1", a)
+
+	if !strings.Contains(got, ">message<") {
+		t.Fatalf("expected JSON with trailing whitespace rendered as a table, got: %s", got)
+	}
+}

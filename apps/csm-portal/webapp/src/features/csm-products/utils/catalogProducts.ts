@@ -64,7 +64,11 @@ export function isEndOfLifeProduct(product: CatalogProduct): boolean {
   return product.activeVersionCount === 0 && product.versionCount + product.retiredVersionCount > 0;
 }
 
-/** Products the catalogue lists and a version can be added to: neither cloud nor end of life. */
+/**
+ * Products a version can be added to: neither cloud nor end of life. The table
+ * itself lists every non-cloud product that has a live version (see
+ * `catalogListings`), discontinued ones included.
+ */
 export function isListedProduct(product: CatalogProduct): boolean {
   return !isCloudProduct(product) && !isEndOfLifeProduct(product);
 }
@@ -105,19 +109,21 @@ function compareDesc(a: string | null, b: string | null): number {
 }
 
 /**
- * The catalogue table's rows: every live, not discontinued version of a
- * listed product (neither cloud nor end of life), one row per listing rather
- * than per deployment profile. Sorted by product code, then newest release
- * first. A row with no status is kept.
+ * The catalogue table's rows: every live (not retired) version of a product
+ * that is not a cloud product, one row per listing rather than per deployment
+ * profile. Discontinued versions are listed, and so are products whose versions
+ * are all discontinued: many are still on the public Support and Release
+ * Matrix, so a manager has to be able to see and edit them. Sorted by product
+ * code, then newest release first. A row with no status is kept.
  */
 export function catalogListings(
   products: readonly CatalogProduct[],
   versions: readonly CatalogVersion[],
 ): CatalogListing[] {
-  const byId = new Map(products.filter(isListedProduct).map((product) => [product.id, product]));
+  const byId = new Map(products.filter((product) => !isCloudProduct(product)).map((product) => [product.id, product]));
   const groups = new Map<string, CatalogVersion[]>();
   for (const version of versions) {
-    if (version.retiredOn || version.currentSupportStatus === "discontinued" || !byId.has(version.productId)) continue;
+    if (version.retiredOn || !byId.has(version.productId)) continue;
     const key = listingKey(version);
     const rows = groups.get(key);
     if (rows) rows.push(version);

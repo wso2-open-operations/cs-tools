@@ -185,7 +185,7 @@ CREATE INDEX IF NOT EXISTS idx_work_item_status_event_work_item_occurred
 CREATE TABLE IF NOT EXISTS work_item_creation_request (
     id                 UUID         PRIMARY KEY DEFAULT uuidv7(),
     idempotency_key    TEXT         NOT NULL CHECK (btrim(idempotency_key) <> ''),
-    case_id            UUID         NOT NULL REFERENCES work_item(id),
+    case_id            UUID         NOT NULL REFERENCES work_item(id) ON DELETE CASCADE,
     request_hash       TEXT         NOT NULL,
     kind               VARCHAR(30)  NOT NULL CHECK (kind IN ('PRODUCT_DISCUSSION', 'UNTRACKED_PATCH')),
     status             VARCHAR(20)  NOT NULL DEFAULT 'PENDING'
@@ -204,6 +204,13 @@ CREATE TABLE IF NOT EXISTS work_item_creation_request (
     updated_by         TEXT         NOT NULL,
     CONSTRAINT work_item_creation_request_case_key UNIQUE (case_id, idempotency_key)
 );
+
+-- The ON DELETE actions on work_item(id) and "user"(id) look these rows up by the
+-- referencing column; without an index each delete scans the table.
+CREATE INDEX IF NOT EXISTS idx_work_item_creation_request_work_item
+    ON work_item_creation_request (work_item_id) WHERE work_item_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_product_discussion_opened_by_user
+    ON product_discussion (opened_by_user_id) WHERE opened_by_user_id IS NOT NULL;
 
 -- product_repo_mapping (0119): which project board an issue for the product is
 -- tracked on, whether the repository is internal (private to WSO2), and the
@@ -425,6 +432,11 @@ CREATE TABLE IF NOT EXISTS product_discussion_sla_snapshot (
     created_on             timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (snapshot_date, work_item_id)
 );
+
+-- The primary key leads with snapshot_date, so the ON DELETE CASCADE from work_item
+-- needs its own index on work_item_id.
+CREATE INDEX IF NOT EXISTS idx_product_discussion_sla_snapshot_work_item
+    ON product_discussion_sla_snapshot (work_item_id);
 
 -- Not audited: the rows are a derived daily record, rewritten by every snapshot run and
 -- pruned by age; the facts they summarise are audited on their own tables.
