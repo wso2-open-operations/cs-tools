@@ -378,16 +378,19 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 }
 
 // alertDecideRetryDelays are the waits before each retry of a decision that failed for a reason a retry can fix, while
-// the message is still held: a short database or CSM blip then costs no delivery.
-var alertDecideRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+// the message is still held (its lock renewed): 8 attempts, 5 s doubling to 5 min, about ten minutes, so a database or
+// CSM outage of that length uses no delivery. Only then is the message given back.
+var alertDecideRetryDelays = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+	80 * time.Second, 160 * time.Second, 5 * time.Minute}
 
 // decideThenComplete has the processor decide the message's alerts in order, also on a redelivery that stored nothing
 // new, and completes the message only when every decision is done. A decision that keeps failing gives the message
-// back, so the queue delivers it again and the alerts not yet linked are decided then. A shutdown still finishes it.
+// back, so the queue delivers it again and the alerts not yet linked are decided then. A decision in progress finishes
+// on shutdown, but no retry waits for it: the message is given back instead.
 func (c *AlertConsumer) decideThenComplete(ctx context.Context, h *heldAlertMessage, alerts []domain.StoredAlert) {
 	decideCtx := repository.WithSystemIdentity(context.WithoutCancel(ctx))
 	for _, a := range alerts {
-		if err := c.decideWithRetry(decideCtx, h, a); err != nil {
+		if err := c.decideWithRetry(ctx, decideCtx, h, a); err != nil {
 			c.breaker.failed(ctx)
 			slog.ErrorContext(ctx, "alert consumer: deciding an alert failed; the message will be delivered again",
 				"queue", h.queue.Name(), "messageId", h.msg.ID(), "alertId", a.ID, "err", err)
@@ -402,15 +405,17 @@ func (c *AlertConsumer) decideThenComplete(ctx context.Context, h *heldAlertMess
 }
 
 // decideWithRetry decides one alert, retrying after each of alertDecideRetryDelays.
-func (c *AlertConsumer) decideWithRetry(ctx context.Context, h *heldAlertMessage, a domain.StoredAlert) error {
-	err := c.decider.Decide(ctx, a)
+// decideWithRetry decides one alert under decideCtx, retrying after each of alertDecideRetryDelays; a wait ends early
+// when ctx (the consumer's) is done, so a shutdown is not held up by retries.
+func (c *AlertConsumer) decideWithRetry(ctx, decideCtx context.Context, h *heldAlertMessage, a domain.StoredAlert) error {
+	err := c.decider.Decide(decideCtx, a)
 	for _, delay := range alertDecideRetryDelays {
 		if err == nil || !c.sleep(ctx, delay) {
 			return err
 		}
 		slog.WarnContext(ctx, "alert consumer: deciding an alert failed, retrying", "queue", h.queue.Name(), "messageId", h.msg.ID(),
 			"alertId", a.ID, "in", delay, "err", err)
-		err = c.decider.Decide(ctx, a)
+		err = c.decider.Decide(decideCtx, a)
 	}
 	return err
 }
@@ -488,17 +493,13 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) (rows []domain.NewAlert, re
 	return rows, "", ""
 }
 
-// deliveryID is the message's delivery_id as stored: trimmed, cleaned of what PostgreSQL text refuses, and bounded.
-func deliveryID(m AlertQueueMessage) string {
-	return truncateRunes(storableText(strings.TrimSpace(m.DeliveryID())), maxAlertDeliveryID)
-}
-
 // storeKey is what the message's alerts are stored under, in delivery_id, and how a redelivery finds them: the gateway's
-// delivery id, else the queue's own identity for the message, <queue>/<message id>, which a redelivery keeps too. An
-// identity too long for the column (a long Service Bus queue name) is replaced by its SHA-256, never cut, so two
-// messages of one queue can never share a key.
+// delivery id as sent, else the queue's own identity for the message, <queue>/<message id>, which a redelivery keeps
+// too. A gateway id is used only when it is stored unchanged and has no "/"; every queue key has one, so the two can
+// never match. A queue key too long for the column is replaced by its SHA-256, never cut.
 func storeKey(h *heldAlertMessage) string {
-	if id := deliveryID(h.msg); id != "" {
+	if id := strings.TrimSpace(h.msg.DeliveryID()); id != "" && !strings.Contains(id, "/") &&
+		storableText(id) == id && utf8.RuneCountInString(id) <= maxAlertDeliveryID {
 		return id
 	}
 	key := storableText(h.queue.Name() + "/" + h.msg.ID())
@@ -506,7 +507,7 @@ func storeKey(h *heldAlertMessage) string {
 		return key
 	}
 	sum := sha256.Sum256([]byte(key))
-	return "queue-message-sha256:" + hex.EncodeToString(sum[:])
+	return "queue-message-sha256/" + hex.EncodeToString(sum[:])
 }
 
 // settle stops the lock renewal, then completes, abandons or dead-letters the message; a failure is logged, and the

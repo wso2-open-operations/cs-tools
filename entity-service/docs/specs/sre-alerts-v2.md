@@ -39,7 +39,8 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   - a slow create cannot expire the queue lock: the held message's lock (or visibility) is renewed every 20 s until
     it is settled;
   - an incident or database outage does not burn the delivery count: a failed decision is retried while the message
-    is held (1 s, 2 s, 4 s), and after 3 messages in a row fail the breaker pauses every receiver, 1 s doubling to 30 s;
+    is held (8 attempts, 5 s doubling to 5 min, about ten minutes), and after 3 messages in a row fail the breaker
+    pauses every receiver, 1 s doubling to 30 s;
   - a half-failed multi-alert message re-raises nothing: its redelivery finds the stored alerts by `delivery_id`, the
     processor skips those already linked, and a create whose link was lost is found by the alert's own tag.
 
@@ -84,7 +85,8 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - A storm of repeats writes one note per alert on the open incident.
 - A work note commits in the incident service's own transaction: a failure before the link commits writes it again
   on the retry (a duplicate note, never a lost one).
-- A decision that keeps failing for a reason a retry can fix is retried briefly while the message is held, then the
+- A decision that keeps failing for a reason a retry can fix is retried for about ten minutes while the message is
+  held (no delivery is used meanwhile; a shutdown stops the waits), then the
   message is given back; the queue redelivers it until its delivery limit, then dead-letters it. Its alerts stay
   stored and unlinked meanwhile. A decision no retry fixes is logged at ERROR and the message acknowledged: the alert
   stays stored and unlinked, and only that log shows it.

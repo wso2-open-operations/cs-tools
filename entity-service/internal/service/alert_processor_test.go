@@ -146,6 +146,15 @@ func (t fakeFingerprintTx) LinkIncident(_ context.Context, number, incidentID st
 	return nil
 }
 
+func (t fakeFingerprintTx) IncidentHasAlerts(_ context.Context, incidentID string) (bool, error) {
+	for _, id := range t.r.links {
+		if id == incidentID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // fakeIncidentCreator records every create and work note and answers with a fixed id, or err (noteErr for notes).
 type fakeIncidentCreator struct {
 	requests []domain.CreateIncidentRequest
@@ -295,6 +304,24 @@ func TestAlertProcessor_FindsAnIncidentAnEarlierAttemptRaised(t *testing.T) {
 	}
 	if got := repo.links["ALT000000003"]; got != testOpenIncident {
 		t.Fatalf("alert linked to %q, want the incident the earlier attempt raised", got)
+	}
+}
+
+// Two alerts of one fingerprint in one message share its arrival, so its tag: the second finds the incident the first
+// raised, which already has an alert, and joins it as a repeat with a note.
+func TestAlertProcessor_ASecondAlertOfTheMessageJoinsAsARepeat(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.byCorrelation["[fp:"+model.Fingerprint(firingAlert)[:12]+":1795593600123]"] = testOpenIncident
+	repo.openByPrefix[firingPrefix] = testOpenIncident
+	repo.links["ALT000000008"] = testOpenIncident
+	p := newTestProcessor(true, repo, creator)
+
+	if err := decide(t, p, "ALT000000009", firingAlert); err != nil {
+		t.Fatalf("Decide = %v, want nil", err)
+	}
+
+	if repo.links["ALT000000009"] != testOpenIncident || len(creator.notes) != 1 || !strings.HasPrefix(*creator.notes[0].WorkNotes, "Duplicate alert received.") {
+		t.Fatalf("links %v, notes %+v; want the second alert attached with a duplicate note", repo.links, creator.notes)
 	}
 }
 

@@ -457,13 +457,15 @@ from `routes.go` after the incident service is fully built, and stopped first in
   in the same goroutine (`decideThenComplete`, `AlertDecider`): there is no Event Hub between them. The message is
   completed only after its alerts commit **and** are decided; a crash, a database outage or a decision that keeps
   failing leaves it to be delivered again. A decision that fails for a reason a retry can fix is retried while the
-  message is held (1 s, 2 s, 4 s, `alertDecideRetryDelays`), then the message is given back. The gateway's `delivery_id` message property (its id for the request:
-  `azure-apim:<request id>` from the Azure gateway, the same request id as the message id; trimmed, cleaned like other
-  text and cut to 255 characters, `deliveryID`) is stored on every alert of the message, and is how a redelivery is
-  recognised: `StoreAlerts` takes a transaction lock on it and, when the delivery id already has alerts, stores
-  nothing and returns them, so the redelivery decides them again (the processor skips those already linked). A message without one is stored under the
-  queue's own identity for it, `<queue>/<message id>` (`storeKey`; its SHA-256 when too long for the column), which its
-  redeliveries keep too. Deciding does
+  message is held (`alertDecideRetryDelays`: 8 attempts, 5 s doubling to 5 min, about ten minutes, its lock renewed,
+  so an outage that long uses no delivery; a shutdown ends the waits), then the message is given back. The gateway's `delivery_id` message property (its id for the request:
+  `azure-apim:<request id>` from the Azure gateway, the same request id as the message id) is stored on every alert of
+  the message, and is how a redelivery is recognised: `StoreAlerts` takes a transaction lock on it and, when the
+  delivery id already has alerts, stores nothing and returns them, so the redelivery decides them again (the processor
+  skips those already linked). It is used only as sent: one that is empty, longer than 255 characters, would be cleaned
+  (NUL, invalid UTF-8) or has a `/` gives way to the queue's own identity for the message, `<queue>/<message id>`
+  (`storeKey`; `queue-message-sha256/<hex>` when too long for the column), which its redeliveries keep too. Every queue
+  key has a `/` and no gateway key does, so the two never match. Deciding does
   not share the store's 30 s deadline: each decision has its own 60 s timeout. After 3 messages in a row whose
   store or decisions failed the breaker (`alertDecideBreaker`) pauses every receiver, 1 s doubling to 30 s, so a database or
   CSM outage keeps messages in the queues instead of using up their delivery count; a message decided in full closes it. A failed store is retried while the message is held (0.5 s, 1 s, 2 s, `alertStoreRetryDelays`), so a
@@ -504,7 +506,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   `/operations/alerts/<id>` when that is unset (it opens from the portal's own incident page) — except under
   `DATA_SOURCE=postgres-servicenow-dual-write`, where the note is mirrored to ServiceNow and an unset URL leaves the
   id as text (`RelativeAlertLinks`). Before anything else, a create of this alert that reached CSM on an earlier
-  attempt is found by the alert's own tag and linked, so it is never noted as a repeat of itself. A note that fails for a
+  attempt is found by the alert's own tag and linked, so it is never noted as a repeat of itself; the alerts of one
+  message share that tag, so an incident that already has an alert linked counts as another alert's (`IncidentHasAlerts`). A note that fails for a
   reason a retry can fix rolls the attach back; a note the incident refuses (gone, invalid) is dropped and the alert
   stays attached. `hybrid` logs `WOULD_CREATE` / `WOULD_ATTACH` / `WOULD_RELATE` / `WOULD_IGNORE` ("alert shadowed")
   and raises, notes and links nothing. An error a retry can fix (the database or CSM unreachable) is returned to the

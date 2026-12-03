@@ -173,10 +173,17 @@ func (p *AlertProcessor) decide(ctx context.Context, tx repository.AlertFingerpr
 	tag := alertCorrelationTag(fingerprint, stored.ReceivedOn)
 	if p.cfg.Live {
 		// A create of this alert whose link was lost (a crash, a failed commit after CSM committed) is found first, by the
-		// alert's own tag, so the retry links it as it was raised instead of noting it as a repeat of itself.
+		// alert's own tag, so the retry links it as it was raised instead of noting it as a repeat of itself. The tag is
+		// shared by the alerts of one message, so an incident that already has an alert linked was raised by another one.
 		ownID, own, err := tx.IncidentByCorrelationID(ctx, tag)
 		if err != nil {
 			return err
+		}
+		if own {
+			if own, err = tx.IncidentHasAlerts(ctx, ownID); err != nil {
+				return err
+			}
+			own = !own
 		}
 		if own {
 			if err := tx.LinkIncident(ctx, id, ownID); err != nil {

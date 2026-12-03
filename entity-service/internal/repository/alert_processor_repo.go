@@ -54,6 +54,8 @@ type AlertFingerprintTx interface {
 	IncidentByCorrelationID(ctx context.Context, correlationID string) (string, bool, error)
 	// LinkIncident links alert number to the incident it raised or joined.
 	LinkIncident(ctx context.Context, number, incidentID string) error
+	// IncidentHasAlerts reports whether any alert is linked to the incident.
+	IncidentHasAlerts(ctx context.Context, incidentID string) (bool, error)
 }
 
 // alertToDecideQuery locks the alert row, so a second decision of it waits and then sees the incident it was linked to.
@@ -92,6 +94,9 @@ WHERE coalesce(unique_identifier, '') = $1 AND coalesce(metric_name, '') = $2 AN
 const incidentByCorrelationIDQuery = `SELECT id::text FROM incident WHERE correlation_id = $1 ORDER BY id LIMIT 1`
 
 const linkAlertIncidentQuery = `UPDATE alert SET incident_id = $2::uuid WHERE number = $1`
+
+// incidentHasAlertsQuery reads alert_incident_id_idx (migration 0306).
+const incidentHasAlertsQuery = `SELECT EXISTS (SELECT 1 FROM alert WHERE incident_id = $1::uuid)`
 
 const serviceIDByNameQuery = `SELECT id::text FROM service WHERE LOWER(name) = LOWER($1) ORDER BY created_on DESC, id LIMIT 1`
 
@@ -202,6 +207,14 @@ func (t alertFingerprintTx) LinkIncident(ctx context.Context, number, incidentID
 		return fmt.Errorf("link alert %s to its incident: no such alert", number)
 	}
 	return nil
+}
+
+func (t alertFingerprintTx) IncidentHasAlerts(ctx context.Context, incidentID string) (bool, error) {
+	var found bool
+	if err := t.tx.QueryRow(ctx, incidentHasAlertsQuery, incidentID).Scan(&found); err != nil {
+		return false, fmt.Errorf("find the alerts of incident %s: %w", incidentID, err)
+	}
+	return found, nil
 }
 
 // escapeLike escapes LIKE's wildcards and its escape character, so prefix matches literally.

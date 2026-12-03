@@ -278,16 +278,18 @@ func TestAlertConsumer_StoresTheDeliveryIDOnEveryAlert(t *testing.T) {
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m1", source: "prometheus", body: []byte(`{"alerts":[]}`),
 		deliveryID: " azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0 "})
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m2", source: "prometheus", body: []byte(`{"alerts":[]}`), deliveryID: "azure-apim:r2\x00"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m5", source: "prometheus", body: []byte(`{"alerts":[]}`), deliveryID: "priority-queue/m1"})
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m3", source: "prometheus", body: []byte(`{"alerts":[]}`),
 		deliveryID: strings.Repeat("d", maxAlertDeliveryID+10)})
 	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m4", source: "prometheus", body: []byte(`{"alerts":[]}`)})
 
-	if len(store.inserts) != 4 {
+	if len(store.inserts) != 5 {
 		t.Fatalf("inserts = %d, want one per message", len(store.inserts))
 	}
-	// A message the gateway gave no delivery id is stored under the queue's own identity for it, which a redelivery keeps.
-	for i, want := range []string{"azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0", "azure-apim:r2",
-		strings.Repeat("d", maxAlertDeliveryID), "priority-queue/m4"} {
+	// A gateway id is used only as sent: one that would be cleaned or cut, or that has a "/" (so could match a queue key),
+	// falls back to the queue's own identity for the message, as does a message with none.
+	for i, want := range []string{"azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0", "priority-queue/m2",
+		"priority-queue/m5", "priority-queue/m3", "priority-queue/m4"} {
 		if store.deliveryIDs[i] != want {
 			t.Errorf("message %d stored under delivery id %q, want %q", i+1, store.deliveryIDs[i], want)
 		}
@@ -363,7 +365,7 @@ func TestStoreKey_HashesAQueueIdentityTooLongForTheColumn(t *testing.T) {
 	c := newTestConsumer(&fakeAlertStore{}, nil, nil, 1)
 	one := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m1"}))
 	two := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m2"}))
-	if one == two || utf8.RuneCountInString(one) > maxAlertDeliveryID || !strings.HasPrefix(one, "queue-message-sha256:") {
+	if one == two || utf8.RuneCountInString(one) > maxAlertDeliveryID || !strings.HasPrefix(one, "queue-message-sha256/") {
 		t.Fatalf("keys %q and %q; want two different hashed keys within %d characters", one, two, maxAlertDeliveryID)
 	}
 	if again := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m1"})); again != one {
@@ -592,6 +594,22 @@ func TestAlertConsumer_AFailedDecisionGivesTheMessageBack(t *testing.T) {
 	}
 	if d := c.breaker.pause(); d != 0 {
 		t.Fatalf("pause after one failed message = %s, want none below the threshold", d)
+	}
+}
+
+// On shutdown no retry waits: the decision in progress finishes, then the message is given back for redelivery.
+func TestAlertConsumer_AShutdownStopsTheDecisionRetries(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{failAll: true}, nil, nil, 1)
+	slept := noSleep(c)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := c.hold(ctx, q, domain.AlertTierPriority, fakeQueueMessage{id: "m14", source: "prometheus"})
+	cancel()
+
+	c.handle(ctx, h)
+
+	if _, abandoned, _ := q.snapshot(); !slices.Equal(abandoned, []string{"m14"}) || len(decider.ids()) != 1 || len(*slept) != 1 {
+		t.Fatalf("abandoned %v, decided %v, waits %v; want one attempt, no further wait, and m14 given back", abandoned, decider.ids(), *slept)
 	}
 }
 

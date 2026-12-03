@@ -16,7 +16,7 @@
 
 -- Takes the alert table back to the alert itself: its number, tier, fields, raw body, arrival, incident and the gateway's
 -- delivery_id. The pipeline keeps no state on the row any more: a message that cannot be read is dead-lettered, a
--- redelivered message is recognised by its delivery_id, alert.created is published before the queue message is completed,
+-- redelivered message is recognised by its delivery_id, the alerts are decided before the queue message is completed,
 -- and the processor links the alert to its incident (incident_id) or leaves it unlinked. assignment_group goes too.
 -- Stop the alert consumer and processor (ALERTING_VERSION=v1) before running this and start the new build after it.
 -- The old build keeps work only on the row: an undecided alert waiting for its retry, or an attached alert waiting for
@@ -109,7 +109,7 @@ ALTER TABLE alert
     ALTER COLUMN environment DROP NOT NULL,
     ALTER COLUMN unique_identifier DROP NOT NULL;
 
--- A redelivered message is found by its delivery_id, so its alerts are published again instead of stored twice.
+-- A redelivered message is found by its delivery_id, so its alerts are decided again instead of stored twice.
 CREATE INDEX IF NOT EXISTS alert_delivery_id_idx ON alert (delivery_id) WHERE delivery_id IS NOT NULL;
 -- Is there a resolving alert of the same fingerprint received after this firing one? The fingerprint is its source,
 -- service, metric name, environment and unique identifier, an empty one as NULL; the two most selective lead.

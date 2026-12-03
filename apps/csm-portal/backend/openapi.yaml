@@ -24315,10 +24315,6 @@ components:
               type: string
               nullable: true
               description: Null when the source sent none.
-            assignmentGroup:
-              type: string
-              nullable: true
-              description: Null when the source sent none.
             defaultedFields:
               type: array
               description: The fields the payload did not carry and the default the source's transform used for each, in the order filled; empty when the payload carried them all.
@@ -24334,7 +24330,7 @@ components:
             rawBody:
               type: string
               nullable: true
-              description: The source's request body as text; only the first alert of a message keeps it.
+              description: The source's request body as text; every alert of a message keeps it.
     SearchSreAlertsResponse:
       type: object
       properties:
