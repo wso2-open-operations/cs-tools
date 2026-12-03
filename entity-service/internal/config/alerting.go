@@ -86,8 +86,9 @@ type AlertingConfig struct {
 	// AlertProcessorCallerID is the "user" UUID alert-born incidents are raised by (ALERT_PROCESSOR_CALLER_ID);
 	// required for v2.
 	AlertProcessorCallerID string
-	// AlertProcessorMaxIncidentAge is how old an open incident may be and still take a new alert of its fingerprint
-	// (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 10m, 0 = no limit): one incident per fingerprint for this window.
+	// AlertProcessorMaxIncidentAge is how old an open incident may be and still take a new firing alert of its
+	// fingerprint (ALERT_PROCESSOR_MAX_INCIDENT_AGE, default 10m, 0 = no limit): one incident per fingerprint for this
+	// window. A resolving alert reaches the open incident whatever its age.
 	AlertProcessorMaxIncidentAge time.Duration
 	// AlertRelatedIncidentWindow is how long after an incident of a fingerprint was resolved (or closed) a firing
 	// alert of it opens a new incident linked to it as its parent (ALERT_RELATED_INCIDENT_WINDOW, default 2m, 0 = no

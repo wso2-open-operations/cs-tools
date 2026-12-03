@@ -723,6 +723,7 @@ func (h *alertE2E) gatewayDeliveryID(t *testing.T) {
 	token := h.token("e6")
 	deliveryID := "e2e:" + token
 	body := h.sample(t, "prometheus", false, token)
+	deadLettered := h.deadLettered(t)
 	first := h.sendAs(t, e2eCloudServiceBus, e2eTierPriority, "prometheus", token, body, deliveryID)
 	h.sendAs(t, e2eCloudServiceBus, e2eTierStandard, "prometheus", token, body, deliveryID)
 	h.sendAs(t, e2eCloudSQS, e2eTierPriority, "prometheus", token, body, deliveryID)
@@ -732,6 +733,8 @@ func (h *alertE2E) gatewayDeliveryID(t *testing.T) {
 		t.Fatalf("rows = %+v, want one alert linked to an incident", rows)
 	}
 	h.checkQueuesEmpty(t)
+	// An empty queue is not a completed delivery: a duplicate could have ended in a dead-letter queue instead.
+	h.checkNothingDeadLettered(t, deadLettered)
 	// Counted by the sample's service (the token), not the delivery id, so a copy stored under another key is counted too.
 	var stored, incidents int
 	if err := h.db.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT incident_id) FROM alert WHERE service = $1`,

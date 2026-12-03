@@ -177,3 +177,5 @@ failure class turns up during review that isn't on this list, add it here in the
       fresh database (phase 2 runs after every 4-digit file, so it finds only the new name) and re-makes anything keyed
       by the table's name, such as its `audit_config` exclusion; moving the alert pipeline off `sre_alert` needed both
       (100029_sre_alert_rls was removed, and 0315 excludes `alert` from the audit log).
+- [ ] A limit on what a new alert may join (the open-incident age cap) applies to firing alerts only: a resolving alert
+      raises nothing, so a capped lookup drops it and leaves an incident older than the cap with no recovery note.

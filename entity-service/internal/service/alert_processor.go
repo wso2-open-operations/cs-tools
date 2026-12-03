@@ -47,7 +47,8 @@ type AlertProcessorConfig struct {
 	CallerID string
 	// DefaultServiceID is the service an incident gets when its alert names no service, or one CSM does not have.
 	DefaultServiceID string
-	// MaxIncidentAge is how old an open incident may be and still take new alerts of its fingerprint; 0 is no limit.
+	// MaxIncidentAge is how old an open incident may be and still take new firing alerts of its fingerprint; 0 is no
+	// limit. A resolving alert reaches the open incident whatever its age.
 	MaxIncidentAge time.Duration
 	// RelatedIncidentWindow is how long after an incident of the fingerprint was resolved a firing alert opens a new
 	// incident linked to it (parent_incident_id) instead of one with no link; 0 links nothing.
@@ -128,7 +129,8 @@ func isPermanentAlertError(err error) bool {
 
 // process decides one alert under its fingerprint's lock, holding its row, so it is decided once. The decision, in order:
 //  1. an open incident of the fingerprint (by correlation tag, so alert-core's open incidents count too) takes the alert
-//     (ATTACHED), with a Duplicate or OK work note of its own;
+//     (ATTACHED), with a Duplicate or OK work note of its own; for a firing alert the incident must be within
+//     MaxIncidentAge, while a resolving alert reaches it at any age, so an incident is never left without its recovery;
 //  2. a resolving alert (OK, Clear) with no open incident raises nothing (IGNORED);
 //  3. a firing alert that a resolving alert received after it already cleared raises nothing (IGNORED): the resolve
 //     was decided first;
@@ -193,7 +195,12 @@ func (p *AlertProcessor) decide(ctx context.Context, tx repository.AlertFingerpr
 			return nil
 		}
 	}
-	openID, open, err := tx.OpenIncidentByTagPrefix(ctx, prefix, p.cfg.MaxIncidentAge)
+	// The age cap keeps a new outage from joining an old incident; a resolve raises nothing, so it ignores the cap.
+	maxAge := p.cfg.MaxIncidentAge
+	if alertIsResolving(level) {
+		maxAge = 0
+	}
+	openID, open, err := tx.OpenIncidentByTagPrefix(ctx, prefix, maxAge)
 	if err != nil {
 		return err
 	}
