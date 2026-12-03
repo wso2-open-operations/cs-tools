@@ -473,3 +473,53 @@ func TestBillingClient_DoesNotFollowRedirects(t *testing.T) {
 		t.Fatal("the token was sent to the redirect target")
 	}
 }
+
+// A region with no client of its own uses the CSM_PORTAL app the backend holds
+// for the Directory API; one that sets either half uses only its own.
+func TestRegionBillingConfigSharedClient(t *testing.T) {
+	base := map[string]string{
+		"WSO2_CLOUD_US_BILLING_BASE_URL": "https://x/admin/api/v1", "WSO2_CLOUD_US_TOKEN_URL": "https://x/token",
+	}
+	with := func(extra map[string]string) func(string) string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return envOf(m)
+	}
+
+	cfg, err := regionBillingConfig(with(map[string]string{
+		"CLOUD_API_CLIENT_ID": " CSM_PORTAL ", "CLOUD_API_CLIENT_SECRET": "shared",
+	}), "us")
+	if err != nil || cfg.ClientID != "CSM_PORTAL" || cfg.ClientSecret != "shared" {
+		t.Errorf("shared client: %+v, %v", cfg, err)
+	}
+
+	cfg, err = regionBillingConfig(with(map[string]string{
+		"WSO2_CLOUD_US_CLIENT_ID": "own", "WSO2_CLOUD_US_CLIENT_SECRET": "own-secret",
+		"CLOUD_API_CLIENT_ID": "CSM_PORTAL", "CLOUD_API_CLIENT_SECRET": "shared",
+	}), "us")
+	if err != nil || cfg.ClientID != "own" || cfg.ClientSecret != "own-secret" {
+		t.Errorf("region's own client: %+v, %v", cfg, err)
+	}
+
+	// Half a client of its own is never completed from the shared app.
+	_, err = regionBillingConfig(with(map[string]string{
+		"WSO2_CLOUD_US_CLIENT_ID": "own",
+		"CLOUD_API_CLIENT_ID":     "CSM_PORTAL", "CLOUD_API_CLIENT_SECRET": "shared",
+	}), "us")
+	if err == nil || !strings.Contains(err.Error(), "WSO2_CLOUD_US_CLIENT_SECRET") || strings.Contains(err.Error(), "CLOUD_API_") {
+		t.Errorf("half a client: %v", err)
+	}
+
+	_, err = regionBillingConfig(with(map[string]string{"CLOUD_API_CLIENT_ID": "CSM_PORTAL"}), "us")
+	if err == nil || !strings.Contains(err.Error(), "CLOUD_API_CLIENT_SECRET") {
+		t.Errorf("shared client without its secret: %v", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "shared") {
+		t.Errorf("the error quotes a value: %v", err)
+	}
+}

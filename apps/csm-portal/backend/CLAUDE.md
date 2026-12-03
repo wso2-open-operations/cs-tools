@@ -658,7 +658,10 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   Stage have one region, production has us and eu), and there is no API that says which region an org is in.
   `WSO2_CLOUD_REGIONS` lists this deployment's regions (`us`, `eu`); each region needs
   `WSO2_CLOUD_<REGION>_BILLING_BASE_URL`, `_TOKEN_URL`, `_CLIENT_ID`, `_CLIENT_SECRET` (`_SCOPES`, default
-  `DefaultBillingScopes`, and `_TOKEN_RESOURCE`, default `urn:wso2:cloud:billing`, optional). Both URLs must be https (plain http only for
+  `DefaultBillingScopes`, and `_TOKEN_RESOURCE`, default `urn:wso2:cloud:billing`, optional). A region that sets
+  neither `_CLIENT_ID` nor `_CLIENT_SECRET` uses `CLOUD_API_CLIENT_ID` / `CLOUD_API_CLIENT_SECRET`, the `CSM_PORTAL`
+  app this backend already holds for PLG's Directory API, so each environment keeps one copy of the secret; a region
+  that sets either half uses only its own (never one half of each). Both URLs must be https (plain http only for
   a loopback host), since the secret and the token go to them. Every upgrade names its `region` (picked in
   the form, prefilled from the org's Salesforce record); `CreateRequest` refuses one this deployment does not
   reach, and the applier (`regionalBilling`) sends the upgrade to that region's client. A request with no

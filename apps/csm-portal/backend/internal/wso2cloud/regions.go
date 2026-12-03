@@ -108,8 +108,19 @@ func parseRegions(raw string) ([]string, error) {
 	return regions, nil
 }
 
+// The CSM_PORTAL app's credentials as the portal backend already holds them,
+// for the WSO2 Cloud Directory API (PLG's reveal). A region with no client of
+// its own uses them, so each environment keeps one copy of the secret.
+const (
+	sharedCloudClientIDEnv     = "CLOUD_API_CLIENT_ID"
+	sharedCloudClientSecretEnv = "CLOUD_API_CLIENT_SECRET"
+)
+
 // regionBillingConfig reads one region's billing settings,
-// WSO2_CLOUD_<REGION>_BILLING_BASE_URL and the rest.
+// WSO2_CLOUD_<REGION>_BILLING_BASE_URL and the rest. The client id and secret
+// are the region's own when it sets either, else CLOUD_API_CLIENT_ID and
+// CLOUD_API_CLIENT_SECRET; they are never mixed, as an id and a secret of two
+// apps never get a token.
 func regionBillingConfig(getenv func(string) string, region string) (BillingConfig, error) {
 	prefix := "WSO2_CLOUD_" + strings.ToUpper(region) + "_"
 	get := func(name string) string { return strings.TrimSpace(getenv(prefix + name)) }
@@ -121,13 +132,29 @@ func regionBillingConfig(getenv func(string) string, region string) (BillingConf
 		Scopes:       strings.Fields(strings.ReplaceAll(getenv(prefix+"SCOPES"), ",", " ")),
 		Resource:     get("TOKEN_RESOURCE"),
 	}
+	ownClient := cfg.ClientID != "" || cfg.ClientSecret != ""
+	if !ownClient {
+		cfg.ClientID = strings.TrimSpace(getenv(sharedCloudClientIDEnv))
+		cfg.ClientSecret = strings.TrimSpace(getenv(sharedCloudClientSecretEnv))
+	}
 	var missing []string
 	for _, f := range []struct{ name, value string }{
-		{"BILLING_BASE_URL", cfg.BaseURL}, {"TOKEN_URL", cfg.TokenURL}, {"CLIENT_ID", cfg.ClientID}, {"CLIENT_SECRET", cfg.ClientSecret},
+		{prefix + "BILLING_BASE_URL", cfg.BaseURL}, {prefix + "TOKEN_URL", cfg.TokenURL},
 	} {
 		if f.value == "" {
-			missing = append(missing, prefix+f.name)
+			missing = append(missing, f.name)
 		}
+	}
+	switch {
+	case ownClient:
+		for _, f := range []struct{ name, value string }{{"CLIENT_ID", cfg.ClientID}, {"CLIENT_SECRET", cfg.ClientSecret}} {
+			if f.value == "" {
+				missing = append(missing, prefix+f.name)
+			}
+		}
+	case cfg.ClientID == "" || cfg.ClientSecret == "":
+		missing = append(missing, fmt.Sprintf("%sCLIENT_ID and %sCLIENT_SECRET (or %s and %s)",
+			prefix, prefix, sharedCloudClientIDEnv, sharedCloudClientSecretEnv))
 	}
 	if len(missing) > 0 {
 		return BillingConfig{}, fmt.Errorf("WSO2_CLOUD_APPLY_MODE=%s needs %s", ModeBillingAPI, strings.Join(missing, ", "))

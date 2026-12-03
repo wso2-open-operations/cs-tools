@@ -141,8 +141,10 @@ const (
 // billing_api needs WSO2_CLOUD_REGIONS, the regions this deployment has (us
 // on Dev and Stage, us,eu in production), and for each region
 // WSO2_CLOUD_<REGION>_BILLING_BASE_URL, _TOKEN_URL, _CLIENT_ID and
-// _CLIENT_SECRET (_SCOPES and _TOKEN_AUDIENCE are optional), since every
-// region has its own client. Any other mode, or billing_api with a setting
+// _CLIENT_SECRET (_SCOPES and _TOKEN_RESOURCE are optional). A region that
+// sets no client id or secret of its own uses CLOUD_API_CLIENT_ID and
+// CLOUD_API_CLIENT_SECRET, the CSM_PORTAL app the backend already holds for the
+// Directory API. Any other mode, or billing_api with a setting
 // missing, is an error, so a typo fails startup instead of quietly refusing
 // (or allowing) approvals.
 func FromEnv(getenv func(string) string) (Connection, error) {
