@@ -112,17 +112,18 @@ func TestAlertRepositoryIntegration_RedeliveredMessageStoresNothingNew(t *testin
 	if err != nil || !stored {
 		t.Fatalf("StoreAlerts = %v, stored %v", err, stored)
 	}
-	again, stored, err := repo.StoreAlerts(ctx, "it-alert-10", []domain.NewAlert{integrationAlert("it-alert-10", "cpu"), integrationAlert("it-alert-10", "mem")})
+	// The redelivery carries different alerts: what comes back is what the first delivery stored, not the retry's input.
+	again, stored, err := repo.StoreAlerts(ctx, "it-alert-10", []domain.NewAlert{integrationAlert("it-alert-10", "disk"), integrationAlert("it-alert-10", "net")})
 	if err != nil || stored || len(again) != 2 {
 		t.Fatalf("redelivery = %d alerts, stored %v, %v; want the 2 stored alerts back and nothing new", len(again), stored, err)
 	}
-	for i := range again {
+	for i, wantMetric := range []string{"cpu", "mem"} {
 		var a map[string]any
 		if err := json.Unmarshal(again[i].Alert, &a); err != nil {
 			t.Fatal(err)
 		}
-		if again[i].ID != first[i].ID || string(again[i].RawBody) != `{"status":"firing"}` || again[i].DeliveryID != "it-alert-10" || a["metric_name"] == nil {
-			t.Fatalf("redelivered alert %d = %+v (%v), want the stored one: %+v", i, again[i], a, first[i])
+		if again[i].ID != first[i].ID || a["metric_name"] != wantMetric || string(again[i].RawBody) != `{"status":"firing"}` || again[i].DeliveryID != "it-alert-10" {
+			t.Fatalf("redelivered alert %d = %+v (%v), want the stored %s alert %s", i, again[i], a, wantMetric, first[i].ID)
 		}
 	}
 	var n int

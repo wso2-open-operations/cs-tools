@@ -54,8 +54,11 @@ type AlertProcessorConfig struct {
 	// incident linked to it (parent_incident_id) instead of one with no link; 0 links nothing.
 	RelatedIncidentWindow time.Duration
 	// PortalBaseURL is the CSM portal's address (CSM_PORTAL_BASE_URL); the work notes link each alert id to its page
-	// there. Empty links it by the portal path alone, which opens it from the portal's own incident page.
+	// there. Empty links it by the portal path alone when RelativeAlertLinks, else leaves it as text.
 	PortalBaseURL string
+	// RelativeAlertLinks lets a note link an alert by its portal path when PortalBaseURL is empty. Set it only when the
+	// notes are read in the portal alone: a note mirrored to ServiceNow (dual-write) would resolve the path there.
+	RelativeAlertLinks bool
 }
 
 // alertProcessorActor is the created_by of the incidents the processor raises.
@@ -141,7 +144,9 @@ func isPermanentAlertError(err error) bool {
 //  3. a firing alert that a resolving alert received after it already cleared raises nothing (IGNORED): the resolve
 //     was decided first;
 //  4. otherwise an incident is raised: linked to the fingerprint's incident resolved within the related incident window
-//     (RELATED), else with no link (CREATED). A create that already reached CSM on an earlier attempt is found by its tag.
+//     (RELATED), else with no link (CREATED).
+//
+// Before all of these, a create of this alert that already reached CSM on an earlier attempt is found by its tag and linked.
 //
 // In hybrid (not Live) the same decision is only logged, as a shadow decision, and nothing is raised, noted or linked.
 func (p *AlertProcessor) process(ctx context.Context, id string, payload json.RawMessage) error {
@@ -179,6 +184,22 @@ func (p *AlertProcessor) process(ctx context.Context, id string, payload json.Ra
 func (p *AlertProcessor) decide(ctx context.Context, tx repository.AlertFingerprintTx, id string, stored domain.AlertToDecide,
 	alert model.Alert, fingerprint string, level int) error {
 	prefix := alertTagPrefix(fingerprint)
+	tag := alertCorrelationTag(fingerprint, stored.ReceivedOn)
+	if p.cfg.Live {
+		// A create of this alert whose link was lost (a crash, a failed commit after CSM committed) is found first, by the
+		// alert's own tag, so the retry links it as it was raised instead of noting it as a repeat of itself.
+		ownID, own, err := tx.IncidentByCorrelationID(ctx, tag)
+		if err != nil {
+			return err
+		}
+		if own {
+			if err := tx.LinkIncident(ctx, id, ownID); err != nil {
+				return err
+			}
+			logDecision(ctx, id, stored.Tier, domain.AlertDecisionCreated, ownID)
+			return nil
+		}
+	}
 	openID, open, err := tx.OpenIncidentByTagPrefix(ctx, prefix, p.cfg.MaxIncidentAge)
 	if err != nil {
 		return err
@@ -233,16 +254,10 @@ func (p *AlertProcessor) decide(ctx context.Context, tx repository.AlertFingerpr
 		return nil
 	}
 
-	tag := alertCorrelationTag(fingerprint, stored.ReceivedOn)
-	// A create whose result was lost (a crash, a timeout after CSM committed) is found here instead of raised twice.
-	incidentID, found, err := tx.IncidentByCorrelationID(ctx, tag)
+	// A create whose result was lost was found by its tag above, so nothing was raised for this alert yet.
+	incidentID, err := p.createIncident(ctx, id, stored.Tier, alert, level, tag, parentID)
 	if err != nil {
 		return err
-	}
-	if !found {
-		if incidentID, err = p.createIncident(ctx, id, stored.Tier, alert, level, tag, parentID); err != nil {
-			return err
-		}
 	}
 	if err := tx.LinkIncident(ctx, id, incidentID); err != nil {
 		return err
@@ -264,7 +279,7 @@ func logShadowDecision(ctx context.Context, id, shadowDecision, incidentID strin
 // "OK alert received." for a resolving one. A note the incident will never take (invalid, or the incident is gone) is
 // logged and dropped; any other failure is returned, so the attach is rolled back and retried.
 func (p *AlertProcessor) writeRepeatNote(ctx context.Context, id string, alert model.Alert, level int, incidentID string) error {
-	note := alertRepeatNote(p.cfg.PortalBaseURL, id, alert, alertIsResolving(level))
+	note := alertRepeatNote(p.alertLinks(), id, alert, alertIsResolving(level))
 	noteCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: alertProcessorActor})
 	_, err := p.incidents.UpdateIncident(noteCtx, domain.UpdateIncidentRequest{ID: incidentID, WorkNotes: &note})
 	if err == nil {
@@ -275,6 +290,11 @@ func (p *AlertProcessor) writeRepeatNote(ctx context.Context, id string, alert m
 		return nil
 	}
 	return fmt.Errorf("write the work note of alert %s: %w", id, err)
+}
+
+// alertLinks is how the work notes link an alert id to its portal page.
+func (p *AlertProcessor) alertLinks() alertLinks {
+	return alertLinks{baseURL: p.cfg.PortalBaseURL, relative: p.cfg.RelativeAlertLinks}
 }
 
 // isPermanentNoteError reports a note the incident will never take: invalid, or the incident is gone.
@@ -293,7 +313,7 @@ func (p *AlertProcessor) createIncident(ctx context.Context, id string, tier dom
 		return "", err
 	}
 	impact, urgency := alertImpactUrgency(level)
-	note := alertCreationNote(p.cfg.PortalBaseURL, id, alert, parentID)
+	note := alertCreationNote(p.alertLinks(), id, alert, parentID)
 	req := domain.CreateIncidentRequest{
 		CallerID:      p.cfg.CallerID,
 		Category:      alertIncidentCategory(alert.Category),

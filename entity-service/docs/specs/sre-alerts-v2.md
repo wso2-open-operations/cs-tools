@@ -98,7 +98,9 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   on the retry (a duplicate note, never a lost one).
 - A decision that keeps failing is retried in place for about ten minutes (8 attempts, 5 s doubling to 5 min), which
   holds the later alerts of its partition; then the event is dropped and the alert stays unlinked, with an ERROR log.
-- A message without a `delivery_id` is stored again on each redelivery.
+- A message without a `delivery_id` is recognised on redelivery by its queue and message id instead, so the same
+  message resent by the gateway as a new queue message is stored twice.
+- In dual-write, a work note is mirrored to ServiceNow, so its alert id is a link only when `CSM_PORTAL_BASE_URL` is set.
 - A graceful stop takes about 12 s (queue long polls, the consumers leaving their group). A platform that kills the
   process sooner leaves its `alert.created` consumers in the group, and the next start waits about a minute for their
   sessions to expire before deciding anything. Seen locally with a 10 s stop timeout.

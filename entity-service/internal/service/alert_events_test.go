@@ -156,6 +156,25 @@ func TestAlertEventValue_StaysUnderTheEventHubLimit(t *testing.T) {
 	}
 }
 
+// A body whose every byte escapes to six (control bytes) can need cutting to nothing; the alert is still published,
+// with an empty raw payload, the whole body staying in raw_body.
+func TestAlertEventValue_CutsTheRawPayloadToNothingRatherThanDropTheAlert(t *testing.T) {
+	a := toPublish("ALT000000003")
+	a.RawBody = []byte(strings.Repeat("\x01", 200*1024))
+	value, _, err := alertEventValue(a)
+	if err != nil || len(value) > maxAlertEventBytes {
+		t.Fatalf("event of %d bytes (%v); want it published within %d", len(value), err, maxAlertEventBytes)
+	}
+	var env events.Envelope
+	var got model.Alert
+	if err := json.Unmarshal(value, &env); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(env.Payload, &got); err != nil || got.MetricName != "cpu" || !strings.HasPrefix(string(a.RawBody), got.RawPayload) {
+		t.Fatalf("payload %+v (%v), want the alert with a prefix of its raw body", got, err)
+	}
+}
+
 // alert.created carries the stored delivery_id in its payload, and leaves the key out when the alert has none.
 func TestAlertEventValue_CarriesTheDeliveryID(t *testing.T) {
 	payload := func(t *testing.T, a domain.AlertToPublish) map[string]any {

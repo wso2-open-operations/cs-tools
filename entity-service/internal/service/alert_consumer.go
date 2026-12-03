@@ -76,8 +76,8 @@ const maxAlertDeliveryID = 255
 // AlertConsumer receives SRE alerts from the priority and standard queues of every cloud, turns each message into
 // canonical alerts with its source's transform, stores them in the alert table, publishes alert.created for them, and
 // only then completes the message: a queue message is acknowledged once its alerts are both committed and published, so
-// a crash or a failed publish leaves it to be delivered again, and the redelivery (recognised by its delivery id)
-// publishes the stored alerts again instead of storing them twice. A message it cannot read is dead-lettered with the
+// a crash or a failed publish leaves it to be delivered again, and the redelivery (recognised by its delivery id, or
+// its queue message id when the gateway set none) publishes the stored alerts again instead of storing them twice. A message it cannot read is dead-lettered with the
 // reason. A free worker always takes a waiting priority message before a standard one. When publishing keeps failing,
 // the receivers pause (alertPublishBreaker), so an Event Hub outage does not use up the queues' delivery counts.
 type AlertConsumer struct {
@@ -350,7 +350,7 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 	defer cancel()
 	alerts, err := c.storeWithRetry(storeCtx, h, rows)
 	if err == nil {
-		c.publishThenComplete(ctx, storeCtx, h, alerts)
+		c.publishThenComplete(ctx, h, alerts)
 		return
 	}
 	if !isPermanentStoreError(err) {
@@ -368,9 +368,11 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 
 // publishThenComplete publishes alert.created for the message's alerts, also on a redelivery that stored nothing new,
 // and completes the message only when that worked. A failed publish gives the message back, so the queue delivers it
-// again and its alerts are published then.
-func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *heldAlertMessage, alerts []domain.AlertToPublish) {
-	published, err := publishAlertEvents(storeCtx, c.producer, alerts)
+// again and its alerts are published then. Each publish has its own timeout and none shares the store's deadline, so a
+// message of many alerts is never cut short at the same alert on every delivery; the held message's lock is renewed
+// meanwhile, and a shutdown still finishes it.
+func (c *AlertConsumer) publishThenComplete(ctx context.Context, h *heldAlertMessage, alerts []domain.AlertToPublish) {
+	published, err := publishAlertEvents(context.WithoutCancel(ctx), c.producer, alerts)
 	if err != nil {
 		c.breaker.failed(ctx)
 		slog.ErrorContext(ctx, "alert consumer: publishing alert.created failed; the message will be delivered again",
@@ -405,13 +407,14 @@ func (c *AlertConsumer) storeWithRetry(ctx context.Context, h *heldAlertMessage,
 }
 
 func (c *AlertConsumer) store1(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) ([]domain.AlertToPublish, error) {
-	alerts, stored, err := c.store.StoreAlerts(ctx, deliveryID(h.msg), rows)
+	key := storeKey(h)
+	alerts, stored, err := c.store.StoreAlerts(ctx, key, rows)
 	if err != nil {
 		return nil, err
 	}
 	if !stored {
 		slog.InfoContext(ctx, "alert consumer: message already stored; publishing its alerts again", "queue", h.queue.Name(),
-			"messageId", h.msg.ID(), "deliveryId", deliveryID(h.msg), "alerts", len(alerts))
+			"messageId", h.msg.ID(), "deliveryId", key, "alerts", len(alerts))
 	}
 	return alerts, nil
 }
@@ -448,7 +451,7 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) (rows []domain.NewAlert, re
 		rows = append(rows, domain.NewAlert{
 			Alert:      body,
 			Tier:       h.tier,
-			DeliveryID: deliveryID(h.msg),
+			DeliveryID: storeKey(h),
 			// raw_body is the alert's own raw payload, byte for byte.
 			RawBody:    []byte(raw),
 			ReceivedOn: h.receivedOn,
@@ -460,6 +463,15 @@ func (c *AlertConsumer) rowsFor(h *heldAlertMessage) (rows []domain.NewAlert, re
 // deliveryID is the message's delivery_id as stored: trimmed, cleaned of what PostgreSQL text refuses, and bounded.
 func deliveryID(m AlertQueueMessage) string {
 	return truncateRunes(storableText(strings.TrimSpace(m.DeliveryID())), maxAlertDeliveryID)
+}
+
+// storeKey is what the message's alerts are stored under, in delivery_id, and how a redelivery finds them: the gateway's
+// delivery id, else the queue's own identity for the message, <queue>/<message id>, which a redelivery keeps too.
+func storeKey(h *heldAlertMessage) string {
+	if id := deliveryID(h.msg); id != "" {
+		return id
+	}
+	return truncateRunes(storableText(h.queue.Name()+"/"+h.msg.ID()), maxAlertDeliveryID)
 }
 
 // settle stops the lock renewal, then completes, abandons or dead-letters the message; a failure is logged, and the

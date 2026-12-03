@@ -252,8 +252,9 @@ func TestAlertConsumer_StoresTheDeliveryIDOnEveryAlert(t *testing.T) {
 	if len(store.inserts) != 4 {
 		t.Fatalf("inserts = %d, want one per message", len(store.inserts))
 	}
+	// A message the gateway gave no delivery id is stored under the queue's own identity for it, which a redelivery keeps.
 	for i, want := range []string{"azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0", "azure-apim:r2",
-		strings.Repeat("d", maxAlertDeliveryID), ""} {
+		strings.Repeat("d", maxAlertDeliveryID), "priority-queue/m4"} {
 		if store.deliveryIDs[i] != want {
 			t.Errorf("message %d stored under delivery id %q, want %q", i+1, store.deliveryIDs[i], want)
 		}
@@ -475,6 +476,19 @@ func TestAlertConsumer_ARedeliveryThatStoresNothingStillPublishes(t *testing.T) 
 	}
 	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m8"}) {
 		t.Fatalf("completed %v, want m8", completed)
+	}
+}
+
+// A message with no delivery id is still recognised on redelivery, by its queue and message id.
+func TestAlertConsumer_ARedeliveryWithoutADeliveryIDStoresNothingNew(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	store := &fakeAlertStore{existing: map[string][]domain.AlertToPublish{"priority-queue/m12": {toPublish("ALT000000012")}}}
+	c, producer := newPublishingTestConsumer(store, &fakeAlertProducer{}, nil, nil, 1)
+
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m12", source: "prometheus"})
+
+	if len(store.inserts) != 0 || !slices.Equal(producer.ids(), []string{"ALT000000012"}) {
+		t.Fatalf("inserts %v, published %v; want nothing stored twice and the stored alert published again", store.inserts, producer.ids())
 	}
 }
 

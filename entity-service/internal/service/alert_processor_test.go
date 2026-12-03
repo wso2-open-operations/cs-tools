@@ -174,7 +174,7 @@ func (f *fakeIncidentCreator) CreateIncident(_ context.Context, req domain.Creat
 func newTestProcessor(live bool, repo *fakeProcessorRepo, creator *fakeIncidentCreator) *AlertProcessor {
 	p := NewAlertProcessor(repo, creator, AlertProcessorConfig{
 		Live: live, CallerID: testAlertCaller, DefaultServiceID: testAlertDefaultService, MaxIncidentAge: 24 * time.Hour,
-		RelatedIncidentWindow: 2 * time.Minute, PortalBaseURL: testPortalBaseURL,
+		RelatedIncidentWindow: 2 * time.Minute, PortalBaseURL: testPortalBaseURL, RelativeAlertLinks: true,
 	})
 	p.now = func() time.Time { return testAlertReceivedOn.Add(time.Minute) }
 	return p
@@ -306,6 +306,24 @@ func TestAlertProcessor_FindsAnIncidentAnEarlierAttemptRaised(t *testing.T) {
 	}
 	if got := repo.links["ALT000000003"]; got != testOpenIncident {
 		t.Fatalf("alert linked to %q, want the incident the earlier attempt raised", got)
+	}
+}
+
+// The incident an earlier attempt raised is open, so it is also the fingerprint's open incident: it is found by the
+// alert's own tag first and linked as raised, never noted as a repeat of the alert that raised it.
+func TestAlertProcessor_RecoversItsOwnCreateBeforeJoiningAsARepeat(t *testing.T) {
+	repo, creator := newFakeProcessorRepo(), &fakeIncidentCreator{}
+	repo.byCorrelation["[fp:"+model.Fingerprint(firingAlert)[:12]+":1795593600123]"] = testOpenIncident
+	repo.openByPrefix[firingPrefix] = testOpenIncident
+	p := newTestProcessor(true, repo, creator)
+
+	if err := decide(t, p, "ALT000000007", firingAlert); err != nil {
+		t.Fatalf("HandleEvent = %v, want nil", err)
+	}
+
+	if repo.links["ALT000000007"] != testOpenIncident || len(creator.notes) != 0 || len(creator.requests) != 0 {
+		t.Fatalf("links %v, notes %d, creates %d; want the alert linked to the incident it raised, with no repeat note",
+			repo.links, len(creator.notes), len(creator.requests))
 	}
 }
 
@@ -617,34 +635,40 @@ func TestAlertIncidentRules(t *testing.T) {
 	}
 }
 
+var testLinks = alertLinks{baseURL: testPortalBaseURL, relative: true}
+
 func TestAlertRepeatNote(t *testing.T) {
 	link := `<a href="https://csm.example.com/operations/alerts/ALT000000039">ALT000000039</a>`
-	if got, want := alertRepeatNote(testPortalBaseURL, "ALT000000039", firingAlert, false), "Duplicate alert received.<br>Alert: "+link+"<br>Metric: High CPU<br>Source: Azure"; got != want {
+	if got, want := alertRepeatNote(testLinks, "ALT000000039", firingAlert, false), "Duplicate alert received.<br>Alert: "+link+"<br>Metric: High CPU<br>Source: Azure"; got != want {
 		t.Errorf("duplicate = %q, want alert-core's note with the alert linked: %q", got, want)
 	}
-	if got, want := alertRepeatNote(testPortalBaseURL, "ALT000000039", model.Alert{MetricName: "<cpu>"}, true), "OK alert received.<br>Alert: "+link+"<br>Metric: &lt;cpu&gt;<br>Source: N/A"; got != want {
+	if got, want := alertRepeatNote(testLinks, "ALT000000039", model.Alert{MetricName: "<cpu>"}, true), "OK alert received.<br>Alert: "+link+"<br>Metric: &lt;cpu&gt;<br>Source: N/A"; got != want {
 		t.Errorf("OK = %q, want %q", got, want)
 	}
 }
 
 func TestAlertLink(t *testing.T) {
-	if got, want := alertLink("https://csm.example.com/", "ALT000000001"), `<a href="https://csm.example.com/operations/alerts/ALT000000001">ALT000000001</a>`; got != want {
+	if got, want := alertLink(alertLinks{baseURL: "https://csm.example.com/"}, "ALT000000001"), `<a href="https://csm.example.com/operations/alerts/ALT000000001">ALT000000001</a>`; got != want {
 		t.Errorf("with a portal URL = %q, want %q", got, want)
 	}
 	// With no portal URL the link is the portal path, which opens the alert from the portal's own incident page.
-	if got, want := alertLink("", "ALT000000001"), `<a href="/operations/alerts/ALT000000001">ALT000000001</a>`; got != want {
+	if got, want := alertLink(alertLinks{relative: true}, "ALT000000001"), `<a href="/operations/alerts/ALT000000001">ALT000000001</a>`; got != want {
 		t.Errorf("without a portal URL = %q, want %q", got, want)
 	}
-	if got := alertLink(testPortalBaseURL, `ALT"1<x>`); strings.Contains(got, `"1<x>`) {
+	// A note mirrored to ServiceNow never carries a portal path: with no portal URL the id stays text.
+	if got, want := alertLink(alertLinks{}, "ALT000000001"), "ALT000000001"; got != want {
+		t.Errorf("mirrored, without a portal URL = %q, want the id as text %q", got, want)
+	}
+	if got := alertLink(testLinks, `ALT"1<x>`); strings.Contains(got, `"1<x>`) {
 		t.Errorf("link = %q, want the id escaped in both the href and the text", got)
 	}
 }
 
 func TestAlertCreationNote(t *testing.T) {
-	if got, want := alertCreationNote("", "ALT000000001", model.Alert{MetricName: "<cpu>"}, ""), `New alert received.<br>Alert: <a href="/operations/alerts/ALT000000001">ALT000000001</a><br>Metric: &lt;cpu&gt;<br>Source: N/A`; got != want {
+	if got, want := alertCreationNote(alertLinks{relative: true}, "ALT000000001", model.Alert{MetricName: "<cpu>"}, ""), `New alert received.<br>Alert: <a href="/operations/alerts/ALT000000001">ALT000000001</a><br>Metric: &lt;cpu&gt;<br>Source: N/A`; got != want {
 		t.Errorf("without a portal URL = %q, want the alert linked by its portal path: %q", got, want)
 	}
-	got := alertCreationNote(testPortalBaseURL, "ALT000000001", firingAlert, testOpenIncident)
+	got := alertCreationNote(testLinks, "ALT000000001", firingAlert, testOpenIncident)
 	if !strings.HasPrefix(got, "New alert received.<br>Alert: <a href=") || !strings.Contains(got, "previous incident was resolved") {
 		t.Errorf("linked creation note = %q, want the short note saying why the parent is linked", got)
 	}

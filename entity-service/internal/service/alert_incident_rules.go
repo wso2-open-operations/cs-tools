@@ -130,9 +130,9 @@ func alertCorrelationTag(fingerprint string, firstSeen time.Time) string {
 
 // alertCreationNote is the work note an incident is created with, in the shape of the duplicate note: the alert, linked to
 // its portal page, with its metric and source. An incident linked to a recently resolved one (parentID) says so after.
-func alertCreationNote(portalBaseURL, alertID string, a model.Alert, parentID string) string {
+func alertCreationNote(links alertLinks, alertID string, a model.Alert, parentID string) string {
 	note := fmt.Sprintf("New alert received.<br>Alert: %s<br>Metric: %s<br>Source: %s",
-		alertLink(portalBaseURL, alertID), html.EscapeString(alertOrNA(a.MetricName)), html.EscapeString(alertOrNA(a.Source)))
+		alertLink(links, alertID), html.EscapeString(alertOrNA(a.MetricName)), html.EscapeString(alertOrNA(a.Source)))
 	if parentID != "" {
 		note += "<br>The alert fired again soon after its previous incident was resolved; that incident is linked as the parent."
 	}
@@ -142,24 +142,32 @@ func alertCreationNote(portalBaseURL, alertID string, a model.Alert, parentID st
 // alertPortalPath is where the CSM portal shows an alert (its SreAlertDetailPage route).
 const alertPortalPath = "/operations/alerts/"
 
-// alertLink is the alert id as a link to its page in the CSM portal. With no portal URL configured the link is the
-// portal path alone, which opens the alert from the portal's own incident page.
-func alertLink(portalBaseURL, alertID string) string {
-	if alertID == "" {
-		return ""
+// alertLinks is how a work note links an alert id to its portal page: under baseURL, or by the portal path alone when
+// there is none and relative is set (the notes are read in the portal only).
+type alertLinks struct {
+	baseURL  string
+	relative bool
+}
+
+// alertLink is the alert id as a link to its page in the CSM portal; with neither a portal URL nor relative links, the
+// id as text, since a relative link mirrored to ServiceNow would open a ServiceNow path.
+func alertLink(links alertLinks, alertID string) string {
+	base := strings.TrimRight(strings.TrimSpace(links.baseURL), "/")
+	if alertID == "" || (base == "" && !links.relative) {
+		return html.EscapeString(alertID)
 	}
-	href := strings.TrimRight(strings.TrimSpace(portalBaseURL), "/") + alertPortalPath + url.PathEscape(alertID)
+	href := base + alertPortalPath + url.PathEscape(alertID)
 	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(href), html.EscapeString(alertID))
 }
 
 // alertRepeatNote is the work note an alert adds to the open incident it joined, alert-core's note word for word
 // (model.BuildWorkNote: "Duplicate" for a firing alert, "OK" for a resolving one) with the alert id linked.
-func alertRepeatNote(portalBaseURL, alertID string, a model.Alert, resolving bool) string {
+func alertRepeatNote(links alertLinks, alertID string, a model.Alert, resolving bool) string {
 	kind := "Duplicate"
 	if resolving {
 		kind = "OK"
 	}
-	return fmt.Sprintf("%s alert received.<br>Alert: %s<br>Metric: %s<br>Source: %s", kind, alertLink(portalBaseURL, alertID),
+	return fmt.Sprintf("%s alert received.<br>Alert: %s<br>Metric: %s<br>Source: %s", kind, alertLink(links, alertID),
 		html.EscapeString(alertOrNA(a.MetricName)), html.EscapeString(alertOrNA(a.Source)))
 }
 

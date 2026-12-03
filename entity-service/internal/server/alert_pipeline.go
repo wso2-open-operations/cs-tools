@@ -36,8 +36,9 @@ import (
 
 // alertTopicRetryPolicy is the alert.created consumers' in-place retry of a decision that failed for a reason a retry
 // can fix (the database, or CSM, unreachable): 8 attempts, 5 s doubling to 5 min, about ten minutes in all. The
-// processor acknowledges what no retry fixes itself. Retries hold the later alerts of the partition, which an outage
-// fails as well; once they are used up the record is dropped and the alert stays unlinked.
+// processor acknowledges what no retry fixes itself. While a retry waits, the consumer handles no other record, so the
+// alerts of every partition assigned to it wait as well. Once the retries are used up, the record is dropped and the
+// alert stays unlinked.
 var alertTopicRetryPolicy = eventbus.RetryPolicy{Attempts: 8, Delay: 5 * time.Second, MaxDelay: 5 * time.Minute}
 
 // startAlertPipeline runs the SRE alert pipeline: the queue consumer (Service Bus and SQS → the alert table →
@@ -73,6 +74,8 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 			DefaultServiceID: cfg.IncidentDefaultServiceID,
 			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
 			PortalBaseURL:    cfg.CSMPortalBaseURL,
+			// A note mirrored to ServiceNow must not carry a portal path ServiceNow would resolve against itself.
+			RelativeAlertLinks: cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
 
 			RelatedIncidentWindow: cfg.AlertRelatedIncidentWindow,
 		},

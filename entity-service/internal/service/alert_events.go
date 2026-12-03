@@ -92,7 +92,11 @@ func alertEventValue(alert domain.AlertToPublish) (value, key []byte, err error)
 			keep--
 		}
 		if keep <= 0 {
-			return nil, nil, fmt.Errorf("alert %s: alert.created is %d bytes even without its raw payload, over the %d byte limit", alert.ID, len(value), maxAlertEventBytes)
+			// Only an event that is still too big with no raw payload at all cannot be published.
+			if raw == "" {
+				return nil, nil, fmt.Errorf("alert %s: alert.created is %d bytes even without its raw payload, over the %d byte limit", alert.ID, len(value), maxAlertEventBytes)
+			}
+			keep = 0
 		}
 		raw = raw[:keep]
 	}

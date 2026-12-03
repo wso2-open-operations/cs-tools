@@ -105,7 +105,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_SQS_PRIORITY_QUEUE_URLS` / `ALERT_SQS_STANDARD_QUEUE_URLS` | with SQS | none | Comma-separated SQS standard queue URLs per tier; at least one each, all in one region. None leaves AWS out |
 | `ALERT_SQS_REGION` | no | from the first URL | The queues' region, for URLs that name none (a local stand-in) |
 | `ALERT_SQS_ACCESS_KEY_ID` / `ALERT_SQS_SECRET_ACCESS_KEY` | no | default chain | An IAM user's keys, set together, with `sqs:ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility`, and `SendMessage` on the dead-letter queue |
-| `ALERT_SQS_DEAD_LETTER_QUEUE_URL` | no | none | Where a message that cannot be read or stored goes, with its reason; unset leaves it to the queue's redrive policy |
+| `ALERT_SQS_DEAD_LETTER_QUEUE_URL` | with SQS | none | Where a message that cannot be read or stored goes, with its reason; nothing else keeps such a message, so SQS queues refuse to start without it. Not one of the alert queues |
 | `ALERT_CONSUMER_CONCURRENCY` | no | `8` | Queue messages stored at once (1-64) |
 | `ALERT_EVENT_HUB_TOPIC` | no | `alert-events` | The Event Hub `alert.created` goes over; must differ from every other topic setting (csm-notification-service dead-letters unknown types) |
 | `ALERT_PROCESSOR_CONSUMER_GROUP` | no | `entity-service-alert-processor` | The processor's consumer group on it |
@@ -462,8 +462,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   `azure-apim:<request id>` from the Azure gateway, the same request id as the message id; trimmed, cleaned like other
   text and cut to 255 characters, `deliveryID`) is stored on every alert of the message, and is how a redelivery is
   recognised: `StoreAlerts` takes a transaction lock on it and, when the delivery id already has alerts, stores
-  nothing and returns them, so the redelivery publishes them again. A message without one is stored again on every
-  delivery. After 3 failed publishes in a row the breaker (`alertPublishBreaker`) pauses every receiver, 1 s doubling
+  nothing and returns them, so the redelivery publishes them again. A message without one is stored under the
+  queue's own identity for it, `<queue>/<message id>` (`storeKey`), which its redeliveries keep too. Publishing does
+  not share the store's 30 s deadline: each publish has its own 10 s timeout, so a message of many alerts is never
+  cut short at the same alert on every delivery. After 3 failed publishes in a row the breaker (`alertPublishBreaker`) pauses every receiver, 1 s doubling
   to 30 s, so an Event Hub outage keeps messages in the queues instead of using up their delivery count; a success
   closes it. A failed store is retried while the message is held (0.5 s, 1 s, 2 s, `alertStoreRetryDelays`), so a
   database blip costs no delivery; a refusal is not retried, and the message is dead-lettered (`StoreRefused`). Stored
@@ -477,7 +479,9 @@ from `routes.go` after the incident service is fully built, and stopped first in
   sent none, read back as empty, so the fingerprint is unchanged) and `description` (not written by the pipeline), `raw_body`, `received_on`, `created_on`,
   `incident_id` and `delivery_id`. No pipeline state is kept on the row: 0316 drops the outbox, claim, decision,
   error-row and note columns 0315 had added, and `assignment_group`, after deleting the error rows and copying each
-  message's body onto all its alerts.
+  message's body onto all its alerts. It refuses to run while the old build has unfinished work there (undecided
+  alerts, or attached alerts waiting for their rolled-up note): run the old build until it is done, or
+  `SET app.alert_trim_discard_pending = 'true'` in the session to drop it knowingly.
 - **Publishing** (`service/alert_events.go`). `alert.created` is keyed by the fingerprint of the stored fields
   (`model.Fingerprint`), with a 5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the stored alert with
   its `raw_body` as `raw_payload` and its `delivery_id` (`model.Alert.DeliveryID`; no key when it has none), and the
@@ -507,12 +511,16 @@ from `routes.go` after the incident service is fully built, and stopped first in
 
   The alert is linked to its incident (`incident_id`) in the same transaction; the decision itself is only logged.
   Every alert work note links its alert id to its portal page, `<CSM_PORTAL_BASE_URL>/operations/alerts/<id>`, or
-  `/operations/alerts/<id>` when that is unset (it opens from the portal's own incident page). A note that fails for a
+  `/operations/alerts/<id>` when that is unset (it opens from the portal's own incident page) — except under
+  `DATA_SOURCE=postgres-servicenow-dual-write`, where the note is mirrored to ServiceNow and an unset URL leaves the
+  id as text (`RelativeAlertLinks`). Before anything else, a create of this alert that reached CSM on an earlier
+  attempt is found by the alert's own tag and linked, so it is never noted as a repeat of itself. A note that fails for a
   reason a retry can fix rolls the attach back; a note the incident refuses (gone, invalid) is dropped and the alert
   stays attached. `hybrid` logs `WOULD_CREATE` / `WOULD_ATTACH` / `WOULD_RELATE` / `WOULD_IGNORE` ("alert shadowed")
   and raises, notes and links nothing. An error a retry can fix (the database or CSM unreachable) is returned, and the
-  consumer retries the event in place (`alertTopicRetryPolicy`: 8 attempts, 5 s doubling to 5 min, about ten minutes)
-  before it drops it, leaving the alert unlinked; an alert that is not stored, or a create refused as invalid, is
+  consumer retries the event in place (`alertTopicRetryPolicy`: 8 attempts, 5 s doubling to 5 min, about ten minutes;
+  meanwhile that consumer handles no other record, so every partition assigned to it waits) before it drops it,
+  leaving the alert unlinked; an alert that is not stored, or a create refused as invalid, is
   logged at ERROR and acknowledged at once. No mute rules yet.
 - **Not audited.** 0315 excludes `alert` from the audit log.
 

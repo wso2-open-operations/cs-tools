@@ -71,8 +71,8 @@ type AlertingConfig struct {
 	// (ALERT_SQS_PRIORITY_QUEUE_URLS, ALERT_SQS_STANDARD_QUEUE_URLS, comma-separated); none leaves AWS out.
 	AlertSQSPriorityQueueURLs []string
 	AlertSQSStandardQueueURLs []string
-	// AlertSQSDeadLetterQueueURL is where a message that can never be stored goes (ALERT_SQS_DEAD_LETTER_QUEUE_URL);
-	// empty leaves it to the queue's redrive policy.
+	// AlertSQSDeadLetterQueueURL is where a message that cannot be read or stored goes, with its reason
+	// (ALERT_SQS_DEAD_LETTER_QUEUE_URL); required with SQS queues, since nothing else keeps such a message.
 	AlertSQSDeadLetterQueueURL string
 	// AlertSQSRegion is the queues' region (ALERT_SQS_REGION); empty reads it from the first priority queue URL.
 	AlertSQSRegion string
@@ -288,6 +288,13 @@ func (c *Config) validateAlertSQS() error {
 	}
 	if (c.AlertSQSAccessKeyID == "") != (c.AlertSQSSecretAccessKey == "") {
 		return fmt.Errorf("ALERT_SQS_ACCESS_KEY_ID and ALERT_SQS_SECRET_ACCESS_KEY must be set together")
+	}
+	// An unreadable message is dead-lettered, not stored; without a dead-letter queue it would only be given back.
+	if c.AlertSQSDeadLetterQueueURL == "" {
+		return fmt.Errorf("ALERT_SQS_DEAD_LETTER_QUEUE_URL is required with SQS queues: a message that cannot be read or stored is sent there")
+	}
+	if seen[c.AlertSQSDeadLetterQueueURL] {
+		return fmt.Errorf("ALERT_SQS_DEAD_LETTER_QUEUE_URL %q is also an alert queue", c.AlertSQSDeadLetterQueueURL)
 	}
 	return nil
 }

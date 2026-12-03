@@ -39,6 +39,7 @@ func alertingConfig() Config {
 		AlertServiceBusStandardQueues:   []string{"standard-queue"},
 		AlertSQSPriorityQueueURLs:       []string{"https://sqs.us-east-1.amazonaws.com/000000000000/alert-priority"},
 		AlertSQSStandardQueueURLs:       []string{"https://sqs.us-east-1.amazonaws.com/000000000000/alert-standard"},
+		AlertSQSDeadLetterQueueURL:      "https://sqs.us-east-1.amazonaws.com/000000000000/alert-dlq",
 		AlertConsumerConcurrency:        8,
 		AlertEventHubTopic:              "alert-events",
 		AlertProcessorConsumerGroup:     "entity-service-alert-processor",
@@ -92,6 +93,11 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 		{name: "no Event Hub broker", change: func(c *Config) { c.EventHubBroker = "" }, wantErr: "EVENT_HUB_BROKER"},
 		{name: "no Event Hub connection string", change: func(c *Config) { c.EventHubConnectionString = "" }, wantErr: "EVENT_HUB_CONNECTION_STRING"},
 		{name: "no alert topic", change: func(c *Config) { c.AlertEventHubTopic = "" }, wantErr: "ALERT_EVENT_HUB_TOPIC"},
+		{name: "SQS without a dead-letter queue", change: func(c *Config) { c.AlertSQSDeadLetterQueueURL = "" }, wantErr: "ALERT_SQS_DEAD_LETTER_QUEUE_URL"},
+		{name: "a dead-letter queue that is an alert queue", change: func(c *Config) { c.AlertSQSDeadLetterQueueURL = c.AlertSQSStandardQueueURLs[0] }, wantErr: "also an alert queue"},
+		{name: "Service Bus alone needs no SQS dead-letter queue", change: func(c *Config) {
+			c.AlertSQSPriorityQueueURLs, c.AlertSQSStandardQueueURLs, c.AlertSQSDeadLetterQueueURL = nil, nil, ""
+		}},
 		{name: "no consumer group", change: func(c *Config) { c.AlertProcessorConsumerGroup = "" }, wantErr: "ALERT_PROCESSOR_CONSUMER_GROUP"},
 		{name: "alert topic shared with sre-events", change: func(c *Config) { c.SREEventHubTopic = "Alert-Events" }, wantErr: "must be its own"},
 		{name: "alert topic shared with the case topic", change: func(c *Config) { c.EventHubTopic = "alert-events" }, wantErr: "must be its own"},
