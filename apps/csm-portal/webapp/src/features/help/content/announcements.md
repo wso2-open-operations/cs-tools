@@ -32,7 +32,7 @@ broadcast hidden:
 - No assignment, acknowledgement, or state-transition actions: an
   announcement isn't assigned to or worked by an engineer.
 - No Linked Items, Product discussions, SLA, Time, or Call Requests tabs and
-  no Watchers card, since none of those concepts apply to an announcement.
+  no Watchers tab or card, since none of those concepts apply to an announcement.
 
 The announcement's body is shown as its Description, rendered as rich text
 (the same HTML editor content used elsewhere in the portal), so formatting,

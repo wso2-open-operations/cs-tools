@@ -82,10 +82,6 @@ func (e *pdSLAEnv) names() []string {
 	return out
 }
 
-func (e *pdSLAEnv) setBoard(status string) {
-	e.exec(`UPDATE github_issue_link SET board_status = $2 WHERE work_item_id = $1::uuid`, pdSLAWorkItemID, status)
-}
-
 func (e *pdSLAEnv) snapshot() []string {
 	e.t.Helper()
 	rs, err := e.pool.Query(e.ctx, `SELECT to_jsonb(s)::TEXT FROM sla s WHERE work_item_id = $1::uuid ORDER BY id`, pdSLAWorkItemID)

@@ -34,9 +34,9 @@ import (
 // work_item.github_* (migration 0206's trigger would push the comments of a work
 // item that has them to a customer repository).
 //
-// InsertStatusEvent and ResolveBoardStatus take the caller's
-// transaction and carry no webhook assumptions (source and dedupe key are
-// arguments), so reconciliation and backfill reuse them with their own.
+// InsertStatusEvent takes the caller's transaction, and it and ResolveBoardStatus
+// carry no webhook assumptions (source and dedupe key are arguments), so
+// reconciliation and backfill reuse them with their own.
 
 // Statuses and sources of work_item_status_event (migration 0312_product_discussions.sql).
 const (
@@ -56,6 +56,12 @@ const (
 
 // ErrProductDiscussionLinkNotFound means the work item has no github_issue_link row.
 var ErrProductDiscussionLinkNotFound = errors.New("product discussion: no github issue link for the work item")
+
+// ErrProductDiscussionLinkInactive is returned by a webhook writer that found, after taking the link
+// lock, that the link is no longer ACTIVE (a concurrent delivery or reconcile moved it). The write's
+// transaction is rolled back, so nothing is applied and the delivery's claim is not recorded, as for a
+// delivery the service skips because it saw a non-ACTIVE link.
+var ErrProductDiscussionLinkInactive = errors.New("product discussion: the github issue link is not active")
 
 // DeliveryClaim is the webhook delivery a write belongs to.
 type DeliveryClaim struct {
@@ -186,7 +192,7 @@ type BoardStatusOutcome struct {
 	Status  string
 }
 
-// BoardStatus is board_status_map's reading of a raw column name.
+// BoardStatus is the board status map's reading of a raw column name.
 type BoardStatus struct {
 	Status  string
 	WaitsOn string
@@ -278,18 +284,20 @@ func (r *productDiscussionSyncRepo) IsTrackingBoard(ctx context.Context, owner, 
 	return ok, nil
 }
 
-// lockLink reads the link row FOR UPDATE; the writers of one issue serialise on it.
-func lockLink(ctx context.Context, tx pgx.Tx, workItemID string) (state string, boardStatus *string, updatedOn *time.Time, err error) {
+// lockLink reads the link row FOR UPDATE; the writers of one issue serialise on it. It returns the
+// issue's GitHub state, the link's own state (link_state, which a writer re-checks after the lock:
+// a webhook may have moved it since the caller looked), the board status and github_updated_on.
+func lockLink(ctx context.Context, tx pgx.Tx, workItemID string) (githubState, linkState string, boardStatus *string, updatedOn *time.Time, err error) {
 	err = tx.QueryRow(ctx, `
-		SELECT github_state, board_status, github_updated_on FROM github_issue_link WHERE work_item_id = $1::uuid FOR UPDATE`,
-		workItemID).Scan(&state, &boardStatus, &updatedOn)
+		SELECT github_state, link_state, board_status, github_updated_on FROM github_issue_link WHERE work_item_id = $1::uuid FOR UPDATE`,
+		workItemID).Scan(&githubState, &linkState, &boardStatus, &updatedOn)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, nil, ErrProductDiscussionLinkNotFound
+		return "", "", nil, nil, ErrProductDiscussionLinkNotFound
 	}
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("lock github issue link: %w", err)
+		return "", "", nil, nil, fmt.Errorf("lock github issue link: %w", err)
 	}
-	return state, boardStatus, updatedOn, nil
+	return githubState, linkState, boardStatus, updatedOn, nil
 }
 
 // touchLink records that the link was synced now, and moves github_updated_on
@@ -316,9 +324,12 @@ func (r *productDiscussionSyncRepo) ApplyIssueSnapshot(ctx context.Context, s Is
 			return SnapshotOutcome{}, err
 		}
 		var out SnapshotOutcome
-		prevState, prevBoard, storedUpdated, err := lockLink(ctx, tx, s.WorkItemID)
+		prevState, linkState, prevBoard, storedUpdated, err := lockLink(ctx, tx, s.WorkItemID)
 		if err != nil {
 			return out, err
+		}
+		if linkState != LinkStateActive {
+			return out, ErrProductDiscussionLinkInactive
 		}
 		if s.ContentChanged {
 			if err := markContentChangedInTx(ctx, tx, s.WorkItemID); err != nil {
@@ -425,7 +436,7 @@ func (r *productDiscussionSyncRepo) SetLinkState(ctx context.Context, workItemID
 		if err := claimDeliveryInTx(ctx, tx); err != nil {
 			return err
 		}
-		if _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
+		if _, _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -446,7 +457,7 @@ func (r *productDiscussionSyncRepo) SetLinkStateIf(ctx context.Context, workItem
 		if err := claimDeliveryInTx(ctx, tx); err != nil {
 			return false, err
 		}
-		if _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
+		if _, _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
 			return false, err
 		}
 		tag, err := tx.Exec(ctx, `
@@ -537,22 +548,37 @@ func isNewestStatusEvent(ctx context.Context, tx pgx.Tx, workItemID string, at t
 	return newest, nil
 }
 
-// ResolveBoardStatus reads a raw board column through board_status_map (case
-// and surrounding spaces ignored). An unknown column is OTHER, waiting on the
-// product team, and Mapped is false.
-func ResolveBoardStatus(ctx context.Context, tx pgx.Tx, raw string) (BoardStatus, error) {
-	var b BoardStatus
-	err := tx.QueryRow(ctx, `
-		SELECT normalized_status, waits_on FROM board_status_map WHERE lower(btrim(raw_status)) = lower(btrim($1))`,
-		raw).Scan(&b.Status, &b.WaitsOn)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return BoardStatus{Status: StatusOther, WaitsOn: WaitsOnProductTeam}, nil
+// boardStatusEntry is one project board column the portal knows.
+type boardStatusEntry struct {
+	Raw        string
+	Status     string
+	WaitsOn    string
+	IsTerminal bool
+}
+
+// boardStatusMap is the one global map from a project board column, as GitHub spells it,
+// to the normalised status. A column that is not here is OTHER (ResolveBoardStatus).
+// Adding a column is a code change.
+var boardStatusMap = []boardStatusEntry{
+	{"Open", "OPEN", WaitsOnProductTeam, false},
+	{"In Progress", "IN_PROGRESS", WaitsOnProductTeam, false},
+	{"WOW", "WAITING_ON_PRODUCT_TEAM", WaitsOnProductTeam, false},
+	{"WOC", "WAITING_ON_CS", "CS", false},
+	{"Resolved", "RESOLVED", WaitsOnNobody, true},
+	{"Reopened", StatusReopened, WaitsOnProductTeam, false},
+}
+
+// ResolveBoardStatus reads a raw board column through boardStatusMap (case and
+// surrounding spaces ignored). An unknown column is OTHER, waiting on the product
+// team, and Mapped is false.
+func ResolveBoardStatus(raw string) BoardStatus {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	for _, e := range boardStatusMap {
+		if strings.ToLower(e.Raw) == key {
+			return BoardStatus{Status: e.Status, WaitsOn: e.WaitsOn, Mapped: true}
+		}
 	}
-	if err != nil {
-		return BoardStatus{}, fmt.Errorf("read board status map: %w", err)
-	}
-	b.Mapped = true
-	return b, nil
+	return BoardStatus{Status: StatusOther, WaitsOn: WaitsOnProductTeam}
 }
 
 // timelineBoardEventRecorded reports whether the move to raw at about at is
@@ -591,14 +617,14 @@ func (r *productDiscussionSyncRepo) RecordBoardStatus(ctx context.Context, p Boa
 			return BoardStatusOutcome{}, err
 		}
 		var out BoardStatusOutcome
-		_, prev, _, err := lockLink(ctx, tx, p.WorkItemID)
+		_, linkState, prev, _, err := lockLink(ctx, tx, p.WorkItemID)
 		if err != nil {
 			return out, err
 		}
-		mapped, err := ResolveBoardStatus(ctx, tx, p.RawStatus)
-		if err != nil {
-			return out, err
+		if linkState != LinkStateActive {
+			return out, ErrProductDiscussionLinkInactive
 		}
+		mapped := ResolveBoardStatus(p.RawStatus)
 		out.Status = mapped.Status
 		// The newest board event already recorded (the GitHub close/reopen events carry
 		// no raw status), to tell an out-of-order delivery from a new move.
@@ -721,8 +747,12 @@ func (r *productDiscussionSyncRepo) RecordBoardItem(ctx context.Context, workIte
 		if err := claimDeliveryInTx(ctx, tx); err != nil {
 			return err
 		}
-		if _, _, _, err := lockLink(ctx, tx, workItemID); err != nil {
+		_, linkState, _, _, err := lockLink(ctx, tx, workItemID)
+		if err != nil {
 			return err
+		}
+		if linkState != LinkStateActive {
+			return ErrProductDiscussionLinkInactive
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE github_issue_link
@@ -828,8 +858,12 @@ func (r *productDiscussionSyncRepo) RecordComment(ctx context.Context, d Comment
 			return FirstResponseOutcome{}, err
 		}
 		// The writers of one issue serialise on the link lock.
-		if _, _, _, err := lockLink(ctx, tx, d.WorkItemID); err != nil {
+		_, linkState, _, _, err := lockLink(ctx, tx, d.WorkItemID)
+		if err != nil {
 			return FirstResponseOutcome{}, err
+		}
+		if linkState != LinkStateActive {
+			return FirstResponseOutcome{}, ErrProductDiscussionLinkInactive
 		}
 		if err := markContentChangedInTx(ctx, tx, d.WorkItemID); err != nil {
 			return FirstResponseOutcome{}, err
@@ -856,12 +890,9 @@ func (r *productDiscussionSyncRepo) RecordComment(ctx context.Context, d Comment
 func (r *productDiscussionSyncRepo) RecordFirstResponseCandidate(ctx context.Context, c FirstResponseComment) (FirstResponseOutcome, error) {
 	ctx = WithSystemIdentity(ctx)
 	return InTxReturning(ctx, r.db, func(tx pgx.Tx) (FirstResponseOutcome, error) {
-		if _, _, _, err := lockLink(ctx, tx, c.WorkItemID); err != nil {
+		_, linkState, _, _, err := lockLink(ctx, tx, c.WorkItemID)
+		if err != nil {
 			return FirstResponseOutcome{}, err
-		}
-		var linkState string
-		if err := tx.QueryRow(ctx, `SELECT link_state FROM github_issue_link WHERE work_item_id = $1::uuid`, c.WorkItemID).Scan(&linkState); err != nil {
-			return FirstResponseOutcome{}, fmt.Errorf("read link state: %w", err)
 		}
 		if linkState != LinkStateActive {
 			return FirstResponseOutcome{Inactive: true}, nil

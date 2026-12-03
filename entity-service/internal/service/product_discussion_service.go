@@ -17,6 +17,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -585,6 +586,10 @@ func (s *productDiscussionService) recordFirstResponse(ctx context.Context, work
 	}
 	readCtx, cancel := context.WithTimeout(ctx, productLinkDetailTimeout)
 	defer cancel()
+	// The listing's order is not pinned by a parameter, so every page is read (as the
+	// reconciliation does) and the earliest comment, by creation time then id, is the one
+	// considered first. A read that cannot reach the end writes nothing.
+	var cands []repository.FirstResponseComment
 	for page := 1; page <= reconcileMaxCommentPages; page++ {
 		batch, err := lister.ListIssueComments(readCtx, owner, owner, repoName, number,
 			engineeringentity.ListCommentsQuery{PerPage: reconcileCommentPageSize, Page: page})
@@ -608,22 +613,35 @@ func (s *productDiscussionService) recordFirstResponse(ctx context.Context, work
 					"workItemId", workItemID, "commentId", c.ID)
 				continue
 			}
-			created := *t
-			out, err := rec.RecordFirstResponseCandidate(readCtx, repository.FirstResponseComment{
-				WorkItemID: workItemID, CommentID: c.ID, Body: c.Body, Author: author, CreatedOn: created})
-			if err != nil {
-				slog.WarnContext(ctx, "product discussion link: recording the first response failed; the reconciliation retries it",
-					"workItemId", workItemID, "err", err)
-				return
-			}
-			if out.Echo {
-				continue
-			}
-			return // the earliest qualifying reply is applied
+			cands = append(cands, repository.FirstResponseComment{
+				WorkItemID: workItemID, CommentID: c.ID, Body: c.Body, Author: author, CreatedOn: *t})
 		}
 		if len(batch) < reconcileCommentPageSize {
+			break
+		}
+		if page == reconcileMaxCommentPages {
+			slog.WarnContext(ctx, "product discussion link: too many comment pages to find the first response; the reconciliation retries it",
+				"workItemId", workItemID)
 			return
 		}
+	}
+	slices.SortStableFunc(cands, func(a, b repository.FirstResponseComment) int {
+		if c := a.CreatedOn.Compare(b.CreatedOn); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.CommentID, b.CommentID)
+	})
+	for _, c := range cands {
+		out, err := rec.RecordFirstResponseCandidate(readCtx, c)
+		if err != nil {
+			slog.WarnContext(ctx, "product discussion link: recording the first response failed; the reconciliation retries it",
+				"workItemId", workItemID, "err", err)
+			return
+		}
+		if out.Echo {
+			continue
+		}
+		return // the earliest qualifying reply is applied
 	}
 }
 

@@ -24,24 +24,29 @@ import (
 // AlertTier is the kind of queue an SRE alert arrived on: a priority queue (high-tier services) or a standard one.
 type AlertTier string
 
-// Alert tiers. The consumer takes high before default, and so does the sweep, so a priority alert is decided first.
+// Alert tiers (alert.tier), named after the queue an alert arrived on. The consumer takes priority before standard, and
+// so does the sweep, so a priority alert is decided first.
 const (
-	AlertTierHigh    AlertTier = "high"
-	AlertTierDefault AlertTier = "default"
+	AlertTierPriority AlertTier = "priority"
+	AlertTierStandard AlertTier = "standard"
 )
 
 // NewAlert is one row the alert consumer stores: a canonical alert, or an error row for a message it could not read.
 type NewAlert struct {
 	ID string
-	// Source is the route the gateway named; empty only on an error row whose message named none.
+	// Source is the route the gateway named. An alert row stores its alert's own source in alert.source instead; an
+	// error row stores this route, and nothing when the message named none.
 	Source string
-	// Alert and Fingerprint are empty on an error row.
+	// Alert is the canonical alert, stored field by field in alert's columns; Alert and Fingerprint are empty on an error row.
 	Alert       json.RawMessage
 	Fingerprint string
 	Tier        AlertTier
 	// MessageID and MessageIndex identify the queue message and the alert's place in it, so a redelivery stores nothing.
 	MessageID    string
 	MessageIndex int
+	// DeliveryID is the gateway's id for the request the message carried (its delivery_id property), on every row of
+	// the message; empty when the gateway set none.
+	DeliveryID string
 	// RawBody and ContentType are the message as the source sent it, kept on its first row (MessageIndex 0) only.
 	RawBody     []byte
 	ContentType string
@@ -51,7 +56,7 @@ type NewAlert struct {
 	ReceivedOn  time.Time
 }
 
-// Alert statuses (sre_alert.status, migration 0308). NEW waits for the alert processor; ERROR is a message that could not
+// Alert statuses (alert.status, migration 0315). NEW waits for the alert processor; ERROR is a message that could not
 // be read, which the processor never takes; the rest are the processor's final outcomes.
 const (
 	AlertStatusNew       = "NEW"
@@ -140,9 +145,11 @@ type AlertNoteDue struct {
 // AlertToPublish is one waiting alert the consumer or the sweep took to publish as alert.created, with what the event
 // carries: the transformed alert as stored and its message's raw body.
 type AlertToPublish struct {
-	ID          string
-	Alert       json.RawMessage
-	RawBody     []byte
+	ID      string
+	Alert   json.RawMessage
+	RawBody []byte
+	// DeliveryID is the stored delivery_id, put on the event as the payload's delivery_id; empty when there is none.
+	DeliveryID  string
 	Fingerprint string
 	Tier        AlertTier
 	ReceivedOn  time.Time

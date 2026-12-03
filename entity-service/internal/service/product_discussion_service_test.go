@@ -675,3 +675,50 @@ func TestProductDiscussionUnlinkEffects(t *testing.T) {
 		}
 	})
 }
+
+// pagedComments is an engineering client whose comment listing is two pages, the earlier comment
+// on the second page (the listing's order is not pinned).
+type pagedComments struct {
+	productDiscussionEngineering
+	pages map[int][]engineeringentity.IssueComment
+	reads []int
+}
+
+func (p *pagedComments) ListIssueComments(_ context.Context, _, _, _ string, _ int, q engineeringentity.ListCommentsQuery) ([]engineeringentity.IssueComment, error) {
+	p.reads = append(p.reads, q.Page)
+	return p.pages[q.Page], nil
+}
+
+type recordingFirstResponse struct {
+	repository.ProductDiscussionRepository
+	got []repository.FirstResponseComment
+}
+
+func (r *recordingFirstResponse) RecordFirstResponseCandidate(_ context.Context, c repository.FirstResponseComment) (repository.FirstResponseOutcome, error) {
+	r.got = append(r.got, c)
+	return repository.FirstResponseOutcome{Changed: true}, nil
+}
+
+func TestRecordFirstResponse_FindsTheEarliestCommentAcrossPages(t *testing.T) {
+	login := "customer"
+	mk := func(id int64, at string) engineeringentity.IssueComment {
+		return engineeringentity.IssueComment{ID: id, Body: "b", AuthorLogin: &login, CreatedAt: at, UpdatedAt: at}
+	}
+	page1 := make([]engineeringentity.IssueComment, reconcileCommentPageSize)
+	for i := range page1 {
+		page1[i] = mk(int64(1000+i), "2026-11-20T10:00:00Z")
+	}
+	eng := &pagedComments{pages: map[int][]engineeringentity.IssueComment{
+		1: page1,
+		2: {mk(7, "2026-11-19T09:00:00Z")},
+	}}
+	rec := &recordingFirstResponse{}
+	s := &productDiscussionService{eng: eng, repo: rec}
+	s.recordFirstResponse(context.Background(), "wi-1", "example-org", "example-repo", 5)
+	if len(eng.reads) != 2 {
+		t.Fatalf("pages read = %v, want both", eng.reads)
+	}
+	if len(rec.got) != 1 || rec.got[0].CommentID != 7 {
+		t.Fatalf("recorded = %+v, want only the page-2 comment 7", rec.got)
+	}
+}

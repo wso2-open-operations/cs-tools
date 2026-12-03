@@ -9,7 +9,7 @@ pipeline (v2)".
 
 ```
 gateways ──► priority queues (Service Bus, SQS) ─┐
-         └─► standard queues (Service Bus, SQS) ─┴─► AlertConsumer ──► sre_alert (raw body + canonical alert)
+         └─► standard queues (Service Bus, SQS) ─┴─► AlertConsumer ──► alert (raw body + one column per field)
                                                        │ COMMIT, then publish alert.created, then ACK
                                                        ├──────────────────────────────► Event Hub ALERT_EVENT_HUB_TOPIC
                        AlertSweep (every ALERT_SWEEP_INTERVAL: missed, due, stale) ──┘        │ alert.created
@@ -22,8 +22,8 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 | Any number of clouds and queues | Queues are configuration per tier and cloud; one adapter per provider type (`internal/alertqueue`) |
 | Priority before standard | The consumer's free worker takes a priority message first and publishes its alerts as soon as they commit; the sweep takes priority rows first too |
 | Never lose an alert | ACK only after the rows commit AND `alert.created` is published; dedup on `(message_id, message_index)`; the row is the outbox and a sweep publishes what was missed or left undecided; claims on a lease; retries, then FAILED |
-| Raw body kept | `sre_alert.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
-| One incident : many alerts | `sre_alert.incident_id`; an open incident of the fingerprint takes later alerts, summed up in rolled-up work notes |
+| Raw body kept | `alert.raw_body` on every message's first row; a message that cannot be read is an error row, dead-lettered only if even that row is refused |
+| One incident : many alerts | `alert.incident_id`; an open incident of the fingerprint takes later alerts, summed up in rolled-up work notes |
 | A problem that comes back | A re-fire within `ALERT_RELATED_INCIDENT_WINDOW` (2 min) of a resolve opens a new incident linked to the resolved one (`parent_incident_id`); it pages, nothing is reopened |
 | No duplicate incident | Per-fingerprint advisory lock; exact correlation-id lookup before every create |
 | Incidents like v1's | Same transforms and fingerprint (ported from alert-ingestion), same request mapping, correlation tag and creation note (from alert-core) |
@@ -59,9 +59,11 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
   The event carries ids only: the processor decides from the row, which stays the record, and an alert can hold
   customer details the topic would otherwise keep for its retention. One table, no separate outbox: the outbox state
   (`published_on`) lives on the alert row.
-- **Its own table, `sre_alert`.** An earlier pipeline's `alert` table (uuid id, one column per field, none of the
-  outbox, claim or decision columns) exists on `dev-app-csm-portal` and in the dev environment. A table of its own lets
-  this pipeline replace that one without a migration ever touching the old table; the old one is dropped separately.
+- **The `alert` table.** The pipeline stores alerts in the `alert` table that the earlier pipeline created (uuid id,
+  ALT number, one column per field). Migration 0315 adds the outbox, claim and decision columns to it, records the rows
+  already there as processed, and moves the rows of the `sre_alert` table an earlier build of this pipeline used into
+  it before dropping `sre_alert`. The fields stay in their columns, with no alert JSON: `alert.created` carries the
+  alert rebuilt from them, so a field without a column (`source_topic`, `source_account`) is not carried.
 - **Transforms ported, not shared.** The source transforms are a copy of alert-ingestion's (`internal/alertsource`),
   so a v2 alert has v1's canonical fields and fingerprint during the shadow run. Keep the two in step until v1 is
   retired.
@@ -106,9 +108,11 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 - Nothing pages on a FAILED alert or a dead-lettered message beyond the ERROR log.
 - Alerts of one fingerprint are serialized, not strictly ordered: under retries a later alert can be decided first.
 - One AWS region and one Service Bus namespace.
-- An AWS Budgets alert whose text names no account takes the topic's account into its identifier, so two accounts'
-  budgets of one name never share an incident. v1's alert-ingestion leaves the account out there, so for that case
-  the shadow run's fingerprints differ from v1's.
+- AWS Budgets alerts are not supported: a budget notification (a plain-text SNS message) is stored like any non-JSON
+  SNS message, with metric name `SNS Message Parse Error`, identified by its SNS `MessageId` (else its topic) so
+  notifications from different accounts or budgets never share an incident while a redelivery folds into its own.
+  v1's alert-ingestion maps budgets and leaves a plain-text message unidentified, so for those the shadow run's
+  fingerprints differ from v1's.
 - A priority alert can sit behind standard alerts already on the topic: there is one topic and no backpressure.
 - The breaker is per replica; each replica finds the outage on its own.
 - A redelivered message whose alerts were already published (a lost ACK) publishes them again; the processor skips
@@ -129,4 +133,4 @@ what is not covered yet: `entity-service/CLAUDE.md`, "SRE alert pipeline (v2)".
 4. **Observability:** breaker state, sweep publishes, publish and decision lag, oldest waiting alert per tier, counts by status.
 5. **Shadow-run gates** in `hybrid`, daily (v1 purges after 7 days): every v1 fingerprint stored by v2, error rows
    explained per source, no unexplained dead letters, decisions matching v1's incidents.
-6. **Cutover runbook and retention** for the `sre_alert` table.
+6. **Cutover runbook and retention** for the `alert` table.

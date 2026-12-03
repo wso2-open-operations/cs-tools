@@ -260,7 +260,7 @@ func TestProductDiscussionReconcileHardening_BoardlessRepositoryLinksAreRefreshe
 		if n == 2 {
 			st = "closed"
 		}
-		return engineeringentity.IssueDetail{Number: n, Title: "t", State: st, Labels: []string{"Origin/CS"}, UpdatedAt: "2026-11-09T10:00:00Z"}, nil
+		return engineeringentity.IssueDetail{Number: n, NodeID: fmt.Sprintf("I_rc%d", n), Title: "t", State: st, Labels: []string{"Origin/CS"}, UpdatedAt: "2026-11-09T10:00:00Z"}, nil
 	}
 	svc := e.service(eng)
 	_ = onBoard

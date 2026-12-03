@@ -15,10 +15,26 @@
 // under the License.
 
 import { renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useOpenIdempotencyKey } from "@features/csm-cases/hooks/useOpenIdempotencyKey";
 
 describe("useOpenIdempotencyKey", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("still mints keys when crypto.randomUUID throws (insecure context)", () => {
+    vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+      throw new Error("randomUUID needs a secure context");
+    });
+    const { result } = renderHook(({ open }) => useOpenIdempotencyKey(open), {
+      initialProps: { open: true },
+    });
+    const a = result.current({ title: "a" });
+    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(result.current({ title: "b" })).not.toBe(a);
+  });
+
   it("returns the same key for an identical payload within one open", () => {
     const { result } = renderHook(({ open }) => useOpenIdempotencyKey(open), {
       initialProps: { open: true },

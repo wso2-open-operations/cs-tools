@@ -111,20 +111,50 @@ describe("rewriteGitHubAssetHtml", () => {
     expect(a).toHaveTextContent("Open on GitHub");
   });
 
-  it("leaves images from other hosts untouched", () => {
-    const out = dom(rewriteGitHubAssetHtml('<img src="https://example.com/a.png" alt="x">', empty));
-    expect(out.querySelector("img")).toHaveAttribute("src", "https://example.com/a.png");
+  it.each(["https://example.com/a.png", "http://example.com/a.png"])(
+    "does not load an image from another host (%s): it becomes an Open image link",
+    (src) => {
+      const out = dom(rewriteGitHubAssetHtml(`<img src="${src}" srcset="${src} 2x" alt="x">`, empty));
+      expect(out.querySelector("img")).toBeNull();
+      expect(out.querySelector(".gh-asset-unavailable")).toHaveTextContent("Image: x");
+      const a = out.querySelector(".gh-asset-unavailable a");
+      expect(a).toHaveAttribute("href", src);
+      expect(a).toHaveAttribute("target", "_blank");
+      expect(a).toHaveAttribute("rel", "noopener noreferrer");
+      expect(a).toHaveTextContent("Open image");
+    },
+  );
+
+  it("names an external image without alt text", () => {
+    const out = dom(rewriteGitHubAssetHtml('<img src="https://example.com/a.png">', empty));
+    expect(out.querySelector(".gh-asset-unavailable")).toHaveTextContent("External image · Open image");
   });
 
-  it("removes a picture source pointing at an asset", () => {
+  it("keeps an inline data: image, without srcset", () => {
+    const out = dom(rewriteGitHubAssetHtml('<img src="data:image/png;base64,AAAA" srcset="https://e.com/a.png 2x">', empty));
+    expect(out.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,AAAA");
+    expect(out.querySelector("img")?.hasAttribute("srcset")).toBe(false);
+  });
+
+  it("removes every picture source, asset or not, and keeps the proxied asset image", () => {
     const out = dom(
       rewriteGitHubAssetHtml(
-        `<picture><source srcset="${UA}"><source srcset="https://example.com/a.png"><img src="${UA}"></picture>`,
+        `<picture><source srcset="${UA}"><source srcset="https://example.com/a.png 1x, https://example.com/b.png 2x"><img src="${UA}"></picture>`,
         new Map([[UA, "data:image/png;base64,AAAA"]]),
       ),
     );
-    expect(out.querySelectorAll("source")).toHaveLength(1);
-    expect(out.querySelector("source")).toHaveAttribute("srcset", "https://example.com/a.png");
+    expect(out.querySelectorAll("source")).toHaveLength(0);
+    expect(out.querySelector("picture img")).toHaveAttribute("src", "data:image/png;base64,AAAA");
+  });
+
+  it("leaves no URL from another host in any src or srcset", () => {
+    const out = dom(
+      rewriteGitHubAssetHtml(
+        `<p><img src="https://evil.example/t.gif"></p><picture><source srcset="https://evil.example/s.png"><img src="https://evil.example/p.png"></picture>`,
+        empty,
+      ),
+    );
+    expect(out.querySelectorAll("img, source, [srcset]")).toHaveLength(0);
   });
 
   it("turns a file link into a chip with the decoded name", () => {

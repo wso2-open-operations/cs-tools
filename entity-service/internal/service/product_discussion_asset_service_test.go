@@ -108,11 +108,10 @@ func TestProductDiscussionAsset_MatchesHTMLEscapedAmpersand(t *testing.T) {
 	}
 }
 
-// Until the live content is wired in, the default source contains no URL: every asset
-// request is a 404 and nothing is fetched.
+// A source that contains no URL refuses every asset request: a 404 and nothing is fetched.
 func TestProductDiscussionAsset_FailsClosedByDefault(t *testing.T) {
 	eng := &fakeAssetEng{asset: engineeringentity.IssueAsset{Body: &closeTracker{Reader: strings.NewReader("x")}}}
-	svc := NewProductDiscussionAssetService(eng, &fakePDRepo{}, internalAccess{})
+	svc := newProductDiscussionAssetService(eng, &fakePDRepo{}, internalAccess{}, &fakeContent{})
 	_, err := svc.GetGitHubAsset(pwCtx(), pdItem1, assetURL())
 	var nf *apierror.NotFoundError
 	if !errors.As(err, &nf) || eng.calls != 0 {

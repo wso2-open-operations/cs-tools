@@ -3022,6 +3022,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AlertMuteRule'
+
     ProductDashboardSlaCounts:
       type: object
       properties:

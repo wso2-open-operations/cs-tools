@@ -209,9 +209,11 @@ export default function QuickNav(): JSX.Element | null {
   const conversationSearchScope = classifyQuickConversationQuery(
     debouncedQuery.trim(),
   );
-  const productDiscussionSearchScope = classifyQuickProductDiscussionQuery(
-    debouncedQuery.trim(),
-  );
+  // Flag off: "text" (never a PD-number exact match), so a `PD1234567` query
+  // searches like any other text.
+  const productDiscussionSearchScope = isGitInternalsEnabled()
+    ? classifyQuickProductDiscussionQuery(debouncedQuery.trim())
+    : "text";
 
   // This picks whichever of the six searches would run in exact-match mode
   // (see {@link ExactMatchKind}), to drive both a single shared banner
@@ -917,7 +919,11 @@ export default function QuickNav(): JSX.Element | null {
                 autoFocus
                 inputRef={inputRef}
                 fullWidth
-                placeholder="Search cases, incidents, change requests, problems, conversations, product discussions, or jump to pinned, recent, pages…"
+                placeholder={
+                  isGitInternalsEnabled()
+                    ? "Search cases, incidents, change requests, problems, conversations, product discussions, or jump to pinned, recent, pages…"
+                    : "Search cases, incidents, change requests, problems, conversations, or jump to pinned, recent, pages…"
+                }
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);

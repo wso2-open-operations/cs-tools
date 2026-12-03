@@ -559,15 +559,3 @@ func (s *slaEngineService) ApplyIncidentStateEffects(ctx context.Context, incide
 	}
 	s.reevaluateClocks(ctx, incidentSLASubject{id: incidentID, facts: facts})
 }
-
-// slaIncidentPolicyShouldCancel is slaPolicyShouldCancel's incident
-// counterpart, using slaIncidentPolicyConditionText.
-func slaIncidentPolicyShouldCancel(policy repository.SLAPolicyRef, f incidentConditionFacts) bool {
-	return slaPolicyShouldCancelFor(policy, f, slaIncidentPolicyConditionText)
-}
-
-// slaIncidentPolicyShouldResume is slaPolicyShouldResume's incident
-// counterpart, using slaIncidentPolicyConditionText.
-func slaIncidentPolicyShouldResume(policy repository.SLAPolicyRef, f incidentConditionFacts) bool {
-	return slaPolicyShouldResumeFor(policy, f, slaIncidentPolicyConditionText)
-}

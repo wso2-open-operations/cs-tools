@@ -17,6 +17,7 @@
 import { useState, type JSX } from "react";
 import { BackendApiError } from "@api/backend/client";
 import type { BeCreateCaseGithubIssueResponse } from "@api/backend/types";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useCaseProductWorkItems } from "@features/csm-cases/api/useCaseProductWorkItems";
 import { useAddCaseTag } from "@features/csm-cases/api/useCaseTags";
@@ -132,7 +133,7 @@ function OpenDialog({
               // the user to retry the same request.
               if (
                 err instanceof BackendApiError &&
-                (err.status < 500 || err.status === 503) &&
+                (err.status < 500 || (err.status === 503 && isGitInternalsEnabled())) &&
                 err.message
               ) {
                 setError(err.message);

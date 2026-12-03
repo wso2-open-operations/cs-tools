@@ -28,5 +28,5 @@ type ProductRepoMapping struct {
 	// are tracked on. Omitted when unset.
 	BoardProjectNumber *int `json:"boardProjectNumber,omitempty"`
 	// IsInternal is true when the repository is private to WSO2.
-	IsInternal bool `json:"isInternal"`
+	IsInternal bool `json:"isInternal,omitempty"`
 }

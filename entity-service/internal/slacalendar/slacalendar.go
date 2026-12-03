@@ -98,7 +98,7 @@ func (cs12x5ISTCalendar) Elapsed(start, end time.Time) time.Duration {
 
 type cs24x7Calendar struct{}
 
-// Elapsed is end-start floored at zero, like the flat calendar.
+// Elapsed is end-start, floored at zero (unlike the flat calendar, which returns it unfloored).
 func (cs24x7Calendar) Elapsed(start, end time.Time) time.Duration {
 	if d := end.Sub(start); d > 0 {
 		return d
@@ -144,6 +144,17 @@ func NonFlat(schedule string) (cal Calendar, ok bool) {
 		return nil, false
 	}
 	return e.cal, true
+}
+
+// NonFlatFor is NonFlat scoped by policy family: WSO2BusinessDays is computed
+// in Go for every policy, while the other non-flat schedules (CS12x5IST,
+// CS24x7) only for product-discussion policies (sla_policy.applies_to set).
+// Any other policy keeps them on the flat path, as before they existed.
+func NonFlatFor(schedule string, productDiscussion bool) (cal Calendar, ok bool) {
+	if schedule != WSO2BusinessDays && !productDiscussion {
+		return nil, false
+	}
+	return NonFlat(schedule)
 }
 
 // NonFlatSchedules returns the schedule names that use a non-flat calendar,

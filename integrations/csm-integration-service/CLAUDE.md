@@ -20,11 +20,11 @@ validation here without confirming that assumption no longer holds.
 caller. "No app-level auth" means this service performs no authentication check of
 its own; it does not mean 401/403 can't happen.
 
-## Two APIs on one port
+## Three APIs on one port
 
 `.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
 API (`openapi.yaml`, every route), the CSM Cloud Status API
-(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads) and
+(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads), and
 the CSM Product Dashboard API (`product-dashboard.openapi.yaml`: `GET /health` and the three
 `GET /product-dashboard/*` reads).
 Choreo publishes each endpoint as its own API with the operations of the contract it
@@ -366,7 +366,7 @@ make build   # runs tests then compiles ./cmd/server
 
 **`openapi.yaml` must be updated whenever the API changes.** It is the contract
 published to third-party consumers via Choreo's Developer Portal. A cloud status read is
-also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
+also copied into `cloud-status.openapi.yaml` (see "Three APIs on one port").
 
 - Error responses use `$ref: '#/components/schemas/ErrorResponse'`
 - Path parameters that expect UUIDs must declare `format: uuid` on the schema

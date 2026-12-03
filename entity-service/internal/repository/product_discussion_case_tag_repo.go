@@ -18,7 +18,9 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
@@ -36,15 +38,11 @@ type CaseTagRuleState struct {
 	// HasProductLink: the case has at least one AFFECTS link from a product
 	// discussion, active or not. Without one the rule never touches the case.
 	HasProductLink bool
-	// ActiveLinks counts the active AFFECTS links from product discussions.
-	ActiveLinks int
 	// OpenIssues are the numbers of the linked (active) product discussions whose
 	// effective status is not RESOLVED or CLOSED, in number order.
 	OpenIssues []string
 	// Tags are the attachments of the tag, matched by name ignoring case.
 	Tags []CaseTagAttachment
-	// Recorded: case_tag_automation holds a row for the tag.
-	Recorded bool
 }
 
 // CaseTagRuleTx is the rule's access to the database while it holds the case's
@@ -52,17 +50,13 @@ type CaseTagRuleState struct {
 type CaseTagRuleTx interface {
 	// State reads the case's state for the tag.
 	State(ctx context.Context, tagLabel string) (CaseTagRuleState, error)
-	// RecordAdd records that the system added the tag (an existing record is refreshed).
-	RecordAdd(ctx context.Context, tagLabel string) error
-	// ClearRecord forgets the record, if any.
-	ClearRecord(ctx context.Context, tagLabel string) error
 }
 
 // ProductDiscussionCaseTagRepository backs the case tag rule (migration 0312_product_discussions.sql).
 type ProductDiscussionCaseTagRepository interface {
 	// WithCaseLock runs fn holding a transaction-scoped advisory lock on the
 	// case, so two runs of the rule for one case never interleave. fn's error
-	// rolls the transaction back (and so any record it made).
+	// rolls the transaction back.
 	WithCaseLock(ctx context.Context, caseID string, fn func(ctx context.Context, tx CaseTagRuleTx) error) error
 	// CaseIDsAffectedBy lists the cases a product discussion has an AFFECTS link to,
 	// active or not.
@@ -76,8 +70,17 @@ func NewProductDiscussionCaseTagRepository(db *Scoped) ProductDiscussionCaseTagR
 	return &productDiscussionCaseTagRepo{db: db}
 }
 
-// caseTagRuleLockQuery takes the per-case lock of the rule.
-const caseTagRuleLockQuery = `SELECT pg_advisory_xact_lock(hashtextextended('case-tag-rule:' || $1::text, 0))`
+// caseTagRuleTryLockQuery tries the per-case lock of the rule without waiting.
+const caseTagRuleTryLockQuery = `SELECT pg_try_advisory_xact_lock(hashtextextended('case-tag-rule:' || $1::text, 0))`
+
+// Backoff between attempts to take a busy case lock: starts at the first value, doubles up to the second.
+const (
+	caseLockBackoffStart = 50 * time.Millisecond
+	caseLockBackoffMax   = time.Second
+)
+
+// errCaseLockBusy is fn's stand-in inside WithCaseLock for "another holder has the lock".
+var errCaseLockBusy = errors.New("case tag rule lock busy")
 
 // productDiscussionEffectiveOpenSQL is the boolean "effective status is open" of a
 // product discussion, wi being the work_item alias and g the (left-joined)
@@ -110,16 +113,49 @@ var caseTagRuleOpenIssuesQuery = `
 	   AND ` + productDiscussionEffectiveOpenSQL("pd", "g") + `
 	 ORDER BY pd.number`
 
+// WithCaseLock runs fn in a transaction holding the case's rule lock
+// (pg_advisory_xact_lock key 'case-tag-rule:'||id).
+//
+// Waiting never holds a connection: the lock is taken with pg_try_advisory_xact_lock in a short
+// transaction; when another holder has it the transaction is rolled back (the connection goes
+// back to the pool), and the attempt is repeated after a jittered backoff (50ms doubling to 1s)
+// until ctx is done, so a burst of follow-ups for one case cannot exhaust the pool by queueing
+// on the lock. Waiters are not served in order. The remaining cost: the holder uses two
+// connections while fn runs, this transaction's and the one the tag write inside fn takes
+// (and that write may make a ServiceNow call under dual-write), so callers must keep ctx
+// bounded (applyCaseTagRule does).
 func (r *productDiscussionCaseTagRepo) WithCaseLock(ctx context.Context, caseID string, fn func(ctx context.Context, tx CaseTagRuleTx) error) error {
-	// The rule's own writes (the record, the reads of internal-only product discussion
-	// rows) run as the system, whoever triggered it.
+	// The rule's reads of internal-only product discussion rows run as the system,
+	// whoever triggered it.
 	ctx = WithSystemIdentity(ctx)
-	return r.db.InTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, caseTagRuleLockQuery, caseID); err != nil {
-			return fmt.Errorf("lock case for tag rule: %w", err)
+	backoff := caseLockBackoffStart
+	for {
+		err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+			var locked bool
+			if err := tx.QueryRow(ctx, caseTagRuleTryLockQuery, caseID).Scan(&locked); err != nil {
+				return fmt.Errorf("lock case for tag rule: %w", err)
+			}
+			if !locked {
+				return errCaseLockBusy
+			}
+			return fn(ctx, caseTagRuleTx{tx: tx, caseID: caseID})
+		})
+		if !errors.Is(err, errCaseLockBusy) {
+			return err
 		}
-		return fn(ctx, caseTagRuleTx{tx: tx, caseID: caseID})
-	})
+		// Up to +50% jitter so waiters do not retry in step.
+		wait := backoff + time.Duration(time.Now().UnixNano()%int64(backoff/2+1))
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("lock case for tag rule: %w", ctx.Err())
+		case <-timer.C:
+		}
+		if backoff *= 2; backoff > caseLockBackoffMax {
+			backoff = caseLockBackoffMax
+		}
+	}
 }
 
 func (r *productDiscussionCaseTagRepo) CaseIDsAffectedBy(ctx context.Context, productDiscussionID string) ([]string, error) {
@@ -154,11 +190,8 @@ func (c caseTagRuleTx) State(ctx context.Context, tagLabel string) (CaseTagRuleS
 	var st CaseTagRuleState
 	err := c.tx.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM work_item_link l JOIN work_item pd ON pd.id = l.from_id AND pd.type = 'PRODUCT_DISCUSSION'
-		                WHERE l.to_id = $1::uuid AND l.kind = 'AFFECTS'),
-		       (SELECT count(*) FROM work_item_link l JOIN work_item pd ON pd.id = l.from_id AND pd.type = 'PRODUCT_DISCUSSION'
-		         WHERE l.to_id = $1::uuid AND l.kind = 'AFFECTS' AND l.is_active),
-		       EXISTS (SELECT 1 FROM case_tag_automation WHERE case_id = $1::uuid AND tag_label = $2)`,
-		c.caseID, tagLabel).Scan(&st.HasProductLink, &st.ActiveLinks, &st.Recorded)
+		                WHERE l.to_id = $1::uuid AND l.kind = 'AFFECTS')`,
+		c.caseID).Scan(&st.HasProductLink)
 	if err != nil {
 		return st, fmt.Errorf("read case tag rule state: %w", err)
 	}
@@ -201,20 +234,4 @@ func (c caseTagRuleTx) State(ctx context.Context, tagLabel string) (CaseTagRuleS
 		st.Tags = append(st.Tags, a)
 	}
 	return st, tags.Err()
-}
-
-func (c caseTagRuleTx) RecordAdd(ctx context.Context, tagLabel string) error {
-	if _, err := c.tx.Exec(ctx, `
-		INSERT INTO case_tag_automation (case_id, tag_label) VALUES ($1::uuid, $2)
-		ON CONFLICT (case_id, tag_label) DO UPDATE SET added_on = NOW()`, c.caseID, tagLabel); err != nil {
-		return fmt.Errorf("record automatic tag: %w", err)
-	}
-	return nil
-}
-
-func (c caseTagRuleTx) ClearRecord(ctx context.Context, tagLabel string) error {
-	if _, err := c.tx.Exec(ctx, `DELETE FROM case_tag_automation WHERE case_id = $1::uuid AND tag_label = $2`, c.caseID, tagLabel); err != nil {
-		return fmt.Errorf("clear automatic tag record: %w", err)
-	}
-	return nil
 }

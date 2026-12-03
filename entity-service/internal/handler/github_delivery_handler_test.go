@@ -37,9 +37,6 @@ func (r *rawCapturingSync) HandleWebhook(_ context.Context, d service.Delivery) 
 func (r *rawCapturingSync) CreateServiceRequestFromIssue(context.Context, domain.CreateServiceRequestFromIssueRequest) (domain.CreateServiceRequestFromIssueResponse, error) {
 	return domain.CreateServiceRequestFromIssueResponse{}, nil
 }
-func (r *rawCapturingSync) SetServiceRequestSeverityFromIssue(context.Context, string, string, int, domain.CaseSeverity) (domain.SetIssueSeverityResponse, error) {
-	return domain.SetIssueSeverityResponse{}, nil
-}
 
 // The product discussion branch reads fields IssuePayload does not carry, so the handler
 // must hand the service the body it received, untouched.
@@ -55,4 +52,8 @@ func TestGithubDeliveryHandler_PassesTheRawPayload(t *testing.T) {
 		string(svc.got.Raw) != `{"action":"edited","projects_v2_item":{"content_node_id":"I_x"}}` {
 		t.Fatalf("code=%d delivery=%+v", rec.Code, svc.got)
 	}
+}
+
+func (r *rawCapturingSync) SetServiceRequestSeverityFromIssue(context.Context, string, string, int, domain.CaseSeverity) (domain.SetIssueSeverityResponse, error) {
+	return domain.SetIssueSeverityResponse{}, nil
 }

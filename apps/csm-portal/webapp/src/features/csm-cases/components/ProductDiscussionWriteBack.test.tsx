@@ -24,6 +24,8 @@ const getMock = vi.fn();
 const postMock = vi.fn();
 const accessMock = vi.fn();
 
+// main has no shared test setup for the backend URL: each test file mocks the config it loads.
+vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
 vi.mock("@context/current-user/usePortalAccess", () => ({
   usePortalAccess: () => accessMock(),
 }));

@@ -19,6 +19,8 @@ package repository
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -32,7 +34,7 @@ import (
 type ProductLeadDashboardRepository interface {
 	// ListPolicies returns the active sla_policy rows of product discussions.
 	ListPolicies(ctx context.Context) ([]domain.ProductLeadPolicy, error)
-	// ListStatuses returns every board_status_map row.
+	// ListStatuses returns the board status map (repository.boardStatusMap); it reads no table.
 	ListStatuses(ctx context.Context) ([]domain.ProductLeadStatus, error)
 	// ReplaceSnapshot makes rows the whole snapshot of date (YYYY-MM-DD) in one
 	// transaction: it upserts them on (snapshot_date, work_item_id) and removes that day's
@@ -78,25 +80,20 @@ func (r *productLeadDashboardRepo) ListPolicies(ctx context.Context) ([]domain.P
 	return out, rows.Err()
 }
 
-func (r *productLeadDashboardRepo) ListStatuses(ctx context.Context) ([]domain.ProductLeadStatus, error) {
-	ctx = WithSystemIdentity(ctx)
-	rows, err := r.db.Query(ctx, `
-		SELECT raw_status, normalized_status, waits_on, is_terminal
-		  FROM board_status_map
-		 ORDER BY normalized_status, lower(btrim(raw_status))`)
-	if err != nil {
-		return nil, fmt.Errorf("list board status map: %w", err)
+func (r *productLeadDashboardRepo) ListStatuses(_ context.Context) ([]domain.ProductLeadStatus, error) {
+	out := make([]domain.ProductLeadStatus, 0, len(boardStatusMap))
+	for _, e := range boardStatusMap {
+		out = append(out, domain.ProductLeadStatus{
+			RawStatus: e.Raw, NormalizedStatus: e.Status, WaitsOn: e.WaitsOn, IsTerminal: e.IsTerminal,
+		})
 	}
-	defer rows.Close()
-	out := []domain.ProductLeadStatus{}
-	for rows.Next() {
-		var s domain.ProductLeadStatus
-		if err := rows.Scan(&s.RawStatus, &s.NormalizedStatus, &s.WaitsOn, &s.IsTerminal); err != nil {
-			return nil, fmt.Errorf("scan board status map row: %w", err)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NormalizedStatus != out[j].NormalizedStatus {
+			return out[i].NormalizedStatus < out[j].NormalizedStatus
 		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
+		return strings.ToLower(strings.TrimSpace(out[i].RawStatus)) < strings.ToLower(strings.TrimSpace(out[j].RawStatus))
+	})
+	return out, nil
 }
 
 func (r *productLeadDashboardRepo) ReplaceSnapshot(ctx context.Context, date string, rows []domain.ProductLeadSnapshotRow) error {

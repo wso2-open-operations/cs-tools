@@ -277,7 +277,7 @@ func TestUpsertAccountFromSalesforce_ResolutionAndLedger(t *testing.T) {
 				t.Errorf("updates = %d, want %d", got, tc.wantUpdates)
 			}
 			// The ARR write is its own statement, after the upsert, keyed by sf_id.
-			arrWrites := q.statements("SET arr = $2")
+			arrWrites := q.statements("SET arr_today = $2")
 			if len(arrWrites) != 1 {
 				t.Fatalf("arr writes = %d, want 1", len(arrWrites))
 			}

@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -96,33 +97,73 @@ type followUps struct {
 	inline bool // run in the caller (tests)
 	sem    chan struct{}
 	wg     sync.WaitGroup
+	// mu guards closing and every wg.Add: once drain has set closing, submit adds
+	// nothing, so an Add can never run concurrently with drain's Wait.
+	mu      sync.Mutex
+	closing bool
 }
 
 func newFollowUps() *followUps { return &followUps{sem: make(chan struct{}, webhookFollowUpSlots)} }
 
 // submit runs f after the delivery's write has committed. It never blocks the
-// delivery for long and never delays shutdown: f runs on its own goroutine over a
-// context that outlives the request, and nothing waits for it.
+// delivery for long: f runs on its own goroutine over a context that outlives the
+// request. A panic in f is logged and contained. Shutdown waits for the running ones,
+// bounded, through drain.
 func (f *followUps) submit(ctx context.Context, workItemID string, run func(ctx context.Context)) {
 	if f.inline {
 		run(context.WithoutCancel(ctx))
 		return
 	}
 	bg := context.WithoutCancel(ctx) // the request's values (the caller's identity), not its cancellation
+	f.mu.Lock()
+	if f.closing {
+		f.mu.Unlock()
+		slog.InfoContext(ctx, "product discussion: shutting down; this follow-up is dropped and left to the hourly reconciliation", "workItemId", workItemID)
+		return
+	}
+	f.wg.Add(1)
+	f.mu.Unlock()
 	t := time.NewTimer(webhookFollowUpWait)
 	defer t.Stop()
 	select {
 	case f.sem <- struct{}{}:
 	case <-t.C:
+		f.wg.Done()
 		slog.Warn("product discussion: too many follow-ups running; this one is dropped and left to the hourly reconciliation", "workItemId", workItemID)
 		return
 	}
-	f.wg.Add(1)
 	go func() {
+		// Deferred last-in first-out: the recover runs first, then the slot is released, then
+		// the wait group is marked done, so a panic costs neither a slot nor a hung drain.
 		defer f.wg.Done()
 		defer func() { <-f.sem }()
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("product discussion follow-up panicked", "workItemId", workItemID, "panic", r, "stack", string(debug.Stack()))
+			}
+		}()
 		run(bg)
 	}()
+}
+
+// drain waits for the follow-ups started so far, until ctx is done; follow-ups submitted
+// after it started are dropped. It reports ctx's error when
+// some are still running then.
+func (f *followUps) drain(ctx context.Context) error {
+	f.mu.Lock()
+	f.closing = true
+	f.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		f.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // webhookFollowUp collects the follow-up steps of one delivery. They run in the

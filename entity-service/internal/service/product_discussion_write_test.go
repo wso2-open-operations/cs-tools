@@ -217,10 +217,15 @@ func TestProductDiscussionWrite_AddComment(t *testing.T) {
 
 	// Replay: same key returns the first command, queues nothing (even after the link goes inactive).
 	f.link.LinkState = "DELETED"
-	again, replay, err := svc.AddComment(ctx, pwWI, "k1", domain.AddProductDiscussionCommentRequest{Body: "hello"})
+	again, replay, err := svc.AddComment(ctx, pwWI, "k1", domain.AddProductDiscussionCommentRequest{Body: "hello\nworld"})
 	if err != nil || !replay || again.Command.ID != resp.Command.ID || f.inserts != 1 {
 		t.Fatalf("replay: %v %v %+v inserts=%d", err, replay, again.Command, f.inserts)
 	}
+	// The same key with another text, or from another user, is refused.
+	_, _, err = svc.AddComment(ctx, pwWI, "k1", domain.AddProductDiscussionCommentRequest{Body: "hello"})
+	wantPDConflict(t, err, apierror.CodeIdempotencyKeyReused)
+	_, _, err = svc.AddComment(writeCtx("other@wso2.com"), pwWI, "k1", domain.AddProductDiscussionCommentRequest{Body: "hello\nworld"})
+	wantPDConflict(t, err, apierror.CodeIdempotencyKeyReused)
 	// A new request with the link inactive is refused.
 	_, _, err = svc.AddComment(ctx, pwWI, "k2", domain.AddProductDiscussionCommentRequest{Body: "x"})
 	wantPDConflict(t, err, apierror.CodeLinkInactive)
@@ -284,6 +289,9 @@ func TestProductDiscussionWrite_SetBoardStatus(t *testing.T) {
 	if err != nil || !replay || again.ID != cmd.ID {
 		t.Fatalf("replay: %+v %v %v", again, replay, err)
 	}
+	// The same key from another user is refused.
+	_, _, err = svc.SetBoardStatus(writeCtx("other@wso2.com"), pwWI, "k", req)
+	wantPDConflict(t, err, apierror.CodeIdempotencyKeyReused)
 	// The same key used for a close is refused.
 	if _, _, err := svc.Close(ctx, pwWI, "k"); err == nil {
 		t.Error("a key used for another kind was accepted")
@@ -329,6 +337,8 @@ func TestProductDiscussionWrite_Close(t *testing.T) {
 	if again, replay, err := svc.Close(ctx, pwWI, "k"); err != nil || !replay || again.ID != cmd.ID {
 		t.Fatalf("replay: %+v %v %v", again, replay, err)
 	}
+	_, _, err = svc.Close(writeCtx("other@wso2.com"), pwWI, "k")
+	wantPDConflict(t, err, apierror.CodeIdempotencyKeyReused)
 	f.link.GitHubState = "CLOSED"
 	_, _, err = svc.Close(ctx, pwWI, "other")
 	wantPDConflict(t, err, apierror.CodeAlreadyClosed)
@@ -589,4 +599,50 @@ func TestProductDiscussionWrite_StoresTheExpectedStateAtQueueTime(t *testing.T) 
 	if got := f.cmds[res.Command.ID].Expected; len(got) != 0 {
 		t.Errorf("a comment stored expected = %s", got)
 	}
+}
+
+// A replayed comment is compared with the earlier one's text, its GitHub body (older rows)
+// or, once delivered, the hash of the body it would send now.
+func TestProductDiscussionWrite_CommentReplayComparesTheText(t *testing.T) {
+	ctx := writeCtx("jane@wso2.com")
+	cases := map[string]string{
+		"body only": `{"body":` + jsonString(productDiscussionCommentBody("Jane", "hi there")) + `}`,
+		"delivered": `{"bodySha256":"` + repository.CommentBodyHash(productDiscussionCommentBody("Jane", "hi there")) + `"}`,
+	}
+	for name, payload := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCommandRepo()
+			f.name = "Jane"
+			c := f.add(repository.CommandAddComment, "DELIVERED", "k")
+			c.RequestedBy, c.Payload = "jane@wso2.com", []byte(payload)
+			svc := newWriteSvc(f)
+			if _, replay, err := svc.AddComment(ctx, pwWI, "k", domain.AddProductDiscussionCommentRequest{Body: " hi there "}); err != nil || !replay {
+				t.Fatalf("same text: replay=%v err=%v", replay, err)
+			}
+			_, _, err := svc.AddComment(ctx, pwWI, "k", domain.AddProductDiscussionCommentRequest{Body: "something else"})
+			wantPDConflict(t, err, apierror.CodeIdempotencyKeyReused)
+		})
+	}
+}
+
+// A key found only by the insert (a racing request) is checked like a replay.
+func TestProductDiscussionWrite_CommentKeyFoundByInsertRace(t *testing.T) {
+	f := newFakeCommandRepo()
+	c := f.add(repository.CommandAddComment, "PENDING", "k")
+	c.RequestedBy, c.Payload = "a@wso2.com", []byte(`{"text":"first"}`)
+	race := &commentRaceRepo{fakeCommandRepo: f}
+	svc := NewProductDiscussionWriteService(race, internalAccess{})
+	_, _, err := svc.AddComment(writeCtx("a@wso2.com"), pwWI, "k", domain.AddProductDiscussionCommentRequest{Body: "second"})
+	wantPDConflict(t, err, apierror.CodeIdempotencyKeyReused)
+	_, _, err = svc.AddComment(writeCtx("b@wso2.com"), pwWI, "k", domain.AddProductDiscussionCommentRequest{Body: "first"})
+	wantPDConflict(t, err, apierror.CodeIdempotencyKeyReused)
+	if _, replay, err := svc.AddComment(writeCtx("a@wso2.com"), pwWI, "k", domain.AddProductDiscussionCommentRequest{Body: "first"}); err != nil || !replay {
+		t.Fatalf("same request: replay=%v err=%v", replay, err)
+	}
+}
+
+type commentRaceRepo struct{ *fakeCommandRepo }
+
+func (r *commentRaceRepo) FindCommandByKey(context.Context, string, string) (*repository.GitHubCommand, error) {
+	return nil, nil
 }

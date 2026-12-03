@@ -2322,14 +2322,19 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var gitInternalsSLA service.WorkItemSLAEngine
 	var gitInternalsTagRule service.ProductDiscussionCaseTagRule
 	if cfg.GitInternalsServed(db != nil) {
+		activeCaseSvc = service.WithProductDiscussionSearch(activeCaseSvc, true)
 		gitInternalsSLA = service.NewWorkItemSLAEngine(
 			repository.NewSLAEngineRepository(repository.NewScoped(db), cfg.CSEngineerRole))
 		gitInternalsTagRule = service.NewProductDiscussionCaseTagRule(
 			repository.NewProductDiscussionCaseTagRepository(repository.NewScoped(db)), activeCaseSvc)
 	}
+	// Set only when the delivery front (git internals) is built: closePublishers waits for its
+	// in-flight follow-ups. Nil with the flag off, so shutdown is unchanged then.
+	var drainProductDiscussionFollowUps func(ctx context.Context) error
 	if db != nil {
 		if svc := newGithubDeliveryService(cfg, db, githubSync, func(p *service.ProductDiscussionDeliveries) {
 			p.WithWorkItemSLA(gitInternalsSLA, gitInternalsTagRule)
+			drainProductDiscussionFollowUps = p.DrainFollowUps
 		}); svc != nil && svc != githubSync {
 			githubDeliveryHandler = handler.NewGithubDeliveryHandler(svc, cfg.M2MClientIDs)
 		}
@@ -3229,6 +3234,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	closePublishers := func() {
 		// First: an alert in flight may still be creating an incident, which publishes through the producers below.
 		stopAlertPipeline()
+		// Then: a follow-up in flight may still publish an event or write a tag, so it
+		// finishes (bounded) before the workers and producers below go.
+		if drainProductDiscussionFollowUps != nil {
+			drainCtx, cancel := context.WithTimeout(context.Background(), productDiscussionFollowUpDrainTimeout)
+			if err := drainProductDiscussionFollowUps(drainCtx); err != nil {
+				slog.Warn("product discussion: follow-ups still running at shutdown; left to the hourly reconciliation", "err", err)
+			}
+			cancel()
+		}
 		stopIngestRetry()
 		ingestRetryWG.Wait()
 		// The deferred-write consumers first: a write in flight finishes

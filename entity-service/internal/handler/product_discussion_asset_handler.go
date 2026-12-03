@@ -67,11 +67,15 @@ func (h *ProductDiscussionAssetHandler) GetGitHubAsset(w http.ResponseWriter, r 
 	if asset.Size >= 0 {
 		h2.Set("Content-Length", strconv.FormatInt(asset.Size, 10))
 	}
+	// Always an attachment, never rendered as a document (an SVG could carry script); the
+	// filename is added only when it survives encoding.
+	h2.Set("Content-Disposition", "attachment")
 	if name := assetFilenameReplacer.Replace(asset.Filename); name != "" {
 		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
 			h2.Set("Content-Disposition", cd)
 		}
 	}
+	h2.Set("Content-Security-Policy", "sandbox")
 	h2.Set("X-Content-Type-Options", "nosniff")
 	h2.Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusOK)

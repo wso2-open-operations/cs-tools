@@ -133,11 +133,11 @@ func TestProductDiscussionSLASnapshotRun_UnreadableAnswerFails(t *testing.T) {
 	}
 }
 
-func TestProductDiscussionSLASnapshotEnabledByDefault(t *testing.T) {
+func TestProductDiscussionSLASnapshotOffByDefault(t *testing.T) {
 	for _, c := range []struct {
 		val  string
 		want bool
-	}{{"", true}, {"true", true}, {"false", false}, {"0", false}, {"garbage", true}} {
+	}{{"", false}, {"true", true}, {"1", true}, {"false", false}, {"0", false}, {"garbage", false}} {
 		t.Setenv("PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED", c.val)
 		if got := productDiscussionSLASnapshotEnabled(); got != c.want {
 			t.Errorf("PRODUCT_DISCUSSION_SLA_SNAPSHOT_ENABLED=%q: enabled = %v, want %v", c.val, got, c.want)

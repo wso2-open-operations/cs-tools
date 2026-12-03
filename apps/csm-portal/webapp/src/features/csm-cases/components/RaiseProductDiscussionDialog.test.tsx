@@ -27,6 +27,8 @@ let projectData: Record<string, unknown> | undefined;
 type Probe = { onSubmit: (p: Record<string, unknown>) => void; onClose: () => void; [k: string]: unknown };
 let dialogProps: Probe | undefined;
 
+// main has no shared test setup for the backend URL: each test file mocks the config it loads.
+vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
 vi.mock("@features/csm-cases/api/useGetCsmCaseDetail", () => ({
   useGetCsmCaseDetail: () => ({ data: caseData }),
 }));

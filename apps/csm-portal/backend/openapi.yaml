@@ -29253,6 +29253,12 @@ components:
         arrToday:
           type: string
           nullable: true
+          description: >-
+            The account's current annual recurring revenue (Salesforce
+            Account.ARR_Now__c) as a decimal string, as last synced. Internal callers
+            on an internal portal only (null for a customer, WSO2 staff reading
+            through the customer portal, and machine clients); null until synced. A
+            bare number: its currency is not yet confirmed.
         accountManager:
           nullable: true
           allOf:
@@ -29295,15 +29301,6 @@ components:
           nullable: true
         updatedOn:
           type: string
-        arr:
-          type: number
-          nullable: true
-          description: >-
-            The account's current annual recurring revenue (Salesforce
-            Account.ARR_Now__c), as last synced. Internal callers only (null for a
-            customer, including WSO2 staff reading through the customer portal).
-            Null when not synced, and always null on the ServiceNow data source. A
-            bare number: its currency is not yet confirmed.
 
     ProjectSearchPayload:
       type: object
@@ -32654,10 +32651,6 @@ components:
             related internal issues, business use case and related Git issues; and a
             Discussion's business use case and related Git issues. The dialog
             sends updateLevel "-" with a Feature Request.
-            On the git-internals path (GIT_INTERNALS_ENABLED=true) the six optional fields
-            priorityJustification, reproducingSteps, hotFixReason, relatedInternalIssues,
-            businessUseCase and relatedGitIssues are forwarded to the entity service, which writes
-            them into the issue; an unknown hotFixReason is a 400 on every path.
         priorityLevel:
           type: string
           description: GitHub priority label for a Discussion, per the Internal Issue Handling Policy. Sent as Priority/Immediate(P0), Priority/High(P1), Priority/Medium(P2) or Priority/Low(P3). Bare Priority/Immediate (etc.) is rewritten to the (Pn) form; any other value is applied as sent. Discussion also gets Type/Incident.
@@ -32687,7 +32680,6 @@ components:
         onboardingInProgress:
           type: boolean
           description: The case's project is onboarding. Adds Affected/Onboarding.
-
     ProductWorkItemContent:
       type: object
       description: The GitHub issue body and conversation of a product discussion, read live from GitHub and passed through from the entity service.

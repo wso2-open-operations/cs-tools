@@ -103,13 +103,10 @@ type pieClock struct {
 	Pause         float64
 }
 
-// clocks lists the RESOLUTION clocks of the issue (the clocks these tests were written for);
-// allClocks adds the RESPONSE clocks.
+// clocks lists the RESOLUTION clocks of the issue (the clocks these tests were written for).
 func (e *pieEnv) clocks(wi string) []pieClock {
 	return e.queryClocks(wi, `AND sp.target = 'RESOLUTION'`)
 }
-
-func (e *pieEnv) allClocks(wi string) []pieClock { return e.queryClocks(wi, ``) }
 
 func (e *pieEnv) queryClocks(wi, filter string) []pieClock {
 	e.t.Helper()

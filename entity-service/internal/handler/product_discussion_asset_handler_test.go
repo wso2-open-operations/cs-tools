@@ -70,7 +70,8 @@ func TestProductDiscussionAssetHandler_DefaultsAndUnknownSize(t *testing.T) {
 	svc := &assetStubSvc{asset: engineeringentity.IssueAsset{Body: io.NopCloser(strings.NewReader("x")), Size: -1}}
 	w := getAsset(svc)
 	h := w.Header()
-	if h.Get("Content-Type") != "application/octet-stream" || h.Get("Content-Length") != "" || h.Get("Content-Disposition") != "" {
+	if h.Get("Content-Type") != "application/octet-stream" || h.Get("Content-Length") != "" || h.Get("Content-Disposition") != "attachment" ||
+		h.Get("Content-Security-Policy") != "sandbox" {
 		t.Errorf("headers %v", h)
 	}
 }

@@ -61,21 +61,20 @@ type CaseRef struct {
 
 // Item is one issue in a list (ProductDiscussionDashboardItem).
 type Item struct {
-	ID           string     `json:"id"`
-	Number       string     `json:"number"`
-	Title        string     `json:"title"`
-	ProductName  *string    `json:"productName"`
-	Owner        string     `json:"owner"`
-	Repository   string     `json:"repository"`
-	IssueNumber  int64      `json:"issueNumber"`
-	HTMLURL      string     `json:"htmlUrl"`
-	BoardStatus  string     `json:"boardStatus"`
-	Priority     string     `json:"priority"`
-	OpenedOn     time.Time  `json:"openedOn"`
-	WocSince     *time.Time `json:"wocSince"`
-	Case         *CaseRef   `json:"case"`
-	OpenedByMail *string    `json:"openedByEmail"`
-	SLA          SLA        `json:"sla"`
+	ID          string     `json:"id"`
+	Number      string     `json:"number"`
+	Title       string     `json:"title"`
+	ProductName *string    `json:"productName"`
+	Owner       string     `json:"owner"`
+	Repository  string     `json:"repository"`
+	IssueNumber int64      `json:"issueNumber"`
+	HTMLURL     string     `json:"htmlUrl"`
+	BoardStatus string     `json:"boardStatus"`
+	Priority    string     `json:"priority"`
+	OpenedOn    time.Time  `json:"openedOn"`
+	WocSince    *time.Time `json:"wocSince"`
+	Case        *CaseRef   `json:"case"`
+	SLA         SLA        `json:"sla"`
 }
 
 // OpenBySLA counts open issues per SLA state.

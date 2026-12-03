@@ -209,11 +209,18 @@ func slaPolicyShouldResumeFor(policy repository.SLAPolicyRef, f slacondition.Fac
 // completion condition would get a fresh clock on every re-resolution that the
 // very next state-effects pass completes at ~0% elapsed -- a junk ACHIEVED row.
 func (s *slaEngineService) resolveApplicablePolicies(ctx context.Context, subj slaSubject) (policies []repository.SLAPolicyRef, lookupFailed bool) {
+	return s.resolveApplicablePoliciesWith(ctx, subj, s.resolver.resolveSubject)
+}
+
+// resolveApplicablePoliciesWith is resolveApplicablePolicies with the per-target
+// resolution supplied by the caller (the product discussion revise passes one that
+// evaluates pre-loaded candidates, so it can run inside the lock).
+func (s *slaEngineService) resolveApplicablePoliciesWith(ctx context.Context, subj slaSubject, resolve func(context.Context, string, slaSubject) ([]repository.SLAPolicyRef, error)) (policies []repository.SLAPolicyRef, lookupFailed bool) {
 	f := subj.Facts()
 	policies = make([]repository.SLAPolicyRef, 0, len(slaTargetOrder))
 	for _, clockType := range slaTargetOrder {
 		target := slaClockTypeTarget[clockType]
-		matches, err := s.resolver.resolveSubject(ctx, target, subj)
+		matches, err := resolve(ctx, target, subj)
 		if err != nil {
 			// resolve already logged why -- this target's policy couldn't be
 			// determined right now, not that none applies.
@@ -416,7 +423,7 @@ func (s *slaEngineService) applyEffectsForPolicy(ctx context.Context, subj slaSu
 	}
 
 	if !settled && subj.TerminalNow() {
-		if _, err := s.repo.CompleteClockByPolicy(ctx, id, target, policy.ID); err != nil {
+		if _, err := complete(); err != nil {
 			slog.ErrorContext(ctx, lg.effectsPrefix+": safety-net complete clock on CLOSED failed", lg.idKey, id, "clockType", target, "policy", policy.Name, "err", err)
 			errs = append(errs, err)
 		}

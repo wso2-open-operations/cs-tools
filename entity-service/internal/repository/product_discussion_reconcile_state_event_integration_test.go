@@ -240,4 +240,36 @@ func TestStateFlipEvent_ClampedAndSharedBetweenPaths(t *testing.T) {
 	}
 }
 
+// A reconcile snapshot at the stored updated_on cannot be ordered against the delivery that
+// wrote it (GitHub stamps to the second): it must not flip the state or write a state event.
+func TestReconcileLink_EqualTimestampDoesNotChangeState(t *testing.T) {
+	t0 := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	e := pdsSeed(t, "CLOSED", pdsStr("RESOLVED"))
+	closedOn := t0.Add(time.Minute)
+	if _, err := e.pool.Exec(e.ctx, `UPDATE github_issue_link SET github_updated_on = $2, github_closed_on = $3, state_reason = 'COMPLETED'
+		WHERE work_item_id = $1::uuid`, e.wi, t0, closedOn); err != nil {
+		t.Fatal(err)
+	}
+	snap := IssueSnapshot{WorkItemID: e.wi, State: "OPEN", UpdatedOn: ptrTime(t0), Labels: []string{"p1"}}
+	if _, err := e.rec.ReconcileLink(e.ctx, ReconcileParams{WorkItemID: e.wi, Issue: &snap}); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	var reason *string
+	var closed *time.Time
+	if err := e.pool.QueryRow(e.ctx, `SELECT github_state, state_reason, github_closed_on FROM github_issue_link WHERE work_item_id = $1::uuid`, e.wi).Scan(&state, &reason, &closed); err != nil {
+		t.Fatal(err)
+	}
+	if state != "CLOSED" || reason == nil || *reason != "COMPLETED" || closed == nil || !closed.Equal(closedOn) {
+		t.Errorf("state=%s reason=%v closed=%v, want CLOSED / COMPLETED / %v untouched", state, reason, closed, closedOn)
+	}
+	if n := len(e.events("")); n != 0 {
+		t.Errorf("status events = %d, want none", n)
+	}
+	var labels string
+	if err := e.pool.QueryRow(e.ctx, `SELECT labels::text FROM github_issue_link WHERE work_item_id = $1::uuid`, e.wi).Scan(&labels); err != nil || labels != `["p1"]` {
+		t.Errorf("labels = %s (%v), want other fields still updated", labels, err)
+	}
+}
+
 func ptrTime(t time.Time) *time.Time { return &t }

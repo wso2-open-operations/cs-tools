@@ -40,9 +40,9 @@ event backbone), see the
 
 This service stores nothing itself; all data lives behind the entity service.
 
-### Two APIs
+### Three APIs
 
-`.choreo/component.yaml` declares two endpoints on the same port, and Choreo publishes
+`.choreo/component.yaml` declares three endpoints on the same port, and Choreo publishes
 each as its own API from the contract it names:
 
 | API | Contract | Operations |
@@ -137,7 +137,7 @@ csm-integration-service/
 │   └── handler/                # One file per resource (accounts, projects, cases, incidents,
 │                               #   it_services, alert_incident_mappings, opportunities,
 │                               #   invoices, project_opportunity_links, vulnerabilities,
-│                               #   cloud_status) plus response.go (shared helpers)
+│                               #   cloud_status, product_dashboard) plus response.go (shared helpers)
 ├── .choreo/component.yaml      # Deployment descriptor (port 8080, three endpoints)
 ├── openapi.yaml                # Published contract of the main API
 ├── cloud-status.openapi.yaml   # Published contract of the cloud status API (copied reads)

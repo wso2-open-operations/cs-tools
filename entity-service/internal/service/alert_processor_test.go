@@ -222,7 +222,7 @@ func claimedAlert(t *testing.T, id string, a model.Alert) domain.ClaimedAlert {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return domain.ClaimedAlert{ID: id, Source: "azure", Alert: body, Fingerprint: testAlertFingerprint, Tier: domain.AlertTierHigh, ReceivedOn: testAlertReceivedOn}
+	return domain.ClaimedAlert{ID: id, Source: "azure", Alert: body, Fingerprint: testAlertFingerprint, Tier: domain.AlertTierPriority, ReceivedOn: testAlertReceivedOn}
 }
 
 var firingAlert = model.Alert{Service: "", MetricName: "High CPU", Severity: "major", Category: "", Environment: "prod", Source: "Azure", UniqueIdentifier: "vm-1", RawPayload: `{"text":"cpu <b>95%</b>"}`}

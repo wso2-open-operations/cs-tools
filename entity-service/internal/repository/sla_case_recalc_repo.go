@@ -39,17 +39,19 @@ type CaseActivityEvent struct {
 // (SLAEngineService.RecalculateCasePauseTotals) needs to replay its
 // pause/resume history.
 type ActiveClockForRecalc struct {
-	PolicyID        string
-	Target          string
-	Schedule        string
-	Source          string
-	StopCondition   string
-	PauseCondition  string
-	ResumeCondition string
-	CancelCondition string
-	WhenToCancel    string
-	WhenToResume    string
-	StartOn         time.Time
+	PolicyID string
+	Target   string
+	Schedule string
+	// ProductDiscussion is true when the clock's policy has applies_to set.
+	ProductDiscussion bool
+	Source            string
+	StopCondition     string
+	PauseCondition    string
+	ResumeCondition   string
+	CancelCondition   string
+	WhenToCancel      string
+	WhenToResume      string
+	StartOn           time.Time
 	// Stage is the row's raw sla_stage_enum label -- RecalculateCasePauseTotals
 	// only ever corrects a clock currently IN_PROGRESS or PAUSED; a
 	// terminal clock is out of scope (see that method's own doc comment).
@@ -102,7 +104,7 @@ func (r *slaEngineRepo) ListCaseActivityEvents(ctx context.Context, workItemID s
 // ListActiveClocksForRecalc implements SLAEngineRepository.
 func (r *slaEngineRepo) ListActiveClocksForRecalc(ctx context.Context, workItemID string) ([]ActiveClockForRecalc, error) {
 	query := `
-		SELECT sp.id::TEXT, sp.target::TEXT, COALESCE(sp.schedule, ''), sp.source::TEXT,
+		SELECT sp.id::TEXT, sp.target::TEXT, COALESCE(sp.schedule, ''), sp.applies_to IS NOT NULL, sp.source::TEXT,
 		       COALESCE(sp.stop_condition, ''), COALESCE(sp.pause_condition, ''),
 		       COALESCE(sp.resume_condition, ''), COALESCE(sp.cancel_condition, ''),
 		       COALESCE(sp.when_to_cancel::TEXT, 'CANCEL_CONDITIONS_ARE_MET'),
@@ -125,7 +127,7 @@ func (r *slaEngineRepo) ListActiveClocksForRecalc(ctx context.Context, workItemI
 	for rows.Next() {
 		var c ActiveClockForRecalc
 		if err := rows.Scan(
-			&c.PolicyID, &c.Target, &c.Schedule, &c.Source,
+			&c.PolicyID, &c.Target, &c.Schedule, &c.ProductDiscussion, &c.Source,
 			&c.StopCondition, &c.PauseCondition, &c.ResumeCondition, &c.CancelCondition,
 			&c.WhenToCancel, &c.WhenToResume,
 			&c.StartOn, &c.Stage, &c.PausedOn,

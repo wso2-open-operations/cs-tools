@@ -52,3 +52,34 @@ func TestProductDiscussionDeliveries_FailedLookupIsAnError(t *testing.T) {
 		}
 	}
 }
+
+// writeFails answers the lookup with an ACTIVE link and fails the comment write.
+type writeFails struct {
+	repository.ProductDiscussionSyncRepository
+	err error
+}
+
+func (writeFails) LinkByIssue(context.Context, string, string, int) (*repository.LinkedIssue, error) {
+	return &repository.LinkedIssue{WorkItemID: "00000000-0000-4000-8000-000000000001", LinkState: repository.LinkStateActive}, nil
+}
+
+func (w writeFails) RecordComment(context.Context, repository.CommentDelivery) (repository.FirstResponseOutcome, error) {
+	return repository.FirstResponseOutcome{}, w.err
+}
+
+// A link row that vanished (or stopped being ACTIVE) between the lookup and the write is a skip,
+// not a failed delivery; any other write error still fails it.
+func TestProductDiscussionDeliveries_LinkGoneBetweenLookupAndWriteIsSkipped(t *testing.T) {
+	for _, gone := range []error{repository.ErrProductDiscussionLinkNotFound, repository.ErrProductDiscussionLinkInactive} {
+		old := &pwhOld{}
+		svc := WithProductDiscussionDeliveries(old, NewProductDiscussionDeliveries(writeFails{err: gone}, nil))
+		out, err := svc.HandleWebhook(context.Background(), pwhFixture(t, "08").delivery(t))
+		if err != nil || out.Skipped == "" || len(old.got) != 0 {
+			t.Fatalf("%v: out=%+v err=%v old calls=%d, want a skipped outcome and no error", gone, out, err, len(old.got))
+		}
+	}
+	svc := WithProductDiscussionDeliveries(&pwhOld{}, NewProductDiscussionDeliveries(writeFails{err: errors.New("boom")}, nil))
+	if _, err := svc.HandleWebhook(context.Background(), pwhFixture(t, "08").delivery(t)); err == nil {
+		t.Fatal("another write error must still fail the delivery")
+	}
+}

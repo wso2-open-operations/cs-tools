@@ -1134,6 +1134,45 @@ func TestReconcile_NotOnBoardGitHubNotFoundOrGoneMarksInaccessible(t *testing.T)
 	}
 }
 
+func TestReconcile_NotOnBoardTransferredIssueMarksTransferredAndAppliesNothing(t *testing.T) {
+	clock := &fakeSyncClock{t: time.Now()}
+	repo := newFakeSyncRepo()
+	repo.boards = []repository.ReconcileBoard{{Owner: "example-org", ProjectNumber: 1}}
+	repo.notSeen = []repository.LinkedIssue{linkFor("wi-a", 1)}
+	eng := &fakeSyncEng{clock: clock}
+	eng.detail = func(_, _ string, _ int) (engineeringentity.IssueDetail, error) {
+		return engineeringentity.IssueDetail{Number: 77, Title: "moved", State: "OPEN"}, nil
+	}
+	if _, err := newTestSync(eng, repo, clock).Reconcile(context.Background(), domain.ProductDiscussionReconcileRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.setStates["wi-a"] != repository.LinkStateTransferred {
+		t.Fatalf("states = %v, want wi-a TRANSFERRED", repo.setStates)
+	}
+	if len(repo.reconciled) != 0 {
+		t.Fatalf("a snapshot was applied to a transferred link: %+v", repo.reconciled)
+	}
+}
+
+func TestReconcile_NotOnBoardGoneLinkAWebhookAlreadyDeletedIsLeftAlone(t *testing.T) {
+	clock := &fakeSyncClock{t: time.Now()}
+	repo := newFakeSyncRepo()
+	repo.boards = []repository.ReconcileBoard{{Owner: "example-org", ProjectNumber: 1}}
+	repo.notSeen = []repository.LinkedIssue{linkFor("wi-a", 1)}
+	repo.casLost = map[string]bool{"wi-a": true} // the webhook set DELETED first
+	eng := &fakeSyncEng{clock: clock}
+	eng.detail = func(_, _ string, _ int) (engineeringentity.IssueDetail, error) {
+		return engineeringentity.IssueDetail{}, &engineeringentity.Error{StatusCode: http.StatusNotFound, GitHubStatus: http.StatusNotFound}
+	}
+	resp, err := newTestSync(eng, repo, clock).Reconcile(context.Background(), domain.ProductDiscussionReconcileRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.LinksUpdated != 0 || len(repo.setStates) != 0 {
+		t.Fatalf("resp = %+v states = %v, want the link untouched", resp, repo.setStates)
+	}
+}
+
 // --- the first-response phase ---
 
 func frLink(id string, n int) repository.FirstResponseLink {

@@ -17,6 +17,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 import type {
   ProductDiscussionListResponse,
   ProductDiscussionSummary,
@@ -43,7 +44,8 @@ export function useCaseProductWorkItems(
       if (res === null) return null;
       return res.items ?? [];
     },
-    enabled: !!caseId,
+    // Flag off: the route is not used, so no request is sent.
+    enabled: !!caseId && isGitInternalsEnabled(),
     staleTime: 30_000,
     // A 404 is a resolved answer ("feature off"), not an error; real errors
     // keep the default retry behaviour.

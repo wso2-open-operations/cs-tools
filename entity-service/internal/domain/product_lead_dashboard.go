@@ -39,7 +39,7 @@ type ProductLeadPolicy struct {
 	StartCondition  string
 }
 
-// ProductLeadStatus is a board_status_map row.
+// ProductLeadStatus is one entry of the board status map.
 type ProductLeadStatus struct {
 	IsTerminal       bool
 	RawStatus        string

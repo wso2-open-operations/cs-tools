@@ -408,8 +408,6 @@ func slaCharNY(t *testing.T, s string) time.Time {
 	return tm.UTC()
 }
 
-func hours(h float64) time.Duration { return time.Duration(h * float64(time.Hour)) }
-
 // ---------------------------------------------------------------------------
 // 1. RegisterClock
 // ---------------------------------------------------------------------------

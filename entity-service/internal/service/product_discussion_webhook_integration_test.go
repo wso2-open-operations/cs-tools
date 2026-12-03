@@ -42,8 +42,8 @@ import (
 const (
 	pwhOwner   = "example-org"
 	pwhRepo    = "example-repo"
-	pwhNode1   = "I_kwDOVxO0As8AAAABf7upuQ"
-	pwhNode2   = "I_kwDOVxO0As8AAAABf7wURQ"
+	pwhNode1   = "I_test0001"
+	pwhNode2   = "I_test0002"
 	pwhProduct = "PWH Webhook Product"
 )
 
@@ -105,9 +105,6 @@ func (o *pwhOld) HandleWebhook(_ context.Context, d Delivery) (Outcome, error) {
 }
 func (o *pwhOld) CreateServiceRequestFromIssue(context.Context, domain.CreateServiceRequestFromIssueRequest) (domain.CreateServiceRequestFromIssueResponse, error) {
 	return domain.CreateServiceRequestFromIssueResponse{}, nil
-}
-func (o *pwhOld) SetServiceRequestSeverityFromIssue(context.Context, string, string, int, domain.CaseSeverity) (domain.SetIssueSeverityResponse, error) {
-	return domain.SetIssueSeverityResponse{}, nil
 }
 
 type pwhEnv struct {
@@ -717,8 +714,10 @@ func TestProductDiscussionWebhookIntegration_UnlinkedTakesTheOldPath(t *testing.
 	// (same delivery id) runs, and a replay after that is the seen outcome.
 	bad := pwhFixture(t, "08").mutate(t, "pwh-retry", func(m map[string]any) { m["comment"].(map[string]any)["body"] = "x" })
 	ghost := failingSyncRepo{ProductDiscussionSyncRepository: repository.NewProductDiscussionSyncRepository(repository.NewScoped(e.pool)), ghost: true}
-	if _, err := e.send(e.frontWith(ghost, &pwhOld{}), bad); err == nil || e.claimed("pwh-retry") {
-		t.Fatalf("failed write: err=%v claimed=%v", err, e.claimed("pwh-retry"))
+	// A link row that vanished between the lookup and the write is a skip (no failed delivery),
+	// and the rolled-back write leaves no claim.
+	if out, err := e.send(e.frontWith(ghost, &pwhOld{}), bad); err != nil || out.Skipped == "" || e.claimed("pwh-retry") {
+		t.Fatalf("vanished link: out=%+v err=%v claimed=%v", out, err, e.claimed("pwh-retry"))
 	}
 	good := bad
 	if out := e.ok(e.front(&pwhOld{}), good); out.Action != "product_discussion_comment_created" || !e.claimed("pwh-retry") {
@@ -858,18 +857,6 @@ func TestProductDiscussionWebhookIntegration_RealCustomerSyncBehindTheFrontDoor(
 	}
 }
 
-// pdDetail is GET /product-work-items/{id} through the service, so the JSON-facing
-// description and issueInfo are what is checked.
-func pdDetail(t *testing.T, pool *pgxpool.Pool, id string) domain.ProductDiscussionDetail {
-	t.Helper()
-	svc := NewProductDiscussionService(&fakePWEng{}, repository.NewProductDiscussionRepository(repository.NewScoped(pool)), internalAccess{})
-	d, err := svc.Get(pwCtx(), id)
-	if err != nil {
-		t.Fatalf("get %s: %v", id, err)
-	}
-	return d
-}
-
 func strOrNil(p *string) string {
 	if p == nil {
 		return "<nil>"
@@ -1005,4 +992,8 @@ func TestProductDiscussionWebhookIntegration_BoardEventFromAnotherBoardOfSharedR
 	if after.Raw != "Open" || after.Item != before.Item || after.Board == nil || *after.Board != 1 || len(e.events(e.wi1)) != nEvents {
 		t.Errorf("link moved by board B: before %+v after %+v events %d->%d", before, after, nEvents, len(e.events(e.wi1)))
 	}
+}
+
+func (o *pwhOld) SetServiceRequestSeverityFromIssue(context.Context, string, string, int, domain.CaseSeverity) (domain.SetIssueSeverityResponse, error) {
+	return domain.SetIssueSeverityResponse{}, nil
 }

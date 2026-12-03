@@ -18,13 +18,8 @@ package handler
 
 import (
 	"encoding/json"
-	"errors"
-	"log"
-	"math"
 	"net/http"
-	"strconv"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
@@ -49,17 +44,7 @@ func (h *ProductWorkItemHandler) CreateProductWorkItem(w http.ResponseWriter, r 
 	req.CaseID = r.PathValue("id")
 	resp, created, err := h.svc.CreateProductWorkItem(r.Context(), req)
 	if err != nil {
-		var ufe *service.UpstreamFailureError
-		if errors.As(err, &ufe) {
-			// The upstream's own words never reach the caller; Retry-After does.
-			log.Printf("Upstream failure: %s %s: %d", r.Method, sanitizeLog(r.URL.Path), ufe.Status) // #nosec G706 -- path sanitized
-			if ufe.RetryAfter > 0 {
-				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(ufe.RetryAfter.Seconds()))))
-			}
-			apierror.WriteJSON(w, ufe.Status, ufe.Msg)
-			return
-		}
-		writeServiceError(w, r, err)
+		writeProductDiscussionError(w, r, err)
 		return
 	}
 	status := http.StatusCreated

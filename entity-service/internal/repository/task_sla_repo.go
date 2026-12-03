@@ -105,7 +105,7 @@ const taskSlaViewColumns = `
 	EXTRACT(EPOCH FROM sla.live_business_duration), EXTRACT(EPOCH FROM sla.live_remaining_business_duration),
 	sla.start_on, sla.end_on,
 	COALESCE(sla.schedule, ''), COALESCE(EXTRACT(EPOCH FROM sla.business_pause_duration), 0),
-	COALESCE(EXTRACT(EPOCH FROM pol.duration), 0)`
+	COALESCE(EXTRACT(EPOCH FROM pol.duration), 0), COALESCE(pol.applies_to IS NOT NULL, FALSE)`
 
 const taskSlaViewJoins = `
 	FROM sla_live sla
@@ -125,6 +125,7 @@ func scanTaskSlaView(row interface{ Scan(...any) error }) (domain.TaskSlaView, e
 		schedule                     string
 		businessPauseSeconds         float64
 		policyDurationSeconds        float64
+		productDiscussion            bool
 	)
 	if err := row.Scan(
 		&v.ID, &stage,
@@ -133,12 +134,12 @@ func scanTaskSlaView(row interface{ Scan(...any) error }) (domain.TaskSlaView, e
 		&elapsedPct,
 		&businessDurationSecs, &remainingBusinessSecs,
 		&startOn, &endOn,
-		&schedule, &businessPauseSeconds, &policyDurationSeconds,
+		&schedule, &businessPauseSeconds, &policyDurationSeconds, &productDiscussion,
 	); err != nil {
 		return domain.TaskSlaView{}, err
 	}
 	if stage != nil {
-		if correctedStage, _, pct, ok := businessDayCorrectedLiveState(schedule, *stage, startOn, businessPauseSeconds, policyDurationSeconds); ok {
+		if correctedStage, _, pct, ok := businessDayCorrectedLiveState(schedule, productDiscussion, *stage, startOn, businessPauseSeconds, policyDurationSeconds); ok {
 			stage = &correctedStage
 			elapsedPct = &pct
 		}
@@ -310,7 +311,8 @@ func (r *taskSlaRepo) GetTaskSla(ctx context.Context, id string) (domain.TaskSla
 		       sla.live_elapsed_percentage,
 		       EXTRACT(EPOCH FROM sla.live_business_duration), EXTRACT(EPOCH FROM sla.live_remaining_business_duration),
 		       sla.start_on, sla.end_on,
-		       COALESCE(EXTRACT(EPOCH FROM sla.business_pause_duration), 0)
+		       COALESCE(EXTRACT(EPOCH FROM sla.business_pause_duration), 0),
+		       COALESCE(pol.applies_to IS NOT NULL, FALSE)
 		FROM sla_live sla
 		LEFT JOIN work_item wi ON wi.id = sla.work_item_id
 		LEFT JOIN sla_policy pol ON pol.id = sla.sla_policy_id
@@ -334,6 +336,7 @@ func (r *taskSlaRepo) GetTaskSla(ctx context.Context, id string) (domain.TaskSla
 		remainingBusinessSecs         *float64
 		startOn, endOn                *time.Time
 		businessPauseSeconds          float64
+		productDiscussion             bool
 	)
 	err := row.Scan(
 		&v.ID, &stage, &v.Active,
@@ -349,7 +352,7 @@ func (r *taskSlaRepo) GetTaskSla(ctx context.Context, id string) (domain.TaskSla
 		&elapsedPct,
 		&businessDurationSecs, &remainingBusinessSecs,
 		&startOn, &endOn,
-		&businessPauseSeconds,
+		&businessPauseSeconds, &productDiscussion,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.TaskSlaDetail{}, &apierror.NotFoundError{Msg: "task sla not found"}
@@ -367,7 +370,7 @@ func (r *taskSlaRepo) GetTaskSla(ctx context.Context, id string) (domain.TaskSla
 	// definition's own displayed Duration field below, rather than reading
 	// it twice under two different names.
 	if stage != nil && schedule != nil && policyDurationSecs != nil {
-		if correctedStage, _, pct, ok := businessDayCorrectedLiveState(*schedule, *stage, startOn, businessPauseSeconds, *policyDurationSecs); ok {
+		if correctedStage, _, pct, ok := businessDayCorrectedLiveState(*schedule, productDiscussion, *stage, startOn, businessPauseSeconds, *policyDurationSecs); ok {
 			stage = &correctedStage
 			elapsedPct = &pct
 		}

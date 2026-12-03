@@ -18,12 +18,17 @@ package server
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
+
+// productDiscussionFollowUpDrainTimeout bounds how long shutdown waits for the webhook path's
+// in-flight follow-ups; what is still running then is left to the hourly reconciliation.
+const productDiscussionFollowUpDrainTimeout = 10 * time.Second
 
 // newGithubDeliveryService is the service behind POST /github/deliveries.
 //

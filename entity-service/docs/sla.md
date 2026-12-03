@@ -47,8 +47,11 @@ Resume rule (`when_to_resume`): `RESUME_CONDITIONS_ARE_MET` (default) resumes wh
 Pausing sets `stage = PAUSED` and `paused_on`. Resuming adds the finished segment to `pause_duration` and clears
 `paused_on`, so elapsed time = wall-clock since `start_on` minus pauses. Business-day clocks do the same
 arithmetic on the business calendar (`internal/businessdays`, `America/New_York`). Which calendar a
-schedule uses is decided in one place, `internal/slacalendar` (`For`, `NonFlat`); any schedule it does not
-know is flat wall-clock time.
+schedule uses is decided in one place, `internal/slacalendar` (`For`, `NonFlatFor`); any schedule it does not
+know is flat wall-clock time. `CS 12x5 IST` and `CS 24x7` are calendars only for a product discussion policy
+(`sla_policy.applies_to` set): a case or incident policy (`applies_to` NULL) with one of those names stays flat,
+as before they existed, and only `WSO2 Business days` is a calendar for it. The SQL routing in
+`sla_engine_repo.go` (`calendarRoutingExpr`) applies the same rule.
 
 ## Product discussions
 
@@ -83,7 +86,7 @@ recalculation cannot register a second one.
   (breached, clock not finished), `atRisk`, `onTrack`, `paused`, `finished` (ACHIEVED or COMPLETED) or `none`. Priority tiers are
   the `priority=X` terms of the active policies' `start_condition` (parsed with `internal/slacondition`), so a new tier is new
   policy rows only. `POST /product-work-items/sla-snapshots` (daily, service credential) stores each open discussion's buckets in
-  `product_discussion_sla_snapshot` (0313; `?date=` may label it with today or yesterday in Asia/Kolkata, the state written is always the live one) for the trend; items and snapshots carry the effective state as `status`, and `options.statuses` lists the states an open discussion can have; rows older than 400 days are deleted. Nothing here changes a clock.
+  `product_discussion_sla_snapshot` (0312; `?date=` may label it with today or yesterday in Asia/Kolkata, the state written is always the live one) for the trend; items and snapshots carry the effective state as `status`, and `options.statuses` lists the states an open discussion can have; rows older than 400 days are deleted. Nothing here changes a clock.
 
 ## Breach
 

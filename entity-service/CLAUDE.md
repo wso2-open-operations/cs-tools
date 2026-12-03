@@ -464,7 +464,9 @@ from `routes.go` after the incident service is fully built, and stopped first in
   `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
   survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
-  retired). Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
+  retired). AWS handles CloudWatch alarms only: an AWS Budgets notification is plain-text SNS and takes the
+  `SNS Message Parse Error` fallback, identified by its SNS `MessageId` (else its topic) so notifications from different
+  accounts or budgets never share an incident. Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
   the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
   first row is written from that raw payload, which the stored `alert` JSON leaves out. A message
   with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The
@@ -476,16 +478,27 @@ from `routes.go` after the incident service is fully built, and stopped first in
   needs no publish and is completed at once. A failed store is retried while the message is held (0.5 s, 1 s, 2 s,
   `alertStoreRetryDelays`), so a database blip costs no delivery; a refusal is not retried. Stored text is cleaned of
   NUL characters and invalid UTF-8 (`storableAlert`; the fingerprint and raw body are taken as received), so one bad
-  field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
-  and only if even that is refused is the message dead-lettered.
-- **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
-  writer uses the system identity. The stored message id is `<queue>/<message id>`, unique with the alert's index, so a
-  redelivery stores nothing.
+  field cannot make the database refuse a whole batch; each field is also cut to its column's length. Rows the database refuses become one `StoreRefused` error row,
+  and only if even that is refused is the message dead-lettered. The gateway's `delivery_id` message property (its
+  id for the request: `azure-apim:<request id>` from the Azure gateway, the same request id as the message id) is
+  stored on every row of the message, error rows included, in `delivery_id` (migration 0315; trimmed, cleaned like
+  other text and cut to 255 characters, `deliveryID`); NULL when the gateway set none. Redeliveries and the gateway's
+  retried sends keep it, so it traces an alert back to the request that brought it.
+- **Store** (`repository/alert_repo.go`, migrations 0306, 0308, 0309, 0315, 100029). The table is `alert`; it is
+  internal only (RLS); every reader and writer uses the system identity. Each alert field has its own column (`source`,
+  `service`, `environment`, `metric_name`, `severity`, `category`, `unique_identifier`, `assignment_group`; no JSON, and
+  no column for `source_topic` / `source_account`, which are not stored). The pipeline keys a row by its ALT `number`
+  (from `alert_seq`; `id` is a UUID the table generates), and the tier is `priority` or `standard`. An error row
+  stores the route the message named in `source` and leaves the other fields NULL. The stored message id is
+  `<queue>/<message id>`, unique with the alert's index (`alert_message_key`), so a redelivery stores nothing. 0315
+  records the rows stored before the pipeline as processed, and moves the rows of an earlier build's `sre_alert` table
+  into `alert` and drops it.
 - **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
   (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
   failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
-  5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the transformed alert itself with its message's raw
-  body as `raw_payload`, and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
+  5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the alert rebuilt from the row's columns with its message's raw
+  body as `raw_payload` and the row's `delivery_id` (`model.Alert.DeliveryID`; no key when the row has none), and the
+  envelope's `entityId` is the alert's number (the topic keeps these payloads for its
   retention). A message of N alerts sends its raw body N times. The value is encoded without HTML escaping and kept
   within 900 KiB (`maxAlertEventBytes`, under Event Hubs' 1 MiB): a larger one has `raw_payload` cut on a character
   boundary, the whole body staying in `raw_body`. An alert whose event cannot be built is logged and skipped, never
@@ -500,7 +513,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
   decided from the event's copy, not read back. An
   event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
-  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
+  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alert.decision`:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
      the alert (ATTACHED);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
@@ -524,7 +537,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`AlertProcessor.FlushWorkNotes`, every pass, 50 incidents at most). A failed write leaves them for the next sweep;
   a note the incident refuses (gone, invalid) is dropped. The note commits in the incident service's own transaction,
   so a crash between it and the alert transaction's commit writes it again on the next pass.
-- **Not audited.** 0308 excludes `sre_alert` from the audit log; its rows carry their own outcome.
+- **Not audited.** 0315 excludes `alert` from the audit log; its rows carry their own outcome.
 
 Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`
 (service, fakes),
@@ -846,7 +859,7 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. Also `arr` / `arr_synced_on` (`arrNow`, Account.ARR_Now__c,
+  `deactivation_date`. Also `arr_today` (`arrNow`, Account.ARR_Now__c,
   migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
   (`writeAccountArrQuery`), so the shared column lists stay as they are. `arrNow`
   is unconverted and its currency is unconfirmed, so it is read as a bare number.
@@ -854,7 +867,7 @@ the list.
   in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
   roll-up it fires no event and the duplicate guard skips an unmoved
   `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.
-  It is returned as `arr` on `GET /accounts/{id}` only, never on a project
+  It is returned as `arrToday` (a decimal string) on `GET /accounts/{id}` only, never on a project
   (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
   A NULL cleared in Salesforce clears the column. For the
   three person columns only, an empty email clears but an email CSM cannot resolve
@@ -3621,7 +3634,7 @@ the Query/SecReport Analysis family) on no severity at all.
   (single-clock detail) did this from the start; `SearchActiveSLAStatuses`
   (bulk `GET /sla-status`, the CSM Portal table view) did not, so the exact
   same clock showed two different percentages in the two views. Both now
-  call the same shared `businessDayElapsedSnapshot` helper
+  call the same shared `calendarElapsedSnapshot` helper
   (`sla_engine_repo.go`) for a live business-day row and leave every other
   row (24x7, or `PAUSED`/terminal regardless of schedule) reading
   `sla_live`'s own value unchanged, since those are already correct.
@@ -13692,13 +13705,12 @@ clause is untouched. The ServiceNow service cannot ask upstream to omit it, so i
 
 ## Product discussions (internal GitHub issues raised from a case)
 
-Work item type `PRODUCT_DISCUSSION` (number series `PD`, migrations 0311, 0312, 0313, 100030 and 100031): an
+Work item type `PRODUCT_DISCUSSION` (number series `PD`, migrations 0311, 0312 and 100030): an
 issue in a product team's internal repository, raised from a support case. **Thin mirror: no GitHub content is stored** (no
 issue body, no comment; the title and metadata only). Tables:
 `product_discussion` (extension), `github_issue_link` (the GitHub side, one row per GitHub-backed
 work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one active per (issue, case) pair since 0312, so an issue can affect many cases),
 `work_item_status_event` (status history, `dedupe_key` unique),
-`board_status_map` (one global map of board column → normalised status) and
 `work_item_creation_request` (idempotency of the create endpoint).
 
 - **Internal only.** Every new table is internal-only under RLS. Product discussions copy the
@@ -13714,7 +13726,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
 - **GitHub assets** `GET /product-work-items/{id}/github-assets?url=` (same gate and `internalOnly`):
   streams an image or attachment shown in a discussion. The URL must pass `ParseGitHubAssetURL`
   (https, exact hosts and paths, `/files/` refused) and be in the discussion's content, asked of a `discussionContentSource`
-  (`ContainsAssetURL`; `routes.go` wires the live content service, so a URL is allowed when it occurs, as GitHub holds it and also in its `&amp;` form, in the issue body or a comment; content that cannot be loaded at all is 503 `github_unavailable`; `NewProductDiscussionAssetService` without content still refuses everything); owner, repository and issue number
+  (`ContainsAssetURL`; `routes.go` wires the live content service, so a URL is allowed when it occurs, as GitHub holds it and also in its `&amp;` form, in the issue body or a comment; content that cannot be loaded at all is 503 `github_unavailable`; owner, repository and issue number
   come from the discussion's link, never the URL (a repo-asset of another repository is 400). 60 per minute per
   caller, 25 MB cap (413 from Content-Length before any body), `nosniff`, `Cache-Control: private, no-store`.
   Never log the `url` or a signed URL. `engineeringentity.Client.GetIssueAsset` uses a separate
@@ -13830,7 +13842,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   A database error while looking the link up is returned (500, a failed delivery), no longer "not linked". `projects_v2_item` edited with `field_name == "Status"` is applied only when
   `changes.field_value.project_number` (the payload carries it) is the `board_project_number` of a
   `product_repo_mapping` row for the link's repository (and the payload's organisation is the link's owner):
-  raw name -> `board_status_map` (OTHER when unknown), `board_status_*` and `board_item_id` (the numeric item id)
+  raw name -> the board status map, a constant in code (`repository.boardStatusMap`, `ResolveBoardStatus`; a column not in it is OTHER, and adding a column is a code change), `board_status_*` and `board_item_id` (the numeric item id)
   on the link, and an event (source WEBHOOK, dedupe key = delivery id, `occurred_on` = the item's `updated_at`,
   from = the link's previous board status); an older move is kept as history without moving the link. Item
   `created` carries no project number, so it records the item only for a project node id a Status edit already
@@ -13974,7 +13986,8 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   `POST /product-work-items/{id}/comments` (`{body}`, 1-60000 chars), `/board-status` (`{status: WAITING_ON_PRODUCT_TEAM}`),
   `/close` and `/commands/{commandId}/retry` queue the portal's actions on an issue (comment, board move
   WOC to WOW, close as completed) and answer 202 (200 for an `Idempotency-Key` repeat on the same item; a key reused for
-  another kind is 409 `idempotency_key_reused`). Refusals are 409 `{message, errorCode}` (`link_inactive`,
+  another kind, by another user, or with another comment text or target column is 409 `idempotency_key_reused`;
+  a delivered comment keeps only its body hash, so its replay is compared by the body the caller would send now). Refusals are 409 `{message, errorCode}` (`link_inactive`,
   `not_waiting_on_cs`, `command_pending`, `no_tracking_board`, `already_closed`, `not_closed`, `discussion_closed`, `not_failed`) or 400 `unsupported_status`.
   There is no re-open route any more; a SET_STATE `open`/`reopened` command queued earlier is still delivered by the worker
   (`InsertReopen` stays in the repository for that). Comments are refused with 409 `discussion_closed` while the stored GitHub state is CLOSED (replays of an
@@ -14045,7 +14058,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   (`BoardStatusOutcome.Adopted`); a changed priority (`PriorityChanged`) revises the clocks; a `github_state` flip with no
   event of its own rebuilds. **On the webhook path they run asynchronously** (a goroutine over `WithoutCancel`, one 30 s
   timeout for all steps of a delivery, SLA step then tag rule, at most 8 at once, a delivery waits 1 s for a slot and then
-  drops its follow-up with a warning; nothing waits for them at shutdown). They are best effort, an error is logged and
+  drops its follow-up with a warning; a panic in one is recovered and logged; at shutdown `closePublishers` waits up to 10 s for the running ones first). They are best effort, an error is logged and
   never fails the delivery, and a dropped or failed one is **repaired by the hourly reconcile**, which for every ACTIVE
   linked issue it visits (board items and the missing-link refresh), changed or not, rebuilds the clocks, revises them
   (old-priority clock cancelled, missing one registered back-dated) and runs the tag rule; `RewriteClock` skips a row whose values are unchanged (`sla` is audited per column, so an unchanged hourly rewrite would log churn). Backfill registers the clocks
@@ -14066,7 +14079,7 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   **Closed discussions keep their old results:** `rebuildRelevantClocks` does not create missing clocks for a RESOLVED/CLOSED
   issue that already has any clock of a `PRODUCT_DISCUSSION` policy (`HasAnyProductDiscussionClock`). **`ReviseWorkItemClocks`
   keeps** applicable policies' clocks plus those relevant by identity, so a just-acknowledged RESPONSE clock is completed, not
-  cancelled; a clock of another priority or of a retired policy is still cancelled.
+  cancelled; a clock of another priority or of a retired policy is still cancelled. The whole decision (applicable and relevant lists, the keep set, the cancellations, then the retire, register and rebuild) is made inside the per-issue lock from the facts read there; only the candidate policies are loaded before the transaction (`runLocked` with a `pdRevise`), so a follow-up of an older priority change cannot cancel the newer priority's clock.
 - **A new product discussion's SLA clock is registered at creation** (`WithProductWorkItemSLA`, after the request is
   COMPLETED and before the s_dip rule; best effort, logged), back-dated to the issue's GitHub creation, so a board
   that does not auto-add new issues still has a clock before the first status event or reconciliation.
@@ -14084,13 +14097,13 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   (`internalOnly`) and `POST /product-work-items/sla-snapshots` (`serviceOnly`; csm-scheduled-tasks, once a day).
   Every definition is in `service/product_lead_dashboard.go` (`leadModel`, pure: `now` is passed in), fed by the phase 4
   loader plus the RESPONSE clock, `github_updated_on` and `board_status_raw`, and by `repository/product_lead_dashboard_repo.go`
-  (tier policies, `board_status_map`, the snapshot table). Two clocks always: acknowledgement (RESPONSE) and resolution; a
+  (tier policies, the board status map constant `repository.boardStatusMap`, the snapshot table). Two clocks always: acknowledgement (RESPONSE) and resolution; a
   discussion's bucket per clock is violated, atRisk, onTrack, paused, finished or none, and the six partition the open set.
   **No priority is named in Go:** the tiers are the `priority=X` equality terms of the active `PRODUCT_DISCUSSION`
   `sla_policy.start_condition` rows (read with `internal/slacondition`), natural order; a stored priority that is not a tier
   reads as null. A new tier is new policy rows, nothing else. `products` filters all but `byProduct`/`volume`/`options`,
   `priorities` all but `byPriority`/`options`; a count on the overview equals `total` of the matching `/items` call.
-  `product_discussion_sla_snapshot` (migration 0313, RLS 100031, not audited) holds one row per open discussion per
+  `product_discussion_sla_snapshot` (migration 0312, RLS 100030, not audited) holds one row per open discussion per
   Asia/Kolkata day (`status` is the effective state: reopen applied, OPEN when off the board); the write replaces the day
   (`?date=` today or yesterday only, so a run just after midnight can still label its own day; the state is always live) and
   prunes rows older than 400 days from today. `options.statuses` is built in code (OPEN, REOPENED, the non-terminal map
@@ -14106,11 +14119,10 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   makes a card still on RESOLVED/CLOSED open again, as the SLA engine reads it; not on a board = open). The rule runs
   after a create (once the request is COMPLETED), a link and an unlink, a webhook state change, deleted or transferred
   delivery, and every reconcile visit, under a per-case advisory lock, and never fails the
-  request. **It only removes an `s_dip` it added itself**: the add is recorded in `case_tag_automation` (migration
-  0312, internal-only RLS 100030, excluded from the audit log) and every attachment must have `created_by` =
-  `product-discussion-case-tags`; a tag a person added (before, or re-added after removing the system's) is never removed.
+  request. **It only removes an `s_dip` when every attachment of the tag on the case was created by the rule's own actor**
+  (`work_item_tag.created_by` = `product-discussion-case-tags`); a tag a person attached, or re-attached after removing it, is manual and is never removed.
   A case with no product-discussion link is never touched; `patch` is never removed. Each automatic change writes a work
   note. Tags go through `CaseService.AddCaseTagAs` / `RemoveCaseTagAs` (the latter is `RemoveCaseTag` with an explicit
-  actor, for callers with no user token). Known limits: the lock transaction holds a pooled connection while the tag
-  and note calls take another; a person removing and re-adding `s_dip` in the instant between the rule's read and its
+  actor, for callers with no user token). The lock is taken with `pg_try_advisory_xact_lock` in a short transaction, retried with a jittered backoff (50 ms doubling to 1 s) until the caller's deadline, so waiting holds no connection. Known limits: the lock holder's transaction holds a pooled connection while the tag
+  and note calls take another (two per holder); a person removing and re-adding `s_dip` in the instant between the rule's read and its
   delete can lose the re-add until the next run.

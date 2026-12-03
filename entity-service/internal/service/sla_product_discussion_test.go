@@ -410,6 +410,12 @@ func (t pdFakeTx) RewriteClock(context.Context, string, repository.ProductDiscus
 func (t pdFakeTx) RetireFinishedClocksExcept(context.Context, []string) (int64, error) {
 	return 0, nil
 }
+func (t pdFakeTx) ActiveClockPolicies(context.Context, string) ([]repository.SLAPolicyRef, error) {
+	return nil, nil
+}
+func (t pdFakeTx) CancelClockByPolicyAt(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
 
 // TestApplyWorkItemStatusEffects_WritesAtTheEventTime: the inline update uses the
 // event's own time, never the processing time (the final locked rebuild would

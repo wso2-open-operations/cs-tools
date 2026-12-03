@@ -149,16 +149,59 @@ func (s *productDiscussionWriteService) link(ctx context.Context, workItemID str
 func conflict(msg, code string) error { return &apierror.ConflictError{Msg: msg, Code: code} }
 
 // replayOf returns the command an Idempotency-Key was used for, when it is one
-// of the given kind; a key used for another kind is refused.
-func (s *productDiscussionWriteService) replayOf(ctx context.Context, workItemID, key, kind string) (*repository.GitHubCommand, error) {
+// of the given kind and was queued by the same caller; a key used for another kind
+// or by another user is refused. The caller compares the payload.
+func (s *productDiscussionWriteService) replayOf(ctx context.Context, workItemID, key, kind, email string) (*repository.GitHubCommand, error) {
 	prev, err := s.repo.FindCommandByKey(ctx, workItemID, key)
 	if err != nil || prev == nil {
 		return nil, err
 	}
-	if prev.Kind != kind {
+	if prev.Kind != kind || !sameRequester(prev.RequestedBy, email) {
 		return nil, conflict(msgPDKeyReused, apierror.CodeIdempotencyKeyReused)
 	}
 	return prev, nil
+}
+
+// sameRequester reports whether an earlier command was queued by this caller.
+func sameRequester(requestedBy, email string) bool {
+	return strings.EqualFold(strings.TrimSpace(requestedBy), email)
+}
+
+// displayName is the name the attribution line carries: the user's cleaned name, or
+// the email when none is known.
+func (s *productDiscussionWriteService) displayName(ctx context.Context, email string) string {
+	n, err := s.repo.UserDisplayName(ctx, email)
+	if err != nil {
+		// A name is a nicety: the email names the author just as well.
+		slog.WarnContext(ctx, "product discussion comment: reading the user's name failed; using the email", "err", err)
+	}
+	if n = cleanDisplayName(n); n != "" {
+		return n
+	}
+	return email
+}
+
+// sameComment reports whether an earlier ADD_COMMENT carries the same text. Until it is
+// delivered the payload keeps the user's text (rows queued before that, only the GitHub
+// body); a delivered one keeps only the hash of the GitHub body, so the body this caller
+// would send now is hashed and compared (a name changed since then reads as different).
+// A payload with none of these cannot be compared and is taken as the same.
+func (s *productDiscussionWriteService) sameComment(ctx context.Context, prev repository.GitHubCommand, email, text string) bool {
+	var p struct {
+		Body       string `json:"body"`
+		Text       string `json:"text"`
+		BodySha256 string `json:"bodySha256"`
+	}
+	_ = json.Unmarshal(prev.Payload, &p)
+	switch {
+	case p.Text != "":
+		return p.Text == text
+	case p.Body != "":
+		return strings.TrimSpace(stripPortalAttribution(strings.ReplaceAll(p.Body, "\r\n", "\n"))) == text
+	case p.BodySha256 != "":
+		return p.BodySha256 == repository.CommentBodyHash(productDiscussionCommentBody(s.displayName(ctx, email), text))
+	}
+	return true
 }
 
 func (s *productDiscussionWriteService) AddComment(ctx context.Context, workItemID, key string, req domain.AddProductDiscussionCommentRequest) (domain.AddProductDiscussionCommentResponse, bool, error) {
@@ -175,9 +218,12 @@ func (s *productDiscussionWriteService) AddComment(ctx context.Context, workItem
 	if err != nil {
 		return zero, false, err
 	}
-	prev, err := s.replayOf(ctx, workItemID, key, repository.CommandAddComment)
+	prev, err := s.replayOf(ctx, workItemID, key, repository.CommandAddComment, email)
 	if err != nil {
 		return zero, false, err
+	}
+	if prev != nil && !s.sameComment(ctx, *prev, email, text) {
+		return zero, false, conflict(msgPDKeyReused, apierror.CodeIdempotencyKeyReused)
 	}
 	if prev == nil && l.LinkState != "ACTIVE" {
 		return zero, false, conflict(msgPDLinkInactive, apierror.CodeLinkInactive)
@@ -187,14 +233,7 @@ func (s *productDiscussionWriteService) AddComment(ctx context.Context, workItem
 	}
 	name := email
 	if prev == nil {
-		n, nerr := s.repo.UserDisplayName(ctx, email)
-		if nerr != nil {
-			// A name is a nicety: the email names the author just as well.
-			slog.WarnContext(ctx, "product discussion comment: reading the user's name failed; using the email", "err", nerr)
-		}
-		if n = cleanDisplayName(n); n != "" {
-			name = n
-		}
+		name = s.displayName(ctx, email)
 	}
 	res, err := s.repo.InsertPortalComment(ctx, repository.PortalCommentInput{
 		WorkItemID: workItemID, Text: text, GitHubBody: productDiscussionCommentBody(name, text),
@@ -205,6 +244,10 @@ func (s *productDiscussionWriteService) AddComment(ctx context.Context, workItem
 	}
 	if err != nil {
 		return zero, false, err
+	}
+	// A key found only now (a request racing this one) is checked like a replay.
+	if res.Existed && (!sameRequester(res.Command.RequestedBy, email) || !s.sameComment(ctx, res.Command, email, text)) {
+		return zero, false, conflict(msgPDKeyReused, apierror.CodeIdempotencyKeyReused)
 	}
 	return domain.AddProductDiscussionCommentResponse{PendingComment: res.Command.PendingComment(), Command: res.Command.Domain()}, res.Existed, nil
 }
@@ -285,21 +328,33 @@ func (s *productDiscussionWriteService) SetBoardStatus(ctx context.Context, work
 	if err != nil {
 		return zero, false, err
 	}
-	prev, err := s.replayOf(ctx, workItemID, key, repository.CommandSetBoardStatus)
+	prev, err := s.replayOf(ctx, workItemID, key, repository.CommandSetBoardStatus, email)
 	if err != nil {
 		return zero, false, err
 	}
 	if prev != nil {
+		if !sameBoardStatus(prev.Domain(), domain.ProductDiscussionBoardStatusWaitingOnProductTeam) {
+			return zero, false, conflict(msgPDKeyReused, apierror.CodeIdempotencyKeyReused)
+		}
 		return prev.Domain(), true, nil
 	}
 	if err := checkMove(l); err != nil {
 		return zero, false, err
 	}
 	payload, _ := json.Marshal(map[string]string{"status": domain.ProductDiscussionBoardStatusWaitingOnProductTeam, "rawStatus": "WOW"})
-	return s.insert(ctx, repository.NewGitHubCommand{
+	cmd, existed, err := s.insert(ctx, repository.NewGitHubCommand{
 		WorkItemID: workItemID, Kind: repository.CommandSetBoardStatus, Payload: payload, IdempotencyKey: key, RequestedBy: email,
 		Expected: commandExpected(l),
 	})
+	if err == nil && existed && (!sameRequester(cmd.RequestedBy, email) || !sameBoardStatus(cmd, domain.ProductDiscussionBoardStatusWaitingOnProductTeam)) {
+		return zero, false, conflict(msgPDKeyReused, apierror.CodeIdempotencyKeyReused)
+	}
+	return cmd, existed, err
+}
+
+// sameBoardStatus reports whether an earlier move asked for the same column.
+func sameBoardStatus(c domain.GitHubCommand, status string) bool {
+	return c.TargetStatus != nil && *c.TargetStatus == status
 }
 
 func (s *productDiscussionWriteService) Close(ctx context.Context, workItemID, key string) (domain.GitHubCommand, bool, error) {
@@ -312,7 +367,7 @@ func (s *productDiscussionWriteService) Close(ctx context.Context, workItemID, k
 	if err != nil {
 		return zero, false, err
 	}
-	prev, err := s.replayOf(ctx, workItemID, key, repository.CommandSetState)
+	prev, err := s.replayOf(ctx, workItemID, key, repository.CommandSetState, email)
 	if err != nil {
 		return zero, false, err
 	}
@@ -338,7 +393,7 @@ func (s *productDiscussionWriteService) Close(ctx context.Context, workItemID, k
 	case err != nil:
 		return zero, false, err
 	}
-	if existed && setStatePayloadState(c.Payload) != "closed" {
+	if existed && (setStatePayloadState(c.Payload) != "closed" || !sameRequester(c.RequestedBy, email)) {
 		return zero, false, conflict(msgPDKeyReused, apierror.CodeIdempotencyKeyReused)
 	}
 	return c.Domain(), existed, nil

@@ -72,9 +72,9 @@ type AccountRow struct {
 	LifeCycle *string
 	// HasPrimaryPartner is whether account.primary_partner_sf_id is set.
 	HasPrimaryPartner bool
-	// Arr is account.arr, filled only by GetAccountByID (the search reads leave it
+	// ArrToday is account.arr_today, filled only by GetAccountByID (the search reads leave it
 	// nil); the service decides whether the caller may see it.
-	Arr       *float64
+	ArrToday  *float64
 	CreatedOn time.Time
 	CreatedBy string
 	UpdatedOn time.Time
@@ -267,11 +267,11 @@ func (r *accountRepo) GetAccountByID(ctx context.Context, id string) (AccountRow
 	}
 	// A failed ARR read leaves it empty instead of failing the account: every
 	// other field is still correct.
-	arr, arrErr := readAccountArrByID(ctx, r.db, id)
+	arr, arrErr := readAccountArrTodayByID(ctx, r.db, id)
 	if arrErr != nil {
 		slog.WarnContext(ctx, "get account by id: arr unavailable", "accountId", id, "error", arrErr)
 	}
-	a.Arr = arr
+	a.ArrToday = arr
 	return a, nil
 }
 
@@ -388,7 +388,7 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 // writeAccountArrQuery stores Salesforce's current ARR on every copy of the
 // sf_id (a duplicate sf_id row is possible, see upsertAccountFromSalesforce).
 const writeAccountArrQuery = `
-	UPDATE account SET arr = $2, arr_synced_on = now()
+	UPDATE account SET arr_today = $2
 	WHERE sf_id = $1 AND deleted_on IS NULL`
 
 // lockAccountSfID takes the per-sf_id transaction lock the upsert and the

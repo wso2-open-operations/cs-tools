@@ -80,7 +80,7 @@ func TestRunWebhookRedelivery_GivenUpWarnsAndDoesNotFailTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("givenUp alone must not fail the run, got %v", err)
 	}
-	for _, want := range []string{"givenUp=2", "2 webhook deliveries were given up after three redelivery attempts", "level=WARN"} {
+	for _, want := range []string{"givenUp=2", "deliveries were given up after three redelivery attempts", "level=WARN"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("log lacks %q: %s", want, buf.String())
 		}

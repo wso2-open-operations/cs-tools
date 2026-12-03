@@ -497,7 +497,7 @@ func (m *leadModel) options() domain.ProductLeadOptions {
 const leadOtherStatus = "OTHER"
 
 // leadStatusOptions lists every effective state an open discussion can carry, each once:
-// OPEN and REOPENED, the non-terminal normalised statuses of board_status_map (RESOLVED,
+// OPEN and REOPENED, the non-terminal normalised statuses of the board status map (RESOLVED,
 // CLOSED and terminal rows left out) by name, any state present in the open set that is not
 // listed yet, and OTHER last. WaitsOn is what the code gives a discussion in that state: CS
 // for WAITING_ON_CS, else the map's value (the first row by raw column name), else the

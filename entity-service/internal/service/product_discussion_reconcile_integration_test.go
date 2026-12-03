@@ -188,7 +188,7 @@ func TestProductDiscussionReconcileIntegration(t *testing.T) {
 	eng.detail = func(_, _ string, n int) (engineeringentity.IssueDetail, error) {
 		switch n {
 		case 2:
-			return engineeringentity.IssueDetail{Number: 2, Title: "B closed", State: "closed", StateReason: strp("not_planned"),
+			return engineeringentity.IssueDetail{Number: 2, NodeID: "I_rc2", Title: "B closed", State: "closed", StateReason: strp("not_planned"),
 				Labels: []string{"Origin/CS", "Priority/Medium"}, UpdatedAt: "2026-11-09T10:00:00Z", ClosedAt: strp("2026-11-09T10:00:00Z")}, nil
 		case 3:
 			return engineeringentity.IssueDetail{}, &engineeringentity.Error{StatusCode: 404, GitHubStatus: 404}
@@ -295,7 +295,7 @@ func TestProductDiscussionReconcileIntegration_OpenLinkMissingFromTheBoardIsChec
 	details := 0
 	eng.detail = func(_, _ string, n int) (engineeringentity.IssueDetail, error) {
 		details++
-		return engineeringentity.IssueDetail{Number: n, Title: "seed B", State: "open", Labels: []string{"Origin/CS"}, UpdatedAt: "2026-11-09T10:00:00Z"}, nil
+		return engineeringentity.IssueDetail{Number: n, NodeID: fmt.Sprintf("I_rc%d", n), Title: "seed B", State: "open", Labels: []string{"Origin/CS"}, UpdatedAt: "2026-11-09T10:00:00Z"}, nil
 	}
 	svc := e.service(eng)
 	for run := 1; run <= 2; run++ {

@@ -424,3 +424,15 @@ func TestEntityServicePermanentErrorIsReturnedAndOthersAttempted(t *testing.T) {
 		t.Errorf("the lead must still be mailed: %+v", s.mails)
 	}
 }
+
+func TestDebugRedirectSendsAllProductsReportWithoutConfiguredRecipients(t *testing.T) {
+	f := &fakeFetcher{dashboard: weekDash()}
+	raw := &fakeSender{}
+	debug := notify.ForReport(raw, []string{"debug@x.invalid"})
+	if err := Send(f, debug, Options{Cadence: Weekly, EmailsEnabled: true})(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw.mails) != 1 || len(raw.mails[0].to) != 1 || raw.mails[0].to[0] != "debug@x.invalid" {
+		t.Fatalf("mails = %+v", raw.mails)
+	}
+}

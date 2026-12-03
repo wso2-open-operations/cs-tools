@@ -360,18 +360,23 @@ func (r *commentRepo) GetCommentByID(ctx context.Context, id string) (CommentRow
 
 // UpdateComment implements CommentRepository.
 func (r *commentRepo) UpdateComment(ctx context.Context, id string, newContent string, editorEmail string) (CommentRow, error) {
+	// An internal-only work item's (product discussion) comments mirror GitHub and
+	// are not edited locally. The guard runs on the pool, before the transaction, as
+	// in SoftDeleteComment: a transaction keeps the identity it started with, so
+	// WithSystemIdentity only takes effect on a fresh connection. A comment the caller
+	// cannot see is a 404.
+	var workItemID string
+	switch err := r.db.QueryRow(ctx, `SELECT work_item_id::text FROM comment WHERE id = $1`, id).Scan(&workItemID); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return CommentRow{}, &apierror.NotFoundError{Msg: "comment not found: " + id}
+	case err != nil:
+		return CommentRow{}, fmt.Errorf("update comment: look up work item: %w", err)
+	}
+	if err := rejectInternalOnlyWorkItem(WithSystemIdentity(ctx), r.db, workItemID, "comment not found: "+id); err != nil {
+		return CommentRow{}, err
+	}
 	var row CommentRow
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
-		// An internal-only work item's (product discussion) comments mirror GitHub
-		// and are not edited locally. A missing comment falls through to the
-		// existing not-found handling below.
-		var workItemID string
-		if err := tx.QueryRow(ctx, `SELECT work_item_id::text FROM comment WHERE id = $1`, id).Scan(&workItemID); err != nil {
-			return err
-		}
-		if err := rejectInternalOnlyWorkItem(WithSystemIdentity(ctx), tx, workItemID, "comment not found: "+id); err != nil {
-			return err
-		}
 		var oldContent string
 		var deletedAt *time.Time
 		// SELECT ... FOR UPDATE: row-locked for the duration of the transaction so

@@ -42,6 +42,9 @@ type Alert struct {
 	// alert names none and its service has no support group. Optional.
 	SourceTopic   string `json:"source_topic,omitempty"`
 	SourceAccount string `json:"source_account,omitempty"`
+	// DeliveryID is the gateway's id for the request the alert arrived in (the queue message's delivery_id). Only
+	// alert.created carries it: the consumer stores it in its own column, and no transform sets it.
+	DeliveryID string `json:"delivery_id,omitempty"`
 }
 
 // Fingerprint must match sre-alert-core-service's model.Fingerprint; alerts-core uses it to claim one incident's alerts together.

@@ -161,6 +161,9 @@ const InitialValuePlugin = ({ initialHtml }: { initialHtml?: string }) => {
   return null;
 };
 
+/** Update tag on the update that imports the `markdown` value on mount. */
+const MARKDOWN_IMPORT_TAG = "markdown-import";
+
 /**
  * Markdown mode: imports only the `markdown` present on mount. Later changes of the prop are
  * ignored: in a controlled parent the value is fed back from onChange, and re-importing it would
@@ -175,7 +178,7 @@ const MarkdownInitialValuePlugin = ({ markdown }: { markdown?: string }) => {
     if (appliedRef.current) return;
     appliedRef.current = true;
     if (!markdown?.trim()) return;
-    editor.update(() => $importEditorMarkdown(markdown));
+    editor.update(() => $importEditorMarkdown(markdown), { tag: MARKDOWN_IMPORT_TAG });
   }, [editor, markdown]);
 
   return null;
@@ -198,11 +201,23 @@ const MarkdownFormatGuardPlugin = () => {
   return null;
 };
 
-/** Markdown mode: exports GitHub-flavoured Markdown on every change. */
-const MarkdownOnChangePlugin = ({ onChange }: { onChange?: (markdown: string) => void }) => {
+/**
+ * Markdown mode: exports GitHub-flavoured Markdown on every change. With `keepImportedValue`
+ * the import of the mounted value and selection-only updates are not reported, so the parent's
+ * Markdown stays exactly as given until the user changes the content.
+ */
+const MarkdownOnChangePlugin = ({
+  onChange,
+  keepImportedValue = false,
+}: {
+  onChange?: (markdown: string) => void;
+  keepImportedValue?: boolean;
+}) => {
   return (
     <OnChangePlugin
-      onChange={(editorState) => {
+      ignoreSelectionChange={keepImportedValue}
+      onChange={(editorState, _editor, tags) => {
+        if (keepImportedValue && tags.has(MARKDOWN_IMPORT_TAG)) return;
         editorState.read(() => {
           onChange?.($exportEditorMarkdown());
         });
@@ -321,7 +336,8 @@ function $getOrCreateRangeSelection(): RangeSelection {
  * True when the whole selection sits in plain paragraphs -- the only place the
  * `enterInsertsLineBreak` mode applies (Enter and plain-text paste). Lists,
  * headings, quotes, code and table cells keep Lexical's own behaviour. Call it
- * inside a command handler or an update.
+ * inside a command handler or an update. The Markdown Enter handler
+ * (`MarkdownEnterPlugin`, `$markdownEnter`) uses it the same way.
  */
 function $selectionInPlainParagraphs(): boolean {
   const selection = $getSelection();
@@ -409,8 +425,8 @@ const EnterLineBreakPlugin = () => {
  * before another `<br>`; the `<br>` just typed is removed again, so the blank
  * line becomes the paragraph gap rather than an extra line.
  *
- * Like `EnterLineBreakPlugin`, only a selection entirely in plain paragraphs is
- * handled; lists, quotes, headings, code blocks and table cells keep Lexical's
+ * Only a selection entirely in plain paragraphs is handled (see
+ * `$selectionInPlainParagraphs`); lists, quotes, headings, code blocks and table cells keep Lexical's
  * own Enter. Shift/Ctrl/Cmd/Alt+Enter and IME composition are left alone, and
  * Safari/iOS Enter arrives through INSERT_PARAGRAPH_COMMAND (also handled).
  * Registered at COMMAND_PRIORITY_HIGH. It never dispatches
@@ -1149,6 +1165,7 @@ const Editor = ({
   onImageUpload,
   ariaRequired = false,
   format = "html",
+  keepImportedMarkdown = false,
 }: {
   onAttachmentClick?: () => void;
   attachments?: File[];
@@ -1211,14 +1228,19 @@ const Editor = ({
   ariaRequired?: boolean;
   /**
    * `"html"` (default): `value` and `onChange` are HTML. `"markdown"`: `value` is GitHub-flavoured
-   * Markdown and `onChange` receives Markdown; Enter always starts a new paragraph
-   * (`enterInsertsLineBreak` is ignored) and the toolbar offers only what Markdown can express.
+   * Markdown and `onChange` receives Markdown; the toolbar offers only what Markdown can express.
    * Fixed for the editor's lifetime; to change it, mount a new editor (give `Editor` a different `key`).
    */
   format?: "html" | "markdown";
+  /**
+   * Markdown mode only: do not call `onChange` for the import of `value` on mount (nor for
+   * selection-only updates), so the importer's rewrite of `value` (raw HTML escaped, constructs
+   * it does not model flattened) never replaces it. The first content change by the user does.
+   */
+  keepImportedMarkdown?: boolean;
 }): JSX.Element => {
   const oxygenTheme = useTheme();
-  const lineBreakMode = format !== "markdown" && enterInsertsLineBreak && !enterToSubmit;
+  const lineBreakMode = enterInsertsLineBreak && !enterToSubmit;
   const logger = useLogger();
   // Without an `onPasteError` handler a refused pasted image is said right
   // below the editor, for a few seconds.
@@ -1481,7 +1503,7 @@ const Editor = ({
             <>
               <MarkdownInitialValuePlugin markdown={value} />
               <MarkdownFormatGuardPlugin />
-              <MarkdownOnChangePlugin onChange={onChange} />
+              <MarkdownOnChangePlugin onChange={onChange} keepImportedValue={keepImportedMarkdown} />
               {!enterToSubmit && <MarkdownEnterPlugin />}
             </>
           ) : (
@@ -1491,7 +1513,8 @@ const Editor = ({
             </>
           )}
           <ResetPlugin resetTrigger={resetTrigger} />
-          {lineBreakMode ? (
+          {/* Markdown mode has its own Enter handling (MarkdownEnterPlugin). */}
+          {lineBreakMode && format !== "markdown" ? (
             <EnterLineBreakPlugin />
           ) : (
             <EnterEmptyRootPlugin
