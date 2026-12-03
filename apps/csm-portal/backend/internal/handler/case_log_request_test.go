@@ -20,13 +20,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 )
@@ -379,4 +383,27 @@ func TestDispatchWithRetry(t *testing.T) {
 			t.Errorf("err = %v, calls = %d after %v; want the first error, at once", err, len(disp.calls), time.Since(start))
 		}
 	})
+}
+
+func TestLogSafeError(t *testing.T) {
+	tokenFailure := fmt.Errorf("entity: POST /cases: %w", &url.Error{Op: "Post", URL: "https://example.com/token", Err: &oauth2.RetrieveError{
+		Response: &http.Response{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized"},
+		Body:     []byte(`{"secret":"from the token endpoint"}`),
+	}})
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"an upstream error keeps only its status", &apierror.Error{StatusCode: http.StatusBadGateway, Body: "secret"}, "upstream returned 502"},
+		{"a wrapped token failure keeps only its status", tokenFailure, "token endpoint returned 401"},
+		{"a token failure without a response", &oauth2.RetrieveError{Body: []byte("secret")}, "token request failed"},
+		{"any other error is logged as it is", errors.New("dial tcp: connection refused"), "dial tcp: connection refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := logSafeError(tc.err); got != tc.want {
+				t.Errorf("logSafeError = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

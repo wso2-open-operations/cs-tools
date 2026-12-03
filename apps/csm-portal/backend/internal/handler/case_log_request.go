@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
@@ -268,12 +270,19 @@ func dispatchFailureReason(err error) string {
 	return "the entity service could not be reached"
 }
 
-// logSafeError leaves out an upstream response body, which may carry details
-// that should not reach the logs.
+// logSafeError leaves out an upstream or token endpoint response body, which
+// may carry details that should not reach the logs.
 func logSafeError(err error) string {
 	var upstream *apierror.Error
 	if errors.As(err, &upstream) {
 		return fmt.Sprintf("upstream returned %d", upstream.StatusCode)
+	}
+	var tokenErr *oauth2.RetrieveError
+	if errors.As(err, &tokenErr) {
+		if tokenErr.Response != nil {
+			return fmt.Sprintf("token endpoint returned %d", tokenErr.Response.StatusCode)
+		}
+		return "token request failed"
 	}
 	return err.Error()
 }
