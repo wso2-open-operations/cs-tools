@@ -24,12 +24,33 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
-// The three service-request (SR) cards, posted by dispatch to the SR's SRE
-// team space (the sr.* payload's sreTeamName as the audience). The first two
-// reproduce ServiceNow's "SR New Request - Acknowledge & Chat Alert" flow's
-// cards (built there by SRChatCardUtils); the customer-comment card has no
-// ServiceNow original. All three share srThreadKey(caseID), so an SR's
-// created -> acknowledged -> comment alerts read as one thread in the space.
+// The three service-request (SR) cards. The first two reproduce ServiceNow's
+// "SR New Request - Acknowledge & Chat Alert" flow's cards (built there by
+// SRChatCardUtils) and go to the SRE team's SR space, sharing
+// srThreadKey(caseID) so an SR's created -> acknowledged alerts read as one
+// thread. The customer-comment card has no ServiceNow original; it goes to
+// the team's separate customer-comments space, each comment a new top-level
+// message (see SendSRCustomerCommentAlert).
+//
+// A team's two spaces come from SRE_EVENTS_WEBHOOK, keyed by team.key, and
+// are registered as the audiences SRSpaceAudience(key) and
+// SRCommentsAudience(key).
+
+// SREventsAudiencePrefix starts every SRE_EVENTS_WEBHOOK audience, keeping
+// them apart from team-name and standing audiences.
+const SREventsAudiencePrefix = "sre-events/"
+
+// SRSpaceAudience is the Chat audience of an SRE team's SR space (its
+// SRE_EVENTS_WEBHOOK "sr" URL), by team key.
+func SRSpaceAudience(teamKey string) string {
+	return SREventsAudiencePrefix + "sr/" + strings.ToLower(strings.TrimSpace(teamKey))
+}
+
+// SRCommentsAudience is the Chat audience of an SRE team's customer-comments
+// space (its SRE_EVENTS_WEBHOOK "comments" URL), by team key.
+func SRCommentsAudience(teamKey string) string {
+	return SREventsAudiencePrefix + "comments/" + strings.ToLower(strings.TrimSpace(teamKey))
+}
 
 // srChatTextLimit is how much of a description or comment an SR card shows:
 // ServiceNow's card cut both to 300 characters, and the portal link is there
@@ -67,7 +88,6 @@ type SRAcknowledgedAlert struct {
 
 // SRCustomerCommentAlert is SendSRCustomerCommentAlert's card content.
 type SRCustomerCommentAlert struct {
-	// CaseID keys the card's thread (srThreadKey).
 	CaseID     string
 	Number     string
 	WSO2CaseID string
@@ -173,13 +193,13 @@ func (c *GoogleChatClient) SendSRAcknowledgedAlert(ctx context.Context, audience
 }
 
 // SendSRCustomerCommentAlert posts a customer's comment on a devops-sm SR to
-// the SRE team: header "💬 Customer comment · <number> · <wso2CaseId>" over
-// the SR subject, then the author (bold), the comment as plain text, and a
-// "View comment" link.
+// the SRE team's customer-comments space: header "💬 Customer comment ·
+// <number> · <wso2CaseId>" over the SR subject, then the author (bold), the
+// comment as plain text, and a "View comment" link.
 //
-// Threaded under the SR's created card, unlike SendFrustrationAlert (which
-// stays top-level to stand out): this alert is the next turn of the same SR
-// conversation the team is already following in that thread.
+// Never threaded: every comment is a new top-level message, even several on
+// one SR. A reply in an older SR's thread is easy to miss, and the
+// customer-comments space holds nothing else to thread under.
 func (c *GoogleChatClient) SendSRCustomerCommentAlert(ctx context.Context, audience string, a SRCustomerCommentAlert) error {
 	if a.Number == "" {
 		return fmt.Errorf("notifications: number is required")
@@ -202,7 +222,6 @@ func (c *GoogleChatClient) SendSRCustomerCommentAlert(ctx context.Context, audie
 			Header:   &chatCardHeader{Title: "💬 Customer comment · " + chatHeaderCaseRef(a.Number, a.WSO2CaseID), Subtitle: a.Subject},
 			Sections: []chatCardSection{{Widgets: []chatCardWidget{{TextParagraph: &chatTextParagraph{Text: strings.Join(lines, "<br>")}}}}},
 		}}},
-		Thread: &chatThread{ThreadKey: srThreadKey(a.CaseID, a.Number)},
 	}
 	return c.sendCardToAudience(ctx, audience, a.Number, a.CaseID, msg)
 }
@@ -271,7 +290,7 @@ func orEmDash(s string) string {
 
 // srThreadKey is an SR's Chat thread: "case-" + the SR's id, as ServiceNow's
 // flow keys it ('case-' + sys_id). So each new SR starts its own thread and
-// every later card about it replies there. Not chatThreadKey(number):
+// its acknowledgement replies there. Not chatThreadKey(number):
 // numbers are only unique within one environment, and two environments
 // posting to one space -- or a database reseeded under the same numbers --
 // would reply into another SR's thread. The number is only a fallback for a
