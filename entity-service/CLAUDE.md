@@ -5736,6 +5736,34 @@ audit count; `CASE_STATS_TEST_DSN`), `autoclosure_integration_test.go` (service 
 service, lifecycle through to the closed row; `ENTITY_TEST_DATABASE_URL`; run as `csm_app` so row-level
 security is in force), `autoclosure_service_test.go` / `autoclosure_close_test.go` (units).
 
+## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
+
+The CSM portal backend calls `POST` right after a Component Log Request (a service request
+from that catalog item) is created, and `DELETE` when one it started is closed.
+`LogCollectionService` (`internal/service/log_collection_service.go`) sends a GitHub
+repository dispatch to `LOG_COLLECTION_REPO`: `request_logs` with the form answers, or
+`purge_case` with the case id. The workflows there collect the logs, post the result on the
+case as a work note, and delete the logs a grace period after the close.
+
+The caller chooses nothing but the case and the answers:
+
+- **Repository and event type** come from config and the route. The router has no fallback
+  token: only a `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (or its owner) may send
+  them, and `Config.Validate` refuses to start without one.
+- **Requester** (`requested_by`, shown on the SRE team's Chat alert) is the signed-in user
+  from the token, never the body. The body refuses unknown fields.
+- **Caller**: internal, the CSM portal backend's client id, and a signed-in person, as
+  `PortalBannerService` checks. The catalog item is not stored on a service request, so the
+  backend's check at creation is the only one; other callers would bypass it.
+- **Case**: `POST` needs an open service request created in the last 10 minutes (the backend
+  retries for up to 2); `DELETE` needs the `component-log-request` tag the backend adds once
+  collection starts. Otherwise 409. A tag lookup that fails reads as no tag (see
+  `CaseView.Tags`), so that close's logs go at the end of the pipeline's retention instead.
+
+A failed dispatch is a 503, which the backend retries. Tests:
+`log_collection_service_test.go`, `log_collection_handler_test.go`, and
+`TestConfig_Validate_LogCollectionRepo`.
+
 ## Incident auto-close (`POST /incidents/autoclose`)
 
 Closes incidents left RESOLVED for 14 days. Postgres had no such job, so every resolved incident stayed RESOLVED

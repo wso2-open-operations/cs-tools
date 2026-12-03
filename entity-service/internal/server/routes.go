@@ -1621,6 +1621,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 	autoclosureHandler := handler.NewAutoclosureHandler(autoclosureSvc)
 
+	// Log collection for a Component Log Request. The router has no fallback
+	// token: only a token GITHUB_REPO_TOKENS lists for LOG_COLLECTION_REPO may
+	// send its dispatches (Config.Validate checks there is one).
+	logCollectionTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
+	if tokErr != nil {
+		log.Fatalf("invalid GitHub tokens: %v", tokErr)
+	}
+	logCollectionHandler := handler.NewLogCollectionHandler(service.NewLogCollectionService(
+		activeCaseSvc, accessSvc,
+		github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, "", logCollectionTokens),
+		cfg.LogCollectionRepo, cfg.CSMPortalBackendClientID))
+
 	// Case feedback (CSAT submissions): the ServiceNow data source reads it
 	// from the backing system; both Postgres data sources read
 	// work_item_feedback (migration 0102). Dual write deliberately does NOT
@@ -2833,6 +2845,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /cases/{id}/feedback", caseHandler.SubmitCaseFeedback)
 	mux.HandleFunc("POST /cases/{id}/tags", caseHandler.AddCaseTag)
 	mux.HandleFunc("DELETE /cases/{id}/tags/{tagId}", caseHandler.RemoveCaseTag)
+	// Internal callers through the CSM portal backend only: checked by
+	// LogCollectionService, as CaseSLARecalcService does for its route.
+	mux.HandleFunc("POST /cases/{id}/log-collection", logCollectionHandler.Start)
+	mux.HandleFunc("DELETE /cases/{id}/log-collection", logCollectionHandler.Purge)
 	mux.HandleFunc("POST /tags/search", caseHandler.SearchTags)
 	// Deprecated: the query-parameter form of tag search, kept for one release
 	// so callers can be rolled out independently of this service. Remove it

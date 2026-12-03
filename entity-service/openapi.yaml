@@ -8759,6 +8759,120 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /cases/{id}/log-collection:
+    post:
+      summary: Start collecting the logs a Component Log Request asks for.
+      description: >-
+        Sends a request_logs repository dispatch to LOG_COLLECTION_REPO. The
+        pipeline runs after this returns and posts its result on the case as a
+        work note. The requester sent to the pipeline is the signed-in user.
+        Only the CSM portal backend, calling for a signed-in person, may use
+        this route, and only for an open service request created in the last
+        10 minutes.
+      operationId: startLogCollection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Service request UUID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartLogCollectionRequest'
+      responses:
+        "202":
+          description: Dispatch sent.
+        "400":
+          description: Bad request, or a required answer is missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Caller is not the CSM portal backend calling for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >-
+            The case is not a service request, is closed, or was created more
+            than 10 minutes ago.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: >-
+            LOG_COLLECTION_REPO is not configured, or GitHub did not accept the
+            dispatch. Safe to retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Ask the log collection pipeline to delete a closed request's logs.
+      description: >-
+        Sends a purge_case repository dispatch to LOG_COLLECTION_REPO. The
+        pipeline keeps the logs for its grace period, then deletes them. Only
+        the CSM portal backend, calling for a signed-in person, may use this
+        route, and only for a case tagged component-log-request.
+      operationId: purgeLogCollection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Service request UUID.
+      responses:
+        "202":
+          description: Dispatch sent.
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Caller is not the CSM portal backend calling for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The case is not tagged component-log-request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: >-
+            LOG_COLLECTION_REPO is not configured, or GitHub did not accept the
+            dispatch. Safe to retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /comments:
     post:
       summary: Create a comment on any supported reference entity.
@@ -45565,6 +45679,32 @@ components:
             Tickets this stage left out because they failed it repeatedly (3
             FAILED events in 7 days). Due, but not retried until those failures
             age out.
+    StartLogCollectionRequest:
+      type: object
+      description: A Component Log Request's form answers.
+      required: [cluster, environment, podName, startTime, endTime, namedEmails]
+      additionalProperties: false
+      properties:
+        cluster:
+          type: string
+        environment:
+          type: string
+        podName:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        namedEmails:
+          type: string
+          description: Comma-separated emails of the people given access to the logs.
+        namespace:
+          type: string
+        component:
+          type: string
+        query:
+          type: string
+          description: The request's search text.
     AutoclosureAdvanceRequest:
       type: object
       required: [stage]
