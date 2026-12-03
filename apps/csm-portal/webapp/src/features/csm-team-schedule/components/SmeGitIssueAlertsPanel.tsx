@@ -82,6 +82,17 @@ export default function SmeGitIssueAlertsPanel(): JSX.Element {
   // after switching to "Who gets alerts" and back.
   const put = usePutSmeSettings();
   const [edit, setEdit] = useState<SettingsEdit | null>(null);
+  // A Reload in flight, kept here (like the save) so a view switch can't lose
+  // it: the settings form stays locked until it ends.
+  const [reloading, setReloading] = useState(false);
+  const reload = async (): Promise<boolean> => {
+    setReloading(true);
+    try {
+      return (await q.refetch()).isSuccess;
+    } finally {
+      setReloading(false);
+    }
+  };
   // Once the saved settings equal the edits (a save landed), the edits are no
   // longer edits: the draft follows the saved row again, with a fresh base.
   if (edit && q.data && sameDraft(edit.values, q.data.settings)) setEdit(null);
@@ -132,7 +143,8 @@ export default function SmeGitIssueAlertsPanel(): JSX.Element {
               edit={edit}
               onEdit={setEdit}
               put={put}
-              onReload={async () => (await q.refetch()).isSuccess}
+              reloading={reloading}
+              onReload={reload}
             />
           )}
         </>
@@ -502,6 +514,7 @@ function SmeSettings({
   edit,
   onEdit,
   put,
+  reloading,
   onReload,
 }: {
   settings: SmeGitIssueSettings;
@@ -509,6 +522,8 @@ function SmeSettings({
   edit: SettingsEdit | null;
   onEdit: (e: SettingsEdit | null) => void;
   put: UseMutationResult<SmeGitIssueSettings, Error, SmeSettingsChange>;
+  /** A Reload is in flight: the form is locked until it ends. */
+  reloading: boolean;
   /** Resolves true when the refetch succeeded. */
   onReload: () => Promise<boolean>;
 }): JSX.Element {
@@ -516,7 +531,9 @@ function SmeSettings({
   // are kept (never replaced) when the saved row changes underneath them.
   const draft: SettingsDraft = edit?.values ?? settings;
   const base = useId();
-  const saving = put.isPending;
+  // Locked while a save or a Reload is in flight: an edit made then would be
+  // dropped when it finishes.
+  const saving = put.isPending || reloading;
   const conflict = isConflict(put.error);
   const dirty = !sameDraft(draft, settings);
   const invalid =
@@ -662,8 +679,8 @@ function SmeSettings({
                 {conflict ? (
                   <>
                     {" "}
-                    <button type="button" className="btn ghost sm" onClick={() => void reload()}>
-                      Reload
+                    <button type="button" className="btn ghost sm" disabled={saving} onClick={() => void reload()}>
+                      {reloading ? "Reloading…" : "Reload"}
                     </button>
                   </>
                 ) : null}
@@ -682,7 +699,7 @@ function SmeSettings({
           <button
             type="button"
             className="btn sm primary"
-            disabled={!dirty || !!invalid || put.isPending}
+            disabled={!dirty || !!invalid || saving}
             onClick={() =>
               put.mutate({
                 enabled: draft.enabled,

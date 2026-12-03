@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -387,6 +387,32 @@ describe("SmeGitIssueAlertsPanel Settings draft", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     await waitFor(() => expect(screen.getByLabelText(/Call again every/)).toHaveValue(20));
     expect(putReset).toHaveBeenCalled();
+  });
+
+  it("locks the form while a Reload is in flight, so an edit can't be dropped when it lands", async () => {
+    putError = Object.assign(new Error("Settings were changed by Hasini at 10:05."), { status: 409 });
+    let finish: (r: { isSuccess: boolean; isError: boolean }) => void = () => {};
+    refetch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = (r) => {
+            data = { ...data!, settings: saved({ intervalMinutes: 20, updatedOn: "2026-12-01T11:00:00.5Z" }) };
+            resolve(r);
+          };
+        }),
+    );
+    render(<SmeGitIssueAlertsPanel />);
+    settingsTab();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reloading…" })).toBeDisabled());
+    for (const r of screen.getAllByRole("radio")) expect(r).toBeDisabled();
+    for (const n of screen.getAllByRole("spinbutton")) expect(n).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await act(async () => finish({ isSuccess: true, isError: false }));
+    await waitFor(() => expect(screen.getByLabelText(/Call again every/)).toHaveValue(20));
+    expect(screen.getByLabelText(/Call again every/)).not.toBeDisabled();
   });
 
   it("disables every setting and Discard while a save is in flight, and keeps Save off after switching views", () => {
