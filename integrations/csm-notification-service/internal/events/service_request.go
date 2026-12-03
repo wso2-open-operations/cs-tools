@@ -47,10 +47,14 @@ type SRRef struct {
 	WSO2CaseID string `json:"wso2CaseId,omitempty"`
 	Subject    string `json:"subject"`
 	// SRETeamID/SRETeamName are the SRE team of the SR's account. Empty when
-	// the account has none. SRETeamName is the Chat audience every SR card
-	// routes to (a GOOGLE_CHAT_SPACES key).
+	// the account has none. SRETeamName is the fallback Chat audience of the
+	// SR cards (a team space, see srAudience).
 	SRETeamID   string `json:"sreTeamId,omitempty"`
 	SRETeamName string `json:"sreTeamName,omitempty"`
+	// SRETeamKey is that team's team.key (e.g. "apollo_sre_group"): the
+	// SRE_EVENTS_WEBHOOK key its SR and customer-comment spaces are listed
+	// under. Empty when the account has no SRE team, or the team has no key.
+	SRETeamKey string `json:"sreTeamKey,omitempty"`
 	// AssignmentGroupName is the SR's assignment group as it stands when the
 	// event is published.
 	AssignmentGroupName string `json:"assignmentGroupName,omitempty"`

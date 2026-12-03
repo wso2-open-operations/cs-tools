@@ -209,6 +209,7 @@ func srRef(sr repository.ServiceRequest) events.SRRef {
 		Subject:             sr.Subject,
 		SRETeamID:           sr.SRETeamID,
 		SRETeamName:         sr.SRETeamName,
+		SRETeamKey:          sr.SRETeamKey,
 		AssignmentGroupName: sr.AssignmentGroupName,
 	}
 }
