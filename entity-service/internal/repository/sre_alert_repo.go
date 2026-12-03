@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 )
 
 // SreAlertRepository reads the alert pipeline's alert table for the portal; alert is internal only, so a caller that is not internal sees nothing.
@@ -57,12 +58,12 @@ func NewSreAlertRepository(db *Scoped) SreAlertRepository {
 }
 
 // sreAlertListColumns are the columns of a list item, then its incident's (NULL when the alert has none); scanSreAlert reads them.
-const sreAlertListColumns = `a.id, a.number, coalesce(a.source, ''), coalesce(a.service, ''), coalesce(a.environment, ''),
+const sreAlertListColumns = `a.id::text, a.number, coalesce(a.source, ''), coalesce(a.service, ''), coalesce(a.environment, ''),
 coalesce(a.metric_name, ''), a.severity, a.category, a.tier, a.gateway_received_on, a.created_on,
 i.id::text, w.number, w.subject, i.state::text, i.priority::text, i.impact::text, i.urgency::text, i.opened_on`
 
-// sreAlertRows is alert's rows in the columns the queries below use: the ALT number is both id and number.
-const sreAlertRows = `(SELECT s.number AS id, s.number, s.source, s.service, s.environment, s.metric_name, s.severity, s.category,
+// sreAlertRows is alert's rows in the columns the queries below use: id is the alert's UUID, number its ALT number.
+const sreAlertRows = `(SELECT s.id, s.number, s.source, s.service, s.environment, s.metric_name, s.severity, s.category,
 s.alert_identifier, s.tier, s.gateway_received_on, s.created_on, s.incident_id, s.raw_body, s.delivery_id
 FROM alert s)`
 
@@ -186,13 +187,21 @@ func sreAlertWhere(f domain.SreAlertSearchFilters) (string, []any) {
 	return " WHERE " + strings.Join(conds, " AND "), args
 }
 
+// sreAlertKey is the condition Get finds an alert by: its UUID (the primary key) or its ALT number.
+func sreAlertKey(idOrNumber string) string {
+	if validate.IsUUID(idOrNumber) {
+		return "a.id = $1::uuid"
+	}
+	return "a.number = $1"
+}
+
 func (r *sreAlertRepository) Get(ctx context.Context, idOrNumber string) (*domain.SreAlertDetail, error) {
 	var d domain.SreAlertDetail
 	var inc sreAlertIncidentCols
 	var raw []byte
 	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.AlertIdentifier, &d.DeliveryID, &raw)
 	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.alert_identifier, ''), a.delivery_id,
-a.raw_body`+sreAlertFrom+` WHERE a.number = $1`, idOrNumber).Scan(dests...)
+a.raw_body`+sreAlertFrom+` WHERE `+sreAlertKey(idOrNumber), idOrNumber).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

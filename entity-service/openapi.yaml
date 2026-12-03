@@ -15459,13 +15459,13 @@ paths:
   /sre-alerts/{id}:
     get:
       summary: One SRE alert.
-      description: The alert with every stored field and its raw payload. id is the alert's ALT number. Internal callers only.
+      description: The alert with every stored field and its raw payload, found by its UUID or its ALT number. Internal callers only.
       operationId: getSreAlert
       parameters:
         - name: id
           in: path
           required: true
-          description: The alert's number, such as ALT000000042.
+          description: The alert's UUID, or its number such as ALT000000042.
           schema:
             type: string
       responses:
@@ -38084,8 +38084,9 @@ components:
       properties:
         id:
           type: string
-          description: The alert's ALT number, the same as number.
-          example: ALT000000042
+          format: uuid
+          description: The alert's UUID; the portal's alert page is at /operations/alerts/{id}.
+          example: 01a21bb0-c1a4-7954-8ee2-f7cb2d4b63f7
         number:
           type: string
           example: ALT000000042

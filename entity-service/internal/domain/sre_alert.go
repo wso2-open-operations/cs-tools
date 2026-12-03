@@ -79,7 +79,7 @@ type SreAlertIncidentRef struct {
 	OpenedOn *time.Time `json:"openedOn"`
 }
 
-// SreAlertListItem is one alert in a search result: its id and ALT number (the same value) and the fields a list shows; Severity and Category are null when the source sent none.
+// SreAlertListItem is one alert in a search result: its UUID (id), its ALT number and the fields a list shows; Severity and Category are null when the source sent none.
 type SreAlertListItem struct {
 	ID          string               `json:"id"`
 	Number      string               `json:"number"`
