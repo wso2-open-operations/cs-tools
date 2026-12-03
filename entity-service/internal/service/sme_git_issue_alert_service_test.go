@@ -37,6 +37,64 @@ type fakeSMERepo struct {
 	upserted  []string
 	settings  domain.SMEGitIssueSettings
 	deleteHit bool
+	created   *domain.CreateSMEGitIssueTeamRequest
+	updated   []*string // name, repository of the last UpdateTeam
+	teamErr   error     // CreateTeam / UpdateTeam answer it
+}
+
+func (f *fakeSMERepo) CreateTeam(_ context.Context, _ string, req domain.CreateSMEGitIssueTeamRequest) error {
+	if f.teamErr != nil {
+		return f.teamErr
+	}
+	f.created = &req
+	f.team = domain.SMEGitIssueTeam{Key: req.Key, Name: req.Name, Repository: req.Repository,
+		Products: []string{}, Leads: []domain.SMEGitIssueLead{}, Members: []domain.SMEGitIssueMember{}}
+	return nil
+}
+func (f *fakeSMERepo) UpdateTeam(_ context.Context, _, key string, name, repo *string) error {
+	if f.teamErr != nil {
+		return f.teamErr
+	}
+	if !strings.EqualFold(key, f.team.Key) {
+		return &apierror.NotFoundError{Msg: "no team"}
+	}
+	f.updated = []*string{name, repo}
+	if name != nil {
+		f.team.Name = *name
+	}
+	if repo != nil {
+		f.team.Repository = *repo
+	}
+	return nil
+}
+func (f *fakeSMERepo) UpsertMember(_ context.Context, _, key, userID string) error {
+	if !strings.EqualFold(key, f.team.Key) {
+		return &apierror.NotFoundError{Msg: "no team"}
+	}
+	for _, m := range f.team.Members {
+		if m.UserID == userID {
+			return nil
+		}
+	}
+	f.team.Members = append(f.team.Members, domain.SMEGitIssueMember{UserID: userID})
+	return nil
+}
+func (f *fakeSMERepo) DeleteMember(_ context.Context, key, userID string) (bool, bool, error) {
+	if !strings.EqualFold(key, f.team.Key) {
+		return false, false, nil
+	}
+	for _, l := range f.team.Leads {
+		if l.UserID == userID {
+			return false, true, nil
+		}
+	}
+	for i, m := range f.team.Members {
+		if m.UserID == userID {
+			f.team.Members = append(f.team.Members[:i], f.team.Members[i+1:]...)
+			return true, false, nil
+		}
+	}
+	return false, false, nil
 }
 
 func (f *fakeSMERepo) ListTeams(context.Context) ([]domain.SMEGitIssueTeam, error) {
@@ -91,6 +149,7 @@ func integrationTeam() domain.SMEGitIssueTeam {
 		Key: "integration", Name: "Integration", Repository: "example-org/integration-repo",
 		Products: []string{"WSO2 Enterprise Integrator", "WSO2 Integrator", "WSO2 Integrator: BI"},
 		Leads:    []domain.SMEGitIssueLead{},
+		Members:  []domain.SMEGitIssueMember{{UserID: smeLeadUser, Name: "Lead Person", Email: "lead@example.com"}},
 	}
 }
 
@@ -147,7 +206,9 @@ func TestSMEGitIssueAlerts_LeadProducts(t *testing.T) {
 	}{
 		{"empty is all products", nil, []string{}, false},
 		{"team spelling, once each", []string{" wso2 integrator: bi ", "WSO2 Integrator: BI"}, []string{"WSO2 Integrator: BI"}, false},
-		{"blank entries ignored", []string{"", "WSO2 Integrator"}, []string{"WSO2 Integrator"}, false},
+		// A blank entry is refused, not dropped: dropping it could empty the
+		// list, which means all products, and widen the lead's scope.
+		{"blank entry refused", []string{"", "WSO2 Integrator"}, nil, true},
 		{"another team's product refused", []string{"WSO2 API Manager"}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

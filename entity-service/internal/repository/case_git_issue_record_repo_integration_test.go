@@ -77,6 +77,15 @@ func TestCaseGitIssueRecordIntegration(t *testing.T) {
 	if err != nil || facts.Number == "" {
 		t.Fatalf("facts = %+v, %v", facts, err)
 	}
+	// Scenario: a work item that is not case-like (no "case" row) is a 404,
+	// as an unknown id is: only cases record Git issues.
+	var nonCase string
+	if err := pool.QueryRow(ctx, `SELECT wi.id::text FROM work_item wi
+		WHERE NOT EXISTS (SELECT 1 FROM "case" c WHERE c.id = wi.id) LIMIT 1`).Scan(&nonCase); err == nil {
+		if _, err := repo.GitIssueCaseFacts(staff, nonCase); !errors.As(err, new(*apierror.NotFoundError)) {
+			t.Fatalf("non-case work item: err = %v, want NotFoundError", err)
+		}
+	}
 	// Scenario: an unknown case is a 404, not an empty record.
 	var notFound *apierror.NotFoundError
 	if _, err := repo.GitIssueCaseFacts(staff, "00000000-0000-4000-8000-00000000dead"); !errors.As(err, &notFound) {

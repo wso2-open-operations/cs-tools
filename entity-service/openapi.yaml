@@ -13276,7 +13276,9 @@ paths:
         The product SME teams (`teams[]`: key, name, the repository each owns,
         its products from the product repo mapping, and `leads[]` of
         `{userId, name, email, products[], hasPhone}`, where an empty
-        `products` means all of the team's products), the one row of
+        `products` means all of the team's products, and `members[]` of
+        `{userId, name, email, hasPhone}`: the people who may be made a lead;
+        every lead is one), the one row of
         `settings` (`enabled`, `channel` call|both|log, `initialWaitMinutes`,
         `intervalMinutes`, `rounds`, `updatedOn`, `updatedBy`) and `canEdit`
         (a portal admin, an SME rota admin or the CS head, with a user token).
@@ -13322,6 +13324,12 @@ paths:
                 initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
                 intervalMinutes: {type: integer, minimum: 1, maximum: 30}
                 rounds: {type: integer, minimum: 1, maximum: 10}
+                expectedUpdatedOn:
+                  type: string
+                  format: date-time
+                  description: >
+                    The settings' updatedOn the edit was based on. When set and
+                    the settings were saved since, nothing is written: 409.
       responses:
         "200":
           description: The stored settings.
@@ -13338,6 +13346,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
           description: Not allowed to change these settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Saved by someone else after expectedUpdatedOn (code sme_settings_changed); the message names who.
           content:
             application/json:
               schema:
@@ -13392,12 +13406,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The person is not a member of the team (code sme_lead_not_member); add them first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     delete:
       summary: Remove an SME lead from the team.
       operationId: deleteSMEGitIssueLead
       responses:
         "204":
           description: Removed.
+        "400":
+          description: A bad user id or a blank team key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "403":
           description: Not allowed to change SME leads.
           content:
@@ -13406,6 +13432,170 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: The person is not an SME lead of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams:
+    post:
+      summary: Add a product SME team and the repository whose P0 Git issues call it.
+      description: >
+        Creates a team of type `sme-<key>` owning `repository` (owner/repo).
+        Its products come from the product repo mapping. A portal admin, an
+        SME rota admin or the CS head, with a user token.
+      operationId: createSMEGitIssueTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, key, repository]
+              properties:
+                name: {type: string, maxLength: 255}
+                key: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "201":
+          description: The new team, with no members or leads yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A blank name, a bad key or a repository that is not owner/repo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The key, or the repository, is already used by another team (code sme_team_taken).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string}
+    patch:
+      summary: Rename a product SME team, re-point its repository, or both.
+      operationId: updateSMEGitIssueTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string, maxLength: 255}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "200":
+          description: The team as it now is.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Nothing to change, a blank name or a repository that is not owner/repo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such SME team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Another team owns the repository (code sme_team_taken).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string}
+      - name: userId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      summary: Put a person on a product SME team (a repeat changes nothing).
+      operationId: putSMEGitIssueMember
+      responses:
+        "200":
+          description: The team with its members.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad user id or a blank team key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Take a person off a product SME team.
+      operationId: deleteSMEGitIssueMember
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          description: A bad user id or a blank team key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The person is not a member of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: "The person is a lead of this team (code sme_member_is_lead): remove them as a lead first."
           content:
             application/json:
               schema:

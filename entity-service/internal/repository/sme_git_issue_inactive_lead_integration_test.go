@@ -55,13 +55,20 @@ func TestSMEGitIssueLeads_OnlyActiveInternalUsersCount(t *testing.T) {
 		INSERT INTO sme_git_issue_team (team_id, repository, created_by, updated_by)
 		VALUES ($1, 'example-org/inactive-lead-it', 'fixture', 'fixture')`, inactiveLeadTeamID)
 	repo := NewSMEGitIssueAlertRepository(pool)
+	if err := repo.UpsertMember(ctx, "fixture@example.com", "inactive-lead-it", userID); err != nil {
+		t.Fatalf("UpsertMember: %v", err)
+	}
 	if err := repo.UpsertLead(ctx, "fixture@example.com", "inactive-lead-it", userID, nil); err != nil {
 		t.Fatalf("UpsertLead: %v", err)
 	}
+	// leads counts the listed leads; a listed member is required alongside.
 	leads := func() int {
 		team, err := repo.GetTeam(ctx, "inactive-lead-it")
 		if err != nil {
 			t.Fatalf("GetTeam: %v", err)
+		}
+		if len(team.Members) != len(team.Leads) {
+			t.Fatalf("members %d, leads %d: an inactive person must drop off both", len(team.Members), len(team.Leads))
 		}
 		return len(team.Leads)
 	}

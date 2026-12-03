@@ -2358,6 +2358,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/settings", smeGitIssueAlertHandler.UpdateSettings)
 		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.SetLead)
 		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.RemoveLead)
+		mux.HandleFunc("POST /team-schedule/sme-git-issue-alerts/teams", smeGitIssueAlertHandler.CreateTeam)
+		mux.HandleFunc("PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}", smeGitIssueAlertHandler.UpdateTeam)
+		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.AddMember)
+		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.RemoveMember)
 	}
 	if caseGitIssueRecordHandler != nil {
 		// Recording a Git issue filed from a case: the engineer's own token,

@@ -97,7 +97,9 @@ func (r *caseGitIssueRecordRepository) GitIssueCaseFacts(ctx context.Context, ca
 	err := r.db.QueryRow(ctx, `
 		SELECT wi.number, COALESCE(wi.wso2_id, ''), COALESCE(wi.subject, ''), COALESCE(c.severity::text, '')
 		  FROM work_item wi
-		  LEFT JOIN "case" c ON c.id = wi.id
+		  -- Only a case-like work item (one with a "case" row) records Git
+		  -- issues; an incident or problem id is a 404, as an unknown id is.
+		  JOIN "case" c ON c.id = wi.id
 		 WHERE wi.id = $1::uuid`, caseID).Scan(&f.Number, &f.WSO2ID, &f.Subject, &f.Severity)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, &apierror.NotFoundError{Msg: "case not found"}

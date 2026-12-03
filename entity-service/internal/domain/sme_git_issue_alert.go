@@ -35,6 +35,34 @@ type SMEGitIssueTeam struct {
 	// (product_repo_mapping), sorted by name.
 	Products []string          `json:"products"`
 	Leads    []SMEGitIssueLead `json:"leads"`
+	// Members are the team's people; a lead is always one of them. Kept in
+	// sme_git_issue_member, apart from team_member, so nothing that reads team
+	// members (rotas, timesheets, approvals) sees them.
+	Members []SMEGitIssueMember `json:"members"`
+}
+
+// SMEGitIssueMember is a person on a product SME team: one who may be made
+// its lead.
+type SMEGitIssueMember struct {
+	UserID   string `json:"userId"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	HasPhone bool   `json:"hasPhone"`
+}
+
+// CreateSMEGitIssueTeamRequest is POST .../teams: a new product SME team and
+// the repository whose P0 Git issues call it. Its team type is "sme-<key>".
+type CreateSMEGitIssueTeamRequest struct {
+	Name       string `json:"name"`
+	Key        string `json:"key"`
+	Repository string `json:"repository"`
+}
+
+// UpdateSMEGitIssueTeamRequest is PATCH .../teams/{teamKey}: a new name, a new
+// repository, or both. The key never changes.
+type UpdateSMEGitIssueTeamRequest struct {
+	Name       *string `json:"name,omitempty"`
+	Repository *string `json:"repository,omitempty"`
 }
 
 // SMEGitIssueLead is a person called for the team's P0 Git issues.

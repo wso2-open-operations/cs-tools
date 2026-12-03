@@ -667,11 +667,27 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
 - **Team by repository.** `sme_git_issue_team` maps each team to the one
   repository it owns (`owner/repo`, unique ignoring case); its products are the
   `product_repo_mapping` rows filed in that repository.
+- **Adding a team.** `POST .../teams` (`name`, `key`, `repository`) adds a team
+  of type `sme-<key>` and maps the repository; a key held by any team, or a
+  repository another team owns (both ignoring case), is a 409
+  (`sme_team_taken`). `PATCH .../teams/{teamKey}` renames it or re-points its
+  repository; the key never changes. Re-pointing is refused (409,
+  `sme_team_scoped_leads`, naming them) while a lead is called for a product
+  the new repository has not got. There is no delete yet.
+- **Members (0313).** `sme_git_issue_member` (team, user): the people who may be
+  made the team's lead. A table of its own, not `team_member`, which rotas,
+  timesheets, approvals, escalations and profiles read. `PUT` / `DELETE
+  .../teams/{teamKey}/members/{userId}`: only an active internal user; a repeat
+  add changes nothing; a lead is not taken off (409, `sme_member_is_lead`) until
+  removed as a lead. 0313 made every existing lead a member, then made each
+  lead row reference its member row, so the rule holds even when the two
+  writes race.
 - **Leads.** `sme_git_issue_lead` (team, user, `products`): empty `products` is
-  all of the team's products. Only an active internal user can be a lead, and
-  only while they stay one: the list (and so the calls) leaves out a lead who
-  is no longer active or internal, keeping the row for their return. A
-  product must be one of the team's. For an issue's product, the leads named for
+  all of the team's products. Only a member of the team can be a lead (409,
+  `sme_lead_not_member`, otherwise), and only while they stay an active
+  internal user: the list (and so the calls) leaves out a lead who is no longer
+  active or internal, keeping the row for their return. A product must be one
+  of the team's. For an issue's product, the leads named for
   it are called, else the all-products leads, else nobody.
 - **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
   `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
@@ -689,9 +705,10 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   based on: if someone saved since, nothing is written and the answer is a 409
   (`sme_settings_changed`) naming who, so one admin's save never silently
   overwrites another's. The portal sends it; without it the save always writes.
-  The three tables are audited.
+  The four tables are audited.
 - **The Git issues (0312).** The CSM portal backend records each issue it
-  files from a case with `POST /cases/{caseId}/github-issue-records` (the
+  files from a case (a case-like work item; any other id is a 404) with
+  `POST /cases/{caseId}/github-issue-records` (the
   engineer's own token; `case_github_issue`, one row per repository and number,
   a repeat answers 200 and changes nothing). A new record is published as
   `case.github_issue_opened` on the operations topic (`SRE_EVENT_HUB_TOPIC`).
@@ -858,6 +875,9 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0313 SME team members.** `sme_git_issue_member` (team, user, unique
+  together, audited), with every existing lead added as a member. Additive and
+  re-runnable.
 - **0312 Git issues filed from a case.** `case_github_issue` (one row per
   repository and number, audited), recorded by the CSM portal backend; a new
   row publishes `case.github_issue_opened` on the operations topic, queued in
