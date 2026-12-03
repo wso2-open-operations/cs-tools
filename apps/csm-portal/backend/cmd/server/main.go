@@ -687,7 +687,7 @@ func main() {
 	// Product catalogue (the data behind the public Support Matrix and Release
 	// Matrix), served by entity-service's products API under the same paths:
 	// reads are PermView; writes (applied at once) are PermManageProductCatalog,
-	// which entity-service re-checks.
+	// checked here only (entity-service does not check the role again).
 	productCatalogHandler := handler.NewProductCatalogHandler(customerEntityClient)
 	route("GET /products/{id}", handler.PermView, productCatalogHandler.GetProduct)
 	route("POST /products", handler.PermManageProductCatalog, productCatalogHandler.CreateProduct)

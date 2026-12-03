@@ -12385,8 +12385,13 @@ unchanged: retired rows are still returned unless `excludeRetired`). The rest is
 `carbon_kernel_release`). Registered only with a database
 pool and not in the ServiceNow data source (there the two searches read ServiceNow).
 
-- **Who.** Reads: any internal caller (CSM staff tokens, allow-listed M2M clients). Writes: a token role in
-  `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` or `AUTH_ADMIN_ROLES`, matched exactly; the caller's email is the actor.
+- **Who.** Reads: any internal caller (CSM staff tokens, allow-listed M2M clients). Writes: only csm-portal-backend
+  (`id.ClientID == CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in person (the email is the actor), the
+  pattern "Portal banners" uses. csm-portal-backend's `PermManageProductCatalog` (`AUTH_PRODUCT_CATALOG_MANAGER_ROLES`)
+  is the one catalogue-manager check; no second role list is kept here, so the two cannot disagree. Any other
+  client, an M2M service forwarding a staff token included, is refused, and an unset `CSM_PORTAL_BACKEND_CLIENT_ID`
+  refuses every write (the local compose stack leaves it unset, so catalogue writes are refused there, as banner
+  writes are). The admin-gated siblings (rota, skills, schedule, case alert settings) still check `AUTH_ADMIN_ROLES`.
 - **A write applies at once.** There are no drafts. A body carries only the keys being set (null clears).
   `prepareCatalogChange` validates it against a fixed field table (key → column, SQL cast, kind); the column
   names and casts come from that table, never the request. `ApplyChange` writes the rows in one transaction

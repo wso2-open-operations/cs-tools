@@ -12694,7 +12694,7 @@ paths:
     post:
       summary: Add a product to the catalogue.
       description: >
-        Creates a product (name and class required). Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        Creates a product (name and class required). Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: createProduct
       requestBody:
         required: true
@@ -19413,7 +19413,7 @@ paths:
     patch:
       summary: Edit a product.
       description: >
-        A present field sets it, null clears an optional one, an absent field is left alone. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        A present field sets it, null clears an optional one, an absent field is left alone. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: updateProduct
       parameters:
         - name: id
@@ -19480,7 +19480,7 @@ paths:
     post:
       summary: Add a version with all its deployment profiles.
       description: >
-        Creates one row per profile, all sharing one public listing (new, or the publicId given), in one transaction. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        Creates one row per profile, all sharing one public listing (new, or the publicId given), in one transaction. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: createProductVersions
       parameters:
         - name: id
@@ -19650,7 +19650,7 @@ paths:
     patch:
       summary: Edit a product version.
       description: >
-        Listing-wide fields apply to every live row of its public listing (same publicId); deploymentProfile and publicId change this row only. The EOL date may not be before the release date. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        Listing-wide fields apply to every live row of its public listing (same publicId); deploymentProfile and publicId change this row only. The EOL date may not be before the release date. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: updateProductVersion
       parameters:
         - name: id
@@ -19717,7 +19717,7 @@ paths:
     post:
       summary: Retire a version.
       description: >
-        Retires every live row of its public listing (only this row when it has no publicId), taking it off the catalogue and both public feeds. No body. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        Retires every live row of its public listing (only this row when it has no publicId), taking it off the catalogue and both public feeds. No body. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: retireProductVersion
       parameters:
         - name: id
@@ -19825,7 +19825,7 @@ paths:
     post:
       summary: Add a release line.
       description: >
-        Name required. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        Name required. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: createReleaseLine
       requestBody:
         required: true
@@ -19881,7 +19881,7 @@ paths:
     patch:
       summary: Edit a release line.
       description: >
-        Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: updateReleaseLine
       parameters:
         - name: id
@@ -19948,7 +19948,7 @@ paths:
     post:
       summary: Retire a release line.
       description: >
-        No body. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
+        No body. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
       operationId: retireReleaseLine
       parameters:
         - name: id
