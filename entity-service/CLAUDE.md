@@ -266,7 +266,7 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
 
 An announcement's `createdBy`, and the `createdBy` of every comment (update) on one, is
 `domain.SystemUserReference()` (`email: "system"`, `name: "System"`, null id) on `GET /cases/{id}`,
-case search, the announcement registry, and comment search/create, for both portals. The real person is still
+case search, the announcement registry (batch and case rows alike), the case activity feed (every entry, names included), and the comment endpoints (`/cases/{id}/comments` and `/comments`: search, create, get, update), for both portals. The real person is still
 stored in `work_item.created_by` / `comment.created_by`; only the response hides it. A new read path
 that returns an announcement's or its comment's author must do the same.
 

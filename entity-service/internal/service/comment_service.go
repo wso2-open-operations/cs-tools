@@ -146,6 +146,10 @@ func commentRowToDomain(row repository.CommentRow) domain.Comment {
 	if c.CreatedBy != nil {
 		c.CreatedBy.IsInternal = row.CreatedByInternal
 	}
+	// A comment on an announcement never names its real author.
+	if row.OnAnnouncement {
+		c.CreatedBy = domain.SystemUserReference()
+	}
 	if row.Type != nil {
 		if t, ok := commentEnumToType[*row.Type]; ok {
 			c.Type = t

@@ -5344,8 +5344,9 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 	// UUID (a change request, incident, ...) through this endpoint and read
 	// that record's comments/attachments/field changes instead. Same class
 	// of gap as IncidentRepository.SearchIncidentActivities' own fix.
-	var exists bool
-	if err := r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM work_item WHERE id = $1 AND type = ANY(`+caseLikeWorkItemTypes+`))`, req.CaseID).Scan(&exists); err != nil {
+	var exists, onAnnouncement bool
+	if err := r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM work_item WHERE id = $1 AND type = ANY(`+caseLikeWorkItemTypes+`)),
+		EXISTS(SELECT 1 FROM work_item WHERE id = $1 AND type = 'ANNOUNCEMENT')`, req.CaseID).Scan(&exists, &onAnnouncement); err != nil {
 		return nil, 0, fmt.Errorf("check case exists: %w", err)
 	}
 	if !exists {
@@ -5497,6 +5498,12 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 			a, err := scanCaseActivity(rows)
 			if err != nil {
 				return fmt.Errorf("scan case activity: %w", err)
+			}
+			// Every entry on an announcement's feed (comment, attachment, field
+			// change) is attributed to the system user, names included.
+			if onAnnouncement {
+				a.CreatedBy = domain.SystemUserReference()
+				a.CreatedByFirstName, a.CreatedByLastName = "", ""
 			}
 			result = append(result, a)
 		}

@@ -293,12 +293,9 @@ ORDER BY page.updated_on DESC NULLS LAST, page.id`, argIdx, argIdx+1, caseSearch
 			row := domain.AnnouncementRegistryRow{
 				Kind:                   domain.AnnouncementRegistryRowKindBatch,
 				Subject:                stringOrEmpty(reqSubject),
-				CreatedBy:              stringOrEmpty(reqCreatedBy),
+				CreatedBy:              domain.SystemAuthorLabel,
 				AnnouncementRequestID:  *requestID,
 				IsSecurityAnnouncement: stringOrEmpty(reqType) == "SECURITY",
-			}
-			if email := stringOrEmpty(reqEmail); email != "" {
-				row.CreatedBy = email
 			}
 			if reqCreatedOn != nil {
 				row.CreatedOn = reqCreatedOn.UTC().Format(time.RFC3339)
@@ -319,7 +316,7 @@ ORDER BY page.updated_on DESC NULLS LAST, page.id`, argIdx, argIdx+1, caseSearch
 		row := domain.AnnouncementRegistryRow{
 			Kind:        domain.AnnouncementRegistryRowKindCase,
 			Subject:     stringOrEmpty(subject),
-			CreatedBy:   stringOrEmpty(creator),
+			CreatedBy:   domain.SystemAuthorLabel,
 			CreatedOn:   timeOrEmpty(createdOn),
 			UpdatedOn:   timeOrEmpty(updatedOn),
 			CaseID:      *pageID,
