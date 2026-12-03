@@ -569,6 +569,13 @@ admins and rota managers are granted and taken back.
   "rota marker", and only the name people read changed: the table, the API
   paths (`/team-schedule/rota-access/markers/...`) and the code still say
   marker.
+- **Team members** (`PUT`/`DELETE /team-schedule/teams/{teamKey}/members/{userId}`):
+  added and removed by a CSM admin for any team, by a family's rota admin for
+  that family's teams, and by the **lead of an SME team** for their own team. A
+  CRE or SRE lead may not (`memberLeadFamilies`). Only an engineer is added; a
+  lead or a Case Alerts responder is not removed by a lead (nor by a rota
+  admin). `GET /team-schedule/rota-access` says which in `memberFamilies` and,
+  for a lead, `memberTeams` (the SME teams they lead).
 - **A CSM admin is the CSM Portal admin**: a caller whose token's `roles` claim
   holds one of `AUTH_ADMIN_ROLES`, matched exactly. It is the same variable,
   with the same value, that csm-portal-backend reads; entity-service reads it

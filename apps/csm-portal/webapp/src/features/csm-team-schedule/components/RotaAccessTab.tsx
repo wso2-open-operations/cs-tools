@@ -67,6 +67,11 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
   const canAdmins = access.data?.canManage.rotaAdmins ?? false;
   const markerFamilies = useMemo(() => access.data?.canManage.markerFamilies ?? [], [access.data]);
   const memberFamilies = memberFamiliesOf(access.data);
+  // The teams whose members the reader changes as their lead (SME only).
+  const memberTeamKeys = useMemo(
+    () => new Set((access.data?.canManage.memberTeams ?? []).map((k) => k.toLowerCase())),
+    [access.data],
+  );
   // The teams the reader leads: their Rota Managers are theirs to change even
   // in a group the reader does not run.
   const markerTeams = useMemo(
@@ -85,6 +90,11 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [error]);
+
+  // A group's teams whose members the reader may change: all of them for an
+  // admin of the group, only the ones they lead for an SME team's lead.
+  const memberTeamsOf = (f: RotaFamily): ScheduleTeam[] =>
+    teams.filter((t) => t.family === f && (memberFamilies.includes(f) || memberTeamKeys.has(t.key.toLowerCase())));
 
   const apply = (c: RotaAccessChange): void => {
     setError(null);
@@ -167,7 +177,7 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
         </section>
       ) : null}
 
-      {family && memberFamilies.includes(family) ? (
+      {family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0) ? (
         <section className="ra-sec" aria-labelledby="ra-members-h">
           <h3 id="ra-members-h">Team members</h3>
           <p className="cp-note">
@@ -176,7 +186,7 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
             {canAdmins ? "" : ", and a team lead only by a CSM admin"}.
           </p>
           <MemberTable
-            teams={teams.filter((t) => t.family === family)}
+            teams={memberTeamsOf(family)}
             canRemoveLeads={canAdmins}
             busy={change.isPending}
             onChange={apply}

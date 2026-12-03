@@ -12624,8 +12624,9 @@ paths:
       description: >
         Puts an active internal staff member on the team as an engineer. A CSM
         admin may add to any team, a rota admin to the teams of their own family
-        only (CRE, SRE or SME). Making someone a lead is not done here. Adding
-        someone already on the team changes nothing. Audited.
+        only (CRE, SRE or SME), and the lead of an SME team to their own team
+        (a CRE or SRE lead may not). Making someone a lead is not done here.
+        Adding someone already on the team changes nothing. Audited.
       operationId: addTeamMember
       parameters:
         - name: teamKey
@@ -12657,7 +12658,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Neither a CSM admin nor the rota admin for the team's family.
+          description: Neither a CSM admin, the rota admin for the team's family, nor the lead of an SME team.
           content:
             application/json:
               schema:
@@ -12678,11 +12679,11 @@ paths:
       summary: Take somebody off a team on the schedule.
       description: >
         Same permission as adding. Removes the person's membership and their rota
-        manager grant for the team. Refused, with nothing changed, while the person
-        has turns on the team that have not ended (409), holds a Case Alerts
-        responder tier there (409), or -- for a rota admin -- is one of the team's
-        leads (403; a CSM admin may remove a lead). Removing someone not on the
-        team changes nothing. Past turns are kept. Audited.
+        manager grant for the team, and their turns on the team that have not
+        ended. Refused, with nothing changed, while the person holds a Case Alerts
+        responder tier there (409), or -- for anyone but a CSM admin -- is one of
+        the team's leads (403). Removing someone not on the team changes nothing.
+        Past turns are kept. Audited.
       operationId: removeTeamMember
       parameters:
         - name: teamKey
@@ -12714,7 +12715,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Neither a CSM admin nor the rota admin for the team's family, or a rota admin removing one of the team's leads.
+          description: Neither a CSM admin, the rota admin for the team's family, nor the lead of an SME team; or anyone but a CSM admin removing one of the team's leads.
           content:
             application/json:
               schema:
@@ -33048,6 +33049,14 @@ components:
           items:
             type: string
             enum: [CRE, SRE, SME]
+        memberTeams:
+          type: array
+          description: >
+            The teams whose members the caller may add and remove as their lead, in
+            addition to memberFamilies: the SME teams they lead. Empty for a CRE or
+            SRE lead, and for an admin or rota admin, whose families already cover them.
+          items:
+            type: string
     TeamMembership:
       type: object
       required: [teamKey, userId, role, alertTier]

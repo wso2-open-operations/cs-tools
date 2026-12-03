@@ -376,6 +376,39 @@ describe("RotaAccessTab", () => {
       expect(screen.getByText(/a team lead only by a CSM admin/)).toBeInTheDocument();
     });
 
+    it("lets an SME team's lead change their own team's members only, and not remove a lead", () => {
+      const teams: ScheduleTeam[] = [
+        { key: "nova", name: "Nova", family: "SME", sortOrder: 1, members: [member(LEO, "Leo", true), member(BEN, "Ben")] },
+        { key: "pulsar", name: "Pulsar", family: "SME", sortOrder: 2, members: [member(ANA, "Ana", true)] },
+      ];
+      access.data = {
+        canManage: { rotaAdmins: false, markerFamilies: [], markerTeams: ["nova"], memberFamilies: [], memberTeams: ["nova"] },
+        rotaAdmins: [],
+        markers: [],
+      };
+      found.data = [{ id: ME, firstName: "Mina", lastName: "Silva", email: "mina@example.test" }];
+      render(<RotaAccessTab teams={teams} />);
+      expect(screen.getByRole("heading", { name: "Team members" })).toBeInTheDocument();
+      expect(screen.getByRole("list", { name: "Nova members" })).toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: /Pulsar/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Remove Leo from Nova" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Remove Ben from Nova" })).toBeInTheDocument();
+
+      fireEvent.change(screen.getByRole("searchbox", { name: "Add a member to Nova" }), { target: { value: "mi" } });
+      fireEvent.click(within(screen.getByRole("list", { name: "Add a member to Nova: matches" })).getByRole("button", { name: /Mina Silva/ }));
+      expect(lastChange()).toEqual({ kind: "member", teamKey: "nova", userId: ME, grant: true });
+    });
+
+    it("offers a CRE team's lead no member changes", () => {
+      access.data = {
+        canManage: { rotaAdmins: false, markerFamilies: [], markerTeams: ["lyra"], memberFamilies: [], memberTeams: [] },
+        rotaAdmins: [],
+        markers: [],
+      };
+      render(<RotaAccessTab teams={TEAMS} />);
+      expect(screen.queryByRole("heading", { name: "Team members" })).toBeNull();
+    });
+
     it("brings a refused removal's reason into view, however far down the list it was clicked", () => {
       const scrolled = vi.fn();
       Element.prototype.scrollIntoView = scrolled;
