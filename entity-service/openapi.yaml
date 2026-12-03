@@ -15387,8 +15387,7 @@ paths:
       summary: Search the SRE alerts the alert consumer stored.
       description: >
         Alerts from the alert pipeline's alert table, newest received (by the gateway) first by default. Every filter list is any-of;
-        filters.searchQuery matches, ignoring case, the number, service, metric name and alert identifier
-        (uniqueIdentifier). filters.incident is all, linked or unlinked. Internal callers only.
+        filters.searchQuery matches, ignoring case, the number, service, metric name and alert identifier. filters.incident is all, linked or unlinked. Internal callers only.
       operationId: searchSreAlerts
       requestBody:
         required: true
@@ -38159,8 +38158,9 @@ components:
         - $ref: '#/components/schemas/SreAlertListItem'
         - type: object
           properties:
-            uniqueIdentifier:
+            alertIdentifier:
               type: string
+              description: The source's own id for the alert, shared by its repeats; "" when the source sent none.
             deliveryId:
               type: string
               nullable: true

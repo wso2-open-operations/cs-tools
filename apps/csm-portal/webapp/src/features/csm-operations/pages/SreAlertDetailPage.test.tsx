@@ -56,7 +56,7 @@ const ALERT: BeSreAlertDetail = {
     urgency: "MEDIUM",
     openedOn: "2026-11-27T10:05:00Z",
   },
-  uniqueIdentifier: "alarm-7",
+  alertIdentifier: "alarm-7",
   deliveryId: "azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0",
   defaultedFields: [],
   rawBody: '{"alarm":"cpu","value":93}',

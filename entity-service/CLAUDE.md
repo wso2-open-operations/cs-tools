@@ -480,7 +480,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   alert, the canonical alert's `unique_identifier`; each field NULL when the source sent none, read back as empty, so
   the fingerprint is unchanged), `raw_body`, `gateway_received_on`, `created_on`, `incident_id` and `delivery_id`.
   0317 renamed `unique_identifier` and `received_on` to these names and dropped `description`, which the pipeline
-  never wrote; the API keeps `uniqueIdentifier` and `receivedOn`. No pipeline state is kept on the row: 0316 drops the outbox, claim, decision,
+  never wrote. The alert API names it `alertIdentifier` and keeps `receivedOn` for `gateway_received_on`, and returns
+  `deliveryId`; the portal labels the time "Gateway received". No pipeline state is kept on the row: 0316 drops the outbox, claim, decision,
   error-row and note columns 0315 had added, and `assignment_group`, after deleting the error rows and copying each
   message's body onto all its alerts. It refuses to run while the old build has unfinished work there (undecided
   alerts, or attached alerts waiting for their rolled-up note): run the old build until it is done, or

@@ -24181,7 +24181,7 @@ components:
           properties:
             searchQuery:
               type: string
-              description: Matches number, service, metric name and alert identifier (uniqueIdentifier) (case-insensitive).
+              description: Matches number, service, metric name and alert identifier (case-insensitive).
             environments:
               type: array
               items:
@@ -24309,8 +24309,9 @@ components:
         - $ref: '#/components/schemas/SreAlert'
         - type: object
           properties:
-            uniqueIdentifier:
+            alertIdentifier:
               type: string
+              description: The source's own id for the alert, shared by its repeats; "" when the source sent none.
             deliveryId:
               type: string
               nullable: true

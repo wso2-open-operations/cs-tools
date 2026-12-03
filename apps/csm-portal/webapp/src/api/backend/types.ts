@@ -4069,7 +4069,8 @@ export interface BeSreAlertDefaultedField {
 }
 
 export interface BeSreAlertDetail extends BeSreAlert {
-  uniqueIdentifier: string;
+  /** The source's own id for the alert, shared by its repeats; "" when the source sent none. */
+  alertIdentifier: string;
   /** The key the alert's queue message was stored under: the gateway's request id, else <queue>/<message id>. Null on alerts stored before it was kept. */
   deliveryId: string | null;
   /** The fields the payload did not carry and the default used for each, in the order filled; empty when it carried them all. */

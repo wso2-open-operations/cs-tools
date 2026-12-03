@@ -417,7 +417,7 @@ function SreAlertDetail({ alert, back }: { alert: BeSreAlertDetail; back: ReactN
             {alert.category}
           </Field>
           <Field label="Alert identifier" mono>
-            {alert.uniqueIdentifier}
+            {alert.alertIdentifier}
           </Field>
           <Field label="Gateway received on">{formatDateTime(alert.receivedOn)}</Field>
           <Field label="Delivery ID" mono>
