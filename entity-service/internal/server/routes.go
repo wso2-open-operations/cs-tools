@@ -2365,6 +2365,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		auditLogMaintenanceHandler := handler.NewAuditLogMaintenanceHandler(
 			service.NewAuditLogMaintenanceService(repository.NewAuditLogRepository(repository.NewScoped(db)), cfg.AuditLogMonthsAhead, cfg.AuditLogRetentionMonths))
 		mux.HandleFunc("POST /audit-log/maintenance", serviceOnly(accessSvc, auditLogMaintenanceHandler.Run))
+
+		// The CSM portal's audit log screen (migration 0318): read the log, choose which
+		// tables are audited. The service accepts only csm-portal-backend acting for a
+		// signed-in internal person, after its own admin check.
+		auditLogAdminHandler := handler.NewAuditLogAdminHandler(service.NewAuditLogAdminService(
+			repository.NewAuditLogAdminRepository(repository.NewScoped(db)),
+			repository.NewCaseEscalationAccessRepository(db), accessSvc, cfg.CSMPortalBackendClientID))
+		mux.HandleFunc("POST /audit-log/search", auditLogAdminHandler.Search)
+		mux.HandleFunc("GET /audit-log/tables", auditLogAdminHandler.ListTables)
+		mux.HandleFunc("GET /audit-log/tables/{table}/columns", auditLogAdminHandler.ListColumns)
+		mux.HandleFunc("PUT /audit-log/tables/{table}", auditLogAdminHandler.RegisterTable)
+		mux.HandleFunc("PATCH /audit-log/tables/{table}", auditLogAdminHandler.UpdateTable)
 	}
 
 	// PLG Customer Success Portal. Every repository, service, handler and route

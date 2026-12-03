@@ -19991,6 +19991,273 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /audit-log/search:
+    post:
+      summary: One page of the audit log, newest first (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. For the CSM portal's audit log screen: only the CSM portal
+        backend, acting for a signed-in internal person after its own admin check.
+
+        Every filter is an exact match and optional. The period searched is `from` to `to` (default: the 30 days
+        before `to`, which defaults to now) and may not be longer than 366 days, so a search skips every monthly
+        partition outside it. A page is `pagination.limit` rows (default 50, at most 200) and `nextCursor`
+        starts the next one; it is empty on the last page. A delete is one row with the field name `__row__`
+        and the whole old row as `oldValue`. A masked column's value is `"[hidden]"`. The response is never cached.
+      operationId: searchAuditLog
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditLogSearchRequest'
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogSearchResponse'
+        "400":
+          description: An unknown action, a period that is empty or longer than 366 days, a limit out of range, or a cursor that is not one this endpoint gave.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/tables:
+    get:
+      summary: Every table of the audit schema and whether it is audited (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. `AUDITED` tables log updates and deletes; `NOT_AUDITED` were
+        registered and turned off (with the reason); `UNREGISTERED` were never registered. `triggerPresent` is false
+        for an audited table whose trigger is missing or disabled, which the weekly upkeep puts back.
+      operationId: listAuditTables
+      responses:
+        "200":
+          description: The tables, by name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditTablesResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/tables/{table}/columns:
+    get:
+      summary: The columns of one table, for choosing what to leave out or hide (CSM portal backend only).
+      description: Registered only when CSM_AUDIT_LOG_ENABLED=true.
+      operationId: listAuditTableColumns
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema:
+            type: string
+          description: A table of the audit schema, as GET /audit-log/tables lists it.
+      responses:
+        "200":
+          description: The columns in table order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditTableColumnsResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/tables/{table}:
+    put:
+      summary: Start auditing a table, or change what is logged for it (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Registers the table and creates its audit trigger in one
+        transaction; updates and deletes are logged from then on, never earlier changes. Calling it again with other
+        columns rebuilds the trigger. `excludedColumns` are never logged and `maskedColumns` are logged as changed
+        with the value hidden; neither may include a key column, and binary columns are never logged. A logged value
+        cannot be taken back, so choose the columns before the first call. `keyColumns` defaults to the primary key.
+
+        Creating the trigger locks the table against writes, so it gives up after 2 seconds with a 503; try again.
+        Audited: the change to the registry is logged under the person.
+      operationId: registerAuditTable
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema:
+            type: string
+          description: A table of the audit schema, as GET /audit-log/tables lists it.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterAuditTableRequest'
+      responses:
+        "204":
+          description: Done.
+        "400":
+          description: A listed column does not exist, a key column is excluded, masked or binary, or the table has no primary key and no keyColumns.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The table was busy; try again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      summary: Stop auditing a table, or start it again (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. `enabled: false` drops the trigger and records the reason
+        (required); the old log rows stay until the retention period ends. `enabled: true` turns a stopped table on
+        again with the settings it had (a table that was never audited is chosen with PUT first). Repeating a change
+        is not an error.
+      operationId: updateAuditTable
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema:
+            type: string
+          description: A table of the audit schema, as GET /audit-log/tables lists it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAuditTableRequest'
+      responses:
+        "204":
+          description: Done.
+        "400":
+          description: enabled is missing, stopping has no reason, or the table was never audited.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The table was busy; try again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /instances/usage-rollups/daily:
     post:
       summary: Recompute one UTC day's daily usage rows from the hourly rows (internal callers only).
@@ -35733,6 +36000,103 @@ components:
           type: string
         problem:
           type: string
+
+    AuditLogSearchRequest:
+      type: object
+      properties:
+        filters:
+          type: object
+          properties:
+            tableName: {type: string}
+            recordId: {type: string, description: The row's key; a composite key is a JSON array.}
+            fieldName: {type: string, description: A column name, or __row__ for a delete.}
+            action: {type: string, enum: [UPDATE, DELETE]}
+            createdBy: {type: string, description: Who made the change, as logged.}
+            from: {type: string, format: date-time}
+            to: {type: string, format: date-time}
+        pagination:
+          type: object
+          properties:
+            limit: {type: integer, minimum: 1, maximum: 200, default: 50}
+            cursor: {type: string, description: The nextCursor of the previous page.}
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        createdOn: {type: string, format: date-time}
+        schemaName: {type: string}
+        tableName: {type: string}
+        recordId: {type: string}
+        fieldName: {type: string}
+        action: {type: string, enum: [UPDATE, DELETE]}
+        oldValue: {description: The value before, as JSON; null when there was none.}
+        newValue: {description: The value after, as JSON; null for a delete.}
+        createdBy: {type: string}
+        transactionId: {type: integer, format: int64, description: Rows of one transaction share it.}
+        requestId: {type: string, nullable: true}
+
+    AuditLogSearchResponse:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+        nextCursor: {type: string, description: Empty on the last page.}
+        from: {type: string, format: date-time, description: The period that was searched.}
+        to: {type: string, format: date-time}
+
+    AuditTable:
+      type: object
+      properties:
+        schemaName: {type: string}
+        tableName: {type: string}
+        status: {type: string, enum: [AUDITED, NOT_AUDITED, UNREGISTERED]}
+        keyColumns: {type: array, items: {type: string}}
+        excludedColumns: {type: array, items: {type: string}}
+        maskedColumns: {type: array, items: {type: string}}
+        reason: {type: string, nullable: true, description: Why auditing was stopped.}
+        registeredOn: {type: string, format: date-time, nullable: true}
+        triggerPresent: {type: boolean, description: False for an audited table whose trigger is missing or disabled.}
+
+    AuditTablesResponse:
+      type: object
+      properties:
+        tables:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditTable'
+
+    AuditTableColumn:
+      type: object
+      properties:
+        columnName: {type: string}
+        dataType: {type: string}
+        isKey: {type: boolean}
+        isBinary: {type: boolean, description: Never logged, whatever is chosen.}
+
+    AuditTableColumnsResponse:
+      type: object
+      properties:
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditTableColumn'
+
+    RegisterAuditTableRequest:
+      type: object
+      properties:
+        keyColumns: {type: array, items: {type: string}, description: Default is the primary key.}
+        excludedColumns: {type: array, items: {type: string}, description: Never logged.}
+        maskedColumns: {type: array, items: {type: string}, description: Logged as changed, value hidden.}
+
+    UpdateAuditTableRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+        reason: {type: string, maxLength: 500, description: Required when enabled is false.}
 
     AuditLogMaintenanceResponse:
       type: object
