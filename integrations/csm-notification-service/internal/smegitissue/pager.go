@@ -73,19 +73,24 @@ func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, f
 // how promptly a due step is picked up: the call times come from the flow file.
 const TickInterval = 15 * time.Second
 
+// Every key carries the hash tag {smegi}, so all of them hash to one cluster
+// slot. The production Redis is sharded behind one endpoint and refuses a
+// script whose keys span slots (CROSSSLOT); the schedule, adopt and finish
+// scripts each touch several of these keys, the shared wake set included.
+// The SME P0 issues are a handful at a time, so one slot holds them easily.
 const (
-	wakeKey     = "smegi:wake"
-	statePrefix = "smegi:state:"
-	pagePrefix  = "smegi:page:"
+	wakeKey     = "{smegi}:wake"
+	statePrefix = "{smegi}:state:"
+	pagePrefix  = "{smegi}:page:"
 	// casePrefix holds the case a schedule adopted after it started: an issue
 	// seen on GitHub is called before (or without) its case's own event, and
 	// when that event comes the notes go on the case from then on.
-	casePrefix = "smegi:case:"
+	casePrefix = "{smegi}:case:"
 	// nonePrefix marks that the "nobody is called" note was written for an
 	// issue and case, so it is written once. It is not the schedule's marker:
 	// a later event for the same issue that does find someone to call (one
 	// carrying a product, say) still schedules the calls.
-	nonePrefix   = "smegi:none:"
+	nonePrefix   = "{smegi}:none:"
 	pageTTL      = 7 * 24 * time.Hour
 	stateTTL     = 48 * time.Hour
 	tickBatch    = 50
