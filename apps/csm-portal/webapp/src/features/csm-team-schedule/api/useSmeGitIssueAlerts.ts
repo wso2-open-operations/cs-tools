@@ -31,6 +31,7 @@ export type {
   SmeGitIssueAlerts,
   SmeGitIssueChannel,
   SmeGitIssueLead,
+  SmeGitIssueMember,
   SmeGitIssueSettings,
   SmeGitIssueTeam,
 } from "../utils/smeGitIssueAlerts";
@@ -90,6 +91,108 @@ export function useDeleteSmeLead(): UseMutationResult<null, Error, Omit<SmeLeadC
   const qc = useQueryClient();
   return useMutation<null, Error, Omit<SmeLeadChange, "products">>({
     mutationFn: ({ teamKey, userId }) => api.del<null>(leadPath(teamKey, userId)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+export interface SmeTeamCreate {
+  name: string;
+  key: string;
+  repository: string;
+}
+
+export interface SmeTeamEdit {
+  teamKey: string;
+  name?: string;
+  repository?: string;
+}
+
+export interface SmeMemberChange {
+  teamKey: string;
+  userId: string;
+}
+
+function teamPath(teamKey: string): string {
+  return `${BASE}/teams/${encodeURIComponent(teamKey)}`;
+}
+
+function memberPath(teamKey: string, userId: string): string {
+  return `${teamPath(teamKey)}/members/${encodeURIComponent(userId)}`;
+}
+
+export function usePostSmeTeam(): UseMutationResult<SmeGitIssueTeam, Error, SmeTeamCreate> {
+  const api = useBackendApi();
+  const qc = useQueryClient();
+  return useMutation<SmeGitIssueTeam, Error, SmeTeamCreate>({
+    mutationFn: (body) => api.post<SmeTeamCreate, SmeGitIssueTeam>(`${BASE}/teams`, body),
+    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+export function usePatchSmeTeam(): UseMutationResult<SmeGitIssueTeam, Error, SmeTeamEdit> {
+  const api = useBackendApi();
+  const qc = useQueryClient();
+  return useMutation<SmeGitIssueTeam, Error, SmeTeamEdit>({
+    mutationFn: ({ teamKey, ...body }) => api.patch<Omit<SmeTeamEdit, "teamKey">, SmeGitIssueTeam>(teamPath(teamKey), body),
+    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+export function usePutSmeMember(): UseMutationResult<SmeGitIssueTeam, Error, SmeMemberChange> {
+  const api = useBackendApi();
+  const qc = useQueryClient();
+  return useMutation<SmeGitIssueTeam, Error, SmeMemberChange>({
+    mutationFn: ({ teamKey, userId }) => api.put<Record<string, never>, SmeGitIssueTeam>(memberPath(teamKey, userId), {}),
+    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+export interface SmeAddMember extends SmeMemberChange {
+  /** When set, the person is made a lead after the member write lands. Empty `products` means all of the team's products. */
+  lead?: { products: string[] };
+}
+
+/** The member was added, but the lead write after it failed. `message` is the lead write's. */
+export class SmeLeadAfterMemberError extends Error {
+  /** Read by the form (not `instanceof`), so a test double of this module needs no class. */
+  readonly memberAdded = true;
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = "SmeLeadAfterMemberError";
+  }
+}
+
+/**
+ * Adds a member and, when asked, makes them a lead: the member PUT, then the
+ * lead PUT, in ONE mutation so the second write still happens when the form
+ * that started it is gone (the editor switched teams meanwhile). If only the
+ * lead write fails the error carries `memberAdded: true`.
+ */
+export function useAddSmeMember(): UseMutationResult<SmeGitIssueTeam, Error, SmeAddMember> {
+  const api = useBackendApi();
+  const qc = useQueryClient();
+  return useMutation<SmeGitIssueTeam, Error, SmeAddMember>({
+    mutationFn: async ({ teamKey, userId, lead }) => {
+      const member = await api.put<Record<string, never>, SmeGitIssueTeam>(memberPath(teamKey, userId), {});
+      if (!lead) return member;
+      try {
+        return await api.put<{ products: string[] }, SmeGitIssueTeam>(leadPath(teamKey, userId), {
+          products: lead.products,
+        });
+      } catch (e) {
+        const err = e as { message?: string; status?: number };
+        throw new SmeLeadAfterMemberError(err.message ?? "The request failed.", err.status);
+      }
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+export function useDeleteSmeMember(): UseMutationResult<null, Error, SmeMemberChange> {
+  const api = useBackendApi();
+  const qc = useQueryClient();
+  return useMutation<null, Error, SmeMemberChange>({
+    mutationFn: ({ teamKey, userId }) => api.del<null>(memberPath(teamKey, userId)),
     onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
   });
 }
