@@ -52,57 +52,59 @@ func (dryRunSubscriptions) ListSubscriptions(ctx context.Context, region, orgID 
 }
 
 // subscriptionWire is one subscription as the billing admin API returns it.
-// The guide names subscription_id, plan_code and trial_end; id, product_code
-// and a nested plan are accepted too, because the full schema
-// (billing-admin-api.v1.yaml) was not available when this was written. When it
-// is, tighten this to the real shape.
+// The guide names id, a nested product.code and plan_code; subscription_id,
+// product_code, a product given as a plain code and a nested plan are accepted
+// too, because the full schema (billing-admin-api.v1.yaml) was not available
+// when this was written. When it is, tighten this to the real shape.
 type subscriptionWire struct {
-	ID             string `json:"id"`
-	SubscriptionID string `json:"subscription_id"`
-	Product        string `json:"product"`
-	ProductCode    string `json:"product_code"`
-	PlanCode       string `json:"plan_code"`
+	ID             string          `json:"id"`
+	SubscriptionID string          `json:"subscription_id"`
+	Product        json.RawMessage `json:"product"`
+	ProductCode    string          `json:"product_code"`
+	PlanCode       string          `json:"plan_code"`
 	Plan           *struct {
 		Code string `json:"code"`
 	} `json:"plan"`
-	Status   string `json:"status"`
-	TrialEnd string `json:"trial_end"`
+	Status           string `json:"status"`
+	TrialEnd         string `json:"trial_end"`
+	BillingAccountID string `json:"billing_account_id"`
+	BillingAccount   *struct {
+		ID string `json:"id"`
+	} `json:"billing_account"`
 }
 
-// parseSubscriptions reads a subscription list that is either a bare array or
-// an object holding it under data, subscriptions or items.
+// productCode reads product as an object ({"code": ...}) or a plain code.
+func (r subscriptionWire) productCode() string {
+	var code string
+	if json.Unmarshal(r.Product, &code) == nil && code != "" {
+		return code
+	}
+	var obj struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(r.Product, &obj) == nil && obj.Code != "" {
+		return obj.Code
+	}
+	return r.ProductCode
+}
+
+// parseSubscriptions reads a subscription list (see unwrapList).
 func parseSubscriptions(raw json.RawMessage) ([]Subscription, error) {
-	raw = bytes.TrimSpace(raw)
 	var rows []subscriptionWire
-	if len(raw) > 0 && raw[0] == '[' {
-		if err := json.Unmarshal(raw, &rows); err != nil {
-			return nil, fmt.Errorf("decode subscriptions: %w", err)
-		}
-	} else {
-		var wrapped map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &wrapped); err != nil {
-			return nil, fmt.Errorf("decode subscriptions: %w", err)
-		}
-		for _, key := range []string{"data", "subscriptions", "items"} {
-			if list, ok := wrapped[key]; ok {
-				if err := json.Unmarshal(list, &rows); err != nil {
-					return nil, fmt.Errorf("decode subscriptions.%s: %w", key, err)
-				}
-				break
-			}
-		}
+	if err := unwrapList(raw, &rows); err != nil {
+		return nil, fmt.Errorf("decode subscriptions: %w", err)
 	}
 	out := make([]Subscription, 0, len(rows))
 	for _, r := range rows {
-		s := Subscription{ID: r.SubscriptionID, Product: r.Product, PlanCode: r.PlanCode, Status: r.Status, TrialEnd: r.TrialEnd}
+		s := Subscription{ID: r.ID, Product: r.productCode(), PlanCode: r.PlanCode, Status: r.Status, TrialEnd: r.TrialEnd, BillingAccountID: r.BillingAccountID}
 		if s.ID == "" {
-			s.ID = r.ID
-		}
-		if s.Product == "" {
-			s.Product = r.ProductCode
+			s.ID = r.SubscriptionID
 		}
 		if s.PlanCode == "" && r.Plan != nil {
 			s.PlanCode = r.Plan.Code
+		}
+		if s.BillingAccountID == "" && r.BillingAccount != nil {
+			s.BillingAccountID = r.BillingAccount.ID
 		}
 		if s.ID == "" {
 			continue // nothing an upgrade could name
@@ -110,4 +112,26 @@ func parseSubscriptions(raw json.RawMessage) ([]Subscription, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// unwrapList decodes a list that is either a bare array or an object holding
+// it under data, subscriptions, billing_accounts or items.
+func unwrapList(raw json.RawMessage, rows any) error {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) > 0 && raw[0] == '[' {
+		return json.Unmarshal(raw, rows)
+	}
+	var wrapped map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &wrapped); err != nil {
+		return err
+	}
+	for _, key := range []string{"data", "subscriptions", "billing_accounts", "items"} {
+		if list, ok := wrapped[key]; ok {
+			if err := json.Unmarshal(list, rows); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			return nil
+		}
+	}
+	return nil
 }

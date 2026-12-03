@@ -118,7 +118,7 @@ func regionBillingConfig(getenv func(string) string, region string) (BillingConf
 		ClientID:     get("CLIENT_ID"),
 		ClientSecret: get("CLIENT_SECRET"),
 		Scopes:       strings.Fields(strings.ReplaceAll(getenv(prefix+"SCOPES"), ",", " ")),
-		Audience:     get("TOKEN_AUDIENCE"),
+		Resource:     get("TOKEN_RESOURCE"),
 	}
 	var missing []string
 	for _, f := range []struct{ name, value string }{

@@ -53,13 +53,17 @@ type Request struct {
 	Product        *string `json:"product"`
 	SubscriptionID *string `json:"subscriptionId"`
 	PlanCode       *string `json:"planCode"`
-	// BillingAccountID is set once an approval has created the wire billing
-	// account, so a retried approval reuses it.
+	// BillingAccountID is set once an approval has picked or created the
+	// wire billing account, so a retried approval reuses it.
 	BillingAccountID *string `json:"billingAccountId"`
 	// Region is the WSO2 Cloud region the organization is in (us, eu): its
 	// billing API is the one an upgrade is applied through. Nil on requests
 	// raised before regions were recorded.
 	Region *string `json:"region"`
+	// ContractEnd is the last day of the customer's contract (YYYY-MM-DD),
+	// sent as the upgrade's contract_end. Nil on requests raised before it
+	// was recorded: WSO2 Cloud then runs the term one year from the upgrade.
+	ContractEnd *string `json:"contractEnd"`
 }
 
 // Recorder stores what an Applier creates in WSO2 Cloud part-way through,

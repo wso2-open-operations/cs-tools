@@ -33,8 +33,18 @@ import (
 	"golang.org/x/oauth2/clientcredentials"
 )
 
-// DefaultBillingAudience is the billing resource server's audience.
-const DefaultBillingAudience = "urn:wso2:cloud:billing"
+// DefaultBillingResource is the billing resource server a token is requested
+// for (the token request's resource parameter).
+const DefaultBillingResource = "urn:wso2:cloud:billing"
+
+// DefaultBillingScopes are the scopes an upgrade needs: read the
+// organization's subscriptions and billing accounts, create a wire billing
+// account, and update a subscription.
+var DefaultBillingScopes = []string{
+	"billing-admin:organizations:read",
+	"billing-admin:billing-accounts:create",
+	"billing-admin:subscriptions:update",
+}
 
 // billingTimeout bounds one call to the billing admin API (token included).
 const billingTimeout = 20 * time.Second
@@ -43,28 +53,29 @@ const billingTimeout = 20 * time.Second
 const maxErrorMessage = 500
 
 // BillingConfig is how to reach WSO2 Cloud's billing admin API
-// (base path /admin/api/v1). WSO2 Cloud is still changing how this API is
-// authorized; everything about the token is in this struct and
-// NewBillingClient, so that change stays here.
+// (base path /admin/api/v1). Everything about the token is in this struct and
+// NewBillingClient.
 type BillingConfig struct {
 	// BaseURL ends at /admin/api/v1, e.g. https://<host>/admin/api/v1.
 	BaseURL string
-	// TokenURL, ClientID and ClientSecret are the client_credentials client
-	// WSO2 Cloud issued for the CSM backend.
+	// TokenURL, ClientID and ClientSecret are the platform IdP's
+	// client_credentials app of the CSM portal (CSM_PORTAL).
 	TokenURL     string
 	ClientID     string
 	ClientSecret string
-	// Scopes requested with the token; empty for the client's defaults.
+	// Scopes requested with the token; empty for DefaultBillingScopes. The
+	// IdP drops any scope the app's role does not grant.
 	Scopes []string
-	// Audience is sent as the token request's audience; empty for
-	// DefaultBillingAudience.
-	Audience string
+	// Resource is sent as the token request's resource; empty for
+	// DefaultBillingResource.
+	Resource string
 	// HTTPClient makes the API calls; nil for a default one. Tests set it.
 	HTTPClient *http.Client
 }
 
 // BillingClient calls WSO2 Cloud's billing admin API with a client_credentials
-// token. Every call it makes is recorded in WSO2 Cloud's billing audit log.
+// token. Every call it makes, reads included, is recorded in WSO2 Cloud's
+// billing audit log against the acting user in its context (WithActingUser).
 type BillingClient struct {
 	baseURL string
 	http    *http.Client
@@ -91,9 +102,13 @@ func NewBillingClient(cfg BillingConfig) (*BillingClient, error) {
 	if _, err := secureURL(cfg.TokenURL); err != nil {
 		return nil, fmt.Errorf("the billing API token URL %w", err)
 	}
-	audience := cfg.Audience
-	if audience == "" {
-		audience = DefaultBillingAudience
+	resource := cfg.Resource
+	if resource == "" {
+		resource = DefaultBillingResource
+	}
+	scopes := cfg.Scopes
+	if len(scopes) == 0 {
+		scopes = DefaultBillingScopes
 	}
 	// The token request carries the client secret (Authorization: Basic), which Go copies to a same-host
 	// redirect, plain http included, so the token endpoint's redirects are not followed.
@@ -107,8 +122,8 @@ func NewBillingClient(cfg BillingConfig) (*BillingClient, error) {
 		ClientID:       cfg.ClientID,
 		ClientSecret:   cfg.ClientSecret,
 		TokenURL:       cfg.TokenURL,
-		Scopes:         cfg.Scopes,
-		EndpointParams: url.Values{"audience": {audience}},
+		Scopes:         scopes,
+		EndpointParams: url.Values{"resource": {resource}},
 	}
 	tokenCtx := context.WithValue(context.Background(), oauth2.HTTPClient, plain)
 	authed := oauth2.NewClient(tokenCtx, cc.TokenSource(tokenCtx))
@@ -159,6 +174,10 @@ func (e *APIError) Error() string {
 // (401) or the token lacks the operation's scope (403).
 var ErrNotAuthorized = errors.New("WSO2 Cloud did not authorize the CSM backend for this call")
 
+// ErrBillingUnavailable is a 503 from the billing admin API: it could not
+// write its audit row, so it did nothing. Trying again later is safe.
+var ErrBillingUnavailable = errors.New("WSO2 Cloud billing is unavailable")
+
 // Subscription is one product subscription of an organization, as the CSM
 // portal shows it.
 type Subscription struct {
@@ -167,10 +186,14 @@ type Subscription struct {
 	PlanCode string `json:"planCode"`
 	Status   string `json:"status"`
 	TrialEnd string `json:"trialEnd,omitempty"`
+	// BillingAccountID is the billing account the subscription is billed to,
+	// when WSO2 Cloud says. Used to pick a wire account; not shown.
+	BillingAccountID string `json:"-"`
 }
 
 // ListSubscriptions returns the organization's subscriptions
-// (GET /organizations/{org_id}/subscriptions, scope billing:organizations:read).
+// (GET /organizations/{org_id}/subscriptions, scope
+// billing-admin:organizations:read).
 func (c *BillingClient) ListSubscriptions(ctx context.Context, orgID string) ([]Subscription, error) {
 	var raw json.RawMessage
 	if err := c.call(ctx, http.MethodGet, "/organizations/"+url.PathEscape(orgID)+"/subscriptions", nil, &raw); err != nil {
@@ -179,15 +202,33 @@ func (c *BillingClient) ListSubscriptions(ctx context.Context, orgID string) ([]
 	return parseSubscriptions(raw)
 }
 
-// CreateBillingAccount creates a wire-transfer billing account for the
-// organization and returns its id (POST /organizations/{org_id}/billing-accounts,
-// scope billing:billing-accounts:create). csmRequest is the CSM request
-// number, kept in the account's metadata so it can be traced back.
-func (c *BillingClient) CreateBillingAccount(ctx context.Context, orgID, csmRequest string) (string, error) {
-	body := map[string]any{"channel": "wire"}
-	if csmRequest != "" {
-		body["metadata"] = map[string]string{"csm_request": csmRequest}
+// BillingAccount is one of an organization's billing accounts.
+type BillingAccount struct {
+	ID      string `json:"id"`
+	Channel string `json:"channel"`
+	Status  string `json:"status"`
+}
+
+// ListBillingAccounts returns the organization's billing accounts
+// (GET /organizations/{org_id}/billing-accounts, scope
+// billing-admin:organizations:read).
+func (c *BillingClient) ListBillingAccounts(ctx context.Context, orgID string) ([]BillingAccount, error) {
+	var raw json.RawMessage
+	if err := c.call(ctx, http.MethodGet, "/organizations/"+url.PathEscape(orgID)+"/billing-accounts", nil, &raw); err != nil {
+		return nil, err
 	}
+	var accounts []BillingAccount
+	if err := unwrapList(raw, &accounts); err != nil {
+		return nil, fmt.Errorf("decode billing accounts: %w", err)
+	}
+	return accounts, nil
+}
+
+// CreateBillingAccount creates a wire-transfer billing account for the
+// organization and returns its id (POST /organizations/{org_id}/billing-accounts
+// with {"channel":"wire"}, scope billing-admin:billing-accounts:create).
+func (c *BillingClient) CreateBillingAccount(ctx context.Context, orgID string) (string, error) {
+	body := map[string]any{"channel": "wire"}
 	var out struct {
 		ID string `json:"id"`
 	}
@@ -200,34 +241,40 @@ func (c *BillingClient) CreateBillingAccount(ctx context.Context, orgID, csmRequ
 	return out.ID, nil
 }
 
-// BillingPeriodAnnual is the billing period of every Enterprise plan change.
-const BillingPeriodAnnual = "annual"
+// BillingPeriodMonthly is the billing period of every Enterprise upgrade.
+// It is how often WSO2 Cloud invoices and resets usage, whatever the
+// contract's length (WSO2 Cloud, 2026-12-02).
+const BillingPeriodMonthly = "monthly"
 
-// PlanChange is the body of a plan change. An Enterprise plan is billed
-// annually (BillingPeriodAnnual), and notify_customer is always false:
-// customers are not emailed from here.
-type PlanChange struct {
+// SubscriptionUpdate is the body of an Enterprise upgrade. notify_customer is
+// always false: customers are not emailed from here. ContractEnd is the last
+// day of the contract (YYYY-MM-DD); left out, WSO2 Cloud runs the term one
+// year from today.
+type SubscriptionUpdate struct {
 	PlanCode         string `json:"plan_code"`
 	BillingAccountID string `json:"billing_account_id"`
 	BillingPeriod    string `json:"billing_period"`
 	NotifyCustomer   bool   `json:"notify_customer"`
+	ContractEnd      string `json:"contract_end,omitempty"`
 	Notes            string `json:"notes,omitempty"`
 }
 
-// ChangePlan moves a subscription to an Enterprise plan billed by the given
-// billing account, activates it and drafts the first invoice
-// (POST /organizations/{org_id}/subscriptions/{subscription_id}/plan-change,
-// scope billing:subscription-plan:change). Safe to retry: the same plan and
-// account again is a 200 that changes nothing. WSO2 Cloud answers 409 when the
-// subscription or organization cannot be changed (suspended, cancelled, being
-// deleted, usage over the plan's limits, not allowed mid-period, a linked
-// product).
-func (c *BillingClient) ChangePlan(ctx context.Context, orgID, subscriptionID string, change PlanChange) error {
-	path := "/organizations/" + url.PathEscape(orgID) + "/subscriptions/" + url.PathEscape(subscriptionID) + "/plan-change"
-	return c.call(ctx, http.MethodPost, path, change, nil)
+// UpdateSubscription moves a subscription to an Enterprise plan billed by the
+// given wire account and makes it active
+// (PATCH /organizations/{org_id}/subscriptions/{subscription_id}, scope
+// billing-admin:subscriptions:update). WSO2 Cloud answers 409 when the plan
+// change is refused (usage over the plan's limits, a linked product, a change
+// that has to wait for the period end).
+func (c *BillingClient) UpdateSubscription(ctx context.Context, orgID, subscriptionID string, update SubscriptionUpdate) error {
+	path := "/organizations/" + url.PathEscape(orgID) + "/subscriptions/" + url.PathEscape(subscriptionID)
+	return c.call(ctx, http.MethodPatch, path, update, nil)
 }
 
 func (c *BillingClient) call(ctx context.Context, method, path string, body, out any) error {
+	actor, err := ActingUser(ctx)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", method, path, err)
+	}
 	var reader io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
@@ -241,6 +288,7 @@ func (c *BillingClient) call(ctx context.Context, method, path string, body, out
 		return fmt.Errorf("build %s %s: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Acting-User", actor)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -258,6 +306,8 @@ func (c *BillingClient) call(ctx context.Context, method, path string, body, out
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%s %s: %d: %w", method, path, resp.StatusCode, ErrNotAuthorized)
+	case resp.StatusCode == http.StatusServiceUnavailable:
+		return fmt.Errorf("%s %s: %w", method, path, ErrBillingUnavailable)
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return &APIError{Status: resp.StatusCode, Message: errorMessage(data, resp.StatusCode)}
 	case resp.StatusCode >= 300:

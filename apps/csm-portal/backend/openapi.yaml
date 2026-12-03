@@ -17295,7 +17295,9 @@ paths:
         It also names upgradeKind (customer or internal) and region, the WSO2
         Cloud region the organization is in: its billing API is the one the
         upgrade is applied through, so a region this deployment cannot reach
-        (GET /wso2-cloud/regions) is refused here (400). A customer upgrade
+        (GET /wso2-cloud/regions) is refused here (400). An upgrade may name
+        contractEnd, the last day of the contract (YYYY-MM-DD), checked by the
+        entity service. A customer upgrade
         also names salesforceAccountId and salesforceProjectId (one of that
         account's projects, which the organization is linked to), and the
         entity service refuses one whose account has no active subscription
@@ -17553,13 +17555,20 @@ paths:
         once that worked; the request stays pending whenever it is not. Only an
         Enterprise upgrade is applied: in billing_api mode an approval of any
         other type is refused (503, it stays pending), and in dry_run mode every
-        approval is recorded without changing WSO2 Cloud or Salesforce. An upgrade creates a wire billing account in WSO2
-        Cloud (recorded on the request, so a retry reuses it) and then changes
-        the subscription's plan. 503 when WSO2 Cloud is not connected or offers
-        no API for the request's type yet; 409 with errorCode wso2_cloud_refused
-        and WSO2 Cloud's own reason when it refused the change (a suspended
-        subscription, usage over the plan's limits, ...); 502 when the CSM portal
-        was not authorized or the change could not be applied for another reason.
+        approval is recorded without changing WSO2 Cloud or Salesforce. An
+        upgrade of a subscription already on the plan changes nothing. Otherwise
+        it bills the organization's active wire billing account (created when it
+        has none; among several, the one its subscriptions use) and records it on
+        the request, so a retry reuses it, then moves the subscription to the
+        plan, billed monthly, with the request's contractEnd. 503 when WSO2 Cloud
+        is not connected, offers no API for the request's type yet, or its
+        billing could not take the change just now; 409 with errorCode
+        wso2_cloud_refused and WSO2 Cloud's own reason when it refused the change
+        (usage over the plan's limits, a linked product, ...), 409 with errorCode
+        wso2_cloud_billing_account_unclear when the organization has several wire
+        accounts and none is clearly the one to use (nothing is created), 409 when
+        the subscription is no longer in WSO2 Cloud; 502 when the CSM portal was
+        not authorized or the change could not be applied for another reason.
         403 for the request's own requester, except on a customer upgrade (it
         needs no approval, so its requester may apply it), 409 when it is no
         longer pending. A customer upgrade is checked first: when its Salesforce account no

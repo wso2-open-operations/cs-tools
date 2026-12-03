@@ -95,24 +95,30 @@ type fakeBilling struct {
 	mu           sync.Mutex
 	srv          *httptest.Server
 	tokenForm    map[string]string
+	actingUsers  []string
 	created      int
-	planChanges  []PlanChange
-	planStatus   int
-	planBody     string
+	updates      []SubscriptionUpdate
+	updateStatus int
+	updateBody   string
 	createStatus int
 	subsBody     string
+	accountsBody string
 	// redirectTo, when set, answers every API call with a redirect there.
 	redirectTo string
 }
 
 func newFakeBilling(t *testing.T) *fakeBilling {
-	f := &fakeBilling{planStatus: http.StatusOK, createStatus: http.StatusCreated}
+	f := &fakeBilling{
+		updateStatus: http.StatusOK, createStatus: http.StatusCreated,
+		subsBody:     `{"data":[{"id":"sub-1","product":{"code":"identity"},"plan_code":"identity-payg","status":"active"}]}`,
+		accountsBody: `{"data":[]}`,
+	}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.URL.Path == "/token" {
 			_ = r.ParseForm()
-			f.tokenForm = map[string]string{"grant_type": r.Form.Get("grant_type"), "audience": r.Form.Get("audience"), "scope": r.Form.Get("scope")}
+			f.tokenForm = map[string]string{"grant_type": r.Form.Get("grant_type"), "resource": r.Form.Get("resource"), "audience": r.Form.Get("audience"), "scope": r.Form.Get("scope")}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3600}`)
 			return
@@ -121,6 +127,7 @@ func newFakeBilling(t *testing.T) *fakeBilling {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		f.actingUsers = append(f.actingUsers, r.Header.Get("X-Acting-User"))
 		if f.redirectTo != "" {
 			http.Redirect(w, r, f.redirectTo+r.URL.Path, http.StatusTemporaryRedirect)
 			return
@@ -128,22 +135,24 @@ func newFakeBilling(t *testing.T) *fakeBilling {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/api/v1/organizations/org-1/subscriptions":
 			_, _ = io.WriteString(w, f.subsBody)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/api/v1/organizations/org-1/billing-accounts":
+			_, _ = io.WriteString(w, f.accountsBody)
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/api/v1/organizations/org-1/billing-accounts":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["channel"] != "wire" {
+			if len(body) != 1 || body["channel"] != "wire" {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			f.created++
 			w.WriteHeader(f.createStatus)
 			_, _ = io.WriteString(w, `{"id":"ba-new"}`)
-		case r.Method == http.MethodPost && r.URL.Path == "/admin/api/v1/organizations/org-1/subscriptions/sub-1/plan-change":
-			var change PlanChange
-			_ = json.NewDecoder(r.Body).Decode(&change)
-			f.planChanges = append(f.planChanges, change)
-			w.WriteHeader(f.planStatus)
-			_, _ = io.WriteString(w, f.planBody)
+		case r.Method == http.MethodPatch && r.URL.Path == "/admin/api/v1/organizations/org-1/subscriptions/sub-1":
+			var update SubscriptionUpdate
+			_ = json.NewDecoder(r.Body).Decode(&update)
+			f.updates = append(f.updates, update)
+			w.WriteHeader(f.updateStatus)
+			_, _ = io.WriteString(w, f.updateBody)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -155,13 +164,15 @@ func newFakeBilling(t *testing.T) *fakeBilling {
 func (f *fakeBilling) client(t *testing.T) *BillingClient {
 	c, err := NewBillingClient(BillingConfig{
 		BaseURL: f.srv.URL + "/admin/api/v1/", TokenURL: f.srv.URL + "/token", ClientID: "id", ClientSecret: "secret",
-		Scopes: []string{"billing:organizations:read"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c
 }
+
+// actx is a context with an acting user, as the handler sets it.
+func actx() context.Context { return WithActingUser(context.Background(), "user-1") }
 
 type recordedAccounts struct {
 	ids []string
@@ -177,47 +188,122 @@ func strp(s string) *string { return &s }
 
 func upgrade() Request {
 	return Request{ID: "r1", Number: "WCR0000007", Type: "upgrade_organization", TargetID: "org-1",
-		SubscriptionID: strp("sub-1"), PlanCode: strp("identity-enterprise"), Reason: strp("Customer email of 1 Dec")}
+		SubscriptionID: strp("sub-1"), PlanCode: strp("identity-enterprise"), Reason: strp("Customer email of 1 Dec"),
+		ContractEnd: strp("2027-11-30")}
 }
 
 func TestBillingApplier_Upgrade(t *testing.T) {
 	f := newFakeBilling(t)
 	rec := &recordedAccounts{}
-	if err := (BillingApplier{Client: f.client(t)}).Apply(context.Background(), upgrade(), rec); err != nil {
+	if err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), rec); err != nil {
 		t.Fatal(err)
 	}
 	if f.created != 1 || len(rec.ids) != 1 || rec.ids[0] != "ba-new" {
 		t.Fatalf("created %d, recorded %v", f.created, rec.ids)
 	}
-	want := PlanChange{PlanCode: "identity-enterprise", BillingAccountID: "ba-new", BillingPeriod: "annual",
-		Notes: "CSM portal request WCR0000007: Customer email of 1 Dec"}
-	if len(f.planChanges) != 1 || f.planChanges[0] != want {
-		t.Fatalf("plan change %+v", f.planChanges)
+	want := SubscriptionUpdate{PlanCode: "identity-enterprise", BillingAccountID: "ba-new", BillingPeriod: "monthly",
+		ContractEnd: "2027-11-30", Notes: "CSM portal request WCR0000007: Customer email of 1 Dec"}
+	if len(f.updates) != 1 || f.updates[0] != want {
+		t.Fatalf("update %+v", f.updates)
 	}
-	if f.tokenForm["grant_type"] != "client_credentials" || f.tokenForm["audience"] != DefaultBillingAudience || f.tokenForm["scope"] != "billing:organizations:read" {
+	if f.tokenForm["grant_type"] != "client_credentials" || f.tokenForm["resource"] != DefaultBillingResource || f.tokenForm["audience"] != "" ||
+		f.tokenForm["scope"] != strings.Join(DefaultBillingScopes, " ") {
 		t.Fatalf("token request %v", f.tokenForm)
+	}
+	for _, u := range f.actingUsers {
+		if u != "user-1" {
+			t.Fatalf("X-Acting-User %v", f.actingUsers)
+		}
+	}
+}
+
+func TestBillingApplier_NoContractEndLeavesItOut(t *testing.T) {
+	f := newFakeBilling(t)
+	req := upgrade()
+	req.ContractEnd = nil
+	if err := (BillingApplier{Client: f.client(t)}).Apply(actx(), req, &recordedAccounts{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.updates) != 1 || f.updates[0].ContractEnd != "" {
+		t.Fatalf("update %+v", f.updates)
+	}
+}
+
+func TestBillingApplier_PicksTheWireAccount(t *testing.T) {
+	for name, c := range map[string]struct {
+		accounts, subs string
+		want           string
+		err            error
+	}{
+		"the only active wire account": {
+			accounts: `[{"id":"ba-card","channel":"card","status":"active"},{"id":"ba-old","channel":"wire","status":"closed"},{"id":"ba-1","channel":"wire","status":"active"}]`,
+			want:     "ba-1",
+		},
+		"several, the one the subscriptions use": {
+			accounts: `[{"id":"ba-1","channel":"wire","status":"active"},{"id":"ba-2","channel":"wire","status":"active"}]`,
+			subs:     `[{"id":"sub-1","product":{"code":"identity"},"plan_code":"identity-payg","billing_account_id":"ba-2"},{"id":"sub-2","product":{"code":"integration"},"plan_code":"x","billing_account":{"id":"ba-2"}}]`,
+			want:     "ba-2",
+		},
+		"several, unclear": {
+			accounts: `[{"id":"ba-1","channel":"wire","status":"active"},{"id":"ba-2","channel":"wire","status":"active"}]`,
+			subs:     `[{"id":"sub-1","product":{"code":"identity"},"plan_code":"identity-payg","billing_account_id":"ba-1"},{"id":"sub-2","product":{"code":"integration"},"plan_code":"x","billing_account_id":"ba-2"}]`,
+			err:      ErrBillingAccountUnclear,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeBilling(t)
+			f.accountsBody = c.accounts
+			if c.subs != "" {
+				f.subsBody = c.subs
+			}
+			rec := &recordedAccounts{}
+			err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), rec)
+			if c.err != nil {
+				if !errors.Is(err, c.err) || f.created != 0 || len(f.updates) != 0 {
+					t.Fatalf("got %v, created %d, updates %d", err, f.created, len(f.updates))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.created != 0 || len(rec.ids) != 1 || rec.ids[0] != c.want || len(f.updates) != 1 || f.updates[0].BillingAccountID != c.want {
+				t.Fatalf("created %d, recorded %v, updates %+v", f.created, rec.ids, f.updates)
+			}
+		})
+	}
+}
+
+func TestBillingApplier_SkipsASubscriptionOnThePlan(t *testing.T) {
+	f := newFakeBilling(t)
+	f.subsBody = `[{"id":"sub-1","product":"identity","plan_code":"identity-enterprise","status":"active"}]`
+	if err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{}); err != nil {
+		t.Fatal(err)
+	}
+	if f.created != 0 || len(f.updates) != 0 {
+		t.Fatalf("created %d, updates %d; want nothing changed", f.created, len(f.updates))
 	}
 }
 
 func TestBillingApplier_RetryReusesTheRecordedAccount(t *testing.T) {
 	f := newFakeBilling(t)
-	f.planStatus, f.planBody = http.StatusServiceUnavailable, `{}`
+	f.updateStatus, f.updateBody = http.StatusBadGateway, `{}`
 	rec := &recordedAccounts{}
 	applier := BillingApplier{Client: f.client(t)}
-	if err := applier.Apply(context.Background(), upgrade(), rec); err == nil {
+	if err := applier.Apply(actx(), upgrade(), rec); err == nil {
 		t.Fatal("first attempt succeeded, want an error")
 	}
 	// The retry reads the request again, which now carries the account.
 	req := upgrade()
 	req.BillingAccountID = strp(rec.ids[0])
-	f.planStatus = http.StatusOK
-	if err := applier.Apply(context.Background(), req, rec); err != nil {
+	f.updateStatus = http.StatusOK
+	if err := applier.Apply(actx(), req, rec); err != nil {
 		t.Fatal(err)
 	}
 	if f.created != 1 || len(rec.ids) != 1 {
 		t.Fatalf("a second billing account was created: created %d, recorded %v", f.created, rec.ids)
 	}
-	if last := f.planChanges[len(f.planChanges)-1]; last.BillingAccountID != "ba-new" {
+	if last := f.updates[len(f.updates)-1]; last.BillingAccountID != "ba-new" {
 		t.Fatalf("retry used %q", last.BillingAccountID)
 	}
 }
@@ -225,26 +311,51 @@ func TestBillingApplier_RetryReusesTheRecordedAccount(t *testing.T) {
 func TestBillingApplier_Refusals(t *testing.T) {
 	t.Run("a 409 keeps WSO2 Cloud's reason", func(t *testing.T) {
 		f := newFakeBilling(t)
-		f.planStatus, f.planBody = http.StatusConflict, `{"message":"current usage exceeds the target plan's limits"}`
-		err := (BillingApplier{Client: f.client(t)}).Apply(context.Background(), upgrade(), &recordedAccounts{})
+		f.updateStatus, f.updateBody = http.StatusConflict, `{"message":"current usage exceeds the target plan's limits"}`
+		err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{})
 		var apiErr *APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict || apiErr.Message != "current usage exceeds the target plan's limits" {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("a 503 is billing unavailable", func(t *testing.T) {
+		f := newFakeBilling(t)
+		f.updateStatus, f.updateBody = http.StatusServiceUnavailable, `{}`
+		err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{})
+		if !errors.Is(err, ErrBillingUnavailable) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("a 403 is not authorized", func(t *testing.T) {
 		f := newFakeBilling(t)
 		f.createStatus = http.StatusForbidden
-		err := (BillingApplier{Client: f.client(t)}).Apply(context.Background(), upgrade(), &recordedAccounts{})
+		err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{})
 		if !errors.Is(err, ErrNotAuthorized) {
 			t.Fatalf("got %v", err)
 		}
 	})
-	t.Run("an account that cannot be recorded stops before the plan change", func(t *testing.T) {
+	t.Run("a subscription that is gone", func(t *testing.T) {
 		f := newFakeBilling(t)
-		err := (BillingApplier{Client: f.client(t)}).Apply(context.Background(), upgrade(), &recordedAccounts{err: errors.New("db down")})
-		if err == nil || len(f.planChanges) != 0 {
-			t.Fatalf("got %v, plan changes %d", err, len(f.planChanges))
+		f.subsBody = `[]`
+		err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{})
+		if !errors.Is(err, ErrSubscriptionGone) || f.created != 0 {
+			t.Fatalf("got %v, created %d", err, f.created)
+		}
+	})
+	t.Run("an account that cannot be recorded stops before the update", func(t *testing.T) {
+		f := newFakeBilling(t)
+		err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{err: errors.New("db down")})
+		if err == nil || len(f.updates) != 0 {
+			t.Fatalf("got %v, updates %d", err, len(f.updates))
+		}
+	})
+	t.Run("no acting user, no call", func(t *testing.T) {
+		for _, ctx := range []context.Context{context.Background(), WithActingUser(context.Background(), "someone@example.com")} {
+			f := newFakeBilling(t)
+			err := (BillingApplier{Client: f.client(t)}).Apply(ctx, upgrade(), &recordedAccounts{})
+			if !errors.Is(err, ErrNoActingUser) || len(f.actingUsers) != 0 {
+				t.Fatalf("got %v, calls %d", err, len(f.actingUsers))
+			}
 		}
 	})
 	t.Run("other request types are not available", func(t *testing.T) {
@@ -257,18 +368,18 @@ func TestBillingApplier_Refusals(t *testing.T) {
 
 func TestBillingClient_ListSubscriptions(t *testing.T) {
 	for name, body := range map[string]string{
-		"bare array": `[{"subscription_id":"sub-1","product":"identity","plan_code":"identity-payg","status":"active"},{"id":"sub-2","product_code":"integration","plan":{"code":"int-free"},"status":"trial","trial_end":"2027-01-31"},{"status":"active"}]`,
-		"wrapped":    `{"data":[{"subscription_id":"sub-1","product":"identity","plan_code":"identity-payg","status":"active"},{"id":"sub-2","product_code":"integration","plan":{"code":"int-free"},"status":"trial","trial_end":"2027-01-31"}]}`,
+		"bare array": `[{"id":"sub-1","product":{"code":"identity"},"plan_code":"identity-payg","status":"active","billing_account_id":"ba-1"},{"subscription_id":"sub-2","product_code":"integration","plan":{"code":"int-free"},"status":"trial","trial_end":"2027-01-31"},{"status":"active"}]`,
+		"wrapped":    `{"data":[{"id":"sub-1","product":"identity","plan_code":"identity-payg","status":"active","billing_account":{"id":"ba-1"}},{"id":"sub-2","product":{"code":"integration"},"plan":{"code":"int-free"},"status":"trial","trial_end":"2027-01-31"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeBilling(t)
 			f.subsBody = body
-			subs, err := f.client(t).ListSubscriptions(context.Background(), "org-1")
+			subs, err := f.client(t).ListSubscriptions(actx(), "org-1")
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := []Subscription{
-				{ID: "sub-1", Product: "identity", PlanCode: "identity-payg", Status: "active"},
+				{ID: "sub-1", Product: "identity", PlanCode: "identity-payg", Status: "active", BillingAccountID: "ba-1"},
 				{ID: "sub-2", Product: "integration", PlanCode: "int-free", Status: "trial", TrialEnd: "2027-01-31"},
 			}
 			if len(subs) != 2 || subs[0] != want[0] || subs[1] != want[1] {
@@ -334,7 +445,7 @@ func TestBillingClient_DoesNotFollowRedirects(t *testing.T) {
 	t.Cleanup(elsewhere.Close)
 	f := newFakeBilling(t)
 	f.redirectTo = elsewhere.URL
-	if _, err := f.client(t).ListSubscriptions(context.Background(), "org-1"); err == nil {
+	if _, err := f.client(t).ListSubscriptions(actx(), "org-1"); err == nil {
 		t.Fatal("a redirect was treated as an answer")
 	}
 	if leaked {

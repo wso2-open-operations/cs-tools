@@ -108,7 +108,7 @@ func main() {
 	// billing_api: upgrades go through the billing admin API of the request's
 	// region (WSO2_CLOUD_REGIONS, then WSO2_CLOUD_<REGION>_BILLING_BASE_URL,
 	// _TOKEN_URL, _CLIENT_ID and _CLIENT_SECRET per region; _SCOPES and
-	// _TOKEN_AUDIENCE optional).
+	// _TOKEN_RESOURCE optional).
 	wso2Cloud, err := wso2cloud.FromEnv(os.Getenv)
 	if err != nil {
 		slog.Error("invalid WSO2 Cloud configuration", "err", err)

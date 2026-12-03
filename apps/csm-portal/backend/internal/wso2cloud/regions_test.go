@@ -70,27 +70,27 @@ func TestRegionalBilling_AppliesThroughTheRequestsRegion(t *testing.T) {
 	b, fakes := twoRegions(t)
 	req := upgrade()
 	req.Region = strp("eu")
-	if err := b.Apply(context.Background(), req, &recordedAccounts{}); err != nil {
+	if err := b.Apply(actx(), req, &recordedAccounts{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(fakes["eu"].planChanges) != 1 || len(fakes["us"].planChanges) != 0 || fakes["us"].created != 0 {
-		t.Fatalf("eu plan changes %d, us plan changes %d, us accounts %d; want only eu", len(fakes["eu"].planChanges), len(fakes["us"].planChanges), fakes["us"].created)
+	if len(fakes["eu"].updates) != 1 || len(fakes["us"].updates) != 0 || fakes["us"].created != 0 {
+		t.Fatalf("eu plan changes %d, us plan changes %d, us accounts %d; want only eu", len(fakes["eu"].updates), len(fakes["us"].updates), fakes["us"].created)
 	}
 }
 
 func TestRegionalBilling_RequestWithoutRegion(t *testing.T) {
 	b, fakes := twoRegions(t)
-	if err := b.Apply(context.Background(), upgrade(), &recordedAccounts{}); !errors.Is(err, ErrRegionRequired) {
+	if err := b.Apply(actx(), upgrade(), &recordedAccounts{}); !errors.Is(err, ErrRegionRequired) {
 		t.Fatalf("two regions, no region: %v; want ErrRegionRequired", err)
 	}
 	if fakes["us"].created+fakes["eu"].created != 0 {
 		t.Fatal("WSO2 Cloud was called for a request with no region")
 	}
 	one := regionalBilling{regions: []string{"us"}, clients: map[string]*BillingClient{"us": b.clients["us"]}}
-	if err := one.Apply(context.Background(), upgrade(), &recordedAccounts{}); err != nil {
+	if err := one.Apply(actx(), upgrade(), &recordedAccounts{}); err != nil {
 		t.Fatalf("one region, no region: %v; want it applied there", err)
 	}
-	if len(fakes["us"].planChanges) != 1 {
+	if len(fakes["us"].updates) != 1 {
 		t.Fatal("the only region was not used")
 	}
 }
@@ -106,11 +106,11 @@ func TestRegionalBilling_ListsSubscriptionsInTheRegion(t *testing.T) {
 	b, fakes := twoRegions(t)
 	fakes["us"].subsBody = `[{"subscription_id":"sub-us","product":"identity","plan_code":"identity-payg","status":"active"}]`
 	fakes["eu"].subsBody = `[{"subscription_id":"sub-eu","product":"identity","plan_code":"identity-payg","status":"active"}]`
-	subs, err := b.ListSubscriptions(context.Background(), "eu", "org-1")
+	subs, err := b.ListSubscriptions(actx(), "eu", "org-1")
 	if err != nil || len(subs) != 1 || subs[0].ID != "sub-eu" {
 		t.Fatalf("eu subscriptions = %+v, %v", subs, err)
 	}
-	if _, err := b.ListSubscriptions(context.Background(), "", "org-1"); !errors.Is(err, ErrRegionRequired) {
+	if _, err := b.ListSubscriptions(actx(), "", "org-1"); !errors.Is(err, ErrRegionRequired) {
 		t.Fatalf("no region: %v; want ErrRegionRequired", err)
 	}
 }

@@ -104,10 +104,13 @@ type fakeApplier struct {
 	applied []wso2cloud.Request
 	// record, when set, is passed to the recorder before Apply returns.
 	record string
+	// actingUser is the acting user of the last call's context.
+	actingUser string
 }
 
 func (a *fakeApplier) Apply(ctx context.Context, req wso2cloud.Request, rec wso2cloud.Recorder) error {
 	a.applied = append(a.applied, req)
+	a.actingUser, _ = wso2cloud.ActingUser(ctx)
 	if a.record != "" {
 		if err := rec.RecordBillingAccount(ctx, a.record); err != nil {
 			return err
@@ -118,15 +121,17 @@ func (a *fakeApplier) Apply(ctx context.Context, req wso2cloud.Request, rec wso2
 
 // fakeSubscriptions answers ListSubscriptions with subs or err.
 type fakeSubscriptions struct {
-	subs   []wso2cloud.Subscription
-	err    error
-	orgID  string
-	region string
-	calls  int
+	subs       []wso2cloud.Subscription
+	err        error
+	orgID      string
+	region     string
+	calls      int
+	actingUser string
 }
 
-func (f *fakeSubscriptions) ListSubscriptions(_ context.Context, region, orgID string) ([]wso2cloud.Subscription, error) {
+func (f *fakeSubscriptions) ListSubscriptions(ctx context.Context, region, orgID string) ([]wso2cloud.Subscription, error) {
 	f.orgID, f.region = orgID, region
+	f.actingUser, _ = wso2cloud.ActingUser(ctx)
 	f.calls++
 	return f.subs, f.err
 }
@@ -187,6 +192,9 @@ func TestWso2CloudRequestHandler_Resolve(t *testing.T) {
 		}
 		if len(applier.applied) != 1 || applier.applied[0].TargetID != "scim-1" || applier.applied[0].Type != "lock_user" {
 			t.Fatalf("applied = %+v", applier.applied)
+		}
+		if applier.actingUser != wcrApprover.UserID {
+			t.Fatalf("acting user = %q, want the approver's id", applier.actingUser)
 		}
 		last := fake.calls[len(fake.calls)-1]
 		if last.method != http.MethodPost || last.path != "/wso2-cloud-requests/"+wcrID+"/resolve" || last.body != `{"status":"approved"}` {
@@ -254,8 +262,11 @@ func TestWso2CloudRequestHandler_Resolve(t *testing.T) {
 		{"no region", wso2cloud.ErrRegionRequired, http.StatusConflict, "names no WSO2 Cloud region", ""},
 		{"a region not configured here", &wso2cloud.RegionError{Region: "eu", Regions: []string{"us"}}, http.StatusConflict, "names no WSO2 Cloud region", ""},
 		{"not authorized", fmt.Errorf("create billing account: %w", wso2cloud.ErrNotAuthorized), http.StatusBadGateway, "did not allow", ""},
-		{"refused by WSO2 Cloud", fmt.Errorf("change plan: %w", &wso2cloud.APIError{Status: http.StatusConflict, Message: "the subscription is suspended"}),
+		{"refused by WSO2 Cloud", fmt.Errorf("update subscription: %w", &wso2cloud.APIError{Status: http.StatusConflict, Message: "the subscription is suspended"}),
 			http.StatusConflict, "WSO2 Cloud refused the change: the subscription is suspended The request stays pending.", errorCodeWso2CloudRefused},
+		{"billing unavailable", fmt.Errorf("update subscription: %w", wso2cloud.ErrBillingUnavailable), http.StatusServiceUnavailable, "Try again later", ""},
+		{"subscription gone", wso2cloud.ErrSubscriptionGone, http.StatusConflict, "no longer in WSO2 Cloud", ""},
+		{"billing account unclear", wso2cloud.ErrBillingAccountUnclear, http.StatusConflict, "several wire billing accounts", errorCodeWso2CloudAccountUnclear},
 	}
 	for _, tc := range applyErrors {
 		t.Run("apply error: "+tc.name, func(t *testing.T) {
@@ -432,6 +443,9 @@ func TestWso2CloudRequestHandler_ListSubscriptions(t *testing.T) {
 		NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil).WithSubscriptions(subs, nil).ListSubscriptions(w, req(orgID))
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"planCode":"identity-payg"`) || subs.orgID != strings.ToLower(orgID) {
 			t.Fatalf("status %d, body %s, org %q", w.Code, w.Body, subs.orgID)
+		}
+		if subs.actingUser != testCsEngineerUser.UserID {
+			t.Fatalf("acting user = %q, want the caller's id", subs.actingUser)
 		}
 	})
 	for _, tc := range []struct {
@@ -729,6 +743,9 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		NewWso2CloudRequestHandler(fake, applier).CreateRequest(w, wcrRequest(http.MethodPost, raise, testCsEngineerUser))
 		if w.Code != http.StatusCreated || len(applier.applied) != 1 {
 			t.Fatalf("status %d, applied %d: %s", w.Code, len(applier.applied), w.Body)
+		}
+		if applier.actingUser != testCsEngineerUser.UserID {
+			t.Fatalf("acting user = %q, want the requester's id", applier.actingUser)
 		}
 		want := "[POST /wso2-cloud-requests POST /claim GET /salesforce-account POST /resolve PUT /salesforce-link]"
 		if got := order(fake); got != want {

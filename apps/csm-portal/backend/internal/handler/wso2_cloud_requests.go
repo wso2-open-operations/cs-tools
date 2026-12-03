@@ -58,6 +58,9 @@ const (
 	errMsgWso2CloudDryRunNoLink     = "WSO2 Cloud is in dry-run mode in this environment, so nothing is written to Salesforce either."
 	errMsgWso2CloudRemarkTooLong    = "The remark can be at most 2000 characters."
 	errMsgWso2CloudRemarkNUL        = "The remark must not contain a NUL character."
+	errMsgWso2CloudBillingDown      = "WSO2 Cloud billing could not take the change just now, so nothing was changed. Try again later. The request stays pending."
+	errMsgWso2CloudSubscriptionGone = "The subscription this request names is no longer in WSO2 Cloud, so nothing was changed. Cancel the request and raise it again."
+	errMsgWso2CloudAccountUnclear   = "This organization has several wire billing accounts in WSO2 Cloud and none is clearly the one to use, so nothing was changed. Ask the WSO2 Cloud billing team which account to use. The request stays pending."
 )
 
 // wso2CloudMaxRemark is entity-service's limit on a remark, in characters.
@@ -75,6 +78,10 @@ const wso2CloudReleaseTimeout = 5 * time.Second
 // errorCodeWso2CloudRefused names a refusal by WSO2 Cloud itself (its reason is
 // in the message), so a client can tell it from the portal's own refusals.
 const errorCodeWso2CloudRefused = "wso2_cloud_refused"
+
+// errorCodeWso2CloudAccountUnclear marks an upgrade WSO2 Cloud's billing
+// accounts do not say which wire account to bill to.
+const errorCodeWso2CloudAccountUnclear = "wso2_cloud_billing_account_unclear"
 
 // errorCodeWso2CloudNoSubscription is entity-service's code for a customer
 // upgrade whose Salesforce account has no active opportunity; the approval
@@ -383,7 +390,9 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 		return
 	}
 	rec := billingAccountRecorder{entity: h.entity, path: path + "/billing-account"}
-	if err := h.applier.Apply(r.Context(), stored.Request, rec); err != nil {
+	// WSO2 Cloud records every billing call against the person who made it:
+	// the approver, or the requester of a customer upgrade.
+	if err := h.applier.Apply(wso2cloud.WithActingUser(r.Context(), callerID), stored.Request, rec); err != nil {
 		slog.ErrorContext(r.Context(), "wso2 cloud: approved change not applied", "userID", callerID, "requestId", stored.ID, "type", stored.Type, "err", err)
 		h.releaseClaim(r.Context(), callerID, path)
 		writeApplyError(w, err)
@@ -548,6 +557,12 @@ func writeApplyError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudNotAvailable)
 	case errors.Is(err, wso2cloud.ErrRegionRequired), errors.As(err, new(*wso2cloud.RegionError)):
 		writeError(w, http.StatusConflict, errMsgWso2CloudRegionNoRequest)
+	case errors.Is(err, wso2cloud.ErrBillingUnavailable):
+		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudBillingDown)
+	case errors.Is(err, wso2cloud.ErrSubscriptionGone):
+		writeError(w, http.StatusConflict, errMsgWso2CloudSubscriptionGone)
+	case errors.Is(err, wso2cloud.ErrBillingAccountUnclear):
+		writeErrorCode(w, http.StatusConflict, errMsgWso2CloudAccountUnclear, errorCodeWso2CloudAccountUnclear)
 	case errors.Is(err, wso2cloud.ErrNotAuthorized):
 		// The CSM backend's client lacks a scope, or its token was refused:
 		// a configuration problem, not the approver's.
@@ -606,7 +621,7 @@ func (h *Wso2CloudRequestHandler) ListSubscriptions(w http.ResponseWriter, r *ht
 		}
 		region = picked
 	}
-	subs, err := lister.ListSubscriptions(r.Context(), region, strings.ToLower(orgID))
+	subs, err := lister.ListSubscriptions(wso2cloud.WithActingUser(r.Context(), user.UserID), region, strings.ToLower(orgID))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "wso2 cloud: list subscriptions failed", "userID", user.UserID, "orgId", orgID, "region", region, "err", err)
 		var refused *wso2cloud.APIError
