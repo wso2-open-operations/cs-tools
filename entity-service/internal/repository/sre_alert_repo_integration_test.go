@@ -85,7 +85,7 @@ func TestSreAlertRepositoryIntegration_SearchesAndGets(t *testing.T) {
 	}
 
 	byNumber, err := repo.Get(ctx, numbers[1])
-	if err != nil || byNumber == nil || byNumber.Environment != "staging" || byNumber.AlertIdentifier != "u1" || byNumber.RawBody == nil || *byNumber.RawBody != `{"status":"firing"}` {
+	if err != nil || byNumber == nil || byNumber.Environment != "staging" || byNumber.AlertIdentifier == nil || *byNumber.AlertIdentifier != "u1" || byNumber.RawBody == nil || *byNumber.RawBody != `{"status":"firing"}` {
 		t.Fatalf("Get(number) = %+v, %v; want the staging alert with its own raw body", byNumber, err)
 	}
 	if byNumber.DeliveryID == nil || *byNumber.DeliveryID != "it-alert-sre" {

@@ -113,8 +113,9 @@ type SreAlertDefaultedField struct {
 // SreAlertDetail is one alert with every stored field.
 type SreAlertDetail struct {
 	SreAlertListItem
-	// AlertIdentifier is the source's own id for the alert (alert.alert_identifier), shared by its repeats.
-	AlertIdentifier string `json:"alertIdentifier"`
+	// AlertIdentifier is the source's own id for the alert (alert.alert_identifier), shared by its repeats; nil when the
+	// source sent none.
+	AlertIdentifier *string `json:"alertIdentifier"`
 	// DeliveryID is the key its message was stored under: the gateway's id for the request, else <queue>/<message id>;
 	// nil for an alert stored before the pipeline kept one.
 	DeliveryID *string `json:"deliveryId"`

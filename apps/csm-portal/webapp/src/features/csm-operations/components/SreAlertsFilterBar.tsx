@@ -156,7 +156,7 @@ export default function SreAlertsFilterBar({
           <TextField
             fullWidth
             size="small"
-            placeholder="Search by number, service, metric, description or identifier…"
+            placeholder="Search by number, service, metric or alert identifier…"
             value={filters.search}
             onChange={(e) => onChange({ ...filters, search: e.target.value })}
             slotProps={{

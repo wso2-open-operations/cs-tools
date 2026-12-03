@@ -38161,7 +38161,8 @@ components:
           properties:
             alertIdentifier:
               type: string
-              description: The source's own id for the alert, shared by its repeats; "" when the source sent none.
+              nullable: true
+              description: The source's own id for the alert, shared by its repeats; null when the source sent none.
             deliveryId:
               type: string
               nullable: true

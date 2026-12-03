@@ -200,7 +200,7 @@ func (r *sreAlertRepository) Get(ctx context.Context, idOrNumber string) (*domai
 	var inc sreAlertIncidentCols
 	var raw []byte
 	dests := append(sreAlertListDests(&d.SreAlertListItem, &inc), &d.AlertIdentifier, &d.DeliveryID, &raw)
-	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, coalesce(a.alert_identifier, ''), a.delivery_id,
+	err := r.db.QueryRow(ctx, `SELECT `+sreAlertListColumns+`, a.alert_identifier, a.delivery_id,
 a.raw_body`+sreAlertFrom+` WHERE `+sreAlertKey(idOrNumber), idOrNumber).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
