@@ -103,7 +103,7 @@ func TestScenario_GitHubDownStillCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	advance(t, p, clk, 31*time.Minute)
-	if call.calls != 3 || !strings.Contains(lastNote(t, ent), "all 3 rounds were called") {
+	if call.calls != 3 || !strings.Contains(lastNote(t, ent), "all 3 rounds completed") {
 		t.Fatalf("calls %d, summary %q", call.calls, lastNote(t, ent))
 	}
 }
@@ -191,6 +191,15 @@ func TestScenario_SavedScheduleOutsideLimitsFallsBackToTheFile(t *testing.T) {
 	ent.saved = strings.Replace(savedJSON, `"initialWaitMinutes":10`, `"initialWaitMinutes":120`, 1)
 	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
 		t.Fatal(err)
+	}
+	// The file's first call is at 10 min, not earlier, and one call is placed then.
+	advance(t, p, clk, 9*time.Minute+30*time.Second)
+	if call.calls != 0 {
+		t.Fatalf("calls before 10 min = %d, want 0", call.calls)
+	}
+	advance(t, p, clk, 10*time.Minute+30*time.Second)
+	if call.calls != 1 {
+		t.Fatalf("calls at 10 min = %d, want 1", call.calls)
 	}
 	advance(t, p, clk, 31*time.Minute)
 	if call.calls != 3 {

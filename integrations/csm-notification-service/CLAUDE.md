@@ -202,7 +202,15 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   wins): the case gets an "already scheduled" note at once and the end summary later
   (`pager_github_issue_test.go`). When the case names a product with leads of its own, those leads
   replace the GitHub event's all-products choice from the next round (stored with the adopted case). An adopted case that can't be read skips the step until the claim lapses, rather than calling the
-  schedule's own leads.
+  schedule's own leads. The link is written only while the schedule exists (`adoptScript`), so an
+  ended schedule can't be adopted; a case whose event finds no lead but whose issue already has a
+  running schedule adopts it instead of getting a "nobody is called" note; and the link is re-read
+  after the GitHub check, so a case adopted meanwhile is used in that very round.
+- **Each round re-reads the leads** (`stillLeads`): a scheduled lead who is no longer listed (removed,
+  left, or no longer an active internal user, which the entity service leaves out) is not called. A
+  failed read keeps the scheduled leads, so a missed read never silences a P0 round.
+- **Ending the calls is one MULTI** (schedule, case link, wake entry). If it fails nothing goes and no
+  summary is written; the leased wake entry brings the step back to end it then.
   A "nobody is called" outcome marks only its note (`smegi:none:<id>|<case>`), never the schedule's
   `smegi:page:` marker, so a later event that does find a lead still schedules the calls.
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged
