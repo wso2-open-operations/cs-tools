@@ -170,8 +170,12 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   every event, the Alert Settings SME tab): the team is the one whose `repository` is the issue's; the
   leads are those named for the issue's product, else the team's all-products leads. Off unless the saved
   `enabled` is on. No team: a `NO_SME_TEAM` work note; no lead: a work note; nobody is called either way.
-- **Schedule** (Redis): `smegi:page:<repo>#<n>` (7 days) so a repeated event schedules once;
-  `smegi:state:<id>` (the schedule as JSON, 48 h) and one sorted set `smegi:wake`. The marker, the
+- **Schedule** (Redis): `{smegi}:page:<repo>#<n>` (7 days) so a repeated event schedules once;
+  `{smegi}:state:<id>` (the schedule as JSON, 48 h) and one sorted set `{smegi}:wake`. Every SME key
+  carries the `{smegi}` hash tag, so all of them share one cluster slot: the production Redis is
+  sharded behind one endpoint and refuses a script whose keys span slots (CROSSSLOT), which the
+  untagged keys hit on the first prod P0. `pager_cluster_slots_test.go` fails any multi-key call that
+  spans slots; a single-node Redis (miniredis, the local stack) would not show it. The marker, the
   schedule and its wake entry are written by one Lua script (`scheduleScript`), the marker last, so a
   crash never leaves a marker without calls; with nobody to call, the marker alone is set (SETNX) so the
   work note is written once. `RunTicker` (every `smegitissue.TickInterval`, 15s, fixed) claims a due
@@ -198,7 +202,7 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   team's repository, case or no case. With no case, `caseId`/`caseNumber` are empty (validation lets
   them be, and then does not match the entity id), the call names the issue number instead of a case,
   and nothing is written anywhere but the log lines. If the case's event comes later for the same
-  issue, it is a repeat for scheduling, but the schedule adopts that case (`smegi:case:<id>`, first one
+  issue, it is a repeat for scheduling, but the schedule adopts that case (`{smegi}:case:<id>`, first one
   wins): the case gets an "already scheduled" note at once and the end summary later
   (`pager_github_issue_test.go`). When the case names a product with leads of its own, those leads
   replace the GitHub event's all-products choice from the next round (stored with the adopted case). An adopted case that can't be read skips the step until the claim lapses, rather than calling the
@@ -213,8 +217,8 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   schedule, the link and the wake entry together, so a case that adopts the schedule up to that
   moment gets the summary. If it fails nothing goes and no summary is written; the leased wake entry
   brings the step back to end it then.
-  A "nobody is called" outcome marks only its note (`smegi:none:<id>|<case>`), never the schedule's
-  `smegi:page:` marker, so a later event that does find a lead still schedules the calls.
+  A "nobody is called" outcome marks only its note (`{smegi}:none:<id>|<case>`), never the schedule's
+  `{smegi}:page:` marker, so a later event that does find a lead still schedules the calls.
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged
   by `errAttrs` (an upstream's status, else the error's kind), never its text: the number lookup's
   transport error carries the leads' emails in its URL, and Twilio's or entity-service's answer can name

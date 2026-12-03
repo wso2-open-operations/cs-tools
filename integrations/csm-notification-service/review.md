@@ -146,3 +146,7 @@ review catches it too.
       is content with being overwritten/raced only when that's actually safe — check whether the
       existing Lua-script compare-and-set pattern (`AdvanceAlertedTier`, `ClaimTier`) is the right
       model before adding a plain `SET`.
+- [ ] A Lua script, MULTI or multi-key command keeps every key it touches in one cluster slot (a
+      shared `{hash tag}`, as `{smegi}:…`) — prod Redis is sharded behind one endpoint and refuses a
+      call across slots (CROSSSLOT); the SME pager's untagged keys failed every P0 on prod while
+      miniredis and the local stack accepted them.
