@@ -583,7 +583,8 @@ Chat cards in the SR's SRE-team space.
 Every `sr.*` payload carries the account's SRE team as `sreTeamId`/`sreTeamName`
 (the `"group"`) and `sreTeamKey` (`team.key` of the team whose id is that group's
 id, e.g. `apollo_sre_group`): the consumer's `SRE_EVENTS_WEBHOOK` key for the
-team's SR and customer-comments Chat spaces.
+team's SR and customer-comments Chat spaces. Deploy csm-notification-service
+before entity-service sends `sreTeamKey`: it decodes `sr.*` payloads strictly.
 
 Wired in `routes.go` only when there is an SRE topic and a publisher: the
 acknowledgement must never be posted with no card announcing the SR.
