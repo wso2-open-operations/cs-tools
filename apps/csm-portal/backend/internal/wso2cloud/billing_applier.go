@@ -32,6 +32,7 @@ type billingClient interface {
 	ListBillingAccounts(ctx context.Context, orgID string) ([]BillingAccount, error)
 	CreateBillingAccount(ctx context.Context, orgID string) (string, error)
 	UpdateSubscription(ctx context.Context, orgID, subscriptionID string, update SubscriptionUpdate) error
+	UpdateContract(ctx context.Context, orgID, subscriptionID string, update ContractUpdate) error
 	CreateEntitlementOverride(ctx context.Context, orgID string, override CreditOverride) error
 }
 
@@ -116,8 +117,23 @@ func (a BillingApplier) applyUpgrade(ctx context.Context, req Request, rec Recor
 		return ErrSubscriptionGone
 	}
 	if subs[i].PlanCode == planCode {
-		slog.InfoContext(ctx, "wso2 cloud: subscription already on the plan, nothing to change",
+		// Already on the plan (a retry after the change went through, or a change made
+		// elsewhere): the plan change is skipped, as WSO2 Cloud's guide says. The approved
+		// contract end is still sent, as the guide's "extend a contract" (the subscription is
+		// on an Enterprise plan billed by wire), so it is never recorded as applied while the
+		// term it named was not; sending it again on a retry changes nothing.
+		contractEnd := deref(req.ContractEnd)
+		if contractEnd == "" {
+			slog.InfoContext(ctx, "wso2 cloud: subscription already on the plan, nothing to change",
+				"requestId", req.ID, "number", req.Number, "subscriptionId", subscriptionID)
+			return nil
+		}
+		slog.InfoContext(ctx, "wso2 cloud: subscription already on the plan, only the contract end is sent",
 			"requestId", req.ID, "number", req.Number, "subscriptionId", subscriptionID)
+		update := ContractUpdate{ContractEnd: contractEnd, Notes: planChangeNotes(req)}
+		if err := a.Client.UpdateContract(ctx, req.TargetID, subscriptionID, update); err != nil {
+			return fmt.Errorf("update contract end: %w", err)
+		}
 		return nil
 	}
 	accountID := deref(req.BillingAccountID)

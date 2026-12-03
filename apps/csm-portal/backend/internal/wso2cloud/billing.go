@@ -272,6 +272,21 @@ func (c *BillingClient) UpdateSubscription(ctx context.Context, orgID, subscript
 	return c.call(ctx, http.MethodPatch, path, update, nil)
 }
 
+// ContractUpdate sets the contract end of a subscription already on an
+// Enterprise plan billed by wire (the guide's "extend a contract").
+type ContractUpdate struct {
+	ContractEnd string `json:"contract_end"`
+	Notes       string `json:"notes,omitempty"`
+}
+
+// UpdateContract sets a subscription's contract end
+// (PATCH /organizations/{org_id}/subscriptions/{subscription_id}, scope
+// billing-admin:subscriptions:update).
+func (c *BillingClient) UpdateContract(ctx context.Context, orgID, subscriptionID string, update ContractUpdate) error {
+	path := "/organizations/" + url.PathEscape(orgID) + "/subscriptions/" + url.PathEscape(subscriptionID)
+	return c.call(ctx, http.MethodPatch, path, update, nil)
+}
+
 func (c *BillingClient) call(ctx context.Context, method, path string, body, out any) error {
 	actor, err := ActingUser(ctx)
 	if err != nil {

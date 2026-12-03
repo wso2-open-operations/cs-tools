@@ -604,8 +604,10 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 - **An upgrade follows WSO2 Cloud's billing admin API guide** (base path `/admin/api/v1`; the `upgrade` steps of
   WSO2 Cloud's own admin script): it moves one subscription to an Enterprise plan billed by wire transfer. The request
   names `subscriptionId`, `product`, `planCode`, optionally `previousPlanCode`, and `contractEnd` (the contract's last
-  day). `BillingApplier` reads the subscriptions and does nothing when the subscription is already on the plan
-  (`ErrSubscriptionGone`, 409, when it is no longer there). It then picks the organization's active wire billing
+  day). `BillingApplier` reads the subscriptions (`ErrSubscriptionGone`, 409, when it is no longer there). One
+  already on the plan is not changed again (the guide's step 2); only the request's `contractEnd`, when it has one,
+  is sent (`UpdateContract`, `{contract_end, notes}`, the guide's "extend a contract"), so an approval is never
+  recorded with its contract end unapplied. It then picks the organization's active wire billing
   account: none, it creates one (`{"channel":"wire"}`); one, it reuses it; several, the one the subscriptions are on,
   else `ErrBillingAccountUnclear` (409, `wso2_cloud_billing_account_unclear`) and nothing is created. Last,
   `PATCH /organizations/{org}/subscriptions/{id}` with `billing_period: monthly` (how often WSO2 Cloud invoices and
@@ -626,8 +628,8 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   double click) is refused instead of applying the change twice. For an upgrade `BillingApplier` records the
   wire billing account it picked or created on the request through entity-service's
   `POST /wso2-cloud-requests/{id}/billing-account` (`billingAccountRecorder`), then updates the subscription. A
-  recorded account is reused and a subscription already on the plan is skipped, so a failed approval can be
-  approved again. An account created but not recorded is logged at ERROR with its id; a retry finds it as the
+  recorded account is reused and a subscription already on the plan gets only its contract end, so a failed
+  approval can be approved again. An account created but not recorded is logged at ERROR with its id; a retry finds it as the
   organization's only wire account and reuses it. A resolve that fails after the apply is logged at ERROR ("change applied but the approval was
   not recorded") for a person to put right; its claim is kept until it lapses. A rejection is forwarded
   straight away.
@@ -680,9 +682,10 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 - **The subscription shape is provisional.** The guide names `id`, a nested `product.code` and `plan_code`;
   `parseSubscriptions` also accepts `subscription_id`, `product` as a plain code, `product_code`, a nested
   `plan.code`, the billing account as `billing_account_id` or `billing_account.id`, and (like the billing
-  accounts list) a bare array or one under `data`/`subscriptions`/`billing_accounts`/`items`, because the full schema
-  (`billing-admin-api.v1.yaml` in the `wso2cloud` repo) was not readable when this was written. Tighten it
-  once it is.
+  accounts and overrides lists) a bare array or one under `data`/`subscriptions`/`billing_accounts`/
+  `entitlement_overrides`/`overrides`/`items`, because the full schema (`billing-admin-api.v1.yaml` in the
+  `wso2cloud` repo) was not readable when this was written. Any other answer is an error, never an empty list (an
+  unrecognised accounts answer read as "none" would create a second wire account). Tighten it once it is.
 - **AI credits** (`internal/wso2cloud/ai_credits.go`): WSO2 Cloud's console agent spends AI credits per org
   (`console_agent_ai_credits` on the private `wso2cloud` product, 1 credit = USD 0.001, monthly UTC reset) up to a plan
   allowance. The three read routes above go to billing's `GET /metrics/{metric}/organizations`, `.../stats` and the

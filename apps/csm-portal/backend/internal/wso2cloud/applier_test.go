@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -98,6 +100,7 @@ type fakeBilling struct {
 	actingUsers  []string
 	created      int
 	updates      []SubscriptionUpdate
+	patchKeys    [][]string // the keys of each PATCH body, sorted
 	updateStatus int
 	updateBody   string
 	createStatus int
@@ -169,9 +172,13 @@ func newFakeBilling(t *testing.T) *fakeBilling {
 			w.WriteHeader(f.overrideStatus)
 			_, _ = io.WriteString(w, f.overrideBody)
 		case r.Method == http.MethodPatch && r.URL.Path == "/admin/api/v1/organizations/org-1/subscriptions/sub-1":
+			raw, _ := io.ReadAll(r.Body)
 			var update SubscriptionUpdate
-			_ = json.NewDecoder(r.Body).Decode(&update)
+			_ = json.Unmarshal(raw, &update)
 			f.updates = append(f.updates, update)
+			var keys map[string]any
+			_ = json.Unmarshal(raw, &keys)
+			f.patchKeys = append(f.patchKeys, slices.Sorted(maps.Keys(keys)))
 			w.WriteHeader(f.updateStatus)
 			_, _ = io.WriteString(w, f.updateBody)
 		default:
@@ -298,11 +305,59 @@ func TestBillingApplier_PicksTheWireAccount(t *testing.T) {
 func TestBillingApplier_SkipsASubscriptionOnThePlan(t *testing.T) {
 	f := newFakeBilling(t)
 	f.subsBody = `[{"id":"sub-1","product":"identity","plan_code":"identity-enterprise","status":"active"}]`
-	if err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{}); err != nil {
+	req := upgrade()
+	req.ContractEnd = nil
+	if err := (BillingApplier{Client: f.client(t)}).Apply(actx(), req, &recordedAccounts{}); err != nil {
 		t.Fatal(err)
 	}
 	if f.created != 0 || len(f.updates) != 0 {
 		t.Fatalf("created %d, updates %d; want nothing changed", f.created, len(f.updates))
+	}
+}
+
+// Already on the plan, the approved contract end is still sent, on its own: no plan
+// change and no billing account.
+func TestBillingApplier_OnThePlanStillSendsTheContractEnd(t *testing.T) {
+	f := newFakeBilling(t)
+	f.subsBody = `[{"id":"sub-1","product":"identity","plan_code":"identity-enterprise","status":"active"}]`
+	rec := &recordedAccounts{}
+	if err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), rec); err != nil {
+		t.Fatal(err)
+	}
+	if f.created != 0 || len(rec.ids) != 0 || len(f.updates) != 1 {
+		t.Fatalf("created %d, recorded %v, updates %+v", f.created, rec.ids, f.updates)
+	}
+	if got := f.updates[0]; got.ContractEnd != "2027-11-30" || got.Notes != "CSM portal request WCR0000007: Customer email of 1 Dec" {
+		t.Fatalf("update %+v", got)
+	}
+	if keys := f.patchKeys[0]; !slices.Equal(keys, []string{"contract_end", "notes"}) {
+		t.Fatalf("PATCH sent %v, want only contract_end and notes", keys)
+	}
+}
+
+// An answer with no list in it is an error, so it is never read as "no billing
+// accounts" and a second wire account created.
+func TestBillingApplier_UnrecognisedAccountListIsAnError(t *testing.T) {
+	f := newFakeBilling(t)
+	f.accountsBody = `{"result":"ok"}`
+	err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{})
+	if err == nil || f.created != 0 || len(f.updates) != 0 {
+		t.Fatalf("got %v, created %d, updates %d", err, f.created, len(f.updates))
+	}
+}
+
+func TestUnwrapList(t *testing.T) {
+	for body, want := range map[string]int{`[]`: 0, `{"data":[]}`: 0, `{"items":[{}]}`: 1, `{"entitlement_overrides":[{},{}]}`: 2} {
+		var rows []map[string]any
+		if err := unwrapList(json.RawMessage(body), &rows); err != nil || len(rows) != want {
+			t.Fatalf("%s: %d rows, %v", body, len(rows), err)
+		}
+	}
+	for _, body := range []string{`{}`, `{"result":[]}`, `null`} {
+		var rows []map[string]any
+		if err := unwrapList(json.RawMessage(body), &rows); err == nil {
+			t.Fatalf("%s: no error", body)
+		}
 	}
 }
 

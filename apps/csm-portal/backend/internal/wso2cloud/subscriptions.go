@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 )
@@ -114,8 +115,12 @@ func parseSubscriptions(raw json.RawMessage) ([]Subscription, error) {
 	return out, nil
 }
 
+// listKeys are the keys an object may hold a list under.
+var listKeys = []string{"data", "subscriptions", "billing_accounts", "entitlement_overrides", "overrides", "items"}
+
 // unwrapList decodes a list that is either a bare array or an object holding
-// it under data, subscriptions, billing_accounts or items.
+// it under one of listKeys. Anything else is an error, not an empty list: an
+// answer of another shape read as "no billing accounts" would create one.
 func unwrapList(raw json.RawMessage, rows any) error {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) > 0 && raw[0] == '[' {
@@ -125,7 +130,7 @@ func unwrapList(raw json.RawMessage, rows any) error {
 	if err := json.Unmarshal(raw, &wrapped); err != nil {
 		return err
 	}
-	for _, key := range []string{"data", "subscriptions", "billing_accounts", "items"} {
+	for _, key := range listKeys {
 		if list, ok := wrapped[key]; ok {
 			if err := json.Unmarshal(list, rows); err != nil {
 				return fmt.Errorf("%s: %w", key, err)
@@ -133,5 +138,5 @@ func unwrapList(raw json.RawMessage, rows any) error {
 			return nil
 		}
 	}
-	return nil
+	return errors.New("no list in the answer")
 }
