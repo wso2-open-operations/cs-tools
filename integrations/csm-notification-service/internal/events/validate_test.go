@@ -245,6 +245,7 @@ func TestValidate_ServiceRequest(t *testing.T) {
 
 		{"comment_added comment", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"comment","tags":["devops-sm"]}`, false},
 		{"comment_added work note, no tags", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"work_note","tags":[]}`, false},
+		{"comment_added with sreTeamKey", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"sreTeamKey":"apollo_sre_group","commentType":"comment","tags":["devops-sm"]}`, false},
 		{"comment_added null tags", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"comment","tags":null}`, false},
 		{"comment_added unknown commentType", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"note","tags":[]}`, true},
 		{"comment_added missing commentType", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"tags":[]}`, true},

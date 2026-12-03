@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -1871,27 +1872,26 @@ type sreEventsWebhooks struct {
 // "<webhook URL>", "comments": "<webhook URL>"}}, keyed by team.key (e.g.
 // "apollo_sre_group", matched case-insensitively), so onboarding a team is
 // one more entry. Either URL may be left empty; an entry with neither, a
-// blank key or a key spelled twice is skipped, and an unreadable value (or
-// an unknown field such as "comment") disables all of it.
+// blank key or a key spelled twice is skipped, and an unreadable value (an
+// unknown field such as "comment", or trailing data) disables all of it.
 func parseSREventsWebhook(raw string) []notifications.GoogleChatAudienceSpace {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	var byTeam map[string]sreEventsWebhooks
-	if err := dec.Decode(&byTeam); err != nil {
-		slog.Error("failed to parse SRE_EVENTS_WEBHOOK; SR and customer comment Chat alerts will use no SRE_EVENTS_WEBHOOK space", "err", err)
+	entries, err := decodeSREventsWebhook(raw)
+	if err != nil {
+		// Not the decoder's error: it can quote a misplaced webhook URL.
+		slog.Error("failed to parse SRE_EVENTS_WEBHOOK; it must be a JSON object of team key to {\"sr\",\"comments\"} webhook URLs; SR and customer comment Chat alerts will use no SRE_EVENTS_WEBHOOK space")
 		return nil
 	}
-	seen := make(map[string]int, len(byTeam))
-	for key := range byTeam {
-		seen[strings.ToLower(strings.TrimSpace(key))]++
+	seen := make(map[string]int, len(entries))
+	for _, e := range entries {
+		seen[strings.ToLower(strings.TrimSpace(e.key))]++
 	}
 	var spaces []notifications.GoogleChatAudienceSpace
-	for key, hooks := range byTeam {
-		norm := strings.ToLower(strings.TrimSpace(key))
-		sr, comments := strings.TrimSpace(hooks.SR), strings.TrimSpace(hooks.Comments)
+	for _, e := range entries {
+		norm := strings.ToLower(strings.TrimSpace(e.key))
+		sr, comments := strings.TrimSpace(e.hooks.SR), strings.TrimSpace(e.hooks.Comments)
 		switch {
 		case norm == "":
 			slog.Error("SRE_EVENTS_WEBHOOK entry has an empty team key and will be skipped")
@@ -1911,6 +1911,43 @@ func parseSREventsWebhook(raw string) []notifications.GoogleChatAudienceSpace {
 		}
 	}
 	return spaces
+}
+
+// sreEventsWebhookEntry is one team key and its webhooks, in input order.
+type sreEventsWebhookEntry struct {
+	key   string
+	hooks sreEventsWebhooks
+}
+
+// decodeSREventsWebhook reads SRE_EVENTS_WEBHOOK's object entry by entry
+// rather than into a map, so a key spelled exactly twice is still seen twice
+// (a map keeps only the last), and requires nothing but whitespace after it.
+func decodeSREventsWebhook(raw string) ([]sreEventsWebhookEntry, error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	var entries []sreEventsWebhookEntry
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := tok.(string)
+		var hooks sreEventsWebhooks
+		if err := dec.Decode(&hooks); err != nil {
+			return nil, err
+		}
+		entries = append(entries, sreEventsWebhookEntry{key: key, hooks: hooks})
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("trailing data after the JSON object")
+	}
+	return entries, nil
 }
 
 // parseIncidentChatFanout decodes INCIDENT_CHAT_FANOUT, {"<assignment group>":

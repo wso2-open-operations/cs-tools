@@ -50,7 +50,18 @@ func TestParseSREventsWebhook(t *testing.T) {
 			t.Errorf("space %q = %q, want %q", a, got[a], u)
 		}
 	}
-	for _, raw := range []string{"", "   ", "not json", `["a"]`, `{"apollo_sre_group":"https://chat.example/a"}`, `{"apollo_sre_group":{"sr":"https://chat.example/a","comment":"https://chat.example/b"}}`} {
+	// A key spelled exactly twice is skipped too, not resolved to its last entry.
+	if got := parseSREventsWebhook(`{"apollo":{"sr":"https://chat.example/a"},"apollo":{"comments":"https://chat.example/b"},"artemis":{"sr":"https://chat.example/c"}}`); len(got) != 1 || got[0].Audience != notifications.SRSpaceAudience("artemis") {
+		t.Errorf("exact duplicate key: spaces = %+v, want only artemis", got)
+	}
+	// Trailing whitespace is fine.
+	if got := parseSREventsWebhook("{\"apollo\":{\"sr\":\"https://chat.example/a\"}}\n  "); len(got) != 1 {
+		t.Errorf("trailing whitespace: spaces = %+v, want one", got)
+	}
+	for _, raw := range []string{"", "   ", "not json", `["a"]`, `{"apollo_sre_group":"https://chat.example/a"}`, `{"apollo_sre_group":{"sr":"https://chat.example/a","comment":"https://chat.example/b"}}`,
+		`{"apollo_sre_group":{"comments":"https://chat.example/a"}} garbage`,
+		`{"apollo_sre_group":{"comments":"https://chat.example/a"}}{}`,
+		`{"apollo_sre_group":{"comments":"https://chat.example/a"}`} {
 		if got := parseSREventsWebhook(raw); got != nil {
 			t.Errorf("parseSREventsWebhook(%q) = %+v, want nil", raw, got)
 		}
