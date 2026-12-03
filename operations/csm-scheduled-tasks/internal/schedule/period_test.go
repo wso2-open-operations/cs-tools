@@ -45,3 +45,26 @@ func TestLongestGap(t *testing.T) {
 		}
 	}
 }
+
+func TestShortestGap(t *testing.T) {
+	from := time.Date(2026, 11, 12, 10, 7, 0, 0, time.UTC)
+	for expr, want := range map[string]time.Duration{
+		"*/2 * * * *":   2 * time.Minute,
+		"0 * * * *":     time.Hour,
+		"0,5 * * * *":   5 * time.Minute,
+		"0 9,17 * * *":  8 * time.Hour,
+		"0 6 * * 1":     7 * 24 * time.Hour,
+		"0 */6 * * 1-5": 6 * time.Hour,
+	} {
+		got, err := ShortestGap(expr, from)
+		if err != nil || got != want {
+			t.Errorf("%s: %v, %v; want %v", expr, got, err, want)
+		}
+	}
+	if got, err := ShortestGap("0 0 1 * *", from); err != nil || got < 28*24*time.Hour {
+		t.Errorf("monthly: %v, %v", got, err)
+	}
+	if _, err := ShortestGap("not a cron", from); err == nil {
+		t.Error("an invalid expression should fail")
+	}
+}

@@ -25,7 +25,8 @@ import {
   STATE_OPTIONS,
   WORK_STATE_OPTIONS,
 } from "@features/csm-cases/utils/caseFilterOptions";
-import { ALL_CASE_TYPES, CASE_TYPE_LABEL } from "@features/csm-cases/utils/caseType";
+import { filterableCaseTypes, CASE_TYPE_LABEL } from "@features/csm-cases/utils/caseType";
+import { isGitInternalsEnabled } from "@config/gitInternalsConfig";
 
 /**
  * The complete `POST /cases/search` field/op catalogue offered by the
@@ -178,10 +179,10 @@ const ISSUE_TYPE_OPTIONS: { value: string; label: string }[] = ALL_ISSUE_TYPES.m
   label: ISSUE_TYPE_LABEL[v],
 }));
 
-const CASE_TYPE_OPTIONS: { value: string; label: string }[] = ALL_CASE_TYPES.map((v) => ({
-  value: v,
-  label: CASE_TYPE_LABEL[v],
-}));
+// Call time, not module load: the offered types depend on the runtime flag.
+function caseTypeOptions(): { value: string; label: string }[] {
+  return filterableCaseTypes().map((v) => ({ value: v, label: CASE_TYPE_LABEL[v] }));
+}
 
 const ESCALATION_LEVEL_OPTIONS: { value: string; label: string }[] = [
   "0",
@@ -223,9 +224,14 @@ export const ADVANCED_FILTER_FIELDS: AdvancedFilterFieldMeta[] = [
   },
   {
     field: "type",
-    label: "Case type",
+    // Call time, not module load: the label depends on the runtime flag.
+    get label() {
+      return isGitInternalsEnabled() ? "Type" : "Case type";
+    },
     ops: [{ op: "in", label: "is one of", valueKind: "multiSelect" }],
-    options: CASE_TYPE_OPTIONS,
+    get options() {
+      return caseTypeOptions();
+    },
   },
   {
     field: "assignedUserId",

@@ -1,0 +1,400 @@
+{
+  "cases": [
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "discussion_p0_everything",
+      "productLabel": "product/is",
+      "request": {
+        "description": "It fails.",
+        "hotFixReason": "Customer-Requested Hotfix",
+        "hotFixRequired": true,
+        "issueTypeLabel": "Type/Discussion",
+        "onboardingInProgress": true,
+        "priorityJustification": "Production down",
+        "priorityLevel": "Priority/Immediate",
+        "publicIssueUrl": "https://github.com/wso2/product-is/issues/1",
+        "reason": "migration",
+        "regression": true,
+        "relatedInternalIssues": "WSO2-10\nWSO2-11",
+        "reproducingSteps": "1. Start\n2. Crash",
+        "title": "Crash",
+        "updateLevel": "U5"
+      },
+      "wantBody": "It fails.\n\nReproducing Steps :\n1. Start\n2. Crash\n\nPriority Justification : Production down\n\nHotfix Required : Yes\nHotfix Reason : Customer-Requested Hotfix\n\nRelated Internal Issue(s) :\nWSO2-10\nWSO2-11\n\nProduct : wso2is-6.1.0\nUpdate level : U5\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : https://github.com/wso2/product-is/issues/1\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/Immediate(P0)",
+        "Require/Hotfix",
+        "regression",
+        "Affected/Migration",
+        "Affected/Onboarding"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "discussion_p1_multiline_justification",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityJustification": "Line one\n  line two\r\nline three  ",
+        "priorityLevel": "Priority/High",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nPriority Justification : Line one line two line three\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/High(P1)"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "discussion_p2_justification",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityJustification": "Needed soon",
+        "priorityLevel": "Priority/Medium(P2)",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nPriority Justification : Needed soon\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/Medium(P2)"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "discussion_p3_justification_dropped",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityJustification": "Should not appear",
+        "priorityLevel": "Priority/Low",
+        "reproducingSteps": "step 1\n\nstep 2\n  indented",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nReproducing Steps :\nstep 1\n\nstep 2\n  indented\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/Low(P3)"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "discussion_unknown_priority",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityJustification": "ignored",
+        "priorityLevel": "Priority/Critical",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/Critical"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "discussion_ignores_feature_fields",
+      "productLabel": "product/is",
+      "request": {
+        "businessUseCase": "Must not appear",
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityLevel": "Priority/High",
+        "relatedGitIssues": "https://github.com/o/r/issues/9",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/High(P1)"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "feature_request_ignores_discussion_fields",
+      "productLabel": "product/is",
+      "request": {
+        "businessUseCase": "Faster logins\nfor all",
+        "description": "Desc",
+        "hotFixReason": "Customer-Requested Hotfix",
+        "hotFixRequired": true,
+        "issueTypeLabel": "Type/Feature",
+        "priorityJustification": "ignored",
+        "priorityLevel": "Priority/Immediate",
+        "regression": true,
+        "relatedGitIssues": "https://github.com/o/r/issues/9",
+        "relatedInternalIssues": "WSO2-99",
+        "reproducingSteps": "ignored",
+        "title": "t",
+        "updateLevel": "-"
+      },
+      "wantBody": "Desc\n\nBusiness Use Case :\nFaster logins\nfor all\n\nRelated Git Issue(s) :\nhttps://github.com/o/r/issues/9\n\nProduct : wso2is-6.1.0\nUpdate level : -\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Feature"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "patch_with_regression",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Patch it",
+        "issueTypeLabel": "Type/Patch",
+        "regression": true,
+        "title": "t",
+        "updateLevel": "U3"
+      },
+      "wantBody": "Patch it\n\nProduct : wso2is-6.1.0\nUpdate level : U3\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Patch",
+        "regression"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com\nABT Team : forged",
+        "product": "wso2is-6.1.0",
+        "team": ""
+      },
+      "name": "footer_empty_team_and_newline",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityLevel": "Priority/Low",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : undefined\nOpened by : eng@example.com ABT Team : forged",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/Low(P3)"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "description_only",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Just a description.",
+        "title": "t"
+      },
+      "wantBody": "Just a description.\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "discussion_hotfix_without_reason",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "hotFixReason": "",
+        "hotFixRequired": true,
+        "issueTypeLabel": "Type/Discussion",
+        "priorityLevel": "Priority/High",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nHotfix Required : Yes\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/High(P1)",
+        "Require/Hotfix"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "patch_with_hotfix",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Patch it",
+        "hotFixReason": "Critical Production Bug / Downtime",
+        "hotFixRequired": true,
+        "issueTypeLabel": "Type/Patch",
+        "title": "t",
+        "updateLevel": "U3"
+      },
+      "wantBody": "Patch it\n\nHotfix Required : Yes\nHotfix Reason : Critical Production Bug / Downtime\n\nProduct : wso2is-6.1.0\nUpdate level : U3\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Patch",
+        "Require/Hotfix"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "whitespace_only_sections",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityJustification": "  ",
+        "priorityLevel": "Priority/Medium(P2)",
+        "relatedInternalIssues": "\t",
+        "reproducingSteps": "   \n  ",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/Medium(P2)"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "bare_medium_priority",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityJustification": "Blocks a release",
+        "priorityLevel": "Priority/Medium",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nPriority Justification : Blocks a release\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/Medium(P2)"
+      ]
+    },
+    {
+      "footer": {
+        "internalId": "WSO2-1",
+        "number": "CS0001",
+        "openedBy": "eng@example.com",
+        "product": "wso2is-6.1.0",
+        "team": "Team A"
+      },
+      "name": "numbered_high_p1_with_justification",
+      "productLabel": "product/is",
+      "request": {
+        "description": "Desc",
+        "issueTypeLabel": "Type/Discussion",
+        "priorityJustification": "Two customers down",
+        "priorityLevel": "Priority/High(P1)",
+        "title": "t"
+      },
+      "wantBody": "Desc\n\nPriority Justification : Two customers down\n\nProduct : wso2is-6.1.0\nUpdate level : undefined\nWSO2 case id : WSO2-1\nCase number : CS0001\nPublic Git Issue : undefined\nABT Team : Team A\nOpened by : eng@example.com",
+      "wantLabels": [
+        "Origin/CS",
+        "product/is",
+        "Type/Incident",
+        "Priority/High(P1)"
+      ]
+    }
+  ]
+}

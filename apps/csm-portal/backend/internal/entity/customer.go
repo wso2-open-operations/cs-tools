@@ -18,10 +18,15 @@ package entity
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 )
 
 // CreateCase calls POST /cases on the entity service.
@@ -851,6 +856,146 @@ func (c *CustomerEntityClient) SearchConfigurationItems(ctx context.Context, bod
 // Response is returned as raw JSON.
 func (c *CustomerEntityClient) CreateCaseGithubIssue(ctx context.Context, caseID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/github-issues", url.PathEscape(caseID)), body)
+}
+
+// CreateCaseProductWorkItem calls POST /cases/{id}/product-work-items on the
+// entity service (registered there only when its GIT_INTERNALS_ENABLED is on).
+// It files the case's GitHub issue and registers the internal work item.
+// Response is returned as raw JSON; the 201 and the 200 replay both succeed.
+func (c *CustomerEntityClient) CreateCaseProductWorkItem(ctx context.Context, caseID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/product-work-items", url.PathEscape(caseID)), body)
+}
+
+// ListCaseProductWorkItems calls GET /cases/{id}/product-work-items on the entity service.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) ListCaseProductWorkItems(ctx context.Context, caseID string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/cases/%s/product-work-items", url.PathEscape(caseID)), nil)
+}
+
+// GetProductWorkItem calls GET /product-work-items/{id} on the entity service.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetProductWorkItem(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/product-work-items/%s", url.PathEscape(id)), nil)
+}
+
+// GetProductWorkItemContent calls GET /product-work-items/{id}/content on the
+// entity service: the GitHub issue body and conversation, read live from GitHub.
+// Response is returned as raw JSON; a non-2xx status is an *apierror.Error that
+// carries the upstream Retry-After header when there was one.
+func (c *CustomerEntityClient) GetProductWorkItemContent(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/product-work-items/%s/content", url.PathEscape(id)), nil)
+}
+
+// StreamedAsset is a streamed upstream response body. The caller must close Body.
+type StreamedAsset struct {
+	Body          io.ReadCloser
+	ContentType   string
+	ContentLength int64  // -1 if unknown
+	Filename      string // from the upstream Content-Disposition filename; may be ""
+}
+
+// GetProductWorkItemGitHubAsset calls GET /product-work-items/{id}/github-assets
+// on the entity service and returns the body unread. It uses the client without
+// a Timeout, so the caller's context deadline bounds the call and the copy. On a
+// non-2xx status it returns an *apierror.Error. assetURL is never logged here.
+func (c *CustomerEntityClient) GetProductWorkItemGitHubAsset(ctx context.Context, id, assetURL string) (StreamedAsset, error) {
+	path := fmt.Sprintf("/product-work-items/%s/github-assets", url.PathEscape(id)) + "?" + url.Values{"url": {assetURL}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return StreamedAsset{}, fmt.Errorf("entity: build github asset request: %w", err)
+	}
+	if token := UserIDTokenFromContext(ctx); token != "" {
+		req.Header.Set("x-user-id-token", token)
+	}
+	if cid := correlationIDFromContext(ctx); cid != "" {
+		req.Header.Set("X-CSM-Correlation-ID", cid)
+	}
+
+	resp, err := c.streamHTTP.Do(req)
+	if err != nil {
+		// The error text of a *url.Error embeds the request URL, which carries the
+		// asset URL; report only the cause.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return StreamedAsset{}, fmt.Errorf("entity: GET product work item github asset: %w", err)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, maxEntityErrBody))
+		_ = resp.Body.Close()
+		return StreamedAsset{}, &apierror.Error{StatusCode: resp.StatusCode, Body: string(excerpt)}
+	}
+
+	asset := StreamedAsset{
+		Body:          resp.Body,
+		ContentType:   resp.Header.Get("Content-Type"),
+		ContentLength: resp.ContentLength,
+	}
+	if _, params, perr := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); perr == nil {
+		asset.Filename = params["filename"]
+	}
+	return asset, nil
+}
+
+// SearchProductWorkItems calls POST /product-work-items/search on the entity service.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchProductWorkItems(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/product-work-items/search", body)
+}
+
+// GetProductDiscussionDashboard calls GET /product-work-items/dashboard on the
+// entity service (registered there only when its GIT_INTERNALS_ENABLED is on).
+// query holds the already-validated-by-name parameters (from, to, bucket,
+// products); a nil or empty one sends none. Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetProductDiscussionDashboard(ctx context.Context, query url.Values) ([]byte, error) {
+	path := "/product-work-items/dashboard"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// LinkCaseProductWorkItem calls POST /cases/{id}/product-work-items/links on the
+// entity service. It returns the upstream success status (201 when a link was
+// created, 200 when the case was already linked) with the raw JSON body.
+func (c *CustomerEntityClient) LinkCaseProductWorkItem(ctx context.Context, caseID string, body []byte) (int, []byte, error) {
+	return c.doStatus(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/product-work-items/links", url.PathEscape(caseID)), body, "")
+}
+
+// UnlinkCaseProductWorkItem calls DELETE /cases/{id}/product-work-items/{workItemId}/link
+// on the entity service. The success response (204) has no body.
+func (c *CustomerEntityClient) UnlinkCaseProductWorkItem(ctx context.Context, caseID, workItemID string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/product-work-items/%s/link", url.PathEscape(caseID), url.PathEscape(workItemID)), nil)
+}
+
+// postProductWorkItemAction posts a write-back action to the entity service and
+// returns its success status (202 for a new command, 200 for an Idempotency-Key
+// replay) with the raw JSON body. idempotencyKey is sent as the Idempotency-Key
+// header when non-empty.
+func (c *CustomerEntityClient) postProductWorkItemAction(ctx context.Context, path string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.doStatus(ctx, http.MethodPost, path, body, idempotencyKey)
+}
+
+// CommentProductWorkItem calls POST /product-work-items/{id}/comments on the
+// entity service (registered there only when its GIT_INTERNALS_ENABLED is on).
+func (c *CustomerEntityClient) CommentProductWorkItem(ctx context.Context, id string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/comments", url.PathEscape(id)), body, idempotencyKey)
+}
+
+// SetProductWorkItemBoardStatus calls POST /product-work-items/{id}/board-status.
+func (c *CustomerEntityClient) SetProductWorkItemBoardStatus(ctx context.Context, id string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/board-status", url.PathEscape(id)), body, idempotencyKey)
+}
+
+// CloseProductWorkItem calls POST /product-work-items/{id}/close.
+func (c *CustomerEntityClient) CloseProductWorkItem(ctx context.Context, id string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/close", url.PathEscape(id)), body, idempotencyKey)
+}
+
+// RetryProductWorkItemCommand calls POST /product-work-items/{id}/commands/{commandId}/retry.
+func (c *CustomerEntityClient) RetryProductWorkItemCommand(ctx context.Context, id, commandID string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/commands/%s/retry", url.PathEscape(id), url.PathEscape(commandID)), body, idempotencyKey)
 }
 
 // SearchComments calls POST /comments/search on the entity service.

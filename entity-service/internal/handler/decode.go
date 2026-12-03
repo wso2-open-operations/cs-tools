@@ -180,7 +180,7 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &nfe):
 		// 404 – resource not found; message is safe to return.
 		log.Printf("Not found: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(nfe.Msg)) // #nosec G706 -- path and message sanitized
-		apierror.WriteJSON(w, http.StatusNotFound, nfe.Msg)
+		apierror.WriteJSONWithCode(w, http.StatusNotFound, nfe.Msg, nfe.Code)
 
 	case errors.As(err, &ge):
 		// 410 – the resource was removed on purpose; message is safe to return.

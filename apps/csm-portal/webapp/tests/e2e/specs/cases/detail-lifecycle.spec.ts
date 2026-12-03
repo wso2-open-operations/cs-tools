@@ -28,7 +28,7 @@
 // the case actively in progress; the watcher/severity/GitHub-issue dialogs
 // need real staging data or a real GitHub write); those tests self-skip on
 // the specific gate rather than failing, per the suite's authz/data-gated
-// convention. "Raise internal Git issue…" is opened and cancelled ONLY —
+// convention. "Open product discussion…" is opened and cancelled ONLY —
 // never submitted, since submitting files a real issue in an external repo.
 //
 
@@ -191,7 +191,6 @@ test.describe("case detail — tabs render", () => {
     await detail.openTab("details");
     await expect(page.getByRole("button", { name: "Tag" })).toBeVisible();
 
-    await detail.openTab("related");
     await expect(page.getByRole("button", { name: "Add watcher" })).toBeVisible();
 
     await detail.openTab("sla");
@@ -327,10 +326,9 @@ test.describe("case detail — manage watchers", () => {
     // The case creator is auto-added as a watcher (see `WatchersWidget`), so
     // "No one is watching this case." never renders here — asserting the new
     // watcher's own chip appears is the reliable signal instead. There is no
-    // separate "Manage watchers" dialog anymore: watchers are added inline on
-    // the Related tab (the "Manage watchers…" item in the "More" menu now
-    // just jumps to this tab).
-    await detail.openTab("related");
+    // separate "Manage watchers" dialog anymore: watchers are added inline in
+    // the Watchers card of the Details tab.
+    await detail.openTab("details");
     await detail.addWatcherButton().click();
     await detail.watcherSearchField().fill(watcherQuery);
     const hasCandidate = await detail
@@ -470,7 +468,7 @@ test.describe("case detail — attachment upload + delete", () => {
 });
 
 test.describe("case detail — GitHub issue dialog opens (not submitted)", () => {
-  test("opens the Open Git issue dialog and cancels without filing", async ({ page }) => {
+  test("opens the Open product discussion dialog and cancels without filing", async ({ page }) => {
     test.setTimeout(60_000);
 
     const provisioned = await provisionCase(page, "e2e case github issue dialog");
@@ -480,11 +478,11 @@ test.describe("case detail — GitHub issue dialog opens (not submitted)", () =>
     const detail = new CaseDetailPage(page);
     await detail.goto(id);
 
-    await detail.moreAction("Raise internal Git issue…");
-    const dialog = page.getByRole("dialog").filter({ hasText: "Open Git issue" });
+    await detail.moreAction("Open product discussion…");
+    const dialog = page.getByRole("dialog").filter({ hasText: "Open product discussion" });
     await expect(dialog).toBeVisible();
 
-    // MUST NOT submit — Cancel only, since "Create issue" files a real issue
+    // MUST NOT submit — Cancel only, since "Open discussion…" raises a real issue
     // in an external GitHub repo with no delete endpoint of its own.
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toHaveCount(0);

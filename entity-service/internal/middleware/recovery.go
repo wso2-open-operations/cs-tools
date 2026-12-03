@@ -57,6 +57,11 @@ func Recovery(next http.Handler) http.Handler {
 		rw := &recoveryWriter{ResponseWriter: w}
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler { //nolint:errorlint // sentinel compared as net/http does
+					// A deliberate abort (a stream cut short after its headers went out):
+					// net/http closes the connection so the client sees a failed transfer.
+					panic(rec)
+				}
 				log.Printf("panic recovered correlationID=%s value=%s (type: %T)", CorrelationIDFromContext(r.Context()), sanitizePath(fmt.Sprintf("%v", rec)), rec) // #nosec G706 -- panic value sanitized
 				if !rw.headerWritten {
 					rw.ResponseWriter.Header().Set("Content-Type", "application/json")
