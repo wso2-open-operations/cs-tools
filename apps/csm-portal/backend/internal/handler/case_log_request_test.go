@@ -20,13 +20,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 )
@@ -36,14 +40,13 @@ const (
 	testLogCaseID         = "22222222-2222-2222-2222-222222222222"
 	testLogCaseNumber     = "CS0012345"
 	testLogCreateResponse = `{"message":"Case created successfully.","case":{"id":"` + testLogCaseID + `","number":"` + testLogCaseNumber + `"}}`
-	testLogOwner          = "example-org"
-	testLogRepo           = "pipelines"
 )
 
 type dispatchCall struct {
-	orgName, owner, repo, eventType string
-	payload                         map[string]any
-	ctxErr                          error
+	purge  bool
+	caseID string
+	body   []byte
+	ctxErr error
 }
 
 // mockPipelineDispatcher returns errs in order, then nil. A non-nil release
@@ -55,13 +58,22 @@ type mockPipelineDispatcher struct {
 	release chan struct{}
 }
 
-func (m *mockPipelineDispatcher) DispatchRepositoryEvent(ctx context.Context, orgName, owner, repoName, eventType string, payload map[string]any) error {
+func (m *mockPipelineDispatcher) StartLogCollection(ctx context.Context, caseID string, body []byte) error {
+	return m.record(ctx, dispatchCall{caseID: caseID, body: body})
+}
+
+func (m *mockPipelineDispatcher) PurgeLogCollection(ctx context.Context, caseID string) error {
+	return m.record(ctx, dispatchCall{purge: true, caseID: caseID})
+}
+
+func (m *mockPipelineDispatcher) record(ctx context.Context, call dispatchCall) error {
 	if m.release != nil {
 		<-m.release
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.calls = append(m.calls, dispatchCall{orgName, owner, repoName, eventType, payload, ctx.Err()})
+	call.ctxErr = ctx.Err()
+	m.calls = append(m.calls, call)
 	if n := len(m.calls); n <= len(m.errs) {
 		return m.errs[n-1]
 	}
@@ -153,9 +165,7 @@ func newLogCollectionTest(t *testing.T, disp *mockPipelineDispatcher, createErr 
 		},
 	}
 	lt.client = client
-	lt.h = NewCaseHandler(client).WithLogCollection(disp, LogCollectionConfig{
-		CatalogItemID: testLogItemID, Owner: testLogOwner, Repo: testLogRepo,
-	})
+	lt.h = NewCaseHandler(client).WithLogCollection(disp, LogCollectionConfig{CatalogItemID: testLogItemID})
 	return lt
 }
 
@@ -185,29 +195,27 @@ func TestCreateCase_LogCollection(t *testing.T) {
 			t.Fatalf("dispatch calls = %d, want 1", len(lt.disp.calls))
 		}
 		c := lt.disp.calls[0]
-		if c.orgName != testLogOwner || c.owner != testLogOwner || c.repo != testLogRepo || c.eventType != "request_logs" {
-			t.Errorf("dispatch target = %+v", c)
+		if c.purge || c.caseID != testLogCaseID {
+			t.Errorf("call = %+v, want a start of %s", c, testLogCaseID)
 		}
+		var got map[string]any
+		if err := json.Unmarshal(c.body, &got); err != nil {
+			t.Fatalf("body %s: %v", c.body, err)
+		}
+		// The entity service adds the case and the requester itself; the
+		// blank search text is left out.
 		want := map[string]any{
-			"case_id":      testLogCaseID,
-			"request_id":   testLogCaseNumber,
-			"requested_by": testUser.Email,
-			"cluster":      "choreo-dev-cdp-log-collector",
-			"pod_name":     "orders-api",
-			"start_time":   "2026-11-12T08:00:00.000Z",
-			"end_time":     "2026-11-12T09:00:00.000Z",
-			"named_emails": "one@example.com, two@example.com",
-			"options": map[string]any{
-				"environment": "production",
-				"namespace":   "dp-a",
-				"component":   "orders",
-			},
+			"cluster":     "choreo-dev-cdp-log-collector",
+			"environment": "production",
+			"podName":     "orders-api",
+			"startTime":   "2026-11-12T08:00:00.000Z",
+			"endTime":     "2026-11-12T09:00:00.000Z",
+			"namedEmails": "one@example.com, two@example.com",
+			"namespace":   "dp-a",
+			"component":   "orders",
 		}
-		if !reflect.DeepEqual(c.payload, want) {
-			t.Errorf("payload = %v\nwant      %v", c.payload, want)
-		}
-		if len(c.payload) > 10 {
-			t.Errorf("payload has %d top-level properties; GitHub allows 10", len(c.payload))
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("body = %v\nwant   %v", got, want)
 		}
 		if len(lt.notes) != 1 || !strings.HasPrefix(lt.notes[0], "Log collection started.") {
 			t.Errorf("work notes = %q", lt.notes)
@@ -328,7 +336,7 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		if len(lt.notes) != 1 {
 			t.Fatalf("work notes = %q, want one", lt.notes)
 		}
-		if !strings.Contains(lt.notes[0], "could not be started (the Engineering Entity Service answered 403)") {
+		if !strings.Contains(lt.notes[0], "could not be started (the entity service answered 403)") {
 			t.Errorf("work note = %q", lt.notes[0])
 		}
 		if strings.Contains(lt.notes[0], "token detail") {
@@ -378,12 +386,8 @@ func TestPatchCase_LogPurge(t *testing.T) {
 		if len(lt.disp.calls) != 1 {
 			t.Fatalf("dispatch calls = %d, want 1", len(lt.disp.calls))
 		}
-		c := lt.disp.calls[0]
-		if c.orgName != testLogOwner || c.owner != testLogOwner || c.repo != testLogRepo || c.eventType != "purge_case" {
-			t.Errorf("dispatch target = %+v", c)
-		}
-		if want := map[string]any{"case_id": testLogCaseID}; !reflect.DeepEqual(c.payload, want) {
-			t.Errorf("payload = %v, want %v", c.payload, want)
+		if c := lt.disp.calls[0]; !c.purge || c.caseID != testLogCaseID {
+			t.Errorf("call = %+v, want a purge of %s", c, testLogCaseID)
 		}
 		if len(lt.notes) != 0 {
 			t.Errorf("work notes = %q, want none", lt.notes)
@@ -436,7 +440,7 @@ func TestPatchCase_LogPurge(t *testing.T) {
 		if len(lt.notes) != 1 {
 			t.Fatalf("work notes = %q, want one", lt.notes)
 		}
-		if !strings.Contains(lt.notes[0], "could not be scheduled for deletion (the Engineering Entity Service answered 503)") {
+		if !strings.Contains(lt.notes[0], "could not be scheduled for deletion (the entity service answered 503)") {
 			t.Errorf("work note = %q", lt.notes[0])
 		}
 		if strings.Contains(lt.notes[0], "token detail") {
@@ -545,12 +549,13 @@ func TestDispatchWithRetry(t *testing.T) {
 		{"does not retry a 400", []error{status(http.StatusBadRequest)}, 1, true},
 		{"does not retry a 403", []error{status(http.StatusForbidden)}, 1, true},
 		{"does not retry a 404", []error{status(http.StatusNotFound)}, 1, true},
+		{"does not retry a 409", []error{status(http.StatusConflict)}, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			disp := &mockPipelineDispatcher{errs: tc.errs}
 			failures := 0
 			err := dispatchWithRetry(context.Background(), func(ctx context.Context) error {
-				return disp.DispatchRepositoryEvent(ctx, "o", "o", "r", "e", nil)
+				return disp.StartLogCollection(ctx, testLogCaseID, nil)
 			}, func(int, error) { failures++ })
 
 			if len(disp.calls) != tc.wantCalls {
@@ -572,11 +577,34 @@ func TestDispatchWithRetry(t *testing.T) {
 		disp := &mockPipelineDispatcher{errs: []error{status(503), status(503), status(503)}}
 		start := time.Now()
 		err := dispatchWithRetry(ctx, func(ctx context.Context) error {
-			return disp.DispatchRepositoryEvent(ctx, "o", "o", "r", "e", nil)
+			return disp.StartLogCollection(ctx, testLogCaseID, nil)
 		}, func(int, error) {})
 
 		if err == nil || len(disp.calls) != 1 || time.Since(start) > 5*time.Second {
 			t.Errorf("err = %v, calls = %d after %v; want the first error, at once", err, len(disp.calls), time.Since(start))
 		}
 	})
+}
+
+func TestLogSafeError(t *testing.T) {
+	tokenFailure := fmt.Errorf("entity: POST /cases: %w", &url.Error{Op: "Post", URL: "https://example.com/token", Err: &oauth2.RetrieveError{
+		Response: &http.Response{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized"},
+		Body:     []byte(`{"secret":"from the token endpoint"}`),
+	}})
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"an upstream error keeps only its status", &apierror.Error{StatusCode: http.StatusBadGateway, Body: "secret"}, "upstream returned 502"},
+		{"a wrapped token failure keeps only its status", tokenFailure, "token endpoint returned 401"},
+		{"a token failure without a response", &oauth2.RetrieveError{Body: []byte("secret")}, "token request failed"},
+		{"any other error is logged as it is", errors.New("dial tcp: connection refused"), "dial tcp: connection refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := logSafeError(tc.err); got != tc.want {
+				t.Errorf("logSafeError = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

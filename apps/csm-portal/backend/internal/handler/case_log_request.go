@@ -28,19 +28,18 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
-const (
-	logCollectionEventType = "request_logs"
-	logPurgeEventType      = "purge_case"
-	// logRequestTag marks a service request the pipeline was started for. A
-	// Postgres service request does not keep its catalog item, so closing one
-	// finds out it is a log request from this tag. The portal's close dialog
-	// keys its warning on the same label.
-	logRequestTag = "component-log-request"
-)
+// logRequestTag marks a service request the pipeline was started for. A
+// Postgres service request does not keep its catalog item, so closing one
+// finds out it is a log request from this tag, as does the entity service's
+// DELETE /cases/{id}/log-collection. The portal's close dialog keys its
+// warning on the same label.
+const logRequestTag = "component-log-request"
 
 // Question ids of the "Component Log Request" catalog item. Entity-service
 // migration 0312 fixes them, so they are the same in every environment.
@@ -74,16 +73,14 @@ var (
 )
 
 type pipelineDispatcher interface {
-	DispatchRepositoryEvent(ctx context.Context, orgName, owner, repoName, eventType string, payload map[string]any) error
+	StartLogCollection(ctx context.Context, caseID string, body []byte) error
+	PurgeLogCollection(ctx context.Context, caseID string) error
 }
 
 // LogCollectionConfig says which catalog item starts the log collection
-// pipeline and which repository runs it.
+// pipeline. The entity service holds which repository runs it.
 type LogCollectionConfig struct {
 	CatalogItemID string
-	// Owner is also the organisation the engineering service picks its token by.
-	Owner string
-	Repo  string
 }
 
 type logCollection struct {
@@ -186,22 +183,25 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 		return
 	}
 
-	payload := buildPipelinePayload(answerByQuestionID, caseID, caseNumber, strings.TrimSpace(user.Email))
-	repo := lc.cfg.Owner + "/" + lc.cfg.Repo
-	err := dispatchWithRetry(ctx,
+	body, err := json.Marshal(newLogCollectionAnswers(answerByQuestionID))
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to build log collection request", "userID", user.UserID, "caseID", caseID, "err", err)
+		return
+	}
+	err = dispatchWithRetry(ctx,
 		func(ctx context.Context) error {
-			return lc.pipeline.DispatchRepositoryEvent(ctx, lc.cfg.Owner, lc.cfg.Owner, lc.cfg.Repo, logCollectionEventType, payload)
+			return lc.pipeline.StartLogCollection(ctx, caseID, body)
 		},
 		func(attempt int, err error) {
 			slog.WarnContext(ctx, "log collection dispatch attempt failed", "userID", user.UserID, "caseID", caseID, "attempt", attempt, "err", logSafeError(err))
 		})
 	if err != nil {
-		slog.ErrorContext(ctx, "log collection could not be started", "userID", user.UserID, "caseID", caseID, "repo", repo, "err", logSafeError(err))
+		slog.ErrorContext(ctx, "log collection could not be started", "userID", user.UserID, "caseID", caseID, "err", logSafeError(err))
 		h.addLogCollectionWorkNote(ctx, user, caseID,
 			"Log collection could not be started ("+dispatchFailureReason(err)+"). Raise the request again, or ask the SRE team to run it.")
 		return
 	}
-	slog.InfoContext(ctx, "log collection started", "userID", user.UserID, "caseID", caseID, "requestID", caseNumber, "repo", repo)
+	slog.InfoContext(ctx, "log collection started", "userID", user.UserID, "caseID", caseID, "requestID", caseNumber)
 	h.tagLogRequest(ctx, user, caseID)
 	h.addLogCollectionWorkNote(ctx, user, caseID,
 		"Log collection started. The result will be posted here when it finishes.")
@@ -254,50 +254,49 @@ func (h *CaseHandler) startLogPurge(ctx context.Context, user *middleware.UserIn
 
 func (h *CaseHandler) dispatchLogPurge(ctx context.Context, user *middleware.UserInfo, caseID string) {
 	lc := h.logCollection
-	repo := lc.cfg.Owner + "/" + lc.cfg.Repo
 	err := dispatchWithRetry(ctx,
 		func(ctx context.Context) error {
-			return lc.pipeline.DispatchRepositoryEvent(ctx, lc.cfg.Owner, lc.cfg.Owner, lc.cfg.Repo, logPurgeEventType, map[string]any{"case_id": caseID})
+			return lc.pipeline.PurgeLogCollection(ctx, caseID)
 		},
 		func(attempt int, err error) {
 			slog.WarnContext(ctx, "log deletion dispatch attempt failed", "userID", user.UserID, "caseID", caseID, "attempt", attempt, "err", logSafeError(err))
 		})
 	if err != nil {
-		slog.ErrorContext(ctx, "log deletion could not be requested", "userID", user.UserID, "caseID", caseID, "repo", repo, "err", logSafeError(err))
+		slog.ErrorContext(ctx, "log deletion could not be requested", "userID", user.UserID, "caseID", caseID, "err", logSafeError(err))
 		h.addLogCollectionWorkNote(ctx, user, caseID,
 			"The logs of this request could not be scheduled for deletion ("+dispatchFailureReason(err)+"). Ask the SRE team to delete them; otherwise they are deleted when the retention period ends.")
 		return
 	}
-	slog.InfoContext(ctx, "log deletion requested", "userID", user.UserID, "caseID", caseID, "repo", repo)
+	slog.InfoContext(ctx, "log deletion requested", "userID", user.UserID, "caseID", caseID)
 }
 
-// buildPipelinePayload leaves empty answers out. GitHub allows 10 top-level
-// properties, so the optional answers go under "options".
-func buildPipelinePayload(answerByQuestionID map[string]string, caseID, caseNumber, requestedBy string) map[string]any {
-	setIfPresent := func(m map[string]any, key, value string) {
-		if value != "" {
-			m[key] = value
-		}
-	}
-	payload := map[string]any{}
-	setIfPresent(payload, "case_id", caseID)
-	setIfPresent(payload, "request_id", caseNumber)
-	setIfPresent(payload, "requested_by", requestedBy)
-	setIfPresent(payload, "cluster", answerByQuestionID[clusterQuestionID])
-	setIfPresent(payload, "pod_name", answerByQuestionID[podNameQuestionID])
-	setIfPresent(payload, "start_time", answerByQuestionID[startTimeQuestionID])
-	setIfPresent(payload, "end_time", answerByQuestionID[endTimeQuestionID])
-	setIfPresent(payload, "named_emails", answerByQuestionID[namedEmailsQuestionID])
+// logCollectionAnswers is the body of the entity service's
+// POST /cases/{id}/log-collection. The entity service adds the case and the
+// requester (the signed-in user) itself.
+type logCollectionAnswers struct {
+	Cluster     string `json:"cluster"`
+	Environment string `json:"environment"`
+	PodName     string `json:"podName"`
+	StartTime   string `json:"startTime"`
+	EndTime     string `json:"endTime"`
+	NamedEmails string `json:"namedEmails"`
+	Namespace   string `json:"namespace,omitempty"`
+	Component   string `json:"component,omitempty"`
+	Query       string `json:"query,omitempty"`
+}
 
-	options := map[string]any{}
-	setIfPresent(options, "environment", answerByQuestionID[environmentQuestionID])
-	setIfPresent(options, "namespace", answerByQuestionID[namespaceQuestionID])
-	setIfPresent(options, "component", answerByQuestionID[componentQuestionID])
-	setIfPresent(options, "query", answerByQuestionID[searchTextQuestionID])
-	if len(options) > 0 {
-		payload["options"] = options
+func newLogCollectionAnswers(answerByQuestionID map[string]string) logCollectionAnswers {
+	return logCollectionAnswers{
+		Cluster:     answerByQuestionID[clusterQuestionID],
+		Environment: answerByQuestionID[environmentQuestionID],
+		PodName:     answerByQuestionID[podNameQuestionID],
+		StartTime:   answerByQuestionID[startTimeQuestionID],
+		EndTime:     answerByQuestionID[endTimeQuestionID],
+		NamedEmails: answerByQuestionID[namedEmailsQuestionID],
+		Namespace:   answerByQuestionID[namespaceQuestionID],
+		Component:   answerByQuestionID[componentQuestionID],
+		Query:       answerByQuestionID[searchTextQuestionID],
 	}
-	return payload
 }
 
 // dispatchWithRetry tries once plus once per entry in dispatchRetryDelays,
@@ -339,17 +338,24 @@ func isRetryableDispatchError(err error) bool {
 func dispatchFailureReason(err error) string {
 	var upstream *apierror.Error
 	if errors.As(err, &upstream) {
-		return fmt.Sprintf("the Engineering Entity Service answered %d", upstream.StatusCode)
+		return fmt.Sprintf("the entity service answered %d", upstream.StatusCode)
 	}
-	return "the Engineering Entity Service could not be reached"
+	return "the entity service could not be reached"
 }
 
-// logSafeError leaves out an upstream response body, which may carry details
-// that should not reach the logs.
+// logSafeError leaves out an upstream or token endpoint response body, which
+// may carry details that should not reach the logs.
 func logSafeError(err error) string {
 	var upstream *apierror.Error
 	if errors.As(err, &upstream) {
 		return fmt.Sprintf("upstream returned %d", upstream.StatusCode)
+	}
+	var tokenErr *oauth2.RetrieveError
+	if errors.As(err, &tokenErr) {
+		if tokenErr.Response != nil {
+			return fmt.Sprintf("token endpoint returned %d", tokenErr.Response.StatusCode)
+		}
+		return "token request failed"
 	}
 	return err.Error()
 }

@@ -16,49 +16,30 @@
 
 package main
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestLoadLogCollectionConfig_UnsetIsOff(t *testing.T) {
-	_, enabled, err := loadLogCollectionConfig(aiEnv(map[string]string{"LOG_COLLECTION_REPO": "example-org/pipelines"}))
+	_, enabled, err := loadLogCollectionConfig(aiEnv(map[string]string{}))
 	if err != nil || enabled {
 		t.Errorf("enabled = %v, err = %v; want off without an error", enabled, err)
 	}
 }
 
-func TestLoadLogCollectionConfig_ReadsEveryVariable(t *testing.T) {
+func TestLoadLogCollectionConfig_ReadsTheCatalogItem(t *testing.T) {
 	cfg, enabled, err := loadLogCollectionConfig(aiEnv(map[string]string{
 		"LOG_COLLECTION_CATALOG_ITEM_ID": " 9d48f18f-0ae3-466b-b0ab-fdd14038864b ",
-		"LOG_COLLECTION_REPO":            " example-org/pipelines ",
 	}))
 	if err != nil || !enabled {
 		t.Fatalf("enabled = %v, err = %v", enabled, err)
 	}
-	if cfg.CatalogItemID != "9d48f18f-0ae3-466b-b0ab-fdd14038864b" || cfg.Owner != "example-org" || cfg.Repo != "pipelines" {
+	if cfg.CatalogItemID != "9d48f18f-0ae3-466b-b0ab-fdd14038864b" {
 		t.Errorf("config = %+v", cfg)
 	}
 }
 
-func TestLoadLogCollectionConfig_RejectsBadValues(t *testing.T) {
-	const item = "9d48f18f-0ae3-466b-b0ab-fdd14038864b"
-	for name, env := range map[string]map[string]string{
-		"item id not a UUID":             {"LOG_COLLECTION_CATALOG_ITEM_ID": "component-log-request", "LOG_COLLECTION_REPO": "example-org/pipelines"},
-		"repo unset":                     {"LOG_COLLECTION_CATALOG_ITEM_ID": item},
-		"repo without owner":             {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "pipelines"},
-		"repo with a path":               {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "example-org/pipelines/extra"},
-		"repo as a URL":                  {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "https://github.com/example-org/pipelines"},
-		"repo as a URL with credentials": {"LOG_COLLECTION_CATALOG_ITEM_ID": item, "LOG_COLLECTION_REPO": "https://user:secret@github.com/example-org/pipelines"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, _, err := loadLogCollectionConfig(aiEnv(env))
-			if err == nil {
-				t.Fatal("want an error")
-			}
-			if strings.Contains(err.Error(), "secret") {
-				t.Errorf("error %q carries the rejected value", err)
-			}
-		})
+func TestLoadLogCollectionConfig_RejectsAnItemIDThatIsNotAUUID(t *testing.T) {
+	_, _, err := loadLogCollectionConfig(aiEnv(map[string]string{"LOG_COLLECTION_CATALOG_ITEM_ID": "component-log-request"}))
+	if err == nil {
+		t.Fatal("want an error")
 	}
 }

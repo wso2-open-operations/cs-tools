@@ -26,10 +26,8 @@ import (
 
 var catalogItemIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-var githubNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
 // loadLogCollectionConfig returns enabled=false when LOG_COLLECTION_CATALOG_ITEM_ID
-// is unset. Otherwise LOG_COLLECTION_REPO ("owner/repo") is required too.
+// is unset.
 func loadLogCollectionConfig(getenv func(string) string) (cfg handler.LogCollectionConfig, enabled bool, err error) {
 	itemID := strings.TrimSpace(getenv("LOG_COLLECTION_CATALOG_ITEM_ID"))
 	if itemID == "" {
@@ -38,14 +36,5 @@ func loadLogCollectionConfig(getenv func(string) string) (cfg handler.LogCollect
 	if !catalogItemIDPattern.MatchString(itemID) {
 		return handler.LogCollectionConfig{}, false, errors.New("LOG_COLLECTION_CATALOG_ITEM_ID is not a UUID")
 	}
-	ownerAndRepo := strings.TrimSpace(getenv("LOG_COLLECTION_REPO"))
-	owner, repo, hasSlash := strings.Cut(ownerAndRepo, "/")
-	if !hasSlash || !githubNamePattern.MatchString(owner) || !githubNamePattern.MatchString(repo) {
-		return handler.LogCollectionConfig{}, false, errors.New("LOG_COLLECTION_REPO must be owner/repo")
-	}
-	return handler.LogCollectionConfig{
-		CatalogItemID: itemID,
-		Owner:         owner,
-		Repo:          repo,
-	}, true, nil
+	return handler.LogCollectionConfig{CatalogItemID: itemID}, true, nil
 }

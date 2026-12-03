@@ -172,12 +172,8 @@ func main() {
 		os.Exit(1)
 	}
 	if logCollectionEnabled {
-		if engineeringEntityClient == nil {
-			slog.Error("invalid log collection configuration", "err", "LOG_COLLECTION_CATALOG_ITEM_ID needs ENGINEERING_ENTITY_BASE_URL")
-			os.Exit(1)
-		}
-		caseHandler.WithLogCollection(engineeringEntityClient, logCollectionCfg)
-		slog.Info("Component Log Requests start the log collection pipeline", "repo", logCollectionCfg.Owner+"/"+logCollectionCfg.Repo)
+		caseHandler.WithLogCollection(customerEntityClient, logCollectionCfg)
+		slog.Info("Component Log Requests start the log collection pipeline")
 	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient)
 	projectHandler := handler.NewProjectHandler(customerEntityClient)
