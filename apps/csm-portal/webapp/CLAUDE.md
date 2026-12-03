@@ -77,8 +77,9 @@ dialog sends one PATCH with only the fields it changed (`buildVersionEditPayload
 for the whole version; Add version creates every profile in one call. The API sends dates as RFC 3339 timestamps
 and the support status upper case; `utils/catalogWire.ts` turns them into the `YYYY-MM-DD` / lower-case shapes
 the feature works with, in the read hooks only. The Catalogue never lists cloud (SaaS)
-products or end-of-life products (every version retired or discontinued), nor retired or discontinued versions or
-retired release lines, so there is no Restore (`isListedProduct`, `listedVersions`, `utils/catalogProducts.ts`). Adding a version pre-fills
+products, retired versions or retired release lines, so there is no Restore (`catalogListings`, `utils/catalogProducts.ts`).
+Discontinued versions are listed and filterable (many are on the Support Matrix), including products whose versions are
+all discontinued; only Add version leaves out end-of-life products (`isListedProduct`). Adding a version pre-fills
 its publishing settings from the product's latest live version (`listingFormFrom`), shown openly under "Publishing" (on a release-date tie the "All In One" row, then the lowest `publicId`, so a profile that
 is its own listing is not copied), and creates one row per deployment profile in a single
 `POST /products/{id}/versions` (`useAddCatalogVersion`); if the product's versions fail to load, the dialog warns

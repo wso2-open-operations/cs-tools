@@ -70,12 +70,12 @@ import {
 
 const SKELETON_ROWS = 8;
 
-/** The statuses a listed version can have (discontinued versions are not listed). */
+/** The statuses a listed version can have. */
 const STATUS_OPTIONS: { value: CatalogSupportStatus; label: string }[] = (
-  ["available", "extended", "deprecated"] as const
+  ["available", "extended", "deprecated", "discontinued"] as const
 ).map((value) => ({ value, label: SUPPORT_STATUS_LABEL[value] }));
 
-/** The release date column, right after the product name. */
+/** The release date column, right after the version. */
 const RELEASED_COLUMN: { field: CatalogDateField; label: string } = { field: "releaseDate", label: "Released" };
 
 /** The EOL date columns, after the status. */
@@ -125,15 +125,17 @@ function todayLocal(): string {
 
 /**
  * Products tab: one table of product versions, starting with the product name
- * and its release date (the product code, an internal reference, on hover),
- * searchable by code, name or version and filterable by product, status, EOL
- * and the public feed it is published on; the date columns sort on a click.
+ * (the product code, an internal reference, on hover), the version and its
+ * release date, searchable by code, name or version and filterable by product,
+ * status, EOL and the public feed it is published on; the date columns sort on
+ * a click.
  * It opens on Available versions shown on the Support Matrix, newest release
  * first; Reset clears every filter and the search. Clicking a row opens a
  * read-only view of the version; a catalogue manager can edit from it. Each row
  * is one version, its deployment profiles folded together since they share
- * their status and dates. Cloud (SaaS) products, end-of-life products and
- * retired or discontinued versions are never listed. A catalogue manager can
+ * their status and dates. Cloud (SaaS) products and retired versions are never
+ * listed; discontinued versions are, and can be filtered on. A version can be
+ * added only to a product that is not end of life. A catalogue manager can
  * add a product, add a version and edit a version's support status and dates,
  * retiring it from the same dialog; every save applies at once.
  */
@@ -321,8 +323,8 @@ export default function ProductCatalogPage(): JSX.Element {
               <TableHead>
                 <TableRow>
                   <TableCell>Product</TableCell>
-                  {sortHeader(RELEASED_COLUMN)}
                   <TableCell>Version</TableCell>
+                  {sortHeader(RELEASED_COLUMN)}
                   <TableCell>Status</TableCell>
                   {EOL_COLUMNS.map(sortHeader)}
                   {canManage && <TableCell align="right">Actions</TableCell>}
@@ -375,7 +377,6 @@ export default function ProductCatalogPage(): JSX.Element {
                             </Link>
                           </Tooltip>
                         </TableCell>
-                        <TableCell sx={{ whiteSpace: "nowrap" }}>{formatCatalogDate(version.releaseDate)}</TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>
                           {version.version}
                           {listing.named && version.publicName && (
@@ -384,6 +385,7 @@ export default function ProductCatalogPage(): JSX.Element {
                             </Typography>
                           )}
                         </TableCell>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>{formatCatalogDate(version.releaseDate)}</TableCell>
                         <TableCell>
                           <CatalogStatusChip status={version.currentSupportStatus} />
                         </TableCell>
