@@ -41,7 +41,8 @@ type SMEGitIssueAlertRepository interface {
 	GetTeam(ctx context.Context, teamKey string) (domain.SMEGitIssueTeam, error)
 	// UpsertLead makes the user a lead of the team with these products.
 	// NotFoundError when the team is not mapped or the user is not an active
-	// internal user.
+	// internal user on it; ConflictError (sme_team_repository_changed) when
+	// the team's current repository lacks one of the products.
 	UpsertLead(ctx context.Context, actor, teamKey, userID string, products []string) error
 	// DeleteLead removes the lead; false when they were not one.
 	DeleteLead(ctx context.Context, teamKey, userID string) (bool, error)
@@ -200,17 +201,47 @@ func (r *smeGitIssueAlertRepository) UpsertLead(ctx context.Context, actor, team
 	if products == nil {
 		products = []string{}
 	}
-	tag, err := r.db.Exec(ctx, `
-		INSERT INTO sme_git_issue_lead (team_id, user_id, products, created_by, updated_by)
-		SELECT m.team_id, u.id, $3, $4, $4
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("upsert SME Git issue lead: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The products were checked against the team as the service read it. Lock
+	// the team row as UpdateTeam does, so its repository cannot change under
+	// this write, and check them again against the repository it has now: a
+	// lead must not be saved for products the team's repository lacks, or
+	// those products would call nobody.
+	var teamID string
+	var missing []string
+	err = tx.QueryRow(ctx, `
+		SELECT m.team_id::text,
+		       COALESCE((SELECT array_agg(p ORDER BY lower(p)) FROM unnest($2::text[]) p
+		                  WHERE NOT EXISTS (SELECT 1 FROM product_repo_mapping pm
+		                                     WHERE pm.is_active
+		                                       AND lower(pm.owner || '/' || pm.repository) = lower(m.repository)
+		                                       AND lower(pm.product_name) = lower(p))), '{}')
 		  FROM sme_git_issue_team m
-		  JOIN team t ON t.id = m.team_id AND lower(t.key) = lower($1)
-		  JOIN "user" u ON u.id = $2::uuid
-		  JOIN sme_git_issue_member mm ON mm.team_id = m.team_id AND mm.user_id = u.id
-		 WHERE u.user_type = 'INTERNAL'::user_type_enum AND u.is_active
+		  JOIN team t ON t.id = m.team_id
+		 WHERE lower(t.key) = lower($1) FOR UPDATE OF m`, teamKey, products).Scan(&teamID, &missing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &apierror.NotFoundError{Msg: "no such SME team, or the person is not an active internal user on it"}
+	}
+	if err != nil {
+		return fmt.Errorf("upsert SME Git issue lead: read team: %w", err)
+	}
+	if len(missing) > 0 {
+		return &apierror.ConflictError{Code: "sme_team_repository_changed", Msg: fmt.Sprintf(
+			"The team's repository no longer has %s. Reload the team and pick its products again.", strings.Join(missing, ", "))}
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO sme_git_issue_lead (team_id, user_id, products, created_by, updated_by)
+		SELECT $1::uuid, u.id, $3, $4, $4
+		  FROM "user" u
+		  JOIN sme_git_issue_member mm ON mm.team_id = $1::uuid AND mm.user_id = u.id
+		 WHERE u.id = $2::uuid AND u.user_type = 'INTERNAL'::user_type_enum AND u.is_active
 		ON CONFLICT (team_id, user_id)
 		DO UPDATE SET products = EXCLUDED.products, updated_by = EXCLUDED.updated_by, updated_on = NOW()`,
-		teamKey, userID, products, actor)
+		teamID, userID, products, actor)
 	if isForeignKeyViolation(err) {
 		// The member row went between the join and the insert: the lead's key
 		// to it refuses the write, as if they were never a member.
@@ -221,6 +252,12 @@ func (r *smeGitIssueAlertRepository) UpsertLead(ctx context.Context, actor, team
 	}
 	if tag.RowsAffected() == 0 {
 		return &apierror.NotFoundError{Msg: "no such SME team, or the person is not an active internal user on it"}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if isForeignKeyViolation(err) {
+			return &apierror.NotFoundError{Msg: "no such SME team, or the person is not an active internal user on it"}
+		}
+		return fmt.Errorf("upsert SME Git issue lead: commit: %w", err)
 	}
 	return nil
 }

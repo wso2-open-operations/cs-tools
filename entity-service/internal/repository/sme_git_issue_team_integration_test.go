@@ -156,4 +156,14 @@ func TestSMEGitIssueTeamsAndMembers(t *testing.T) {
 	if err := repo.UpdateTeam(ctx, actor, smeTeamITKey, nil, &other); err != nil {
 		t.Fatalf("all-products lead: %v", err)
 	}
+
+	// Scenario: a lead write checked against the team's old repository (the
+	// repository changed after the service read it) is refused under the team
+	// lock when the current repository lacks a product; nothing is written.
+	if err := repo.UpsertLead(ctx, actor, smeTeamITKey, userID, []string{"Product Only Elsewhere"}); !errors.As(err, &conflict) || conflict.Code != "sme_team_repository_changed" {
+		t.Fatalf("lead for a product the repository lacks: err = %v, want sme_team_repository_changed", err)
+	}
+	if team, _ = repo.GetTeam(ctx, smeTeamITKey); len(team.Leads) != 1 || len(team.Leads[0].Products) != 0 {
+		t.Fatalf("after the refused write the lead changed: %+v", team.Leads)
+	}
 }

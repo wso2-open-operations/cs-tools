@@ -140,7 +140,9 @@ Two choices to keep:
   it: `sme_git_issue_lead (team_id, user_id)` references the member row (0313), so a racing lead
   write and member delete can't both commit (the delete answers "is a lead", the lead write "not a
   member"). Re-pointing a team's repository is refused (409 `sme_team_scoped_leads`) while a lead is
-  called for a product the new repository has not got. A blank product entry is a 400, never "all
+  called for a product the new repository has not got; a lead write takes the same team-row lock and
+  re-checks its products against the current repository (409 `sme_team_repository_changed`), so the
+  two can't race past each other. A blank product entry is a 400, never "all
   products". The SME writes refuse a body that is not a JSON object (`decodeSMEObject`): `null`
   decodes into an empty request, which for a lead would mean all products.
 - **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**

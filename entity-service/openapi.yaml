@@ -13407,7 +13407,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The person is not a member of the team (code sme_lead_not_member); add them first.
+          description: The person is not a member of the team (code sme_lead_not_member); add them first. Or the team's repository changed and no longer has one of the products (code sme_team_repository_changed); reload and pick again.
           content:
             application/json:
               schema:

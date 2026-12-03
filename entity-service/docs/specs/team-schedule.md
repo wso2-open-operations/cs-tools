@@ -687,7 +687,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   `sme_lead_not_member`, otherwise), and only while they stay an active
   internal user: the list (and so the calls) leaves out a lead who is no longer
   active or internal, keeping the row for their return. A product must be one
-  of the team's. For an issue's product, the leads named for
+  of the team's; the write locks the team row (as a repository change does)
+  and checks the products again against the current repository (409,
+  `sme_team_repository_changed`). For an issue's product, the leads named for
   it are called, else the all-products leads, else nobody.
 - **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
   `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
