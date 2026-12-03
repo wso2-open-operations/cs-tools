@@ -1402,10 +1402,11 @@ the reports have always arrived, in UTC (same `TZ=UTC` caveat as "Housekeeping" 
 reported is decided by entity-service in Asia/Colombo (the same +05:30), so a retry later in the
 month still reports the same month.
 
-Two behaviours are ServiceNow's, reproduced on purpose: a report whose month has no regression
-cases is **not sent** (the scheduled reports had "Omit if no records" ticked), and the audience is
-**only** the task's own `SUB_CRON_RECIPIENTS` entry, as the address lists were fixed per report
-there. With no `to`, the task skips its query and succeeds, like the stale and open case reports.
+A month with no regression cases is **still mailed**, as a short good-news note (subject
+`<report subject> - No Regressions`, no table or action items; the template's `IF_NONE` region):
+the ServiceNow reports omitted themselves when empty, which readers could not tell from a task that
+had not run. The audience is **only** the task's own `SUB_CRON_RECIPIENTS` entry, reproduced from
+ServiceNow, where the address lists were fixed per report. With no `to`, the task skips its query and succeeds, like the stale and open case reports.
 Each `registry.Task` leaves `To`/`Cc` nil, as `migration_case_report` does: the audience is business
 unit mail groups, and a failed period is retried on every tick, so failure alerts go to
 `ALERT_RECIPIENTS` only.
