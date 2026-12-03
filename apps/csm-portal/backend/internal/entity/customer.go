@@ -1260,6 +1260,27 @@ func (c *CustomerEntityClient) DeleteSMEGitIssueLead(ctx context.Context, teamKe
 	return err
 }
 
+// CreateSMEGitIssueTeam calls POST /team-schedule/sme-git-issue-alerts/teams.
+func (c *CustomerEntityClient) CreateSMEGitIssueTeam(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/sme-git-issue-alerts/teams", body)
+}
+
+// PatchSMEGitIssueTeam calls PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}.
+func (c *CustomerEntityClient) PatchSMEGitIssueTeam(ctx context.Context, teamKey string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPatch, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey), body)
+}
+
+// PutSMEGitIssueMember calls PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (c *CustomerEntityClient) PutSMEGitIssueMember(ctx context.Context, teamKey, userID string) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/members/"+url.PathEscape(userID), nil)
+}
+
+// DeleteSMEGitIssueMember calls DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (c *CustomerEntityClient) DeleteSMEGitIssueMember(ctx context.Context, teamKey, userID string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/members/"+url.PathEscape(userID), nil)
+	return err
+}
+
 // PutSMEGitIssueSettings calls PUT /team-schedule/sme-git-issue-alerts/settings.
 func (c *CustomerEntityClient) PutSMEGitIssueSettings(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/settings", body)
