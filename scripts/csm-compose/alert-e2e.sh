@@ -19,8 +19,9 @@
 #
 # Sends real (scrubbed) sample alerts of every source to AWS SQS (LocalStack) and Azure Service Bus (the emulator),
 # lets the entity-service build under test store, publish and decide them through the local Kafka, and checks every
-# step in the database: the raw body as sent, the canonical alert, the decision, the incident, the rolled-up work
-# notes, the queues left empty. The scenarios are in entity-service/internal/server/alert_e2e_harness_test.go.
+# step in the database and the queues: the raw body as sent, the canonical alert, the incident each alert is linked
+# to, a work note per repeat, unreadable messages dead-lettered, the queues left empty; in hybrid, the logged shadow
+# decisions. The scenarios are in entity-service/internal/server/alert_e2e_harness_test.go.
 #
 # Needs the base stack's postgres and kafka running and migrated (docker compose up -d postgres kafka; the base
 # database is only copied, never changed). The Service Bus emulator and SQL Edge start with ACCEPT_EULA=Y: running
@@ -41,7 +42,6 @@ TOPIC=alert-events-e2e
 WORK="${ALERT_E2E_WORK:-${TMPDIR:-/tmp}/alert-e2e}"
 export ALERT_E2E_BIN_DIR="$WORK/bin"
 export ALERT_E2E_RELATED_WINDOW="${ALERT_E2E_RELATED_WINDOW:-60s}"
-export ALERT_E2E_ROLLUP_INTERVAL="${ALERT_E2E_ROLLUP_INTERVAL:-15s}"
 SB_LOCAL="Endpoint=sb://127.0.0.1;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"
 
 psql_db() { "${COMPOSE[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -q "$@"; }
@@ -71,7 +71,7 @@ start_service() { # mode
   local replacing=""
   if "${COMPOSE[@]}" ps --status running --services | grep -qx alert-entity-service; then replacing=1; fi
   "${COMPOSE[@]}" up -d --force-recreate --no-deps alert-entity-service >/dev/null
-  if ! wait_for 60 "entity-service ($1)" sh -c "${COMPOSE[*]} logs alert-entity-service 2>&1 | grep -q 'alert sweep and processor running'"; then
+  if ! wait_for 60 "entity-service ($1)" sh -c "${COMPOSE[*]} logs alert-entity-service 2>&1 | grep -q 'alert processor running'"; then
     "${COMPOSE[@]}" logs --tail 40 alert-entity-service >&2
     exit 1
   fi
@@ -151,6 +151,13 @@ run_mode() { # mode
     ALERT_E2E_SERVICEBUS="$SB_LOCAL" ALERT_E2E_SB_PRIORITY=alert-priority-e2e ALERT_E2E_SB_STANDARD=alert-standard-e2e \
     ALERT_E2E_KAFKA_CONTAINER="$kafka" \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 25m) || rc=$?
+  if [ "$rc" -eq 0 ] && [ "$1" = hybrid ]; then
+    # Hybrid keeps nothing in the database of what it would have done; its shadow decisions are only logged.
+    if ! "${COMPOSE[@]}" logs alert-entity-service 2>&1 | grep 'alert shadowed' | grep -q 'WOULD_'; then
+      echo "hybrid logged no shadow decision" >&2
+      rc=1
+    fi
+  fi
   if [ "$rc" -ne 0 ]; then
     echo "--- entity-service log (last 60 lines)" >&2
     "${COMPOSE[@]}" logs --tail 60 alert-entity-service >&2

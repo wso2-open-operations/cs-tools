@@ -79,9 +79,7 @@ services:
       ALERT_SERVICEBUS_STANDARD_QUEUES: alert-standard-e2e
       ALERT_EVENT_HUB_TOPIC: alert-events-e2e
       ALERT_PROCESSOR_CONSUMER_GROUP: alert-e2e-${ALERT_E2E_RUN:-local}
-      ALERT_SWEEP_INTERVAL: 5s
       ALERT_RELATED_INCIDENT_WINDOW: ${ALERT_E2E_RELATED_WINDOW:-60s}
-      ALERT_WORK_NOTE_ROLLUP_INTERVAL: ${ALERT_E2E_ROLLUP_INTERVAL:-15s}
       # Site24x7 reads the service from its tags only with a TagList; the samples tag it (internal/alertsource/testdata/samples).
       SITE24X7_ALERT_CONFIG: '{"TagList":{"Service":"Service","Category":"Category","Environment":"Environment"}}'
     volumes:

@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -67,7 +66,7 @@ const (
 	alertReceiveRetryMax = 30 * time.Second
 )
 
-// maxAlertErrorText keeps a stored or dead-lettered error description short; the full error is in the log.
+// maxAlertErrorText keeps a dead-lettered error description short; the full error is in the log.
 const maxAlertErrorText = 1000
 
 // maxAlertDeliveryID bounds a stored delivery_id. A gateway's is its name and a request id, far shorter; the bound keeps
@@ -76,13 +75,13 @@ const maxAlertDeliveryID = 255
 
 // AlertConsumer receives SRE alerts from the priority and standard queues of every cloud, turns each message into
 // canonical alerts with its source's transform, stores them in the alert table, publishes alert.created for them, and
-// only then completes the message: a queue message is acknowledged once its alerts are both committed and published.
-// A message it cannot read is stored as an error row and completed, so it is kept, not lost or retried forever. A
-// free worker always takes a waiting priority message before a standard one. When publishing keeps failing, the
-// receivers pause (alertPublishBreaker), so an Event Hub outage does not use up the queues' delivery counts.
+// only then completes the message: a queue message is acknowledged once its alerts are both committed and published, so
+// a crash or a failed publish leaves it to be delivered again, and the redelivery (recognised by its delivery id)
+// publishes the stored alerts again instead of storing them twice. A message it cannot read is dead-lettered with the
+// reason. A free worker always takes a waiting priority message before a standard one. When publishing keeps failing,
+// the receivers pause (alertPublishBreaker), so an Event Hub outage does not use up the queues' delivery counts.
 type AlertConsumer struct {
 	store      repository.AlertRepository
-	outbox     repository.AlertOutboxRepository
 	producer   AlertEventProducer
 	breaker    *alertPublishBreaker
 	transforms AlertTransforms
@@ -94,12 +93,11 @@ type AlertConsumer struct {
 }
 
 // NewAlertConsumer returns an AlertConsumer; Run starts it.
-func NewAlertConsumer(store repository.AlertRepository, outbox repository.AlertOutboxRepository, producer AlertEventProducer,
-	transforms AlertTransforms, priority, standard []AlertQueue, cfg AlertConsumerConfig) *AlertConsumer {
+func NewAlertConsumer(store repository.AlertRepository, producer AlertEventProducer, transforms AlertTransforms,
+	priority, standard []AlertQueue, cfg AlertConsumerConfig) *AlertConsumer {
 	cfg.Concurrency = max(cfg.Concurrency, 1)
 	return &AlertConsumer{
 		store:      store,
-		outbox:     outbox,
 		producer:   producer,
 		breaker:    newAlertPublishBreaker(time.Now),
 		transforms: transforms,
@@ -255,20 +253,21 @@ func storableText(s string) string {
 }
 
 // storableAlert is a as the alert table stores it: every field cleaned by storableText and cut to its column's length
-// (migration 0308), without its raw payload, which is stored once per message as bytes in raw_body, its delivery id,
-// which has its own column, or the fields alert has no column for (source_topic, source_account).
+// (migration 0308), without its raw payload, which is stored as bytes in raw_body, its delivery id, which has its own
+// column, or the fields alert has no column for (assignment_group, source_topic, source_account).
 func storableAlert(a model.Alert) model.Alert {
 	for _, f := range []struct {
 		value *string
 		max   int
 	}{
 		{&a.Source, 255}, {&a.Service, 255}, {&a.Environment, 100}, {&a.MetricName, 255}, {&a.Severity, 50},
-		{&a.Category, 100}, {&a.UniqueIdentifier, 255}, {&a.AssignmentGroup, 255},
+		{&a.Category, 100}, {&a.UniqueIdentifier, 255},
 	} {
 		*f.value = truncateRunes(storableText(*f.value), f.max)
 	}
 	a.RawPayload = ""
 	a.DeliveryID = ""
+	a.AssignmentGroup = ""
 	a.SourceTopic = ""
 	a.SourceAccount = ""
 	return a
@@ -337,17 +336,21 @@ func (c *AlertConsumer) work(ctx context.Context, priority, standard <-chan *hel
 
 // handle stores one message's alerts and settles it. A message in flight is finished even during shutdown.
 func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
-	rows := c.rowsFor(h)
-	if len(rows) == 1 && rows[0].ErrorReason != "" {
-		// An unreadable message is stored but never published, so without this nothing shows why alert.created did not appear. The detail stays in the row: it can quote the payload.
-		slog.WarnContext(ctx, "alert consumer: message could not be read; storing it as an error row, no alert.created is published",
-			"queue", h.queue.Name(), "messageId", h.msg.ID(), "source", rows[0].Source, "reason", rows[0].ErrorReason)
+	rows, reason, detail := c.rowsFor(h)
+	if reason != "" {
+		// Nothing is stored for an unreadable message, so the dead-letter queue keeps it; the detail can quote the payload.
+		slog.WarnContext(ctx, "alert consumer: message could not be read; dead-lettering it",
+			"queue", h.queue.Name(), "messageId", h.msg.ID(), "source", h.msg.Source(), "reason", reason)
+		c.settle(ctx, h, func(sctx context.Context) error {
+			return h.queue.DeadLetter(sctx, h.msg, reason, truncateRunes(detail, maxAlertErrorText))
+		}, "dead-letter")
+		return
 	}
 	storeCtx, cancel := context.WithTimeout(repository.WithSystemIdentity(context.WithoutCancel(ctx)), alertStoreTimeout)
 	defer cancel()
-	err := c.storeWithRetry(storeCtx, h, rows)
+	alerts, err := c.storeWithRetry(storeCtx, h, rows)
 	if err == nil {
-		c.publishThenComplete(ctx, storeCtx, h)
+		c.publishThenComplete(ctx, storeCtx, h, alerts)
 		return
 	}
 	if !isPermanentStoreError(err) {
@@ -356,32 +359,18 @@ func (c *AlertConsumer) handle(ctx context.Context, h *heldAlertMessage) {
 		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Abandon(sctx, h.msg) }, "abandon")
 		return
 	}
-	// The database refused the rows themselves. Keep the message as one error row with its raw body instead.
-	slog.ErrorContext(ctx, "alert consumer: the database refused a message's alerts; storing it as an error row", "queue", h.queue.Name(), "messageId", h.msg.ID(), "err", err)
-	errRow := c.errorRow(h, domain.AlertErrorStoreRefused, err.Error())
-	if err2 := c.storeWithRetry(storeCtx, h, []domain.NewAlert{errRow}); err2 == nil {
-		// An error row is never published; completing it needs nothing more.
-		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Complete(sctx, h.msg) }, "complete")
-		return
-	} else if !isPermanentStoreError(err2) {
-		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Abandon(sctx, h.msg) }, "abandon")
-		return
-	}
-	// Not even the error row can be stored: dead-letter the message, the last resort.
-	slog.ErrorContext(ctx, "alert consumer: not even an error row could be stored; dead-lettering the message", "queue", h.queue.Name(), "messageId", h.msg.ID())
+	// The database refused the alerts themselves, which no retry fixes: dead-letter the message.
+	slog.ErrorContext(ctx, "alert consumer: the database refused a message's alerts; dead-lettering it", "queue", h.queue.Name(), "messageId", h.msg.ID(), "err", err)
 	c.settle(ctx, h, func(sctx context.Context) error {
 		return h.queue.DeadLetter(sctx, h.msg, domain.AlertErrorStoreRefused, truncateRunes(err.Error(), maxAlertErrorText))
 	}, "dead-letter")
 }
 
-// publishThenComplete publishes alert.created for the message's undecided alerts, including on a redelivery that stored
-// nothing new, and completes the message only when that worked. A failed publish gives the message back, so the queue
-// delivers it again; the alerts are already stored, and the sweep publishes them if the queue gives up first.
-func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *heldAlertMessage) {
-	marked, err := c.outbox.MarkMessageAlertsPublished(storeCtx, c.messageKey(h))
-	if err == nil {
-		_, err = publishAlertEvents(storeCtx, c.producer, c.outbox, marked)
-	}
+// publishThenComplete publishes alert.created for the message's alerts, also on a redelivery that stored nothing new,
+// and completes the message only when that worked. A failed publish gives the message back, so the queue delivers it
+// again and its alerts are published then.
+func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *heldAlertMessage, alerts []domain.AlertToPublish) {
+	published, err := publishAlertEvents(storeCtx, c.producer, alerts)
 	if err != nil {
 		c.breaker.failed(ctx)
 		slog.ErrorContext(ctx, "alert consumer: publishing alert.created failed; the message will be delivered again",
@@ -389,139 +378,88 @@ func (c *AlertConsumer) publishThenComplete(ctx, storeCtx context.Context, h *he
 		c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Abandon(sctx, h.msg) }, "abandon")
 		return
 	}
-	if len(marked) > 0 {
-		// Only a publish that reached the hub closes the breaker; a message with nothing to publish proves nothing.
+	if published > 0 {
+		// Only a publish that reached the hub closes the breaker; a message with nothing published proves nothing.
 		c.breaker.succeeded()
 	}
 	c.settle(ctx, h, func(sctx context.Context) error { return h.queue.Complete(sctx, h.msg) }, "complete")
 }
 
-// store1 reserves ids for rows and stores them. Ids are reserved per attempt, so a retried message gets new ones; the
-// unique message key makes the second store a no-op.
 // alertStoreRetryDelays are the waits before each retry of a failed store, while the message is still held: a short
 // database blip then costs no delivery, which matters once a message is near its queue's delivery limit. They fit well
 // inside alertStoreTimeout.
 var alertStoreRetryDelays = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
 
-// storeWithRetry stores rows, retrying after each of alertStoreRetryDelays. An error that fails the same way every time
-// (the database refused the rows) is not retried: it goes to the error-row path at once.
-func (c *AlertConsumer) storeWithRetry(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) error {
-	err := c.store1(ctx, h, rows)
+// storeWithRetry stores the message's alerts, retrying after each of alertStoreRetryDelays, and returns the alerts to
+// publish. An error that fails the same way every time (the database refused the alerts) is not retried.
+func (c *AlertConsumer) storeWithRetry(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) ([]domain.AlertToPublish, error) {
+	alerts, err := c.store1(ctx, h, rows)
 	for _, delay := range alertStoreRetryDelays {
 		if err == nil || isPermanentStoreError(err) || !c.sleep(ctx, delay) {
-			return err
+			return alerts, err
 		}
 		slog.WarnContext(ctx, "alert consumer: storing a message failed, retrying", "queue", h.queue.Name(), "messageId", h.msg.ID(), "in", delay, "err", err)
-		err = c.store1(ctx, h, rows)
+		alerts, err = c.store1(ctx, h, rows)
 	}
-	return err
+	return alerts, err
 }
 
-func (c *AlertConsumer) store1(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) error {
-	ids, err := c.store.ReserveAlertIDs(ctx, len(rows))
+func (c *AlertConsumer) store1(ctx context.Context, h *heldAlertMessage, rows []domain.NewAlert) ([]domain.AlertToPublish, error) {
+	alerts, stored, err := c.store.StoreAlerts(ctx, deliveryID(h.msg), rows)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(ids) != len(rows) {
-		return fmt.Errorf("reserved %d alert ids for %d rows", len(ids), len(rows))
+	if !stored {
+		slog.InfoContext(ctx, "alert consumer: message already stored; publishing its alerts again", "queue", h.queue.Name(),
+			"messageId", h.msg.ID(), "deliveryId", deliveryID(h.msg), "alerts", len(alerts))
 	}
-	for i := range rows {
-		rows[i].ID = ids[i]
-	}
-	n, err := c.store.InsertAlerts(ctx, rows)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		slog.InfoContext(ctx, "alert consumer: message already stored; publishing its undecided alerts again", "queue", h.queue.Name(), "messageId", h.msg.ID())
-	}
-	return nil
+	return alerts, nil
 }
 
-// rowsFor turns a message into rows: one per alert its source's transform returns, or one error row saying why it
-// could not be read. The first row keeps the raw body.
-func (c *AlertConsumer) rowsFor(h *heldAlertMessage) []domain.NewAlert {
+// rowsFor turns a message into one row per alert its source's transform returns, each with the raw body. A message that
+// cannot be read returns no rows, with the dead-letter reason and its detail.
+func (c *AlertConsumer) rowsFor(h *heldAlertMessage) (rows []domain.NewAlert, reason, detail string) {
 	source := strings.ToLower(strings.TrimSpace(h.msg.Source()))
 	if source == "" {
-		return []domain.NewAlert{c.errorRow(h, domain.AlertErrorNoSource, "the message has no source property")}
+		return nil, domain.AlertErrorNoSource, "the message has no source property"
 	}
 	transform, ok := c.transforms.Lookup(source)
 	if !ok {
-		row := c.errorRow(h, domain.AlertErrorUnknownSource, "no transform for source "+source)
-		row.Source = source
-		return []domain.NewAlert{row}
+		return nil, domain.AlertErrorUnknownSource, "no transform for source " + source
 	}
 	alerts, err := transform(h.msg.Body())
 	if err != nil {
-		row := c.errorRow(h, domain.AlertErrorTransformFailed, err.Error())
-		row.Source = source
-		return []domain.NewAlert{row}
+		return nil, domain.AlertErrorTransformFailed, err.Error()
 	}
 	if len(alerts) == 0 {
-		row := c.errorRow(h, domain.AlertErrorNoAlerts, "the transform found no alert in the message")
-		row.Source = source
-		return []domain.NewAlert{row}
+		return nil, domain.AlertErrorNoAlerts, "the transform found no alert in the message"
 	}
-	rows := make([]domain.NewAlert, 0, len(alerts))
-	for i := range alerts {
+	rows = make([]domain.NewAlert, 0, len(alerts))
+	for _, a := range alerts {
 		// The registry fills the raw payload; a transform that did not still gets the message body, so every alert carries it.
-		if alerts[i].RawPayload == "" {
-			alerts[i].RawPayload = string(h.msg.Body())
+		raw := a.RawPayload
+		if raw == "" {
+			raw = string(h.msg.Body())
 		}
-	}
-	for i, a := range alerts {
-		// The fingerprint is taken from the alert as transformed, as v1 takes it; only what is stored is cleaned.
 		body, err := json.Marshal(storableAlert(a))
 		if err != nil {
-			row := c.errorRow(h, domain.AlertErrorTransformFailed, err.Error())
-			row.Source = source
-			return []domain.NewAlert{row}
+			return nil, domain.AlertErrorTransformFailed, err.Error()
 		}
 		rows = append(rows, domain.NewAlert{
-			Source:       source,
-			Alert:        body,
-			Fingerprint:  model.Fingerprint(a),
-			Tier:         h.tier,
-			MessageID:    c.messageKey(h),
-			MessageIndex: i,
-			DeliveryID:   deliveryID(h.msg),
-			ReceivedOn:   h.receivedOn,
+			Alert:      body,
+			Tier:       h.tier,
+			DeliveryID: deliveryID(h.msg),
+			// raw_body is the alert's own raw payload, byte for byte.
+			RawBody:    []byte(raw),
+			ReceivedOn: h.receivedOn,
 		})
 	}
-	// raw_body is written from the alert's own raw payload, byte for byte, on the message's first row only.
-	rows[0].RawBody, rows[0].ContentType = []byte(alerts[0].RawPayload), h.msg.ContentType()
-	return rows
-}
-
-func (c *AlertConsumer) errorRow(h *heldAlertMessage, reason, text string) domain.NewAlert {
-	return domain.NewAlert{
-		Tier:        h.tier,
-		MessageID:   c.messageKey(h),
-		DeliveryID:  deliveryID(h.msg),
-		RawBody:     c.rawBody(h),
-		ContentType: h.msg.ContentType(),
-		ErrorReason: reason,
-		Error:       truncateRunes(text, maxAlertErrorText),
-		ReceivedOn:  h.receivedOn,
-	}
+	return rows, "", ""
 }
 
 // deliveryID is the message's delivery_id as stored: trimmed, cleaned of what PostgreSQL text refuses, and bounded.
 func deliveryID(m AlertQueueMessage) string {
 	return truncateRunes(storableText(strings.TrimSpace(m.DeliveryID())), maxAlertDeliveryID)
-}
-
-// messageKey is the stored message id: the queue's name and its message id, so two queues never share a key.
-func (c *AlertConsumer) messageKey(h *heldAlertMessage) string {
-	return h.queue.Name() + "/" + h.msg.ID()
-}
-
-// rawBody is the message body; an empty body is stored as an empty value, so the first row always has one.
-func (c *AlertConsumer) rawBody(h *heldAlertMessage) []byte {
-	if b := h.msg.Body(); b != nil {
-		return b
-	}
-	return []byte{}
 }
 
 // settle stops the lock renewal, then completes, abandons or dead-letters the message; a failure is logged, and the
