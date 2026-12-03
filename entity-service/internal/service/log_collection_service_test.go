@@ -125,6 +125,7 @@ func TestLogCollectionStartDispatchesTheRequest(t *testing.T) {
 
 func TestLogCollectionStartRefusesTheRequest(t *testing.T) {
 	closedOn := logCollectionTestNow.Add(-time.Second)
+	closedState := domain.CaseStateClosed
 	incident := "incident"
 	tests := []struct {
 		name         string
@@ -170,6 +171,11 @@ func TestLogCollectionStartRefusesTheRequest(t *testing.T) {
 		{
 			name:    "closed",
 			view:    func(v *domain.CaseView) { v.ClosedOn = &closedOn },
+			wantErr: &apierror.ConflictError{},
+		},
+		{
+			name:    "closed state with no closing time",
+			view:    func(v *domain.CaseView) { v.State = &closedState },
 			wantErr: &apierror.ConflictError{},
 		},
 		{

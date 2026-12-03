@@ -124,7 +124,7 @@ func (s *logCollectionService) Start(ctx context.Context, caseID string, req dom
 	switch {
 	case c.Type == nil || *c.Type != "service_request":
 		return &apierror.ConflictError{Msg: "log collection can only be started for a service request"}
-	case c.ClosedOn != nil:
+	case c.ClosedOn != nil || (c.State != nil && *c.State == domain.CaseStateClosed):
 		return &apierror.ConflictError{Msg: "log collection cannot be started for a closed service request"}
 	case s.now().Sub(c.CreatedOn) > logCollectionStartWindow:
 		return &apierror.ConflictError{Msg: "log collection can only be started when the service request is created"}
