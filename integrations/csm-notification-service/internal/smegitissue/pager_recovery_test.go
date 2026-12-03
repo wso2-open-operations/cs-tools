@@ -229,3 +229,36 @@ func TestRecovery_FailedEndIsRetried(t *testing.T) {
 		t.Fatal("the schedule outlived its end")
 	}
 }
+
+// Scenario: a case adopts a schedule (one called from GitHub, with no case)
+// after the step last read it and just before the calls end: the end reads
+// the link in the same step that removes it, so that case gets the summary.
+func TestRecovery_AdoptedJustBeforeEndGetsSummary(t *testing.T) {
+	p, ent, _, _ := setup(t, nil)
+	ctx := context.Background()
+	if err := p.HandleOpened(ctx, p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	id := ladderID("example-org/integration-repo", 42)
+	raw, err := p.rdb.Get(ctx, statePrefix+id).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l ladder
+	if err := unmarshalLadder(raw, &l); err != nil {
+		t.Fatal(err)
+	}
+	// The step's copy has no case; the case adopts it after that read.
+	l.CaseID, l.CaseNumber = "", ""
+	if err := p.rdb.Set(ctx, casePrefix+id, `{"caseId":"case-9","caseNumber":"CS0009"}`, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	notes := len(ent.notes)
+	p.finish(ctx, l, "the issue was closed")
+	if len(ent.notes) != notes+1 || !strings.Contains(ent.notes[notes], "SME call alerts ended") {
+		t.Fatalf("the adopting case got no summary: %v", ent.notes[notes:])
+	}
+	if n, _ := p.rdb.Exists(ctx, statePrefix+id, casePrefix+id).Result(); n != 0 {
+		t.Fatal("the schedule or its case link outlived the end")
+	}
+}

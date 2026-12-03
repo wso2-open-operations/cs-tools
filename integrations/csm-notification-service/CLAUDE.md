@@ -209,8 +209,10 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
 - **Each round re-reads the leads** (`stillLeads`): a scheduled lead who is no longer listed (removed,
   left, or no longer an active internal user, which the entity service leaves out) is not called. A
   failed read keeps the scheduled leads, so a missed read never silences a P0 round.
-- **Ending the calls is one MULTI** (schedule, case link, wake entry). If it fails nothing goes and no
-  summary is written; the leased wake entry brings the step back to end it then.
+- **Ending the calls is one Lua step** (`finishScript`): it reads the case link and removes the
+  schedule, the link and the wake entry together, so a case that adopts the schedule up to that
+  moment gets the summary. If it fails nothing goes and no summary is written; the leased wake entry
+  brings the step back to end it then.
   A "nobody is called" outcome marks only its note (`smegi:none:<id>|<case>`), never the schedule's
   `smegi:page:` marker, so a later event that does find a lead still schedules the calls.
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged

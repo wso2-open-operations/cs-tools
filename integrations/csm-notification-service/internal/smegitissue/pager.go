@@ -109,9 +109,6 @@ redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
 redis.call('SET', KEYS[1], '1', 'PX', ARGV[5])
 return 1`)
 
-// claimScript leases a due schedule to this replica: its wake entry moves to
-// now + the lease, only while it is still due, so one replica acts on it and
-// the entry is never removed before the next round is stored.
 // adoptScript writes an adopted case's link only while the schedule exists,
 // in one step: a schedule that ends in between can't leave a link (and a
 // promised summary) behind. 1 adopted, 0 already adopted, -1 no schedule.
@@ -120,6 +117,19 @@ if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
 if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end
 return 0`)
 
+// finishScript ends a schedule: it reads the adopted case's link and removes
+// the schedule, the link and the wake entry in one step, returning the link
+// (nil when none). A case adopting in between is then either in the returned
+// link, so its summary is written, or refused because the schedule is gone.
+var finishScript = redis.NewScript(`
+local link = redis.call('GET', KEYS[2])
+redis.call('DEL', KEYS[1], KEYS[2])
+redis.call('ZREM', KEYS[3], ARGV[1])
+return link`)
+
+// claimScript leases a due schedule to this replica: its wake entry moves to
+// now + the lease, only while it is still due, so one replica acts on it and
+// the entry is never removed before the next round is stored.
 var claimScript = redis.NewScript(`
 local s = redis.call('ZSCORE', KEYS[1], ARGV[1])
 if s and tonumber(s) <= tonumber(ARGV[2]) then
@@ -684,22 +694,21 @@ func errAttrs(err error) []any {
 }
 
 func (p *Pager) finish(ctx context.Context, l ladder, why string) {
-	// step has already applied the adopted case; this read only matters when
-	// it has not, and a failure then leaves the summary in the logs alone.
-	if err := p.withAdoptedCase(ctx, &l); err != nil {
-		slog.WarnContext(ctx, "sme git issue: could not read the adopted case for the summary", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
-	}
-	// The schedule, its case link and its wake entry go together. If that
-	// fails nothing has gone: the wake entry is still leased, so the step
-	// comes back and ends the calls then, and no case can adopt a schedule
-	// whose summary was already written.
-	if _, err := p.rdb.TxPipelined(ctx, func(tx redis.Pipeliner) error {
-		tx.Del(ctx, statePrefix+l.ID, casePrefix+l.ID)
-		tx.ZRem(ctx, wakeKey, l.ID)
-		return nil
-	}); err != nil {
+	// The schedule, its case link and its wake entry go together, and the
+	// link is read in the same step: a case that adopts the schedule up to
+	// that moment gets the summary, and one after it is refused (no schedule).
+	// If the step fails nothing has gone: the wake entry is still leased, so
+	// the step comes back and ends the calls then.
+	raw, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey}, l.ID).Text()
+	if err != nil && !errors.Is(err, redis.Nil) {
 		slog.ErrorContext(ctx, "sme git issue: could not end the calls; tried again when the claim lapses", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
 		return
+	}
+	if l.CaseID == "" && raw != "" {
+		var c caseLink
+		if json.Unmarshal([]byte(raw), &c) == nil {
+			l.CaseID, l.CaseNumber = c.CaseID, c.CaseNumber
+		}
 	}
 	summary := "nobody was called yet"
 	if len(l.Log) > 0 {
