@@ -502,7 +502,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
   decided from the event's copy, not read back. An
   event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
-  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alert.decision`:
+  it is stale. The creation note is short, in the duplicate note's shape (`New alert received.`, the alert, metric and source), not the alert's fields; every alert work note links its alert id to `<CSM_PORTAL_BASE_URL>/operations/alerts/<id>`, plain text when that is unset. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `alert.decision`:
   1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
      the alert (ATTACHED);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);

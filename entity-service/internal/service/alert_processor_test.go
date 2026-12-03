@@ -210,11 +210,13 @@ func (f *fakeIncidentCreator) CreateIncident(_ context.Context, req domain.Creat
 func newTestProcessor(live bool, repo *fakeProcessorRepo, creator *fakeIncidentCreator) *AlertProcessor {
 	p := NewAlertProcessor(repo, creator, AlertProcessorConfig{
 		Live: live, CallerID: testAlertCaller, DefaultServiceID: testAlertDefaultService, MaxIncidentAge: 24 * time.Hour,
-		RelatedIncidentWindow: 2 * time.Minute, WorkNoteRollupInterval: 5 * time.Minute,
+		RelatedIncidentWindow: 2 * time.Minute, WorkNoteRollupInterval: 5 * time.Minute, PortalBaseURL: testPortalBaseURL,
 	})
 	p.now = func() time.Time { return testAlertReceivedOn.Add(time.Minute) }
 	return p
 }
+
+const testPortalBaseURL = "https://csm.example.com/"
 
 func claimedAlert(t *testing.T, id string, a model.Alert) domain.ClaimedAlert {
 	t.Helper()
@@ -248,8 +250,9 @@ func TestAlertProcessor_RaisesAnIncidentAsAlertCoreDoes(t *testing.T) {
 	if req.ContactType == nil || *req.ContactType != "AZURE" {
 		t.Fatalf("contact type = %v, want AZURE", req.ContactType)
 	}
-	if req.WorkNotes == nil || !strings.Contains(*req.WorkNotes, "Incident auto-created from Alert: ALT000000001") || !strings.Contains(*req.WorkNotes, "cpu &lt;b&gt;95%&lt;/b&gt;") {
-		t.Fatalf("work note = %v, want the creation note with the alert escaped", req.WorkNotes)
+	wantNote := "New alert received.<br>Alert: <a href=\"https://csm.example.com/operations/alerts/ALT000000001\">ALT000000001</a><br>Metric: High CPU<br>Source: Azure"
+	if req.WorkNotes == nil || *req.WorkNotes != wantNote {
+		t.Fatalf("work note = %v, want the short creation note %q linking the alert", req.WorkNotes, wantNote)
 	}
 	if o := repo.outcomes["ALT000000001"]; o.Status != domain.AlertStatusProcessed || o.IncidentID != "00000000-0000-4000-8000-0000000000bb" ||
 		o.Decision != domain.AlertDecisionCreated || !o.Noted {
@@ -533,9 +536,8 @@ func TestAlertProcessor_HandleEventDecidesFromTheEventsAlert(t *testing.T) {
 	if err := p.HandleEvent(context.Background(), alertCreatedEvent(t, "ALT000000053")); err != nil {
 		t.Fatalf("HandleEvent = %v, want nil", err)
 	}
-	if len(creator.requests) != 1 || creator.requests[0].WorkNotes == nil || !strings.Contains(*creator.requests[0].WorkNotes, "High CPU") ||
-		!strings.Contains(*creator.requests[0].WorkNotes, "raw_payload") || !strings.Contains(*creator.requests[0].WorkNotes, "cpu &lt;b&gt;95%&lt;/b&gt;") {
-		t.Fatalf("creates = %+v, want one incident raised from the event's alert with its raw payload in the note", creator.requests)
+	if len(creator.requests) != 1 || creator.requests[0].WorkNotes == nil || !strings.Contains(*creator.requests[0].WorkNotes, "Metric: High CPU") {
+		t.Fatalf("creates = %+v, want one incident raised from the event's alert", creator.requests)
 	}
 }
 
@@ -740,19 +742,44 @@ func TestAlertProcessor_FlushWorkNotesWritesEachDueNoteUnderItsFingerprintLock(t
 
 func TestAlertRollupNote(t *testing.T) {
 	single := *pendingSummary(1, 0)
-	if got, want := alertRollupNote(single, firingAlert), "Duplicate alert received.<br>Alert: ALT000000039<br>Metric: High CPU<br>Source: Azure"; got != want {
+	if got, want := alertRollupNote("", single, firingAlert), "Duplicate alert received.<br>Alert: ALT000000039<br>Metric: High CPU<br>Source: Azure"; got != want {
 		t.Errorf("one duplicate = %q, want alert-core's note %q", got, want)
 	}
 	ok := *pendingSummary(0, 1)
-	if got, want := alertRollupNote(ok, model.Alert{}), "OK alert received.<br>Alert: ALT000000039<br>Metric: N/A<br>Source: N/A"; got != want {
+	if got, want := alertRollupNote("", ok, model.Alert{}), "OK alert received.<br>Alert: ALT000000039<br>Metric: N/A<br>Source: N/A"; got != want {
 		t.Errorf("one OK with no fields = %q, want %q", got, want)
 	}
 	many := *pendingSummary(10, 2)
-	got := alertRollupNote(many, model.Alert{MetricName: "<cpu>", Source: "Azure"})
+	got := alertRollupNote("", many, model.Alert{MetricName: "<cpu>", Source: "Azure"})
 	for _, want := range []string{"<b>10 duplicate alerts received.</b>", "<b>2 OK alerts received.</b>", "First: 2026-11-25 08:00:00 UTC",
 		"Last: 2026-11-25 08:01:30 UTC", "Latest alert: ALT000000039", "Metric: &lt;cpu&gt;"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("rolled-up note = %q, want it to contain %q", got, want)
+		}
+	}
+}
+
+func TestAlertRollupNote_LinksTheAlertToItsPortalPage(t *testing.T) {
+	link := `<a href="https://csm.example.com/operations/alerts/ALT000000039">ALT000000039</a>`
+	if got, want := alertRollupNote(testPortalBaseURL, *pendingSummary(1, 0), firingAlert), "Duplicate alert received.<br>Alert: "+link+"<br>Metric: High CPU<br>Source: Azure"; got != want {
+		t.Errorf("one duplicate = %q, want %q", got, want)
+	}
+	if got := alertRollupNote(testPortalBaseURL, *pendingSummary(10, 2), firingAlert); !strings.Contains(got, "Latest alert: "+link) {
+		t.Errorf("rolled-up note = %q, want the latest alert linked", got)
+	}
+}
+
+func TestAlertCreationNote(t *testing.T) {
+	if got, want := alertCreationNote("", "ALT000000001", model.Alert{MetricName: "<cpu>"}, ""), "New alert received.<br>Alert: ALT000000001<br>Metric: &lt;cpu&gt;<br>Source: N/A"; got != want {
+		t.Errorf("without a portal URL = %q, want the id as plain text: %q", got, want)
+	}
+	got := alertCreationNote(testPortalBaseURL, "ALT000000001", firingAlert, "00000000-0000-4000-8000-0000000000aa")
+	if !strings.HasPrefix(got, "New alert received.<br>Alert: <a href=") || !strings.Contains(got, "previous incident was resolved") {
+		t.Errorf("linked creation note = %q, want the short note saying why the parent is linked", got)
+	}
+	for _, unwanted := range []string{"<table", "raw_payload", "95%"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("creation note = %q, want no alert table or raw payload (%q)", got, unwanted)
 		}
 	}
 }

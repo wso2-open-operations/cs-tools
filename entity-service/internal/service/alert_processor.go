@@ -58,6 +58,8 @@ type AlertProcessorConfig struct {
 	WorkNoteRollupInterval time.Duration
 	// Owner names this replica on the claims it takes.
 	Owner string
+	// PortalBaseURL is the CSM portal's address (CSM_PORTAL_BASE_URL); the work notes link each alert id to its page there. Empty leaves the id as text.
+	PortalBaseURL string
 }
 
 // alertProcessorActor is the created_by of the incidents the processor raises.
@@ -334,7 +336,7 @@ func (p *AlertProcessor) noteIfDue(ctx context.Context, tx repository.AlertFinge
 		slog.WarnContext(ctx, "alert processor: the latest alert of a work note cannot be read; noting it without its fields",
 			"alertId", summary.LatestID, "err", err)
 	}
-	note := alertRollupNote(summary, latest)
+	note := alertRollupNote(p.cfg.PortalBaseURL, summary, latest)
 	noteCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: alertProcessorActor})
 	if _, err := p.incidents.UpdateIncident(noteCtx, domain.UpdateIncidentRequest{ID: incidentID, WorkNotes: &note}); err != nil {
 		if !isPermanentNoteError(err) {
@@ -399,7 +401,7 @@ func (p *AlertProcessor) createIncident(ctx context.Context, claimed domain.Clai
 		return "", err
 	}
 	impact, urgency := alertImpactUrgency(level)
-	note := alertCreationNote(claimed.ID, alert, parentID)
+	note := alertCreationNote(p.cfg.PortalBaseURL, claimed.ID, alert, parentID)
 	req := domain.CreateIncidentRequest{
 		CallerID:      p.cfg.CallerID,
 		Category:      alertIncidentCategory(alert.Category),
