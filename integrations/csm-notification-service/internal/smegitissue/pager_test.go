@@ -122,9 +122,17 @@ func TestPager_CallsTheProductLeadAt10_20_30AndEnds(t *testing.T) {
 	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
 		t.Fatal(err)
 	}
-	advance(t, p, clk, 9*time.Minute+30*time.Second)
-	if call.calls != 0 {
-		t.Fatalf("called before 10 min: %d", call.calls)
+	// The cumulative count just before and just after each deadline: each
+	// round is placed at its own time, not all at once.
+	for _, at := range []struct {
+		min   time.Duration
+		calls int
+	}{{9*time.Minute + 30*time.Second, 0}, {10*time.Minute + 30*time.Second, 1}, {19*time.Minute + 30*time.Second, 1},
+		{20*time.Minute + 30*time.Second, 2}, {29*time.Minute + 30*time.Second, 2}, {30*time.Minute + 30*time.Second, 3}} {
+		advance(t, p, clk, at.min)
+		if call.calls != at.calls {
+			t.Fatalf("calls at %v = %d, want %d", at.min, call.calls, at.calls)
+		}
 	}
 	advance(t, p, clk, 31*time.Minute)
 	if call.calls != 3 {
@@ -135,7 +143,7 @@ func TestPager_CallsTheProductLeadAt10_20_30AndEnds(t *testing.T) {
 			t.Fatalf("dialed %v, want only the product lead", d)
 		}
 	}
-	if len(ent.notes) != 2 || !strings.Contains(ent.notes[0], "scheduled") || !strings.Contains(ent.notes[1], "all 3 rounds were called") {
+	if len(ent.notes) != 2 || !strings.Contains(ent.notes[0], "scheduled") || !strings.Contains(ent.notes[1], "all 3 rounds completed") {
 		t.Fatalf("notes = %q", ent.notes)
 	}
 }
@@ -234,8 +242,18 @@ func TestPager_LogChannelCallsNobody(t *testing.T) {
 }
 
 func TestGitHubClient_Check(t *testing.T) {
+	// The fixture changes between checks while the server goroutine reads
+	// it: both sides hold mu.
+	var mu sync.Mutex
 	var assignees, comments string
+	set := func(a, c string) {
+		mu.Lock()
+		defer mu.Unlock()
+		assignees, comments = a, c
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer tkn" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -260,16 +278,15 @@ func TestGitHubClient_Check(t *testing.T) {
 		return st
 	}
 
-	assignees, comments = `[]`, `[{"user":{"login":"sme-person","type":"User"}}]`
+	set(`[]`, `[{"user":{"login":"sme-person","type":"User"}}]`)
 	if check().Taken {
 		t.Fatal("taken with no assignee")
 	}
-	assignees = `[{"login":"sme-person","type":"User"}]`
-	comments = `[{"user":{"login":"filing-bot","type":"User"}},{"user":{"login":"helper[bot]","type":"Bot"}}]`
+	set(`[{"login":"sme-person","type":"User"}]`, `[{"user":{"login":"filing-bot","type":"User"}},{"user":{"login":"helper[bot]","type":"Bot"}}]`)
 	if check().Taken {
 		t.Fatal("taken by the author or a bot")
 	}
-	comments = `[{"user":{"login":"sme-person","type":"User"}}]`
+	set(`[{"login":"sme-person","type":"User"}]`, `[{"user":{"login":"sme-person","type":"User"}}]`)
 	if st := check(); !st.Taken || st.TakenBy != "sme-person" {
 		t.Fatalf("status = %+v, want taken by sme-person", st)
 	}

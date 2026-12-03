@@ -220,7 +220,103 @@ func TestGitHubIssue_UnreadableAdoptedCaseDefersTheRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	advance(t, p, clk, 10*time.Minute+claimLease+time.Minute)
-	if len(ent.dialed) == 0 || ent.dialed[0][0] != "b@example.com" {
+	if len(ent.dialed) == 0 || len(ent.dialed[0]) != 1 || ent.dialed[0][0] != "b@example.com" {
 		t.Fatalf("dialed %v, want the Product B lead once the case can be read", ent.dialed)
+	}
+}
+
+// Scenario: a lead removed (or deactivated, which drops them from the list)
+// after the calls were scheduled is not called in later rounds.
+func TestGitHubIssue_LeadNoLongerOnTheTeamIsNotCalled(t *testing.T) {
+	ent := &fakeEntity{saved: savedJSON}
+	p, _, clk := setupWith(t, ent, &sayingCaller{})
+	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 11*time.Minute)
+	if len(ent.dialed) != 1 {
+		t.Fatalf("round 1 dialed %v", ent.dialed)
+	}
+	ent.saved = strings.Replace(savedJSON, `{"name":"Lead B","email":"b@example.com","products":["Product B"]}`, ``, 1)
+	ent.saved = strings.Replace(ent.saved, `"products":[]},`, `"products":[]}`, 1)
+	advance(t, p, clk, 31*time.Minute)
+	if len(ent.dialed) != 1 {
+		t.Fatalf("dialed %v after the lead left the team", ent.dialed)
+	}
+	if end := lastNote(t, ent); !strings.Contains(end, "none of the leads is a lead any more") {
+		t.Fatalf("end note %q", end)
+	}
+}
+
+// Scenario: the GitHub event scheduled the calls; the team then lost its
+// leads and the case's event finds nobody: the case adopts the running
+// schedule ("already scheduled"), not a "nobody is called" note.
+func TestGitHubIssue_NobodyNowButAScheduleRunsAdoptsIt(t *testing.T) {
+	ent := &fakeEntity{saved: savedJSON}
+	p, _, _ := setupWith(t, ent, &sayingCaller{})
+	ctx := context.Background()
+	if err := p.HandleOpened(ctx, noCaseP0()); err != nil {
+		t.Fatal(err)
+	}
+	ent.saved = `{"teams":[{"key":"integration","name":"Integration","repository":"example-org/integration-repo","products":["Product B"],"leads":[]}],` +
+		`"settings":{"enabled":true,"channel":"call","initialWaitMinutes":10,"intervalMinutes":10,"rounds":3}}`
+	if err := p.HandleOpened(ctx, p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ent.notes) != 1 || !strings.Contains(ent.notes[0], "already scheduled") {
+		t.Fatalf("notes %v", ent.notes)
+	}
+}
+
+// Scenario: the calls ended before the case's event arrived: there is no
+// schedule to adopt, so no link is written and no summary is promised.
+func TestGitHubIssue_NoAdoptionAfterTheCallsEnded(t *testing.T) {
+	ent := &fakeEntity{saved: savedJSON}
+	p, _, _ := setupWith(t, ent, &sayingCaller{})
+	ctx := context.Background()
+	if err := p.HandleOpened(ctx, noCaseP0()); err != nil {
+		t.Fatal(err)
+	}
+	id := ladderID("example-org/integration-repo", 42)
+	if err := p.rdb.Del(ctx, statePrefix+id).Err(); err != nil { // as finish would
+		t.Fatal(err)
+	}
+	if err := p.HandleOpened(ctx, p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := p.rdb.Exists(ctx, casePrefix+id).Result(); n != 0 || len(ent.notes) != 0 {
+		t.Fatalf("link %d, notes %v; want neither", n, ent.notes)
+	}
+}
+
+// adoptDuringCheck adopts a case while the GitHub check runs, as a case
+// event arriving mid-step would.
+type adoptDuringCheck struct {
+	p    *Pager
+	once bool
+}
+
+func (c *adoptDuringCheck) Check(ctx context.Context, _ string, _ int, _ time.Time) (IssueStatus, error) {
+	if !c.once {
+		c.once = true
+		_ = c.p.HandleOpened(ctx, p0("Product B"))
+	}
+	return IssueStatus{}, nil
+}
+
+// Scenario: a case adopted during the round's GitHub check is the one that
+// round calls for (its Product B lead), not the schedule's earlier choice.
+func TestGitHubIssue_CaseAdoptedDuringTheCheckIsUsedThatRound(t *testing.T) {
+	checker := &adoptDuringCheck{}
+	p, ent, _, clk := setup(t, checker)
+	checker.p = p
+	if err := p.HandleOpened(context.Background(), noCaseP0()); err != nil {
+		t.Fatal(err)
+	}
+	clk.t = opened.Add(10 * time.Minute)
+	checker.once = false
+	advance(t, p, clk, 11*time.Minute)
+	if len(ent.dialed) == 0 || strings.Join(ent.dialed[0], ",") != "b@example.com" {
+		t.Fatalf("first round dialed %v, want the adopted case's Product B lead", ent.dialed)
 	}
 }

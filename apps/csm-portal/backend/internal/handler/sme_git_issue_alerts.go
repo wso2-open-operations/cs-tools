@@ -53,6 +53,10 @@ type smeGitIssueAlertsClient interface {
 	PutSMEGitIssueLead(ctx context.Context, teamKey, userID string, body []byte) ([]byte, error)
 	DeleteSMEGitIssueLead(ctx context.Context, teamKey, userID string) error
 	PutSMEGitIssueSettings(ctx context.Context, body []byte) ([]byte, error)
+	CreateSMEGitIssueTeam(ctx context.Context, body []byte) ([]byte, error)
+	PatchSMEGitIssueTeam(ctx context.Context, teamKey string, body []byte) ([]byte, error)
+	PutSMEGitIssueMember(ctx context.Context, teamKey, userID string) ([]byte, error)
+	DeleteSMEGitIssueMember(ctx context.Context, teamKey, userID string) error
 }
 
 // SMEGitIssueAlertsHandler serves /team-schedule/sme-git-issue-alerts: who is
@@ -164,4 +168,90 @@ func (h *SMEGitIssueAlertsHandler) PutSettings(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// CreateTeam handles POST /team-schedule/sme-git-issue-alerts/teams.
+func (h *SMEGitIssueAlertsHandler) CreateTeam(w http.ResponseWriter, r *http.Request) {
+	body, caller, ok := readScheduleBody(w, r)
+	if !ok {
+		return
+	}
+	if !isJSONObject(body) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	result, err := h.entity.CreateSMEGitIssueTeam(r.Context(), body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity CreateSMEGitIssueTeam failed", append([]any{"userID", caller}, smeErrAttrs(err)...)...)
+		mapScheduleRefusalError(w, err, "Failed to add the SME team.")
+		return
+	}
+	writeJSON(w, http.StatusCreated, result)
+}
+
+// PatchTeam handles PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}.
+func (h *SMEGitIssueAlertsHandler) PatchTeam(w http.ResponseWriter, r *http.Request) {
+	if middleware.UserInfoFromContext(r.Context()) == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	teamKey := r.PathValue("teamKey")
+	if !smeTeamKeyRe.MatchString(teamKey) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	body, caller, ok := readScheduleBody(w, r)
+	if !ok {
+		return
+	}
+	if !isJSONObject(body) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	result, err := h.entity.PatchSMEGitIssueTeam(r.Context(), teamKey, body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity PatchSMEGitIssueTeam failed", append([]any{"userID", caller}, smeErrAttrs(err)...)...)
+		mapScheduleRefusalError(w, err, "Failed to change the SME team.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// PutMember handles PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (h *SMEGitIssueAlertsHandler) PutMember(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	teamKey, userID, ok := leadPath(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.entity.PutSMEGitIssueMember(r.Context(), teamKey, userID)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity PutSMEGitIssueMember failed", append([]any{"userID", user.UserID}, smeErrAttrs(err)...)...)
+		mapScheduleRefusalError(w, err, "Failed to add the SME team member.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// DeleteMember handles DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (h *SMEGitIssueAlertsHandler) DeleteMember(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	teamKey, userID, ok := leadPath(w, r)
+	if !ok {
+		return
+	}
+	if err := h.entity.DeleteSMEGitIssueMember(r.Context(), teamKey, userID); err != nil {
+		slog.ErrorContext(r.Context(), "entity DeleteSMEGitIssueMember failed", append([]any{"userID", user.UserID}, smeErrAttrs(err)...)...)
+		mapScheduleRefusalError(w, err, "Failed to remove the SME team member.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

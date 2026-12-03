@@ -16,24 +16,12 @@
  * under the License.
  */
 
-import { useId, useMemo, useState, type ChangeEvent, type JSX } from "react";
+import { useId, useState, type ChangeEvent, type JSX } from "react";
 import type { UseMutationResult } from "@tanstack/react-query";
-import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
-import {
-  useDeleteSmeLead,
-  useGetSmeGitIssueAlerts,
-  usePutSmeLead,
-  usePutSmeSettings,
-  type SmeSettingsChange,
-} from "../api/useSmeGitIssueAlerts";
-import {
-  callTimes,
-  leadsFor,
-  type SmeGitIssueChannel,
-  type SmeGitIssueSettings,
-  type SmeGitIssueTeam,
-} from "../utils/smeGitIssueAlerts";
+import { useGetSmeGitIssueAlerts, usePutSmeSettings, type SmeSettingsChange } from "../api/useSmeGitIssueAlerts";
+import { callTimes, type SmeGitIssueChannel, type SmeGitIssueSettings } from "../utils/smeGitIssueAlerts";
 import ScheduleSkeleton from "./ScheduleSkeleton";
+import SmeTeamsView from "./SmeTeamsView";
 
 type View = "chain" | "settings";
 
@@ -49,7 +37,7 @@ type SettingsDraft = Pick<
  * refused instead of overwritten. Kept in the panel so the edits survive a
  * switch to "Who gets alerts" and back.
  */
-interface SettingsEdit {
+export interface SettingsEdit {
   values: SettingsDraft;
   base: string | undefined;
 }
@@ -68,22 +56,27 @@ function isConflict(err: unknown): boolean {
   return (err as { status?: number } | null)?.status === 409;
 }
 
+/** The SME settings draft with its save and Reload in flight. */
+export interface SmeSettingsState {
+  put: UseMutationResult<SmeGitIssueSettings, Error, SmeSettingsChange>;
+  edit: SettingsEdit | null;
+  setEdit: (e: SettingsEdit | null) => void;
+  reloading: boolean;
+  reload: () => Promise<boolean>;
+}
+
 /**
- * The Alert Settings SME tab: who is called when a P0 Git issue is opened in a
- * product team's repository, from a case or directly on GitHub (each team's
- * SME leads), and the settings of
- * those calls. Only P0 calls, and what stops the calls, are fixed rules, not
- * settings. The entity service decides who may change what.
+ * The SME settings draft, the settings save and a Reload in flight. Call it
+ * ABOVE whatever mounts the panel conditionally (the family tabs), and pass
+ * the result as the panel's `settingsState`, so an unsaved edit and a pending
+ * save survive a switch to CRE or SRE and back.
  */
-export default function SmeGitIssueAlertsPanel(): JSX.Element {
-  const [view, setView] = useState<View>("chain");
-  const q = useGetSmeGitIssueAlerts();
-  // Held here, not in the Settings view, so a save in flight is still known
-  // after switching to "Who gets alerts" and back.
+// A hook, not a component: it must be shared with CasePagingTab, which holds it above the family switch.
+// eslint-disable-next-line react-refresh/only-export-components
+export function useSmeSettingsState(enabled = true): SmeSettingsState {
+  const q = useGetSmeGitIssueAlerts(enabled);
   const put = usePutSmeSettings();
   const [edit, setEdit] = useState<SettingsEdit | null>(null);
-  // A Reload in flight, kept here (like the save) so a view switch can't lose
-  // it: the settings form stays locked until it ends.
   const [reloading, setReloading] = useState(false);
   const reload = async (): Promise<boolean> => {
     setReloading(true);
@@ -96,6 +89,26 @@ export default function SmeGitIssueAlertsPanel(): JSX.Element {
   // Once the saved settings equal the edits (a save landed), the edits are no
   // longer edits: the draft follows the saved row again, with a fresh base.
   if (edit && q.data && sameDraft(edit.values, q.data.settings)) setEdit(null);
+  return { put, edit, setEdit, reloading, reload };
+}
+
+/**
+ * The Alert Settings SME tab: who is called when a P0 Git issue is opened in a
+ * product team's repository, from a case or directly on GitHub (each team's
+ * SME leads), and the settings of
+ * those calls. Only P0 calls, and what stops the calls, are fixed rules, not
+ * settings. The entity service decides who may change what.
+ */
+export default function SmeGitIssueAlertsPanel({
+  settingsState,
+}: {
+  /** The draft and save kept above the family switch; kept here when absent. */
+  settingsState?: SmeSettingsState;
+}): JSX.Element {
+  const [view, setView] = useState<View>("chain");
+  const q = useGetSmeGitIssueAlerts();
+  const own = useSmeSettingsState();
+  const { put, edit, setEdit, reloading, reload } = settingsState ?? own;
 
   return (
     <>
@@ -135,7 +148,7 @@ export default function SmeGitIssueAlertsPanel(): JSX.Element {
             </div>
           ) : null}
           {view === "chain" ? (
-            <WhoGetsAlerts teams={q.data.teams} settings={q.data.settings} canEdit={q.data.canEdit} />
+            <SmeTeamsView teams={q.data.teams} settings={q.data.settings} canEdit={q.data.canEdit} />
           ) : (
             <SmeSettings
               settings={q.data.settings}
@@ -150,354 +163,6 @@ export default function SmeGitIssueAlertsPanel(): JSX.Element {
         </>
       )}
     </>
-  );
-}
-
-function timesLabel(times: number[]): string {
-  if (times.length === 0) return "never";
-  if (times.length === 1) return `${times[0]} min`;
-  return `${times.slice(0, -1).join(", ")} and ${times[times.length - 1]} min`;
-}
-
-interface Gap {
-  severity: "error" | "warning";
-  message: string;
-}
-
-function gapsOf(teams: SmeGitIssueTeam[]): Gap[] {
-  const out: Gap[] = [];
-  for (const t of teams) {
-    const uncovered = t.products.filter((p) => leadsFor(t, p).how === "none");
-    if (t.products.length === 0) {
-      out.push({ severity: "warning", message: `${t.name}: no product is mapped to ${t.repository}.` });
-    } else if (uncovered.length > 0) {
-      out.push({ severity: "error", message: `${t.name}: no SME lead for ${uncovered.join(", ")}.` });
-    }
-    for (const l of t.leads.filter((x) => !x.hasPhone)) {
-      out.push({ severity: "warning", message: `${t.name} lead ${l.name} has no phone number to call.` });
-    }
-  }
-  return out;
-}
-
-function WhoGetsAlerts({
-  teams,
-  settings,
-  canEdit,
-}: {
-  teams: SmeGitIssueTeam[];
-  settings: SmeGitIssueSettings;
-  canEdit: boolean;
-}): JSX.Element {
-  const [teamKey, setTeamKey] = useState("");
-  const shown = teamKey ? teams.filter((t) => t.key === teamKey) : teams;
-  const gaps = useMemo(() => gapsOf(teams), [teams]);
-  const filterId = useId();
-
-  return (
-    <section className="cp-chain" aria-labelledby="sme-h-p0">
-      <h2 id="sme-h-p0">SME P0 Git issue alert chain</h2>
-      <div className="sme-callout">
-        <p>
-          <b>When it calls:</b> a <b>P0</b> Git issue is filed from a case, or opened on GitHub with the P0 label (or
-          given it later) in a team&apos;s repository. The issue&apos;s repository picks the team; the product of an
-          issue filed from a case picks the lead.
-        </p>
-        <p>
-          <b>Who is called:</b> the leads set for that product; else the team&apos;s “All products” leads; else
-          nobody.
-        </p>
-        <p>
-          <b>When:</b> at {timesLabel(callTimes(settings))} after the issue is filed or labelled P0, then it ends. Calls stop once
-          the issue has an assignee and a comment from someone other than the issue&apos;s author, or the issue is
-          closed. This needs the service&apos;s GitHub check to be set up; without it, every round is called.
-        </p>
-        {!settings.enabled ? (
-          <p className="sme-off">Calls for P0 Git issues are switched off in Settings.</p>
-        ) : null}
-      </div>
-
-      <section className={`cp-ready ${gaps.length === 0 ? "ok" : "gap"}`} aria-label="SME P0 alert readiness">
-        <p className="cp-ready-head">
-          <b>SME P0 chain</b> — {gaps.length === 0 ? "✓ every product has a lead" : `⚠ ${gaps.length} gap${gaps.length === 1 ? "" : "s"}`}
-        </p>
-        {gaps.length > 0 ? (
-          <ul className="cp-gaps" aria-label="SME P0 gaps">
-            {gaps.map((g, i) => (
-              <li key={i} className={`cp-gap ${g.severity}`}>
-                <span className="cp-sev">{g.severity === "error" ? "Error" : "Warning"}</span>
-                <span className="cp-msg">{g.message}</span>
-                <span className="cp-fix" />
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </section>
-
-      {teams.length === 0 ? (
-        <div className="offnone">No SME teams are set up for Git issue alerts yet.</div>
-      ) : (
-        <>
-          <div className="sme-toolbar">
-            <label htmlFor={filterId}>
-              Team{" "}
-              <select id={filterId} value={teamKey} onChange={(e) => setTeamKey(e.target.value)}>
-                <option value="">All SME teams</option>
-                {teams.map((t) => (
-                  <option key={t.key} value={t.key}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="cp-mx-wrap">
-            <table className="cp-mx sme-mx">
-              <caption className="cp-vh">SME P0 Git issue alert chain by team</caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="cp-corner">
-                    Team
-                  </th>
-                  {shown.map((t) => {
-                    const missing = t.products.filter((p) => leadsFor(t, p).how === "none").length;
-                    return (
-                      <th key={t.key} scope="col">
-                        <span className="cp-tn">{t.name}</span>
-                        <span className={`sme-colnote ${missing ? "bad" : "ok"}`}>
-                          {missing ? `⚠ ${missing} product${missing === 1 ? "" : "s"} with no lead` : "✓ every product has a lead"}
-                        </span>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">
-                    SME leads
-                    <small>All products, or named products</small>
-                  </th>
-                  {shown.map((t) => (
-                    <td key={t.key}>
-                      <LeadsCell team={t} canEdit={canEdit} />
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <th scope="row">
-                    Who is called
-                    <small>Per product</small>
-                  </th>
-                  {shown.map((t) => (
-                    <td key={t.key}>
-                      <ul className="sme-who">
-                        {t.products.map((p) => {
-                          const r = leadsFor(t, p);
-                          return (
-                            <li key={p}>
-                              <span className="sme-prod">{p} →</span>{" "}
-                              {r.leads.length ? (
-                                <>
-                                  <b>{r.leads.map((l) => l.name).join(", ")}</b>{" "}
-                                  <span className="cp-note">({r.how === "product" ? "product lead" : "all products"})</span>
-                                </>
-                              ) : (
-                                <span className="sme-none">nobody: no lead</span>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <th scope="row">
-                    Repository and products
-                    <small>A Git issue in this repository calls this team</small>
-                  </th>
-                  {shown.map((t) => (
-                    <td key={t.key}>
-                      <div className="sme-repo">{t.repository}</div>
-                      <div className="sme-chips">
-                        {t.products.map((p) => (
-                          <span key={p} className="sme-chip">
-                            {p}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p className="cp-from">
-            SME leads are set here, as CRE Team leads are on the CRE tab. Their phone numbers come from their profiles.
-          </p>
-        </>
-      )}
-    </section>
-  );
-}
-
-function LeadsCell({ team, canEdit }: { team: SmeGitIssueTeam; canEdit: boolean }): JSX.Element {
-  const [adding, setAdding] = useState(false);
-  const remove = useDeleteSmeLead();
-
-  return (
-    <div className="sme-leads">
-      {team.leads.length === 0 ? <div className="cp-note">No SME leads yet</div> : null}
-      <ul aria-label={`${team.name} SME leads`}>
-        {team.leads.map((l) => (
-          <li key={l.userId}>
-            <span className={`sme-dot ${l.hasPhone ? "ok" : "no"}`} title={l.hasPhone ? "Has a phone number" : "No phone number"} />
-            <span className="cp-lname">{l.name || l.email}</span>
-            {l.products.length === 0 ? (
-              <span className="sme-scope all">All products</span>
-            ) : (
-              l.products.map((p) => (
-                <span key={p} className="sme-scope">
-                  {p}
-                </span>
-              ))
-            )}
-            {canEdit ? (
-              <button
-                type="button"
-                className="cp-x"
-                aria-label={`Remove ${l.name || l.email} as an SME lead`}
-                disabled={remove.isPending}
-                onClick={() => remove.mutate({ teamKey: team.key, userId: l.userId })}
-              >
-                ×
-              </button>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {remove.error ? <div className="sme-err" role="alert">{remove.error.message}</div> : null}
-      {canEdit ? (
-        adding ? (
-          <AddLeadForm team={team} onDone={() => setAdding(false)} />
-        ) : (
-          <button type="button" className="btn sm sme-add" onClick={() => setAdding(true)}>
-            + Add SME lead
-          </button>
-        )
-      ) : null}
-    </div>
-  );
-}
-
-function AddLeadForm({ team, onDone }: { team: SmeGitIssueTeam; onDone: () => void }): JSX.Element {
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<{ id: string; name: string } | null>(null);
-  const [allProducts, setAllProducts] = useState(true);
-  const [products, setProducts] = useState<string[]>([]);
-  const search = useSearchInternalUsersByName(query, !picked && query.trim().length >= 2);
-  const put = usePutSmeLead();
-  const base = useId();
-  const taken = new Set(team.leads.map((l) => l.userId));
-  const needsProduct = !allProducts && products.length === 0;
-  const found = (search.data ?? []).filter((u) => u.id && !taken.has(u.id)).slice(0, 8);
-
-  const save = () => {
-    if (!picked || needsProduct) return;
-    put.mutate(
-      { teamKey: team.key, userId: picked.id, products: allProducts ? [] : products },
-      { onSuccess: onDone },
-    );
-  };
-
-  return (
-    <div className="sme-addform" role="group" aria-label={`Add a ${team.name} SME lead`}>
-      {picked ? (
-        <div className="sme-picked">
-          <b>{picked.name}</b>{" "}
-          <button type="button" className="btn ghost sm" onClick={() => setPicked(null)}>
-            Change
-          </button>
-        </div>
-      ) : (
-        <>
-          <label htmlFor={`${base}-q`}>Person</label>
-          <input
-            id={`${base}-q`}
-            type="search"
-            placeholder="Search by name or email"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoComplete="off"
-          />
-          {query.trim().length >= 2 ? (
-            <ul className="sme-results" aria-label="People found">
-              {search.isLoading ? <li className="cp-note">Searching…</li> : null}
-              {search.isError && !search.isFetching ? (
-                <li className="sme-err" role="alert">
-                  Could not search for people. {search.error?.message}{" "}
-                  <button type="button" className="btn ghost sm" onClick={() => void search.refetch()}>
-                    Retry
-                  </button>
-                </li>
-              ) : null}
-              {found.map((u) => {
-                  const name = [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "";
-                  return (
-                    <li key={u.id}>
-                      <button type="button" className="sme-result" onClick={() => setPicked({ id: u.id as string, name })}>
-                        <span>{name}</span>
-                        <span className="cp-note">{u.email}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              {search.data && found.length === 0 ? (
-                <li className="cp-note">
-                  {search.data.length === 0 ? "Nobody found" : "Nobody found who is not already a lead"}
-                </li>
-              ) : null}
-            </ul>
-          ) : null}
-        </>
-      )}
-      <fieldset className="sme-scopefield">
-        <legend>Called for</legend>
-        <label>
-          <input type="radio" name={`${base}-scope`} checked={allProducts} onChange={() => setAllProducts(true)} /> All
-          products
-        </label>
-        <label>
-          <input type="radio" name={`${base}-scope`} checked={!allProducts} onChange={() => setAllProducts(false)} /> Only
-          these products:
-        </label>
-        <div className="sme-prodpick">
-          {team.products.map((p) => (
-            <label key={p}>
-              <input
-                type="checkbox"
-                disabled={allProducts}
-                checked={!allProducts && products.includes(p)}
-                onChange={(e) =>
-                  setProducts((cur) => (e.target.checked ? [...cur, p] : cur.filter((x) => x !== p)))
-                }
-              />{" "}
-              {p}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      {put.error ? <div className="sme-err" role="alert">{put.error.message}</div> : null}
-      <div className="sme-acts">
-        <button type="button" className="btn sm primary" disabled={!picked || needsProduct || put.isPending} onClick={save}>
-          {put.isPending ? "Adding…" : "Add lead"}
-        </button>
-        <button type="button" className="btn sm" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </div>
   );
 }
 

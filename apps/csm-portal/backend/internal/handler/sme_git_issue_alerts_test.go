@@ -48,6 +48,24 @@ func (f *fakeSMEClient) DeleteSMEGitIssueLead(_ context.Context, team, user stri
 	f.calls = append(f.calls, "delete "+team+" "+user)
 	return f.err
 }
+func (f *fakeSMEClient) CreateSMEGitIssueTeam(_ context.Context, body []byte) ([]byte, error) {
+	f.calls = append(f.calls, "create")
+	f.putBody = string(body)
+	return []byte(`{"key":"choreo"}`), f.err
+}
+func (f *fakeSMEClient) PatchSMEGitIssueTeam(_ context.Context, team string, body []byte) ([]byte, error) {
+	f.calls = append(f.calls, "patch "+team)
+	f.putBody = string(body)
+	return []byte(`{"key":"` + team + `"}`), f.err
+}
+func (f *fakeSMEClient) PutSMEGitIssueMember(_ context.Context, team, user string) ([]byte, error) {
+	f.calls = append(f.calls, "member "+team+" "+user)
+	return []byte(`{"key":"` + team + `"}`), f.err
+}
+func (f *fakeSMEClient) DeleteSMEGitIssueMember(_ context.Context, team, user string) error {
+	f.calls = append(f.calls, "unmember "+team+" "+user)
+	return f.err
+}
 func (f *fakeSMEClient) PutSMEGitIssueSettings(_ context.Context, body []byte) ([]byte, error) {
 	f.calls = append(f.calls, "settings")
 	return body, f.err
@@ -126,6 +144,10 @@ func TestSMEGitIssueAlerts_AnonymousIs401BeforeThePath(t *testing.T) {
 		"put lead": func(w http.ResponseWriter) { h.PutLead(w, anon(http.MethodPut)) },
 		"delete":   func(w http.ResponseWriter) { h.DeleteLead(w, anon(http.MethodDelete)) },
 		"settings": func(w http.ResponseWriter) { h.PutSettings(w, anon(http.MethodPut)) },
+		"create":   func(w http.ResponseWriter) { h.CreateTeam(w, anon(http.MethodPost)) },
+		"patch":    func(w http.ResponseWriter) { h.PatchTeam(w, anon(http.MethodPatch)) },
+		"member":   func(w http.ResponseWriter) { h.PutMember(w, anon(http.MethodPut)) },
+		"unmember": func(w http.ResponseWriter) { h.DeleteMember(w, anon(http.MethodDelete)) },
 	} {
 		w := httptest.NewRecorder()
 		call(w)
@@ -153,6 +175,76 @@ func TestSMEGitIssueAlerts_StaleSettingsSaveIs409(t *testing.T) {
 	}
 }
 
+// Scenario: the team and member routes forward to entity-service: a new team
+// is a 201 with the body forwarded unchanged; a rename is forwarded under its
+// key; a member is put on and taken off.
+func TestSMEGitIssueAlerts_TeamsAndMembersPassThrough(t *testing.T) {
+	c := &fakeSMEClient{}
+	h := NewSMEGitIssueAlertsHandler(c)
+	w := httptest.NewRecorder()
+	h.CreateTeam(w, smeRequest(http.MethodPost, "/x", `{"name":"Choreo","key":"choreo","repository":"example-org/choreo"}`, "", ""))
+	if w.Code != http.StatusCreated || c.putBody != `{"name":"Choreo","key":"choreo","repository":"example-org/choreo"}` {
+		t.Fatalf("create: %d, forwarded %q", w.Code, c.putBody)
+	}
+	w = httptest.NewRecorder()
+	h.PatchTeam(w, smeRequest(http.MethodPatch, "/x", `{"name":"Choreo SME"}`, "choreo", ""))
+	if w.Code != http.StatusOK || c.calls[len(c.calls)-1] != "patch choreo" {
+		t.Fatalf("patch: %d, calls %v", w.Code, c.calls)
+	}
+	w = httptest.NewRecorder()
+	h.PutMember(w, smeRequest(http.MethodPut, "/x", "", "choreo", smeUser))
+	if w.Code != http.StatusOK || c.calls[len(c.calls)-1] != "member choreo "+smeUser {
+		t.Fatalf("member: %d, calls %v", w.Code, c.calls)
+	}
+	w = httptest.NewRecorder()
+	h.DeleteMember(w, smeRequest(http.MethodDelete, "/x", "", "choreo", smeUser))
+	if w.Code != http.StatusNoContent || c.calls[len(c.calls)-1] != "unmember choreo "+smeUser {
+		t.Fatalf("unmember: %d, calls %v", w.Code, c.calls)
+	}
+}
+
+// Scenario: a bad team key or user id on the team and member routes is a 400
+// and entity-service is not called.
+func TestSMEGitIssueAlerts_TeamsAndMembersRefuseBadPaths(t *testing.T) {
+	c := &fakeSMEClient{}
+	h := NewSMEGitIssueAlertsHandler(c)
+	for name, call := range map[string]func(http.ResponseWriter){
+		"patch bad key":  func(w http.ResponseWriter) { h.PatchTeam(w, smeRequest(http.MethodPatch, "/x", `{}`, "../teams", "")) },
+		"member bad key": func(w http.ResponseWriter) { h.PutMember(w, smeRequest(http.MethodPut, "/x", "", "Choreo", smeUser)) },
+		"member bad id": func(w http.ResponseWriter) {
+			h.DeleteMember(w, smeRequest(http.MethodDelete, "/x", "", "choreo", "nope"))
+		},
+	} {
+		w := httptest.NewRecorder()
+		call(w)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", name, w.Code)
+		}
+	}
+	if len(c.calls) != 0 {
+		t.Fatalf("called entity-service: %v", c.calls)
+	}
+}
+
+// Scenario: entity-service's reasons reach the tab: a key or repository
+// already used (409), and a lead who cannot be taken off the team (409).
+func TestSMEGitIssueAlerts_TeamAndMemberRefusalsKeepTheReason(t *testing.T) {
+	c := &fakeSMEClient{err: &apierror.Error{StatusCode: http.StatusConflict,
+		Body: `{"message":"The repository example-org/choreo is already used by another team"}`}}
+	w := httptest.NewRecorder()
+	NewSMEGitIssueAlertsHandler(c).CreateTeam(w, smeRequest(http.MethodPost, "/x", `{}`, "", ""))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "already used by another team") {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	c.err = &apierror.Error{StatusCode: http.StatusConflict,
+		Body: `{"message":"That person is an SME lead of this team: remove them as a lead first."}`}
+	w = httptest.NewRecorder()
+	NewSMEGitIssueAlertsHandler(c).DeleteMember(w, smeRequest(http.MethodDelete, "/x", "", "choreo", smeUser))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "remove them as a lead first") {
+		t.Fatalf("unmember: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // Scenario: an entity-service refusal is logged by its status, never its
 // body: a stale settings save's 409 names who saved last, and that email must
 // not reach the logs (the editor still gets the message).
@@ -174,6 +266,16 @@ func TestSMEGitIssueAlerts_LogsTheStatusNotTheBody(t *testing.T) {
 		},
 		"delete": func(w http.ResponseWriter) {
 			h.DeleteLead(w, smeRequest(http.MethodDelete, "/x", "", "integration", smeUser))
+		},
+		"create": func(w http.ResponseWriter) { h.CreateTeam(w, smeRequest(http.MethodPost, "/x", `{}`, "", "")) },
+		"patch": func(w http.ResponseWriter) {
+			h.PatchTeam(w, smeRequest(http.MethodPatch, "/x", `{}`, "integration", ""))
+		},
+		"member": func(w http.ResponseWriter) {
+			h.PutMember(w, smeRequest(http.MethodPut, "/x", "", "integration", smeUser))
+		},
+		"unmember": func(w http.ResponseWriter) {
+			h.DeleteMember(w, smeRequest(http.MethodDelete, "/x", "", "integration", smeUser))
 		},
 	} {
 		buf.Reset()
@@ -200,8 +302,13 @@ func TestSMEGitIssueAlerts_RefusesNonObjectBodies(t *testing.T) {
 		h.PutSettings(w, smeRequest(http.MethodPut, "/x", body, "", ""))
 		w2 := httptest.NewRecorder()
 		h.PutLead(w2, smeRequest(http.MethodPut, "/x", body, "integration", smeUser))
-		if w.Code != http.StatusBadRequest || w2.Code != http.StatusBadRequest || len(c.calls) != 0 {
-			t.Fatalf("body %s: settings %d, lead %d, calls %v", body, w.Code, w2.Code, c.calls)
+		w3 := httptest.NewRecorder()
+		h.CreateTeam(w3, smeRequest(http.MethodPost, "/x", body, "", ""))
+		w4 := httptest.NewRecorder()
+		h.PatchTeam(w4, smeRequest(http.MethodPatch, "/x", body, "integration", ""))
+		if w.Code != http.StatusBadRequest || w2.Code != http.StatusBadRequest || w3.Code != http.StatusBadRequest ||
+			w4.Code != http.StatusBadRequest || len(c.calls) != 0 {
+			t.Fatalf("body %s: settings %d, lead %d, create %d, patch %d, calls %v", body, w.Code, w2.Code, w3.Code, w4.Code, c.calls)
 		}
 	}
 	c := &fakeSMEClient{}

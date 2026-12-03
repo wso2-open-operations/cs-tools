@@ -40,7 +40,7 @@ import PagingReadinessStrip, {
   type PhoneGapAction,
 } from "./PagingReadinessStrip";
 import { CALLING_LABEL } from "./PhoneChip";
-import SmeGitIssueAlertsPanel from "./SmeGitIssueAlertsPanel";
+import SmeGitIssueAlertsPanel, { useSmeSettingsState } from "./SmeGitIssueAlertsPanel";
 import { usePagingPhoneControls } from "./usePagingPhoneControls";
 
 /** The readiness gaps that are about one person's number. */
@@ -206,6 +206,9 @@ function AlertTabs({
     writeView(next);
   };
   const readiness = useGetPagingReadiness(PAGING_READINESS_DAYS);
+  // The SME settings draft and its save live here, above the family switch,
+  // so switching to CRE or SRE does not drop an unsaved edit or a save in flight.
+  const smeSettings = useSmeSettingsState(family === "SME");
   const settingsFamily: SettingsFamily | undefined = family === "SME" ? undefined : family;
   const hasSettings = settingsFamily !== undefined && mayManageFamily(settingsFamily, roomLadders);
   const hasChains =
@@ -296,7 +299,7 @@ function AlertTabs({
         </div>
       ) : null}
       {family === "SME" ? (
-        <SmeGitIssueAlertsPanel />
+        <SmeGitIssueAlertsPanel settingsState={smeSettings} />
       ) : shown === "settings" && settingsFamily ? (
         <CaseAlertSettings
           key={settingsFamily}

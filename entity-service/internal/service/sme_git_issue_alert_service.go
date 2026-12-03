@@ -35,6 +35,14 @@ type SMEGitIssueAlertService interface {
 	SetLead(ctx context.Context, teamKey, userID string, req domain.SetSMEGitIssueLeadRequest) (domain.SMEGitIssueTeam, error)
 	RemoveLead(ctx context.Context, teamKey, userID string) error
 	UpdateSettings(ctx context.Context, req domain.UpdateSMEGitIssueSettingsRequest) (domain.SMEGitIssueSettings, error)
+	// CreateTeam adds a product SME team owning a repository.
+	CreateTeam(ctx context.Context, req domain.CreateSMEGitIssueTeamRequest) (domain.SMEGitIssueTeam, error)
+	// UpdateTeam renames a team or re-points its repository.
+	UpdateTeam(ctx context.Context, teamKey string, req domain.UpdateSMEGitIssueTeamRequest) (domain.SMEGitIssueTeam, error)
+	// AddMember puts a person on a team; only a member can be made its lead.
+	AddMember(ctx context.Context, teamKey, userID string) (domain.SMEGitIssueTeam, error)
+	// RemoveMember takes a person off a team; a lead must be removed as a lead first.
+	RemoveMember(ctx context.Context, teamKey, userID string) error
 }
 
 // smeCallerAuthority is the one read of the paging chain repository this
@@ -135,6 +143,10 @@ func (s *smeGitIssueAlertService) SetLead(ctx context.Context, teamKey, userID s
 	if err != nil {
 		return domain.SMEGitIssueTeam{}, err
 	}
+	if !isSMEMember(team, userID) {
+		return domain.SMEGitIssueTeam{}, &apierror.ConflictError{Code: "sme_lead_not_member",
+			Msg: "Only a member of the team can be its SME lead: add them to the team's members first."}
+	}
 	products, err := canonicalSMEProducts(team.Products, req.Products)
 	if err != nil {
 		return domain.SMEGitIssueTeam{}, err
@@ -168,7 +180,9 @@ func canonicalSMEProducts(teamProducts, requested []string) ([]string, error) {
 	for _, p := range requested {
 		k := strings.ToLower(strings.TrimSpace(p))
 		if k == "" {
-			continue
+			// A blank entry is a mistake, not "all products": dropping it
+			// could leave the list empty and widen the lead's scope.
+			return nil, &apierror.ValidationError{Msg: "a product name is blank; leave products empty for all products"}
 		}
 		name, ok := known[k]
 		if !ok {

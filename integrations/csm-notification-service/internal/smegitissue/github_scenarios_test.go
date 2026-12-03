@@ -46,9 +46,11 @@ type fakeGitHub struct {
 func (f *fakeGitHub) start(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The whole request holds the lock: tests change the fixture between
+		// requests (setComments) and read what was asked (got) under it too.
 		f.mu.Lock()
+		defer f.mu.Unlock()
 		f.paths, f.queries, f.auth = append(f.paths, r.URL.Path), append(f.queries, r.URL.RawQuery), append(f.auth, r.Header.Get("Authorization"))
-		f.mu.Unlock()
 		if f.status != 0 {
 			w.WriteHeader(f.status)
 			fmt.Fprint(w, `{"message":"secret issue title"}`)
@@ -76,6 +78,22 @@ func (f *fakeGitHub) start(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// requests is what the server was asked, copied under its lock.
+type requests struct{ paths, queries, auth []string }
+
+func (f *fakeGitHub) got() requests {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return requests{append([]string(nil), f.paths...), append([]string(nil), f.queries...), append([]string(nil), f.auth...)}
+}
+
+// setComments changes the comments a running server answers, under its lock.
+func (f *fakeGitHub) setComments(c string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.comments = c
+}
+
 func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{state: "open", author: "Filing-Bot", assignees: `[]`, comments: `[]`}
 }
@@ -88,8 +106,8 @@ func TestGitHubScenario_ClosedIssue(t *testing.T) {
 	if err != nil || !st.Closed || st.Taken {
 		t.Fatalf("status %+v, %v", st, err)
 	}
-	if len(gh.paths) != 1 {
-		t.Fatalf("requests %v, want only the issue", gh.paths)
+	if len(gh.got().paths) != 1 {
+		t.Fatalf("requests %v, want only the issue", gh.got().paths)
 	}
 }
 
@@ -111,8 +129,8 @@ func TestGitHubScenario_CommentsSinceTheIssueWasOpened(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "page=1&per_page=100&since=" + strings.ReplaceAll(opened.Format(time.RFC3339), ":", "%3A")
-	if len(gh.queries) != 2 || gh.queries[1] != want || gh.paths[1] != "/repos/example-org/integration-repo/issues/42/comments" {
-		t.Fatalf("comment request %v ? %v, want ?%s", gh.paths, gh.queries, want)
+	if len(gh.got().queries) != 2 || gh.got().queries[1] != want || gh.got().paths[1] != "/repos/example-org/integration-repo/issues/42/comments" {
+		t.Fatalf("comment request %v ? %v, want ?%s", gh.got().paths, gh.got().queries, want)
 	}
 }
 
@@ -132,7 +150,7 @@ func TestGitHubScenario_WhoseCommentCounts(t *testing.T) {
 		"a person":           {`{"login":"sme-person","type":"User"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			gh.comments = `[{"user":` + tc.comment + `}]`
+			gh.setComments(`[{"user":` + tc.comment + `}]`)
 			st, err := g.Check(context.Background(), "example-org/integration-repo", 42, opened)
 			if err != nil || st.Taken != tc.taken {
 				t.Fatalf("status %+v, %v; want taken=%v", st, err, tc.taken)
@@ -155,8 +173,8 @@ func TestGitHubScenario_RefusalDoesNotEchoTheBody(t *testing.T) {
 // Scenario: a repository that is not owner/repo is an error, not a request.
 func TestGitHubScenario_BadRepository(t *testing.T) {
 	gh := newFakeGitHub()
-	if _, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "integration-repo", 42, opened); err == nil || len(gh.paths) != 0 {
-		t.Fatalf("err %v, requests %v", err, gh.paths)
+	if _, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "integration-repo", 42, opened); err == nil || len(gh.got().paths) != 0 {
+		t.Fatalf("err %v, requests %v", err, gh.got().paths)
 	}
 }
 
@@ -166,8 +184,8 @@ func TestGitHubScenario_NoTokenNoHeader(t *testing.T) {
 	if _, err := NewGitHubClient(gh.start(t).URL, "").Check(context.Background(), "example-org/integration-repo", 42, opened); err != nil {
 		t.Fatal(err)
 	}
-	if gh.auth[0] != "" {
-		t.Fatalf("Authorization = %q, want none", gh.auth[0])
+	if gh.got().auth[0] != "" {
+		t.Fatalf("Authorization = %q, want none", gh.got().auth[0])
 	}
 }
 
@@ -198,8 +216,8 @@ func TestGitHubScenario_TakenOnTheSecondCommentPage(t *testing.T) {
 		t.Fatalf("status %+v, %v", st, err)
 	}
 	since := "since=" + strings.ReplaceAll(opened.Format(time.RFC3339), ":", "%3A")
-	if len(gh.queries) != 3 || gh.queries[1] != "page=1&per_page=100&"+since || gh.queries[2] != "page=2&per_page=100&"+since {
-		t.Fatalf("queries %v", gh.queries)
+	if len(gh.got().queries) != 3 || gh.got().queries[1] != "page=1&per_page=100&"+since || gh.got().queries[2] != "page=2&per_page=100&"+since {
+		t.Fatalf("queries %v", gh.got().queries)
 	}
 }
 
@@ -209,8 +227,8 @@ func TestGitHubScenario_StopsAtAShortPage(t *testing.T) {
 	gh.assignees = `[{"login":"sme-person","type":"User"}]`
 	gh.pages = []string{`[{"user":{"login":"ci[bot]","type":"Bot"}}]`, `[{"user":{"login":"sme-person","type":"User"}}]`}
 	st, err := NewGitHubClient(gh.start(t).URL, "tkn").Check(context.Background(), "example-org/integration-repo", 42, opened)
-	if err != nil || st.Taken || len(gh.queries) != 2 {
-		t.Fatalf("status %+v, %v, queries %v", st, err, gh.queries)
+	if err != nil || st.Taken || len(gh.got().queries) != 2 {
+		t.Fatalf("status %+v, %v, queries %v", st, err, gh.got().queries)
 	}
 }
 
@@ -226,7 +244,7 @@ func TestGitHubScenario_CommentsFromTheIssuesCreation(t *testing.T) {
 	if err != nil || !st.Taken {
 		t.Fatalf("status %+v, %v", st, err)
 	}
-	if want := "since=2026-11-30T08%3A00%3A00Z"; !strings.Contains(gh.queries[1], want) {
-		t.Fatalf("comment query %q, want %s (the issue's creation, not the schedule)", gh.queries[1], want)
+	if want := "since=2026-11-30T08%3A00%3A00Z"; !strings.Contains(gh.got().queries[1], want) {
+		t.Fatalf("comment query %q, want %s (the issue's creation, not the schedule)", gh.got().queries[1], want)
 	}
 }

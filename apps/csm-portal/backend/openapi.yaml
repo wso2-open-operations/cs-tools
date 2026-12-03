@@ -16256,7 +16256,8 @@ paths:
       description: >
         The entity service's payload, forwarded unchanged: `teams[]` (`key`, `name`, `repository`,
         `products[]`, `leads[]` of `{userId, name, email, products[], hasPhone}`, where an empty
-        `products` means all of the team's products), `settings` (`enabled`, `channel`
+        `products` means all of the team's products, and `members[]` of `{userId, name, email, hasPhone}`:
+        the people who may be made a lead), `settings` (`enabled`, `channel`
         call|both|log, `initialWaitMinutes`, `intervalMinutes`, `rounds`, `updatedOn`, `updatedBy`)
         and `canEdit` (an SME rota admin, the CS head or a portal admin). Internal staff only.
       responses:
@@ -16293,6 +16294,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The entity service is unavailable (it answered 502, 503 or 504, or could not be reached).
           content:
             application/json:
               schema:
@@ -16426,6 +16433,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The person is not a member of the team; the entity service's message says to add them first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "413":
           description: The request body is larger than 1 MiB.
           content:
@@ -16464,6 +16477,229 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: The person is not an SME lead of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/teams:
+    post:
+      summary: Add a product SME team and the repository whose P0 Git issues call it.
+      operationId: createSMEGitIssueTeam
+      description: >
+        Creates a team of type `sme-<key>` owning `repository` (owner/repo); its products come from the
+        product repo mapping. An SME rota admin, the CS head or a portal admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, key, repository]
+              properties:
+                name: {type: string, maxLength: 255}
+                key: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "201":
+          description: The new team, with no members or leads yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A blank name, a bad key or a repository that is not owner/repo; the entity service's reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not an SME rota admin, the CS head or a portal admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The key or the repository is already used by another team; the reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    patch:
+      summary: Rename a product SME team, re-point its repository, or both.
+      operationId: patchSMEGitIssueTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string, maxLength: 255}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "200":
+          description: The team as it now is.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad team key, nothing to change, a blank name or a bad repository.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No such SME team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Another team owns the repository; the reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+      - name: userId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      summary: Put a person on a product SME team (a repeat changes nothing).
+      operationId: putSMEGitIssueMember
+      responses:
+        "200":
+          description: The team with its members.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad team key or user id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: Take a person off a product SME team.
+      operationId: deleteSMEGitIssueMember
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          description: Bad team key or user id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: The person is not a member of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: "The person is a lead of this team: remove them as a lead first (the reason is shown)."
           content:
             application/json:
               schema:

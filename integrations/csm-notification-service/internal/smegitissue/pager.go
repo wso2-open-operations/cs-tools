@@ -109,6 +109,24 @@ redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
 redis.call('SET', KEYS[1], '1', 'PX', ARGV[5])
 return 1`)
 
+// adoptScript writes an adopted case's link only while the schedule exists,
+// in one step: a schedule that ends in between can't leave a link (and a
+// promised summary) behind. 1 adopted, 0 already adopted, -1 no schedule.
+var adoptScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
+if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end
+return 0`)
+
+// finishScript ends a schedule: it reads the adopted case's link and removes
+// the schedule, the link and the wake entry in one step, returning the link
+// (nil when none). A case adopting in between is then either in the returned
+// link, so its summary is written, or refused because the schedule is gone.
+var finishScript = redis.NewScript(`
+local link = redis.call('GET', KEYS[2])
+redis.call('DEL', KEYS[1], KEYS[2])
+redis.call('ZREM', KEYS[3], ARGV[1])
+return link`)
+
 // claimScript leases a due schedule to this replica: its wake entry moves to
 // now + the lease, only while it is still due, so one replica acts on it and
 // the entry is never removed before the next round is stored.
@@ -247,6 +265,18 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		l.Leads = leadsFor(ev.ProductName, all, prods)
 	}
 	if !found || len(l.Leads) == 0 {
+		// Calls already scheduled for this issue (from its GitHub event) go
+		// on with their own leads: the case is adopted, not told nobody is
+		// called.
+		if ev.CaseID != "" {
+			n, err := p.rdb.Exists(ctx, statePrefix+id).Result()
+			if err != nil {
+				return fmt.Errorf("sme git issue: look for a schedule: %w", err)
+			}
+			if n > 0 {
+				return p.adoptCase(ctx, id, ev, nil)
+			}
+		}
 		// Nobody to call: the note is written once per issue and case.
 		first, err := p.rdb.SetNX(ctx, nonePrefix+id+"|"+ev.CaseID, "1", pageTTL).Result()
 		if err != nil {
@@ -371,11 +401,12 @@ func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIs
 	if err != nil {
 		return err
 	}
-	first, err := p.rdb.SetNX(ctx, casePrefix+id, raw, stateTTL).Result()
+	adopted, err := adoptScript.Run(ctx, p.rdb, []string{statePrefix + id, casePrefix + id}, raw, stateTTL.Milliseconds()).Int()
 	if err != nil {
 		return fmt.Errorf("sme git issue: adopt the case: %w", err)
 	}
-	if !first {
+	if adopted != 1 {
+		// Already adopted, or the schedule ended meanwhile: nothing to promise.
 		return nil
 	}
 	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for P0 Git issue %s, seen on GitHub: %s lead(s) %s, at %s after it was seen (%s). The summary will be written here when they end.",
@@ -505,7 +536,7 @@ func (p *Pager) step(ctx context.Context, id string) {
 	}
 	if l.Round >= len(l.Times) {
 		// The last round was placed but its end was not stored.
-		p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
+		p.finish(ctx, l, fmt.Sprintf("all %d rounds completed and nobody took the issue", len(l.Times)))
 		return
 	}
 	if p.github != nil {
@@ -519,6 +550,12 @@ func (p *Pager) step(ctx context.Context, id string) {
 			return
 		case st.Taken:
 			p.finish(ctx, l, "the issue was taken on GitHub (assigned, and commented on by "+st.TakenBy+")")
+			return
+		}
+		// A case may have been adopted while GitHub was being checked: its
+		// leads are the ones this round calls.
+		if err := p.withAdoptedCase(ctx, &l); err != nil {
+			slog.ErrorContext(ctx, "sme git issue: could not read the adopted case; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
 			return
 		}
 	}
@@ -536,7 +573,7 @@ func (p *Pager) step(ctx context.Context, id string) {
 		l.Log = append(l.Log, p.callRound(ctx, l))
 		l.Round = round
 		if l.Round >= len(l.Times) {
-			p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
+			p.finish(ctx, l, fmt.Sprintf("all %d rounds completed and nobody took the issue", len(l.Times)))
 			return
 		}
 	}
@@ -548,6 +585,10 @@ func (p *Pager) step(ctx context.Context, id string) {
 // callRound rings the leads for the round after l.Round and returns its log line.
 func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	round := l.Round + 1
+	l.Leads = p.stillLeads(ctx, l)
+	if len(l.Leads) == 0 {
+		return fmt.Sprintf("round %d: none of the leads is a lead any more; nobody called", round)
+	}
 	emails := make([]string, 0, len(l.Leads))
 	for _, x := range l.Leads {
 		emails = append(emails, x.Email)
@@ -590,6 +631,42 @@ func (p *Pager) callRound(ctx context.Context, l ladder) string {
 		round, p.now().UTC().Format("15:04 UTC"), called, verb, missing, failed)
 }
 
+// stillLeads keeps the schedule's leads who are leads of the team now: one
+// who left, became external, or was removed as a lead is not called again.
+// The saved list is the entity service's, which lists only active internal
+// leads. If it can't be read, the schedule's own leads are kept: a missed
+// read must not silence a P0 round.
+func (p *Pager) stillLeads(ctx context.Context, l ladder) []lead {
+	raw, err := p.entity.SMEGitIssueAlerts(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "sme git issue: could not re-read the leads; calling the scheduled ones", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
+		return l.Leads
+	}
+	var saved savedAlerts
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return l.Leads
+	}
+	current := map[string]bool{}
+	for _, t := range saved.Teams {
+		if !strings.EqualFold(t.Repository, l.Repository) {
+			continue
+		}
+		for _, x := range t.Leads {
+			current[strings.ToLower(strings.TrimSpace(x.Email))] = true
+		}
+	}
+	kept := make([]lead, 0, len(l.Leads))
+	for _, x := range l.Leads {
+		if current[x.Email] {
+			kept = append(kept, x)
+		}
+	}
+	if dropped := len(l.Leads) - len(kept); dropped > 0 {
+		slog.InfoContext(ctx, "sme git issue: leads no longer on the team are not called", "ladder", l.ID, "dropped", dropped)
+	}
+	return kept
+}
+
 // errAttrs describes a failure for a log line without its text: an upstream
 // error's text can carry a lead's email (the number lookup's query), a
 // rejected phone number (Twilio's answer) or a response body, so only its
@@ -617,13 +694,22 @@ func errAttrs(err error) []any {
 }
 
 func (p *Pager) finish(ctx context.Context, l ladder, why string) {
-	// step has already applied the adopted case; this read only matters when
-	// it has not, and a failure then leaves the summary in the logs alone.
-	if err := p.withAdoptedCase(ctx, &l); err != nil {
-		slog.WarnContext(ctx, "sme git issue: could not read the adopted case for the summary", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
+	// The schedule, its case link and its wake entry go together, and the
+	// link is read in the same step: a case that adopts the schedule up to
+	// that moment gets the summary, and one after it is refused (no schedule).
+	// If the step fails nothing has gone: the wake entry is still leased, so
+	// the step comes back and ends the calls then.
+	raw, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey}, l.ID).Text()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		slog.ErrorContext(ctx, "sme git issue: could not end the calls; tried again when the claim lapses", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
+		return
 	}
-	_ = p.rdb.Del(ctx, statePrefix+l.ID, casePrefix+l.ID).Err()
-	_ = p.rdb.ZRem(ctx, wakeKey, l.ID).Err()
+	if l.CaseID == "" && raw != "" {
+		var c caseLink
+		if json.Unmarshal([]byte(raw), &c) == nil {
+			l.CaseID, l.CaseNumber = c.CaseID, c.CaseNumber
+		}
+	}
 	summary := "nobody was called yet"
 	if len(l.Log) > 0 {
 		summary = strings.Join(l.Log, "; ")

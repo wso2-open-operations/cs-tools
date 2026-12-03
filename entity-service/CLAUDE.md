@@ -134,6 +134,17 @@ Two choices to keep:
   options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
   never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
   A new reader of SME teams by type must leave them out the same way.
+- **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
+  by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
+  one of these teams must not appear in any of them. A lead must be a member, and the database holds
+  it: `sme_git_issue_lead (team_id, user_id)` references the member row (0313), so a racing lead
+  write and member delete can't both commit (the delete answers "is a lead", the lead write "not a
+  member"). Re-pointing a team's repository is refused (409 `sme_team_scoped_leads`) while a lead is
+  called for a product the new repository has not got; a lead write takes the same team-row lock and
+  re-checks its products against the current repository (409 `sme_team_repository_changed`), so the
+  two can't race past each other. A blank product entry is a 400, never "all
+  products". The SME writes refuse a body that is not a JSON object (`decodeSMEObject`): `null`
+  decodes into an empty request, which for a lead would mean all products.
 - **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**
   csm-notification-service decodes the saved ladder values strictly, so a key it does not know
   yet would make it refuse every saved setting, CRE and SRE included.
