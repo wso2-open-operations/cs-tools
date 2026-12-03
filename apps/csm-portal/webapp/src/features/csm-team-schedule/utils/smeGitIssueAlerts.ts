@@ -94,6 +94,8 @@ export function productReach(team: SmeGitIssueTeam, product: string): ProductRea
 }
 
 export interface SmeGap {
+  /** Stable and unique across the teams' gaps: team, kind, and the product or lead. */
+  id: string;
   severity: "error" | "warning";
   message: string;
   teamKey: string;
@@ -103,18 +105,33 @@ export interface SmeGap {
 export function teamGaps(t: SmeGitIssueTeam): SmeGap[] {
   const out: SmeGap[] = [];
   if (t.products.length === 0) {
-    out.push({ severity: "warning", message: `${t.name}: no product is mapped to ${t.repository}.`, teamKey: t.key });
+    out.push({
+      id: `${t.key}|unmapped`,
+      severity: "warning",
+      message: `${t.name}: no product is mapped to ${t.repository}.`,
+      teamKey: t.key,
+    });
   }
   for (const p of t.products) {
     const r = productReach(t, p);
     if (r.state === "nobody") {
-      out.push({ severity: "error", message: `${t.name}: ${p} calls nobody`, teamKey: t.key });
+      out.push({ id: `${t.key}|nobody|${p}`, severity: "error", message: `${t.name}: ${p} calls nobody`, teamKey: t.key });
     } else if (r.state === "nophone") {
-      out.push({ severity: "error", message: `${t.name}: ${p} has leads, but none with a phone`, teamKey: t.key });
+      out.push({
+        id: `${t.key}|nophone|${p}`,
+        severity: "error",
+        message: `${t.name}: ${p} has leads, but none with a phone`,
+        teamKey: t.key,
+      });
     }
   }
   for (const l of t.leads.filter((x) => !x.hasPhone)) {
-    out.push({ severity: "warning", message: `${t.name} lead ${l.name || l.email} has no phone number`, teamKey: t.key });
+    out.push({
+      id: `${t.key}|leadphone|${l.userId}`,
+      severity: "warning",
+      message: `${t.name} lead ${l.name || l.email} has no phone number`,
+      teamKey: t.key,
+    });
   }
   return out;
 }
@@ -136,10 +153,17 @@ export function smeReadiness(teams: SmeGitIssueTeam[]): { total: number; uncalla
   return { total, uncallable };
 }
 
+/** How the team's all-products leads would go: the calls for a repository with no mapped product. */
+function fallbackState(team: SmeGitIssueTeam): ProductReach["state"] {
+  const all = team.leads.filter((l) => l.products.length === 0);
+  return all.length === 0 ? "nobody" : all.some((l) => l.hasPhone) ? "ok" : "nophone";
+}
+
 /**
  * The products that would get worse if `userId` stopped being a lead of the
  * team: nobody to call, or nobody with a phone. Products that were already
- * that bad are not listed.
+ * that bad are not listed. A team whose repository has no mapped product
+ * calls its all-products leads; if that gets worse, the repository is listed.
  */
 export function removalConsequences(
   team: SmeGitIssueTeam,
@@ -147,12 +171,12 @@ export function removalConsequences(
 ): { nobody: string[]; noPhone: string[] } {
   const after: SmeGitIssueTeam = { ...team, leads: team.leads.filter((l) => l.userId !== userId) };
   const out = { nobody: [] as string[], noPhone: [] as string[] };
-  for (const p of team.products) {
-    const was = productReach(team, p).state;
-    const now = productReach(after, p).state;
-    if (now === was || now === "ok") continue;
-    (now === "nobody" ? out.nobody : out.noPhone).push(p);
-  }
+  const worse = (name: string, was: ProductReach["state"], now: ProductReach["state"]): void => {
+    if (now === was || now === "ok") return;
+    (now === "nobody" ? out.nobody : out.noPhone).push(name);
+  };
+  for (const p of team.products) worse(p, productReach(team, p).state, productReach(after, p).state);
+  if (team.products.length === 0) worse(team.repository, fallbackState(team), fallbackState(after));
   return out;
 }
 

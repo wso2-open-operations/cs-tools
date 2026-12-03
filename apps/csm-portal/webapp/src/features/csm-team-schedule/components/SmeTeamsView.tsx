@@ -93,6 +93,11 @@ export default function SmeTeamsView({
   const team = teams.find((t) => t.key === selected) ?? teams[0];
   const gaps = useMemo(() => smeGaps(teams), [teams]);
   const { total, uncallable } = useMemo(() => smeReadiness(teams), [teams]);
+  // A lead write that failed after its Add member form was gone (the editor
+  // switched teams): reported here, since this view outlives the form.
+  const [leadFailed, setLeadFailed] = useState<{ teamKey: string; userId: string; message: string } | null>(null);
+  const failedTeam = leadFailed ? teams.find((t) => t.key === leadFailed.teamKey) : undefined;
+  const failedPerson = failedTeam?.members.find((m) => m.userId === leadFailed?.userId);
 
   const onTabKeys = (e: KeyboardEvent<HTMLDivElement>): void => {
     if (!team) return;
@@ -145,14 +150,16 @@ export default function SmeTeamsView({
         <section className={`cp-ready sme-ready ${gaps.length === 0 ? "ok" : "gap"}`} aria-label="SME P0 alert readiness">
           <p className="cp-ready-head">
             <b>SME P0 chain</b> —{" "}
-            {uncallable === 0
-              ? "✓ every product reaches someone with a phone"
-              : `⚠ ${uncallable} of ${total} product${total === 1 ? "" : "s"} would call nobody with a phone`}
+            {total === 0
+              ? "No products are mapped to the teams' repositories"
+              : uncallable === 0
+                ? "✓ every product reaches someone with a phone"
+                : `⚠ ${uncallable} of ${total} product${total === 1 ? "" : "s"} would call nobody with a phone`}
           </p>
           {gaps.length > 0 ? (
             <ul className="cp-gaps" aria-label="SME P0 gaps">
-              {gaps.map((g, i) => (
-                <li key={i} className={`cp-gap ${g.severity}`}>
+              {gaps.map((g) => (
+                <li key={g.id} className={`cp-gap ${g.severity}`}>
                   <button type="button" className="sme-gapbtn" onClick={() => setSelected(g.teamKey)}>
                     <span className="cp-sev">{g.severity === "error" ? "Error" : "Warning"}</span>
                     <span className="cp-msg">{g.message}</span>
@@ -162,6 +169,16 @@ export default function SmeTeamsView({
             </ul>
           ) : null}
         </section>
+      ) : null}
+
+      {leadFailed ? (
+        <div className="sme-err" role="alert">
+          Added {failedPerson ? failedPerson.name || failedPerson.email : "the person"} to{" "}
+          {failedTeam?.name ?? leadFailed.teamKey} as a member, but could not make them a lead. {leadFailed.message}{" "}
+          <button type="button" className="btn ghost sm" onClick={() => setLeadFailed(null)}>
+            Dismiss
+          </button>
+        </div>
       ) : null}
 
       {!team ? (
@@ -214,7 +231,12 @@ export default function SmeTeamsView({
             role="tabpanel"
             aria-labelledby={`${uid}-tab-${team.key}`}
           >
-            <TeamPanel key={team.key} team={team} canEdit={canEdit} />
+            <TeamPanel
+              key={team.key}
+              team={team}
+              canEdit={canEdit}
+              onLeadFailedAway={(teamKey, userId, message) => setLeadFailed({ teamKey, userId, message })}
+            />
           </div>
         </div>
       )}
@@ -245,7 +267,17 @@ interface Person {
 
 type Inline = { kind: "make" | "edit" | "remove-lead" | "remove-member"; userId: string };
 
-function TeamPanel({ team, canEdit }: { team: SmeGitIssueTeam; canEdit: boolean }): JSX.Element {
+type LeadFailedAway = (teamKey: string, userId: string, message: string) => void;
+
+function TeamPanel({
+  team,
+  canEdit,
+  onLeadFailedAway,
+}: {
+  team: SmeGitIssueTeam;
+  canEdit: boolean;
+  onLeadFailedAway: LeadFailedAway;
+}): JSX.Element {
   const [inline, setInline] = useState<Inline | null>(null);
   const [adding, setAdding] = useState(false);
   const [editingTeam, setEditingTeam] = useState(false);
@@ -371,6 +403,7 @@ function TeamPanel({ team, canEdit }: { team: SmeGitIssueTeam; canEdit: boolean 
       {canEdit && adding ? (
         <AddMemberForm
           team={team}
+          onLeadFailedAway={onLeadFailedAway}
           onCancel={() => {
             setAdding(false);
             addMemberRef.current?.focus();
@@ -711,6 +744,11 @@ function PersonSearch({
   const [query, setQuery] = useState("");
   const search = useSearchInternalUsersByName(query, query.trim().length >= 2);
   const id = useId();
+  // The search keeps the previous query's results as placeholder data while a
+  // new one runs; those are not offered, so a pick is always from this query.
+  const current = search.isPlaceholderData ? undefined : search.data;
+  const found = (current ?? []).filter((u) => u.id && !exclude.has(u.id)).slice(0, 8);
+  const searching = search.isLoading || (search.isPlaceholderData && search.isFetching);
   return (
     <>
       <label htmlFor={id}>Person</label>
@@ -725,7 +763,7 @@ function PersonSearch({
       />
       {query.trim().length >= 2 ? (
         <ul className="sme-results" aria-label="People found">
-          {search.isLoading ? <li className="cp-note">Searching…</li> : null}
+          {searching ? <li className="cp-note">Searching…</li> : null}
           {search.isError && !search.isFetching ? (
             <li className="sme-err" role="alert">
               Could not search for people. {search.error?.message}{" "}
@@ -734,21 +772,20 @@ function PersonSearch({
               </button>
             </li>
           ) : null}
-          {(search.data ?? [])
-            .filter((u) => u.id && !exclude.has(u.id))
-            .slice(0, 8)
-            .map((u) => {
-              const name = [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "";
-              return (
-                <li key={u.id}>
-                  <button type="button" className="sme-result" disabled={disabled} onClick={() => onPick({ id: u.id as string, name })}>
-                    <span>{name}</span>
-                    <span className="cp-note">{u.email}</span>
-                  </button>
-                </li>
-              );
-            })}
-          {search.data && search.data.length === 0 ? <li className="cp-note">Nobody found</li> : null}
+          {found.map((u) => {
+            const name = [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "";
+            return (
+              <li key={u.id}>
+                <button type="button" className="sme-result" disabled={disabled} onClick={() => onPick({ id: u.id as string, name })}>
+                  <span>{name}</span>
+                  <span className="cp-note">{u.email}</span>
+                </button>
+              </li>
+            );
+          })}
+          {current && !search.isError && found.length === 0 ? (
+            <li className="cp-note">{current.length === 0 ? "Nobody found" : "Everyone found is already on the team"}</li>
+          ) : null}
         </ul>
       ) : null}
     </>
@@ -758,10 +795,12 @@ function PersonSearch({
 /** Adds a member and, when asked, makes them a lead: both writes run in one mutation, so the lead write survives this form closing. */
 function AddMemberForm({
   team,
+  onLeadFailedAway,
   onCancel,
   onDone,
 }: {
   team: SmeGitIssueTeam;
+  onLeadFailedAway: LeadFailedAway;
   onCancel: () => void;
   onDone: () => void;
 }): JSX.Element {
@@ -771,7 +810,20 @@ function AddMemberForm({
   const [asLead, setAsLead] = useState(false);
   const [all, setAll] = useState(true);
   const [products, setProducts] = useState<string[]>([]);
-  const add = useAddSmeMember();
+  // While mounted the form shows a failed lead write itself; once it is gone
+  // (the editor switched teams) the view above reports it instead.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const add = useAddSmeMember({
+    onLeadFailed: (v, err) => {
+      if (!mounted.current) onLeadFailedAway(v.teamKey, v.userId, err.message);
+    },
+  });
   const taken = new Set(team.members.map((m) => m.userId));
   const needsProduct = asLead && !all && products.length === 0;
   const busy = add.isPending;
@@ -1001,15 +1053,19 @@ function EditTeamDialog({
   returnFocus: RefObject<HTMLElement | null>;
   onClose: () => void;
 }): JSX.Element {
-  const [name, setName] = useState(team.name);
-  const [repository, setRepository] = useState(team.repository);
+  // The values the dialog opened with: an edit is judged against these, not
+  // the team as a later refresh has it, so a field the editor left alone is
+  // never sent (and can't undo someone else's change made meanwhile).
+  const [initial] = useState(() => ({ name: team.name, repository: team.repository }));
+  const [name, setName] = useState(initial.name);
+  const [repository, setRepository] = useState(initial.repository);
   const patch = usePatchSmeTeam();
   const titleId = useId();
   const reasonId = useId();
   const keyHintId = useId();
   const problem = teamFieldProblem({ name, repository });
-  const nameChanged = name.trim() !== team.name;
-  const repoChanged = repository.trim() !== team.repository;
+  const nameChanged = name.trim() !== initial.name;
+  const repoChanged = repository.trim() !== initial.repository;
   const unchanged = !nameChanged && !repoChanged;
   const reason = problem || (unchanged ? "Change the name or the repository to save." : "");
   const edited = (): void => {

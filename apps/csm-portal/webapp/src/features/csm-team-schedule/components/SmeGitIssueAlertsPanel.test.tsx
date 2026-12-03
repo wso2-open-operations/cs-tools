@@ -56,6 +56,8 @@ let queryError: Error | null;
 let putError: Error | null;
 let searchError: Error | null;
 let searchData: { id: string; firstName: string; lastName: string; email: string }[] | undefined;
+// The previous query's results, held while the current query runs.
+let searchPlaceholder = false;
 const apiGet = vi.fn();
 const apiPut = vi.fn();
 
@@ -76,9 +78,9 @@ vi.mock("../api/useSmeGitIssueAlerts", async () => {
       error: queryError,
       refetch,
     }),
-    useAddSmeMember: () => {
+    useAddSmeMember: (opts?: Parameters<typeof actual.useAddSmeMember>[0]) => {
       // Fixed for the whole of a test, so the hook order never changes.
-      if (realAddMember) return actual.useAddSmeMember();
+      if (realAddMember) return actual.useAddSmeMember(opts);
       // eslint-disable-next-line react-hooks/rules-of-hooks
       const [, bump] = useState(0);
       // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -114,7 +116,8 @@ vi.mock("../api/useSmeGitIssueAlerts", async () => {
 vi.mock("@api/useSearchUsersByName", () => ({
   useSearchInternalUsersByName: (q: string) => ({
     isLoading: false,
-    isFetching: false,
+    isFetching: searchPlaceholder,
+    isPlaceholderData: searchPlaceholder,
     isError: !!searchError,
     error: searchError,
     refetch: searchRefetch,
@@ -123,7 +126,7 @@ vi.mock("@api/useSearchUsersByName", () => ({
 }));
 
 import SmeGitIssueAlertsPanel, { useSmeSettingsState } from "./SmeGitIssueAlertsPanel";
-import { callTimes, consequenceText, leadsFor, removalConsequences, smeReadiness } from "../utils/smeGitIssueAlerts";
+import { callTimes, consequenceText, leadsFor, removalConsequences, smeGaps, smeReadiness } from "../utils/smeGitIssueAlerts";
 
 const integration: SmeGitIssueTeam = {
   key: "integration",
@@ -177,6 +180,7 @@ beforeEach(() => {
   queryError = null;
   putError = null;
   searchError = null;
+  searchPlaceholder = false;
   searchData = [{ id: "u-9", firstName: "Anjana", lastName: "P", email: "anjana@example.com" }];
   apiGet.mockReset();
   apiPut.mockReset();
@@ -223,6 +227,23 @@ describe("who a P0 Git issue calls, as the readiness counts it", () => {
     expect(consequenceText(removalConsequences(t, "a"))).toBe("After this, P1 and P2 call nobody with a phone.");
     expect(consequenceText({ nobody: [], noPhone: [] })).toBe("");
   });
+
+  it("names the repository when removing its last callable all-products lead and no product is mapped", () => {
+    const t: SmeGitIssueTeam = {
+      ...iam,
+      products: [],
+      leads: [{ userId: "a", name: "A", email: "a@example.com", products: [], hasPhone: true }],
+    };
+    expect(removalConsequences(t, "a")).toEqual({ nobody: ["example-org/iam-repo"], noPhone: [] });
+    expect(consequenceText(removalConsequences(t, "a"))).toBe("After this, example-org/iam-repo calls nobody.");
+  });
+
+  it("gives every gap a stable id, unique across the teams", () => {
+    const ids = smeGaps([integration, iam, { ...iam, key: "empty", name: "Empty", products: [] }]).map((g) => g.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain("integration|leadphone|u-2");
+    expect(smeGaps([integration]).map((g) => g.id)).toEqual(smeGaps([integration]).map((g) => g.id));
+  });
 });
 
 const tabList = () => screen.getByRole("tablist", { name: "SME teams" });
@@ -248,6 +269,14 @@ describe("SME readiness strip", () => {
       within(gaps).getByRole("button", { name: /Identity & Access Management: WSO2 Identity Server calls nobody/ }),
     ).toBeInTheDocument();
     expect(within(gaps).getByRole("button", { name: /Integration lead Malith has no phone number/ })).toBeInTheDocument();
+  });
+
+  it("does not claim every product is reached when no product is mapped", () => {
+    data = { ...data!, teams: [{ ...iam, products: [] }] };
+    render(<SmeGitIssueAlertsPanel />);
+    const strip = screen.getByRole("region", { name: "SME P0 alert readiness" });
+    expect(strip).toHaveTextContent("No products are mapped to the teams' repositories");
+    expect(strip).not.toHaveTextContent("every product reaches");
   });
 
   it("says all is well when every product reaches someone with a phone", () => {
@@ -557,9 +586,20 @@ describe("SME members", () => {
       const form = openAdd();
       fireEvent.change(within(form).getByLabelText("Person"), { target: { value: "anj" } });
       expect(within(form).queryByRole("button", { name: /Anjana P/ })).not.toBeInTheDocument();
+      expect(within(form).getByText("Everyone found is already on the team")).toBeInTheDocument();
     } finally {
       integration.members.pop();
     }
+  });
+
+  it("does not offer the previous search's results while the new search runs", () => {
+    searchPlaceholder = true;
+    render(<SmeGitIssueAlertsPanel />);
+    const form = openAdd();
+    fireEvent.change(within(form).getByLabelText("Person"), { target: { value: "dil" } });
+    expect(within(form).queryByRole("button", { name: /Anjana P/ })).not.toBeInTheDocument();
+    expect(within(form).getByText("Searching…")).toBeInTheDocument();
+    expect(within(form).queryByText(/Nobody found|already on the team/)).not.toBeInTheDocument();
   });
 
   it("shows a failed search with Retry", () => {
@@ -659,6 +699,17 @@ describe("SME team dialogs", () => {
     fireEvent.change(within(dlg).getByLabelText("Repository"), { target: { value: "example-org/integration-repo" } });
     fireEvent.change(within(dlg).getByLabelText("Name"), { target: { value: "Integration team" } });
     fireEvent.click(save);
+    expect(patchTeam).toHaveBeenCalledWith({ teamKey: "integration", name: "Integration team" }, expect.anything());
+  });
+
+  it("sends only the name after a refresh changed the repository while the dialog was open", () => {
+    const { rerender } = render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit team" }));
+    data = { ...data!, teams: [{ ...integration, repository: "example-org/moved-repo" }, iam] };
+    rerender(<SmeGitIssueAlertsPanel />);
+    const dlg = screen.getByRole("dialog", { name: "Edit Integration" });
+    fireEvent.change(within(dlg).getByLabelText("Name"), { target: { value: "Integration team" } });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
     expect(patchTeam).toHaveBeenCalledWith({ teamKey: "integration", name: "Integration team" }, expect.anything());
   });
 
@@ -978,6 +1029,26 @@ describe("review findings: add member with a lead", () => {
       "/team-schedule/sme-git-issue-alerts/teams/integration/leads/u-9",
       { products: [] },
     ]);
+  });
+
+  it("reports a lead write that fails after the editor switched teams, naming the team and person", async () => {
+    realAddMember = true;
+    let resolveMember: (v: unknown) => void = () => {};
+    apiPut.mockImplementationOnce(() => new Promise((r) => (resolveMember = r)));
+    apiPut.mockRejectedValueOnce(new Error("lead refused"));
+    render(withClient(<SmeGitIssueAlertsPanel />));
+    const form = openAdd();
+    pickAnjana(form);
+    fireEvent.click(within(form).getByLabelText("Also make them a lead"));
+    fireEvent.click(within(form).getByRole("button", { name: "Add member" }));
+    await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1));
+    fireEvent.click(teamTab(/^Identity/));
+    await act(async () => resolveMember({}));
+    expect(await screen.findByText(/as a member, but could not make them a lead\. lead refused/)).toHaveTextContent(
+      "Added the person to Integration as a member, but could not make them a lead. lead refused",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/could not make them a lead/)).not.toBeInTheDocument();
   });
 
   it("says the member was added when only the lead write fails, and keeps that through unrelated edits", async () => {

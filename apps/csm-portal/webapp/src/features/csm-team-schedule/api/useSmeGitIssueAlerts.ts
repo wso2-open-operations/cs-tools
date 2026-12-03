@@ -168,10 +168,17 @@ export class SmeLeadAfterMemberError extends Error {
  * that started it is gone (the editor switched teams meanwhile). If only the
  * lead write fails the error carries `memberAdded: true`.
  */
-export function useAddSmeMember(): UseMutationResult<SmeGitIssueTeam, Error, SmeAddMember> {
+export function useAddSmeMember(opts?: {
+  /** Runs when the member was added but the lead write failed, even after the
+   * component that started it unmounted (it is the mutation's own callback). */
+  onLeadFailed?: (v: SmeAddMember, err: Error) => void;
+}): UseMutationResult<SmeGitIssueTeam, Error, SmeAddMember> {
   const api = useBackendApi();
   const qc = useQueryClient();
   return useMutation<SmeGitIssueTeam, Error, SmeAddMember>({
+    onError: (err, v) => {
+      if ((err as { memberAdded?: boolean }).memberAdded === true) opts?.onLeadFailed?.(v, err);
+    },
     mutationFn: async ({ teamKey, userId, lead }) => {
       const member = await api.put<Record<string, never>, SmeGitIssueTeam>(memberPath(teamKey, userId), {});
       if (!lead) return member;
