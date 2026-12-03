@@ -103,13 +103,21 @@ type fakeBilling struct {
 	createStatus int
 	subsBody     string
 	accountsBody string
+	// The AI credit routes.
+	usageQuery     string
+	usageBody      string
+	statsBody      string
+	overridesBody  string
+	overrides      []CreditOverride
+	overrideStatus int
+	overrideBody   string
 	// redirectTo, when set, answers every API call with a redirect there.
 	redirectTo string
 }
 
 func newFakeBilling(t *testing.T) *fakeBilling {
 	f := &fakeBilling{
-		updateStatus: http.StatusOK, createStatus: http.StatusCreated,
+		updateStatus: http.StatusOK, createStatus: http.StatusCreated, overrideStatus: http.StatusCreated,
 		subsBody:     `{"data":[{"id":"sub-1","product":{"code":"identity"},"plan_code":"identity-payg","status":"active"}]}`,
 		accountsBody: `{"data":[]}`,
 	}
@@ -147,6 +155,19 @@ func newFakeBilling(t *testing.T) *fakeBilling {
 			f.created++
 			w.WriteHeader(f.createStatus)
 			_, _ = io.WriteString(w, `{"id":"ba-new"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/api/v1/metrics/console_agent_ai_credits/organizations":
+			f.usageQuery = r.URL.RawQuery
+			_, _ = io.WriteString(w, f.usageBody)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/api/v1/metrics/console_agent_ai_credits/stats":
+			_, _ = io.WriteString(w, f.statsBody)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/api/v1/organizations/org-1/entitlement-overrides":
+			_, _ = io.WriteString(w, f.overridesBody)
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/api/v1/organizations/org-1/entitlement-overrides":
+			var o CreditOverride
+			_ = json.NewDecoder(r.Body).Decode(&o)
+			f.overrides = append(f.overrides, o)
+			w.WriteHeader(f.overrideStatus)
+			_, _ = io.WriteString(w, f.overrideBody)
 		case r.Method == http.MethodPatch && r.URL.Path == "/admin/api/v1/organizations/org-1/subscriptions/sub-1":
 			var update SubscriptionUpdate
 			_ = json.NewDecoder(r.Body).Decode(&update)

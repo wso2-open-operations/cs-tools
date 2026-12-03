@@ -593,6 +593,8 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 | `POST /wso2-cloud-requests/{id}/resolve` | `PermApproveWso2CloudRequest` | `wso2_cloud_approver` (`AUTH_WSO2_CLOUD_APPROVER_ROLES`) or admin; not cs_engineer |
 | `DELETE /wso2-cloud-requests/{id}` | `PermWrite` | the requester or an admin (`PermAdmin`), checked in the handler; a nil guard lets only the requester |
 | `GET /wso2-cloud/organizations/{orgId}/subscriptions` | `PermViewOperations` | the org's product subscriptions, from its region's WSO2 Cloud (`?region=`, optional with one region); 503 when not connected; 404 "not found in the <REGION> region" when that region answers 404 or 400 |
+| `GET /wso2-cloud/ai-credits`, `GET /wso2-cloud/ai-credits/stats` | `PermViewOperations` | the organizations' console agent AI credit usage and totals in a region (`?region`, `?period=current\|previous`; the list pages with `?limit` 1-100, `?offset`); 404 "not available in the <REGION> region yet" when billing has no such metric there; 503 when not connected or billing could not answer |
+| `GET /wso2-cloud/organizations/{orgId}/ai-credit-overrides` | `PermViewOperations` | one organization's AI credit overrides, active and ended, read only when a raise is requested (never per row of the list) |
 | `GET /wso2-cloud/regions` | `PermViewOperations` | the regions this deployment reaches (`WSO2_CLOUD_REGIONS`; dry_run: us and eu; not connected: none) |
 | `GET /wso2-cloud/plans` | `PermViewOperations` | `WSO2_CLOUD_ENTERPRISE_PLANS`, product to `[{code, label}]` |
 | `GET /wso2-cloud/organizations/{orgId}/salesforce` | `PermViewOperations` | the org's Salesforce record and account, from entity-service |
@@ -678,6 +680,17 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   accounts list) a bare array or one under `data`/`subscriptions`/`billing_accounts`/`items`, because the full schema
   (`billing-admin-api.v1.yaml` in the `wso2cloud` repo) was not readable when this was written. Tighten it
   once it is.
+- **AI credits** (`internal/wso2cloud/ai_credits.go`): WSO2 Cloud's console agent spends AI credits per org
+  (`console_agent_ai_credits` on the private `wso2cloud` product, 1 credit = USD 0.001, monthly UTC reset) up to a plan
+  allowance. The three read routes above go to billing's `GET /metrics/{metric}/organizations`, `.../stats` and the
+  organization's `entitlement-overrides`, under `billing-admin:organizations:read`, with the caller as the acting user.
+  A raise is a request of type `raise_ai_credit_limit` (region, the full new allowance, its last day, a reason with a
+  ticket link) that someone else approves; applying it creates a `replace` entitlement override (scope
+  `billing-admin:entitlement-overrides:manage`, now in `DefaultBillingScopes`) ending at 23:59:59 UTC of that day,
+  with the notes "CSM portal request WCR…: <reason>". Repeating it creates the same override again, which ends the
+  one before. Billing's list and override schemas were not seen when this was written, so the parsers accept the
+  usual spellings (numbers as strings too), and an org name or active override in the list is passed on when present.
+  `dry_run` serves sample usage.
 - **Not done yet** (not open to clients in WSO2 Cloud): payment confirmation, trial extension, limit
   overrides. Organization search/details and the user operations are not part of this API either.
 - Refusals from entity-service (400, 403, 404, 409) keep their message and `errorCode`, as for standard

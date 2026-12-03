@@ -17832,6 +17832,253 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/ai-credits:
+    get:
+      summary: The organizations' console agent AI credit usage in a period.
+      operationId: listWso2CloudAICredits
+      description: >
+        Read from WSO2 Cloud's billing Admin API of the region (metric
+        console_agent_ai_credits; 1 credit = USD 0.001 of model cost), highest
+        percent used first. limit is each organization's effective allowance (its
+        plan's, or an active override's). Totals are at most 5 minutes old. In
+        dry_run mode the list is sample data.
+      parameters:
+        - name: region
+          in: query
+          required: false
+          description: One of GET /wso2-cloud/regions; may be left out only when this deployment has a single region.
+          schema: {type: string, enum: [us, eu]}
+        - name: period
+          in: query
+          required: false
+          schema: {type: string, enum: [current, previous], default: current}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+        - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 100000, default: 0}}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [organizations, total]
+                properties:
+                  periodStart: {type: string}
+                  unit: {type: string}
+                  total: {type: integer}
+                  organizations:
+                    type: array
+                    items:
+                      type: object
+                      required: [organizationId, used, limit, exceeded]
+                      properties:
+                        organizationId: {type: string}
+                        organizationName: {type: string, description: Set only when billing returns it.}
+                        used: {type: integer, format: int64}
+                        limit: {type: integer, format: int64}
+                        exceeded: {type: boolean}
+                        planCode: {type: string}
+                        override:
+                          description: The active override, set only when billing returns it with the list.
+                          type: object
+                          required: [limit, active]
+                          properties:
+                            id: {type: string}
+                            operation: {type: string}
+                            limit: {type: integer, format: int64}
+                            expiresAt: {type: string}
+                            reason: {type: string}
+                            createdAt: {type: string}
+                            createdBy: {type: string}
+                            active: {type: boolean}
+        "400":
+          description: The region, period, limit or offset is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: AI credit usage is not available in that region yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: WSO2 Cloud is not connected, or its billing could not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/ai-credits/stats:
+    get:
+      summary: The period's AI credit totals across organizations.
+      operationId: getWso2CloudAICreditStats
+      parameters:
+        - name: region
+          in: query
+          required: false
+          description: One of GET /wso2-cloud/regions; may be left out only when this deployment has a single region.
+          schema: {type: string, enum: [us, eu]}
+        - name: period
+          in: query
+          required: false
+          schema: {type: string, enum: [current, previous], default: current}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [totalUsage, organizationsTracked, atSoftLimit, atHardLimit]
+                properties:
+                  totalUsage: {type: integer, format: int64}
+                  organizationsTracked: {type: integer, format: int64}
+                  atSoftLimit: {type: integer, format: int64, description: Organizations at 80 % of their allowance or more.}
+                  atHardLimit: {type: integer, format: int64, description: Organizations that used all of it.}
+        "400":
+          description: The region or period is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: AI credit usage is not available in that region yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: WSO2 Cloud is not connected, or its billing could not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/{orgId}/ai-credit-overrides:
+    get:
+      summary: An organization's AI credit overrides, active and ended.
+      operationId: listWso2CloudAICreditOverrides
+      description: Read for one organization at a time (each billing call is audited), when a raise is being requested.
+      parameters:
+        - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: region
+          in: query
+          required: false
+          description: One of GET /wso2-cloud/regions; may be left out only when this deployment has a single region.
+          schema: {type: string, enum: [us, eu]}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [overrides]
+                properties:
+                  overrides:
+                    type: array
+                    items:
+                      type: object
+                      required: [limit, active]
+                      properties:
+                        id: {type: string}
+                        operation: {type: string}
+                        limit: {type: integer, format: int64}
+                        expiresAt: {type: string}
+                        reason: {type: string}
+                        createdAt: {type: string}
+                        createdBy: {type: string}
+                        active: {type: boolean}
+        "400":
+          description: The organization id is not a UUID, or the region is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: AI credit usage is not available in that region yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: WSO2 Cloud is not connected, or its billing could not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /wso2-cloud/organizations/{orgId}/subscriptions:
     get:
       summary: An organization's product subscriptions in WSO2 Cloud.

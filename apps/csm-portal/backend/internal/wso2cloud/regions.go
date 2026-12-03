@@ -66,10 +66,11 @@ type regionalBilling struct {
 	clients map[string]*BillingClient
 }
 
-// Apply runs an approved upgrade through the billing API of the request's
-// region. Other request types have no API yet, whatever their region.
+// Apply runs an approved upgrade or AI credit raise through the billing API
+// of the request's region. Other request types have no API yet, whatever their
+// region.
 func (b regionalBilling) Apply(ctx context.Context, req Request, rec Recorder) error {
-	if req.Type != "upgrade_organization" {
+	if req.Type != TypeUpgradeOrganization && req.Type != TypeRaiseAICreditLimit {
 		return ErrNotAvailable
 	}
 	region, err := PickRegion(deref(req.Region), b.regions)

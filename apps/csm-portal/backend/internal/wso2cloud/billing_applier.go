@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 )
 
 // billingClient is the part of BillingClient the applier calls.
@@ -31,6 +32,7 @@ type billingClient interface {
 	ListBillingAccounts(ctx context.Context, orgID string) ([]BillingAccount, error)
 	CreateBillingAccount(ctx context.Context, orgID string) (string, error)
 	UpdateSubscription(ctx context.Context, orgID, subscriptionID string, update SubscriptionUpdate) error
+	CreateEntitlementOverride(ctx context.Context, orgID string, override CreditOverride) error
 }
 
 // ErrSubscriptionGone is returned when the subscription an upgrade names is
@@ -46,8 +48,9 @@ var ErrBillingAccountUnclear = errors.New("the organization has several wire bil
 // admin API, as WSO2 Cloud's own admin script does: it skips a subscription
 // already on the plan, picks the organization's wire billing account (or
 // creates one when it has none), records it on the request, then moves the
-// subscription to the Enterprise plan on that account. Every other request
-// type returns ErrNotAvailable.
+// subscription to the Enterprise plan on that account. An AI credit raise
+// creates a "replace" entitlement override with the new allowance. Every
+// other request type returns ErrNotAvailable.
 type BillingApplier struct {
 	Client billingClient
 }
@@ -56,9 +59,50 @@ type BillingApplier struct {
 // skipped, and the billing account is reused once recorded, so an approval
 // that failed part-way can be retried.
 func (a BillingApplier) Apply(ctx context.Context, req Request, rec Recorder) error {
-	if req.Type != "upgrade_organization" {
+	switch req.Type {
+	case TypeUpgradeOrganization:
+		return a.applyUpgrade(ctx, req, rec)
+	case TypeRaiseAICreditLimit:
+		return a.applyCreditLimit(ctx, req)
+	default:
 		return ErrNotAvailable
 	}
+}
+
+// maxOverrideReason caps the reason sent with an override.
+const maxOverrideReason = 1000
+
+// applyCreditLimit replaces the organization's AI credit allowance until the
+// end (UTC) of the request's last day. Repeating it creates the same override
+// again, which ends the one before it, so a failed approval can be retried.
+func (a BillingApplier) applyCreditLimit(ctx context.Context, req Request) error {
+	if req.CreditLimit == nil || *req.CreditLimit < 1 {
+		return errors.New("the AI credit request names no allowance")
+	}
+	expires, err := time.Parse(time.DateOnly, deref(req.CreditLimitExpiresOn))
+	if err != nil {
+		return errors.New("the AI credit request names no end date")
+	}
+	reason := planChangeNotes(req)
+	if r := []rune(reason); len(r) > maxOverrideReason {
+		reason = string(r[:maxOverrideReason])
+	}
+	override := CreditOverride{
+		Metric:        AICreditsMetric,
+		Product:       AICreditsProduct,
+		Operation:     "replace",
+		OverrideLimit: *req.CreditLimit,
+		ExpiresAt:     expires.Add(24*time.Hour - time.Second).UTC().Format(time.RFC3339),
+		Reason:        reason,
+	}
+	if err := a.Client.CreateEntitlementOverride(ctx, req.TargetID, override); err != nil {
+		return fmt.Errorf("create entitlement override: %w", err)
+	}
+	return nil
+}
+
+// applyUpgrade runs an upgrade (see BillingApplier).
+func (a BillingApplier) applyUpgrade(ctx context.Context, req Request, rec Recorder) error {
 	subscriptionID, planCode := deref(req.SubscriptionID), deref(req.PlanCode)
 	if subscriptionID == "" || planCode == "" {
 		return errors.New("the upgrade request names no subscription or plan")
@@ -145,7 +189,7 @@ func (a BillingApplier) billingAccount(ctx context.Context, req Request, subs []
 	return picked, nil
 }
 
-// planChangeNotes names the CSM request, so the change can be traced in WSO2
+// planChangeNotes, the notes of a plan change or an override, names the CSM request, so the change can be traced in WSO2
 // Cloud's audit log, followed by the requester's optional note.
 func planChangeNotes(req Request) string {
 	notes := "CSM portal request " + req.Number

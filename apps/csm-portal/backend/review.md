@@ -26,6 +26,8 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] `gosec -fmt=text ./...` and `govulncheck ./...` both clean before opening the PR (`GOTOOLCHAIN=auto`
       for gosec; bump `go.mod`'s `go` directive to the latest `1.26.x` patch if the only finding is
       a stdlib CVE tied to the toolchain version).
+- [ ] A string constant whose name contains "cred" (`...AICredits...`) is flagged by gosec as a hardcoded
+      credential (G101); gosec must still report 0, so name it after what it is (`...AIUsage...`).
 - [ ] Commits/PR carry this session's attribution lines, not an older convention from memory.
 - [ ] `git fetch upstream dev-app-csm-portal` + `git merge-tree --write-tree HEAD upstream/dev-app-csm-portal`
       checked clean before pushing — the target branch moves fast; don't trust a merge that was

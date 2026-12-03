@@ -109,6 +109,7 @@ type Wso2CloudRequestHandler struct {
 	entity        entityWso2CloudRequestClient
 	applier       wso2cloud.Applier
 	subscriptions wso2cloud.SubscriptionLister
+	aiCredits     wso2cloud.AICreditsReader
 	// regions are the WSO2 Cloud regions this deployment can reach.
 	regions []string
 	plans   wso2cloud.Plans
@@ -211,9 +212,11 @@ func (h *Wso2CloudRequestHandler) CreateRequest(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, errMsgWso2CloudUnknownPlan)
 		return
 	}
-	// The upgrade is applied through its region's billing API, so the region
-	// must be one this deployment reaches (once WSO2 Cloud is connected at all).
-	if strings.TrimSpace(upgrade.Type) == "upgrade_organization" && len(h.regions) > 0 {
+	// An upgrade or an AI credit raise is applied through its region's billing
+	// API, so the region must be one this deployment reaches (once WSO2 Cloud
+	// is connected at all).
+	if kind := strings.TrimSpace(upgrade.Type); (kind == wso2cloud.TypeUpgradeOrganization || kind == wso2cloud.TypeRaiseAICreditLimit) &&
+		len(h.regions) > 0 {
 		if _, err := wso2cloud.PickRegion(derefStr(upgrade.Region), h.regions); err != nil || upgrade.Region == nil {
 			if err == nil {
 				err = wso2cloud.ErrRegionRequired

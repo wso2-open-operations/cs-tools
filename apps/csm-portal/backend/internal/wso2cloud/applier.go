@@ -40,7 +40,7 @@ import (
 type Request struct {
 	ID     string `json:"id"`
 	Number string `json:"number"`
-	// Type is upgrade_organization, delete_organization, lock_user,
+	// Type is upgrade_organization, raise_ai_credit_limit, delete_organization, lock_user,
 	// unlock_user, disable_user, enable_user or delete_user.
 	Type string `json:"type"`
 	// TargetID is the organization's UUID or the user's SCIM id in WSO2 Cloud.
@@ -64,7 +64,17 @@ type Request struct {
 	// sent as the upgrade's contract_end. Nil on requests raised before it
 	// was recorded: WSO2 Cloud then runs the term one year from the upgrade.
 	ContractEnd *string `json:"contractEnd"`
+	// The new monthly allowance of console agent AI credits and the last day it
+	// applies (YYYY-MM-DD); raise_ai_credit_limit only.
+	CreditLimit          *int64  `json:"creditLimit"`
+	CreditLimitExpiresOn *string `json:"creditLimitExpiresOn"`
 }
+
+// Request types WSO2 Cloud's billing API applies.
+const (
+	TypeUpgradeOrganization = "upgrade_organization"
+	TypeRaiseAICreditLimit  = "raise_ai_credit_limit"
+)
 
 // Recorder stores what an Applier creates in WSO2 Cloud part-way through,
 // so that a failed approval can be retried without creating it again.
@@ -109,6 +119,7 @@ func (DryRun) Apply(ctx context.Context, req Request, _ Recorder) error {
 type Connection struct {
 	Applier       Applier
 	Subscriptions SubscriptionLister
+	AICredits     AICreditsReader
 	// Regions are the WSO2 Cloud regions this deployment can reach; none when
 	// it is not connected.
 	Regions []string
@@ -137,9 +148,9 @@ const (
 func FromEnv(getenv func(string) string) (Connection, error) {
 	switch mode := strings.TrimSpace(getenv("WSO2_CLOUD_APPLY_MODE")); mode {
 	case ModeNotConnected:
-		return Connection{Applier: NotConnected{}, Subscriptions: notConnectedSubscriptions{}, Mode: mode}, nil
+		return Connection{Applier: NotConnected{}, Subscriptions: notConnectedSubscriptions{}, AICredits: notConnectedAICredits{}, Mode: mode}, nil
 	case ModeDryRun:
-		return Connection{Applier: DryRun{}, Subscriptions: dryRunSubscriptions{}, Regions: slices.Clone(KnownRegions), Mode: mode}, nil
+		return Connection{Applier: DryRun{}, Subscriptions: dryRunSubscriptions{}, AICredits: dryRunAICredits{}, Regions: slices.Clone(KnownRegions), Mode: mode}, nil
 	case ModeBillingAPI:
 		regions, err := parseRegions(getenv("WSO2_CLOUD_REGIONS"))
 		if err != nil {
@@ -157,7 +168,7 @@ func FromEnv(getenv func(string) string) (Connection, error) {
 			}
 			billing.clients[region] = client
 		}
-		return Connection{Applier: billing, Subscriptions: billing, Regions: regions, Mode: mode}, nil
+		return Connection{Applier: billing, Subscriptions: billing, AICredits: billing, Regions: regions, Mode: mode}, nil
 	default:
 		return Connection{}, fmt.Errorf("unknown WSO2_CLOUD_APPLY_MODE %q: leave it empty, or set it to %s or %s", mode, ModeDryRun, ModeBillingAPI)
 	}

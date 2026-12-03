@@ -37,13 +37,15 @@ import (
 // for (the token request's resource parameter).
 const DefaultBillingResource = "urn:wso2:cloud:billing"
 
-// DefaultBillingScopes are the scopes an upgrade needs: read the
-// organization's subscriptions and billing accounts, create a wire billing
-// account, and update a subscription.
+// DefaultBillingScopes are the scopes the CSM portal needs: read the
+// organization's subscriptions, billing accounts, AI credit usage and
+// overrides, create a wire billing account, update a subscription (an
+// upgrade), and create an override (an AI credit raise).
 var DefaultBillingScopes = []string{
 	"billing-admin:organizations:read",
 	"billing-admin:billing-accounts:create",
 	"billing-admin:subscriptions:update",
+	"billing-admin:entitlement-overrides:manage",
 }
 
 // billingTimeout bounds one call to the billing admin API (token included).
