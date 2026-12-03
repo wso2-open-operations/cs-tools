@@ -1,0 +1,353 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+
+import {
+  Alert,
+  AdapterDateFns,
+  Autocomplete,
+  Box,
+  Button,
+  Chip,
+  DatePickers,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
+  Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@wso2/oxygen-ui";
+import { useState, type JSX, type KeyboardEvent } from "react";
+import type { BeAuditLogEntry } from "@api/backend/types";
+import { formatBackendTimestampForDisplay, formatDateOnly, parseDateOnly } from "@utils/dateTime";
+import AuditEntryDialog from "@features/csm-admin/audit-log/AuditEntryDialog";
+import {
+  auditWindowProblem,
+  buildAuditSearchRequest,
+  defaultAuditFilters,
+  describeAuditValue,
+  isWholeRowDelete,
+  truncateAuditText,
+  type AuditActionFilter,
+  type AuditFilterState,
+} from "@features/csm-admin/audit-log/auditLogFormat";
+import { useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
+
+const { DesktopDatePicker: DatePicker, LocalizationProvider } = DatePickers;
+
+const PAGE_SIZES = [25, 50, 100];
+
+/** Today's UTC calendar date, as a local-midnight Date (see `parseDateOnly`): nothing
+ * is logged in the future, so it is the upper bound of both dates. */
+function todayUTCDateOnly(): Date {
+  const now = new Date();
+  return new Date(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+}
+
+interface AuditLogViewerProps {
+  /** Table names for the Table filter's suggestions. */
+  tableNames: string[];
+}
+
+function ValueCell({ value }: { value: unknown }): JSX.Element {
+  const { kind, text } = describeAuditValue(value);
+  if (kind === "empty") {
+    return (
+      <Typography variant="body2" color="text.disabled">
+        —
+      </Typography>
+    );
+  }
+  if (kind === "hidden") {
+    return <Chip size="small" variant="outlined" label="hidden" />;
+  }
+  return (
+    <Tooltip title={text.length > 80 ? truncateAuditText(text, 600) : ""} placement="top-start">
+      <Typography variant="body2" sx={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {text}
+      </Typography>
+    </Tooltip>
+  );
+}
+
+/**
+ * The audit log, newest first, with filters (table, record, field, action, who,
+ * period). The filters are applied with Search, not on every keystroke, so a
+ * half-typed record id never runs a query. Pages are cursor-based: the log is
+ * large and keeps growing, so "Older" starts after the last row shown and a
+ * page never repeats or skips a row, and there is no total to count.
+ */
+export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX.Element {
+  const [draft, setDraft] = useState<AuditFilterState>(() => defaultAuditFilters());
+  const [applied, setApplied] = useState<AuditFilterState>(draft);
+  const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
+  // The cursor that opens each page; the first page has none.
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const [selected, setSelected] = useState<BeAuditLogEntry | null>(null);
+
+  const page = cursors.length - 1;
+  const query = useSearchAuditLog(buildAuditSearchRequest(applied, pageSize, cursors[page]));
+
+  // Recomputed every render (not memoized): a `useMemo(..., [])` would freeze
+  // "today" at the mount date for a session left open across a UTC midnight.
+  const today = todayUTCDateOnly();
+  const draftFrom = parseDateOnly(draft.fromDate);
+  const draftTo = parseDateOnly(draft.toDate);
+  const fromMaxDate = draftTo && draftTo < today ? draftTo : today;
+  const windowProblem = auditWindowProblem(draft.fromDate, draft.toDate);
+
+  const change = <K extends keyof AuditFilterState>(key: K, value: AuditFilterState[K]): void =>
+    setDraft((current) => ({ ...current, [key]: value }));
+
+  const search = (): void => {
+    if (windowProblem) return;
+    setApplied(draft);
+    setCursors([""]);
+  };
+
+  const reset = (): void => {
+    const fresh = defaultAuditFilters();
+    setDraft(fresh);
+    setApplied(fresh);
+    setCursors([""]);
+  };
+
+  const searchOnEnter = (event: KeyboardEvent): void => {
+    if (event.key === "Enter") search();
+  };
+
+  const entries = query.data?.entries ?? [];
+  const nextCursor = query.data?.nextCursor ?? "";
+
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <Box
+        sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, alignItems: "flex-start" }}
+        onKeyDown={searchOnEnter}
+      >
+        <Autocomplete
+          freeSolo
+          size="small"
+          sx={{ width: 220 }}
+          options={tableNames}
+          inputValue={draft.tableName}
+          onInputChange={(_, value) => change("tableName", value)}
+          renderInput={(params) => <TextField {...params} label="Table" />}
+        />
+        <TextField
+          size="small"
+          label="Record id"
+          sx={{ width: 220 }}
+          value={draft.recordId}
+          onChange={(event) => change("recordId", event.target.value)}
+        />
+        <TextField
+          size="small"
+          label="Field"
+          sx={{ width: 180 }}
+          value={draft.fieldName}
+          onChange={(event) => change("fieldName", event.target.value)}
+        />
+        <FormControl size="small" sx={{ width: 140 }}>
+          <InputLabel id="audit-action-label">Action</InputLabel>
+          <Select
+            labelId="audit-action-label"
+            label="Action"
+            value={draft.action}
+            onChange={(event) => change("action", event.target.value as AuditActionFilter)}
+          >
+            <MenuItem value="">All</MenuItem>
+            <MenuItem value="UPDATE">Update</MenuItem>
+            <MenuItem value="DELETE">Delete</MenuItem>
+          </Select>
+        </FormControl>
+        <TextField
+          size="small"
+          label="Changed by"
+          sx={{ width: 240 }}
+          value={draft.createdBy}
+          onChange={(event) => change("createdBy", event.target.value)}
+          helperText="Exact email, as logged"
+        />
+        <LocalizationProvider dateAdapter={AdapterDateFns}>
+          <DatePicker
+            label="From (UTC)"
+            value={draftFrom}
+            maxDate={fromMaxDate}
+            onChange={(next) => {
+              if (!(next instanceof Date) || Number.isNaN(next.getTime())) return;
+              // A date typed past the bound is refused here too: the picker's own
+              // maxDate only constrains its calendar.
+              if (next > fromMaxDate) return;
+              change("fromDate", formatDateOnly(next));
+            }}
+            slotProps={{ textField: { size: "small", sx: { width: 170 } } }}
+          />
+          <DatePicker
+            label="To (UTC)"
+            value={draftTo}
+            minDate={draftFrom ?? undefined}
+            maxDate={today}
+            onChange={(next) => {
+              if (!(next instanceof Date) || Number.isNaN(next.getTime())) return;
+              if (next > today) return;
+              change("toDate", formatDateOnly(next));
+            }}
+            slotProps={{ textField: { size: "small", sx: { width: 170 } } }}
+          />
+        </LocalizationProvider>
+        <Button variant="contained" onClick={search} disabled={windowProblem !== null} sx={{ mt: 0.25 }}>
+          Search
+        </Button>
+        <Button color="inherit" onClick={reset} sx={{ mt: 0.25 }}>
+          Reset
+        </Button>
+      </Box>
+      {windowProblem && <Alert severity="warning">{windowProblem}</Alert>}
+
+      {query.isError && <Alert severity="error">Could not load the audit log. {query.error.message}</Alert>}
+
+      <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+        <TableContainer>
+          <Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
+            <TableHead>
+              <TableRow sx={{ bgcolor: "action.hover" }}>
+                <TableCell>When</TableCell>
+                <TableCell>Table</TableCell>
+                <TableCell>Record</TableCell>
+                <TableCell>Field</TableCell>
+                <TableCell>Action</TableCell>
+                <TableCell>Before</TableCell>
+                <TableCell>After</TableCell>
+                <TableCell>Changed by</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {query.isLoading ? (
+                Array.from({ length: pageSize }).map((_, index) => (
+                  <TableRow key={index}>
+                    <TableCell colSpan={8}>
+                      <Skeleton variant="text" />
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : entries.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8}>
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
+                      Nothing was changed in this period with these filters. Only updates and deletes of audited tables are
+                      logged, and only from the moment a table was set up.
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                entries.map((entry) => {
+                  const wholeRow = isWholeRowDelete(entry);
+                  return (
+                    <TableRow key={entry.id} hover sx={{ cursor: "pointer" }} onClick={() => setSelected(entry)}>
+                      <TableCell sx={{ whiteSpace: "nowrap" }}>
+                        {formatBackendTimestampForDisplay(entry.createdOn, {
+                          dateStyle: "medium",
+                          timeStyle: "medium",
+                        }) ?? entry.createdOn}
+                      </TableCell>
+                      <TableCell>{entry.tableName}</TableCell>
+                      <TableCell sx={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {entry.recordId}
+                      </TableCell>
+                      <TableCell>{wholeRow ? <em>whole row</em> : entry.fieldName}</TableCell>
+                      <TableCell>
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={entry.action}
+                          color={entry.action === "DELETE" ? "error" : "default"}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        {wholeRow ? (
+                          <Typography variant="body2" color="primary">
+                            View the deleted row
+                          </Typography>
+                        ) : (
+                          <ValueCell value={entry.oldValue} />
+                        )}
+                      </TableCell>
+                      <TableCell>{wholeRow ? <ValueCell value={null} /> : <ValueCell value={entry.newValue} />}</TableCell>
+                      <TableCell>{entry.createdBy}</TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            gap: 2,
+            px: 2,
+            py: 1,
+            borderTop: 1,
+            borderColor: "divider",
+          }}
+        >
+          <FormControl size="small" sx={{ minWidth: 120 }}>
+            <InputLabel id="audit-page-size-label">Rows per page</InputLabel>
+            <Select
+              labelId="audit-page-size-label"
+              label="Rows per page"
+              value={pageSize}
+              onChange={(event) => {
+                setPageSize(Number(event.target.value));
+                setCursors([""]);
+              }}
+            >
+              {PAGE_SIZES.map((size) => (
+                <MenuItem key={size} value={size}>
+                  {size}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <Typography variant="body2" color="text.secondary">
+            Page {page + 1}
+          </Typography>
+          <Button size="small" onClick={() => setCursors((current) => current.slice(0, -1))} disabled={page === 0}>
+            Newer
+          </Button>
+          <Button
+            size="small"
+            onClick={() => setCursors((current) => [...current, nextCursor])}
+            disabled={nextCursor === "" || query.isFetching}
+          >
+            Older
+          </Button>
+        </Box>
+      </Box>
+
+      {selected && <AuditEntryDialog entry={selected} onClose={() => setSelected(null)} />}
+    </Box>
+  );
+}

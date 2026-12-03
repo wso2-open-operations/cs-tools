@@ -1,0 +1,230 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const getMock = vi.fn();
+const postMock = vi.fn();
+const putMock = vi.fn();
+const patchMock = vi.fn();
+
+vi.mock("@api/backend/client", () => ({
+  BackendApiError: class BackendApiError extends Error {},
+  useBackendApi: () => ({ get: getMock, post: postMock, put: putMock, patch: patchMock, delete: vi.fn() }),
+}));
+
+import CsmAuditLogPage from "@features/csm-admin/audit-log/CsmAuditLogPage";
+
+function renderPage(): ReturnType<typeof render> {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  return render(<CsmAuditLogPage />, { wrapper });
+}
+
+const tables = [
+  {
+    schemaName: "public", tableName: "account", status: "AUDITED", keyColumns: ["id"],
+    excludedColumns: ["sync_time_stamp"], maskedColumns: ["phone"], reason: null, registeredOn: "2026-11-01T00:00:00Z", triggerPresent: true,
+  },
+  {
+    schemaName: "public", tableName: "widget", status: "UNREGISTERED", keyColumns: [],
+    excludedColumns: [], maskedColumns: [], reason: null, registeredOn: null, triggerPresent: false,
+  },
+  {
+    schemaName: "public", tableName: "gadget", status: "NOT_AUDITED", keyColumns: ["id"],
+    excludedColumns: ["note"], maskedColumns: [], reason: "retired", registeredOn: "2026-10-01T00:00:00Z", triggerPresent: false,
+  },
+];
+
+const columns = [
+  { columnName: "id", dataType: "uuid", isKey: true, isBinary: false },
+  { columnName: "name", dataType: "text", isKey: false, isBinary: false },
+  { columnName: "secret", dataType: "text", isKey: false, isBinary: false },
+  { columnName: "blob", dataType: "bytea", isKey: false, isBinary: true },
+];
+
+const entry = (over: Record<string, unknown>) => ({
+  id: "0199aaaa-0000-7000-8000-000000000001", createdOn: "2026-12-02T08:30:00Z", schemaName: "public", tableName: "account",
+  recordId: "42", fieldName: "name", action: "UPDATE", oldValue: "Acme", newValue: "Acme Ltd", createdBy: "admin@example.com",
+  transactionId: 7, requestId: null, ...over,
+});
+
+function mockApi(searchPages: Array<{ entries: unknown[]; nextCursor: string }>): void {
+  getMock.mockImplementation(async (path: string) => {
+    if (path === "/audit-log/tables") return { tables };
+    if (path.endsWith("/columns")) return { columns };
+    throw new Error(`unexpected GET ${path}`);
+  });
+  let call = 0;
+  postMock.mockImplementation(async () => {
+    const page = searchPages[Math.min(call, searchPages.length - 1)];
+    call += 1;
+    return { ...page, from: "", to: "" };
+  });
+}
+
+describe("CsmAuditLogPage: the log", () => {
+  beforeEach(() => {
+    for (const m of [getMock, postMock, putMock, patchMock]) m.mockReset();
+  });
+
+  it("opens on the last week, 25 rows, and shows what changed", async () => {
+    mockApi([{ entries: [entry({}), entry({ id: "0199aaaa-0000-7000-8000-000000000002", fieldName: "phone", oldValue: "[hidden]", newValue: "[hidden]" })], nextCursor: "" }]);
+    renderPage();
+    expect(await screen.findByText("Acme Ltd")).toBeInTheDocument();
+    expect(screen.getAllByText("hidden")).toHaveLength(2);
+
+    const [path, body] = postMock.mock.calls[0];
+    expect(path).toBe("/audit-log/search");
+    expect(body.pagination).toEqual({ limit: 25 });
+    expect(Date.parse(body.filters.to) - Date.parse(body.filters.from)).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("shows a delete as one row that opens in full", async () => {
+    mockApi([{
+      entries: [entry({ fieldName: "__row__", action: "DELETE", oldValue: { id: 42, name: "Acme" }, newValue: null })],
+      nextCursor: "",
+    }]);
+    renderPage();
+    fireEvent.click(await screen.findByText("View the deleted row"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Row deleted: account/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/"name": "Acme"/)).toBeInTheDocument();
+    expect(within(dialog).queryByText("After")).not.toBeInTheDocument();
+  });
+
+  it("applies the filters on Search, not as they are typed", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    await screen.findByText("Acme Ltd");
+    expect(postMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText("Record id"), { target: { value: "42" } });
+    expect(postMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+    expect(postMock.mock.calls[1][1].filters.recordId).toBe("42");
+  });
+
+  it("pages with the cursor the server gave, and back", async () => {
+    mockApi([
+      { entries: [entry({})], nextCursor: "cursor-1" },
+      { entries: [entry({ id: "0199aaaa-0000-7000-8000-000000000009", newValue: "Second page" })], nextCursor: "" },
+    ]);
+    renderPage();
+    await screen.findByText("Acme Ltd");
+    expect(screen.getByRole("button", { name: "Newer" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Older" }));
+    expect(await screen.findByText("Second page")).toBeInTheDocument();
+    expect(postMock.mock.calls[1][1].pagination).toEqual({ limit: 25, cursor: "cursor-1" });
+    expect(screen.getByRole("button", { name: "Older" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Newer" }));
+    expect(await screen.findByText("Acme Ltd")).toBeInTheDocument();
+  });
+
+  it("says so when nothing matched", async () => {
+    mockApi([{ entries: [], nextCursor: "" }]);
+    renderPage();
+    expect(await screen.findByText(/Nothing was changed in this period/)).toBeInTheDocument();
+  });
+});
+
+describe("CsmAuditLogPage: audited tables", () => {
+  beforeEach(() => {
+    for (const m of [getMock, postMock, putMock, patchMock]) m.mockReset();
+    mockApi([{ entries: [], nextCursor: "" }]);
+    putMock.mockResolvedValue(undefined);
+    patchMock.mockResolvedValue(undefined);
+  });
+
+  async function openTables(): Promise<void> {
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    await screen.findByText("widget");
+  }
+
+  it("lists every table with its state and what is left out or hidden", async () => {
+    await openTables();
+    expect(screen.getByText(/1 audited, 1 stopped, 1 not audited/)).toBeInTheDocument();
+    expect(screen.getByText("Stopped: retired")).toBeInTheDocument();
+    expect(screen.getByText("1 left out")).toBeInTheDocument();
+    expect(screen.getByText("1 hidden")).toBeInTheDocument();
+  });
+
+  it("turns auditing on for a new table with the columns chosen, and not before", async () => {
+    await openTables();
+    const row = screen.getByText("widget").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Start auditing" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/cannot be taken back/)).toBeInTheDocument();
+    fireEvent.click(await within(dialog).findByLabelText("Hide the value of secret"));
+    fireEvent.click(within(dialog).getByLabelText("Leave out name"));
+    // A column is left out or hidden, not both: choosing the other clears it.
+    fireEvent.click(within(dialog).getByLabelText("Hide the value of name"));
+    expect(within(dialog).getByLabelText("Leave out name")).not.toBeChecked();
+    expect(putMock).not.toHaveBeenCalled();
+
+    // The key and binary columns cannot be chosen.
+    expect(within(dialog).getByLabelText("Leave out id")).toBeDisabled();
+    expect(within(dialog).getByLabelText("Hide the value of blob")).toBeDisabled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start auditing" }));
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+    expect(putMock).toHaveBeenCalledWith("/audit-log/tables/widget", {
+      excludedColumns: [],
+      maskedColumns: ["secret", "name"],
+    });
+  });
+
+  it("stops auditing only with a reason", async () => {
+    await openTables();
+    const row = screen.getByText("account").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Stop" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const stop = within(dialog).getByRole("button", { name: "Stop auditing" });
+    expect(stop).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: "  moved to another table " } });
+    fireEvent.click(stop);
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(1));
+    expect(patchMock).toHaveBeenCalledWith("/audit-log/tables/account", { enabled: false, reason: "moved to another table" });
+  });
+
+  it("turns a stopped table back on with the settings it had", async () => {
+    await openTables();
+    const row = screen.getByText("gadget").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Turn on again" }));
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/audit-log/tables/gadget", { enabled: true }));
+  });
+
+  it("flags an audited table whose trigger is missing", async () => {
+    getMock.mockImplementation(async (path: string) =>
+      path === "/audit-log/tables" ? { tables: [{ ...tables[0], triggerPresent: false }] } : { columns },
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    expect(await screen.findByText("Trigger missing")).toBeInTheDocument();
+  });
+});
