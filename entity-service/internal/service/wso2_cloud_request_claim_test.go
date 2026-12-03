@@ -115,6 +115,36 @@ func TestWSO2CloudRequestService_Claim(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+	t.Run("a request whose dates have passed is not claimed", func(t *testing.T) {
+		yesterday := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+		today := time.Now().UTC().Format(time.DateOnly)
+		for name, stored := range map[string]*domain.WSO2CloudRequest{
+			"contract end yesterday": {ID: testWCRID, RequestedBy: "requester@wso2.com", Status: domain.WSO2CloudRequestPending,
+				Type: domain.WSO2CloudRequestUpgradeOrganization, ContractEnd: strp(yesterday)},
+			"contract end today": {ID: testWCRID, RequestedBy: "requester@wso2.com", Status: domain.WSO2CloudRequestPending,
+				Type: domain.WSO2CloudRequestUpgradeOrganization, ContractEnd: strp(today)},
+			"allowance ended yesterday": {ID: testWCRID, RequestedBy: "requester@wso2.com", Status: domain.WSO2CloudRequestPending,
+				Type: domain.WSO2CloudRequestRaiseAICreditLimit, CreditLimitExpiresOn: strp(yesterday)},
+		} {
+			t.Run(name, func(t *testing.T) {
+				repo := &fakeWCRRepo{stored: stored}
+				_, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Claim(wcrUserCtx("approver@wso2.com"), testWCRID)
+				var ce *apierror.ConflictError
+				if !errors.As(err, &ce) || repo.claimArgs != nil {
+					t.Fatalf("got %v, claim %v", err, repo.claimArgs)
+				}
+			})
+		}
+	})
+	t.Run("an allowance ending today can still be claimed", func(t *testing.T) {
+		stored := pendingWCR()
+		stored.Type = domain.WSO2CloudRequestRaiseAICreditLimit
+		stored.CreditLimitExpiresOn = strp(time.Now().UTC().Format(time.DateOnly))
+		repo := &fakeWCRRepo{stored: stored}
+		if _, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Claim(wcrUserCtx("approver@wso2.com"), testWCRID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("release drops the caller's claim", func(t *testing.T) {
 		repo := &fakeWCRRepo{stored: pendingWCR()}
 		if err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).ReleaseClaim(wcrUserCtx("approver@wso2.com"), testWCRID); err != nil {

@@ -297,6 +297,9 @@ func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.
 	if err := checkMayDecide(current, domain.WSO2CloudRequestApproved, by); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
+	if err := checkWSO2CloudDatesStillAhead(current, time.Now().UTC()); err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
 	claimed, err := s.repo.Claim(ctx, id, by, wso2CloudClaimTTL)
 	if err != nil {
 		return domain.WSO2CloudRequest{}, err
@@ -305,6 +308,33 @@ func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.
 		return domain.WSO2CloudRequest{}, s.notActionableNow(ctx, id, "claimed")
 	}
 	return *claimed, nil
+}
+
+// checkWSO2CloudDatesStillAhead refuses to apply a request whose dates have passed since it was raised: an upgrade's
+// contract end must still be after today and an AI credit allowance must not already have ended (both UTC, the rules
+// Create checks). Otherwise WSO2 Cloud would be sent a term or an override that is already over, and the request would
+// read approved for a change that never took effect. A date that does not parse is left to WSO2 Cloud.
+func checkWSO2CloudDatesStillAhead(r domain.WSO2CloudRequest, now time.Time) error {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	switch r.Type {
+	case domain.WSO2CloudRequestUpgradeOrganization:
+		if r.ContractEnd == nil {
+			return nil
+		}
+		if end, err := time.Parse(time.DateOnly, *r.ContractEnd); err == nil && !end.After(today) {
+			return &apierror.ConflictError{Msg: "the contract end (" + *r.ContractEnd +
+				") is no longer after today; reject this request and raise it again with a later contract end"}
+		}
+	case domain.WSO2CloudRequestRaiseAICreditLimit:
+		if r.CreditLimitExpiresOn == nil {
+			return nil
+		}
+		if end, err := time.Parse(time.DateOnly, *r.CreditLimitExpiresOn); err == nil && end.Before(today) {
+			return &apierror.ConflictError{Msg: "the new AI credit allowance would have ended on " + *r.CreditLimitExpiresOn +
+				", which has passed; reject this request and raise it again with a later end date"}
+		}
+	}
+	return nil
 }
 
 // ReleaseClaim drops the caller's claim on a request, after an approval could not be applied. Releasing a claim the
