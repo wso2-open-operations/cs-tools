@@ -201,7 +201,8 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   issue, it is a repeat for scheduling, but the schedule adopts that case (`smegi:case:<id>`, first one
   wins): the case gets an "already scheduled" note at once and the end summary later
   (`pager_github_issue_test.go`). When the case names a product with leads of its own, those leads
-  replace the GitHub event's all-products choice from the next round (stored with the adopted case).
+  replace the GitHub event's all-products choice from the next round (stored with the adopted case). An adopted case that can't be read skips the step until the claim lapses, rather than calling the
+  schedule's own leads.
   A "nobody is called" outcome marks only its note (`smegi:none:<id>|<case>`), never the schedule's
   `smegi:page:` marker, so a later event that does find a lead still schedules the calls.
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged

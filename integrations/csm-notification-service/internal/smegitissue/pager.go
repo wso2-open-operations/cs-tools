@@ -392,14 +392,20 @@ type caseLink struct {
 	Leads      []lead `json:"leads,omitempty"`
 }
 
-// withAdoptedCase fills in the case a schedule adopted after it started.
-func (p *Pager) withAdoptedCase(ctx context.Context, l *ladder) {
+// withAdoptedCase fills in the case a schedule adopted after it started, and
+// the leads its product picked. No link is not an error; a link that cannot
+// be read is: carrying on would call the schedule's own leads instead of the
+// case's, so the step waits for the claim's lease to lapse and tries again.
+func (p *Pager) withAdoptedCase(ctx context.Context, l *ladder) error {
 	if l.CaseID != "" {
-		return
+		return nil
 	}
 	raw, err := p.rdb.Get(ctx, casePrefix+l.ID).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
 	if err != nil {
-		return
+		return fmt.Errorf("sme git issue: read the adopted case: %w", err)
 	}
 	var c caseLink
 	if json.Unmarshal(raw, &c) == nil {
@@ -408,6 +414,7 @@ func (p *Pager) withAdoptedCase(ctx context.Context, l *ladder) {
 			l.Leads = c.Leads
 		}
 	}
+	return nil
 }
 
 // note writes a work note on the case; an issue with no case is recorded in
@@ -492,7 +499,10 @@ func (p *Pager) step(ctx context.Context, id string) {
 		_ = p.rdb.ZRem(ctx, wakeKey, id).Err()
 		return
 	}
-	p.withAdoptedCase(ctx, &l)
+	if err := p.withAdoptedCase(ctx, &l); err != nil {
+		slog.ErrorContext(ctx, "sme git issue: could not read the adopted case; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+		return
+	}
 	if l.Round >= len(l.Times) {
 		// The last round was placed but its end was not stored.
 		p.finish(ctx, l, fmt.Sprintf("all %d rounds were called and nobody took the issue", len(l.Times)))
@@ -607,7 +617,11 @@ func errAttrs(err error) []any {
 }
 
 func (p *Pager) finish(ctx context.Context, l ladder, why string) {
-	p.withAdoptedCase(ctx, &l)
+	// step has already applied the adopted case; this read only matters when
+	// it has not, and a failure then leaves the summary in the logs alone.
+	if err := p.withAdoptedCase(ctx, &l); err != nil {
+		slog.WarnContext(ctx, "sme git issue: could not read the adopted case for the summary", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
+	}
 	_ = p.rdb.Del(ctx, statePrefix+l.ID, casePrefix+l.ID).Err()
 	_ = p.rdb.ZRem(ctx, wakeKey, l.ID).Err()
 	summary := "nobody was called yet"

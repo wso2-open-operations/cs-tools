@@ -182,3 +182,45 @@ func TestGitHubIssue_AdoptedCaseCallsItsProductsLead(t *testing.T) {
 		t.Fatalf("rounds dialed %d, want 3", len(ent.dialed))
 	}
 }
+
+// Scenario: the adopted case (with its Product B lead) can't be read when a
+// round is due: the round is not placed with the GitHub event's all-products
+// lead; it waits for the claim to lapse, and once the read works the Product
+// B lead is called.
+func TestGitHubIssue_UnreadableAdoptedCaseDefersTheRound(t *testing.T) {
+	ent := &fakeEntity{saved: savedJSON}
+	p, _, clk := setupWith(t, ent, &sayingCaller{})
+	ctx := context.Background()
+	if err := p.HandleOpened(ctx, noCaseP0()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.HandleOpened(ctx, p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	key := casePrefix + ladderID("example-org/integration-repo", 42)
+	link, err := p.rdb.Get(ctx, key).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A key of another type makes GET fail (WRONGTYPE).
+	if err := p.rdb.Del(ctx, key).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.rdb.RPush(ctx, key, "x").Err(); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 11*time.Minute)
+	if len(ent.dialed) != 0 {
+		t.Fatalf("dialed %v while the adopted case could not be read", ent.dialed)
+	}
+	if err := p.rdb.Del(ctx, key).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.rdb.Set(ctx, key, link, time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 10*time.Minute+claimLease+time.Minute)
+	if len(ent.dialed) == 0 || ent.dialed[0][0] != "b@example.com" {
+		t.Fatalf("dialed %v, want the Product B lead once the case can be read", ent.dialed)
+	}
+}
