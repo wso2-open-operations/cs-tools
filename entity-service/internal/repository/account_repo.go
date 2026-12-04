@@ -376,7 +376,7 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 	// ARR is written apart from the big upsert so all three paths (update,
 	// link by number, insert) share one statement and the column lists above
 	// stay as they are. It is a plain assignment: nil clears it.
-	if _, err := q.Exec(ctx, writeAccountArrQuery, row.SfID, row.ArrNow); err != nil {
+	if _, err := q.Exec(ctx, writeAccountArrQuery, row.SfID, row.ArrToday); err != nil {
 		return fmt.Errorf("upsert account from salesforce: write arr: %w", err)
 	}
 	if _, err := upsertSalesforceIngestState(ctx, q, state); err != nil {
