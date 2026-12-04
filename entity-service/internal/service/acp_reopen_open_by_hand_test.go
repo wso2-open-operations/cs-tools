@@ -164,6 +164,26 @@ func TestACPReopen_SetOpenByHandThenHeldUnderTheLockIsNotReopened(t *testing.T) 
 	}
 }
 
+// Read as set to Open by hand, then set to Suspended by a person while the
+// check was reading Salesforce. Under the lock the project now looks like
+// ACP's own suspension (Suspended over a suspended track), so only the
+// changed overall closure state shows the edit: nothing is written.
+func TestACPReopen_ClosureStateChangedUnderTheLockIsNotReopened(t *testing.T) {
+	repo := &acpFakeRepo{projects: map[string]*domain.ACPReopenProject{acpTestSfID: acpInvoiceSetOpenByHandProject()}}
+	suspended := acpInvoiceSetOpenByHandProject()
+	suspended.ClosureState = acpStr("SUSPENDED")
+	repo.underLock = suspended
+	sf := acpInvoiceSF("2026-10-28")
+	if err := newACPTestService(repo, sf, &acpFakePublisher{}, nil).HandleEvent(context.Background(), acpProjectEvent(domain.SalesforceEventUpdated)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sf.statusCalls) != 0 || len(repo.notices) != 0 ||
+		acpLabel(repo.projects[acpTestSfID].InvoiceDueDateClosureState) != "SUSPENDED" {
+		t.Errorf("status=%v notices=%d invoice=%s, want nothing written", sf.statusCalls, len(repo.notices),
+			acpLabel(repo.projects[acpTestSfID].InvoiceDueDateClosureState))
+	}
+}
+
 // The daily check reopens a paid project set to Open by hand and counts it
 // as reopened, not as skipped.
 func TestACPReopenCheck_ReopensAProjectSetOpenByHand(t *testing.T) {

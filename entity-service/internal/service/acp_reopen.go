@@ -448,6 +448,16 @@ func (a *ACPReopen) checkProject(ctx context.Context, proj domain.ACPReopenProje
 	plan := func(current domain.ACPReopenProject) (domain.ACPReopenWrite, bool, error) {
 		// Re-read under the row lock: ACP or a person may have changed the
 		// project since it was read above.
+		//
+		// The overall closure state first: the decision was made on the
+		// value read above. One that changed since (an admin setting an
+		// Open-by-hand project to Suspended while Salesforce was being read)
+		// could look like ACP's own suspension now and slip past the rule
+		// below, so nothing is written and the next event or daily check
+		// decides again on the new value.
+		if derefString(current.ClosureState) != derefString(proj.ClosureState) {
+			return domain.ACPReopenWrite{}, false, nil
+		}
 		still, err := acpSuspendedTracks(current)
 		if err != nil {
 			return domain.ACPReopenWrite{}, false, err
