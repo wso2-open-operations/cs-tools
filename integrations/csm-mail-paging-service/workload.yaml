@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: csm-mail-paging-service
+endpoints:
+- name: csm-mail-paging-service-api
+  displayName: CSM Mail Paging Service API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - namespace
+  schemaFile: openapi.yaml
