@@ -35,22 +35,25 @@ import {
 } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
 import type { BeAuditTable } from "@api/backend/types";
-import { useGetAuditTableColumns, useSaveAuditTable } from "@features/csm-admin/audit-log/useAuditLog";
+import { useCreateAuditChangeRequest, useGetAuditTableColumns } from "@features/csm-admin/audit-log/useAuditLog";
 
 interface AuditTableSettingsDialogProps {
   table: BeAuditTable;
   onClose: () => void;
+  /** Called once the request is sent, so the page can say another admin has to approve it. */
+  onRequested: (message: string) => void;
 }
 
 /**
- * Chooses what is logged for one table and turns auditing on (or saves new
- * choices). A logged value cannot be taken back, so leaving a column out or hiding
- * its value is chosen here, before the first save. A key column identifies the
- * row in the log and so can be neither; a binary column is never logged.
+ * Chooses what is logged for one table and asks for auditing to be turned on (or for
+ * new choices to be applied). Nothing changes until another admin approves the
+ * request. A logged value cannot be taken back, so leaving a column out or hiding
+ * its value is chosen here, before the request. A key column identifies the row in
+ * the log and so can be neither; a binary column is never logged.
  */
-export default function AuditTableSettingsDialog({ table, onClose }: AuditTableSettingsDialogProps): JSX.Element {
+export default function AuditTableSettingsDialog({ table, onClose, onRequested }: AuditTableSettingsDialogProps): JSX.Element {
   const columns = useGetAuditTableColumns(table.tableName);
-  const save = useSaveAuditTable();
+  const save = useCreateAuditChangeRequest();
   const [excluded, setExcluded] = useState<string[]>(table.excludedColumns);
   const [masked, setMasked] = useState<string[]>(table.maskedColumns);
 
@@ -65,19 +68,28 @@ export default function AuditTableSettingsDialog({ table, onClose }: AuditTableS
   };
 
   const submit = (): void => {
-    save.mutate({ table: table.tableName, payload: { excludedColumns: excluded, maskedColumns: masked } }, { onSuccess: onClose });
+    save.mutate(
+      { tableName: table.tableName, action: editing ? "EDIT" : "START", excludedColumns: excluded, maskedColumns: masked },
+      {
+        onSuccess: () => {
+          onRequested(`Your request for ${table.tableName} was sent. Another admin has to approve it before anything changes.`);
+          onClose();
+        },
+      },
+    );
   };
 
   return (
     <Dialog open onClose={save.isPending ? undefined : onClose} maxWidth="md" fullWidth>
       <DialogTitle>
-        {editing ? "Audit settings" : "Start auditing"}: {table.tableName}
+        {editing ? "Request a change to the audit settings" : "Request to start auditing"}: {table.tableName}
       </DialogTitle>
       <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <Alert severity="warning">
-          From the moment you save, every update and delete of this table is recorded. Changes made before then are not, and
-          a value that has been logged cannot be taken back, so leave out or hide sensitive columns first. A table that
-          changes a lot (for example one a sync writes) makes the log grow quickly.
+          Nothing changes until another admin approves this request. From then on, every update and delete of this table is
+          recorded. Changes made before then are not, and a value that has been logged cannot be taken back, so leave out
+          or hide sensitive columns first. A table that changes a lot (for example one a sync writes) makes the log grow
+          quickly.
         </Alert>
         {save.isError && <Alert severity="error">{save.error.message}</Alert>}
         {columns.isLoading ? (
@@ -151,7 +163,7 @@ export default function AuditTableSettingsDialog({ table, onClose }: AuditTableS
           Cancel
         </Button>
         <Button variant="contained" onClick={submit} disabled={save.isPending || columns.isLoading || columns.isError}>
-          {save.isPending ? "Saving…" : editing ? "Save" : "Start auditing"}
+          {save.isPending ? "Sending…" : "Send request"}
         </Button>
       </DialogActions>
     </Dialog>
