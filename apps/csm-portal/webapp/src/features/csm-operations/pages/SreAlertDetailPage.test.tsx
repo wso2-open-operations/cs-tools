@@ -56,9 +56,8 @@ const ALERT: BeSreAlertDetail = {
     urgency: "MEDIUM",
     openedOn: "2026-11-27T10:05:00Z",
   },
-  uniqueIdentifier: "alarm-7",
-  description: "CPU above 90% for 5 minutes",
-  assignmentGroup: "",
+  alertIdentifier: "alarm-7",
+  deliveryId: "azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0",
   defaultedFields: [],
   rawBody: '{"alarm":"cpu","value":93}',
 };
@@ -193,11 +192,12 @@ describe("SreAlertDetailPage", () => {
     expect(overview.getByText("Azure Monitor")).toBeInTheDocument();
     expect(overview.getByText("svc-a")).toBeInTheDocument();
     expect(overview.getByText("alarm-7")).toBeInTheDocument();
-    expect(overview.getByText("Received on")).toBeInTheDocument();
+    expect(overview.getByText("Alert identifier")).toBeInTheDocument();
+    expect(overview.getByText("Gateway received on")).toBeInTheDocument();
+    expect(overview.getByText("Delivery ID").nextElementSibling).toHaveTextContent("azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0");
     expect(overview.getByText("Created on")).toBeInTheDocument();
-    // The assignment group is empty.
-    expect(overview.getByText("Assignment group").nextElementSibling).toHaveTextContent("—");
-    // The gateway route, source topic and account, and the queue message id and index are not stored, so not shown.
+    // The gateway route, assignment group, source topic and account, and the queue message id are not stored, so not shown.
+    expect(screen.queryByText("Assignment group")).not.toBeInTheDocument();
     expect(screen.queryByText("Route")).not.toBeInTheDocument();
     expect(screen.queryByText("Message ID")).not.toBeInTheDocument();
   });
@@ -264,11 +264,18 @@ describe("SreAlertDetailPage", () => {
     expect(screen.getByTestId("sre-alert-raw-payload").textContent).toBe("alarm=cpu value=93");
   });
 
+  it("shows a dash for an alert stored before its delivery ID was kept", () => {
+    mockAlert({ data: { ...ALERT, deliveryId: null } });
+    renderPage();
+    const overview = within(screen.getByRole("region", { name: "Overview" }));
+    expect(overview.getByText("Delivery ID").nextElementSibling).toHaveTextContent("—");
+  });
+
   it("explains a missing payload", () => {
     mockAlert({ data: { ...ALERT, rawBody: null } });
     renderPage();
     expect(screen.queryByTestId("sre-alert-raw-payload")).not.toBeInTheDocument();
-    expect(screen.getByText("Only the first alert of a message keeps its payload.")).toBeInTheDocument();
+    expect(screen.getByText("No payload was stored for this alert.")).toBeInTheDocument();
   });
 
   it("goes Back to the filtered list it came from, with that page's state", async () => {

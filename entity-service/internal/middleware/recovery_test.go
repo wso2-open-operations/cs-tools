@@ -58,3 +58,15 @@ func TestRecoveryLoggerUnwrap_SetWriteDeadline(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
 }
+
+// http.ErrAbortHandler is re-raised so net/http aborts the connection, not answered 500.
+func TestRecovery_ErrAbortHandlerPropagates(t *testing.T) {
+	h := Recovery(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	defer func() {
+		if rec := recover(); rec != http.ErrAbortHandler { //nolint:errorlint // sentinel
+			t.Errorf("recover() = %v, want http.ErrAbortHandler", rec)
+		}
+	}()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	t.Error("Recovery swallowed http.ErrAbortHandler")
+}

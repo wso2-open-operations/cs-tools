@@ -32,8 +32,8 @@ const USER_MANAGEMENT_INDEX_PATH = "/admin/user-management";
 
 /**
  * Settings shell. A single top-level tab strip, driven by the navigation
- * tree, for [User management, Dashboards, Banners, SLA Engine, Product
- * catalogue]. Product catalogue renders its own second-level strip
+ * tree, for [User management, Dashboards, Banners, SLA Engine, Audit log,
+ * Product catalogue]. Product catalogue renders its own second-level strip
  * (`ProductsLayout`: Products, Release lines) and is shown only to catalogue
  * managers (`canManageProductCatalog`). User management no longer has its
  * own nested tab strip underneath it — its Users/Roles/Groups/Teams/
@@ -70,6 +70,7 @@ export default function CsmAdminLayout(): JSX.Element {
   const hasDashboardsTabAccess = hasDashboardBuilderAccess(user?.roles);
   const hasBannersTabAccess = (user?.roles ?? []).some((role) => role.toLowerCase() === "admin");
   const hasSlaEngineTabAccess = hasBannersTabAccess;
+  const hasAuditLogTabAccess = hasBannersTabAccess;
   const hasProductCatalogTabAccess = usePortalAccess().canManageProductCatalog;
   const allTabs = useRouteTabs("admin");
   const tabs = useMemo(() => {
@@ -77,6 +78,7 @@ export default function CsmAdminLayout(): JSX.Element {
       if (tab.node.id === "admin.dashboards") return hasDashboardsTabAccess;
       if (tab.node.id === "admin.banners") return hasBannersTabAccess;
       if (tab.node.id === "admin.sla-engine") return hasSlaEngineTabAccess;
+      if (tab.node.id === "admin.audit-log") return hasAuditLogTabAccess;
       if (tab.node.id === "admin.product-catalog") return hasProductCatalogTabAccess;
       return true;
     });
@@ -89,7 +91,14 @@ export default function CsmAdminLayout(): JSX.Element {
       ? allTabs.activeKey
       : (visible[0]?.key ?? "");
     return { ...allTabs, tabs: visible, activeKey };
-  }, [allTabs, hasDashboardsTabAccess, hasBannersTabAccess, hasSlaEngineTabAccess, hasProductCatalogTabAccess]);
+  }, [
+    allTabs,
+    hasDashboardsTabAccess,
+    hasBannersTabAccess,
+    hasSlaEngineTabAccess,
+    hasAuditLogTabAccess,
+    hasProductCatalogTabAccess,
+  ]);
 
   const location = useLocation();
   const { pathname } = location;

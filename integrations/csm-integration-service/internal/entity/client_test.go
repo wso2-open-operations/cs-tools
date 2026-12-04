@@ -196,3 +196,48 @@ func TestDoWithoutCorrelationIDOmitsHeader(t *testing.T) {
 		t.Error("X-CSM-Correlation-ID header sent with no correlation ID in context, want omitted")
 	}
 }
+
+// TestProductDashboardForwardsRawQuery verifies the product dashboard reads hit the
+// right entity-service path and carry the query string byte-for-byte, repeated keys
+// included, and that no "?" is added when there is none.
+func TestProductDashboardForwardsRawQuery(t *testing.T) {
+	var gotPath, gotQuery string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+
+	tokenSrv := tokenServer(t)
+	client := NewClient(Config{
+		BaseURL:      upstream.URL,
+		TokenURL:     tokenSrv.URL,
+		ClientID:     "test-client",
+		ClientSecret: "test-secret",
+	})
+
+	const q = "products=a&products=b%20c&priorities=P1&priorities=none&q=x+y"
+	calls := []struct {
+		name string
+		path string
+		fn   func(context.Context, string) ([]byte, error)
+	}{
+		{"overview", "/product-work-items/lead-dashboard", client.GetProductDashboardOverview},
+		{"timeseries", "/product-work-items/lead-dashboard/timeseries", client.GetProductDashboardTimeseries},
+		{"items", "/product-work-items/lead-dashboard/items", client.GetProductDashboardItems},
+	}
+	for _, c := range calls {
+		if _, err := c.fn(context.Background(), q); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if gotPath != c.path || gotQuery != q {
+			t.Errorf("%s: upstream got %s?%s, want %s?%s", c.name, gotPath, gotQuery, c.path, q)
+		}
+		if _, err := c.fn(context.Background(), ""); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if gotPath != c.path || gotQuery != "" {
+			t.Errorf("%s: with no query upstream got %s?%s", c.name, gotPath, gotQuery)
+		}
+	}
+}

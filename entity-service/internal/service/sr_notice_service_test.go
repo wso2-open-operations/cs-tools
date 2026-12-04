@@ -62,7 +62,8 @@ func newTestSR(teamID, teamName string) repository.ServiceRequest {
 	return repository.ServiceRequest{
 		ID: srTestCaseID, Number: "CS-PORTAL-000042", WSO2CaseID: "ACME-12", Subject: "Rotate the API key",
 		Description: "please", State: "OPEN", ProjectName: "ACME", SRETeamID: teamID, SRETeamName: teamName,
-		CreatedBy: "jane@acme.test", CreatedOn: time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC),
+		SRETeamKey: "mspc_sre_group",
+		CreatedBy:  "jane@acme.test", CreatedOn: time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC),
 		Tags: []string{"devops-sm"},
 	}
 }
@@ -97,7 +98,7 @@ func TestSRNoticeService_OnCreated_AutomatedTeam(t *testing.T) {
 		t.Fatal(err)
 	}
 	if created.AssignmentGroupName != "MS/PC SRE Group" || created.State != "Open" || created.SRETeamName != "MS/PC SRE Group" ||
-		created.Number != "CS-PORTAL-000042" || created.CreatedOn != "2026-10-07T09:00:00Z" {
+		created.SRETeamKey != "mspc_sre_group" || created.Number != "CS-PORTAL-000042" || created.CreatedOn != "2026-10-07T09:00:00Z" {
 		t.Errorf("sr.created payload = %+v", created)
 	}
 	var ack events.SRAcknowledgedPayload

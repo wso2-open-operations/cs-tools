@@ -58,17 +58,18 @@ func (f fakeSLAStatusScanRow) Scan(dest ...any) error {
 	*dest[9].(*int64) = f.durationSeconds
 	*dest[10].(*string) = f.schedule
 	*dest[11].(*float64) = f.businessPauseSeconds
-	*dest[12].(**string) = f.caseNumber
-	*dest[13].(**string) = f.wso2CaseID
-	*dest[14].(**string) = f.caseTitle
-	*dest[15].(*string) = f.fixedCaseType
-	*dest[16].(**string) = f.engagementType
-	*dest[17].(**string) = f.product
-	*dest[18].(*string) = strOrEmpty(f.severity)
-	*dest[19].(**string) = f.state
-	*dest[20].(**string) = f.team
-	*dest[21].(**string) = f.onboardingStatus
-	*dest[22].(*bool) = f.isEvaluation
+	*dest[12].(*bool) = false
+	*dest[13].(**string) = f.caseNumber
+	*dest[14].(**string) = f.wso2CaseID
+	*dest[15].(**string) = f.caseTitle
+	*dest[16].(*string) = f.fixedCaseType
+	*dest[17].(**string) = f.engagementType
+	*dest[18].(**string) = f.product
+	*dest[19].(*string) = strOrEmpty(f.severity)
+	*dest[20].(**string) = f.state
+	*dest[21].(**string) = f.team
+	*dest[22].(**string) = f.onboardingStatus
+	*dest[23].(*bool) = f.isEvaluation
 	return nil
 }
 
