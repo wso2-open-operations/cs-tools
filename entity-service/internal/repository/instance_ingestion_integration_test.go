@@ -285,6 +285,10 @@ func TestInstanceIngestionIntegration_ProductResolutionByPublicAbbreviation(t *t
 		prodMI   = "6f000000-0000-4000-8000-000000000003"
 		prodEIA  = "6f000000-0000-4000-8000-000000000004" // shares an abbreviation with prodEIB
 		prodEIB  = "6f000000-0000-4000-8000-000000000005"
+		prodAM   = "6f000000-0000-4000-8000-000000000006" // contained-name regression pair
+		prodAMA  = "6f000000-0000-4000-8000-000000000007"
+		prodSHA  = "6f000000-0000-4000-8000-000000000008" // shared abbreviation, shorter name, no All In One
+		prodSHB  = "6f000000-0000-4000-8000-000000000009" // shared abbreviation, longer name, has All In One
 	)
 	for _, seed := range []string{
 		`INSERT INTO product (id, name, code) VALUES
@@ -292,7 +296,11 @@ func TestInstanceIngestionIntegration_ProductResolutionByPublicAbbreviation(t *t
 			('` + prodIS + `', 'Test Identity Server', 'testis'),
 			('` + prodMI + `', 'Test Micro Integrator', 'testmi'),
 			('` + prodEIA + `', 'Test Enterprise Integrator A', 'testeia'),
-			('` + prodEIB + `', 'Test Enterprise Integrator BB', 'testeib')`,
+			('` + prodEIB + `', 'Test Enterprise Integrator BB', 'testeib'),
+			('` + prodAM + `', 'Test Zeta Manager', 'testzm'),
+			('` + prodAMA + `', 'Test Zeta Manager Analytics', 'testzma'),
+			('` + prodSHA + `', 'Test Bus A', 'testbusa'),
+			('` + prodSHB + `', 'Test Bus BBB', 'testbusb')`,
 		// Profiles are inserted with the plain-abbreviation rows first and the
 		// All In One row last, so a tie-break by insertion or id order would fail.
 		`INSERT INTO product_version (id, product_id, version, deployment_profile, public_abbreviation) VALUES
@@ -305,7 +313,11 @@ func TestInstanceIngestionIntegration_ProductResolutionByPublicAbbreviation(t *t
 			('6a000000-0000-4000-8000-000000000007', '` + prodIS + `', '4.6.0', NULL, NULL),
 			('6a000000-0000-4000-8000-000000000008', '` + prodMI + `', '4.6.0', NULL, NULL),
 			('6a000000-0000-4000-8000-000000000009', '` + prodEIB + `', '4.6.0', NULL, 'testei'),
-			('6a000000-0000-4000-8000-00000000000a', '` + prodEIA + `', '4.6.0', NULL, 'testei')`,
+			('6a000000-0000-4000-8000-00000000000a', '` + prodEIA + `', '4.6.0', NULL, 'testei'),
+			('6a000000-0000-4000-8000-00000000000b', '` + prodAM + `', '4.6.0', 'Gateway Only', NULL),
+			('6a000000-0000-4000-8000-00000000000c', '` + prodAMA + `', '4.6.0', 'All In One', NULL),
+			('6a000000-0000-4000-8000-00000000000d', '` + prodSHA + `', '4.6.0', 'Gateway Only', 'testbus'),
+			('6a000000-0000-4000-8000-00000000000e', '` + prodSHB + `', '4.6.0', 'All In One', 'testbus')`,
 	} {
 		if _, err := pool.Exec(ctx, seed); err != nil {
 			t.Fatalf("seed: %v", err)
@@ -326,6 +338,8 @@ func TestInstanceIngestionIntegration_ProductResolutionByPublicAbbreviation(t *t
 		{"code fallback, second product", "testmi", "6a000000-0000-4000-8000-000000000008"},
 		{"full name fallback", "Test Micro Integrator", "6a000000-0000-4000-8000-000000000008"},
 		{"shared abbreviation picks the shorter product name", "testei", "6a000000-0000-4000-8000-00000000000a"},
+		{"contained name keeps the shorter product over an All In One row", "Zeta Manager", "6a000000-0000-4000-8000-00000000000b"},
+		{"shared abbreviation: shorter product name beats All In One of a longer one", "testbus", "6a000000-0000-4000-8000-00000000000d"},
 		{"unknown id", "testam-unknown", ""},
 	}
 	for i, tc := range cases {

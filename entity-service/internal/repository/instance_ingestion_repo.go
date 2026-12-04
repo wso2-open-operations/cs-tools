@@ -104,10 +104,11 @@ func deploymentNodeLockKey(nodeID string) string {
 // exact name match, then a name containing the product (the reported value is
 // sometimes a shortened name); among the contained-name matches the shortest
 // name wins, so "API Manager" picks "WSO2 API Manager" over "WSO2 API Manager
-// Analytics". Among rows still tied, the "All In One" profile comes first, so a
-// plain product id lands on its complete deployment. The remaining ties are
-// broken by name and id, so the answer never depends on the plan, including
-// when one abbreviation is shared by more than one product.
+// Analytics". The same order (shortest name, then name, then product id) picks
+// between products when one abbreviation is shared by several of them. Among
+// rows of the same product the "All In One" profile comes first, so a plain
+// product id lands on its complete deployment. The last tie is the version id,
+// so the answer never depends on the plan.
 func resolveProductVersionIDTx(ctx context.Context, q querier, productName, version string) (*string, error) {
 	product := strings.TrimSpace(productName)
 	ver := strings.TrimSpace(version)
@@ -130,8 +131,9 @@ func resolveProductVersionIDTx(ctx context.Context, q querier, productName, vers
 		           WHEN LOWER(p.name) = LOWER($1) THEN 2
 		           ELSE 3
 		         END,
+		         LENGTH(p.name), p.name, p.id,
 		         (pv.deployment_profile IS NOT DISTINCT FROM 'All In One') DESC,
-		         LENGTH(p.name), p.name, p.id, pv.id
+		         pv.id
 		LIMIT 1`
 
 	var id string
