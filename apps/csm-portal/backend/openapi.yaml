@@ -2994,7 +2994,7 @@ paths:
     get:
       summary: The requests to change what is audited, newest first.
       operationId: listAuditChangeRequests
-      description: Backed by entity-service. Admin-only. At most 200.
+      description: Backed by entity-service. Admin-only. At most 200, newest first; truncated says older ones were left out.
       parameters:
         - name: status
           in: query
@@ -3011,6 +3011,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  truncated: { type: boolean, description: "True when older requests were left out (200 are returned at most): choose a status to narrow the list." }
                   requests:
                     type: array
                     items:
@@ -3082,7 +3083,7 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, maxLength: 500, description: "Required to reject." }
+                note: { type: string, maxLength: 500, description: An optional note. }
       responses:
         "200":
           description: The request as it now stands.
@@ -3130,7 +3131,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "409":
-          description: "Conflict (the table already has a request waiting, the request is already decided, or the table changed since)."
+          description: "Conflict (the request is no longer open, or the table changed since it was made so the change no longer fits)."
           content:
             application/json:
               schema:
@@ -3162,13 +3163,14 @@ paths:
             format: uuid
           description: The request.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [note]
               properties:
-                note: { type: string, maxLength: 500, description: "Required to reject." }
+                note: { type: string, minLength: 1, maxLength: 500, pattern: '\S', description: "Why the request is turned down; not blank. Shown to the person who asked." }
       responses:
         "200":
           description: The request as it now stands.
@@ -3216,7 +3218,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "409":
-          description: "Conflict (the table already has a request waiting, the request is already decided, or the table changed since)."
+          description: "Conflict (the request is no longer open: already approved, rejected or cancelled, or expired)."
           content:
             application/json:
               schema:
@@ -3248,7 +3250,7 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, maxLength: 500, description: "Required to reject." }
+                note: { type: string, maxLength: 500, description: An optional note. }
       responses:
         "200":
           description: The request as it now stands.
@@ -3296,7 +3298,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "409":
-          description: "Conflict (the table already has a request waiting, the request is already decided, or the table changed since)."
+          description: "Conflict (the request is no longer open: already approved, rejected or cancelled, or expired)."
           content:
             application/json:
               schema:

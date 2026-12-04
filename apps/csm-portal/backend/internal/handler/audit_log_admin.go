@@ -190,23 +190,26 @@ func (h *AuditLogAdminHandler) ListRequests(w http.ResponseWriter, r *http.Reque
 
 // Approve handles POST /audit-log/requests/{id}/approve: another admin makes the change.
 func (h *AuditLogAdminHandler) Approve(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, "approve", "Failed to approve the request. If the table is busy, try again in a moment.")
+	h.decide(w, r, "approve", "Failed to approve the request. If the table is busy, try again in a moment.", false)
 }
 
 // Reject handles POST /audit-log/requests/{id}/reject.
 func (h *AuditLogAdminHandler) Reject(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, "reject", "Failed to reject the request.")
+	h.decide(w, r, "reject", "Failed to reject the request.", true)
 }
 
 // Cancel handles POST /audit-log/requests/{id}/cancel: the person who asked withdraws it.
 func (h *AuditLogAdminHandler) Cancel(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, "cancel", "Failed to cancel the request.")
+	h.decide(w, r, "cancel", "Failed to cancel the request.", false)
 }
 
 // decide forwards an approve, reject or cancel. Who may do which is entity-service's rule
 // (not the person who asked for an approval or rejection, only that person for a cancel),
 // so its refusal is explained to the caller: those messages are fixed text with no internals.
-func (h *AuditLogAdminHandler) decide(w http.ResponseWriter, r *http.Request, decision, fallbackMsg string) {
+// This is a deliberate exception to the fixed 403 of the shared mapping (`mapUpstreamError`),
+// made only here: an admin who is refused has to be told why (it is the asker, or not the asker).
+// A rejection needs a note, so its body is required; an approval or cancellation may have none.
+func (h *AuditLogAdminHandler) decide(w http.ResponseWriter, r *http.Request, decision, fallbackMsg string, bodyRequired bool) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
@@ -217,7 +220,13 @@ func (h *AuditLogAdminHandler) decide(w http.ResponseWriter, r *http.Request, de
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
-	body, ok := optionalJSONBody(w, r)
+	var body []byte
+	var ok bool
+	if bodyRequired {
+		body, ok = readJSONBody(w, r)
+	} else {
+		body, ok = optionalJSONBody(w, r)
+	}
 	if !ok {
 		return
 	}
