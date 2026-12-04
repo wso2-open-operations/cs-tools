@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router";
 
 const getMock = vi.fn();
 const postMock = vi.fn();
@@ -31,10 +32,12 @@ vi.mock("@api/backend/client", () => ({
 
 import CsmAuditLogPage from "@features/csm-admin/audit-log/CsmAuditLogPage";
 
-function renderPage(): ReturnType<typeof render> {
+function renderPage(url = "/"): ReturnType<typeof render> {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <MemoryRouter initialEntries={[url]}>
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    </MemoryRouter>
   );
   return render(<CsmAuditLogPage />, { wrapper });
 }
@@ -156,6 +159,44 @@ describe("CsmAuditLogPage: the log", () => {
     expect(await screen.findByRole("option", { name: "secret" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "__row__" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "blob" })).not.toBeInTheDocument();
+  });
+
+  it("starts from the filters in the link and opens the entry it names", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    const id = (entry({}) as { id: string }).id;
+    renderPage(`/?table=account&record=42&field=name&action=UPDATE&from=2026-11-01&to=2026-11-02&entry=${id}`);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(postMock.mock.calls[0][1].filters).toMatchObject({
+      tableName: "account",
+      recordId: "42",
+      fieldName: "name",
+      action: "UPDATE",
+      from: "2026-11-01T00:00:00.000Z",
+      to: "2026-11-03T00:00:00.000Z",
+    });
+  });
+
+  it("says so when the entry in the link is not in the results", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage("/?entry=0199ffff-0000-7000-8000-00000000ffff");
+    expect(await screen.findByText(/The change in this link is not in these results/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("copies a link to one entry that finds it by itself", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /View the change to name of account record 42/ }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const url = new URL(writeText.mock.calls[0][0] as string);
+    expect(url.searchParams.get("table")).toBe("account");
+    expect(url.searchParams.get("record")).toBe("42");
+    expect(url.searchParams.get("field")).toBe("name");
+    expect(url.searchParams.get("from")).toBe(url.searchParams.get("to"));
+    expect(url.searchParams.get("entry")).toBeTruthy();
   });
 
   it("shows a delete written one column at a time like any other row", async () => {

@@ -38,10 +38,13 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import { useMemo, useState, type ChangeEvent, type JSX, type KeyboardEvent } from "react";
+import { useSearchParams } from "react-router";
 import type { BeAuditLogEntry } from "@api/backend/types";
 import { formatBackendTimestampForDisplay, formatDateOnly, parseDateOnly } from "@utils/dateTime";
 import AuditEntryDialog from "@features/csm-admin/audit-log/AuditEntryDialog";
 import {
+  auditFiltersFromParams,
+  auditFiltersToParams,
   auditWindowProblem,
   buildAuditSearchRequest,
   defaultAuditFilters,
@@ -52,6 +55,7 @@ import {
   type AuditFilterState,
 } from "@features/csm-admin/audit-log/auditLogFormat";
 import { useGetAuditTableColumns, useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
+import { auditShareUrl, useCopyLink } from "@features/csm-admin/audit-log/useCopyLink";
 
 const { DesktopDatePicker: DatePicker, LocalizationProvider } = DatePickers;
 
@@ -98,12 +102,17 @@ function ValueCell({ value }: { value: unknown }): JSX.Element {
  * page never repeats or skips a row, and there is no total to count.
  */
 export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX.Element {
-  const [draft, setDraft] = useState<AuditFilterState>(() => defaultAuditFilters());
+  // The searched filters live in the address too, so the page can be shared as a link;
+  // `entry` is the row to open once it is on the page.
+  const [params, setParams] = useSearchParams();
+  const [draft, setDraft] = useState<AuditFilterState>(() => auditFiltersFromParams(params));
   const [applied, setApplied] = useState<AuditFilterState>(draft);
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
   // The cursor that opens each page; the first page has none.
   const [cursors, setCursors] = useState<string[]>([""]);
   const [selected, setSelected] = useState<BeAuditLogEntry | null>(null);
+  const filtersLink = useCopyLink();
+  const linkedEntryId = params.get("entry");
 
   const page = cursors.length - 1;
 
@@ -138,6 +147,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
         JSON.stringify(buildAuditSearchRequest(applied, pageSize, ""));
     setApplied(draft);
     setCursors([""]);
+    setParams(auditFiltersToParams(draft), { replace: true });
     if (sameRequest) void query.refetch();
   };
 
@@ -146,6 +156,16 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
     setDraft(fresh);
     setApplied(fresh);
     setCursors([""]);
+    setParams(new URLSearchParams(), { replace: true });
+  };
+
+  const closeEntry = (): void => {
+    setSelected(null);
+    if (linkedEntryId) {
+      const next = new URLSearchParams(params);
+      next.delete("entry");
+      setParams(next, { replace: true });
+    }
   };
 
   const searchOnEnter = (event: KeyboardEvent): void => {
@@ -154,6 +174,9 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
 
   const entries = query.data?.entries ?? [];
   const nextCursor = query.data?.nextCursor ?? "";
+  // A link names a row to open: shown once it is among the results.
+  const linkedEntry = linkedEntryId ? entries.find((e) => e.id === linkedEntryId) ?? null : null;
+  const shown = selected ?? linkedEntry;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -247,8 +270,17 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
         <Button color="inherit" onClick={reset} sx={{ mt: 0.25 }}>
           Reset
         </Button>
+        <Button color="inherit" onClick={() => void filtersLink.copy(auditShareUrl(auditFiltersToParams(applied)))} sx={{ mt: 0.25 }}>
+          {filtersLink.state === "copied" ? "Link copied" : "Copy link"}
+        </Button>
       </Box>
       {windowProblem && <Alert severity="warning">{windowProblem}</Alert>}
+      {filtersLink.state === "failed" && <Alert severity="error">The link could not be copied. Copy it from the address bar instead.</Alert>}
+      {linkedEntryId && !selected && !linkedEntry && !query.isFetching && !query.isError && (
+        <Alert severity="info">
+          The change in this link is not in these results. It may be older than the period shown, or already deleted at the end of the retention period.
+        </Alert>
+      )}
 
       {query.isError && <Alert severity="error">Could not load the audit log. {query.error.message}</Alert>}
 
@@ -370,7 +402,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
         />
       </Box>
 
-      {selected && <AuditEntryDialog entry={selected} onClose={() => setSelected(null)} />}
+      {shown && <AuditEntryDialog entry={shown} onClose={closeEntry} />}
     </Box>
   );
 }
