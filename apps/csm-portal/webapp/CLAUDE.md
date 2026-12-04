@@ -909,11 +909,11 @@ sharing by link"); the webapp only shows them.
 ## Audit log (Settings > Audit log, admin only)
 
 `features/csm-admin/audit-log/`: `CsmAuditLogPage` has two parts. **Log** (`AuditLogViewer`) is the audit log newest first with filters (table, record id,
-field, action, changed by exactly as logged, a UTC day range that opens on the last 7 days and may not exceed 366). Filters apply on Search, not per keystroke.
-Paging is by cursor, not `TablePagination`: the log is large and growing, so there is no total, only Newer and Older (`nextCursor` from the server; the page keeps The Audited tables tab is the opposite: the server returns every table at once (a few hundred), so it filters and pages in the browser with `TablePagination` (25, 50 or 100 a page), going back to page 1 when the search or status changes.
+field, action, changed by exactly as logged, a UTC day range that opens on the last 7 days and may not exceed 366). Filters apply on Search, not per keystroke. Picking a table the schema has lists its columns (and `__row__`) as the Field suggestions.
+Paging is by cursor, through `TablePagination` with `count={-1}` (the log is large and growing, so there is no total): previous, next and first buttons and rows per page, no last button, the range counts only the rows on the page (`nextCursor` from the server; the page keeps
 the stack of cursors it came through). A delete is one `__row__` entry holding the whole old row, or, in older rows, one DELETE entry per column; the screen shows both. A masked column's value arrives as the string `"[hidden]"`.
 **Audited tables** (`AuditedTablesPanel`) lists every table of the schema as Audited, Stopped or Not audited, and starts (`PUT`), edits, stops (`PATCH`, reason
-required) or turns a stopped table back on (`PATCH enabled: true`, keeping its settings), so a new table is audited from here and not through a migration.
+required) or turns a stopped table back on (`PATCH enabled: true`, keeping its settings), so a new table is audited from here and not through a migration. The tab filters and pages in the browser instead: the server returns every table at once (a few hundred), so it filters and pages in the browser with `TablePagination` (25, 50 or 100 a page), going back to page 1 when the search or status changes.
 
 - **Choose the columns before the first save** (`AuditTableSettingsDialog`): a value that has been logged cannot be taken back. A column is left out (nothing
   recorded) or hidden (recorded as changed, value not kept), never both; a key column can be neither, and a binary column is never logged.

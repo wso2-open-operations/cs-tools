@@ -119,10 +119,14 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
           }}
         />
         <FormControl size="small" sx={{ width: 180 }}>
-          <InputLabel id="audit-status-label">Status</InputLabel>
+          <InputLabel id="audit-status-label" shrink>
+            Status
+          </InputLabel>
           <Select
             labelId="audit-status-label"
             label="Status"
+            displayEmpty
+            notched
             value={status}
             onChange={(e) => {
               setStatus(e.target.value as "" | BeAuditTableStatus);

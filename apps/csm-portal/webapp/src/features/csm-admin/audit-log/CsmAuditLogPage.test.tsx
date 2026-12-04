@@ -131,15 +131,31 @@ describe("CsmAuditLogPage: the log", () => {
     ]);
     renderPage();
     await screen.findByText("Acme Ltd");
-    expect(screen.getByRole("button", { name: "Newer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /previous page/i })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Older" }));
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
     expect(await screen.findByText("Second page")).toBeInTheDocument();
     expect(postMock.mock.calls[1][1].pagination).toEqual({ limit: 25, cursor: "cursor-1" });
-    expect(screen.getByRole("button", { name: "Older" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /next page/i })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Newer" }));
+    fireEvent.click(screen.getByRole("button", { name: /previous page/i }));
     expect(await screen.findByText("Acme Ltd")).toBeInTheDocument();
+  });
+
+  it("offers the fields of the table that was picked", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    await screen.findByText("Acme Ltd");
+    const field = screen.getByLabelText("Field");
+    expect(screen.getByText("Pick a table to list its fields")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Table"), { target: { value: "account" } });
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/audit-log/tables/account/columns"));
+    expect(screen.queryByText("Pick a table to list its fields")).not.toBeInTheDocument();
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(await screen.findByRole("option", { name: "secret" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "__row__" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "blob" })).not.toBeInTheDocument();
   });
 
   it("shows a delete written one column at a time like any other row", async () => {
