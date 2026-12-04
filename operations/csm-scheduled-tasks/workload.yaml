@@ -1,3 +1,0 @@
-apiVersion: openchoreo.dev/v1alpha1
-metadata:
-  name: csm-scheduled-tasks
