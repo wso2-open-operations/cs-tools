@@ -137,17 +137,17 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
   const change = <K extends keyof AuditFilterState>(key: K, value: AuditFilterState[K]): void =>
     setDraft((current) => ({ ...current, [key]: value }));
 
-  const search = (): void => {
-    if (windowProblem) return;
+  const search = (next: AuditFilterState = draft): void => {
+    if (auditWindowProblem(next.fromDate, next.toDate)) return;
     // The same filters on the first page are the same request, so state alone changes
     // nothing and nothing would be fetched: Search then reads the log again.
     const sameRequest =
       page === 0 &&
-      JSON.stringify(buildAuditSearchRequest(draft, pageSize, "")) ===
+      JSON.stringify(buildAuditSearchRequest(next, pageSize, "")) ===
         JSON.stringify(buildAuditSearchRequest(applied, pageSize, ""));
-    setApplied(draft);
+    setApplied(next);
     setCursors([""]);
-    setParams(auditFiltersToParams(draft), { replace: true });
+    setParams(auditFiltersToParams(next), { replace: true });
     if (sameRequest) void query.refetch();
   };
 
@@ -226,7 +226,12 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
             displayEmpty
             notched
             value={draft.action}
-            onChange={(event) => change("action", event.target.value as AuditActionFilter)}
+            // A choice from a list is not typed, so it is searched at once instead of waiting for Search.
+            onChange={(event) => {
+              const next = { ...draft, action: event.target.value as AuditActionFilter };
+              setDraft(next);
+              search(next);
+            }}
           >
             <MenuItem value="">All</MenuItem>
             <MenuItem value="UPDATE">Update</MenuItem>
@@ -268,13 +273,17 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
             slotProps={{ textField: { size: "small", sx: { width: 170 } } }}
           />
         </LocalizationProvider>
-        <Button variant="contained" onClick={search} disabled={windowProblem !== null} sx={{ mt: 0.25 }}>
+        <Button variant="contained" onClick={() => search()} disabled={windowProblem !== null} sx={{ mt: 0.25 }}>
           Search
         </Button>
         <Button color="inherit" onClick={reset} sx={{ mt: 0.25 }}>
           Reset
         </Button>
-        <Button color="inherit" onClick={() => void filtersLink.copy(auditShareUrl(auditFiltersToParams(applied)))} sx={{ mt: 0.25 }}>
+        <Button color="inherit" onClick={() => {
+            // The link is for what is in the form, so that is searched first and the two agree.
+            search();
+            void filtersLink.copy(auditShareUrl(auditFiltersToParams(draft)));
+          }} sx={{ mt: 0.25 }}>
           {filtersLink.state === "copied" ? "Link copied" : "Copy link"}
         </Button>
       </Box>
