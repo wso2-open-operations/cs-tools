@@ -81,8 +81,9 @@ Colombo is UTC+5:30 with no daylight saving.
 | `case_autoclosure` | `30 2 * * *` | `AUTOCLOSURE_ENABLED=true` | Remind and close cases idle in Awaiting Info or Solution Proposed |
 | `acp_reopen_check` | `30 3 * * *` | `ACP_REOPEN_CHECK_ENABLED=true` | Drive entity-service's daily ACP reopen check |
 | `acp_closure` | `0 4 * * 1-5` | `ACP_ENABLED=true` | Account Closure Process: notices and suspension |
+| `acp_excluded_projects_report` | `0 5 * * 1` | `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true` | Weekly list of projects excluded from automatic closure, to the ACP standing recipients |
 
-That is 26 registered names. Task names are API contracts: a rename orphans the
+That is 27 registered names. Task names are API contracts: a rename orphans the
 task's ledger history and stops matching any schedule or recipient override.
 
 ### Who gets what
@@ -314,6 +315,18 @@ day (`MaxAttempts` 2).
 - **Does:** `POST /acp/reopen-check` page by page (5 projects a page, a 2-minute timeout per page) while the answer says more remain. entity-service reopens suspended projects whose renewal or payment an event missed, and finishes ones a person set back to Open. This task decides nothing and writes nothing itself; whether anything is written is entity-service's own dry-run setting.
 - **Fails when:** a project in a page failed (the error names at most 20 project ids), a page errors or makes no progress, or more than 2,000 pages are needed.
 - **Pairing:** turn it on together with entity-service's live reopen. With one side off, either a missed reopen is never retried or every run fails. entity-service needs both its reopen enabled and its reopen dry run off, or suspended projects are not reopened.
+
+### `acp_excluded_projects_report`
+
+- **Registered when:** `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true` (default off). Independent of `ACP_ENABLED`.
+- **Needs:** an entity-service build whose `POST /projects/search` accepts the `suspensionProcessOverridden` filter, deployed first. An older build ignores the unknown field and returns every project; the task drops any returned project whose `suspensionProcessOverridden` is not true, so the report can never list an unflagged project, but it would page through every project to get there and logs a warning.
+- **Triggers:** weekly, Monday 05:00 UTC (10:30 in Colombo), after that day's `acp_reopen_check` (03:30) and `acp_closure` (04:00) runs.
+- **Does:** pages `POST /projects/search` (limit 50, increasing offset until `hasMore` is false) for projects with the exclusion flag set (the portal's "Exclude this project from automatic closure"). The selection is the flag alone, with no closure-state condition: an open flagged project is never suspended and a reopened one is never suspended again, so every flagged project needs a review. It mails one table of three columns, Project key, Project name and Suspended reason, under the line "The following projects are in the exclusion list for automatic closure (some were suspended). Please review and turn off the exclusion when it is ready." Key and name both link to `<portal base>/customers/projects/<project id>`; with no portal base they are plain text. Rows are sorted by key.
+- **Suspended reason** is derived at send time, not stored: no flagged project has a reason field. From `closureState`: empty gives `Reason not recorded`; anything but Suspended gives `Not suspended (open, excluded from automatic closure)`; Suspended lists the suspended tracks, in the order `Suspended: subscription end date, unpaid invoice, compliance`. A track is suspended when its section of `suspensionProcessState` (`based_on_subscription_end_date`, `based_on_due_invoices`, `based_on_compliance`) has `event_type` `suspend` or `actionSuspendProject` `SUCCESSFUL`, or its per-track closure state is Suspended or Closed. A `suspend_notice` is a notice, not a suspension. Suspended with no track found (empty, unrecognised or unparseable state) gives `Reason not recorded`.
+- **Audience:** To is `ACP_STANDING_CC_RECIPIENTS`, kept to `@wso2.com` addresses unless `ACP_ALLOW_NON_WSO2_RECIPIENTS=true`, as every ACP mail is. A `SUB_CRON_RECIPIENTS` `to` for the task replaces that list, and its `cc` is the Cc. A `debug` list redirects the mail. Failure alerts go to `ALERT_RECIPIENTS` alone.
+- **Sends nothing when:** the audience is empty (a log line, the run succeeds, entity-service is not called) or no project is flagged (a log line; there is nothing to review, so no weekly all-clear mail). `ALERTS_ENABLED=false` also sends nothing.
+- **Config:** `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED`, `ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL` (https; unset uses `CSM_PORTAL_WEB_BASE_URL`), `ACP_STANDING_CC_RECIPIENTS`, `ACP_ALLOW_NON_WSO2_RECIPIENTS`.
+- **Fails when:** a search page errors or cannot be parsed, more than 200 pages are needed, or the send fails. A retry resends the mail only if the send itself failed.
 
 ### `acp_closure`
 

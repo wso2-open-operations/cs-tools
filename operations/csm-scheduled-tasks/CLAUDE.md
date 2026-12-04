@@ -1303,6 +1303,8 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_DAILY_LIMIT` | No (default `0` = no cap) | Most projects one `acp_closure` run acts on, most overdue first; malformed or negative refuses to start — see "ACP closure" above |
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |
+| `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED` | No (default `false`) | Registers `acp_excluded_projects_report`, see "Weekly excluded-projects report" |
+| `ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the project links in the excluded-projects report (`<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `ACP_REOPEN_CHECK_ENABLED` | No (default `false`) | Registers `acp_reopen_check`, entity-service's daily ACP reopen check — see "ACP reopen check" above |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the deprecated product usage report adds an account's manager or technical owner to To only when the address is in one of them. Unset applies no domain check; malformed addresses are always left out |
@@ -1461,6 +1463,41 @@ spanning its versions.
 - **First Monday, checked on the run's own date.** A scheduled run sends only when its date (the claimed period, so a
   retry later in the week still counts) is a Monday from the 1st to the 7th, so a schedule overridden to fire daily
   does not mail the report seven times.
+
+## Weekly excluded-projects report
+
+`internal/acpexcludedscan.SendReport`, registered as **`acp_excluded_projects_report`**, mails the ACP standing recipients
+a table of every project whose automatic-closure exclusion flag (`suspensionProcessOverridden`, the portal's "Exclude
+this project from automatic closure") is set, asking them to review and turn the exclusion off when it is ready. The
+data side is `internal/acpexcludedreport` (paging, the guard, the reason derivation); the mail is
+`notify.RenderAcpExcludedProjectsReport` over `internal/notify/templates/acp_excluded_projects_report.html`.
+
+- **Off unless `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true`.** Independent of `ACP_ENABLED`. Deploy entity-service's
+  `suspensionProcessOverridden` project-search filter first. An older build ignores the unknown body field and returns
+  every project; `acpexcludedreport.Fetch` drops any project whose flag is not true (and logs a warning), so the
+  report never lists an unflagged project, at the price of paging through all of them.
+- **When.** Default schedule `0 5 * * 1`: Monday 05:00 UTC (10:30 in Colombo), after that day's reopen check and
+  `acp_closure`. Override with `SUB_CRON_SCHEDULES`.
+- **Selection.** The flag alone, no closure-state condition: an open flagged project is never suspended and a reopened
+  one is never suspended again, so all flagged projects need review. `POST /projects/search`, limit 50 (the maximum; a
+  larger limit is a validation error), offset increasing until `hasMore` is false, capped at 200 pages.
+- **Columns.** Project key, Project name, Suspended reason. Key and name both link to
+  `<portal base>/customers/projects/<path-escaped id>` (`ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL`, else
+  `CSM_PORTAL_WEB_BASE_URL`; neither leaves plain text). Everything is HTML-escaped.
+- **Suspended reason** is derived (`acpexcludedreport.Reason`; the mapping is in its doc comment), never stored:
+  empty `closureState` is "Reason not recorded"; not Suspended is "Not suspended (open, excluded from automatic
+  closure)"; Suspended is "Suspended: " plus the suspended tracks (subscription end date, unpaid invoice,
+  compliance), found from `suspensionProcessState` (`event_type` `suspend`, or `actionSuspendProject`
+  `SUCCESSFUL`) or the per-track closure state (Suspended or Closed); Suspended with no track found is "Reason not
+  recorded".
+- **Audience.** To is `ACP_STANDING_CC_RECIPIENTS`, kept to `@wso2.com` unless `ACP_ALLOW_NON_WSO2_RECIPIENTS=true`
+  (the ACP safeguard; `acpExcludedRecipients`). A `SUB_CRON_RECIPIENTS` `to` for the task replaces it, its `cc` is the
+  Cc, its `debug` list redirects the mail. `registry.Task.To`/`Cc` stay nil: failures alert `ALERT_RECIPIENTS` alone.
+  An empty audience succeeds with a log line and does not call entity-service.
+- **Nothing flagged sends nothing** (a log line), unlike the usage reports' "no usage" note: there is nothing to
+  review, so a weekly all-clear mail would only be ignored.
+- **Run now.** Takes `--recipients` and `--cc` like every report (`--run-now=acp_excluded_projects_report`), and is a
+  required report task at startup only while the task is enabled.
 
 ## Monthly time card report
 

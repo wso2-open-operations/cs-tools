@@ -35,3 +35,18 @@ func TestReportPortalBaseFallsBackToTheSharedPortalURL(t *testing.T) {
 		})
 	}
 }
+
+// The excluded-projects report goes to the standing list, kept to @wso2.com
+// unless non-WSO2 recipients are allowed, as every ACP mail is.
+func TestAcpExcludedRecipients(t *testing.T) {
+	standing := []string{"team-a@wso2.com", "Team-B@WSO2.com", "jane.doe@example.com"}
+	if got := acpExcludedRecipients(standing, false); len(got) != 2 || got[0] != "team-a@wso2.com" || got[1] != "Team-B@WSO2.com" {
+		t.Errorf("filtered = %v", got)
+	}
+	if got := acpExcludedRecipients(standing, true); len(got) != 3 {
+		t.Errorf("unfiltered = %v", got)
+	}
+	if got := acpExcludedRecipients(nil, false); len(got) != 0 {
+		t.Errorf("empty = %v", got)
+	}
+}
