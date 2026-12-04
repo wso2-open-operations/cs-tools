@@ -43,15 +43,14 @@ describe("feature visibility by portal access", () => {
     expect(visibleNavSections(csEngineer).map((s) => s.id)).toContain("operations");
   });
 
-  // A plain `viewer` role set is exactly {viewer}, so this also exercises
-  // canViewStaffSections's one false case (see that flag's own doc comment)
-  // -- Knowledge and Settings are hidden here. PLG is offered, but only its
+  // A plain `viewer` role holds neither of the full-access roles, so Settings
+  // is hidden here. PLG is offered, but only its
   // Overview tab (see the PLG describe block below). Team Schedule is hidden too,
   // via the separate canViewTeamSchedule allow-list (cs_engineer/admin/
   // comment_updater), which a plain viewer holds none of. Usage Metrics is
   // also hidden: canViewUsageMetrics needs full access or
   // usage_metrics_viewer, which a plain viewer holds neither of (reported
-  // live). User Scan (isSplAudience) stays visible. Customer Health is not a
+  // live). Customer Health is not a
   // top-level section for a plain viewer: it moves under the Customers
   // dropdown (showCustomerHealthUnderCustomers), see the describe block below.
   //
@@ -60,14 +59,13 @@ describe("feature visibility by portal access", () => {
   // (by 1, then by 3 more) every time an unrelated section was added to the
   // nav tree without this test being updated alongside it -- exactly the
   // kind of break a plain content comparison can't hide.
-  it("hides Operations, Security Center, Time cards, Team Schedule, Knowledge, Usage Metrics and Settings from a view-only role, and keeps the other sections", () => {
+  it("hides Operations, Security Center, Time cards, Team Schedule, Usage Metrics and Settings from a view-only role, and keeps the other sections", () => {
     const ids = visibleNavSections(viewer).map((s) => s.id);
     for (const hidden of [
       "operations",
       "security-center",
       "time-cards",
       "team-schedule",
-      "kb-articles",
       "usage-metrics",
       "admin",
     ]) {
@@ -84,7 +82,6 @@ describe("feature visibility by portal access", () => {
       "plg",
       // Updates is read-only, so the viewer role keeps it (Time cards stay hidden).
       "updates",
-      "user-scan",
       "help",
     ]);
   });
@@ -140,7 +137,7 @@ describe("feature visibility by portal access", () => {
   // Customer Health is for the viewer role AND for cs_engineer/admin
   // (canViewCustomerHealth); Usage Metrics for cs_engineer/admin and
   // usage_metrics_viewer. Both sit together at the end of the sidebar, above
-  // User Scan (viewer-only), Settings and Help.
+  // Settings and Help.
   it("shows Customer Health and Usage Metrics to a CS engineer, at the end of the sidebar above Settings and Help", () => {
     expect(visibleNavSections(csEngineer).map((s) => s.id).slice(-4)).toEqual([
       "customer-health",
@@ -153,20 +150,17 @@ describe("feature visibility by portal access", () => {
     expect(featureStateForPath("/usage-metrics", csEngineer)).toBe("enabled");
   });
 
-  it("puts Customer Health and Usage Metrics above User Scan and Help for a CS engineer who also holds viewer", () => {
+  it("puts Customer Health and Usage Metrics above Settings and Help for a CS engineer who also holds viewer", () => {
     const both = getPortalAccess(["cs_engineer", "viewer"]);
-    expect(visibleNavSections(both).map((s) => s.id).slice(-5)).toEqual([
+    expect(visibleNavSections(both).map((s) => s.id).slice(-4)).toEqual([
       "customer-health",
       "usage-metrics",
-      "user-scan",
       "admin",
       "help",
     ]);
   });
 
-  it("keeps User Scan viewer-only while Customer Health also opens to a CS engineer", () => {
-    expect(visibleNavSections(csEngineer).map((s) => s.id)).not.toContain("user-scan");
-    expect(featureStateForPath("/user-scan", csEngineer)).toBe("hidden");
+  it("opens Customer Health to a CS engineer as well as a viewer, and to no other role", () => {
     // Roles that hold neither viewer nor full access still do not see it.
     for (const role of ["escalator", "attachment_downloader", "usage_metrics_viewer", "timecard_approver", "dashboard_designer", "security_team"]) {
       const access = getPortalAccess([role]);
@@ -228,11 +222,10 @@ describe("feature visibility by portal access", () => {
     expect(featureStateForPath("/security-center/vulnerabilities", viewer)).toBe("hidden");
   });
 
-  // canViewSettings is a dedicated, narrower allow-list than canViewStaffSections
-  // (which also gates Settings' nav entry but is shared with Knowledge): a caller
-  // holding viewer plus one unrelated role is not caught by canViewStaffSections'
-  // exactly-{viewer} check, so it used to still reach Settings -- reported as too
-  // wide for a section that holds user/role/group/team administration.
+  // canViewSettings is a dedicated allow-list: a caller holding viewer plus one
+  // unrelated role used to still reach Settings under an exactly-{viewer} check
+  // -- reported as too wide for a section that holds user/role/group/team
+  // administration.
   it("hides Settings for every role but cs_engineer/admin, even combined with an unrelated role", () => {
     const admin = navNodeById("admin");
     expect(admin).toBeDefined();

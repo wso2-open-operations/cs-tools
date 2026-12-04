@@ -225,7 +225,7 @@ fixes the page.
 
 `useSectionTabs.ts`'s shared `tabsFor` helper used to call `visibleNavChildren(section)`/`featureState(node.id)`
 with **no `access` and no Feature Preview overrides at all** — not even for `useRouteTabs`, the flavour behind
-every route-backed tab strip (Customers, Settings, Dashboards, Knowledge). A `requires`-gated tab (e.g.
+every route-backed tab strip (Customers, Settings, Dashboards). A `requires`-gated tab (e.g.
 `dashboard.my`, `requires: "canWrite"`) was therefore dropped from `allTabs.tabs` purely on the deployment's
 `CSM_PORTAL_FEATURE_OVERRIDES` state, before any capability check or admin preview promotion ever ran — so
 marking a tab `"hidden"` to preview it later (the intended Feature Preview workflow) silently never worked:
@@ -280,20 +280,20 @@ existing `canWrite`-gated controls — no parallel read-only clone was needed.
 A handful of features from that old app have no equivalent on the shared side and were relocated
 (not rewritten) into their own properly-named `csm-*` feature folders, restyled to this app's table/
 page conventions, but still calling the exact same backend routes they always did (`/customer-health/*`,
-`/usage-metrics/*`, `/user-scan`, the Time-log report endpoint — all still gated backend-side by
+`/usage-metrics/*`, the Time-log report endpoint — all still gated backend-side by
 `PermViewCustomerHealth`/`PermViewerAccess`/`PermUsageMetricsViewer`, see `apps/csm-portal/backend`'s
-own `CLAUDE.md`): `csm-customer-health`, `csm-usage-metrics`, `csm-user-scan`, `csm-reports`. Four gating flags on
+own `CLAUDE.md`): `csm-customer-health`, `csm-usage-metrics`, `csm-reports`. Three gating flags on
 `usePortalAccess()` (`portalAccess.ts`) control who sees what in this merged app, and are NOT
 interchangeable:
 
 - **`isSplAudience`** — true for anyone holding the `viewer` role, regardless of what else they hold.
-  Gates User Scan, the Escalations and Artifacts-Repository sections added to `CsmAccountDetailPage.tsx`
+  Gates the Escalations and Artifacts-Repository sections added to `CsmAccountDetailPage.tsx`
   and the Time report button added to `CsmProjectDetailPage.tsx` — all of it invisible to a caller
   who has never held `viewer`.
 - **`canViewCustomerHealth`** — the Customer Health dashboard: `viewer` as well as `cs_engineer`/`admin`
   (mirrors the backend's `PermViewCustomerHealth`). Wider than `isSplAudience` on purpose, so a
   `cs_engineer` or `admin` who does not also hold `viewer` still sees it. Customer Health and Usage Metrics
-  sit together at the end of the sidebar, just above User Scan and Help — except for a `viewer` who is not
+  sit together at the end of the sidebar, just above Settings and Help — except for a `viewer` who is not
   also a `cs_engineer`/`admin` (`showCustomerHealthUnderCustomers`): for them Customers opens as a dropdown
   (Accounts, Projects, Customer Health) and the top-level Customer Health entry is dropped. That dropdown entry
   is a nav *shortcut* (`CsmNavNode.shortcutTo`): it owns no routes and is never a Customers page tab, so the
@@ -307,11 +307,6 @@ interchangeable:
 - **`canViewUsageMetrics`** — the other deliberate exception: `cs_engineer`/`admin`/`usage_metrics_viewer`.
   A plain `viewer` with none of those does NOT get this (reported live, correcting an earlier pass that
   granted it to every `viewer`) — don't conflate it with `isSplAudience`.
-- **`canViewStaffSections`** — false only when a caller's role set is *exactly* `{viewer}` (no other
-  role at all). Gates Team Schedule, Knowledge, Settings, and the Chats sub-tab inside a project's Work
-  Items tab (which itself relabels to "Cases" for such a caller, since there's only one sub-tab left).
-  A `viewer` who also holds any other role is unaffected by this flag — it targets the narrower
-  "viewer-only, nothing else" audience, not "holds viewer" in general.
 
 Every new section/control these flags gate must default to visible for anyone who isn't newly excluded
 — the standing constraint on this whole consolidation is that admin/cs_engineer's existing pages stay

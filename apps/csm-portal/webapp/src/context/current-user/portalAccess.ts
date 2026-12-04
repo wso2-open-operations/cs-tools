@@ -263,8 +263,8 @@ export interface PortalAccess {
   canUpdateDeleteAnyComment: boolean;
   /**
    * The small set of sections that used to live in the separate, now-removed
-   * "Support Portal Lite" app (User scan, the Time project report, and the
-   * extra Account detail tabs they added): `viewer` only, regardless of what
+   * "Support Portal Lite" app (the Time project report and the extra
+   * Account detail sections it added): `viewer` only, regardless of what
    * other roles the caller also holds — mirrors the backend's
    * `PermViewerAccess` (`access.go`), which is built only from the viewer
    * role, not folded into the usual "full access" `cs_engineer`/`admin`
@@ -300,40 +300,22 @@ export interface PortalAccess {
    * dedicated `usage_metrics_viewer` role. Unlike {@link isSplAudience},
    * holding plain `viewer` does NOT grant this on its own — reported live:
    * a viewer-only account must not see this section at all, even though it
-   * (like User Scan) is an ex-Support-Portal-Lite feature.
+   * is an ex-Support-Portal-Lite feature.
    */
   canViewUsageMetrics: boolean;
   /**
-   * Sections that exist for staff generally, not for the former Support
-   * Portal Lite (viewer-only) audience specifically — Knowledge and Settings
-   * so far. False only for a caller whose role set is *exactly* `{viewer}`
-   * (no other role at all) — everyone else, including a plain `cs_engineer`,
-   * keeps seeing these sections exactly as before. A viewer who also holds
-   * any other role is unaffected by this flag.
-   *
-   * Team Schedule and the project Work items tab's staff framing are each
-   * gated by their OWN, narrower flag below ({@link canViewTeamSchedule},
-   * {@link canViewWorkItemsStaffView}) rather than this one — reported live:
-   * a caller holding `viewer` plus one unrelated role (so not caught by this
-   * flag's exactly-`{viewer}` check) could still reach both, which is wider
-   * than intended for either.
-   */
-  canViewStaffSections: boolean;
-  /**
    * The Team Schedule section. `cs_engineer`/`admin` (full access), or the
    * `comment_updater` role — an explicit allow-list, independent of whether
-   * the caller holds `viewer` at all (unlike {@link canViewStaffSections}):
-   * reported live, a `viewer` who also held `attachment_downloader` could
-   * still see Team Schedule under the old exactly-`{viewer}` check.
+   * the caller holds `viewer` at all: reported live, a `viewer` who also
+   * held `attachment_downloader` could still see Team Schedule under an
+   * older exactly-`{viewer}` check.
    */
   canViewTeamSchedule: boolean;
   /**
    * The Settings section (`/admin`: user management, roles, groups, teams,
    * the dashboard builder). `cs_engineer`/`admin` only — an explicit
-   * allow-list, independent of {@link canViewStaffSections} (which also
-   * gates Settings' nav entry today but is intentionally broader/shared
-   * with Knowledge): Settings holds user/role/group/team administration,
-   * which a plain `viewer`/`escalator`/`attachment_downloader`/
+   * allow-list, independent of whether the caller holds `viewer`:
+   * Settings holds user/role/group/team administration, which a plain `viewer`/`escalator`/`attachment_downloader`/
    * `usage_metrics_viewer`/`timecard_approver`/`dashboard_designer` must
    * not reach just by also holding one unrelated role.
    */
@@ -425,7 +407,6 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       // access keeps the top-level entry.
       showCustomerHealthUnderCustomers: false,
       canViewUsageMetrics: true,
-      canViewStaffSections: true,
       canViewTeamSchedule: true,
       canViewSettings: true,
       canViewSettingsSection: true,
@@ -479,7 +460,6 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canViewCustomerHealth: full || has(PORTAL_ROLE.viewer),
     showCustomerHealthUnderCustomers: has(PORTAL_ROLE.viewer) && !full,
     canViewUsageMetrics: full || has(PORTAL_ROLE.usageMetricsViewer),
-    canViewStaffSections: !(held.size === 1 && has(PORTAL_ROLE.viewer)),
     canViewTeamSchedule: full || has(PORTAL_ROLE.commentUpdater),
     canViewSettings: full,
     canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),
