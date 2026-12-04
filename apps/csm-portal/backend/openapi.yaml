@@ -18633,6 +18633,1120 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud-requests:
+    post:
+      summary: Raise a WSO2 Cloud request (upgrade or delete an organization; lock, unlock, disable, enable or delete a user).
+      operationId: createWso2CloudRequest
+      description: >
+        Forwarded to the entity service, which takes the requester from the
+        caller's token and refuses a second pending request of the same type for
+        the same target (409). Its refusal (400, 403, 404, 409) is returned with
+        its own message and errorCode. An upgrade_organization request names the
+        subscription it moves (subscriptionId, product) and the Enterprise plan
+        (planCode), with an optional previousPlanCode; a planCode that is not one of the
+        plans GET /wso2-cloud/plans lists for the product is refused here (400).
+        It also names upgradeKind (customer or internal) and region, the WSO2
+        Cloud region the organization is in: its billing API is the one the
+        upgrade is applied through, so a region this deployment cannot reach
+        (GET /wso2-cloud/regions) is refused here (400). An upgrade may name
+        contractEnd, the last day of the contract (YYYY-MM-DD), checked by the
+        entity service. A customer upgrade
+        also names salesforceAccountId and salesforceProjectId (one of that
+        account's projects, which the organization is linked to), and the
+        entity service refuses one whose account has no active subscription
+        (409, errorCode wso2_cloud_no_subscription), a project that is not the
+        account's (400), or a project already linked to another organization
+        (409, errorCode wso2_cloud_project_taken). A customer upgrade needs no approval: it is
+        applied at once, as an approval would apply it, and the answer is the
+        approved request (201). If it cannot be applied the answer is that
+        error (409, 502 or 503, as for an approval) and the request stays
+        pending for an approver. Every other request waits for an approver.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request body too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: A customer upgrade was stored but could not be applied in WSO2 Cloud; it stays pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud-requests/search:
+    post:
+      summary: Search WSO2 Cloud requests, newest first.
+      operationId: searchWso2CloudRequests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request body too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud-requests/{id}:
+    get:
+      summary: Get one WSO2 Cloud request.
+      operationId: getWso2CloudRequest
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: Cancel a pending WSO2 Cloud request (its requester, or an admin).
+      operationId: cancelWso2CloudRequest
+      description: >
+        403 when the caller is neither the request's requester nor an admin; 409
+        when the request is no longer pending.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204":
+          description: Cancelled.
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud-requests/{id}/resolve:
+    post:
+      summary: Approve or reject a pending WSO2 Cloud request (wso2_cloud_approver or admin).
+      operationId: resolveWso2CloudRequest
+      description: >
+        Body {status: approved|rejected, remark?} and nothing else (400 for any
+        other key, checked before anything is applied); a rejection needs a
+        remark. A rejection is recorded at once. An approval first claims the
+        request in the entity service, so it cannot be rejected or cancelled
+        while WSO2 Cloud is changed (409 when someone else's approval of it is
+        already being applied), then is applied in WSO2 Cloud and recorded only
+        once that worked; the request stays pending whenever it is not. Only an
+        Enterprise upgrade or an AI credit raise is applied: in billing_api mode
+        an approval of any other type is refused (503, it stays pending), and in
+        dry_run mode every approval is recorded without changing WSO2 Cloud or
+        Salesforce. An AI credit raise creates a "replace" entitlement override
+        until the end of its creditLimitExpiresOn (UTC). For an upgrade of a
+        subscription already on the plan, only the request's contractEnd is sent
+        (nothing when it has none). Otherwise an upgrade bills the organization's
+        active wire billing account (created when it has none; among several, the
+        one its subscriptions use) and records it on the request, so a retry
+        reuses it, then moves the subscription to the plan, billed monthly, with
+        the request's contractEnd. 409 when the request's contractEnd or
+        creditLimitExpiresOn has passed since it was raised. 503 when WSO2 Cloud
+        is not connected, offers no API for the request's type yet, or its
+        billing could not take the change just now; 409 with errorCode
+        wso2_cloud_refused and WSO2 Cloud's own reason when it refused the change
+        (usage over the plan's limits, a linked product, ...); for an upgrade,
+        409 with errorCode wso2_cloud_billing_account_unclear when the
+        organization has several wire accounts and none is clearly the one to use
+        (nothing is created), 409 when the subscription is no longer in WSO2
+        Cloud; 502 when the CSM portal was
+        not authorized or the change could not be applied for another reason.
+        403 for the request's own requester, except on a customer upgrade (it
+        needs no approval, so its requester may apply it), 409 when it is no
+        longer pending. A customer upgrade is checked first: when its Salesforce account no
+        longer has an active subscription the answer is 409 with errorCode
+        wso2_cloud_no_subscription and nothing is applied. Once approved, its
+        organization is linked to the account in Salesforce; a failed link does
+        not undo the upgrade (the answer is still 200, and the request shows
+        salesforceLinkStatus failed with the reason).
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [approved, rejected]
+                remark:
+                  type: string
+                  maxLength: 2000
+                  description: Required to reject; trimmed, no NUL character.
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request body too large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: The change could not be applied in WSO2 Cloud; the request stays pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud-requests/{id}/salesforce-link:
+    put:
+      summary: Link an approved customer upgrade's organization in Salesforce again (wso2_cloud_approver or admin).
+      operationId: linkWso2CloudRequestSalesforce
+      description: >
+        For a customer upgrade whose Salesforce link failed when it was approved.
+        The backend reads the organization's handle from WSO2 Cloud's Directory
+        API first (requests do not store it; a handle that cannot be read is a
+        failed link again). The entity service creates or updates the
+        organization's Salesforce record under the request's account and answers
+        with the request:
+        salesforceLinkStatus linked, or failed with salesforceLinkError. Safe to
+        repeat. 400 when the request is not a customer upgrade, 409 when it is
+        not approved, or when WSO2 Cloud is in dry-run mode here (nothing is
+        written to Salesforce then).
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: The request with the link's outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/{orgId}/salesforce:
+    get:
+      summary: What Salesforce knows about a WSO2 Cloud organization.
+      operationId: getWso2CloudOrganizationSalesforce
+      description: >
+        From the entity service: {record, account}, the organization's
+        Organization__c record (id, handle, region, projectId) and the account
+        it is under ({id, name, hasActiveSubscription, activeOpportunities}),
+        both null when it has no record yet. 503 when Salesforce is not
+        connected.
+      parameters:
+        - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: The organization id is not a UUID, or the region is missing or not available here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/salesforce-accounts/{accountId}:
+    get:
+      summary: Check a Salesforce account for a customer upgrade.
+      operationId: getWso2CloudSalesforceAccount
+      description: >
+        From the entity service: {id, name, hasActiveSubscription,
+        activeOpportunities: [{id, name, endDate}], projects: [{id, name, key,
+        organization: {organizationId, handle} | null}]}, so the person raising a
+        customer upgrade can check the account id first and pick the project the
+        organization is linked to (a project with an organization of its own is
+        taken). 404 when Salesforce has
+        no account with this id.
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema: {type: string, pattern: '^001[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$'}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Not a Salesforce Account Id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/ai-credits:
+    get:
+      summary: The organizations' console agent AI credit usage in a period.
+      operationId: listWso2CloudAICredits
+      description: >
+        Read from WSO2 Cloud's billing Admin API of the region (metric
+        console_agent_ai_credits; 1 credit = USD 0.001 of model cost), highest
+        percent used first. limit is each organization's effective allowance (its
+        plan's, or an active override's). Totals are at most 5 minutes old. In
+        dry_run mode the list is sample data.
+      parameters:
+        - name: region
+          in: query
+          required: false
+          description: One of GET /wso2-cloud/regions; may be left out only when this deployment has a single region.
+          schema: {type: string, enum: [us, eu]}
+        - name: period
+          in: query
+          required: false
+          schema: {type: string, enum: [current, previous], default: current}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+        - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 100000, default: 0}}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [organizations, total]
+                properties:
+                  periodStart: {type: string}
+                  unit: {type: string}
+                  total: {type: integer}
+                  organizations:
+                    type: array
+                    items:
+                      type: object
+                      required: [organizationId, used, limit, exceeded]
+                      properties:
+                        organizationId: {type: string}
+                        organizationName: {type: string, description: Set only when billing returns it.}
+                        used: {type: integer, format: int64}
+                        limit: {type: integer, format: int64}
+                        exceeded: {type: boolean}
+                        planCode: {type: string}
+                        override:
+                          description: The active override, set only when billing returns it with the list.
+                          type: object
+                          required: [limit, active]
+                          properties:
+                            id: {type: string}
+                            operation: {type: string}
+                            limit: {type: integer, format: int64}
+                            expiresAt: {type: string}
+                            reason: {type: string}
+                            createdAt: {type: string}
+                            createdBy: {type: string}
+                            active: {type: boolean}
+        "400":
+          description: The region, period, limit or offset is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: AI credit usage is not available in that region yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: WSO2 Cloud is not connected, or its billing could not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/ai-credits/stats:
+    get:
+      summary: The period's AI credit totals across organizations.
+      operationId: getWso2CloudAICreditStats
+      parameters:
+        - name: region
+          in: query
+          required: false
+          description: One of GET /wso2-cloud/regions; may be left out only when this deployment has a single region.
+          schema: {type: string, enum: [us, eu]}
+        - name: period
+          in: query
+          required: false
+          schema: {type: string, enum: [current, previous], default: current}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [totalUsage, organizationsTracked, atSoftLimit, atHardLimit]
+                properties:
+                  totalUsage: {type: integer, format: int64}
+                  organizationsTracked: {type: integer, format: int64}
+                  atSoftLimit: {type: integer, format: int64, description: Organizations at 80 % of their allowance or more.}
+                  atHardLimit: {type: integer, format: int64, description: Organizations that used all of it.}
+        "400":
+          description: The region or period is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: AI credit usage is not available in that region yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: WSO2 Cloud is not connected, or its billing could not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/{orgId}/ai-credit-overrides:
+    get:
+      summary: An organization's AI credit overrides, active and ended.
+      operationId: listWso2CloudAICreditOverrides
+      description: Read for one organization at a time (each billing call is audited), when a raise is being requested.
+      parameters:
+        - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: region
+          in: query
+          required: false
+          description: One of GET /wso2-cloud/regions; may be left out only when this deployment has a single region.
+          schema: {type: string, enum: [us, eu]}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [overrides]
+                properties:
+                  overrides:
+                    type: array
+                    items:
+                      type: object
+                      required: [limit, active]
+                      properties:
+                        id: {type: string}
+                        operation: {type: string}
+                        limit: {type: integer, format: int64}
+                        expiresAt: {type: string}
+                        reason: {type: string}
+                        createdAt: {type: string}
+                        createdBy: {type: string}
+                        active: {type: boolean}
+        "400":
+          description: The organization id is not a UUID, or the region is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: AI credit usage is not available in that region yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: WSO2 Cloud is not connected, or its billing could not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/{orgId}:
+    get:
+      summary: An organization's name and handle in WSO2 Cloud.
+      operationId: getWso2CloudOrganization
+      description: >
+        Read from WSO2 Cloud's Directory API each time and sent with
+        Cache-Control no-store: the API's terms say not to store names,
+        handles or emails, so WSO2 Cloud requests keep only ids. Without a
+        region every region this deployment reaches is asked, US first.
+      parameters:
+        - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: region
+          in: query
+          required: false
+          description: The WSO2 Cloud region to ask (one of GET /wso2-cloud/regions).
+          schema: {type: string, enum: [us, eu]}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, handle, region]
+                properties:
+                  id: {type: string}
+                  name: {type: string}
+                  handle: {type: string}
+                  region: {type: string}
+        "400":
+          description: The id is not a UUID, or the region is not available here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No region asked knows this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud's directory could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The directory is not connected here, or is busy (rate limit).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/users/{userId}:
+    get:
+      summary: A WSO2 Cloud user's email.
+      operationId: getWso2CloudUser
+      description: >
+        Read from WSO2 Cloud's Directory API each time and sent with
+        Cache-Control no-store: the API's terms say not to store names,
+        handles or emails, so WSO2 Cloud requests keep only ids. Without a
+        region every region this deployment reaches is asked, US first.
+      parameters:
+        - {name: userId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: region
+          in: query
+          required: false
+          description: The WSO2 Cloud region to ask (one of GET /wso2-cloud/regions).
+          schema: {type: string, enum: [us, eu]}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, email, organizationId, region]
+                properties:
+                  id: {type: string}
+                  email: {type: string}
+                  organizationId: {type: string}
+                  region: {type: string}
+        "400":
+          description: The id is not a UUID, or the region is not available here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No region asked knows this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud's directory could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The directory is not connected here, or is busy (rate limit).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/{orgId}/subscriptions:
+    get:
+      summary: An organization's product subscriptions in WSO2 Cloud.
+      operationId: listWso2CloudSubscriptions
+      description: >
+        Read from WSO2 Cloud's billing admin API of the organization's region,
+        so an upgrade request can name the subscription it moves. In dry_run
+        mode every organization gets the same sample subscriptions. 503 when
+        WSO2 Cloud is not connected.
+      parameters:
+        - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: region
+          in: query
+          required: false
+          description: >
+            The WSO2 Cloud region the organization is in (one of
+            GET /wso2-cloud/regions). May be left out only when this deployment
+            has a single region.
+          schema: {type: string, enum: [us, eu]}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscriptions]
+                properties:
+                  subscriptions:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, product, planCode, status]
+                      properties:
+                        id: {type: string}
+                        product: {type: string}
+                        planCode: {type: string}
+                        status: {type: string}
+                        trialEnd: {type: string}
+        "400":
+          description: The organization id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: WSO2 Cloud has no such organization in that region (most likely the wrong region was chosen).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: WSO2 Cloud is not connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/regions:
+    get:
+      summary: The WSO2 Cloud regions this deployment can reach.
+      operationId: listWso2CloudRegions
+      description: >
+        Each region has its own billing admin API and client (WSO2_CLOUD_REGIONS).
+        Dev and Stage have one region, production has us and eu; dry_run offers
+        both; empty when WSO2 Cloud is not connected. The upgrade form offers
+        only these.
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [regions]
+                properties:
+                  regions:
+                    type: array
+                    items: {type: string, enum: [us, eu]}
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/plans:
+    get:
+      summary: The Enterprise plans an upgrade request can ask for, per product.
+      operationId: listWso2CloudPlans
+      description: >
+        From WSO2_CLOUD_ENTERPRISE_PLANS; WSO2 Cloud has no endpoint that lists
+        its plans. Empty when none are configured, and then no upgrade can be
+        raised.
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plans]
+                properties:
+                  plans:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: object
+                        required: [code, label]
+                        properties:
+                          code: {type: string}
+                          label: {type: string}
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /runbooks:
     get:
       summary: The runbook catalog (Operations > Runbooks).

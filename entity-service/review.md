@@ -19,6 +19,9 @@ failure class turns up during review that isn't on this list, add it here in the
       caller — it can leak schema internals or an upstream's internal message.
 - [ ] Every SQL value is parameterized — never string-interpolated, even for a value that "can't"
       contain user input.
+- [ ] A bind parameter used twice in one statement in two type contexts (`SET col = $2` and
+      `CASE WHEN $2 = 'x'`) carries an explicit cast (`$2::text`) — Postgres refuses it at run time
+      ("inconsistent types deduced for parameter"), and only a real-database test catches it.
 - [ ] New/changed endpoint has an access-control check — route-level permission, or an in-handler
       check if the route is shared across audiences. Don't assume the route floor alone is enough.
 - [ ] New behavior has a test exercising it, not just a happy-path smoke test.
@@ -34,6 +37,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] Nothing read from WSO2 Cloud's Directory API (an org's name or handle, a user's email) is stored — its terms say
+      to look them up each time; WSO2 Cloud requests once kept `target_label` (dropped by 0314).
+- [ ] No person's email in an apierror message: `writeServiceError` logs ValidationError and ConflictError
+      messages (a WSO2 Cloud claim conflict once named the approver). Put who on the record, not in the message.
 - [ ] A per-request context deadline longer than `REQUEST_TIMEOUT` / `SERVER_WRITE_TIMEOUT` (60 s by
       default) never takes effect — the middleware and the server cut the request first; size it under them
       (found reviewing the GitHub asset proxy).

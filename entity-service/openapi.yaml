@@ -17584,6 +17584,708 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests:
+    post:
+      summary: Raise a WSO2 Cloud request.
+      description: >
+        Stores a pending request raised from the CSM portal's WSO2 Cloud tab. The requester
+        is the caller, read from the x-user-id-token (required). A reason is required for
+        lock_user and disable_user. subscriptionId, planCode, upgradeKind and region (us, eu: the
+        WSO2 Cloud region the org is in, whose billing API applies it) are required for
+        upgrade_organization, and the upgrade fields are refused for every other type. A customer
+        upgrade also needs salesforceAccountId: the Account is read from Salesforce and
+        must have an active opportunity (409 wso2_cloud_no_subscription otherwise), and it is stored
+        in its 18-character form. It also needs salesforceProjectId: one of that account's projects
+        (400 otherwise) with no other WSO2 Cloud org linked to it (409 wso2_cloud_project_taken
+        otherwise), stored in its 18-character form; once approved the org is linked to it. 409 when a request of the same type for the same target is
+        already pending. 503 for a customer upgrade when Salesforce (Sales Entity) is not connected.
+        This only records the request: nothing changes in WSO2 Cloud.
+        Internal callers only.
+      operationId: createWSO2CloudRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWSO2CloudRequestRequest'
+      responses:
+        "201":
+          description: The request, pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid or incomplete request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not available on this deployment (it has no database).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >
+            A request of this type for this target is already pending, a customer upgrade's
+            account has no active subscription (errorCode wso2_cloud_no_subscription), or its project
+            is already linked to another org (errorCode wso2_cloud_project_taken).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: A customer upgrade, and Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/search:
+    post:
+      summary: Search WSO2 Cloud requests.
+      description: Requests matching every filter given, newest first. Internal callers only.
+      operationId: searchWSO2CloudRequests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchWSO2CloudRequestsRequest'
+      responses:
+        "200":
+          description: A page of requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchWSO2CloudRequestsResponse'
+        "400":
+          description: Invalid filter or pagination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not available on this deployment (it has no database).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get a WSO2 Cloud request.
+      description: Internal callers only.
+      operationId: getWSO2CloudRequest
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Cancel a pending WSO2 Cloud request.
+      description: >
+        Deletes a pending request; its number is not given out again. Who may cancel
+        (the requester, an admin) is decided by the CSM backend, so only its client is
+        accepted (403 otherwise). 409 while an approval of it is being applied.
+      operationId: deleteWSO2CloudRequest
+      responses:
+        "204":
+          description: Cancelled.
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/resolve:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Approve or reject a pending WSO2 Cloud request.
+      description: >
+        Records the decision; the approver is the caller, read from the x-user-id-token
+        (required). A remark is required to reject. The requester cannot resolve their own
+        request (403), except that they may approve their own customer upgrade, which needs
+        no approval. A request is resolved once: 409 when it is no longer pending, or while
+        someone else's approval of it is being applied (it is claimed). In billing_api mode
+        the CSM backend applies an Enterprise upgrade in WSO2 Cloud (under a claim) before
+        recording it, and does not record an approval of any other request type (WSO2 Cloud
+        has no API for it yet, so it stays pending). In dry_run mode an approval is recorded
+        without changing anything in WSO2 Cloud. Accepted only from the CSM portal backend's
+        client (403 otherwise), which checks the approver role.
+      operationId: resolveWSO2CloudRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveWSO2CloudRequestRequest'
+      responses:
+        "200":
+          description: The resolved request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id, status or remark.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/claim:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Hold a pending WSO2 Cloud request while its approval is applied.
+      description: >
+        Marks the request as being applied by the caller (x-user-id-token, required) for a few
+        minutes, so it cannot be rejected or cancelled while the CSM backend changes WSO2 Cloud.
+        The caller must be allowed to approve it (403 for the requester, except on a customer
+        upgrade). 409 when it is not pending, anyone (the caller included) already holds a claim
+        that has not lapsed, or its dates have passed since it was raised (an upgrade's
+        contractEnd is no longer after today, an AI credit raise's creditLimitExpiresOn is before
+        today, both UTC). Recording the approval drops the claim. Accepted only from the CSM
+        portal backend's client (403 otherwise).
+      operationId: claimWSO2CloudRequest
+      responses:
+        "200":
+          description: The claimed request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend, or the caller may not approve this request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending, or already claimed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Release the caller's claim on a WSO2 Cloud request.
+      description: >
+        Drops the caller's claim after an approval could not be applied. Releasing a claim the
+        caller does not hold is not an error. Accepted only from the CSM portal backend's client.
+      operationId: releaseWSO2CloudRequestClaim
+      responses:
+        "204":
+          description: Released (or there was nothing to release).
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/billing-account:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Record the billing account created while approving an upgrade.
+      description: >
+        The CSM backend creates a wire billing account in WSO2 Cloud while approving an
+        upgrade_organization request and records it here before changing the plan, so an
+        approval retried after a failure reuses it. Only a pending upgrade takes one, and
+        only once: the same id again is accepted unchanged, a different one is a 409.
+        Needs a user token. Internal callers only.
+      operationId: setWSO2CloudRequestBillingAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetWSO2CloudBillingAccountRequest'
+      responses:
+        "200":
+          description: The request with its billing account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id or billing account id, or not an upgrade.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer pending, or already has a different billing account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/salesforce-account:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Read a customer upgrade's Salesforce account again.
+      description: >
+        The Account a customer upgrade names, read again from Salesforce with its active
+        opportunities, so the CSM backend can refuse to approve one whose subscription has
+        lapsed since it was raised. Only a customer upgrade has one. Internal callers only.
+      operationId: getWSO2CloudRequestSalesforceAccount
+      responses:
+        "200":
+          description: The account and whether it has an active subscription.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudSalesforceAccount'
+        "400":
+          description: Invalid id, or not a customer upgrade.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request, or Salesforce no longer has its account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/salesforce-link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      summary: Link an approved customer upgrade's org in Salesforce.
+      description: >
+        Creates or updates the org's Organization__c record under the request's account and project, with
+        the org's handle and region (Sales Entity's PUT /organizations/{organizationId}/link; a record is
+        moved only from an account with no active subscription). The handle is sent in the body, read by the
+        caller from WSO2 Cloud just before (requests do not store it); with no handle the link is recorded
+        as failed without calling Salesforce. The outcome is stored on the request and returned with
+        it: salesforceLinkStatus linked, or failed with salesforceLinkError, a reason written for
+        the person who will put it right. A refusal or an unreachable Salesforce is a failed
+        link, not an error, so the same call can be retried. A linked request is returned as it
+        is. Needs a user token. CSM portal backend only.
+      operationId: putWSO2CloudRequestSalesforceLink
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                handle:
+                  type: string
+                  maxLength: 255
+                  description: The org's handle as just read from WSO2 Cloud. Blank or absent means it could not be read.
+      responses:
+        "200":
+          description: The request with the link's outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id, not a customer upgrade, or a handle that is too long or holds a NUL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is not approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/organizations/{orgId}/salesforce:
+    parameters:
+      - name: orgId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: What Salesforce knows about a WSO2 Cloud org.
+      description: >
+        The org's Organization__c record and the Account it is under, with that account's
+        active opportunities; record and account are null when the org has no record yet.
+        Internal callers only.
+      operationId: getWSO2CloudOrganizationSalesforce
+      responses:
+        "200":
+          description: The org's Salesforce record and account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudSalesforceStatus'
+        "400":
+          description: orgId is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/salesforce-accounts/{accountId}:
+    parameters:
+      - name: accountId
+        in: path
+        required: true
+        description: A Salesforce Account Id, 15 or 18 characters, starting with 001.
+        schema:
+          type: string
+          pattern: '^001[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$'
+    get:
+      summary: Check a Salesforce account for a customer upgrade.
+      description: >
+        The Account's name and active opportunities, so the person raising a customer upgrade
+        can check the id before submitting it. Internal callers only.
+      operationId: getWSO2CloudSalesforceAccount
+      responses:
+        "200":
+          description: The account and whether it has an active subscription.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudSalesforceAccount'
+        "400":
+          description: Not an Account Id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Salesforce has no account with this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /runbooks:
     get:
       summary: List the runbook catalog.
@@ -41081,6 +41783,365 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AlertMuteRule'
+    WSO2CloudRequestType:
+      type: string
+      enum: [upgrade_organization, delete_organization, lock_user, unlock_user, disable_user, enable_user, delete_user, raise_ai_credit_limit]
+    WSO2CloudRequestStatus:
+      type: string
+      enum: [pending, approved, rejected]
+      description: A cancelled request is deleted, so there is no cancelled status.
+    WSO2CloudRequest:
+      type: object
+      required: [id, number, type, targetId, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, contractEnd, creditLimit, creditLimitExpiresOn, previousCreditLimit, creditPlanCode, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          description: The request's own number (WCR0000001), never reused. Numbers can have gaps.
+        type:
+          $ref: '#/components/schemas/WSO2CloudRequestType'
+        targetId:
+          type: string
+          description: >
+            The organization's UUID or the user's SCIM id in WSO2 Cloud. The org's handle and the user's
+            email are not stored (WSO2 Cloud's Directory API terms); callers look them up by this id.
+        reason:
+          type: string
+          nullable: true
+          description: The requester's reason; always present for lock_user and disable_user.
+        customerConsent:
+          type: string
+          nullable: true
+          description: The subject of the customer's consent email, when one was given.
+        product:
+          type: string
+          nullable: true
+          description: The product whose subscription an upgrade moves; null for every other type.
+        subscriptionId:
+          type: string
+          nullable: true
+          description: The WSO2 Cloud subscription an upgrade moves to an Enterprise plan.
+        planCode:
+          type: string
+          nullable: true
+          description: The Enterprise plan an upgrade asks for (WSO2 Cloud's plan_code).
+        previousPlanCode:
+          type: string
+          nullable: true
+          description: The plan the subscription had when the upgrade was raised.
+        billingAccountId:
+          type: string
+          nullable: true
+          description: The wire billing account created in WSO2 Cloud while the upgrade was approved.
+        upgradeKind:
+          type: string
+          enum: [customer, internal, null]
+          nullable: true
+          description: Upgrades only; null on an upgrade raised before it existed (treated as internal).
+        salesforceAccountId:
+          type: string
+          nullable: true
+          description: A customer upgrade's Salesforce Account Id, 18 characters.
+        salesforceProjectId:
+          type: string
+          nullable: true
+          description: >
+            A customer upgrade's Salesforce Project Id (one of the account's projects), 18 characters; the
+            org is linked to it. Null on other upgrades and on customer upgrades raised before projects
+            were recorded (their link names the account only).
+        region:
+          type: string
+          nullable: true
+          description: >
+            An upgrade's WSO2 Cloud region (us, eu), on both kinds of upgrade; null on other types and on
+            upgrades raised before regions were recorded.
+        contractEnd:
+          type: string
+          format: date
+          nullable: true
+          description: >
+            The last day of the customer's contract (YYYY-MM-DD), sent to WSO2 Cloud with the upgrade; null
+            on other types and on upgrades that name none.
+        creditLimit:
+          type: integer
+          format: int64
+          nullable: true
+          description: raise_ai_credit_limit only; the new monthly allowance of console agent AI credits.
+        creditLimitExpiresOn:
+          type: string
+          format: date
+          nullable: true
+          description: raise_ai_credit_limit only; the last day the new allowance applies.
+        previousCreditLimit:
+          type: integer
+          format: int64
+          nullable: true
+          description: raise_ai_credit_limit only; the allowance the requester saw.
+        creditPlanCode:
+          type: string
+          nullable: true
+          description: raise_ai_credit_limit only; the org's plan the requester saw.
+        salesforceLinkStatus:
+          type: string
+          enum: [linked, failed, null]
+          nullable: true
+          description: An approved customer upgrade's Salesforce link; null until it is tried.
+        salesforceLinkError:
+          type: string
+          nullable: true
+          description: Why the link failed, written for the person who will put it right.
+        salesforceLinkedOn:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: '#/components/schemas/WSO2CloudRequestStatus'
+        requestedBy:
+          type: string
+        requestedOn:
+          type: string
+          format: date-time
+        resolvedBy:
+          type: string
+          nullable: true
+        resolvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        remark:
+          type: string
+          nullable: true
+          description: The approver's comment; always present on a rejected request.
+        applyClaimedBy:
+          type: string
+          nullable: true
+          description: Who is applying an approval of this request in WSO2 Cloud; null when nobody is.
+        applyClaimedUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: When that claim lapses. Until then the request cannot be rejected or cancelled.
+    CreateWSO2CloudRequestRequest:
+      type: object
+      additionalProperties: false
+      required: [type, targetId]
+      properties:
+        type:
+          $ref: '#/components/schemas/WSO2CloudRequestType'
+        targetId:
+          type: string
+          maxLength: 255
+        reason:
+          type: string
+          maxLength: 2000
+        customerConsent:
+          type: string
+          maxLength: 1000
+        product:
+          type: string
+          maxLength: 100
+        subscriptionId:
+          type: string
+          maxLength: 255
+          description: Required for upgrade_organization.
+        planCode:
+          type: string
+          maxLength: 100
+          description: Required for upgrade_organization; not the subscription's current plan.
+        previousPlanCode:
+          type: string
+          maxLength: 100
+        upgradeKind:
+          allOf:
+            - $ref: '#/components/schemas/WSO2CloudUpgradeKind'
+          description: Required for upgrade_organization.
+        salesforceAccountId:
+          type: string
+          description: Required for a customer upgrade; an Account with an active opportunity.
+        salesforceProjectId:
+          type: string
+          pattern: '^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$'
+          description: >
+            Required for a customer upgrade; refused on an internal one. One of the account's projects
+            (see projects on the account check) with no other org linked to it.
+        region:
+          type: string
+          pattern: '^([Uu][Ss]|[Ee][Uu])$'
+          description: Required for upgrade_organization (both kinds) and raise_ai_credit_limit; us or eu, matched without regard to case and stored lower-case.
+        contractEnd:
+          type: string
+          format: date
+          description: Optional, upgrade_organization only; the last day of the contract, after today and at most ten years ahead.
+        creditLimit:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000
+          description: Required for raise_ai_credit_limit; the full new monthly allowance of AI credits.
+        creditLimitExpiresOn:
+          type: string
+          format: date
+          description: Required for raise_ai_credit_limit; the last day it applies, today or later and at most a year ahead.
+        previousCreditLimit:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Optional, raise_ai_credit_limit only; the allowance the requester saw.
+        creditPlanCode:
+          type: string
+          maxLength: 100
+          description: Optional, raise_ai_credit_limit only; the org's plan the requester saw.
+    WSO2CloudUpgradeKind:
+      type: string
+      enum: [customer, internal]
+    WSO2CloudSalesforceOpportunity:
+      type: object
+      required: [id, name, endDate]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          nullable: true
+        endDate:
+          type: string
+          nullable: true
+          description: When the support it sold ends (YYYY-MM-DD).
+    WSO2CloudSalesforceAccount:
+      type: object
+      required: [id, name, hasActiveSubscription, activeOpportunities, projects]
+      properties:
+        id:
+          type: string
+          description: The Account Id, 18 characters.
+        name:
+          type: string
+          nullable: true
+        hasActiveSubscription:
+          type: boolean
+        activeOpportunities:
+          type: array
+          items:
+            $ref: '#/components/schemas/WSO2CloudSalesforceOpportunity'
+        projects:
+          type: array
+          description: The account's projects (at most 100); a customer upgrade links the org to one of them.
+          items:
+            $ref: '#/components/schemas/WSO2CloudSalesforceProject'
+    WSO2CloudSalesforceProject:
+      type: object
+      required: [id, name, key, organization]
+      properties:
+        id:
+          type: string
+          description: The Project Id, 18 characters.
+        name:
+          type: string
+          nullable: true
+        key:
+          type: string
+          nullable: true
+        organization:
+          type: object
+          nullable: true
+          description: The WSO2 Cloud org already linked to this project (a project has at most one); null when none.
+          required: [organizationId, handle]
+          properties:
+            organizationId:
+              type: string
+              description: The org's UUID, lower-case.
+            handle:
+              type: string
+              nullable: true
+    WSO2CloudSalesforceRecord:
+      type: object
+      required: [id, handle, region, projectId]
+      properties:
+        id:
+          type: string
+        handle:
+          type: string
+          nullable: true
+        region:
+          type: string
+          nullable: true
+        projectId:
+          type: string
+          nullable: true
+    WSO2CloudSalesforceStatus:
+      type: object
+      required: [record, account]
+      properties:
+        record:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/WSO2CloudSalesforceRecord'
+        account:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/WSO2CloudSalesforceAccount'
+
+    SetWSO2CloudBillingAccountRequest:
+      type: object
+      additionalProperties: false
+      required: [billingAccountId]
+      properties:
+        billingAccountId:
+          type: string
+          maxLength: 255
+    ResolveWSO2CloudRequestRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [approved, rejected]
+        remark:
+          type: string
+          maxLength: 2000
+          description: Required to reject.
+    SearchWSO2CloudRequestsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        filters:
+          type: object
+          additionalProperties: false
+          properties:
+            statuses:
+              type: array
+              items:
+                $ref: '#/components/schemas/WSO2CloudRequestStatus'
+            types:
+              type: array
+              items:
+                $ref: '#/components/schemas/WSO2CloudRequestType'
+            targetId:
+              type: string
+            requestedBy:
+              type: string
+              description: Matched ignoring case.
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    SearchWSO2CloudRequestsResponse:
+      type: object
+      required: [requests, total, limit, offset]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/WSO2CloudRequest'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
     Runbook:
       type: object
       required: [id, number, name, runbookUrl, alerts, createdOn, createdBy, updatedOn, updatedBy]

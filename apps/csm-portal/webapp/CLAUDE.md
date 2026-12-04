@@ -1080,6 +1080,71 @@ sharing by link"); the webapp only shows them.
   <owner>" (`sharedViaLink`); a team share's wording wins when both are set. A dashboard whose owner was
   deleted names them "a former user"; it stays while somebody can still see it, its link included.
 
+## WSO2 Cloud tab: what is real and what is sample data
+
+`features/csm-wso2-cloud`. The backend half is in `apps/csm-portal/backend/CLAUDE.md`, "WSO2 Cloud requests".
+
+- **Organizations and users are sample data** (`api/sampleData.ts`) until WSO2 Cloud shares its org and
+  user API. Only their hooks' `queryFn` read it, so connecting the real API means changing those hooks and
+  deleting the file. `SampleDataNotice` sits on every page of the tab and goes with that file.
+- **Requests are real** (`api/cloudRequestsApi.ts`, stored by entity-service), but only an Enterprise upgrade
+  is carried out (through the billing API of the org's region). Lock, unlock, disable, enable and delete
+  have nothing to carry them out yet: the backend refuses their approval (the request stays pending), and
+  in `dry_run` it records the approval and changes nothing, so a sample user stays as it was. The request
+  page says so (`NOT_CARRIED_OUT_PENDING` / `NOT_CARRIED_OUT_APPROVED`). Drop those lines once a type gets
+  an API.
+- **Requests keep only the target's id.** WSO2 Cloud's Directory API terms say not to store names, handles or
+  emails, so nothing sends `targetLabel` any more: lists, dialogs and summaries show the id, and the request page
+  reads the org's handle or the user's email live (`useGetCloudTargetName`, `GET /wso2-cloud/organizations/{id}` /
+  `GET /wso2-cloud/users/{id}`, not retried or refetched on focus), showing the id with "not available" when WSO2
+  Cloud cannot say. The fake backend keeps its directory in `directory`.
+- **The org page's Upgrade button checks the subscription** (mentor, 2026-12-01: no separate check step).
+  `useCheckUpgradeKind` reads the org's Salesforce record afresh: under an account with an active subscription it is a
+  customer upgrade, anything else (no record, no account, lapsed, Salesforce down) an internal one. The kind rides to
+  the upgrade page as `upgradeKind` in the navigation state and is used until the page has read the record itself;
+  from then on Salesforce decides. An org under an account with an active subscription is a customer upgrade with no
+  choice (read-only, no account to type in). When its own account has none (mentor, 2026-12-01: an org is created
+  under a default account, while the account manager may have used another), `SalesforceUpgradeSection` asks for the
+  kind, as the original form did: **Customer** shows the account ID field and Check (`useGetSalesforceAccount`; the
+  account needs an active subscription, and editing the ID drops the check), **Internal** needs nothing. Customer is
+  disabled when Salesforce is not connected. When the upgrade is applied, entity-service moves the org's record to
+  the checked account if the account it is under has no active subscription; under one that has, the link fails
+  (`ORG_OTHER_ACCOUNT`) until a person moves it in Salesforce. An optional **Note** (a reference such as the
+  customer's email) is sent as the request's `reason` and reaches WSO2 Cloud in the plan change's notes; there is no
+  billing period (always monthly) or customer email to set.
+- **Contract end** (required on the form, sent as `contractEnd`): the last day of the customer's contract, which WSO2
+  Cloud keeps the Enterprise plan until. `utils/contractEnd.ts` starts it at the latest end date of the customer's
+  active opportunities that it would accept (a customer upgrade), else one year from today, and refuses a date not
+  after today or more than 10 years ahead (entity-service refuses the same). "Today" is the UTC date, as the backend
+  counts it, and is taken again on submit. The request page shows it, "Not recorded" on older upgrades.
+- **The subscriptions list is read once per page** (`useGetCloudSubscriptions`: no refetch on window focus, 5-minute
+  stale time): every WSO2 Cloud billing call, reads included, writes an audit row there.
+- **A customer upgrade names a Salesforce project.** `SalesforceUpgradeSection` lists the account's projects
+  (`projects` on the account) and sends the chosen one as `salesforceProjectId`; on approval the org is linked to it in
+  Salesforce. `utils/salesforceProjects.ts` (`pickUpgradeProject`) decides the value: the project
+  the org's Salesforce record already has (fixed), else the choice, else the only project not linked to another org.
+  When the record has a project that cannot be offered (not among the account's projects read here, which stop at
+  100, or linked to another org) no other project is picked and the section says why: Sales Entity refuses a second
+  project for a record. A project linked to another org is listed but disabled; with no eligible project (one not
+  linked to another org, the org's own included) the upgrade cannot be raised as a customer one. Salesforce Ids are
+  compared as Salesforce does (`sameSalesforceId`): a 15-character Id exactly, an 18-character one by the 15
+  characters its last 3 restore the case of, so it still matches after its case has changed. Until the page's own read of the
+  record settles, an internal upgrade cannot be submitted (the read can make it a customer one); a second Check of
+  the same account ID after a failed read retries it.
+- **AI credits** (`pages/CloudAICreditsPage.tsx`, nav "AI credits", behind `canWrite`): the console agent's
+  per-org AI credit usage from WSO2 Cloud's billing (`console_agent_ai_credits`, 1 credit = USD 0.001, resets monthly
+  in UTC), per region and for this or last month. Four tiles from the stats read and a table of orgs (25 a page).
+  Each read is audited by billing, so nothing refetches on focus (5-minute stale time; Refresh invalidates the list
+  and the stats) and an org's overrides are read only when its Raise dialog opens. The Override column appears only
+  if billing returns one with the list. A 503 says WSO2 Cloud is not connected; a 404 says the region has no AI credit
+  usage yet.
+- **Raise** (`components/RaiseCreditLimitDialog.tsx`, this month only) raises a `raise_ai_credit_limit` request: the
+  new allowance (starts at twice the current one, at most 10 times the plan's, `utils/aiCredits.ts`), until (default
+  end of month UTC, at most a year), a ticket link (https with a real host name) and a reason, joined into `reason`.
+  Someone else approves it; the backend then creates a "replace" override in billing. The request page shows the
+  allowance before and after. Raise is hidden on rows kept from the previous region or period while the new ones load,
+  and the dialog cannot be closed (backdrop, Escape, Cancel) while the request is being sent.
+
 ## Product discussion page: GitHub Markdown in and out
 
 The description and comments are a separate query (`GET /product-work-items/{id}/content`, `useProductWorkItemContent`) that is enabled only for an ACTIVE link and has `retry: false`: a dead link (inaccessible, transferred, deleted) or a `link_not_active` / `github_issue_not_found` answer shows a neutral notice with Open on GitHub and no Retry, and only `github_unavailable` (or anything else) offers Retry; nothing refetches it automatically, and a caller must not `refetch()` it while the link is dead. `Retry-After` is not honoured: `BackendApiError` carries no response headers.
