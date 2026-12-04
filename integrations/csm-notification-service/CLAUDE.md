@@ -953,9 +953,14 @@ is keyed by the case id, and `Trigger.Record` is `case`.
 - **A security report** (decided 2026-12-04, workbook row T17) has no severity
   and a 1h response SLA, S1's. `triggerFromCaseCreated` gives it
   `securityReportPriority` (CRITICAL) and `Trigger.CaseType`, so it runs the S1
-  CRE chain by the case's ABT (no ABT: U1/U2), passes the gate only while S1 is
-  in `cre.trigger.priorities`, and never pages SRE (S0 only). Stop rules are a
-  support case's; it never gets a severity change. Everything shown
+  CRE chain by the case's ABT (no ABT: U1/U2, even with `requireKnownTeam` on,
+  since `cre-case` states no team and so sets `TeamOptional`), passes the gate
+  only while S1 is in `cre.trigger.priorities`, and never pages SRE (S0 only).
+  Stop rules are a support case's. entity-service does not stop a severity being
+  set on one, and `case.severity_changed` carries no case type, so `handleCase`
+  checks the stored chain: on a security report the change is recorded and
+  ignored, never replacing or stopping the chain (the first severity set, with an
+  empty `oldSeverity`, is already refused by `events.Validate`). Everything shown
   (`Trigger.shownPriority`: rung cards, unanswered and no-one-on-call cards, the
   stop reply, the call script, the rung emails' subject, rung line and colours)
   says `notifications.SecurityReportAnalysisLabel`, never S1 or CRITICAL; the

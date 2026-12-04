@@ -167,6 +167,20 @@ func (e *Engine) handleCase(ctx context.Context, env events.Envelope, record []b
 				"changedAt", t.ChangedAt.Format(time.RFC3339Nano))
 			return nil
 		}
+		// A security report is paged by its type, not a severity (see
+		// securityReportPriority), and the payload carries no case type, so
+		// the stored chain says what the case is. A severity set on one
+		// neither replaces its chain nor stops it: it stops only by its own
+		// stop rules (assigned + the assignee's public comment, or closed).
+		if st, found, gerr := e.store.Get(ctx, caseID); gerr != nil {
+			return fmt.Errorf("escalation: load ladder for case %s: %w", caseID, gerr)
+		} else if found && st.Plan.Trigger.isSecurityReport() {
+			slog.InfoContext(ctx, "escalation: severity change on a security report; its chain carries on",
+				"incidentId", caseID, "ladder", ladderName(e.cfg.Kind),
+				"from", p.OldSeverity, "to", p.NewSeverity)
+			e.rememberSeverityChange(ctx, caseID, t.ChangedAt)
+			return nil
+		}
 		switch {
 		case e.cfg.Kind == LadderCRE && severityLowered(p.OldSeverity, p.NewSeverity) && e.pagesSeverity(ctx, t):
 			// A lowered case is no more urgent than it was: nobody is

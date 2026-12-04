@@ -208,6 +208,84 @@ func TestSecurityReport_RungEmailLabel(t *testing.T) {
 	}
 }
 
+// A security report on no ABT goes to the shift leads (U1/U2) like an S1
+// support case on no ABT, whether or not trigger.requireKnownTeam is set: the
+// cre-case routing rule states no team, so it takes team-less cases on purpose
+// (TeamOptional) and the known-team check does not apply to it.
+func TestSecurityReport_NoABTGoesToTheShiftLeads(t *testing.T) {
+	ctx := context.Background()
+	for _, requireKnownTeam := range []bool{false, true} {
+		chain := func(rec eventbus.Record) (Plan, bool) {
+			t.Helper()
+			store := newMemStore()
+			cre := ladderEngine(LadderCRE, &fakeChat{}, store)
+			cre.cfg.Ladder.Start.RequireKnownTeam = requireKnownTeam
+			if err := cre.Handle(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+			st, found, _ := store.Get(ctx, testIncidentID)
+			return st.Plan, found
+		}
+		s1, s1Paged := chain(caseCreated(t, "", "CRITICAL"))
+		report, reportPaged := chain(securityReportCreated(t, ""))
+		if !reportPaged || !s1Paged {
+			t.Errorf("requireKnownTeam=%v: security report paged=%v, S1 case paged=%v; want both paged",
+				requireKnownTeam, reportPaged, s1Paged)
+			continue
+		}
+		if got := report.Trigger.Routing.Rule(); got != "U1" || got != s1.Trigger.Routing.Rule() {
+			t.Errorf("requireKnownTeam=%v: rule %q, want U1, the S1 case's %q", requireKnownTeam, got, s1.Trigger.Routing.Rule())
+		}
+	}
+}
+
+// A severity set on a security report changes nothing about its chain: it is
+// paged by its type, not a severity. Raised, lowered or set to one that is not
+// paged, the chain keeps its type, its label and its calls, and stops only by
+// its own stop rules. (The first severity ever set has an empty oldSeverity,
+// which events.Validate refuses, so the change that reaches the engine is a
+// later one.)
+func TestSecurityReport_SeverityChangeLeavesTheChainAlone(t *testing.T) {
+	ctx := context.Background()
+	for _, to := range []string{"CATASTROPHIC", "CRITICAL", "HIGH", "LOW"} {
+		chat, store := &fakeChat{}, newMemStore()
+		cre := ladderEngine(LadderCRE, chat, store)
+		cre.cfg.Ladder.Start.Priorities = []string{"S0", "S1", "S2", "S3"} // S4 is not paged
+		if err := cre.Handle(ctx, securityReportCreated(t, "Atlas")); err != nil {
+			t.Fatal(err)
+		}
+		before, _, _ := store.Get(ctx, testIncidentID)
+		if err := cre.Handle(ctx, severityChangedAt(t, "MEDIUM", to, testClock.Add(time.Minute))); err != nil {
+			t.Fatalf("%s: %v", to, err)
+		}
+		after, found, _ := store.Get(ctx, testIncidentID)
+		switch {
+		case !found:
+			t.Errorf("%s: the chain is gone", to)
+		case after.Cancelled != nil:
+			t.Errorf("%s: the chain was stopped (%s)", to, after.CancelReason)
+		case !after.Plan.Trigger.isSecurityReport() || after.Plan.Trigger.Priority != securityReportPriority:
+			t.Errorf("%s: trigger now caseType=%q priority=%q; want the security report's", to,
+				after.Plan.Trigger.CaseType, after.Plan.Trigger.Priority)
+		case !reflect.DeepEqual(after.Plan.Calls, before.Plan.Calls):
+			t.Errorf("%s: the calls were replanned", to)
+		}
+		if len(chat.stopped) != 0 {
+			t.Errorf("%s: %d stop replies, want none", to, len(chat.stopped))
+		}
+		// Its own stop rules still apply after the change.
+		for _, rec := range []eventbus.Record{caseAssigned(t, "eng@wso2.com"), caseComment(t, "eng@wso2.com", false, true)} {
+			if err := cre.Handle(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A chain stopped before any call is removed; a later one is kept, cancelled.
+		if st, found, _ := store.Get(ctx, testIncidentID); found && st.Cancelled == nil {
+			t.Errorf("%s: assigned + the assignee's comment did not stop the chain", to)
+		}
+	}
+}
+
 // A ladder saved by the previous version, with no case type, still reads
 // as a plain support case.
 func TestSecurityReport_OldStoredTriggerIsASupportCase(t *testing.T) {
