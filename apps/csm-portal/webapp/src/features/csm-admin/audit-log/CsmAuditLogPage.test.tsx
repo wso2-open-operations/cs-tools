@@ -275,4 +275,26 @@ describe("CsmAuditLogPage: audited tables", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
     expect(await screen.findByText("Trigger missing")).toBeInTheDocument();
   });
+
+  it("pages the tables 25 at a time and starts over when the search changes", async () => {
+    const many = Array.from({ length: 60 }, (_, n) => ({
+      ...tables[2],
+      tableName: `t_${String(n).padStart(2, "0")}`,
+    }));
+    getMock.mockImplementation(async (path: string) => (path === "/audit-log/tables" ? { tables: many } : { columns }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    expect(await screen.findByText("t_00")).toBeInTheDocument();
+    expect(screen.getByText("t_24")).toBeInTheDocument();
+    expect(screen.queryByText("t_25")).not.toBeInTheDocument();
+    expect(screen.getByText("1\u201325 of 60")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(await screen.findByText("t_25")).toBeInTheDocument();
+    expect(screen.queryByText("t_00")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Search tables"), { target: { value: "t_5" } });
+    expect(await screen.findByText("t_50")).toBeInTheDocument();
+    expect(screen.getByText("1\u201310 of 10")).toBeInTheDocument();
+  });
 });
