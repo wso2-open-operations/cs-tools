@@ -38,6 +38,10 @@ failure class turns up during review that isn't on this list, add it here in the
       default) never takes effect — the middleware and the server cut the request first; size it under them
       (found reviewing the GitHub asset proxy).
 
+- [ ] A description with a comma or colon inside a one-line `{...}` schema in `openapi.yaml` is quoted: unquoted, the comma
+      ends the value and the rest becomes an empty key, so the file parses but the gateway refuses the spec ("Unable to
+      parse the swagger definition", `periodStart` of the product discussion dashboard). Run `.github/scripts/check-openapi-specs.py`.
+
 ## API design and naming
 
 - [ ] New endpoint: name/shape checked against GitHub's REST API conventions
