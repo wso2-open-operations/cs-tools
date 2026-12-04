@@ -206,6 +206,36 @@ describe("CsmAuditLogPage: the log", () => {
     expect(screen.queryByRole("option", { name: "blob" })).not.toBeInTheDocument();
   });
 
+  it("picks a highlighted field suggestion on Enter without also searching", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage("/?table=account");
+    await screen.findByText("Acme Ltd");
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/audit-log/tables/account/columns"));
+    const field = screen.getByLabelText("Field");
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    await screen.findByRole("option", { name: "secret" });
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect((field as HTMLInputElement).value).not.toBe("");
+
+    // With nothing highlighted, Enter still searches.
+    fireEvent.keyDown(screen.getByLabelText("Record id"), { key: "Enter" });
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows the link to copy by hand when the browser refuses", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockRejectedValue(new Error("no")) }, configurable: true });
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /View the change to name of account record 42/ }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Copy link" }));
+    const box = await screen.findByLabelText("Link to this change");
+    const url = new URL((box as HTMLInputElement).value);
+    expect(url.searchParams.get("entry")).toBeTruthy();
+    expect(url.searchParams.get("table")).toBe("account");
+  });
+
   it("starts from the filters in the link and opens the entry it names", async () => {
     mockApi([{ entries: [entry({})], nextCursor: "" }]);
     const id = (entry({}) as { id: string }).id;
