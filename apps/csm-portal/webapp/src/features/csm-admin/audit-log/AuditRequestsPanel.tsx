@@ -81,7 +81,7 @@ export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelP
   const [notice, setNotice] = useState<string | null>(null);
   const query = useGetAuditChangeRequests(status);
 
-  const requests = query.data ?? [];
+  const requests = query.data?.requests ?? [];
   const lastPage = Math.max(0, Math.ceil(requests.length / rowsPerPage) - 1);
   const currentPage = Math.min(page, lastPage);
   const pageRows = requests.slice(currentPage * rowsPerPage, (currentPage + 1) * rowsPerPage);
@@ -98,6 +98,9 @@ export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelP
         </Alert>
       )}
       {query.isError && <Alert severity="error">Could not load the requests.</Alert>}
+      {query.data?.truncated && (
+        <Alert severity="info">Showing the newest 200 requests. Choose a status to narrow the list.</Alert>
+      )}
       <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
         <FormControl size="small" sx={{ width: 200 }}>
           <InputLabel id="audit-request-status-label" shrink>
@@ -177,7 +180,7 @@ export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelP
                           </Typography>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell sx={{ maxWidth: 240 }}>
                         <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
                           {request.requestedBy}
                           {own ? " (you)" : ""}

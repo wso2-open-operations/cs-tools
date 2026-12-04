@@ -86,10 +86,12 @@ export default function AuditTableSettingsDialog({ table, onClose, onRequested }
       </DialogTitle>
       <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <Alert severity="warning">
-          Nothing changes until another admin approves this request. From then on, every update and delete of this table is
-          recorded. Changes made before then are not, and a value that has been logged cannot be taken back, so leave out
-          or hide sensitive columns first. A table that changes a lot (for example one a sync writes) makes the log grow
-          quickly.
+          Nothing changes until another admin approves this request.{" "}
+          {editing
+            ? "Until then, what is logged now stays as it is, and the new choices apply from the approval on."
+            : "From then on, every update and delete of this table is recorded. Changes made before then are not."}{" "}
+          A value that has been logged cannot be taken back, so leave out or hide sensitive columns first. A table that
+          changes a lot (for example one a sync writes) makes the log grow quickly.
         </Alert>
         {save.isError && <Alert severity="error">{save.error.message}</Alert>}
         {columns.isLoading ? (

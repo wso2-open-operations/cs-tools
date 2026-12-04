@@ -314,7 +314,8 @@ describe("CsmAuditLogPage: audited tables", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/cannot be taken back/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/until another admin approves/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/until another admin approves|Nothing changes until another admin approves/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Changes made before then are not/)).toBeInTheDocument();
     fireEvent.click(await within(dialog).findByLabelText("Hide the value of secret"));
     fireEvent.click(within(dialog).getByLabelText("Leave out name"));
     // A column is left out or hidden, not both: choosing the other clears it.
@@ -525,6 +526,28 @@ describe("CsmAuditLogPage: requests", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
     expect(await within(dialog).findByText("another admin has to approve your request")).toBeInTheDocument();
+  });
+
+  it("says older requests were left out", async () => {
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/audit-log/tables") return { tables };
+      if (path.startsWith("/audit-log/requests")) return { requests: requestRows, truncated: true };
+      return { columns };
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: /Requests/ }));
+    expect(await screen.findByText(/Showing the newest 200 requests/)).toBeInTheDocument();
+  });
+
+  it("does not present a failed check of the waiting requests as none waiting", async () => {
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/audit-log/tables") return { tables };
+      if (path.startsWith("/audit-log/requests")) throw new Error("down");
+      return { columns };
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    expect(await screen.findByText(/Could not check which requests are waiting/)).toBeInTheDocument();
   });
 
   it("says so when nothing is waiting", async () => {

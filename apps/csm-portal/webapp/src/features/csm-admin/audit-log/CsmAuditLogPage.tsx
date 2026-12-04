@@ -36,7 +36,7 @@ export default function CsmAuditLogPage(): JSX.Element {
   const tables = useGetAuditTables();
   const { user } = useCurrentUser();
   const pending = useGetAuditChangeRequests("PENDING");
-  const pendingRequests = pending.data ?? [];
+  const pendingRequests = pending.data?.requests ?? [];
   const tableNames = useMemo(() => (tables.data ?? []).filter((t) => t.status !== "UNREGISTERED").map((t) => t.tableName), [tables.data]);
 
   return (
@@ -58,6 +58,11 @@ export default function CsmAuditLogPage(): JSX.Element {
         <Tab value="tables" label="Audited tables" />
         <Tab value="requests" label={pendingRequests.length > 0 ? `Requests (${pendingRequests.length})` : "Requests"} />
       </Tabs>
+      {view === "tables" && pending.isError && (
+        <Alert severity="warning">
+          Could not check which requests are waiting for approval, so a table may already have one. A second request for it is refused.
+        </Alert>
+      )}
       {view === "log" ? (
         <AuditLogViewer tableNames={tableNames} />
       ) : view === "tables" ? (

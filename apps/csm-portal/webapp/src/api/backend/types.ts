@@ -5596,6 +5596,8 @@ export interface BeAuditChangeRequest {
 
 export interface BeAuditChangeRequestsResponse {
   requests: BeAuditChangeRequest[];
+  /** True when older requests were left out (200 are returned at most). */
+  truncated?: boolean;
 }
 
 /** Body of an approve, reject or cancel. A note is required to reject. */
