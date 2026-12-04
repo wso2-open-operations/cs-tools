@@ -69,7 +69,7 @@ interface Column {
 
 const COLUMNS: Column[] = [
   { id: "number", label: "Number", sortField: "number" },
-  { id: "receivedOn", label: "Received", sortField: "receivedOn" },
+  { id: "receivedOn", label: "Gateway received", sortField: "receivedOn" },
   { id: "severity", label: "Severity", sortField: "severity" },
   { id: "service", label: "Service", sortField: "service" },
   { id: "environment", label: "Environment", sortField: "environment" },

@@ -52,7 +52,7 @@ interface WorkItemsTabProps {
  * via `lockedFilters`) and `typeFilterLabel="Work item type"` renders in the
  * project filter's old grid slot, since a project-scoped list has no use for
  * its own project filter — see `CasesFilterBar`'s `typeFilterLabel` doc
- * comment for why this reuses the existing "Case type" control (an actual
+ * comment for why this reuses the existing "Type" control (an actual
  * closed `<Select multiple>` dropdown already, not an inline checkbox list)
  * rather than introducing a new control.
  *

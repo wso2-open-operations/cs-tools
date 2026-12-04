@@ -38,6 +38,7 @@ type ServiceRequest struct {
 	ProjectName         string
 	SRETeamID           string
 	SRETeamName         string
+	SRETeamKey          string // team.key of the team sharing the SRE group's id
 	AssignmentGroupName string
 	CreatedBy           string
 	CreatedOn           time.Time
@@ -77,13 +78,14 @@ const getServiceRequestQuery = `
 	SELECT wi.id::text, wi.number, COALESCE(wi.wso2_id, ''), COALESCE(wi.subject, ''),
 	       COALESCE(wi.description, ''), COALESCE(sr.state::text, ''),
 	       COALESCE(wi.project_id::text, ''), COALESCE(p.name, ''),
-	       COALESCE(a.sre_team_id::text, ''), COALESCE(st.name, ''),
+	       COALESCE(a.sre_team_id::text, ''), COALESCE(st.name, ''), COALESCE(stt.key, ''),
 	       COALESCE(ag.name, ''), wi.created_by, wi.created_on
 	FROM work_item wi
 	JOIN service_request sr ON sr.id = wi.id
 	LEFT JOIN project p ON p.id = wi.project_id
 	LEFT JOIN account a ON a.id = COALESCE(wi.account_id, p.account_id)
 	LEFT JOIN "group" st ON st.id = a.sre_team_id
+	LEFT JOIN team stt ON stt.id = a.sre_team_id
 	LEFT JOIN "group" ag ON ag.id = wi.assignment_group_id
 	WHERE wi.id = $1 AND wi.type = 'SERVICE_REQUEST'`
 
@@ -94,7 +96,7 @@ func (r *srNoticeRepo) GetServiceRequest(ctx context.Context, caseID string) (Se
 		&sr.ID, &sr.Number, &sr.WSO2CaseID, &sr.Subject,
 		&sr.Description, &sr.State,
 		&sr.ProjectID, &sr.ProjectName,
-		&sr.SRETeamID, &sr.SRETeamName,
+		&sr.SRETeamID, &sr.SRETeamName, &sr.SRETeamKey,
 		&sr.AssignmentGroupName, &sr.CreatedBy, &sr.CreatedOn,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

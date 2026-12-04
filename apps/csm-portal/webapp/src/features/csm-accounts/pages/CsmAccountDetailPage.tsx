@@ -473,7 +473,7 @@ export default function CsmAccountDetailPage(): JSX.Element {
             <Typography variant="body2">{a.technicalOwner?.name ?? "—"}</Typography>
           </MetaCell>
           <MetaCell label="Account ARR">
-            <Typography variant="body2">{formatOnboardingPackagePrice(a.arr)}</Typography>
+            <Typography variant="body2">{formatOnboardingPackagePrice(a.arrToday == null ? null : Number(a.arrToday))}</Typography>
           </MetaCell>
           <MetaCell label="CRE / SRE team">
             <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.5 }}>

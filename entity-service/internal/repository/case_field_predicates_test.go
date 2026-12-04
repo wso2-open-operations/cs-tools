@@ -259,3 +259,15 @@ func TestCaseFieldPredicates_SeverityColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestCaseLikeStateLookupClauseProductDiscussion(t *testing.T) {
+	got := caseLikeStateLookupClause([]string{"product_discussion"}, "$1::text[]", false)
+	if got == "FALSE" || !strings.Contains(got, "PRODUCT_DISCUSSION") {
+		t.Errorf("product_discussion must contribute its own branch, got %s", got)
+	}
+	// The default scope stays the five case-like types.
+	got = caseLikeStateLookupClause(nil, "$1::text[]", false)
+	if strings.Contains(got, "PRODUCT_DISCUSSION") {
+		t.Errorf("default scope must not include product_discussion: %s", got)
+	}
+}

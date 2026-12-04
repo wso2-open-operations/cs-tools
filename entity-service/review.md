@@ -14,6 +14,8 @@ failure class turns up during review that isn't on this list, add it here in the
 
 - [ ] No secret, token, webhook URL, or `.env`/`Config.toml` staged in the diff.
 - [ ] No PII (customer/user email, name, phone) in a log line — IDs and sanitized summaries only.
+- [ ] A warning raised from a SQL trigger or function names SQLSTATE, never `SQLERRM`: some errors quote the value that was refused, and the server log has more readers than the table it guards (found reviewing the fail-open audit trigger).
+- [ ] An approval rule (a second person, only the owner may cancel) is checked in the service on the row as it is under its lock, never only by hiding a button, and an approval re-checks what it applies: the target may have changed since the request (found building the audit change requests).
 - [ ] No raw upstream error body / driver error (`pgErr.Detail`, a raw `err.Error()`) echoed to a
       caller — it can leak schema internals or an upstream's internal message.
 - [ ] Every SQL value is parameterized — never string-interpolated, even for a value that "can't"
@@ -33,6 +35,13 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] A per-request context deadline longer than `REQUEST_TIMEOUT` / `SERVER_WRITE_TIMEOUT` (60 s by
+      default) never takes effect — the middleware and the server cut the request first; size it under them
+      (found reviewing the GitHub asset proxy).
+
+- [ ] A description with a comma or colon inside a one-line `{...}` schema in `openapi.yaml` is quoted: unquoted, the comma
+      ends the value and the rest becomes an empty key, so the file parses but the gateway refuses the spec ("Unable to
+      parse the swagger definition", `periodStart` of the product discussion dashboard). Run `.github/scripts/check-openapi-specs.py`.
 
 ## API design and naming
 
@@ -130,6 +139,13 @@ failure class turns up during review that isn't on this list, add it here in the
       call's own success alone — two in-flight calls for the same record is a real, recurring race
       in this codebase, and releasing too early lets a losing call's retry resend something a
       still-in-flight winner already sent.
+- [ ] An Idempotency-Key replay checks the stored command's *payload direction*, not just its kind
+      — a close and a re-open are both SET_STATE, so a key reused across them replayed the wrong
+      command until the repository and the service both compared the payload state (found reviewing
+      product discussion re-open).
+- [ ] An Idempotency-Key replay also checks the requester and the request body against the stored
+      command — keyed on (work item, key) alone, a different body or another user's reuse of the key
+      returned the earlier command as if it were theirs (found reviewing product discussion writes).
 - [ ] JSON `null` decodes into a nil map or slice with no error, so a decoded map is checked for nil before
       anything writes to it; a write to a nil map panics, and in a background consumer one bad payload stops the service.
 - [ ] A Service Bus peek-lock consumer renews each message's lock from pickup through settlement; time spent in a
@@ -161,3 +177,21 @@ failure class turns up during review that isn't on this list, add it here in the
       it was processed: a redelivered fire stamped late sorts after the resolve that cleared it.
 - [ ] Text from an outside payload is cleaned of NUL characters and invalid UTF-8 before it reaches a `text` or `jsonb`
       column; otherwise one bad field makes the database refuse the whole batch, and the good alerts with it.
+- [ ] A kafka-go consumer group joins only once its topic exists (`eventbus.Consumer.Run` waits for it): a member that
+      joined while the Event Hub was missing was assigned nothing and never rebalanced, so the alert processor read
+      nothing until a restart, and `WatchPartitionChanges` did not cover it.
+- [ ] A redelivery checks whether its message is already stored before it takes ids from a sequence: `ON CONFLICT DO
+      NOTHING` still uses up the ids reserved for it, and the alert numbers had a gap per redelivery.
+- [ ] A message is deduplicated on the id its sender keeps across retries (the gateway's `delivery_id`), not only on the
+      queue's message id, which a re-send to another queue does not keep.
+- [ ] A key taken from a sender's field and a key the code builds share one column only if they cannot collide (the
+      gateway's `delivery_id` may not contain the `/` every `<queue>/<message id>` key has), and a change of key looks the
+      row up under the old key too, or a message stored before the change is stored again after it.
+- [ ] A kafka-go call made on its own connection (a partition lookup) closes that connection when its context ends:
+      kafka-go bounds the TCP and TLS handshakes by the context but not the SASL handshake.
+- [ ] A table rename or move in a 4-digit migration keeps every RLS-track (`1NNNNN`) file that names the old table working on a
+      fresh database (phase 2 runs after every 4-digit file, so it finds only the new name) and re-makes anything keyed
+      by the table's name, such as its `audit_config` exclusion; moving the alert pipeline off `sre_alert` needed both
+      (100029_sre_alert_rls was removed, and 0315 excludes `alert` from the audit log).
+- [ ] A limit on what a new alert may join (the open-incident age cap) applies to firing alerts only: a resolving alert
+      raises nothing, so a capped lookup drops it and leaves an incident older than the cap with no recovery note.

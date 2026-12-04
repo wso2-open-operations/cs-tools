@@ -29,6 +29,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -39,6 +40,7 @@ import (
 
 type fakeQueueMessage struct {
 	id, source, contentType string
+	deliveryID              string
 	body                    []byte
 	receivedAt, enqueuedOn  time.Time
 }
@@ -49,6 +51,7 @@ func (m fakeQueueMessage) ContentType() string   { return m.contentType }
 func (m fakeQueueMessage) Source() string        { return m.source }
 func (m fakeQueueMessage) EnqueuedOn() time.Time { return m.enqueuedOn }
 func (m fakeQueueMessage) ReceivedAt() time.Time { return m.receivedAt }
+func (m fakeQueueMessage) DeliveryID() string    { return m.deliveryID }
 
 // fakeAlertQueue hands out its pending messages, then waits like a long poll until ctx ends.
 type fakeAlertQueue struct {
@@ -120,39 +123,43 @@ func (q *fakeAlertQueue) snapshot() (completed, abandoned, deadLetters []string)
 	return slices.Clone(q.completed), slices.Clone(q.abandoned), slices.Clone(q.deadLetters)
 }
 
-// fakeAlertStore records the rows it is asked to store; insertErrs are returned by successive InsertAlerts calls.
+// fakeAlertStore records the alerts it is asked to store, numbering them in order; storeErrs are returned by successive
+// StoreAlerts calls, and existing holds what a delivery id already stored, as a redelivery finds it.
 type fakeAlertStore struct {
-	mu         sync.Mutex
-	next       int
-	inserts    [][]domain.NewAlert
-	insertErrs []error
-	// block, when set, holds every InsertAlerts until it is closed.
+	mu          sync.Mutex
+	next        int
+	inserts     [][]domain.NewAlert
+	deliveryIDs []string
+	storeErrs   []error
+	existing    map[string][]domain.StoredAlert
+	// block, when set, holds every StoreAlerts until it is closed.
 	block chan struct{}
-	// onInsert runs after each insert is recorded.
+	// onInsert runs after each store is recorded.
 	onInsert func(n int)
 }
 
-func (s *fakeAlertStore) ReserveAlertIDs(_ context.Context, n int) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ids := make([]string, n)
-	for i := range ids {
-		s.next++
-		ids[i] = fmt.Sprintf("ALT%09d", s.next)
-	}
-	return ids, nil
-}
-
-func (s *fakeAlertStore) InsertAlerts(_ context.Context, rows []domain.NewAlert) (int64, error) {
+func (s *fakeAlertStore) StoreAlerts(_ context.Context, deliveryID string, rows []domain.NewAlert) ([]domain.StoredAlert, bool, error) {
 	if s.block != nil {
 		<-s.block
 	}
 	s.mu.Lock()
-	s.inserts = append(s.inserts, slices.Clone(rows))
-	n := len(s.inserts)
 	var err error
-	if len(s.insertErrs) > 0 {
-		err, s.insertErrs = s.insertErrs[0], s.insertErrs[1:]
+	if len(s.storeErrs) > 0 {
+		err, s.storeErrs = s.storeErrs[0], s.storeErrs[1:]
+	}
+	if existing, ok := s.existing[deliveryID]; ok && deliveryID != "" && err == nil {
+		s.mu.Unlock()
+		return slices.Clone(existing), false, nil
+	}
+	s.inserts = append(s.inserts, slices.Clone(rows))
+	s.deliveryIDs = append(s.deliveryIDs, deliveryID)
+	n := len(s.inserts)
+	var stored []domain.StoredAlert
+	if err == nil {
+		for _, r := range rows {
+			s.next++
+			stored = append(stored, domain.StoredAlert{ID: fmt.Sprintf("ALT%09d", s.next), Alert: r.Alert, RawBody: r.RawBody, DeliveryID: r.DeliveryID})
+		}
 	}
 	onInsert := s.onInsert
 	s.mu.Unlock()
@@ -160,9 +167,9 @@ func (s *fakeAlertStore) InsertAlerts(_ context.Context, rows []domain.NewAlert)
 		onInsert(n)
 	}
 	if err != nil {
-		return 0, err
+		return nil, false, err
 	}
-	return int64(len(rows)), nil
+	return stored, true, nil
 }
 
 type fakeTransforms map[string]alertsource.Transform
@@ -183,15 +190,48 @@ var twoAlertTransform = fakeTransforms{
 	"empty":  func([]byte) ([]model.Alert, error) { return nil, nil },
 }
 
+// fakeDecider records the alerts it is asked to decide; errs are returned by successive Decide calls, failAll by every one.
+type fakeDecider struct {
+	mu      sync.Mutex
+	decided []string
+	errs    []error
+	failAll bool
+}
+
+func (d *fakeDecider) Decide(_ context.Context, a domain.StoredAlert) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.decided = append(d.decided, a.ID)
+	if d.failAll {
+		return errors.New("incident service unavailable")
+	}
+	if len(d.errs) > 0 {
+		err := d.errs[0]
+		d.errs = d.errs[1:]
+		return err
+	}
+	return nil
+}
+
+func (d *fakeDecider) ids() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.decided)
+}
+
+func storedAlert(id string) domain.StoredAlert {
+	return domain.StoredAlert{ID: id, Alert: json.RawMessage(`{"service":"svc","metric_name":"cpu","source":"Azure"}`), RawBody: []byte(`{"raw":"` + id + `"}`)}
+}
+
 func newTestConsumer(store *fakeAlertStore, priority, standard []AlertQueue, concurrency int) *AlertConsumer {
-	c, _, _ := newPublishingTestConsumer(store, &fakeOutbox{}, &fakeAlertProducer{}, priority, standard, concurrency)
+	c, _ := newDecidingTestConsumer(store, &fakeDecider{}, priority, standard, concurrency)
 	return c
 }
 
-func newPublishingTestConsumer(store *fakeAlertStore, outbox *fakeOutbox, producer *fakeAlertProducer, priority, standard []AlertQueue, concurrency int) (*AlertConsumer, *fakeOutbox, *fakeAlertProducer) {
-	c := NewAlertConsumer(store, outbox, producer, twoAlertTransform, priority, standard, AlertConsumerConfig{Concurrency: concurrency})
+func newDecidingTestConsumer(store *fakeAlertStore, decider *fakeDecider, priority, standard []AlertQueue, concurrency int) (*AlertConsumer, *fakeDecider) {
+	c := NewAlertConsumer(store, decider, twoAlertTransform, priority, standard, AlertConsumerConfig{Concurrency: concurrency})
 	c.now = func() time.Time { return testAlertReceivedOn }
-	return c, outbox, producer
+	return c, decider
 }
 
 func handleOne(t *testing.T, c *AlertConsumer, q *fakeAlertQueue, tier domain.AlertTier, m AlertQueueMessage) {
@@ -201,64 +241,93 @@ func handleOne(t *testing.T, c *AlertConsumer, q *fakeAlertQueue, tier domain.Al
 
 func TestAlertConsumer_StoresEveryAlertThenCompletes(t *testing.T) {
 	store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
-	c := newTestConsumer(store, nil, nil, 1)
+	c, decider := newDecidingTestConsumer(store, &fakeDecider{}, nil, nil, 1)
 	body := []byte(`{"alerts":[]}`)
 
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m1", source: " Prometheus ", contentType: "application/json", body: body})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m1", source: " Prometheus ", contentType: "application/json", body: body})
 
 	if len(store.inserts) != 1 || len(store.inserts[0]) != 2 {
-		t.Fatalf("inserts = %v, want one insert of two rows", store.inserts)
+		t.Fatalf("inserts = %v, want one store of two alerts", store.inserts)
 	}
-	rows := store.inserts[0]
-	for i, r := range rows {
+	for i, r := range store.inserts[0] {
 		var a model.Alert
 		if err := json.Unmarshal(r.Alert, &a); err != nil {
 			t.Fatal(err)
 		}
-		if r.Source != "prometheus" || r.Tier != domain.AlertTierHigh || r.MessageID != "priority-queue/m1" || r.MessageIndex != i ||
-			r.Fingerprint != model.Fingerprint(a) || r.ErrorReason != "" || !r.ReceivedOn.Equal(testAlertReceivedOn) || r.ID == "" {
-			t.Errorf("row %d = %+v, want the transform's alert with its fingerprint, tier and message key", i, r)
+		if a.Source != "Prometheus" || r.Tier != domain.AlertTierPriority || !r.ReceivedOn.Equal(testAlertReceivedOn) {
+			t.Errorf("alert %d = %+v, want the transform's alert with its tier and arrival", i, r)
+		}
+		// Every alert keeps the body it came in.
+		if string(r.RawBody) != string(body) {
+			t.Errorf("alert %d raw body = %q, want the message body", i, r.RawBody)
 		}
 	}
-	if string(rows[0].RawBody) != string(body) || rows[0].ContentType != "application/json" || rows[1].RawBody != nil {
-		t.Errorf("raw body on rows = %q / %q, want it on the first row only", rows[0].RawBody, rows[1].RawBody)
+	if got := decider.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000002"}) {
+		t.Errorf("decided %v, want both stored alerts in order", got)
 	}
 	if completed, abandoned, _ := q.snapshot(); !slices.Equal(completed, []string{"m1"}) || len(abandoned) != 0 {
-		t.Errorf("completed %v, abandoned %v; want m1 completed after the insert", completed, abandoned)
+		t.Errorf("completed %v, abandoned %v; want m1 completed after the store and the decisions", completed, abandoned)
 	}
 }
 
-func TestAlertConsumer_KeepsUnreadableMessagesAsErrorRows(t *testing.T) {
+// Every alert of a message keeps the gateway's delivery_id, cleaned and bounded like other text, and the store is
+// asked by that delivery id whether the message was already stored.
+func TestAlertConsumer_StoresTheDeliveryIDOnEveryAlert(t *testing.T) {
+	store, q := &fakeAlertStore{}, newFakeAlertQueue("priority-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m1", source: "prometheus", body: []byte(`{"alerts":[]}`),
+		deliveryID: " azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0 "})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m2", source: "prometheus", body: []byte(`{"alerts":[]}`), deliveryID: "azure-apim:r2\x00"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m5", source: "prometheus", body: []byte(`{"alerts":[]}`), deliveryID: "priority-queue/m1"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m3", source: "prometheus", body: []byte(`{"alerts":[]}`),
+		deliveryID: strings.Repeat("d", maxAlertDeliveryID+10)})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m4", source: "prometheus", body: []byte(`{"alerts":[]}`)})
+
+	if len(store.inserts) != 5 {
+		t.Fatalf("inserts = %d, want one per message", len(store.inserts))
+	}
+	// A gateway id is used only as sent: one that would be cleaned or cut, or that has a "/" (so could match a queue key),
+	// falls back to the queue's own identity for the message, as does a message with none.
+	for i, want := range []string{"azure-apim:1baf10e2-4856-4d56-9700-986c4e1f28a0", "priority-queue/m2",
+		"priority-queue/m5", "priority-queue/m3", "priority-queue/m4"} {
+		if store.deliveryIDs[i] != want {
+			t.Errorf("message %d stored under delivery id %q, want %q", i+1, store.deliveryIDs[i], want)
+		}
+		for j, r := range store.inserts[i] {
+			if r.DeliveryID != want {
+				t.Errorf("message %d alert %d: delivery id %q, want %q", i+1, j, r.DeliveryID, want)
+			}
+		}
+	}
+}
+
+func TestAlertConsumer_DeadLettersUnreadableMessages(t *testing.T) {
 	cases := map[string]struct {
-		source, wantReason, wantSource string
+		source, wantReason string
 	}{
 		"no source":        {source: "", wantReason: domain.AlertErrorNoSource},
-		"unknown source":   {source: "nagios", wantReason: domain.AlertErrorUnknownSource, wantSource: "nagios"},
-		"transform failed": {source: "broken", wantReason: domain.AlertErrorTransformFailed, wantSource: "broken"},
-		"no alerts":        {source: "empty", wantReason: domain.AlertErrorNoAlerts, wantSource: "empty"},
+		"unknown source":   {source: "nagios", wantReason: domain.AlertErrorUnknownSource},
+		"transform failed": {source: "broken", wantReason: domain.AlertErrorTransformFailed},
+		"no alerts":        {source: "empty", wantReason: domain.AlertErrorNoAlerts},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			store, q := &fakeAlertStore{}, newFakeAlertQueue("standard-queue")
 			c := newTestConsumer(store, nil, nil, 1)
-			handleOne(t, c, q, domain.AlertTierDefault, fakeQueueMessage{id: "m2", source: tc.source, body: []byte("not json")})
+			handleOne(t, c, q, domain.AlertTierStandard, fakeQueueMessage{id: "m2", source: tc.source, body: []byte("not json")})
 
-			if len(store.inserts) != 1 || len(store.inserts[0]) != 1 {
-				t.Fatalf("inserts = %v, want one error row", store.inserts)
+			if len(store.inserts) != 0 {
+				t.Fatalf("inserts = %v, want nothing stored for an unreadable message", store.inserts)
 			}
-			r := store.inserts[0][0]
-			if r.ErrorReason != tc.wantReason || r.Error == "" || r.Source != tc.wantSource || r.Alert != nil || r.Fingerprint != "" ||
-				string(r.RawBody) != "not json" || r.MessageID != "standard-queue/m2" || r.Tier != domain.AlertTierDefault {
-				t.Fatalf("row = %+v, want an error row %s with the raw body", r, tc.wantReason)
-			}
-			if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m2"}) {
-				t.Errorf("completed %v, want the message completed: it is kept, never retried", completed)
+			completed, abandoned, deadLetters := q.snapshot()
+			if len(completed) != 0 || len(abandoned) != 0 || !slices.Equal(deadLetters, []string{"m2:" + tc.wantReason}) {
+				t.Errorf("completed %v, abandoned %v, dead-lettered %v; want m2 dead-lettered as %s", completed, abandoned, deadLetters, tc.wantReason)
 			}
 		})
 	}
 }
 
-// An unreadable message publishes nothing, so it must be logged with its reason, and never with the payload.
+// An unreadable message is dead-lettered, so it must be logged with its reason, and never with the payload.
 func TestAlertConsumer_LogsUnreadableMessages(t *testing.T) {
 	var buf bytes.Buffer
 	previous := slog.Default()
@@ -267,7 +336,7 @@ func TestAlertConsumer_LogsUnreadableMessages(t *testing.T) {
 
 	store, q := &fakeAlertStore{}, newFakeAlertQueue("standard-queue")
 	c := newTestConsumer(store, nil, nil, 1)
-	handleOne(t, c, q, domain.AlertTierDefault, fakeQueueMessage{id: "m9", source: "nagios", body: []byte("secret-payload")})
+	handleOne(t, c, q, domain.AlertTierStandard, fakeQueueMessage{id: "m9", source: "nagios", body: []byte("secret-payload")})
 
 	logged := buf.String()
 	for _, want := range []string{"could not be read", "messageId=m9", "source=nagios", "reason=" + domain.AlertErrorUnknownSource} {
@@ -290,12 +359,44 @@ func noSleep(c *AlertConsumer) *[]time.Duration {
 	return &slept
 }
 
+// A queue name too long for the key column is hashed with the message id, never cut, so two messages never share a key.
+func TestStoreKey_HashesAQueueIdentityTooLongForTheColumn(t *testing.T) {
+	q := newFakeAlertQueue(strings.Repeat("q", 260))
+	c := newTestConsumer(&fakeAlertStore{}, nil, nil, 1)
+	one := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m1"}))
+	two := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m2"}))
+	if one == two || utf8.RuneCountInString(one) > maxAlertDeliveryID || !strings.HasPrefix(one, "queue-message-sha256/") {
+		t.Fatalf("keys %q and %q; want two different hashed keys within %d characters", one, two, maxAlertDeliveryID)
+	}
+	if again := storeKey(c.hold(context.Background(), q, domain.AlertTierStandard, fakeQueueMessage{id: "m1"})); again != one {
+		t.Fatalf("redelivery key %q, want the same key %q", again, one)
+	}
+}
+
+// A database outage at store time counts towards the breaker, so repeated failures pause intake.
+func TestAlertConsumer_AStoreFailureCountsTowardsTheBreaker(t *testing.T) {
+	down := errors.New("connection refused")
+	var errs []error
+	for range alertBreakerThreshold * (len(alertStoreRetryDelays) + 1) {
+		errs = append(errs, down)
+	}
+	store, q := &fakeAlertStore{storeErrs: errs}, newFakeAlertQueue("priority-queue")
+	c := newTestConsumer(store, nil, nil, 1)
+	noSleep(c)
+	for i := range alertBreakerThreshold {
+		handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: fmt.Sprintf("m%d", i), source: "prometheus"})
+	}
+	if d := c.breaker.pause(); d <= 0 {
+		t.Fatalf("pause after %d failed stores = %s, want the breaker open", alertBreakerThreshold, d)
+	}
+}
+
 func TestAlertConsumer_GivesTheMessageBackWhenTheDatabaseIsDown(t *testing.T) {
 	down := errors.New("connection refused")
-	store, q := &fakeAlertStore{insertErrs: []error{down, down, down, down}}, newFakeAlertQueue("priority-queue")
+	store, q := &fakeAlertStore{storeErrs: []error{down, down, down, down}}, newFakeAlertQueue("priority-queue")
 	c := newTestConsumer(store, nil, nil, 1)
 	slept := noSleep(c)
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m3", source: "prometheus"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m3", source: "prometheus"})
 
 	if len(store.inserts) != 4 || !slices.Equal(*slept, alertStoreRetryDelays) {
 		t.Fatalf("%d store attempts after waits %v; want 4, after %v", len(store.inserts), *slept, alertStoreRetryDelays)
@@ -307,29 +408,16 @@ func TestAlertConsumer_GivesTheMessageBackWhenTheDatabaseIsDown(t *testing.T) {
 	}
 }
 
-func TestAlertConsumer_KeepsARefusedMessageAsAnErrorRow(t *testing.T) {
+func TestAlertConsumer_DeadLettersARefusedMessage(t *testing.T) {
 	refused := &pgconn.PgError{Code: "23514", Message: "check constraint"}
-	store, q := &fakeAlertStore{insertErrs: []error{refused}}, newFakeAlertQueue("priority-queue")
+	store, q := &fakeAlertStore{storeErrs: []error{refused}}, newFakeAlertQueue("priority-queue")
 	c := newTestConsumer(store, nil, nil, 1)
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m4", source: "prometheus", body: []byte("{}")})
-
-	if len(store.inserts) != 2 || len(store.inserts[1]) != 1 || store.inserts[1][0].ErrorReason != domain.AlertErrorStoreRefused || string(store.inserts[1][0].RawBody) != "{}" {
-		t.Fatalf("inserts = %+v, want the alerts, then one StoreRefused error row with the raw body", store.inserts)
-	}
-	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m4"}) {
-		t.Errorf("completed %v, want m4 completed once its error row is stored", completed)
-	}
-}
-
-func TestAlertConsumer_DeadLettersOnlyWhenEvenTheErrorRowIsRefused(t *testing.T) {
-	refused := &pgconn.PgError{Code: "22001", Message: "value too long"}
-	store, q := &fakeAlertStore{insertErrs: []error{refused, refused}}, newFakeAlertQueue("priority-queue")
-	c := newTestConsumer(store, nil, nil, 1)
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m5", source: "prometheus"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m5", source: "prometheus", body: []byte("{}")})
 
 	completed, abandoned, deadLetters := q.snapshot()
-	if len(completed) != 0 || len(abandoned) != 0 || !slices.Equal(deadLetters, []string{"m5:" + domain.AlertErrorStoreRefused}) {
-		t.Fatalf("completed %v, abandoned %v, dead-lettered %v; want m5 dead-lettered", completed, abandoned, deadLetters)
+	if len(store.inserts) != 1 || len(completed) != 0 || len(abandoned) != 0 || !slices.Equal(deadLetters, []string{"m5:" + domain.AlertErrorStoreRefused}) {
+		t.Fatalf("%d stores, completed %v, abandoned %v, dead-lettered %v; want one store, then m5 dead-lettered",
+			len(store.inserts), completed, abandoned, deadLetters)
 	}
 }
 
@@ -345,10 +433,10 @@ func TestAlertConsumer_AFreeWorkerTakesPriorityFirst(t *testing.T) {
 	c := newTestConsumer(store, nil, nil, 1)
 	priority, standard := make(chan *heldAlertMessage, 4), make(chan *heldAlertMessage, 4)
 	for _, id := range []string{"s1", "s2"} {
-		standard <- c.hold(ctx, q, domain.AlertTierDefault, fakeQueueMessage{id: id, source: "prometheus"})
+		standard <- c.hold(ctx, q, domain.AlertTierStandard, fakeQueueMessage{id: id, source: "prometheus"})
 	}
 	for _, id := range []string{"p1", "p2"} {
-		priority <- c.hold(ctx, q, domain.AlertTierHigh, fakeQueueMessage{id: id, source: "prometheus"})
+		priority <- c.hold(ctx, q, domain.AlertTierPriority, fakeQueueMessage{id: id, source: "prometheus"})
 	}
 
 	c.work(ctx, priority, standard, alertIntakeTokens{high: make(chan struct{}, 4), standard: make(chan struct{}, 4)})
@@ -357,7 +445,7 @@ func TestAlertConsumer_AFreeWorkerTakesPriorityFirst(t *testing.T) {
 	for _, rows := range store.inserts {
 		order = append(order, rows[0].Tier)
 	}
-	want := []domain.AlertTier{domain.AlertTierHigh, domain.AlertTierHigh, domain.AlertTierDefault, domain.AlertTierDefault}
+	want := []domain.AlertTier{domain.AlertTierPriority, domain.AlertTierPriority, domain.AlertTierStandard, domain.AlertTierStandard}
 	if !slices.Equal(order, want) {
 		t.Fatalf("stored in order %v, want both priority messages before the standard ones", order)
 	}
@@ -368,7 +456,7 @@ func TestAlertConsumer_RenewsTheLockWhileAMessageIsHeld(t *testing.T) {
 	store, q := &fakeAlertStore{block: release}, newFakeAlertQueue("priority-queue")
 	q.renewInterval = 5 * time.Millisecond
 	c := newTestConsumer(store, nil, nil, 1)
-	h := c.hold(context.Background(), q, domain.AlertTierHigh, fakeQueueMessage{id: "m6", source: "prometheus"})
+	h := c.hold(context.Background(), q, domain.AlertTierPriority, fakeQueueMessage{id: "m6", source: "prometheus"})
 	done := make(chan struct{})
 	go func() { c.handle(context.Background(), h); close(done) }()
 
@@ -439,83 +527,120 @@ func TestAlertConsumer_ShutdownFinishesInFlightAndGivesTheRestBack(t *testing.T)
 	}
 }
 
-func TestAlertConsumer_PublishesTheMessagesAlertsBeforeItCompletes(t *testing.T) {
+func TestAlertConsumer_ARedeliveryThatStoresNothingStillDecides(t *testing.T) {
 	q := newFakeAlertQueue("priority-queue")
-	outbox := &fakeOutbox{byMessage: map[string][]domain.AlertToPublish{
-		"priority-queue/m7": {toPublish("ALT000000001", "fp-a", domain.AlertTierHigh), toPublish("ALT000000002", "fp-b", domain.AlertTierHigh)}}}
-	c, _, producer := newPublishingTestConsumer(&fakeAlertStore{}, outbox, &fakeAlertProducer{}, nil, nil, 1)
+	// An earlier delivery of the message stored its alert, then its decision failed: the store finds it by delivery id.
+	store := &fakeAlertStore{existing: map[string][]domain.StoredAlert{"azure-apim:r8": {storedAlert("ALT000000009")}}}
+	c, decider := newDecidingTestConsumer(store, &fakeDecider{}, nil, nil, 1)
 
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m7", source: "prometheus"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m8", source: "prometheus", deliveryID: "azure-apim:r8"})
 
-	if got := producer.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000002"}) {
-		t.Fatalf("published %v, want the message's alerts in order", got)
+	if len(store.inserts) != 0 {
+		t.Fatalf("inserts = %v, want nothing stored twice", store.inserts)
 	}
-	if completed, abandoned, _ := q.snapshot(); !slices.Equal(completed, []string{"m7"}) || len(abandoned) != 0 {
-		t.Fatalf("completed %v, abandoned %v; want m7 completed only after the publish", completed, abandoned)
-	}
-}
-
-func TestAlertConsumer_ARedeliveryThatStoresNothingStillPublishes(t *testing.T) {
-	q := newFakeAlertQueue("priority-queue")
-	// The rows were stored by an earlier delivery whose publish failed: the insert finds them and stores nothing new.
-	store := &fakeAlertStore{insertErrs: nil}
-	outbox := &fakeOutbox{byMessage: map[string][]domain.AlertToPublish{"priority-queue/m8": {toPublish("ALT000000009", "fp-a", domain.AlertTierHigh)}}}
-	c, _, producer := newPublishingTestConsumer(store, outbox, &fakeAlertProducer{}, nil, nil, 1)
-
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m8", source: "prometheus"})
-
-	if got := producer.ids(); !slices.Equal(got, []string{"ALT000000009"}) {
-		t.Fatalf("published %v, want the undecided alert the earlier delivery stored", got)
+	if got := decider.ids(); !slices.Equal(got, []string{"ALT000000009"}) {
+		t.Fatalf("decided %v, want the alert the earlier delivery stored", got)
 	}
 	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m8"}) {
 		t.Fatalf("completed %v, want m8", completed)
 	}
 }
 
-func TestAlertConsumer_AFailedPublishGivesTheMessageBack(t *testing.T) {
+// A message with no delivery id is still recognised on redelivery, by its queue and message id.
+func TestAlertConsumer_ARedeliveryWithoutADeliveryIDStoresNothingNew(t *testing.T) {
 	q := newFakeAlertQueue("priority-queue")
-	outbox := &fakeOutbox{byMessage: map[string][]domain.AlertToPublish{"priority-queue/m9": {toPublish("ALT000000010", "fp-a", domain.AlertTierHigh)}}}
-	c, _, _ := newPublishingTestConsumer(&fakeAlertStore{}, outbox, &fakeAlertProducer{failAll: true}, nil, nil, 1)
+	store := &fakeAlertStore{existing: map[string][]domain.StoredAlert{"priority-queue/m12": {storedAlert("ALT000000012")}}}
+	c, decider := newDecidingTestConsumer(store, &fakeDecider{}, nil, nil, 1)
 
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m9", source: "prometheus"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m12", source: "prometheus"})
+
+	if len(store.inserts) != 0 || !slices.Equal(decider.ids(), []string{"ALT000000012"}) {
+		t.Fatalf("inserts %v, decided %v; want nothing stored twice and the stored alert decided again", store.inserts, decider.ids())
+	}
+}
+
+// A brief failure is retried while the message is held; it is completed once the alert is decided.
+func TestAlertConsumer_RetriesABriefDecisionFailureWhileHoldingTheMessage(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{errs: []error{errors.New("connection reset")}}, nil, nil, 1)
+	slept := noSleep(c)
+
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m13", source: "prometheus"})
+
+	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m13"}) || !slices.Equal(*slept, alertDecideRetryDelays[:1]) {
+		t.Fatalf("completed %v after waits %v; want m13 completed after one retry", completed, *slept)
+	}
+	if got := decider.ids(); !slices.Equal(got, []string{"ALT000000001", "ALT000000001", "ALT000000002"}) {
+		t.Fatalf("decided %v, want the first alert retried, then the second", got)
+	}
+}
+
+// A decision that keeps failing gives the message back, never completed undecided, and the alerts after it wait.
+func TestAlertConsumer_AFailedDecisionGivesTheMessageBack(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{failAll: true}, nil, nil, 1)
+	slept := noSleep(c)
+
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m9", source: "prometheus"})
 
 	completed, abandoned, _ := q.snapshot()
-	if len(completed) != 0 || !slices.Equal(abandoned, []string{"m9"}) {
-		t.Fatalf("completed %v, abandoned %v; want m9 given back, never completed unpublished", completed, abandoned)
+	if len(completed) != 0 || !slices.Equal(abandoned, []string{"m9"}) || !slices.Equal(*slept, alertDecideRetryDelays) {
+		t.Fatalf("completed %v, abandoned %v after waits %v; want m9 given back after every retry", completed, abandoned, *slept)
 	}
-	if !slices.Equal(outbox.unmarked, []string{"ALT000000010"}) {
-		t.Fatalf("unmarked %v, want the alert back in the outbox for the sweep", outbox.unmarked)
+	for _, id := range decider.ids() {
+		if id != "ALT000000001" {
+			t.Fatalf("decided %v, want only the first alert tried: the rest wait for the redelivery", decider.ids())
+		}
 	}
-}
-
-func TestAlertConsumer_AnErrorRowNeedsNoPublish(t *testing.T) {
-	q := newFakeAlertQueue("standard-queue")
-	c, _, producer := newPublishingTestConsumer(&fakeAlertStore{}, &fakeOutbox{}, &fakeAlertProducer{failAll: true}, nil, nil, 1)
-
-	handleOne(t, c, q, domain.AlertTierDefault, fakeQueueMessage{id: "m10", source: "nagios"})
-
-	if completed, _, _ := q.snapshot(); !slices.Equal(completed, []string{"m10"}) || len(producer.ids()) != 0 {
-		t.Fatalf("completed %v, published %v; want the error row completed with nothing published, even with the broker down", completed, producer.ids())
+	if d := c.breaker.pause(); d != 0 {
+		t.Fatalf("pause after one failed message = %s, want none below the threshold", d)
 	}
 }
 
-func TestAlertConsumer_AMessageWithNothingToPublishLeavesTheBreakerOpen(t *testing.T) {
+// On shutdown no retry waits: the decision in progress finishes, then the message is given back for redelivery.
+func TestAlertConsumer_AShutdownStopsTheDecisionRetries(t *testing.T) {
+	q := newFakeAlertQueue("priority-queue")
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{failAll: true}, nil, nil, 1)
+	slept := noSleep(c)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := c.hold(ctx, q, domain.AlertTierPriority, fakeQueueMessage{id: "m14", source: "prometheus"})
+	cancel()
+
+	c.handle(ctx, h)
+
+	if _, abandoned, _ := q.snapshot(); !slices.Equal(abandoned, []string{"m14"}) || len(decider.ids()) != 1 || len(*slept) != 1 {
+		t.Fatalf("abandoned %v, decided %v, waits %v; want one attempt, no further wait, and m14 given back", abandoned, decider.ids(), *slept)
+	}
+}
+
+func TestAlertConsumer_AnUnreadableMessageNeedsNoDecision(t *testing.T) {
 	q := newFakeAlertQueue("standard-queue")
-	c, _, _ := newPublishingTestConsumer(&fakeAlertStore{}, &fakeOutbox{}, &fakeAlertProducer{}, nil, nil, 1)
+	c, decider := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{failAll: true}, nil, nil, 1)
+
+	handleOne(t, c, q, domain.AlertTierStandard, fakeQueueMessage{id: "m10", source: "nagios"})
+
+	if _, _, deadLetters := q.snapshot(); len(deadLetters) != 1 || len(decider.ids()) != 0 {
+		t.Fatalf("dead-lettered %v, decided %v; want it dead-lettered with nothing decided", deadLetters, decider.ids())
+	}
+}
+
+func TestAlertConsumer_AMessageWithNothingToDecideLeavesTheBreakerOpen(t *testing.T) {
+	q := newFakeAlertQueue("standard-queue")
+	c, _ := newDecidingTestConsumer(&fakeAlertStore{}, &fakeDecider{}, nil, nil, 1)
 	for range alertBreakerThreshold {
 		c.breaker.failed(context.Background())
 	}
 
-	handleOne(t, c, q, domain.AlertTierDefault, fakeQueueMessage{id: "m11", source: "nagios"})
+	handleOne(t, c, q, domain.AlertTierStandard, fakeQueueMessage{id: "m11", source: "nagios"})
 
 	if d := c.breaker.pause(); d == 0 {
-		t.Fatal("an error row closed the breaker; only a publish that reached the hub may")
+		t.Fatal("a dead-lettered message closed the breaker; only a message decided in full may")
 	}
 }
 
-func TestAlertPublishBreaker_PausesAfterRepeatedFailuresAndClosesOnSuccess(t *testing.T) {
+func TestAlertDecideBreaker_PausesAfterRepeatedFailuresAndClosesOnSuccess(t *testing.T) {
 	now := testAlertReceivedOn
-	b := newAlertPublishBreaker(func() time.Time { return now })
+	b := newAlertDecideBreaker(func() time.Time { return now })
 	ctx := context.Background()
 	b.failed(ctx)
 	b.failed(ctx)
@@ -560,7 +685,7 @@ func TestAlertConsumer_ReceiversWaitWhileTheBreakerIsOpen(t *testing.T) {
 		cancel()
 		return false
 	}
-	c.receive(ctx, q, domain.AlertTierHigh, make(chan *heldAlertMessage, 1), make(chan struct{}, 1))
+	c.receive(ctx, q, domain.AlertTierPriority, make(chan *heldAlertMessage, 1), make(chan struct{}, 1))
 
 	q.mu.Lock()
 	left := len(q.pending)
@@ -571,10 +696,10 @@ func TestAlertConsumer_ReceiversWaitWhileTheBreakerIsOpen(t *testing.T) {
 }
 
 func TestAlertConsumer_RetriesABriefDatabaseFailureWhileHoldingTheMessage(t *testing.T) {
-	store, q := &fakeAlertStore{insertErrs: []error{errors.New("connection reset")}}, newFakeAlertQueue("priority-queue")
+	store, q := &fakeAlertStore{storeErrs: []error{errors.New("connection reset")}}, newFakeAlertQueue("priority-queue")
 	c := newTestConsumer(store, nil, nil, 1)
 	slept := noSleep(c)
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m6", source: "prometheus"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m6", source: "prometheus"})
 
 	completed, abandoned, _ := q.snapshot()
 	if !slices.Equal(completed, []string{"m6"}) || len(abandoned) != 0 || len(store.inserts) != 2 || !slices.Equal(*slept, alertStoreRetryDelays[:1]) {
@@ -584,13 +709,13 @@ func TestAlertConsumer_RetriesABriefDatabaseFailureWhileHoldingTheMessage(t *tes
 
 func TestAlertConsumer_DoesNotRetryARefusal(t *testing.T) {
 	refused := &pgconn.PgError{Code: "23514", Message: "check constraint"}
-	store, q := &fakeAlertStore{insertErrs: []error{refused}}, newFakeAlertQueue("priority-queue")
+	store, q := &fakeAlertStore{storeErrs: []error{refused}}, newFakeAlertQueue("priority-queue")
 	c := newTestConsumer(store, nil, nil, 1)
 	slept := noSleep(c)
-	handleOne(t, c, q, domain.AlertTierHigh, fakeQueueMessage{id: "m7", source: "prometheus"})
+	handleOne(t, c, q, domain.AlertTierPriority, fakeQueueMessage{id: "m7", source: "prometheus"})
 
-	if len(*slept) != 0 {
-		t.Fatalf("waited %v before the error row; a refusal fails the same way every time and is not retried", *slept)
+	if len(*slept) != 0 || len(store.inserts) != 1 {
+		t.Fatalf("waited %v over %d stores; a refusal fails the same way every time and is not retried", *slept, len(store.inserts))
 	}
 }
 
@@ -622,22 +747,51 @@ func TestStorableAlert_CleansEveryTextField(t *testing.T) {
 		}
 	}
 	stored := storableAlert(a)
-	// The raw payload is kept once per message in raw_body, never in the alert's JSON.
-	if stored.RawPayload != "" {
-		t.Errorf("RawPayload = %q, want it left out of the stored alert", stored.RawPayload)
-	}
+	// The raw payload is kept in raw_body and the delivery id in delivery_id; alert has no column for the assignment
+	// group, source topic and account.
+	leftOut := map[string]bool{"RawPayload": true, "DeliveryID": true, "AssignmentGroup": true, "SourceTopic": true, "SourceAccount": true}
 	got := reflect.ValueOf(stored)
 	for i := range got.NumField() {
-		if got.Type().Field(i).Name == "RawPayload" {
+		name, f := got.Type().Field(i).Name, got.Field(i)
+		if f.Kind() != reflect.String {
 			continue
 		}
-		if f := got.Field(i); f.Kind() == reflect.String && f.String() != "ab\uFFFDc" {
-			t.Errorf("%s = %q, want NUL dropped and invalid UTF-8 replaced", got.Type().Field(i).Name, f.String())
+		if leftOut[name] {
+			if f.String() != "" {
+				t.Errorf("%s = %q, want it left out of the stored alert", name, f.String())
+			}
+			continue
+		}
+		if f.String() != "ab\uFFFDc" {
+			t.Errorf("%s = %q, want NUL dropped and invalid UTF-8 replaced", name, f.String())
 		}
 	}
 	body, err := json.Marshal(storableAlert(model.Alert{MetricName: "cpu\x00 high"}))
 	if err != nil || strings.Contains(string(body), `\u0000`) {
 		t.Fatalf("stored alert %s (%v) still carries a NUL, which jsonb refuses", body, err)
+	}
+}
+
+// Every field is cut to its column's length in alert, on a character boundary, so a long value never makes the
+// database refuse the message.
+func TestStorableAlert_CutsEveryFieldToItsColumn(t *testing.T) {
+	long := strings.Repeat("é", 300)
+	stored := storableAlert(model.Alert{Source: long, Service: long, Environment: long, MetricName: long, Severity: long,
+		Category: long, UniqueIdentifier: long, AssignmentGroup: long})
+	for name, tc := range map[string]struct {
+		got string
+		max int
+	}{
+		"source": {stored.Source, 255}, "service": {stored.Service, 255}, "environment": {stored.Environment, 100},
+		"metric_name": {stored.MetricName, 255}, "severity": {stored.Severity, 50}, "category": {stored.Category, 100},
+		"unique_identifier": {stored.UniqueIdentifier, 255},
+	} {
+		if n := utf8.RuneCountInString(tc.got); n != tc.max || !utf8.ValidString(tc.got) {
+			t.Errorf("%s: %d characters (valid %v), want %d", name, n, utf8.ValidString(tc.got), tc.max)
+		}
+	}
+	if stored.AssignmentGroup != "" {
+		t.Errorf("assignment group %q, want it left out: alert has no column for it", stored.AssignmentGroup)
 	}
 }
 

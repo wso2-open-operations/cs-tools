@@ -182,12 +182,12 @@ func correctSlaReportBusinessDay(row *SlaReportClockRow, schedule *string, start
 	if pauseSeconds != nil {
 		pause = *pauseSeconds
 	}
-	stage, breached, _, ok := businessDayCorrectedLiveState(*schedule, *row.Stage, startOn, pause, *row.TargetSeconds)
+	stage, breached, _, ok := businessDayCorrectedLiveState(*schedule, false, *row.Stage, startOn, pause, *row.TargetSeconds)
 	if !ok {
 		return
 	}
 	target := time.Duration(*row.TargetSeconds * float64(time.Second))
-	elapsed, _, _, _ := businessDayElapsedSnapshot(*startOn, time.Now().UTC(), time.Duration(pause*float64(time.Second)), target)
+	elapsed, _, _, _ := calendarElapsedSnapshot(clockCalendar(*schedule), *startOn, time.Now().UTC(), time.Duration(pause*float64(time.Second)), target)
 	seconds := elapsed.Seconds()
 	row.Stage = &stage
 	row.HasBreached = &breached

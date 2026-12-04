@@ -66,6 +66,7 @@ func logoTemplates() []*string {
 		&alertTemplate, &openCasesReportTemplate, &unresolvedProductsReportTemplate,
 		&staleCasesReportTemplate, &migrationCaseReportTemplate, &productRegressionReportTemplate,
 		&queryHoursTemplate, &worklogsReportTemplate, &slaBreachReportTemplate,
+		&productDiscussionReportTemplate,
 	}
 }
 

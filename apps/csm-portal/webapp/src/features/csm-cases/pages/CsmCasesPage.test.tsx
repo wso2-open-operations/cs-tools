@@ -87,6 +87,18 @@ describe("CsmCasesPage — Create case button gating", () => {
   });
 });
 
+describe("CsmCasesPage — no WOC Git issues panel", () => {
+  it("renders no 'My WOC Git issues' text", () => {
+    mockCanWrite = true;
+    render(
+      <MemoryRouter>
+        <CsmCasesPage />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText(/My WOC Git issues/i)).not.toBeInTheDocument();
+  });
+});
+
 describe("CsmCasesPage — case-type filter visibility", () => {
   it("no longer passes hideTypeFilter, so the case-type control is shown (a caller who can open every record type)", () => {
     issuesViewSpy.mockClear();

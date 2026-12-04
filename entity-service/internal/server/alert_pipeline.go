@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"time"
 
@@ -30,22 +29,14 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertqueue/sqs"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/eventbus"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
 
-// alertTopicRetryPolicy is the alert.created consumers' in-place retry. The processor records a failed decision itself
-// and the alert goes back to the outbox, so a handler error here means only that the alert could not even be claimed;
-// a short retry, then the record is dropped and the sweep publishes the alert again. Long retries would hold every
-// later alert on the partition.
-var alertTopicRetryPolicy = eventbus.RetryPolicy{Attempts: 3, Delay: time.Second}
-
-// startAlertPipeline runs the SRE alert pipeline: the queue consumer (Service Bus and SQS → the alert table →
-// alert.created, then the queue ACK), the sweep (the safety net that publishes what the consumer could not), and
-// ALERT_PROCESSOR_CONCURRENCY alert.created consumers in one group, each deciding the alerts of its partitions. It
-// returns the function that stops them in that order and waits for the alerts in flight. A configuration that cannot
-// start (a source config that does not parse, a queue that cannot be opened) refuses to start the service.
+// startAlertPipeline runs the SRE alert pipeline: the queue consumer reads Service Bus and SQS, stores each message's
+// alerts in the alert table, has the alert processor decide them in the same worker, and only then acknowledges the
+// message. It returns the function that stops it and waits for the messages in flight. A configuration that cannot start
+// (a source config that does not parse, a queue that cannot be opened) refuses to start the service.
 func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.AlertIncidents) func() {
 	transforms, err := alertsource.New()
 	if err != nil {
@@ -55,17 +46,6 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 	if err != nil {
 		panic(fmt.Sprintf("alert pipeline: %v", err))
 	}
-	topicCfg := eventbus.Config{
-		Broker:           cfg.EventHubBroker,
-		ConnectionString: cfg.EventHubConnectionString,
-		Topic:            cfg.AlertEventHubTopic,
-		BatchTimeout:     eventbus.PromptBatchTimeout,
-	}
-	producer := eventbus.NewProducer(topicCfg)
-	outbox := repository.NewAlertOutboxRepository(repository.NewScoped(db))
-
-	alertConsumer := service.NewAlertConsumer(repository.NewAlertRepository(repository.NewScoped(db)), outbox, producer,
-		transforms, priority, standard, service.AlertConsumerConfig{Concurrency: cfg.AlertConsumerConcurrency})
 	processor := service.NewAlertProcessor(
 		repository.NewAlertProcessorRepository(repository.NewScoped(db)),
 		incidents,
@@ -74,51 +54,28 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 			CallerID:         cfg.AlertProcessorCallerID,
 			DefaultServiceID: cfg.IncidentDefaultServiceID,
 			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
-			Owner:            alertProcessorOwner(),
-
-			RelatedIncidentWindow:  cfg.AlertRelatedIncidentWindow,
-			WorkNoteRollupInterval: cfg.AlertWorkNoteRollupInterval,
+			PortalBaseURL:    cfg.CSMPortalBaseURL,
+			// A note mirrored to ServiceNow must not carry a portal path ServiceNow would resolve against itself.
+			RelativeAlertLinks:    cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
+			RelatedIncidentWindow: cfg.AlertRelatedIncidentWindow,
 		},
 	)
-	sweep := service.NewAlertSweep(outbox, producer, processor, service.AlertSweepConfig{Interval: cfg.AlertSweepInterval})
-	consumers := make([]*eventbus.Consumer, cfg.AlertProcessorConcurrency)
-	for i := range consumers {
-		consumers[i] = eventbus.NewConsumer(topicCfg, cfg.AlertProcessorConsumerGroup, alertTopicRetryPolicy)
-	}
+	alertConsumer := service.NewAlertConsumer(repository.NewAlertRepository(repository.NewScoped(db)), processor,
+		transforms, priority, standard, service.AlertConsumerConfig{Concurrency: cfg.AlertConsumerConcurrency})
 
-	// alert is internal only: the consumer, the sweep and the processor read and write it as the system.
-	consumerCtx, stopConsumer := context.WithCancel(repository.WithSystemIdentity(context.Background()))
-	var consumerWG sync.WaitGroup
-	consumerWG.Go(func() { alertConsumer.Run(consumerCtx) })
-	slog.Info("alert consumer running", "priorityQueues", len(priority), "standardQueues", len(standard),
-		"workers", cfg.AlertConsumerConcurrency, "topic", topicCfg.Topic)
-
-	ctx, cancel := context.WithCancel(repository.WithSystemIdentity(context.Background()))
+	// alert is internal only: the consumer and the processor read and write it as the system.
+	ctx, stop := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	var wg sync.WaitGroup
-	wg.Go(func() { sweep.Run(ctx) })
-	for _, consumer := range consumers {
-		wg.Go(func() {
-			consumer.Run(ctx, func(ctx context.Context, record eventbus.Record) error {
-				return processor.HandleEvent(ctx, record.Value)
-			}, nil)
-		})
-	}
-	slog.Info("alert sweep and processor running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
-		"topic", topicCfg.Topic, "consumerGroup", cfg.AlertProcessorConsumerGroup, "consumers", len(consumers),
-		"sweepInterval", cfg.AlertSweepInterval, "maxIncidentAge", cfg.AlertProcessorMaxIncidentAge,
-		"relatedIncidentWindow", cfg.AlertRelatedIncidentWindow, "workNoteRollupInterval", cfg.AlertWorkNoteRollupInterval)
+	wg.Go(func() { alertConsumer.Run(ctx) })
+	slog.Info("alert pipeline running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
+		"priorityQueues", len(priority), "standardQueues", len(standard), "workers", cfg.AlertConsumerConcurrency,
+		"maxIncidentAge", cfg.AlertProcessorMaxIncidentAge, "relatedIncidentWindow", cfg.AlertRelatedIncidentWindow)
 
 	return func() {
-		// The consumer first: a message in flight is stored, published and completed; the rest go back to the queues.
-		stopConsumer()
-		consumerWG.Wait()
-		closeQueues()
-		cancel()
-		for _, consumer := range consumers {
-			consumer.Close()
-		}
+		// A message in flight is stored, decided and completed; the rest go back to the queues.
+		stop()
 		wg.Wait()
-		producer.Close()
+		closeQueues()
 	}
 }
 
@@ -174,13 +131,4 @@ func openAlertQueues(cfg *config.Config) (priority, standard []service.AlertQueu
 		}
 	}
 	return priority, standard, closeAll, nil
-}
-
-// alertProcessorOwner names this replica on the alerts it claims, so a stuck claim can be traced to its pod.
-func alertProcessorOwner() string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "entity-service"
-	}
-	return fmt.Sprintf("%s/%d", host, os.Getpid())
 }

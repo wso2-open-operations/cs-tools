@@ -45,6 +45,25 @@ func TestGetMe(t *testing.T) {
 		assertContentType(t, w, "application/json")
 	})
 
+	t.Run("reports the git internals flag, off unless set", func(t *testing.T) {
+		for _, on := range []bool{false, true} {
+			h := NewUsersHandler(&mockSCIMClient{}, &mockEntityUserClient{}, testDirectory(t), nil).
+				WithGitInternals(on)
+			w := httptest.NewRecorder()
+			h.GetMe(w, withUser(httptest.NewRequest(http.MethodGet, "/users/me", nil)))
+			assertStatus(t, w, http.StatusOK)
+			var got struct {
+				GitInternalsEnabled *bool `json:"gitInternalsEnabled"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if got.GitInternalsEnabled == nil || *got.GitInternalsEnabled != on {
+				t.Errorf("gitInternalsEnabled = %v, want %v (always present)", got.GitInternalsEnabled, on)
+			}
+		}
+	})
+
 	t.Run("never consults the identity provider for the phone", func(t *testing.T) {
 		scimClient := &mockSCIMClient{
 			searchUserFn: func(_ context.Context, _ string) (*scim.UserInfo, error) {

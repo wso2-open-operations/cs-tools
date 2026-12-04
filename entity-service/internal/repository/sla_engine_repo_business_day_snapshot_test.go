@@ -29,7 +29,7 @@ func TestBusinessDayElapsedSnapshot_WithinOneWeekday(t *testing.T) {
 	at := time.Date(2024, 1, 1, 13, 0, 0, 0, loc)   // 4h later
 	duration := 8 * time.Hour
 
-	elapsed, remaining, pct, breached := businessDayElapsedSnapshot(start, at, 0, duration)
+	elapsed, remaining, pct, breached := calendarElapsedSnapshot(clockCalendar(slaScheduleWSO2BusinessDays), start, at, 0, duration)
 	if elapsed != 4*time.Hour {
 		t.Errorf("elapsed = %v, want 4h", elapsed)
 	}
@@ -54,7 +54,7 @@ func TestBusinessDayElapsedSnapshot_SubtractsCompletedBusinessPause(t *testing.T
 	businessPause := 10 * time.Hour
 	duration := 48 * time.Hour
 
-	elapsed, _, _, _ := businessDayElapsedSnapshot(start, at, businessPause, duration)
+	elapsed, _, _, _ := calendarElapsedSnapshot(clockCalendar(slaScheduleWSO2BusinessDays), start, at, businessPause, duration)
 	if elapsed != 14*time.Hour {
 		t.Errorf("elapsed = %v, want 14h (24h calendar - 10h paused)", elapsed)
 	}
@@ -66,7 +66,7 @@ func TestBusinessDayElapsedSnapshot_FloorsAtZero(t *testing.T) {
 	loc, _ := time.LoadLocation("America/New_York")
 	start := time.Date(2024, 1, 1, 9, 0, 0, 0, loc)
 	at := time.Date(2024, 1, 1, 10, 0, 0, 0, loc)
-	elapsed, remaining, pct, breached := businessDayElapsedSnapshot(start, at, 5*time.Hour, 10*time.Hour)
+	elapsed, remaining, pct, breached := calendarElapsedSnapshot(clockCalendar(slaScheduleWSO2BusinessDays), start, at, 5*time.Hour, 10*time.Hour)
 	if elapsed != 0 {
 		t.Errorf("elapsed = %v, want 0", elapsed)
 	}
@@ -89,7 +89,7 @@ func TestBusinessDayElapsedSnapshot_Breached(t *testing.T) {
 	at := time.Date(2024, 1, 3, 0, 0, 0, 0, loc) // 48h calendar later
 	duration := 24 * time.Hour
 
-	elapsed, remaining, pct, breached := businessDayElapsedSnapshot(start, at, 0, duration)
+	elapsed, remaining, pct, breached := calendarElapsedSnapshot(clockCalendar(slaScheduleWSO2BusinessDays), start, at, 0, duration)
 	if !breached {
 		t.Error("breached = false, want true")
 	}
@@ -114,7 +114,7 @@ func TestBusinessDayElapsedSnapshot_SkipsWeekend(t *testing.T) {
 	at := time.Date(2024, 1, 8, 0, 0, 0, 0, loc)    // Monday midnight (72h calendar later)
 	duration := 24 * time.Hour
 
-	elapsed, _, _, _ := businessDayElapsedSnapshot(start, at, 0, duration)
+	elapsed, _, _, _ := calendarElapsedSnapshot(clockCalendar(slaScheduleWSO2BusinessDays), start, at, 0, duration)
 	if elapsed != 24*time.Hour {
 		t.Errorf("elapsed = %v, want 24h (Friday only, weekend excluded)", elapsed)
 	}

@@ -38,7 +38,7 @@ func (r arrAccountRepo) GetAccountByID(context.Context, string) (repository.Acco
 // identity cannot be resolved (no access service).
 func TestGetAccountByID_ArrIsInternalOnly(t *testing.T) {
 	arr := 125000.5
-	repo := arrAccountRepo{row: repository.AccountRow{ID: healthDetailAccountID, Name: "Acme", Arr: &arr}}
+	repo := arrAccountRepo{row: repository.AccountRow{ID: healthDetailAccountID, Name: "Acme", ArrToday: &arr}}
 
 	cases := []struct {
 		name   string
@@ -57,11 +57,11 @@ func TestGetAccountByID_ArrIsInternalOnly(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetAccountByID: %v", err)
 			}
-			if tc.want && (got.Arr == nil || *got.Arr != arr) {
-				t.Fatalf("Arr = %v, want %v", got.Arr, arr)
+			if tc.want && (got.ArrToday == nil || *got.ArrToday != "125000.5") {
+				t.Fatalf("ArrToday = %v, want 125000.5", got.ArrToday)
 			}
-			if !tc.want && got.Arr != nil {
-				t.Fatalf("Arr = %v, want nil", *got.Arr)
+			if !tc.want && got.ArrToday != nil {
+				t.Fatalf("ArrToday = %v, want nil", *got.ArrToday)
 			}
 		})
 	}

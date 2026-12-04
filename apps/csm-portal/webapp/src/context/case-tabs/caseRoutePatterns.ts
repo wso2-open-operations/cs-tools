@@ -34,6 +34,7 @@ const ROUTE_BASES: Record<CaseRouteKind, string> = {
   security_report_analysis: "/security-center/security-reports",
   incident: "/operations/incidents",
   change_request: "/operations/change-requests",
+  product_discussion: "/product-discussions",
 };
 
 // Longest/most specific base first so `/operations/service-requests/:id`
@@ -48,6 +49,11 @@ const ROUTE_KIND_BY_BASE: [string, CaseRouteKind][] = (
 export interface CaseLocationMatch {
   kind: CaseRouteKind;
   caseId: string;
+}
+
+/** Type guard: true only for a string that is a route kind this build knows. */
+export function isCaseRouteKind(value: unknown): value is CaseRouteKind {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(ROUTE_BASES, value);
 }
 
 export function basePathForKind(kind: CaseRouteKind): string {
