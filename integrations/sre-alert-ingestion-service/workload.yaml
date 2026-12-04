@@ -1,0 +1,33 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: sre-alert-ingestion-service
+endpoints:
+- name: sre-alert-api
+  displayName: SRE Alert API
+  port: 8080
+  type: HTTP
+  basePath: /api/wso2/v1/sre_alert_api
+  visibility:
+  - external
+  schemaFile: openapi.yaml
+- name: healthz
+  displayName: SRE Alert Ingestion Healthz
+  port: 8080
+  type: HTTP
+  basePath: /healthz
+  visibility:
+  - external
+- name: livez
+  displayName: SRE Alert Ingestion Livez
+  port: 8080
+  type: HTTP
+  basePath: /livez
+  visibility:
+  - project
+- name: dbz
+  displayName: SRE Alert Ingestion DB Health
+  port: 8080
+  type: HTTP
+  basePath: /dbz
+  visibility:
+  - external

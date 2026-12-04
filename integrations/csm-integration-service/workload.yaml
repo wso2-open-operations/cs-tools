@@ -1,0 +1,28 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: csm-integration-service
+endpoints:
+- name: csm-integration-service-api
+  displayName: CSM Integration Service API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
+- name: csm-cloud-status-api
+  displayName: CSM Cloud Status API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: cloud-status.openapi.yaml
+- name: csm-product-api
+  displayName: CSM Product API
+  port: 8080
+  type: HTTP
+  basePath: /product-api
+  visibility:
+  - external
+  schemaFile: product-api.openapi.yaml
