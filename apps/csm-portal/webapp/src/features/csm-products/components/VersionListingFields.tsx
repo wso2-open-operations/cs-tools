@@ -72,11 +72,11 @@ export default function VersionListingFields({
             onChange={(event) => onChange({ showInSupportMatrix: event.target.checked })}
           />
         }
-        label="On Support Matrix"
+        label="Visible on Support Matrix"
       />
       <FormControlLabel
         control={<Switch checked={values.isPublic} onChange={(event) => onChange({ isPublic: event.target.checked })} />}
-        label="On Release Matrix"
+        label="Visible on Release Matrix"
       />
       <TextField {...text("publicName", "Public name", "e.g. WSO2 API Manager")} />
       <TextField
