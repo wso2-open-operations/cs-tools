@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,19 +43,22 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertqueue/sqs"
 )
 
-// TestServeAlertE2EHarness drives the SRE alert pipeline (v2) end to end: it sends scrubbed sample alerts of every
-// source to the SQS and Service Bus queues, and checks in the database what entity-service did with them, narrating
-// each step on stdout so a run can be shown. scripts/csm-compose/alert-e2e.sh runs it; skipped unless ALERT_E2E=1.
+// TestServeAlertE2EHarness drives the SRE alert pipeline (v2) end to end, through the three flow diagrams: it POSTs
+// scrubbed sample alerts of every source to the Alert Edge, which queues them on SQS or Service Bus, and checks in the
+// database what the CSM consumer and the alert processor did with them, up to the incident and its work notes,
+// narrating each step on stdout so a run can be shown. Locally the edge is a stand-in (alert_e2e_edge_test.go).
+// scripts/csm-compose/alert-e2e.sh runs it; skipped unless ALERT_E2E=1.
 //
 // ALERT_E2E_TARGET picks where:
-//   - local (default; also CI): LocalStack SQS and the Service Bus emulator, a throwaway database, the build under
-//     test started by the script. Every scenario runs, v2 then hybrid.
-//   - dev: the dev environment's own queues and database, from the environment, after ALERT_E2E_DEV_CONFIRM=yes. Only
-//     the scenarios that write nothing to the database and break nothing run (marked dev below); they raise real
-//     incidents there, on alerts whose service starts with "e2e-".
+//   - local (default; also CI): the edge stand-in, LocalStack SQS and the Service Bus emulator, a throwaway database,
+//     the build under test started by the script. Every scenario runs, v2 then hybrid.
+//   - dev: the dev environment's own edge (ALERT_E2E_EDGE_URL; without it, its queues), queues and database, from the
+//     environment, after ALERT_E2E_DEV_CONFIRM=yes. Only the scenarios that write nothing to the database and break
+//     nothing run (marked dev below); they raise real incidents there, on alerts whose service starts with "e2e-".
 //
 // The harness reads the database as postgres (no RLS) and writes to it only in S7 and S8 (local only), which resolve
 // or age their own incidents. Every message carries a delivery_id, as the gateways set one; its alerts are found by it.
+// S4, S6 and S9 send straight to the queues: they need messages a working gateway never sends.
 func TestServeAlertE2EHarness(t *testing.T) {
 	if os.Getenv("ALERT_E2E") != "1" {
 		t.Skip("set ALERT_E2E=1 (scripts/csm-compose/alert-e2e.sh does) to run the alert end-to-end harness")
@@ -63,33 +67,41 @@ func TestServeAlertE2EHarness(t *testing.T) {
 	switch mode := os.Getenv("ALERT_E2E_MODE"); mode {
 	case "v2":
 		for _, sc := range []e2eScenario{
-			{"S1", "every source, both tiers, both clouds", true, h.everySource},
-			{"S2", "one message with two alerts", true, h.twoAlertsOneMessage},
-			{"S3", "a repeat and a resolve attach to the open incident, each with a work note", true, h.repeatsAttach},
-			{"S4", "unreadable messages are dead-lettered and nothing is stored", false, h.unreadable},
-			{"S5", "a resolve with nothing open raises nothing", true, h.resolveWithNothingOpen},
-			{"S6", "a firing alert that a later alert already resolved raises nothing", true, h.firingAlreadyResolved},
-			{"S7", "a re-fire inside and after the related incident window", false, h.relatedIncident},
-			{"S8", "an old open incident: a resolve still reaches it, a new firing alert opens another", false, h.oldOpenIncident},
-			{"S9", "one gateway delivery id through both tiers and both clouds is stored once", true, h.gatewayDeliveryID},
-			{"S10", "a storm of 400 standard and 40 priority alerts", false, h.storm},
-			{"S11", "the database is down while alerts arrive", false, h.databaseDown},
+			{"S1", "every source, both tiers, both clouds", true, h.everySource, ""},
+			{"S2", "one message with two alerts", true, h.twoAlertsOneMessage, ""},
+			{"S3", "a repeat and a resolve attach to the open incident, each with a work note", true, h.repeatsAttach, ""},
+			{"S4", "unreadable messages are dead-lettered and nothing is stored", false, h.unreadable,
+				"a gateway never sends a message without a source; this checks the consumer's dead-letter path"},
+			{"S5", "a resolve with nothing open raises nothing", true, h.resolveWithNothingOpen, ""},
+			{"S6", "a firing alert that a later alert already resolved raises nothing", true, h.firingAlreadyResolved,
+				"the gateway stamps received_at itself; the scenario sets it to send two alerts out of order"},
+			{"S7", "a re-fire inside and after the related incident window", false, h.relatedIncident, ""},
+			{"S8", "an old open incident: a resolve still reaches it, a new firing alert opens another", false, h.oldOpenIncident, ""},
+			{"S9", "one gateway delivery id through both tiers and both clouds is stored once", true, h.gatewayDeliveryID,
+				"it plays a gateway resending one request under its delivery id"},
+			{"S10", "a storm of 400 standard and 40 priority alerts", false, h.storm, ""},
+			{"S11", "the database is down while alerts arrive", false, h.databaseDown, ""},
+			{"S13", "the edge: a gateway down, the load balancer fails over", false, h.gatewayFailover, ""},
+			{"S14", "the edge: the queue refuses twice, the gateway retries", false, h.gatewayRetry, ""},
+			{"S15", "the edge: the queue stays down, Chat fallback, then 503", false, h.chatFallback, ""},
 		} {
 			h.scenario(t, sc)
 		}
 		t.Run("no alert left unlinked", func(t *testing.T) { h.noneUnlinked(t) })
 	case "hybrid":
-		h.scenario(t, e2eScenario{"S12", "hybrid stores alerts and raises nothing", false, h.hybrid})
+		h.scenario(t, e2eScenario{"S12", "hybrid stores alerts and raises nothing", false, h.hybrid, ""})
 	default:
 		t.Fatalf("ALERT_E2E_MODE = %q, want v2 or hybrid", mode)
 	}
 }
 
-// e2eScenario is one end-to-end scenario; dev marks the ones safe to run against the dev environment.
+// e2eScenario is one end-to-end scenario; dev marks the ones safe to run against the dev environment, and direct says
+// why it sends straight to the queues instead of through the edge.
 type e2eScenario struct {
 	id, title string
 	dev       bool
 	fn        func(*testing.T)
+	direct    string
 }
 
 // scenario runs one scenario as a subtest, narrating its start and result; on the dev target only dev scenarios run.
@@ -99,6 +111,14 @@ func (h *alertE2E) scenario(t *testing.T, sc e2eScenario) {
 			t.Skip("not run against the dev environment: it writes to the database, dead-letters or stresses the queues")
 		}
 		fmt.Printf("\n== %s  %s\n", sc.id, sc.title)
+		switch {
+		case sc.direct != "":
+			say("path: queue -> CSM consumer -> alert processor (straight to the queue: %s)", sc.direct)
+		case h.edge == nil && h.edgeURL == "":
+			say("path: queue -> CSM consumer -> alert processor (no edge configured)")
+		default:
+			say("path: monitoring source -> Alert Edge -> queue -> CSM consumer -> alert processor -> incident")
+		}
 		start := time.Now()
 		defer func() {
 			took := time.Since(start).Round(100 * time.Millisecond)
@@ -142,12 +162,22 @@ type alertE2E struct {
 	mu       sync.Mutex
 	sequence int
 	numbers  map[string]string
+	// sent maps the delivery id of every message this run sent to its token.
+	sent map[string]string
+
+	edge       *e2eEdge // the stand-in edge (local target)
+	edgeURL    string   // the real edge (dev target), with {source} and {tier}
+	edgeHeader string   // one "Name: value" header the real edge needs
+	edgeClient *http.Client
 }
 
-// e2eSent is one message the harness sent; its alerts are stored with its deliveryID.
+// e2eSent is one message the harness sent, through the edge or straight to a queue; its alerts are stored with its
+// deliveryID.
 type e2eSent struct {
 	cloud, tier, source, token, id, deliveryID string
 	body                                       []byte
+	viaEdge                                    bool
+	edge                                       edgeAnswer
 }
 
 // e2eRow is one alert row, as the harness reads it.
@@ -177,6 +207,7 @@ func newAlertE2E(t *testing.T) *alertE2E {
 		window:  e2eDuration(t, "ALERT_E2E_RELATED_WINDOW", 60*time.Second),
 		samples: map[string][]byte{},
 		numbers: map[string]string{},
+		sent:    map[string]string{},
 	}
 	switch target := os.Getenv("ALERT_E2E_TARGET"); target {
 	case "", "local":
@@ -258,7 +289,9 @@ func newAlertE2E(t *testing.T) *alertE2E {
 	if h.dev {
 		where = "dev environment"
 	}
+	h.edgeSettings(t)
 	fmt.Printf("SRE alerts v2 end to end: %s, run %s, clouds %s, %d sources\n", where, h.run, strings.Join(h.clouds, " + "), len(h.sources))
+	fmt.Printf("  %s\n", h.edgeDescription())
 	return h
 }
 
@@ -297,10 +330,33 @@ func (h *alertE2E) sample(t *testing.T, source string, resolved bool, token stri
 	return bytes.ReplaceAll(body, []byte(e2eToken), []byte(token))
 }
 
-// send puts one message on a queue under a delivery id of its own. An empty source sends no source property.
+// send is a monitoring source sending one request: through the edge (pinned to cloud's gateway on the stand-in), or
+// straight to cloud's queue when the dev target has no edge.
 func (h *alertE2E) send(t *testing.T, cloud, tier, source, token string, body []byte) e2eSent {
 	t.Helper()
+	if h.edge != nil || h.edgeURL != "" {
+		return h.post(t, cloud, tier, source, token, body)
+	}
+	return h.queueSend(t, cloud, tier, source, token, body)
+}
+
+// queueSend puts one message straight on a queue under a delivery id of its own. An empty source sends no source
+// property.
+func (h *alertE2E) queueSend(t *testing.T, cloud, tier, source, token string, body []byte) e2eSent {
+	t.Helper()
 	return h.sendAs(t, cloud, tier, source, token, body, h.deliveryID(token))
+}
+
+// tierKnown says whether the harness chose the tier of what it sends: not when the real edge's URL leaves it out.
+func (h *alertE2E) tierKnown() bool {
+	return h.edge != nil || h.edgeURL == "" || strings.Contains(h.edgeURL, "{tier}")
+}
+
+// record remembers a sent message's delivery id, for noneUnlinked and findDelivery.
+func (h *alertE2E) record(s e2eSent) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sent[s.deliveryID] = s.token
 }
 
 // sendAs puts one message on a queue under the given delivery id, as a gateway sending one request again does.
@@ -316,10 +372,22 @@ func (h *alertE2E) sendAt(t *testing.T, cloud, tier, source, token string, body 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	s := e2eSent{cloud: cloud, tier: tier, source: source, token: token, body: body, deliveryID: deliveryID}
+	id, err := h.enqueue(ctx, cloud, tier, source, body, deliveryID, receivedAt, token+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	if err != nil {
+		t.Fatalf("send to %s %s: %v", cloud, tier, err)
+	}
+	s.id = id
+	h.record(s)
+	return s
+}
+
+// enqueue puts one message on cloud's queue for tier with the gateway's properties (source and received_at left out
+// when empty) and returns its message id. The harness and the stand-in gateways both send through it.
+func (h *alertE2E) enqueue(ctx context.Context, cloud, tier, source string, body []byte, deliveryID string, receivedAt time.Time, sbMessageID string) (string, error) {
 	switch cloud {
 	case e2eCloudSQS:
 		in := &awssqs.SendMessageInput{QueueUrl: aws.String(h.sqsURL[tier]), MessageBody: aws.String(string(body)),
-			MessageAttributes: map[string]sqstypes.MessageAttributeValue{"delivery_id": stringAttribute(s.deliveryID)}}
+			MessageAttributes: map[string]sqstypes.MessageAttributeValue{"delivery_id": stringAttribute(deliveryID)}}
 		if source != "" {
 			in.MessageAttributes["source"] = stringAttribute(source)
 		}
@@ -328,12 +396,11 @@ func (h *alertE2E) sendAt(t *testing.T, cloud, tier, source, token string, body 
 		}
 		out, err := h.sqs.SendMessage(ctx, in)
 		if err != nil {
-			t.Fatalf("send to SQS %s: %v", tier, err)
+			return "", err
 		}
-		s.id = aws.ToString(out.MessageId)
+		return aws.ToString(out.MessageId), nil
 	case e2eCloudServiceBus:
-		s.id = token + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-		m := &azservicebus.Message{Body: body, MessageID: &s.id, ApplicationProperties: map[string]any{"delivery_id": s.deliveryID}}
+		m := &azservicebus.Message{Body: body, MessageID: &sbMessageID, ApplicationProperties: map[string]any{"delivery_id": deliveryID}}
 		if source != "" {
 			m.ApplicationProperties["source"] = source
 		}
@@ -341,12 +408,11 @@ func (h *alertE2E) sendAt(t *testing.T, cloud, tier, source, token string, body 
 			m.ApplicationProperties["received_at"] = receivedAt.UTC().Format(time.RFC3339Nano)
 		}
 		if err := h.senders[tier].SendMessage(ctx, m, nil); err != nil {
-			t.Fatalf("send to Service Bus %s: %v", tier, err)
+			return "", err
 		}
-	default:
-		t.Fatalf("unknown cloud %q", cloud)
+		return sbMessageID, nil
 	}
-	return s
+	return "", fmt.Errorf("unknown cloud %q", cloud)
 }
 
 // deliveryID is a delivery id unique to one message of this run, shaped like a gateway's.
@@ -460,18 +526,19 @@ func (h *alertE2E) everySource(t *testing.T) {
 		}
 	}
 	say("sent %d alerts: %d sources x %d clouds x 2 tiers, each with its own fingerprint", len(sent), len(h.sources), len(h.clouds))
+	say("each line: source, tier -> Alert Edge -> queue -> CSM consumer (stored, with the raw body) -> alert processor (incident)")
 	decided := h.waitLinked(t, 2*time.Minute, sent...)
 	incidents := map[string]string{}
 	for _, s := range sent {
 		rows := decided[s.deliveryID]
 		checkRawBody(t, s, rows)
 		for i, r := range rows {
-			if r.Tier != s.tier {
+			if h.tierKnown() && r.Tier != s.tier {
 				t.Errorf("%s/%s %s alert %d: tier %s, want %s", s.cloud, s.tier, s.source, i, r.Tier, s.tier)
 			}
 			incidents[str(r.IncidentID)] = s.source
-			say("%-13s via %-10s %-8s -> stored %s (raw body %d B, as sent) -> new incident %s",
-				s.source, s.cloud, s.tier, r.ID, len(r.RawBody), h.number(t, str(r.IncidentID)))
+			say("%-13s %-8s -> %s -> consumer: stored %s (raw body %d B, as sent) -> processor: new incident %s",
+				s.source, s.tier, edgeHop(s), r.ID, len(r.RawBody), h.number(t, str(r.IncidentID)))
 		}
 	}
 	if len(incidents) != len(sent) {
@@ -509,7 +576,7 @@ func (h *alertE2E) repeatsAttach(t *testing.T) {
 			t.Fatalf("%s: first alert = %+v, want one alert raising an incident", cloud, created)
 		}
 		incident := str(created[0].IncidentID)
-		say("%s: firing alert %s -> new incident %s", cloud, created[0].ID, h.number(t, incident))
+		say("%s: firing alert -> %s -> stored %s -> new incident %s", cloud, edgeHop(first), created[0].ID, h.number(t, incident))
 
 		repeats := []e2eSent{
 			h.send(t, cloud, e2eTierPriority, "prometheus", token, h.sample(t, "prometheus", false, token)),
@@ -570,7 +637,7 @@ func (h *alertE2E) unreadable(t *testing.T) {
 		}
 		sent := make([]e2eSent, len(cases))
 		for i, c := range cases {
-			sent[i] = h.send(t, cloud, e2eTierStandard, c.source, token, c.body)
+			sent[i] = h.queueSend(t, cloud, e2eTierStandard, c.source, token, c.body)
 		}
 		eventually(t, 30*time.Second, cloud+" unreadable messages dead-lettered", func() (bool, string) {
 			n := h.deadLettered(t) - before
@@ -613,7 +680,7 @@ func (h *alertE2E) twoAlertsOneMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := h.send(t, cloud, e2eTierPriority, "prometheus", first, body)
-	say("sent one %s message carrying two alerts (services %s and %s)", cloud, first, second)
+	say("one request carrying two alerts (services %s and %s) -> %s", first, second, edgeHop(s))
 	rows := h.waitLinked(t, time.Minute, s)[s.deliveryID]
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d, want one per alert in the message (2)", len(rows))
@@ -849,49 +916,59 @@ func (h *alertE2E) storm(t *testing.T) {
 	ctx := context.Background()
 	const fingerprints, perFingerprint, priorities = 40, 10, 40
 	var standard, priority []e2eSent
-	batch := func(tier string, msgs []e2eSent) []e2eSent {
+	// burst POSTs requests through the edge 16 at a time, as many sources alerting at once do, all to the SQS gateway.
+	burst := func(tier string, tokens []string) []e2eSent {
 		t.Helper()
-		entries := make([]sqstypes.SendMessageBatchRequestEntry, len(msgs))
-		for i, m := range msgs {
-			msgs[i].deliveryID = h.deliveryID(m.token)
-			entries[i] = sqstypes.SendMessageBatchRequestEntry{Id: aws.String("m" + strconv.Itoa(i)), MessageBody: aws.String(string(m.body)),
-				MessageAttributes: map[string]sqstypes.MessageAttributeValue{"source": stringAttribute("prometheus"), "delivery_id": stringAttribute(msgs[i].deliveryID)}}
+		bodies := make([][]byte, len(tokens))
+		for i, tok := range tokens {
+			bodies[i] = h.sample(t, "prometheus", false, tok)
 		}
-		out, err := h.sqs.SendMessageBatch(ctx, &awssqs.SendMessageBatchInput{QueueUrl: aws.String(h.sqsURL[tier]), Entries: entries})
-		if err != nil || len(out.Failed) > 0 {
-			t.Fatalf("send batch: %v (%d failed)", err, len(out.Failed))
+		out := make([]e2eSent, len(tokens))
+		errs := make([]error, len(tokens))
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, 16)
+		for i := range tokens {
+			wg.Add(1)
+			slots <- struct{}{}
+			go func() {
+				defer wg.Done()
+				defer func() { <-slots }()
+				a, err := h.postEdge(ctx, e2eCloudSQS, tier, "prometheus", bodies[i])
+				switch {
+				case err != nil:
+					errs[i] = err
+				case a.status != http.StatusAccepted || a.outcome != "queued":
+					errs[i] = fmt.Errorf("edge answered %d (%s): %s", a.status, a.outcome, a.detail)
+				}
+				out[i] = e2eSent{cloud: e2eCloudSQS, tier: tier, source: "prometheus", token: tokens[i], body: bodies[i],
+					viaEdge: true, edge: a, deliveryID: a.deliveryID}
+			}()
 		}
-		for _, ok := range out.Successful {
-			i, _ := strconv.Atoi(strings.TrimPrefix(aws.ToString(ok.Id), "m"))
-			msgs[i].id = aws.ToString(ok.MessageId)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("storm alert %s: %v", tokens[i], err)
+			}
+			h.record(out[i])
 		}
-		return msgs
+		return out
 	}
 	tokens := make([]string, fingerprints)
 	for i := range tokens {
 		tokens[i] = h.token("s10std", strconv.Itoa(i))
 	}
 	for round := range perFingerprint {
-		for start := 0; start < fingerprints; start += 10 {
-			var msgs []e2eSent
-			for _, tok := range tokens[start : start+10] {
-				msgs = append(msgs, e2eSent{cloud: e2eCloudSQS, tier: e2eTierStandard, source: "prometheus", token: tok, body: h.sample(t, "prometheus", false, tok)})
-			}
-			standard = append(standard, batch(e2eTierStandard, msgs)...)
-		}
+		standard = append(standard, burst(e2eTierStandard, tokens)...)
 		if round == perFingerprint/2 {
-			for start := 0; start < priorities; start += 10 {
-				var msgs []e2eSent
-				for range 10 {
-					tok := h.token("s10pri")
-					msgs = append(msgs, e2eSent{cloud: e2eCloudSQS, tier: e2eTierPriority, source: "prometheus", token: tok, body: h.sample(t, "prometheus", false, tok)})
-				}
-				priority = append(priority, batch(e2eTierPriority, msgs)...)
+			pri := make([]string, priorities)
+			for i := range pri {
+				pri[i] = h.token("s10pri")
 			}
+			priority = append(priority, burst(e2eTierPriority, pri)...)
 		}
 	}
 	all := append(slices.Clone(standard), priority...)
-	say("sent %d standard alerts (%d fingerprints x %d) and, halfway, %d priority alerts", len(standard), fingerprints, perFingerprint, len(priority))
+	say("POSTed through the edge %d standard alerts (%d fingerprints x %d) and, halfway, %d priority alerts", len(standard), fingerprints, perFingerprint, len(priority))
 	decided := h.waitLinked(t, 4*time.Minute, all...)
 
 	// The alert that raised an incident is the earliest of its fingerprint; received to decided is when its incident was created.
@@ -941,7 +1018,7 @@ func (h *alertE2E) storm(t *testing.T) {
 			distinct[id] = true
 		}
 	}
-	say("%d incidents for %d fingerprints; received to incident created p95: priority %s, standard %s",
+	say("%d incidents for %d fingerprints; accepted by the edge to incident created, p95: priority %s, standard %s",
 		len(distinct), len(incidentOf), p95(priorityWaits).Round(time.Millisecond), p95(standardWaits).Round(time.Millisecond))
 	if p := p95(priorityWaits); p > 5*time.Second {
 		t.Errorf("priority p95 received to incident created = %s, want under 5s", p)
@@ -991,10 +1068,17 @@ func (h *alertE2E) hybrid(t *testing.T) {
 
 // noneUnlinked checks every alert this run sent was linked to an incident: none was dropped after its retries.
 func (h *alertE2E) noneUnlinked(t *testing.T) {
+	var ids []string
+	h.mu.Lock()
+	for id, token := range h.sent {
+		// S5 and S6 leave their alerts unlinked on purpose: nothing is raised for them.
+		if !strings.HasPrefix(token, "e2e-s5-") && !strings.HasPrefix(token, "e2e-s6-") {
+			ids = append(ids, id)
+		}
+	}
+	h.mu.Unlock()
 	var unlinked int
-	// S5 and S6 leave their alerts unlinked on purpose: nothing is raised for them.
-	if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alert WHERE delivery_id LIKE 'e2e:%' AND delivery_id LIKE '%-' || $1 || '-%'
-		AND delivery_id NOT LIKE 'e2e:e2e-s5-%' AND delivery_id NOT LIKE 'e2e:e2e-s6-%' AND incident_id IS NULL`, h.run).Scan(&unlinked); err != nil {
+	if err := h.db.QueryRow(context.Background(), `SELECT count(*) FROM alert WHERE delivery_id = ANY($1) AND incident_id IS NULL`, ids).Scan(&unlinked); err != nil {
 		t.Fatal(err)
 	}
 	if unlinked != 0 {

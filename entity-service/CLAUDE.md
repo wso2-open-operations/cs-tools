@@ -553,10 +553,13 @@ Tests: `alert_consumer_test.go` (decide before complete, retries, redelivery, de
 without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go`.
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
-`internal/server/alert_e2e_harness_test.go` (S1-S12, narrated step by step): locally (`postgres` from the base stack,
-LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as `alert-entity-service`), in CI (`ci`, the
-"SRE Alerts v2 End to End" workflow, on demand, with a database built from every migration) or against the dev
-environment (`dev`, its own queues and database, safe scenarios only, after `ALERT_E2E_DEV_CONFIRM=yes`). Scenarios,
+`internal/server/alert_e2e_harness_test.go` (S1-S15, narrated step by step) through the three flow diagrams: alerts are
+POSTed to the Alert Edge (locally a stand-in, `alert_e2e_edge_test.go`, since the real edge is Cloudflare and gateway
+configuration outside cs-tools), queued, stored by the consumer and decided by the processor up to the incident. It runs
+locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as
+`alert-entity-service`), in CI (`ci`, the "SRE Alerts v2 End to End" workflow, on demand, with a database built from
+every migration) or against the dev environment (`dev`, its own edge via `ALERT_E2E_EDGE_URL`, queues and database, safe
+scenarios only, after `ALERT_E2E_DEV_CONFIRM=yes`). Scenarios,
 settings and what is not covered: `docs/specs/sre-alerts-v2-e2e.md`. A new behaviour of the pipeline gets a scenario
 there.
 
