@@ -74,6 +74,32 @@ const (
 	cancelCaseClosed       cancelReason = "Case closed"
 )
 
+// The case types that are paged, as entity-service sends them
+// (strings.ToUpper of the case's type).
+const (
+	caseTypeSupport        = "CASE"
+	caseTypeSecurityReport = "SECURITY_REPORT_ANALYSIS"
+)
+
+// securityReportPriority is the severity a security report analysis case is
+// paged at. It carries none; its response SLA is 1h, S1's, so it runs S1's
+// CRE chain and follows S1 in cre.trigger.priorities (Case Alerts
+// Rules.xlsx, T17, decided 2026-12-04). SRE pages only S0, so never SRE.
+const securityReportPriority = "CRITICAL"
+
+// pagedCaseType says whether a case of this type is paged and, for a type
+// other than a support case, the Trigger.CaseType its chain carries. Case and
+// surrounding space are ignored.
+func pagedCaseType(raw string) (caseType string, paged bool) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case caseTypeSupport:
+		return "", true
+	case caseTypeSecurityReport:
+		return caseTypeSecurityReport, true
+	}
+	return "", false
+}
+
 // commentClockSkew is how far before a severity change a comment may have
 // been written and still stop the chain the change started: createdOn and
 // changedAt come from different entity-service requests.
@@ -106,9 +132,12 @@ func (e *Engine) handleCase(ctx context.Context, env events.Envelope, record []b
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return fmt.Errorf("escalation: decode case.created payload: %w", err)
 		}
-		// Only a support case carries a severity; a service request,
-		// engagement, security report or announcement is never paged.
-		if !strings.EqualFold(strings.TrimSpace(p.CaseType), "case") {
+		// A support case is paged by its severity, a security report on the S1
+		// timing (see pagedCaseType); a service request, engagement or
+		// announcement is never paged.
+		if _, paged := pagedCaseType(p.CaseType); !paged {
+			slog.DebugContext(ctx, "escalation: case type is not paged; skipping",
+				"incidentId", caseID, "caseType", strings.TrimSpace(p.CaseType))
 			return nil
 		}
 		t := triggerFromCaseCreated(caseID, p)
@@ -136,6 +165,20 @@ func (e *Engine) handleCase(ctx context.Context, env events.Envelope, record []b
 			slog.InfoContext(ctx, "escalation: severity change already handled; ignoring the replay",
 				"incidentId", caseID, "ladder", ladderName(e.cfg.Kind), "priority", t.Priority,
 				"changedAt", t.ChangedAt.Format(time.RFC3339Nano))
+			return nil
+		}
+		// A security report is paged by its type, not a severity (see
+		// securityReportPriority), and the payload carries no case type, so
+		// the stored chain says what the case is. A severity set on one
+		// neither replaces its chain nor stops it: it stops only by its own
+		// stop rules (assigned + the assignee's public comment, or closed).
+		if st, found, gerr := e.store.Get(ctx, caseID); gerr != nil {
+			return fmt.Errorf("escalation: load ladder for case %s: %w", caseID, gerr)
+		} else if found && st.Plan.Trigger.isSecurityReport() {
+			slog.InfoContext(ctx, "escalation: severity change on a security report; its chain carries on",
+				"incidentId", caseID, "ladder", ladderName(e.cfg.Kind),
+				"from", p.OldSeverity, "to", p.NewSeverity)
+			e.rememberSeverityChange(ctx, caseID, t.ChangedAt)
 			return nil
 		}
 		switch {
@@ -341,11 +384,17 @@ func (e *Engine) seedCaseAssignment(ctx context.Context, st *LadderState) error 
 // triggerFromCaseCreated builds a new chain's trigger from a support case.
 func triggerFromCaseCreated(caseID string, p events.CaseCreatedPayload) Trigger {
 	at := reportedAt(p.CreatedAt)
+	priority := p.Priority
+	caseType, _ := pagedCaseType(p.CaseType)
+	if caseType == caseTypeSecurityReport {
+		priority = securityReportPriority
+	}
 	return Trigger{
 		IncidentID: caseID,
 		Number:     p.CaseNumber,
 		WSO2CaseID: p.WSO2CaseID,
-		Priority:   p.Priority,
+		CaseType:   caseType,
+		Priority:   priority,
 		Title:      p.CaseTitle,
 		Account:    p.ProjectName,
 		Team:       p.Team,
