@@ -47,8 +47,7 @@ type SRRef struct {
 	WSO2CaseID string `json:"wso2CaseId,omitempty"`
 	Subject    string `json:"subject"`
 	// SRETeamID/SRETeamName are the SRE team of the SR's account. Empty when
-	// the account has none. SRETeamName is the fallback Chat audience of the
-	// SR cards (a team space, see srAudience).
+	// the account has none. Display only: SR alerts route by SRETeamKey.
 	SRETeamID   string `json:"sreTeamId,omitempty"`
 	SRETeamName string `json:"sreTeamName,omitempty"`
 	// SRETeamKey is that team's team.key (e.g. "apollo_sre_group"): the
