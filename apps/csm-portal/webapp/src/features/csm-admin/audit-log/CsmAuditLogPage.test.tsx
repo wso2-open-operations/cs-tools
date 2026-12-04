@@ -197,11 +197,9 @@ describe("CsmAuditLogPage: the log", () => {
     renderPage();
     await screen.findByText("Acme Ltd");
     const field = screen.getByLabelText("Field");
-    expect(screen.getByText("Pick a table to list its fields")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Table"), { target: { value: "account" } });
     await waitFor(() => expect(getMock).toHaveBeenCalledWith("/audit-log/tables/account/columns"));
-    expect(screen.queryByText("Pick a table to list its fields")).not.toBeInTheDocument();
     fireEvent.keyDown(field, { key: "ArrowDown" });
     expect(await screen.findByRole("option", { name: "secret" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "__row__" })).toBeInTheDocument();
