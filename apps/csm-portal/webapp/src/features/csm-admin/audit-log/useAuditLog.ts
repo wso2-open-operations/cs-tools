@@ -118,16 +118,16 @@ export function useCreateAuditChangeRequest(): UseMutationResult<BeAuditChangeRe
   });
 }
 
-/** The requests, newest first. `status` is one state or "ALL". */
-export function useGetAuditChangeRequests(status: BeAuditRequestStatus | "ALL"): UseQueryResult<BeAuditChangeRequest[], Error> {
+/** The requests, newest first (200 at most; `truncated` says older ones were left out). `status` is one state or "ALL". */
+export function useGetAuditChangeRequests(status: BeAuditRequestStatus | "ALL"): UseQueryResult<BeAuditChangeRequestsResponse, Error> {
   const api = useBackendApi();
-  return useQuery<BeAuditChangeRequest[], Error>({
+  return useQuery<BeAuditChangeRequestsResponse, Error>({
     queryKey: [ApiQueryKeys.CSM_ADMIN_AUDIT_REQUESTS, status],
-    queryFn: async (): Promise<BeAuditChangeRequest[]> => {
+    queryFn: async (): Promise<BeAuditChangeRequestsResponse> => {
       const response = await api.get<BeAuditChangeRequestsResponse>(`${PATH}/requests?status=${status}`);
       // No body is a failure, not "no requests": an empty list reads as nothing waiting.
       if (!response) throw new Error("The requests could not be read.");
-      return response.requests ?? [];
+      return { requests: response.requests ?? [], truncated: response.truncated === true };
     },
     staleTime: 15_000,
   });
