@@ -29,7 +29,7 @@ BEGIN
     END IF;
 END $guard$;
 
-CREATE TABLE IF NOT EXISTS audit_change_request (
+CREATE TABLE IF NOT EXISTS csm_audit_change_request (
     id               UUID        NOT NULL DEFAULT uuidv7() PRIMARY KEY,
     table_name       TEXT        NOT NULL,
     action           TEXT        NOT NULL CHECK (action IN ('START', 'EDIT', 'STOP', 'RESUME')),
@@ -49,12 +49,12 @@ CREATE TABLE IF NOT EXISTS audit_change_request (
 );
 
 -- One open request per table, so two admins cannot ask for opposite things at once.
-CREATE UNIQUE INDEX IF NOT EXISTS audit_change_request_one_pending
-    ON audit_change_request (table_name) WHERE status = 'PENDING';
-CREATE INDEX IF NOT EXISTS idx_audit_change_request_requested_on
-    ON audit_change_request (requested_on DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS csm_audit_change_request_one_pending
+    ON csm_audit_change_request (table_name) WHERE status = 'PENDING';
+CREATE INDEX IF NOT EXISTS idx_csm_audit_change_request_requested_on
+    ON csm_audit_change_request (requested_on DESC);
 
-REVOKE ALL ON audit_change_request FROM PUBLIC;
+REVOKE ALL ON csm_audit_change_request FROM PUBLIC;
 
 DO $install$
 BEGIN
@@ -63,7 +63,7 @@ BEGIN
 CREATE OR REPLACE FUNCTION audit_request_expire() RETURNS void
 LANGUAGE sql SECURITY DEFINER
 SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
-    UPDATE audit_change_request SET status = 'EXPIRED', decided_on = expires_on
+    UPDATE csm_audit_change_request SET status = 'EXPIRED', decided_on = expires_on
      WHERE status = 'PENDING' AND expires_on <= now()
 $$;
 
@@ -83,7 +83,7 @@ DECLARE
     new_id UUID;
 BEGIN
     PERFORM audit_request_expire();
-    INSERT INTO audit_change_request
+    INSERT INTO csm_audit_change_request
         (table_name, action, key_columns, excluded_columns, masked_columns, reason, requested_by, expires_on)
     VALUES
         (p_table, p_action, COALESCE(p_keys, '{}'), COALESCE(p_excluded, '{}'), COALESCE(p_masked, '{}'),
@@ -117,7 +117,7 @@ BEGIN
     RETURN QUERY
     SELECT r.id, r.table_name, r.action, r.key_columns, r.excluded_columns, r.masked_columns, r.reason,
            r.requested_by, r.requested_on, r.expires_on, r.status, r.decided_by, r.decided_on, r.decision_note
-      FROM audit_change_request r
+      FROM csm_audit_change_request r
      WHERE p_status IS NULL OR r.status = p_status
      ORDER BY r.requested_on DESC, r.id DESC
      LIMIT LEAST(GREATEST(COALESCE(p_limit, 200), 1), 500);
@@ -149,13 +149,13 @@ BEGIN
     -- Wait for the lock first, then look at the clock again: the wait can outlast the
     -- deadline, and now() is the start of the transaction, before the wait. A request
     -- that ran out meanwhile is closed as expired, so it is never applied.
-    PERFORM 1 FROM audit_change_request r WHERE r.id = p_id FOR UPDATE;
-    UPDATE audit_change_request r SET status = 'EXPIRED', decided_on = r.expires_on
+    PERFORM 1 FROM csm_audit_change_request r WHERE r.id = p_id FOR UPDATE;
+    UPDATE csm_audit_change_request r SET status = 'EXPIRED', decided_on = r.expires_on
      WHERE r.id = p_id AND r.status = 'PENDING' AND r.expires_on <= clock_timestamp();
     RETURN QUERY
     SELECT r.id, r.table_name, r.action, r.key_columns, r.excluded_columns, r.masked_columns, r.reason,
            r.requested_by, r.requested_on, r.expires_on, r.status, r.decided_by, r.decided_on, r.decision_note
-      FROM audit_change_request r
+      FROM csm_audit_change_request r
      WHERE r.id = p_id;
 END $$;
 
@@ -167,7 +167,7 @@ BEGIN
     IF p_status NOT IN ('APPROVED', 'REJECTED', 'CANCELLED') THEN
         RAISE EXCEPTION 'audit: a request is finished as APPROVED, REJECTED or CANCELLED, not %', p_status;
     END IF;
-    UPDATE audit_change_request
+    UPDATE csm_audit_change_request
        SET status = p_status, decided_by = p_by, decided_on = now(), decision_note = NULLIF(btrim(p_note), '')
      WHERE id = p_id AND status = 'PENDING';
     RETURN FOUND;
@@ -182,4 +182,4 @@ REVOKE ALL ON FUNCTION audit_request_take(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit_request_finish(UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
 
 -- The requests are audited like the registry: who asked, who decided, and when.
-SELECT register_audit(current_schema(), 'audit_change_request');
+SELECT register_audit(current_schema(), 'csm_audit_change_request');
