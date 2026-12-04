@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -242,6 +243,11 @@ func TestAuditMigration_WorkItemTypesAreAudited(t *testing.T) {
 		"engagement", "incident", "incident_alert_task", "incident_task", "problem",
 		"problem_task", "security_report_analysis", "service_request", "standard_change_proposal",
 	} {
+		// The migration skips a type table the schema does not have yet.
+		if auditCount(t, pool, "SELECT count(*) FROM pg_class WHERE oid = to_regclass(format('%I.%I', $1::text, $2::text))", schema, table) == 0 {
+			t.Logf("%s does not exist in this schema; not expected to be registered", table)
+			continue
+		}
 		if n := auditCount(t, pool, `SELECT count(*) FROM audit_config
 		    WHERE schema_name = $1 AND table_name = $2 AND enabled`, schema, table); n != 1 {
 			t.Errorf("%s is not registered with the audit log", table)
@@ -307,8 +313,8 @@ func TestAuditMigration_SalesforceSlaAndNoteTablesAreAudited(t *testing.T) {
 	}
 }
 
-// Migration 0304: an INSERT is not audited, an UPDATE and a DELETE are. Counts
-// what each statement adds, since the append-only log keeps rows from earlier runs.
+// An INSERT is not audited, an UPDATE and a DELETE are (a delete as one row, see
+// migration 0307). Counts what each statement adds, since the append-only log keeps rows from earlier runs.
 func TestAuditMigration_InsertsAreNotAudited(t *testing.T) {
 	pool := newAuditMigrationTestPool(t)
 	const table = "zz_audit_test_noinsert"
@@ -337,8 +343,8 @@ func TestAuditMigration_InsertsAreNotAudited(t *testing.T) {
 	}
 
 	auditExec(t, pool, "DELETE FROM "+table+" WHERE id = 1")
-	if n := count("DELETE") - deletesBefore; n != 3 {
-		t.Errorf("a delete wrote %d audit rows, want 3 (one per column)", n)
+	if n := count("DELETE") - deletesBefore; n != 1 {
+		t.Errorf("a delete wrote %d audit rows, want 1 (the whole row)", n)
 	}
 }
 
@@ -554,9 +560,263 @@ func TestAuditMigration_UpdatedOnAndUpdatedByAreNeverLogged(t *testing.T) {
 		t.Errorf("a stamps-only update wrote %d audit rows, want 0", n)
 	}
 
-	// A delete logs every non-NULL column except the stamps.
+	// A delete logs one row holding every non-NULL column except the stamps.
 	auditExec(t, pool, "DELETE FROM "+table+" WHERE id = 1")
-	if got := fields("DELETE"); got != "id,note" {
-		t.Errorf("delete logged %q, want id,note", got)
+	if got := fields("DELETE"); got != "__row__" {
+		t.Errorf("delete logged %q, want the single __row__", got)
 	}
+	var deletedColumns string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT string_agg(k, ',' ORDER BY k) FROM csm_audit_log, jsonb_object_keys(old_value) AS k
+		  WHERE table_name = $1 AND action = 'DELETE'`, table).Scan(&deletedColumns); err != nil {
+		t.Fatalf("read the deleted row: %v", err)
+	}
+	if deletedColumns != "id,note" {
+		t.Errorf("the deleted row holds %q, want id,note", deletedColumns)
+	}
+}
+
+// A trigger that is on the table but is not what register_audit builds (other
+// arguments, or one that also fires on INSERT) is reported, and a repair puts the
+// registered one back.
+func TestAuditMigration_ReconcileReportsATriggerThatDiffersFromItsRegistration(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	schema := auditSchema(t, pool)
+	for name, replacement := range map[string]string{
+		"other arguments": "AFTER UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION audit_log_row_change('id', 'note', '')",
+		"fires on insert": "AFTER INSERT OR UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION audit_log_row_change('id', '', '')",
+	} {
+		table := "zz_audit_test_drift_" + strings.ReplaceAll(name, " ", "_")
+		auditTestTable(t, pool, table)
+		auditExec(t, pool, "CREATE TABLE "+table+" (id int PRIMARY KEY, note text)")
+		auditExec(t, pool, "SELECT register_audit('"+schema+"', '"+table+"')")
+		if n := auditCount(t, pool, "SELECT count(*) FROM audit_reconcile(false) WHERE table_name = $1", table); n != 0 {
+			t.Fatalf("%s: a fresh registration reports %d problem(s), want 0", name, n)
+		}
+
+		auditExec(t, pool, "DROP TRIGGER csm_audit_row_change ON "+table)
+		auditExec(t, pool, "CREATE TRIGGER csm_audit_row_change "+strings.Replace(replacement, "%s", table, 1))
+		auditExec(t, pool, "ALTER TABLE "+table+" ENABLE ALWAYS TRIGGER csm_audit_row_change")
+
+		if n := auditCount(t, pool, "SELECT count(*) FROM audit_reconcile(false) WHERE table_name = $1 AND problem LIKE '%differs%'", table); n != 1 {
+			t.Errorf("%s: reconcile reports %d difference(s), want 1", name, n)
+		}
+		auditExec(t, pool, "SELECT * FROM audit_reconcile(true)")
+		if n := auditCount(t, pool, "SELECT count(*) FROM audit_reconcile(false) WHERE table_name = $1", table); n != 0 {
+			t.Errorf("%s: %d problem(s) left after a repair, want 0", name, n)
+		}
+	}
+}
+
+func TestAuditMigration_RegisterRefusesColumnsItCannotAuditSafely(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	schema := auditSchema(t, pool)
+
+	const commaTable = "zz_audit_test_comma"
+	auditTestTable(t, pool, commaTable)
+	auditExec(t, pool, `CREATE TABLE `+commaTable+` (id int PRIMARY KEY, "a,b" text)`)
+	_, err := pool.Exec(context.Background(), "SELECT register_audit('"+schema+"', '"+commaTable+"', NULL, '{}', ARRAY['a,b'])")
+	if err == nil || !strings.Contains(err.Error(), "comma") {
+		t.Errorf("a masked column named with a comma: err = %v, want a refusal", err)
+	}
+
+	const byteaTable = "zz_audit_test_bytea_key"
+	auditTestTable(t, pool, byteaTable)
+	auditExec(t, pool, "CREATE TABLE "+byteaTable+" (id bytea PRIMARY KEY, note text)")
+	_, err = pool.Exec(context.Background(), "SELECT register_audit('"+schema+"', '"+byteaTable+"')")
+	if err == nil || !strings.Contains(err.Error(), "binary") {
+		t.Errorf("a bytea key: err = %v, want a refusal", err)
+	}
+	if n := auditCount(t, pool, "SELECT count(*) FROM audit_config WHERE table_name = $1", byteaTable); n != 0 {
+		t.Errorf("a refused registration left %d registry row(s)", n)
+	}
+}
+
+// A primary key with an INCLUDE column keys on the key columns only.
+func TestAuditMigration_RegisterKeysOnTheKeyColumnsNotIncludedOnes(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	const table = "zz_audit_test_include"
+	auditTestTable(t, pool, table)
+	auditExec(t, pool, "CREATE TABLE "+table+" (id int, extra text, PRIMARY KEY (id) INCLUDE (extra))")
+	auditExec(t, pool, "SELECT register_audit('"+auditSchema(t, pool)+"', '"+table+"')")
+
+	var keys string
+	if err := pool.QueryRow(context.Background(),
+		"SELECT array_to_string(key_columns, ',') FROM audit_config WHERE table_name = $1", table).Scan(&keys); err != nil {
+		t.Fatalf("read key columns: %v", err)
+	}
+	if keys != "id" {
+		t.Errorf("key columns = %q, want id only", keys)
+	}
+}
+
+// The trigger function is only ever called by a trigger, which needs no grant
+// at run time, so PUBLIC gets no EXECUTE on it.
+func TestAuditMigration_TriggerFunctionIsNotExecutableByPublic(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	if n := auditCount(t, pool, `SELECT count(*) FROM pg_proc p, aclexplode(p.proacl) a
+	    WHERE p.oid = 'audit_log_row_change'::regproc AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'`); n != 0 {
+		t.Errorf("audit_log_row_change has %d PUBLIC EXECUTE grant(s), want 0", n)
+	}
+	if n := auditCount(t, pool, "SELECT count(*) FROM pg_proc WHERE oid = 'audit_log_row_change'::regproc AND proacl IS NOT NULL"); n != 1 {
+		t.Errorf("audit_log_row_change still has the default (PUBLIC) privileges")
+	}
+}
+
+// A log row that cannot be written must not undo the business change: the update
+// and the delete both go through. Each failed row change raises one WARNING naming
+// the table, the record and every column of that change, and never a value. The
+// fault is selective: a CHECK (NOT VALID, so rows already there are left alone)
+// lets the first field's log row in and rejects a later one, so the test also
+// proves a change that fails part way leaves no log rows at all. It is added and
+// rolled back inside one transaction so no other test sees it.
+func TestAuditMigration_AFailingLogInsertDoesNotBlockTheWrite(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	auditTestTable(t, pool, "audit_failopen_t")
+	auditExec(t, pool, "CREATE TABLE audit_failopen_t (id INT PRIMARY KEY, v TEXT, w TEXT, updated_on TIMESTAMPTZ)")
+	auditExec(t, pool, "INSERT INTO audit_failopen_t VALUES (1, 'a', 'x', now()), (2, 'b', NULL, now())")
+	auditExec(t, pool, "SELECT register_audit(current_schema(), 'audit_failopen_t')")
+
+	ctx := context.Background()
+	cfg, err := pgx.ParseConfig(os.Getenv("ENTITY_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warnings []string
+	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) { warnings = append(warnings, n.Message) }
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// jsonb walks keys shortest first, then by name: the update logs v then w, so w
+	// is the one refused after v was written. A delete is one row, so it is refused
+	// whole.
+	if _, err := tx.Exec(ctx, `ALTER TABLE csm_audit_log ADD CONSTRAINT audit_failopen_block CHECK (
+	    table_name <> 'audit_failopen_t'
+	    OR NOT ((action = 'UPDATE' AND field_name = 'w') OR action = 'DELETE')) NOT VALID`); err != nil {
+		t.Fatalf("force a later log insert to fail: %v", err)
+	}
+	const rowsSQL = "SELECT count(*) FROM csm_audit_log WHERE table_name = 'audit_failopen_t'"
+	var rowsBefore int
+	if err := tx.QueryRow(ctx, rowsSQL).Scan(&rowsBefore); err != nil {
+		t.Fatal(err)
+	}
+	rowsNow := func() int {
+		t.Helper()
+		var n int
+		if err := tx.QueryRow(ctx, rowsSQL).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	tag, err := tx.Exec(ctx, "UPDATE audit_failopen_t SET v = 'secret-new', w = 'y', updated_on = now() WHERE id = 1")
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("update with a failing log insert: rows=%d err=%v, want it to succeed", tag.RowsAffected(), err)
+	}
+	tag, err = tx.Exec(ctx, "DELETE FROM audit_failopen_t WHERE id = 2")
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("delete with a failing log insert: rows=%d err=%v, want it to succeed", tag.RowsAffected(), err)
+	}
+	var v string
+	if err := tx.QueryRow(ctx, "SELECT v FROM audit_failopen_t WHERE id = 1").Scan(&v); err != nil || v != "secret-new" {
+		t.Errorf("row 1 = %q, err %v; the business change should have been kept", v, err)
+	}
+	var remaining int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM audit_failopen_t WHERE id = 2").Scan(&remaining); err != nil || remaining != 0 {
+		t.Errorf("row 2 still there (%d), err %v; the delete should have been kept", remaining, err)
+	}
+	if n := rowsNow(); n != rowsBefore {
+		t.Errorf("the failed changes left %d log row(s) behind, want none: a change is never half logged", n-rowsBefore)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(warnings) != 2 {
+		t.Fatalf("got %d warnings %q, want one per row change", len(warnings), warnings)
+	}
+	// The updated_on change is not logged, so it is not named; the two real ones are.
+	for _, want := range []string{"could not log UPDATE on", "audit_failopen_t record 1 columns [v, w]"} {
+		if !strings.Contains(warnings[0], want) {
+			t.Errorf("update warning %q lacks %q", warnings[0], want)
+		}
+	}
+	// A delete names the columns that held a value; the NULL one is left out.
+	if !strings.Contains(warnings[1], "could not log DELETE on") || !strings.Contains(warnings[1], "audit_failopen_t record 2 columns [id, v]") {
+		t.Errorf("delete warning %q should name the table, record 2 and columns [id, v]", warnings[1])
+	}
+	for _, w := range warnings {
+		for _, value := range []string{"secret-new", "'a'", "'b'"} {
+			if strings.Contains(w, value) {
+				t.Errorf("warning %q leaks the value %s", w, value)
+			}
+		}
+	}
+
+	// With the failure gone, the same change is logged as usual. The log is
+	// append-only and keeps rows from earlier runs, so compare counts.
+	before := auditCount(t, pool, "SELECT count(*) FROM csm_audit_log WHERE table_name = 'audit_failopen_t' AND field_name = 'v'")
+	auditExec(t, pool, "UPDATE audit_failopen_t SET v = 'again' WHERE id = 1")
+	if n := auditCount(t, pool, "SELECT count(*) FROM csm_audit_log WHERE table_name = 'audit_failopen_t' AND field_name = 'v'"); n != before+1 {
+		t.Errorf("logged rows after the failure was removed went from %d to %d, want one more", before, n)
+	}
+}
+
+// A delete is logged as one row for the whole record: field __row__, the old row
+// as a JSON object in old_value, no new_value. NULL and excluded columns and the
+// update stamps are left out, a masked column reads [hidden], and a value over the
+// size limit reads [value too large] without hiding the other columns.
+func TestAuditMigration_ADeleteIsLoggedAsOneRow(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	table := "zz_audit_test_delete_row_" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	auditTestTable(t, pool, table)
+	auditExec(t, pool, "CREATE TABLE "+table+` (id int PRIMARY KEY, note text, secret text, skipped text,
+	    big text, empty text, updated_by text)`)
+	auditExec(t, pool, "SELECT register_audit('"+auditSchema(t, pool)+"', '"+table+"', NULL, ARRAY['skipped'], ARRAY['secret'])")
+	auditExec(t, pool, "INSERT INTO "+table+" VALUES (7, 'kept', 'hunter2', 'excluded', repeat('x', 9000), NULL, 'someone')")
+	auditExec(t, pool, "DELETE FROM "+table+" WHERE id = 7")
+
+	rows := auditCount(t, pool, "SELECT count(*) FROM csm_audit_log WHERE table_name = $1", table)
+	if rows != 1 {
+		t.Fatalf("a delete wrote %d audit rows, want 1", rows)
+	}
+	var recordID, field, action string
+	var newValueIsNull bool
+	if err := pool.QueryRow(context.Background(),
+		"SELECT record_id, field_name, action, new_value IS NULL FROM csm_audit_log WHERE table_name = $1", table).
+		Scan(&recordID, &field, &action, &newValueIsNull); err != nil {
+		t.Fatal(err)
+	}
+	if recordID != "7" || field != "__row__" || action != "DELETE" || !newValueIsNull {
+		t.Errorf("row = (%q, %q, %q, new_value null %v), want (7, __row__, DELETE, true)", recordID, field, action, newValueIsNull)
+	}
+	check := func(key, want string) {
+		t.Helper()
+		var got *string
+		if err := pool.QueryRow(context.Background(),
+			"SELECT old_value ->> $2 FROM csm_audit_log WHERE table_name = $1", table, key).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case want == "" && got != nil:
+			t.Errorf("the deleted row holds %s = %q, want it left out", key, *got)
+		case want != "" && (got == nil || *got != want):
+			t.Errorf("the deleted row holds %s = %v, want %q", key, got, want)
+		}
+	}
+	check("id", "7")
+	check("note", "kept")
+	check("secret", "[hidden]")
+	check("big", "[value too large]")
+	check("skipped", "")    // excluded by the registration
+	check("empty", "")      // NULL
+	check("updated_by", "") // never logged
 }
