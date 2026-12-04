@@ -14,5 +14,5 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- Account ARR today (Salesforce Account.ARR_Now__c, Sales Entity customer key arrNow), in the currency Salesforce sends it in (not yet confirmed; shown unlabelled). Safe to run again.
+-- Account ARR today (Salesforce Account.ARR_TODAY__c converted to USD, Sales Entity customer key arrTodayInUsd). Safe to run again.
 ALTER TABLE account ADD COLUMN IF NOT EXISTS arr_today NUMERIC(18, 2);
