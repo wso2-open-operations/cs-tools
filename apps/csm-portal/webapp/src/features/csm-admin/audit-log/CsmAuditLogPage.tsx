@@ -15,22 +15,28 @@
 
 import { Alert, Box, Tab, Tabs, Typography } from "@wso2/oxygen-ui";
 import { useMemo, useState, type JSX } from "react";
+import AuditRequestsPanel from "@features/csm-admin/audit-log/AuditRequestsPanel";
 import AuditedTablesPanel from "@features/csm-admin/audit-log/AuditedTablesPanel";
 import AuditLogViewer from "@features/csm-admin/audit-log/AuditLogViewer";
-import { useGetAuditTables } from "@features/csm-admin/audit-log/useAuditLog";
+import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import { useGetAuditChangeRequests, useGetAuditTables } from "@features/csm-admin/audit-log/useAuditLog";
 
-type AuditLogView = "log" | "tables";
+type AuditLogView = "log" | "tables" | "requests";
 
 /**
  * Settings > Audit log (admin only; CsmAuditLogRouteGuard, the tab filter in
  * CsmAdminLayout, and the backend's PermAdmin all enforce it). Two parts: the log
- * itself, filtered and paged, and which tables are audited, where a table can be
- * turned on or off. The log holds old and new values of every audited field, so
+ * itself, filtered and paged, and which tables are audited. Turning a table on or off,
+ * or changing what is logged, is a request that another admin approves in the Requests
+ * tab, never a direct change. The log holds old and new values of every audited field, so
  * this is for admins only.
  */
 export default function CsmAuditLogPage(): JSX.Element {
   const [view, setView] = useState<AuditLogView>("log");
   const tables = useGetAuditTables();
+  const { user } = useCurrentUser();
+  const pending = useGetAuditChangeRequests("PENDING");
+  const pendingRequests = pending.data?.requests ?? [];
   const tableNames = useMemo(() => (tables.data ?? []).filter((t) => t.status !== "UNREGISTERED").map((t) => t.tableName), [tables.data]);
 
   return (
@@ -50,11 +56,24 @@ export default function CsmAuditLogPage(): JSX.Element {
       <Tabs value={view} onChange={(_, next: AuditLogView) => setView(next)} aria-label="Audit log views">
         <Tab value="log" label="Log" />
         <Tab value="tables" label="Audited tables" />
+        <Tab value="requests" label={pendingRequests.length > 0 ? `Requests (${pendingRequests.length})` : "Requests"} />
       </Tabs>
+      {view === "tables" && pending.isError && (
+        <Alert severity="warning">
+          Could not check which requests are waiting for approval, so a table may already have one. A second request for it is refused.
+        </Alert>
+      )}
       {view === "log" ? (
         <AuditLogViewer tableNames={tableNames} />
+      ) : view === "tables" ? (
+        <AuditedTablesPanel
+          tables={tables.data ?? []}
+          pendingRequests={pendingRequests}
+          isLoading={tables.isLoading}
+          isError={tables.isError}
+        />
       ) : (
-        <AuditedTablesPanel tables={tables.data ?? []} isLoading={tables.isLoading} isError={tables.isError} />
+        <AuditRequestsPanel currentEmail={user?.email} />
       )}
     </Box>
   );

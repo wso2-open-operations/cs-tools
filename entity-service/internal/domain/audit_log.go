@@ -157,13 +157,70 @@ type RegisterAuditTableRequest struct {
 	MaskedColumns   []string `json:"maskedColumns"`
 }
 
-// UpdateAuditTableRequest is the body of PATCH /audit-log/tables/{table}. Enabled
-// false stops auditing and needs a Reason; true starts it again with the settings the
-// table had.
-type UpdateAuditTableRequest struct {
-	Enabled *bool  `json:"enabled"`
-	Reason  string `json:"reason"`
+// What an admin can ask for. The table's current state decides which one fits:
+// START an unregistered table, EDIT or STOP an audited one, RESUME a stopped one.
+const (
+	AuditActionStart  = "START"
+	AuditActionEdit   = "EDIT"
+	AuditActionStop   = "STOP"
+	AuditActionResume = "RESUME"
+)
+
+// States of a change request.
+const (
+	AuditRequestPending   = "PENDING"
+	AuditRequestApproved  = "APPROVED"
+	AuditRequestRejected  = "REJECTED"
+	AuditRequestCancelled = "CANCELLED"
+	AuditRequestExpired   = "EXPIRED"
+)
+
+// CreateAuditChangeRequest is the body of POST /audit-log/requests. For START and
+// EDIT the three column lists say what is logged (KeyColumns is optional; default:
+// the primary key); STOP needs a Reason; RESUME takes nothing, the table comes back
+// with the settings it had when it is approved.
+type CreateAuditChangeRequest struct {
+	TableName       string   `json:"tableName"`
+	Action          string   `json:"action"`
+	KeyColumns      []string `json:"keyColumns"`
+	ExcludedColumns []string `json:"excludedColumns"`
+	MaskedColumns   []string `json:"maskedColumns"`
+	Reason          string   `json:"reason"`
 }
+
+// DecideAuditChangeRequest is the optional body of an approve, reject or cancel.
+type DecideAuditChangeRequest struct {
+	Note string `json:"note"`
+}
+
+// AuditChangeRequest is one request to change what is audited, and what became of it.
+type AuditChangeRequest struct {
+	ID              string     `json:"id"`
+	TableName       string     `json:"tableName"`
+	Action          string     `json:"action"`
+	KeyColumns      []string   `json:"keyColumns"`
+	ExcludedColumns []string   `json:"excludedColumns"`
+	MaskedColumns   []string   `json:"maskedColumns"`
+	Reason          *string    `json:"reason"`
+	RequestedBy     string     `json:"requestedBy"`
+	RequestedOn     time.Time  `json:"requestedOn"`
+	ExpiresOn       time.Time  `json:"expiresOn"`
+	Status          string     `json:"status"`
+	DecidedBy       *string    `json:"decidedBy"`
+	DecidedOn       *time.Time `json:"decidedOn"`
+	DecisionNote    *string    `json:"decisionNote"`
+}
+
+// AuditChangeRequestsResponse is the body of GET /audit-log/requests, newest first, at
+// most AuditRequestsPageSize of them. Truncated says there were more, older ones: choose
+// a status to narrow the list.
+type AuditChangeRequestsResponse struct {
+	Requests  []AuditChangeRequest `json:"requests"`
+	Truncated bool                 `json:"truncated"`
+}
+
+// AuditRequestsPageSize is how many requests one list returns.
+const AuditRequestsPageSize = 200
 
 // AuditLogMaxWindowDays is the longest period one search may cover.
 const AuditLogMaxWindowDays = 366

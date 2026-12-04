@@ -676,13 +676,17 @@ func main() {
 	route("PUT /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.PutDeescalator)
 	route("DELETE /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.DeleteDeescalator)
 	// Admin-only: the audit log screen (Admin > Audit log): search the log, see which
-	// tables are audited, start or stop auditing one. entity-service accepts only this
+	// tables are audited, and ask for a change to that (another admin approves it). entity-service accepts only this
 	// backend's client id acting for the signed-in person.
 	route("POST /audit-log/search", handler.PermAdmin, auditLogAdminHandler.Search)
 	route("GET /audit-log/tables", handler.PermAdmin, auditLogAdminHandler.ListTables)
 	route("GET /audit-log/tables/{table}/columns", handler.PermAdmin, auditLogAdminHandler.ListColumns)
-	route("PUT /audit-log/tables/{table}", handler.PermAdmin, auditLogAdminHandler.PutTable)
-	route("PATCH /audit-log/tables/{table}", handler.PermAdmin, auditLogAdminHandler.PatchTable)
+	// What is audited changes only through a request that a second admin approves.
+	route("POST /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.CreateRequest)
+	route("GET /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.ListRequests)
+	route("POST /audit-log/requests/{id}/approve", handler.PermAdmin, auditLogAdminHandler.Approve)
+	route("POST /audit-log/requests/{id}/reject", handler.PermAdmin, auditLogAdminHandler.Reject)
+	route("POST /audit-log/requests/{id}/cancel", handler.PermAdmin, auditLogAdminHandler.Cancel)
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
 	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
