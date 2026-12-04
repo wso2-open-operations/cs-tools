@@ -1434,7 +1434,14 @@ reopen logs a WARN at every start as the reminder.
   was set by hand** (the admin "Edit closure state" action: `wso2_closure_state` differs from what
   `wso2ClosureStateRule` gives for its sub-states) is left alone too, checked before any Salesforce
   call and again under the row lock. Such a skip is a WARN and is counted in the daily check's
-  `skippedSetByHand`. Migrated rows whose overall state the legacy system computed differently match
+  `skippedSetByHand`. **Except a closure state set by hand to Open** (`acpSetByHandBlocks`): the
+  portal's dialog changes only the overall state, so reopening a project by hand there leaves the
+  ACP-suspended track underneath. The person wanted it open, so once the track is renewed or paid it
+  is reopened as usual (track Open, Salesforce Open, the notice), but only when that leaves the whole
+  project Open: the transaction recomputes the overall state from the tracks, and a track still due
+  would store Suspended over the person's Open (a WARN, counted as `skippedSetByHand`). Not yet
+  renewed or paid: `still suspended`, nothing written, the person's Open kept. A project set by hand
+  to anything else is held on purpose and stays untouched. Migrated rows whose overall state the legacy system computed differently match
   too, without anyone having touched them. **Before going live**, count them read-only; if the count is
   not near zero, fix the rule or the data first:
 
@@ -1480,7 +1487,8 @@ reopen logs a WARN at every start as the reminder.
   /projects/{id} copies for ACP's suspension (`endDateClosureState` / `invoiceDueDateClosureState`
   "Open", `suspensionProcessState`); a failed copy lands in `sn_writeback_failures`.
 - **A project a person set back to Open.** When a person sets the remaining suspended track to Open
-  (PATCH /projects/{id}), the project is Open in CSM but Salesforce still says Suspended, no email
+  (PATCH /projects/{id} with the track field; the portal's "Edit closure state" dialog sets only the
+  overall state, the case above), the project is Open in CSM but Salesforce still says Suspended, no email
   went out, and the section still says "suspend". The daily check finishes it: sections set to
   "open", Salesforce Open, the notice queued with no reason ("The following project has been
   reopened."), and the copy to the previous system. It reads the Salesforce project first: one

@@ -429,7 +429,9 @@ say.
 
 **INT-111** The service shall reopen only a project that the closure process suspended (a
 record of that suspension exists). A project suspended by hand, or whose overall closure state
-was set by hand, shall be left alone and counted.
+was set by hand, shall be left alone and counted. The one exception: an overall state set by
+hand to Open (the portal's dialog changes only that) shall be reopened by the same rules once
+renewed or paid, but only when the whole project ends up open; otherwise it stays as set.
 
 **INT-112** The decision shall follow the closure process's own rules exactly, read from
 Salesforce at that moment: the end-date track reopens when the project's end date is set and
