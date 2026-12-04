@@ -16321,6 +16321,12 @@ paths:
     patch:
       summary: Update an editable (submitted) time card (ServiceNow data source only).
       operationId: updateTimeCard
+      description: >
+        An isBillable-only body overrides the flag on an already approved card
+        (Postgres data source only). That override can be replaced by a later
+        case update that re-marks the case's time cards: a severity change
+        across the LOW boundary, a patch tag added while the case is LOW, or a
+        case type transfer across that boundary. See UpdateTimeCardRequest.
       parameters:
         - name: id
           in: path
@@ -30917,7 +30923,17 @@ components:
         Carries either editable fields (submitter, while the card is submitted),
         or a state transition: state=approved, or state=rejected with leadComment.
         The two are mutually exclusive and an empty body is rejected (400); the
-        entity service enforces this and authorization.
+        entity service enforces this and authorization. Exception (Postgres data
+        source only): a body with isBillable and no other field overrides that
+        flag on an already approved card, whoever submitted it. The change is
+        not mirrored to any external data source, project hours are refreshed
+        and an audit log line is written. The entity service does not check the
+        caller's role for this override; the calling service must restrict it
+        to admins. Any other field in the body keeps an approved card
+        uneditable (409). The override is not sticky: a later case update that
+        re-marks the case's time cards (a severity change across the LOW
+        boundary, a patch tag added while the case is LOW, or a case type
+        transfer across that boundary) replaces it, approved cards included.
       properties:
         state:
           type: string
