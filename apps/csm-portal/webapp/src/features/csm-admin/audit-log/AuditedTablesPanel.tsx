@@ -35,11 +35,11 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import { useMemo, useState, type ChangeEvent, type JSX } from "react";
-import type { BeAuditTable, BeAuditTableStatus } from "@api/backend/types";
+import type { BeAuditChangeRequest, BeAuditTable, BeAuditTableStatus } from "@api/backend/types";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import AuditTableSettingsDialog from "@features/csm-admin/audit-log/AuditTableSettingsDialog";
 import StopAuditingDialog from "@features/csm-admin/audit-log/StopAuditingDialog";
-import { useUpdateAuditTable } from "@features/csm-admin/audit-log/useAuditLog";
+import { useCreateAuditChangeRequest } from "@features/csm-admin/audit-log/useAuditLog";
 
 const ROWS_PER_PAGE_OPTIONS = [25, 50, 100];
 
@@ -59,6 +59,8 @@ function compareTables(sort: TableSort, a: BeAuditTable, b: BeAuditTable): numbe
 
 interface AuditedTablesPanelProps {
   tables: BeAuditTable[];
+  /** Requests waiting for approval: a table with one cannot be asked about again. */
+  pendingRequests: BeAuditChangeRequest[];
   isLoading: boolean;
   isError: boolean;
 }
@@ -87,10 +89,11 @@ function CountChip({ label, names }: { label: string; names: string[] }): JSX.El
 /**
  * Which tables are audited. A table the schema has but nobody registered shows as
  * "Not audited", so a new table can be turned on from here without a migration.
- * Starting or editing opens the column choices; stopping asks for a reason;
- * turning a stopped table back on keeps the choices it had.
+ * None of it happens directly: starting or editing opens the column choices, stopping
+ * asks for a reason, turning a stopped table back on keeps the choices it had, and each
+ * sends a request that another admin approves (the Requests tab).
  */
-export default function AuditedTablesPanel({ tables, isLoading, isError }: AuditedTablesPanelProps): JSX.Element {
+export default function AuditedTablesPanel({ tables, pendingRequests, isLoading, isError }: AuditedTablesPanelProps): JSX.Element {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"" | BeAuditTableStatus>("");
   const [sort, setSort] = useState<TableSort>("newest");
@@ -98,7 +101,9 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
   const [rowsPerPage, setRowsPerPage] = useState(ROWS_PER_PAGE_OPTIONS[0]);
   const [settings, setSettings] = useState<BeAuditTable | null>(null);
   const [stopping, setStopping] = useState<BeAuditTable | null>(null);
-  const turnOn = useUpdateAuditTable();
+  const [notice, setNotice] = useState<string | null>(null);
+  const turnOn = useCreateAuditChangeRequest();
+  const pendingByTable = useMemo(() => new Map(pendingRequests.map((r) => [r.tableName, r])), [pendingRequests]);
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -128,6 +133,11 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
         {counts.AUDITED} audited, {counts.NOT_AUDITED} stopped, {counts.UNREGISTERED} not audited. Only updates and deletes are
         logged, from the moment a table is turned on.
       </Typography>
+      {notice && (
+        <Alert severity="success" onClose={() => setNotice(null)}>
+          {notice}
+        </Alert>
+      )}
       {turnOn.isError && <Alert severity="error">{turnOn.error.message}</Alert>}
       {isError && <Alert severity="error">Could not load the tables.</Alert>}
       <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
@@ -214,6 +224,11 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
                     <TableCell>{table.tableName}</TableCell>
                     <TableCell>
                       <Chip size="small" variant="outlined" color={STATUS_COLOR[table.status]} label={STATUS_LABEL[table.status]} />{" "}
+                      {pendingByTable.has(table.tableName) && (
+                        <Tooltip title="A request for this table is waiting for another admin to approve it. See the Requests tab.">
+                          <Chip size="small" color="warning" variant="outlined" label="Waiting for approval" />
+                        </Tooltip>
+                      )}{" "}
                       {table.status === "AUDITED" && !table.triggerPresent && (
                         <Tooltip title="The audit trigger is missing or disabled, so changes are not being recorded. The weekly upkeep puts it back.">
                           <Chip size="small" color="error" variant="outlined" label="Trigger missing" />
@@ -246,30 +261,47 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
                       )}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                      {table.status === "UNREGISTERED" && (
-                        <Button size="small" onClick={() => setSettings(table)}>
-                          Start auditing
-                        </Button>
-                      )}
-                      {table.status === "AUDITED" && (
-                        <>
-                          <Button size="small" onClick={() => setSettings(table)}>
-                            Edit
-                          </Button>
-                          <Button size="small" color="error" onClick={() => setStopping(table)}>
-                            Stop
-                          </Button>
-                        </>
-                      )}
-                      {table.status === "NOT_AUDITED" && (
-                        <Button
-                          size="small"
-                          disabled={turnOn.isPending}
-                          onClick={() => turnOn.mutate({ table: table.tableName, payload: { enabled: true } })}
-                        >
-                          Turn on again
-                        </Button>
-                      )}
+                      {(() => {
+                        const waiting = pendingByTable.has(table.tableName);
+                        return (
+                          <>
+                            {table.status === "UNREGISTERED" && (
+                              <Button size="small" disabled={waiting} onClick={() => setSettings(table)}>
+                                Request to start
+                              </Button>
+                            )}
+                            {table.status === "AUDITED" && (
+                              <>
+                                <Button size="small" disabled={waiting} onClick={() => setSettings(table)}>
+                                  Request edit
+                                </Button>
+                                <Button size="small" color="error" disabled={waiting} onClick={() => setStopping(table)}>
+                                  Request stop
+                                </Button>
+                              </>
+                            )}
+                            {table.status === "NOT_AUDITED" && (
+                              <Button
+                                size="small"
+                                disabled={waiting || turnOn.isPending}
+                                onClick={() =>
+                                  turnOn.mutate(
+                                    { tableName: table.tableName, action: "RESUME" },
+                                    {
+                                      onSuccess: () =>
+                                        setNotice(
+                                          `Your request to turn auditing back on for ${table.tableName} was sent. Another admin has to approve it before anything changes.`,
+                                        ),
+                                    },
+                                  )
+                                }
+                              >
+                                Request to turn on
+                              </Button>
+                            )}
+                          </>
+                        );
+                      })()}
                     </TableCell>
                   </TableRow>
                 ))
@@ -295,8 +327,8 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
         )}
       </Box>
 
-      {settings && <AuditTableSettingsDialog table={settings} onClose={() => setSettings(null)} />}
-      {stopping && <StopAuditingDialog table={stopping} onClose={() => setStopping(null)} />}
+      {settings && <AuditTableSettingsDialog table={settings} onClose={() => setSettings(null)} onRequested={setNotice} />}
+      {stopping && <StopAuditingDialog table={stopping} onClose={() => setStopping(null)} onRequested={setNotice} />}
     </Box>
   );
 }

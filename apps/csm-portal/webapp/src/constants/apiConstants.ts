@@ -189,6 +189,7 @@ export const ApiQueryKeys = {
   CSM_ADMIN_AUDIT_LOG: "csm-admin-audit-log",
   CSM_ADMIN_AUDIT_TABLES: "csm-admin-audit-tables",
   CSM_ADMIN_AUDIT_TABLE_COLUMNS: "csm-admin-audit-table-columns",
+  CSM_ADMIN_AUDIT_REQUESTS: "csm-admin-audit-requests",
   CSM_PRODUCT_REPO_MAPPING: "csm-product-repo-mapping",
   SAVED_FILTER_VIEWS: "saved-filter-views",
   // Product catalogue (Products section). Each hook's key is

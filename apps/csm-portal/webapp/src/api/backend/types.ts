@@ -6040,17 +6040,47 @@ export interface BeAuditTableColumnsResponse {
   columns: BeAuditTableColumn[];
 }
 
-/** Body of `PUT /audit-log/tables/{table}`: start auditing, or change what is
- * logged. Excluded columns are never logged; masked ones are logged as changed
- * with the value hidden. `keyColumns` defaults to the primary key. */
-export interface BeRegisterAuditTablePayload {
+/** What an admin can ask for: START an unregistered table, EDIT or STOP an audited one,
+ * RESUME a stopped one. Another admin approves it before anything changes. */
+export type BeAuditChangeAction = "START" | "EDIT" | "STOP" | "RESUME";
+
+export type BeAuditRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED" | "EXPIRED";
+
+/** Body of `POST /audit-log/requests`. Excluded columns are never logged; masked ones
+ * are logged as changed with the value hidden (START and EDIT). `keyColumns` defaults
+ * to the primary key. STOP needs a `reason`; RESUME takes nothing. */
+export interface BeCreateAuditChangeRequestPayload {
+  tableName: string;
+  action: BeAuditChangeAction;
   keyColumns?: string[];
-  excludedColumns: string[];
-  maskedColumns: string[];
+  excludedColumns?: string[];
+  maskedColumns?: string[];
+  reason?: string;
 }
 
-/** Body of `PATCH /audit-log/tables/{table}`: stop (reason required) or start again. */
-export interface BeUpdateAuditTablePayload {
-  enabled: boolean;
-  reason?: string;
+/** One request to change what is audited, and what became of it. */
+export interface BeAuditChangeRequest {
+  id: string;
+  tableName: string;
+  action: BeAuditChangeAction;
+  keyColumns: string[];
+  excludedColumns: string[];
+  maskedColumns: string[];
+  reason: string | null;
+  requestedBy: string;
+  requestedOn: string;
+  expiresOn: string;
+  status: BeAuditRequestStatus;
+  decidedBy: string | null;
+  decidedOn: string | null;
+  decisionNote: string | null;
+}
+
+export interface BeAuditChangeRequestsResponse {
+  requests: BeAuditChangeRequest[];
+}
+
+/** Body of an approve, reject or cancel. A note is required to reject. */
+export interface BeDecideAuditChangeRequestPayload {
+  note?: string;
 }
