@@ -43,6 +43,7 @@ import (
 	acpentity "github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/entity"
 	acpnotify "github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/notify"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/salesentity"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acpexcludedscan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/announcementpublish"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/auditlog"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/autoclosure"
@@ -1801,6 +1802,27 @@ func main() {
 			entityServiceScopes, emailClient, emailBaseURL, alertsEnabled, scheduleOverrides, recipientOverrides))
 	}
 
+	// The weekly excluded-projects report: every project whose automatic
+	// closure exclusion flag is set, mailed to the ACP standing recipients
+	// (ACP_STANDING_CC_RECIPIENTS) so they review the exclusions. OFF unless
+	// ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true, and it needs an entity-service
+	// whose project search has the suspensionProcessOverridden filter. It
+	// stands alone: independent of ACP_ENABLED. Its recipients are the standing
+	// list, filtered to @wso2.com unless ACP_ALLOW_NON_WSO2_RECIPIENTS=true, as
+	// every ACP mail is; a SUB_CRON_RECIPIENTS "to" for the task replaces them.
+	// registry.Task.To/Cc stay nil, as for the other reports: a failure alerts
+	// ALERT_RECIPIENTS alone.
+	var acpExcludedRecipientTasks []string
+	acpExcludedEnabled := envBool("ACP_EXCLUDED_PROJECTS_REPORT_ENABLED", false)
+	if acpExcludedEnabled {
+		task, hasRecipients := acpExcludedProjectsReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, emailClient, alertsEnabled, worklogCaseLinkBase, scheduleOverrides, recipientOverrides)
+		tasks = append(tasks, task)
+		if hasRecipients {
+			acpExcludedRecipientTasks = append(acpExcludedRecipientTasks, acpexcludedscan.TaskName)
+		}
+	}
+
 	var tasksWithRecipients []string
 	for _, t := range tasks {
 		if !gronx.IsValid(t.Schedule) {
@@ -1824,6 +1846,7 @@ func main() {
 	// their audience out of task.To (see their registration above), so it is
 	// checked here by name instead.
 	reportTasksWithOwnRecipients := append(append([]string{}, regressionTasksWithRecipients...), eolUsageTaskWithRecipients...)
+	reportTasksWithOwnRecipients = append(reportTasksWithOwnRecipients, acpExcludedRecipientTasks...)
 	if alertsEnabled && emailBaseURL == "" && (len(alertRecipients) > 0 || len(tasksWithRecipients) > 0 || len(reportTasksWithOwnRecipients) > 0) {
 		slog.Error("failure alert recipients are configured but EMAIL_BASE_URL is not; refusing to start since those alerts could never actually send",
 			"alertRecipientsSet", len(alertRecipients) > 0, "tasksWithOwnRecipients", tasksWithRecipients,
@@ -1834,7 +1857,11 @@ func main() {
 	// Every report task takes --recipients/--cc on --run-now. A report task
 	// added to reportTaskNames without the hook is a code error: stop rather
 	// than leave it out quietly.
-	if missing := tasksMissingReportRunNow(tasks, reportTaskNames()); len(missing) > 0 {
+	runNowReportTasks := reportTaskNames()
+	if acpExcludedEnabled {
+		runNowReportTasks = append(runNowReportTasks, acpexcludedscan.TaskName)
+	}
+	if missing := tasksMissingReportRunNow(tasks, runNowReportTasks); len(missing) > 0 {
 		slog.Error("report tasks without the run-now recipient override", "tasks", missing)
 		os.Exit(1)
 	}
@@ -1937,6 +1964,71 @@ const acpRetryBackoff = 4 * time.Hour
 // lasts (entity-service's reopen not enabled yet, a 404 or 403, during the
 // rollout) would otherwise alert every 4 hours; tomorrow's run catches up.
 const acpMaxAttempts = 2
+
+// acpExcludedProjectsReportTask builds the acp_excluded_projects_report task.
+// Called only when ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true. The bool says
+// whether the task has a configured audience, for the EMAIL_BASE_URL check.
+//
+// ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL optionally links the project
+// key and name to the CSM portal page; non-https refuses to start. Unset, the
+// report uses CSM_PORTAL_WEB_BASE_URL (sharedPortalBase, already checked).
+func acpExcludedProjectsReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	emailClient notify.Sender, alertsEnabled bool, sharedPortalBase string,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) (registry.Task, bool) {
+	client, err := acpentity.NewClient(acpentity.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the ACP excluded projects report; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	portalBase := strings.TrimRight(os.Getenv("ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL"), "/")
+	if portalBase != "" {
+		if err := httpsec.RequireSecureURL(portalBase); err != nil {
+			slog.Error("invalid ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL", "err", err)
+			os.Exit(1)
+		}
+	}
+	portalBase = reportPortalBase(portalBase, sharedPortalBase)
+
+	to, cc := recipientsFor(recipientOverrides, acpexcludedscan.TaskName)
+	if len(to) == 0 {
+		to = acpExcludedRecipients(splitComma(os.Getenv("ACP_STANDING_CC_RECIPIENTS")), envBool("ACP_ALLOW_NON_WSO2_RECIPIENTS", false))
+	}
+	email := notify.ForReport(emailClient, debugFor(recipientOverrides, acpexcludedscan.TaskName))
+	opts := acpexcludedscan.Options{PortalBaseURL: portalBase, EmailsEnabled: alertsEnabled}
+	return registry.Task{
+		Name:     acpexcludedscan.TaskName,
+		Schedule: scheduleFor(scheduleOverrides, acpexcludedscan.TaskName, acpexcludedscan.DefaultSchedule),
+		Handler:  acpexcludedscan.SendReport(client, email, to, cc, opts),
+		// --recipients/--cc of a manual run-now only; see reportRunNow.
+		RunNowFlags: reportRunNowFlags,
+		RunNowNarrow: reportRunNow(email, emailClient,
+			func(sender notify.Sender, rec []string) func(ctx context.Context) error {
+				return acpexcludedscan.SendReport(client, sender, orRecipients(to, rec), cc, opts)
+			}),
+	}, len(to) > 0
+}
+
+// acpExcludedRecipients is the excluded-projects report's audience: the ACP
+// standing list, with each address kept only when it ends in @wso2.com unless
+// allowNonWSO2 is set, the same staging safeguard every ACP mail applies.
+func acpExcludedRecipients(standing []string, allowNonWSO2 bool) []string {
+	if allowNonWSO2 {
+		return standing
+	}
+	var out []string
+	for _, a := range standing {
+		if strings.HasSuffix(strings.ToLower(a), "@wso2.com") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // acpTask builds the acp_closure task from the ACP_* settings, stopping
 // startup on a missing or unsafe one: a task that fails every weekday is

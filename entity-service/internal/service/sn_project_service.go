@@ -830,12 +830,15 @@ func validateProjectDateRange(name, from, to string) error {
 
 // rejectPostgresOnlyProjectSearch rejects, rather than silently ignores, the
 // project search filters and sort fields only the Postgres data source
-// supports: closureStates, regions, onboardingOwnerIds, onboardingOwnerEmails,
+// supports: closureStates, suspensionProcessOverridden, regions, onboardingOwnerIds, onboardingOwnerEmails,
 // onboardingOwnerTeamIds, the onboarding date ranges and every sortBy but
 // endDate.
 func rejectPostgresOnlyProjectSearch(req domain.SearchProjectsRequest) error {
 	if len(req.ClosureStates) > 0 {
 		return &apierror.ValidationError{Msg: errProjectSearchUnsupported("closureStates")}
+	}
+	if req.SuspensionProcessOverridden != nil {
+		return &apierror.ValidationError{Msg: errProjectSearchUnsupported("suspensionProcessOverridden")}
 	}
 	if len(req.Regions) > 0 {
 		return &apierror.ValidationError{Msg: errProjectSearchUnsupported("regions")}

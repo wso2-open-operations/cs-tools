@@ -1838,6 +1838,12 @@ type SearchProjectsRequest struct {
 	// on the legacy data source. A project with no recorded closure state
 	// matches none.
 	ClosureStates []string `json:"closureStates,omitempty"`
+	// SuspensionProcessOverridden keeps only projects whose
+	// SuspensionProcessOverridden flag equals this value: true for projects the
+	// automatic Account Closure Process must skip, false for the rest. Nil (field
+	// absent) applies no filter. Postgres data sources only; rejected on the
+	// legacy data source.
+	SuspensionProcessOverridden *bool `json:"suspensionProcessOverridden,omitempty"`
 	// The *From/*To fields below filter on the project's onboarding dates, as
 	// inclusive yyyy-MM-dd bounds; a project with no such date never matches a
 	// bound, and From must not be after To. Postgres data sources only;
