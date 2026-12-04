@@ -552,21 +552,13 @@ Tests: `alert_consumer_test.go` (decide before complete, retries, redelivery, de
 `config/alerting_test.go`, and against real Postgres (skipped without `ENTITY_TEST_DATABASE_URL`; run as a role
 without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go`.
 
-**End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` (repo root; needs the base stack's `postgres` and
-`kafka` running). It builds this service, copies `csm_platform` to a throwaway `csm_alert_e2e` with the alert
-migrations, starts LocalStack SQS and the Azure Service Bus emulator (`alert-e2e.compose.yml`; the emulator and its SQL
-Edge start with `ACCEPT_EULA=Y`), runs the build as `alert-entity-service` with short windows, and runs
-`internal/server/alert_e2e_harness_test.go` (`TestServeAlertE2EHarness`, skipped unless `ALERT_E2E=1`): in `v2` E1
-every source on both clouds and tiers (raw body byte for byte, one incident each), E2 duplicates and a resolve with a
-work note each and three unreadable messages dead-lettered, E3 the related incident window, E4 a 440-alert storm
-(priority p95 under 5 s);
-then in `hybrid` E11 (stored, nothing linked, no incident or note; the script checks the logged shadow decisions).
-Every message carries a `delivery_id`, and every check is SQL against the alert, incident and comment tables or a
-look at the queues. It sends the
-samples in `internal/alertsource/testdata/samples` (one per source, `e2e-svc` replaced per message), which
-`samples_test.go` keeps valid in the ordinary test run. `ALERT_E2E_KEEP=1` leaves everything up; `alert-e2e.sh down`
-removes it. Not covered yet: a crash between commit and publish, a crash mid-decision, a database outage, two
-replicas, graceful shutdown mid-burst (plan E6-E10, E12).
+**End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
+`internal/server/alert_e2e_harness_test.go` (S1-S12, narrated step by step): locally (`postgres` from the base stack,
+LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as `alert-entity-service`), in CI (`ci`, the
+"SRE Alerts v2 End to End" workflow, on demand, with a database built from every migration) or against the dev
+environment (`dev`, its own queues and database, safe scenarios only, after `ALERT_E2E_DEV_CONFIRM=yes`). Scenarios,
+settings and what is not covered: `docs/specs/sre-alerts-v2-e2e.md`. A new behaviour of the pipeline gets a scenario
+there.
 
 ## Service request events (`sr.*`)
 
