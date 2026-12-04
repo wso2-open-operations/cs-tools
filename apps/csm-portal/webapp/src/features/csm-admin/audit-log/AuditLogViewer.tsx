@@ -31,12 +31,13 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
-import { useState, type JSX, type KeyboardEvent } from "react";
+import { useMemo, useState, type ChangeEvent, type JSX, type KeyboardEvent } from "react";
 import type { BeAuditLogEntry } from "@api/backend/types";
 import { formatBackendTimestampForDisplay, formatDateOnly, parseDateOnly } from "@utils/dateTime";
 import AuditEntryDialog from "@features/csm-admin/audit-log/AuditEntryDialog";
@@ -50,7 +51,7 @@ import {
   type AuditActionFilter,
   type AuditFilterState,
 } from "@features/csm-admin/audit-log/auditLogFormat";
-import { useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
+import { useGetAuditTableColumns, useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
 
 const { DesktopDatePicker: DatePicker, LocalizationProvider } = DatePickers;
 
@@ -105,6 +106,15 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
   const [selected, setSelected] = useState<BeAuditLogEntry | null>(null);
 
   const page = cursors.length - 1;
+
+  // Once the table typed is one the schema has, its columns are offered as the field.
+  const knownTable = tableNames.includes(draft.tableName.trim()) ? draft.tableName.trim() : null;
+  const columns = useGetAuditTableColumns(knownTable);
+  const fieldOptions = useMemo(
+    // A whole-row delete is logged as `__row__`. Binary columns are never logged.
+    () => (knownTable ? ["__row__", ...(columns.data ?? []).filter((c) => !c.isBinary).map((c) => c.columnName)] : []),
+    [knownTable, columns.data],
+  );
   const query = useSearchAuditLog(buildAuditSearchRequest(applied, pageSize, cursors[page]));
 
   // Recomputed every render (not memoized): a `useMemo(..., [])` would freeze
@@ -167,18 +177,27 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
           value={draft.recordId}
           onChange={(event) => change("recordId", event.target.value)}
         />
-        <TextField
+        <Autocomplete
+          freeSolo
           size="small"
-          label="Field"
-          sx={{ width: 180 }}
-          value={draft.fieldName}
-          onChange={(event) => change("fieldName", event.target.value)}
+          sx={{ width: 200 }}
+          options={fieldOptions}
+          loading={columns.isLoading}
+          inputValue={draft.fieldName}
+          onInputChange={(_, value) => change("fieldName", value)}
+          renderInput={(params) => (
+            <TextField {...params} label="Field" helperText={knownTable ? undefined : "Pick a table to list its fields"} />
+          )}
         />
         <FormControl size="small" sx={{ width: 140 }}>
-          <InputLabel id="audit-action-label">Action</InputLabel>
+          <InputLabel id="audit-action-label" shrink>
+            Action
+          </InputLabel>
           <Select
             labelId="audit-action-label"
             label="Action"
+            displayEmpty
+            notched
             value={draft.action}
             onChange={(event) => change("action", event.target.value as AuditActionFilter)}
           >
@@ -326,50 +345,29 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
             </TableBody>
           </Table>
         </TableContainer>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            gap: 2,
-            px: 2,
-            py: 1,
-            borderTop: 1,
-            borderColor: "divider",
+        <TablePagination
+          component="div"
+          // The log has no total, so only the rows on this page are counted; Next is
+          // on while the server gave a cursor.
+          count={-1}
+          page={page}
+          onPageChange={(_, next) => {
+            if (next === 0) setCursors([""]);
+            else if (next > page) setCursors((current) => [...current, nextCursor]);
+            else setCursors((current) => current.slice(0, next + 1));
           }}
-        >
-          <FormControl size="small" sx={{ minWidth: 120 }}>
-            <InputLabel id="audit-page-size-label">Rows per page</InputLabel>
-            <Select
-              labelId="audit-page-size-label"
-              label="Rows per page"
-              value={pageSize}
-              onChange={(event) => {
-                setPageSize(Number(event.target.value));
-                setCursors([""]);
-              }}
-            >
-              {PAGE_SIZES.map((size) => (
-                <MenuItem key={size} value={size}>
-                  {size}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <Typography variant="body2" color="text.secondary">
-            Page {page + 1}
-          </Typography>
-          <Button size="small" onClick={() => setCursors((current) => current.slice(0, -1))} disabled={page === 0}>
-            Newer
-          </Button>
-          <Button
-            size="small"
-            onClick={() => setCursors((current) => [...current, nextCursor])}
-            disabled={nextCursor === "" || query.isFetching}
-          >
-            Older
-          </Button>
-        </Box>
+          rowsPerPage={pageSize}
+          onRowsPerPageChange={(event: ChangeEvent<HTMLInputElement>) => {
+            setPageSize(parseInt(event.target.value, 10));
+            setCursors([""]);
+          }}
+          rowsPerPageOptions={PAGE_SIZES}
+          labelDisplayedRows={() =>
+            entries.length === 0 ? "0" : `${page * pageSize + 1}\u2013${page * pageSize + entries.length}`
+          }
+          slotProps={{ actions: { nextButton: { disabled: nextCursor === "" || query.isFetching } } }}
+          showFirstButton
+        />
       </Box>
 
       {selected && <AuditEntryDialog entry={selected} onClose={() => setSelected(null)} />}
