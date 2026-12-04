@@ -42,8 +42,15 @@ const NONE = {
   canViewCustomerHealth: false,
   showCustomerHealthUnderCustomers: false,
   canViewUsageMetrics: false,
-  // These three are explicit allow-lists (false by default, true only for a
-  // qualifying role) -- see each flag's own doc comment.
+  // NONE represents "no roles at all" everywhere it's used directly, and a
+  // caller with no roles can't reach the portal to begin with -- but every
+  // single-role test below spreads NONE then overrides just its own role's
+  // flags, so this must default true (role set is NOT exactly {viewer}) for
+  // every one of those single-other-role cases to stay correct unchanged.
+  canViewStaffSections: true,
+  // Unlike canViewStaffSections, these three are explicit allow-lists (false
+  // by default, true only for a qualifying role) -- see each flag's own doc
+  // comment.
   canViewTeamSchedule: false,
   canViewSettings: false,
   canViewSettingsSection: false,
@@ -78,6 +85,9 @@ describe("getPortalAccess", () => {
       // A viewer who is not also a CS engineer/admin finds Customer Health
       // under Customers in the sidebar.
       showCustomerHealthUnderCustomers: true,
+      // A viewer-only role set (exactly {viewer}) is the one case this flag
+      // is false for -- see the dedicated canViewStaffSections describe block.
+      canViewStaffSections: false,
     });
   });
 
@@ -167,6 +177,8 @@ describe("getPortalAccess", () => {
       // CS engineers and admins keep the top-level Customer Health entry.
       showCustomerHealthUnderCustomers: false,
       canViewUsageMetrics: true,
+      // Role set is {cs_engineer}/{admin}, not exactly {viewer}.
+      canViewStaffSections: true,
       // Both are full access -- qualify for all three allow-list flags too.
       canViewTeamSchedule: true,
       canViewSettings: true,
@@ -715,9 +727,40 @@ describe("getPortalAccess", () => {
     });
   });
 
+  describe("canViewStaffSections", () => {
+    it("is false only when the role set is exactly {viewer}", () => {
+      expect(getPortalAccess(["viewer"]).canViewStaffSections).toBe(false);
+    });
+
+    it("stays true for a viewer who also holds any other role", () => {
+      expect(getPortalAccess(["viewer", "cs_engineer"]).canViewStaffSections).toBe(true);
+      expect(getPortalAccess(["viewer", "escalator"]).canViewStaffSections).toBe(true);
+      expect(getPortalAccess(["viewer", "attachment_downloader"]).canViewStaffSections).toBe(true);
+    });
+
+    it("is true for every non-viewer role on its own", () => {
+      for (const role of [
+        "cs_engineer",
+        "admin",
+        "escalator",
+        "attachment_downloader",
+        "usage_metrics_viewer",
+        "timecard_approver",
+        "dashboard_designer",
+      ]) {
+        expect(getPortalAccess([role]).canViewStaffSections).toBe(true);
+      }
+    });
+
+    it("is true when no roles are held at all (nothing to specifically hide it from)", () => {
+      expect(getPortalAccess(undefined).canViewStaffSections).toBe(true);
+      expect(getPortalAccess([]).canViewStaffSections).toBe(true);
+    });
+  });
+
   // An explicit allow-list, independent of viewer -- reported live: a viewer
-  // who also held attachment_downloader was not exactly {viewer}, so an older
-  // exactly-{viewer} check let Team Schedule through for them too.
+  // who also held attachment_downloader was not exactly {viewer}, so the old
+  // canViewStaffSections check let Team Schedule through for them too.
   describe("canViewTeamSchedule", () => {
     it("cs_engineer, admin and comment_updater each hold it on their own", () => {
       expect(getPortalAccess(["cs_engineer"]).canViewTeamSchedule).toBe(true);

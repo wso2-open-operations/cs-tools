@@ -59,8 +59,9 @@ describe("top-level nav order", () => {
     below("allocations", "announcements");
   });
 
-  it("puts Customers directly below Security Center", () => {
+  it("puts Customers directly below Security Center, and Knowledge directly below Customers", () => {
     below("security-center", "customers");
+    below("customers", "kb-articles");
   });
 
   it("puts Team Schedule directly below Time cards", () => {
@@ -81,6 +82,7 @@ describe("top-level nav order", () => {
       "announcements",
       "security-center",
       "customers",
+      "kb-articles",
       "plg",
       "updates",
       "time-cards",

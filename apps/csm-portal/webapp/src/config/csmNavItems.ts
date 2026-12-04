@@ -21,6 +21,7 @@ import {
   Award,
   BarChart3,
   Briefcase,
+  BookOpen,
   Bug,
   Building,
   Building2,
@@ -316,6 +317,36 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         shortcutTo: "customer-health",
         requires: "showCustomerHealthUnderCustomers",
         icon: HeartPulse,
+      },
+    ],
+  },
+  {
+    id: "kb-articles",
+    label: "Knowledge",
+    href: "/knowledge",
+    // Staff-only -- see canViewStaffSections's own doc comment.
+    requires: "canViewStaffSections",
+    icon: BookOpen,
+    children: [
+      {
+        id: "kb-articles.all",
+        label: "All",
+        href: "/knowledge/all",
+      },
+      {
+        id: "kb-articles.to-review",
+        label: "To Review",
+        href: "/knowledge/to-review",
+      },
+      {
+        id: "kb-articles.my",
+        label: "My",
+        href: "/knowledge/my-articles",
+      },
+      {
+        id: "kb-articles.admin",
+        label: "Admin",
+        href: "/knowledge/admin",
       },
     ],
   },

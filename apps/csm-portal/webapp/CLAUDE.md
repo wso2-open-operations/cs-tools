@@ -225,7 +225,7 @@ fixes the page.
 
 `useSectionTabs.ts`'s shared `tabsFor` helper used to call `visibleNavChildren(section)`/`featureState(node.id)`
 with **no `access` and no Feature Preview overrides at all** — not even for `useRouteTabs`, the flavour behind
-every route-backed tab strip (Customers, Settings, Dashboards). A `requires`-gated tab (e.g.
+every route-backed tab strip (Customers, Settings, Dashboards, Knowledge). A `requires`-gated tab (e.g.
 `dashboard.my`, `requires: "canWrite"`) was therefore dropped from `allTabs.tabs` purely on the deployment's
 `CSM_PORTAL_FEATURE_OVERRIDES` state, before any capability check or admin preview promotion ever ran — so
 marking a tab `"hidden"` to preview it later (the intended Feature Preview workflow) silently never worked:
@@ -282,7 +282,7 @@ A handful of features from that old app have no equivalent on the shared side an
 page conventions, but still calling the exact same backend routes they always did (`/customer-health/*`,
 `/usage-metrics/*`, the Time-log report endpoint — all still gated backend-side by
 `PermViewCustomerHealth`/`PermViewerAccess`/`PermUsageMetricsViewer`, see `apps/csm-portal/backend`'s
-own `CLAUDE.md`): `csm-customer-health`, `csm-usage-metrics`, `csm-reports`. Three gating flags on
+own `CLAUDE.md`): `csm-customer-health`, `csm-usage-metrics`, `csm-reports`. Four gating flags on
 `usePortalAccess()` (`portalAccess.ts`) control who sees what in this merged app, and are NOT
 interchangeable:
 
@@ -307,6 +307,11 @@ interchangeable:
 - **`canViewUsageMetrics`** — the other deliberate exception: `cs_engineer`/`admin`/`usage_metrics_viewer`.
   A plain `viewer` with none of those does NOT get this (reported live, correcting an earlier pass that
   granted it to every `viewer`) — don't conflate it with `isSplAudience`.
+- **`canViewStaffSections`** — false only when a caller's role set is *exactly* `{viewer}` (no other
+  role at all). Gates Team Schedule, Knowledge, Settings, and the Chats sub-tab inside a project's Work
+  Items tab (which itself relabels to "Cases" for such a caller, since there's only one sub-tab left).
+  A `viewer` who also holds any other role is unaffected by this flag — it targets the narrower
+  "viewer-only, nothing else" audience, not "holds viewer" in general.
 
 Every new section/control these flags gate must default to visible for anyone who isn't newly excluded
 — the standing constraint on this whole consolidation is that admin/cs_engineer's existing pages stay

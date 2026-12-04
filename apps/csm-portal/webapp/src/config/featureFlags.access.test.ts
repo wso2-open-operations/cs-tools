@@ -43,8 +43,9 @@ describe("feature visibility by portal access", () => {
     expect(visibleNavSections(csEngineer).map((s) => s.id)).toContain("operations");
   });
 
-  // A plain `viewer` role holds neither of the full-access roles, so Settings
-  // is hidden here. PLG is offered, but only its
+  // A plain `viewer` role set is exactly {viewer}, so this also exercises
+  // canViewStaffSections's one false case (see that flag's own doc comment)
+  // -- Knowledge and Settings are hidden here. PLG is offered, but only its
   // Overview tab (see the PLG describe block below). Team Schedule is hidden too,
   // via the separate canViewTeamSchedule allow-list (cs_engineer/admin/
   // comment_updater), which a plain viewer holds none of. Usage Metrics is
@@ -59,13 +60,14 @@ describe("feature visibility by portal access", () => {
   // (by 1, then by 3 more) every time an unrelated section was added to the
   // nav tree without this test being updated alongside it -- exactly the
   // kind of break a plain content comparison can't hide.
-  it("hides Operations, Security Center, Time cards, Team Schedule, Usage Metrics and Settings from a view-only role, and keeps the other sections", () => {
+  it("hides Operations, Security Center, Time cards, Team Schedule, Knowledge, Usage Metrics and Settings from a view-only role, and keeps the other sections", () => {
     const ids = visibleNavSections(viewer).map((s) => s.id);
     for (const hidden of [
       "operations",
       "security-center",
       "time-cards",
       "team-schedule",
+      "kb-articles",
       "usage-metrics",
       "admin",
     ]) {
@@ -222,10 +224,11 @@ describe("feature visibility by portal access", () => {
     expect(featureStateForPath("/security-center/vulnerabilities", viewer)).toBe("hidden");
   });
 
-  // canViewSettings is a dedicated allow-list: a caller holding viewer plus one
-  // unrelated role used to still reach Settings under an exactly-{viewer} check
-  // -- reported as too wide for a section that holds user/role/group/team
-  // administration.
+  // canViewSettings is a dedicated, narrower allow-list than canViewStaffSections
+  // (which also gates Settings' nav entry but is shared with Knowledge): a caller
+  // holding viewer plus one unrelated role is not caught by canViewStaffSections'
+  // exactly-{viewer} check, so it used to still reach Settings -- reported as too
+  // wide for a section that holds user/role/group/team administration.
   it("hides Settings for every role but cs_engineer/admin, even combined with an unrelated role", () => {
     const admin = navNodeById("admin");
     expect(admin).toBeDefined();
