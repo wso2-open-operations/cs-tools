@@ -166,7 +166,7 @@ func TestWso2CloudRequestHandler_RaiseNeedsARegionHere(t *testing.T) {
 	fake := &fakeWso2CloudRequestClient{}
 	w := httptest.NewRecorder()
 	NewWso2CloudRequestHandler(fake, nil).WithSubscriptions(nil, []string{"us"}).CreateRequest(w, wcrRequest(http.MethodPost,
-		`{"type":"raise_ai_credit_limit","targetId":"org-1","targetLabel":"org-1","region":"eu","creditLimit":40000}`, testCsEngineerUser))
+		`{"type":"raise_ai_credit_limit","targetId":"org-1","region":"eu","creditLimit":40000}`, testCsEngineerUser))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "EU region is not available") || len(fake.calls) != 0 {
 		t.Fatalf("status %d, body %s, calls %+v", w.Code, w.Body, fake.calls)
 	}

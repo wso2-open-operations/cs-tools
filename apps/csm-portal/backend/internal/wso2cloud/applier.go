@@ -44,9 +44,9 @@ type Request struct {
 	// unlock_user, disable_user, enable_user or delete_user.
 	Type string `json:"type"`
 	// TargetID is the organization's UUID or the user's SCIM id in WSO2 Cloud.
-	TargetID    string  `json:"targetId"`
-	TargetLabel string  `json:"targetLabel"`
-	Reason      *string `json:"reason"`
+	// Its handle or email is not stored: read it from the Directory.
+	TargetID string  `json:"targetId"`
+	Reason   *string `json:"reason"`
 	// The upgrade fields: the subscription (one product of the organization)
 	// moved to an Enterprise plan billed by wire transfer. Nil for every
 	// other type.
@@ -120,6 +120,8 @@ type Connection struct {
 	Applier       Applier
 	Subscriptions SubscriptionLister
 	AICredits     AICreditsReader
+	// Directory reads organizations' handles and users' emails, never stored.
+	Directory Directory
 	// Regions are the WSO2 Cloud regions this deployment can reach; none when
 	// it is not connected.
 	Regions []string
@@ -144,33 +146,41 @@ const (
 // _CLIENT_SECRET (_SCOPES and _TOKEN_RESOURCE are optional). A region that
 // sets no client id or secret of its own uses CLOUD_API_CLIENT_ID and
 // CLOUD_API_CLIENT_SECRET, the CSM_PORTAL app the backend already holds for the
-// Directory API. Any other mode, or billing_api with a setting
+// Directory API. Each region's Directory API (org handles, user emails) is
+// WSO2_CLOUD_<REGION>_DIRECTORY_BASE_URL, else CLOUD_API_BASE_URL when there is
+// one region; a region with neither shows ids only. Any other mode, or billing_api with a setting
 // missing, is an error, so a typo fails startup instead of quietly refusing
 // (or allowing) approvals.
 func FromEnv(getenv func(string) string) (Connection, error) {
 	switch mode := strings.TrimSpace(getenv("WSO2_CLOUD_APPLY_MODE")); mode {
 	case ModeNotConnected:
-		return Connection{Applier: NotConnected{}, Subscriptions: notConnectedSubscriptions{}, AICredits: notConnectedAICredits{}, Mode: mode}, nil
+		return Connection{Applier: NotConnected{}, Subscriptions: notConnectedSubscriptions{}, AICredits: notConnectedAICredits{}, Directory: notConnectedDirectory{}, Mode: mode}, nil
 	case ModeDryRun:
-		return Connection{Applier: DryRun{}, Subscriptions: dryRunSubscriptions{}, AICredits: dryRunAICredits{}, Regions: slices.Clone(KnownRegions), Mode: mode}, nil
+		return Connection{Applier: DryRun{}, Subscriptions: dryRunSubscriptions{}, AICredits: dryRunAICredits{}, Directory: dryRunDirectory{}, Regions: slices.Clone(KnownRegions), Mode: mode}, nil
 	case ModeBillingAPI:
 		regions, err := parseRegions(getenv("WSO2_CLOUD_REGIONS"))
 		if err != nil {
 			return Connection{}, err
 		}
 		billing := regionalBilling{regions: regions, clients: map[string]*BillingClient{}}
+		configs := map[string]BillingConfig{}
 		for _, region := range regions {
 			cfg, err := regionBillingConfig(getenv, region)
 			if err != nil {
 				return Connection{}, err
 			}
+			configs[region] = cfg
 			client, err := NewBillingClient(cfg)
 			if err != nil {
 				return Connection{}, fmt.Errorf("WSO2_CLOUD_%s_*: %w", strings.ToUpper(region), err)
 			}
 			billing.clients[region] = client
 		}
-		return Connection{Applier: billing, Subscriptions: billing, AICredits: billing, Regions: regions, Mode: mode}, nil
+		directory, err := buildDirectory(getenv, regions, configs)
+		if err != nil {
+			return Connection{}, err
+		}
+		return Connection{Applier: billing, Subscriptions: billing, AICredits: billing, Directory: directory, Regions: regions, Mode: mode}, nil
 	default:
 		return Connection{}, fmt.Errorf("unknown WSO2_CLOUD_APPLY_MODE %q: leave it empty, or set it to %s or %s", mode, ModeDryRun, ModeBillingAPI)
 	}

@@ -18,6 +18,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,7 +31,43 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/wso2cloud"
 )
 
-const wcrID = "11111111-2222-3333-4444-555555555555"
+const (
+	wcrID    = "11111111-2222-3333-4444-555555555555"
+	wcrOrgID = "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e"
+)
+
+// fakeDirectory answers every organization with handle (or err) and records
+// the region and id it was asked for.
+type fakeDirectory struct {
+	handle, email string
+	err           error
+	asked         []string
+}
+
+func (d *fakeDirectory) Organization(_ context.Context, region, orgID string) (wso2cloud.DirectoryOrg, error) {
+	d.asked = append(d.asked, region+"/"+orgID)
+	if d.err != nil {
+		return wso2cloud.DirectoryOrg{}, d.err
+	}
+	return wso2cloud.DirectoryOrg{ID: orgID, Name: "Acme", Handle: d.handle, Region: "eu"}, nil
+}
+
+func (d *fakeDirectory) User(_ context.Context, region, userID string) (wso2cloud.DirectoryUser, error) {
+	d.asked = append(d.asked, region+"/"+userID)
+	if d.err != nil {
+		return wso2cloud.DirectoryUser{}, d.err
+	}
+	return wso2cloud.DirectoryUser{ID: userID, Email: d.email, Region: "us"}, nil
+}
+
+func (f *fakeWso2CloudRequestClient) bodyOf(method, path string) string {
+	for _, c := range f.calls {
+		if c.method == method && c.path == path {
+			return c.body
+		}
+	}
+	return ""
+}
 
 type wcrCall struct{ method, path, body string }
 
@@ -137,7 +174,7 @@ func (f *fakeSubscriptions) ListSubscriptions(ctx context.Context, region, orgID
 }
 
 func pendingWcr(requestedBy string) string {
-	return `{"id":"` + wcrID + `","number":"WCR0000001","type":"lock_user","targetId":"scim-1","targetLabel":"jane@acme.com","status":"pending","requestedBy":"` + requestedBy + `"}`
+	return `{"id":"` + wcrID + `","number":"WCR0000001","type":"lock_user","targetId":"scim-1","status":"pending","requestedBy":"` + requestedBy + `"}`
 }
 
 func wcrRequest(method, body string, user *middleware.UserInfo) *http.Request {
@@ -574,7 +611,7 @@ func TestWso2CloudRequestHandler_ListPlans(t *testing.T) {
 }
 
 func customerUpgradeWcr(requestedBy string) string {
-	return `{"id":"` + wcrID + `","number":"WCR0000002","type":"upgrade_organization","targetId":"org-1","targetLabel":"acme",` +
+	return `{"id":"` + wcrID + `","number":"WCR0000002","type":"upgrade_organization","targetId":"` + wcrOrgID + `","region":"eu",` +
 		`"subscriptionId":"sub-1","planCode":"enterprise","upgradeKind":"customer","status":"pending","requestedBy":"` + requestedBy + `"}`
 }
 
@@ -597,10 +634,15 @@ func TestWso2CloudRequestHandler_ResolveCustomerUpgrade(t *testing.T) {
 	t.Run("checked, applied, recorded, then linked", func(t *testing.T) {
 		fake := &fakeWso2CloudRequestClient{stored: customerUpgradeWcr("engineer@wso2.com"), byPath: active}
 		applier := &fakeApplier{}
+		dir := &fakeDirectory{handle: "acme"}
 		w := httptest.NewRecorder()
-		NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
+		NewWso2CloudRequestHandler(fake, applier).WithDirectory(dir).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
 		if w.Code != http.StatusOK || len(applier.applied) != 1 {
 			t.Fatalf("status %d, applied %d: %s", w.Code, len(applier.applied), w.Body)
+		}
+		// The handle is read from WSO2 Cloud's directory in the request's region, never stored.
+		if got := fake.bodyOf(http.MethodPut, base+"/salesforce-link"); got != `{"handle":"acme"}` || fmt.Sprint(dir.asked) != "[eu/"+wcrOrgID+"]" {
+			t.Fatalf("link body %s, asked %v", got, dir.asked)
 		}
 		var order []string
 		for _, c := range fake.calls {
@@ -664,12 +706,27 @@ func TestWso2CloudRequestHandler_ResolveCustomerUpgrade(t *testing.T) {
 }
 
 func TestWso2CloudRequestHandler_SalesforceRoutes(t *testing.T) {
-	t.Run("retry link forwards a PUT", func(t *testing.T) {
-		fake := &fakeWso2CloudRequestClient{}
+	t.Run("retry link reads the request, then sends the org's handle", func(t *testing.T) {
+		fake := &fakeWso2CloudRequestClient{stored: customerUpgradeWcr("engineer@wso2.com")}
 		w := httptest.NewRecorder()
-		NewWso2CloudRequestHandler(fake, nil).LinkSalesforce(w, wcrRequest(http.MethodPut, "", wcrApprover))
-		if w.Code != http.StatusOK || !fake.calledPath(http.MethodPut, "/wso2-cloud-requests/"+wcrID+"/salesforce-link") {
+		NewWso2CloudRequestHandler(fake, nil).WithDirectory(&fakeDirectory{handle: "acme"}).LinkSalesforce(w, wcrRequest(http.MethodPut, "", wcrApprover))
+		path := "/wso2-cloud-requests/" + wcrID + "/salesforce-link"
+		if w.Code != http.StatusOK || !fake.calledPath(http.MethodGet, "/wso2-cloud-requests/"+wcrID) || fake.bodyOf(http.MethodPut, path) != `{"handle":"acme"}` {
 			t.Fatalf("status %d, calls %+v", w.Code, fake.calls)
+		}
+	})
+	t.Run("a handle that cannot be read is sent blank, so the link is recorded as failed", func(t *testing.T) {
+		for name, dir := range map[string]wso2cloud.Directory{"lookup fails": &fakeDirectory{err: wso2cloud.ErrDirectoryBusy}, "no directory": nil} {
+			fake := &fakeWso2CloudRequestClient{stored: customerUpgradeWcr("engineer@wso2.com")}
+			w := httptest.NewRecorder()
+			h := NewWso2CloudRequestHandler(fake, nil)
+			if dir != nil {
+				h = h.WithDirectory(dir)
+			}
+			h.LinkSalesforce(w, wcrRequest(http.MethodPut, "", wcrApprover))
+			if w.Code != http.StatusOK || fake.bodyOf(http.MethodPut, "/wso2-cloud-requests/"+wcrID+"/salesforce-link") != `{"handle":""}` {
+				t.Fatalf("%s: status %d, calls %+v", name, w.Code, fake.calls)
+			}
 		}
 	})
 	t.Run("organization status, lower-cased", func(t *testing.T) {
@@ -806,4 +863,55 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 			t.Fatalf("internal: status %d", w.Code)
 		}
 	})
+}
+
+func TestWso2CloudRequestHandler_DirectoryLookups(t *testing.T) {
+	org := func(h *Wso2CloudRequestHandler, id, query string) *httptest.ResponseRecorder {
+		r := wcrRequest(http.MethodGet, "", testCsEngineerUser)
+		r.URL.RawQuery = query
+		r.SetPathValue("orgId", id)
+		w := httptest.NewRecorder()
+		h.GetOrganization(w, r)
+		return w
+	}
+	t.Run("answers the org's name and handle, uncached, id lower-cased", func(t *testing.T) {
+		dir := &fakeDirectory{handle: "acme"}
+		w := org(NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil).WithDirectory(dir), strings.ToUpper(wcrOrgID), "region=eu")
+		var got wso2cloud.DirectoryOrg
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		if w.Code != http.StatusOK || got.Handle != "acme" || w.Header().Get("Cache-Control") != "no-store" || fmt.Sprint(dir.asked) != "[eu/"+wcrOrgID+"]" {
+			t.Fatalf("status %d body %s asked %v", w.Code, w.Body, dir.asked)
+		}
+	})
+	t.Run("the user's email", func(t *testing.T) {
+		r := wcrRequest(http.MethodGet, "", testCsEngineerUser)
+		r.SetPathValue("userId", wcrOrgID)
+		w := httptest.NewRecorder()
+		NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil).WithDirectory(&fakeDirectory{email: "jane@acme.com"}).GetUser(w, r)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"email":"jane@acme.com"`) {
+			t.Fatalf("status %d body %s", w.Code, w.Body)
+		}
+	})
+	cases := map[string]struct {
+		dir  wso2cloud.Directory
+		id   string
+		want int
+	}{
+		"not a UUID":     {&fakeDirectory{}, "acme", http.StatusBadRequest},
+		"no directory":   {nil, wcrOrgID, http.StatusServiceUnavailable},
+		"not connected":  {&fakeDirectory{err: wso2cloud.ErrDirectoryNotConnected}, wcrOrgID, http.StatusServiceUnavailable},
+		"not found":      {&fakeDirectory{err: wso2cloud.ErrDirectoryNotFound}, wcrOrgID, http.StatusNotFound},
+		"busy":           {&fakeDirectory{err: wso2cloud.ErrDirectoryBusy}, wcrOrgID, http.StatusServiceUnavailable},
+		"unknown region": {&fakeDirectory{err: &wso2cloud.RegionError{Region: "ap", Regions: []string{"us"}}}, wcrOrgID, http.StatusBadRequest},
+		"fails":          {&fakeDirectory{err: errors.New("boom")}, wcrOrgID, http.StatusBadGateway},
+	}
+	for name, c := range cases {
+		h := NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil)
+		if c.dir != nil {
+			h = h.WithDirectory(c.dir)
+		}
+		if w := org(h, c.id, ""); w.Code != c.want {
+			t.Errorf("%s: status %d, want %d", name, w.Code, c.want)
+		}
+	}
 }

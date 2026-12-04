@@ -17668,8 +17668,11 @@ paths:
       operationId: linkWso2CloudRequestSalesforce
       description: >
         For a customer upgrade whose Salesforce link failed when it was approved.
-        The entity service creates or updates the organization's Salesforce
-        record under the request's account and answers with the request:
+        The backend reads the organization's handle from WSO2 Cloud's Directory
+        API first (requests do not store it; a handle that cannot be read is a
+        failed link again). The entity service creates or updates the
+        organization's Salesforce record under the request's account and answers
+        with the request:
         salesforceLinkStatus linked, or failed with salesforceLinkError. Safe to
         repeat. 400 when the request is not a customer upgrade, 409 when it is
         not approved, or when WSO2 Cloud is in dry-run mode here (nothing is
@@ -18080,6 +18083,148 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "503":
           description: WSO2 Cloud is not connected, or its billing could not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/{orgId}:
+    get:
+      summary: An organization's name and handle in WSO2 Cloud.
+      operationId: getWso2CloudOrganization
+      description: >
+        Read from WSO2 Cloud's Directory API each time and sent with
+        Cache-Control no-store: the API's terms say not to store names,
+        handles or emails, so WSO2 Cloud requests keep only ids. Without a
+        region every region this deployment reaches is asked, US first.
+      parameters:
+        - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: region
+          in: query
+          required: false
+          description: The WSO2 Cloud region to ask (one of GET /wso2-cloud/regions).
+          schema: {type: string, enum: [us, eu]}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, handle, region]
+                properties:
+                  id: {type: string}
+                  name: {type: string}
+                  handle: {type: string}
+                  region: {type: string}
+        "400":
+          description: The id is not a UUID, or the region is not available here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No region asked knows this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud's directory could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The directory is not connected here, or is busy (rate limit).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/users/{userId}:
+    get:
+      summary: A WSO2 Cloud user's email.
+      operationId: getWso2CloudUser
+      description: >
+        Read from WSO2 Cloud's Directory API each time and sent with
+        Cache-Control no-store: the API's terms say not to store names,
+        handles or emails, so WSO2 Cloud requests keep only ids. Without a
+        region every region this deployment reaches is asked, US first.
+      parameters:
+        - {name: userId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: region
+          in: query
+          required: false
+          description: The WSO2 Cloud region to ask (one of GET /wso2-cloud/regions).
+          schema: {type: string, enum: [us, eu]}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, email, organizationId, region]
+                properties:
+                  id: {type: string}
+                  email: {type: string}
+                  organizationId: {type: string}
+                  region: {type: string}
+        "400":
+          description: The id is not a UUID, or the region is not available here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No region asked knows this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud's directory could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The directory is not connected here, or is busy (rate limit).
           content:
             application/json:
               schema:

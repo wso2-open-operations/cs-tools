@@ -973,7 +973,7 @@ func main() {
 	// request is pending and that nobody approves their own.
 	wso2CloudRequestHandler := handler.NewWso2CloudRequestHandler(customerEntityClient, wso2Cloud.Applier).
 		WithAccessGuard(accessGuard).WithSubscriptions(wso2Cloud.Subscriptions, wso2Cloud.Regions).WithPlans(wso2CloudPlans).
-		WithAICredits(wso2Cloud.AICredits)
+		WithAICredits(wso2Cloud.AICredits).WithDirectory(wso2Cloud.Directory)
 	route("POST /wso2-cloud-requests", handler.PermWrite, wso2CloudRequestHandler.CreateRequest)
 	route("POST /wso2-cloud-requests/search", handler.PermViewOperations, wso2CloudRequestHandler.SearchRequests)
 	route("GET /wso2-cloud-requests/{id}", handler.PermViewOperations, wso2CloudRequestHandler.GetRequest)
@@ -984,6 +984,10 @@ func main() {
 	// from WSO2 Cloud) and the configured Enterprise plans.
 	route("GET /wso2-cloud/organizations/{orgId}/subscriptions", handler.PermViewOperations, wso2CloudRequestHandler.ListSubscriptions)
 	route("GET /wso2-cloud/plans", handler.PermViewOperations, wso2CloudRequestHandler.ListPlans)
+	// Who a request's org or user is: read from WSO2 Cloud's Directory API each
+	// time, because its terms say not to store names, handles or emails.
+	route("GET /wso2-cloud/organizations/{orgId}", handler.PermViewOperations, wso2CloudRequestHandler.GetOrganization)
+	route("GET /wso2-cloud/users/{userId}", handler.PermViewOperations, wso2CloudRequestHandler.GetUser)
 	route("GET /wso2-cloud/regions", handler.PermViewOperations, wso2CloudRequestHandler.ListRegions)
 	route("GET /wso2-cloud/ai-credits", handler.PermViewOperations, wso2CloudRequestHandler.ListAICredits)
 	route("GET /wso2-cloud/ai-credits/stats", handler.PermViewOperations, wso2CloudRequestHandler.GetAICreditStats)

@@ -597,6 +597,7 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 | `GET /wso2-cloud/organizations/{orgId}/ai-credit-overrides` | `PermViewOperations` | one organization's AI credit overrides, active and ended, read only when a raise is requested (never per row of the list) |
 | `GET /wso2-cloud/regions` | `PermViewOperations` | the regions this deployment reaches (`WSO2_CLOUD_REGIONS`; dry_run: us and eu; not connected: none) |
 | `GET /wso2-cloud/plans` | `PermViewOperations` | `WSO2_CLOUD_ENTERPRISE_PLANS`, product to `[{code, label}]` |
+| `GET /wso2-cloud/organizations/{orgId}`, `GET /wso2-cloud/users/{userId}` | `PermViewOperations` | an org's name and handle, a user's email, from WSO2 Cloud's Directory API (`?region`; without it every region is asked, US first); `Cache-Control: no-store`; 404 when no region knows the id, 503 not connected or rate-limited |
 | `GET /wso2-cloud/organizations/{orgId}/salesforce` | `PermViewOperations` | the org's Salesforce record and account, from entity-service |
 | `GET /wso2-cloud/salesforce-accounts/{accountId}` | `PermViewOperations` | check an Account id before raising a customer upgrade; the id is validated here |
 | `PUT /wso2-cloud-requests/{id}/salesforce-link` | `PermApproveWso2CloudRequest` | retry a failed Salesforce link |
@@ -673,6 +674,16 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   billing resource (`resource=urn:wso2:cloud:billing`, an endpoint param; all of it is in `NewBillingClient`),
   cached until it expires. The client never logs the token or secret. The Admin API sits behind a VPN-only WAF,
   so each environment's outbound IPs must be allowed by WSO2 Cloud.
+- **Names are never stored; they are read from WSO2 Cloud's Directory API.** Its terms say not to store names,
+  handles or emails, so a request keeps only `targetId` (entity-service migration 0314 dropped `target_label`). The
+  webapp reads the org's handle or the user's email through the two directory routes above when it shows a request,
+  and the Salesforce link (after an approval, and its retry) reads the handle just before and sends it in the PUT's
+  body (`linkBody`); a handle that cannot be read is sent blank and entity-service records a failed link. Each region
+  has its own Directory API (`wso2cloud.Directory`, `directory.go`, reusing PLG's `cloudclient`):
+  `WSO2_CLOUD_<REGION>_DIRECTORY_BASE_URL`, else `CLOUD_API_BASE_URL` when there is one region; the token URL is
+  `_DIRECTORY_TOKEN_URL`, else `CLOUD_API_TOKEN_URL` with the shared base URL, else the region's billing token URL;
+  the client is the region's billing client. A region with none shows ids only (startup warns). `dry_run` answers
+  sample names. Nothing here caches what it reads.
 - **Every billing call names the person it is made for** (`X-Acting-User`, WSO2 Cloud's audit log): the handler
   puts the caller's identity provider user id (the token's `UserID`, never the email, which WSO2 Cloud refuses)
   in the context with `wso2cloud.WithActingUser`: the approver on an approval, the requester on a customer

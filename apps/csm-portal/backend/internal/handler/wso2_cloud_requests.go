@@ -48,6 +48,9 @@ const (
 	errMsgWso2CloudRefusedSuffix    = " The request stays pending."
 	errMsgWso2CloudUnknownPlan      = "planCode is not one of the Enterprise plans configured for this product."
 	errMsgWso2CloudSubscriptions    = "Failed to load the organization's subscriptions."
+	errMsgWso2CloudDirNotConnected  = "WSO2 Cloud's directory is not connected here, so names and emails cannot be shown."
+	errMsgWso2CloudDirBusy          = "WSO2 Cloud's directory is busy. Try again in a minute."
+	errMsgWso2CloudDirFailed        = "Failed to read this from WSO2 Cloud's directory."
 	errMsgWso2CloudSubsNotConnected = "WSO2 Cloud is not connected yet, so the organization's subscriptions cannot be loaded."
 	errMsgWso2CloudNoSubscription   = "The customer's Salesforce account no longer has an active subscription, so this upgrade cannot be approved. The request stays pending."
 	errMsgWso2CloudSalesforceCheck  = "Failed to check the customer's Salesforce subscription. The request stays pending."
@@ -110,6 +113,8 @@ type Wso2CloudRequestHandler struct {
 	applier       wso2cloud.Applier
 	subscriptions wso2cloud.SubscriptionLister
 	aiCredits     wso2cloud.AICreditsReader
+	// directory reads org handles and user emails, which are never stored.
+	directory wso2cloud.Directory
 	// regions are the WSO2 Cloud regions this deployment can reach.
 	regions []string
 	plans   wso2cloud.Plans
@@ -142,6 +147,14 @@ func regionMessage(err error, regions []string) string {
 			strings.ToUpper(unknown.Region), strings.ToUpper(strings.Join(regions, ", ")))
 	}
 	return errMsgWso2CloudRegionRequired
+}
+
+// WithDirectory lets the handler read org handles and user emails from WSO2
+// Cloud's Directory API. Without it, those routes answer 503 and a customer
+// upgrade's Salesforce link is recorded as failed (no handle).
+func (h *Wso2CloudRequestHandler) WithDirectory(d wso2cloud.Directory) *Wso2CloudRequestHandler {
+	h.directory = d
+	return h
 }
 
 // WithPlans sets the Enterprise plans an upgrade may ask for
@@ -413,7 +426,7 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if stored.isCustomerUpgrade() && !h.isDryRun() {
-		linked, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPut, path+"/salesforce-link", nil)
+		linked, err := h.entity.Wso2CloudRequestCall(r.Context(), http.MethodPut, path+"/salesforce-link", h.linkBody(r.Context(), stored))
 		if err != nil {
 			// The upgrade stands; the request reads approved with no link yet.
 			slog.ErrorContext(r.Context(), "wso2 cloud: approved, but the salesforce link call failed", "userID", callerID, "requestId", stored.ID, "err", err)
@@ -511,7 +524,86 @@ func (h *Wso2CloudRequestHandler) LinkSalesforce(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusConflict, errMsgWso2CloudDryRunNoLink)
 		return
 	}
-	h.forward(w, r, user.UserID, http.MethodPut, "/wso2-cloud-requests/"+id+"/salesforce-link", nil, http.StatusOK, "Failed to link the organization in Salesforce.")
+	const fallback = "Failed to link the organization in Salesforce."
+	path := "/wso2-cloud-requests/" + id
+	stored, ok := h.load(w, r, user.UserID, path, fallback)
+	if !ok {
+		return
+	}
+	h.forward(w, r, user.UserID, http.MethodPut, path+"/salesforce-link", h.linkBody(r.Context(), stored), http.StatusOK, fallback)
+}
+
+// linkBody is the Salesforce link's body: the org's handle, read from WSO2
+// Cloud's Directory just now (requests do not store it). When it cannot be
+// read the handle is left blank, and entity-service records a failed link
+// that can be retried.
+func (h *Wso2CloudRequestHandler) linkBody(ctx context.Context, stored storedWso2CloudRequest) []byte {
+	handle := ""
+	if h.directory != nil {
+		org, err := h.directory.Organization(ctx, derefStr(stored.Region), strings.ToLower(stored.TargetID))
+		if err != nil {
+			slog.WarnContext(ctx, "wso2 cloud: could not read the org's handle for the salesforce link", "requestId", stored.ID, "err", err)
+		} else {
+			handle = org.Handle
+		}
+	}
+	body, _ := json.Marshal(map[string]string{"handle": handle})
+	return body
+}
+
+// GetOrganization handles GET /wso2-cloud/organizations/{orgId}: the
+// organization's name and handle, read from WSO2 Cloud's Directory each time
+// (never stored). ?region= names the region; without it every region is asked.
+func (h *Wso2CloudRequestHandler) GetOrganization(w http.ResponseWriter, r *http.Request) {
+	h.directoryLookup(w, r, "orgId", func(ctx context.Context, region, id string) (any, error) {
+		return h.directory.Organization(ctx, region, id)
+	}, "This organization was not found in WSO2 Cloud.")
+}
+
+// GetUser handles GET /wso2-cloud/users/{userId}: the user's email, read from
+// WSO2 Cloud's Directory each time (never stored).
+func (h *Wso2CloudRequestHandler) GetUser(w http.ResponseWriter, r *http.Request) {
+	h.directoryLookup(w, r, "userId", func(ctx context.Context, region, id string) (any, error) {
+		return h.directory.User(ctx, region, id)
+	}, "This user was not found in WSO2 Cloud.")
+}
+
+func (h *Wso2CloudRequestHandler) directoryLookup(w http.ResponseWriter, r *http.Request, param string,
+	get func(ctx context.Context, region, id string) (any, error), notFound string) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id := r.PathValue(param)
+	if !uuidRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	if h.directory == nil {
+		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
+		return
+	}
+	region := strings.TrimSpace(r.URL.Query().Get("region"))
+	out, err := get(r.Context(), region, strings.ToLower(id))
+	var regionErr *wso2cloud.RegionError
+	switch {
+	case err == nil:
+		// Names and emails are looked up each time; nothing on the way keeps them.
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONValue(w, http.StatusOK, out)
+	case errors.As(err, &regionErr):
+		writeError(w, http.StatusBadRequest, regionMessage(err, h.regions))
+	case errors.Is(err, wso2cloud.ErrDirectoryNotFound):
+		writeError(w, http.StatusNotFound, notFound)
+	case errors.Is(err, wso2cloud.ErrDirectoryNotConnected):
+		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
+	case errors.Is(err, wso2cloud.ErrDirectoryBusy):
+		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirBusy)
+	default:
+		slog.ErrorContext(r.Context(), "wso2 cloud: directory lookup failed", "userID", user.UserID, param, id, "err", err)
+		writeError(w, http.StatusBadGateway, errMsgWso2CloudDirFailed)
+	}
 }
 
 // GetOrganizationSalesforce handles GET
