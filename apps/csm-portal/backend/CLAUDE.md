@@ -876,12 +876,15 @@ entity-service, which does not re-check the admin role: it trusts this backend's
 ## Audit log screen (`/audit-log/...`, Admin > Audit log)
 
 `AuditLogAdminHandler` proxies entity-service's audit log API for the admin screen: `POST /audit-log/search`, `GET /audit-log/tables`,
-`GET /audit-log/tables/{table}/columns`, `PUT` and `PATCH /audit-log/tables/{table}` (start auditing a table with its excluded and masked
-columns; stop it with a reason, or start it again). All five are `PermAdmin`, and entity-service accepts only this backend's client id
-acting for the signed-in person (the same trust as the de-escalators), so a table name is only checked for shape here. The log holds old and
-new values of every audited field, so responses are `Cache-Control: no-store`, nothing from a row is logged, and a refused change keeps
-entity-service's own reason (a column that does not exist, a missing reason) while a failure inside gets a fixed message. entity-service
-serves it only with `CSM_AUDIT_LOG_ENABLED=true`; without it every call is a 404.
+`GET /audit-log/tables/{table}/columns`, and the change requests: `POST` and `GET /audit-log/requests`, `POST /audit-log/requests/{id}/approve`,
+`.../reject` and `.../cancel`. All are `PermAdmin`, and entity-service accepts only this backend's client id acting for the signed-in person (the
+same trust as the de-escalators), so a table name or request id is only checked for shape here. **There is no route that starts, edits or stops
+auditing directly**: an admin asks (`START`, `EDIT`, `STOP`, `RESUME`) and a different admin approves; entity-service enforces that the asker cannot
+approve or reject their own request and that only the asker can cancel, and re-checks the table at approval. The decision calls pass entity-service's
+403 reason on (fixed text such as "another admin has to approve your request", no internals), where every other call maps a 403 to the fixed
+message. The log holds old and new values of every audited field, so responses are `Cache-Control: no-store`, nothing from a row is logged, and a
+refused request keeps entity-service's own reason (a column that does not exist, a missing reason, a request already waiting) while a failure inside
+gets a fixed message. entity-service serves it only with `CSM_AUDIT_LOG_ENABLED=true`; without it every call is a 404.
 
 ## MTTR report (`GET /reports/mttr`) backs the dashboard builder's `mttr` resourceType
 
