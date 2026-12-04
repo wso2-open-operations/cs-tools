@@ -56,7 +56,6 @@ CREATE OR REPLACE FUNCTION audit_log_row_change() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
 DECLARE
-    failed_error   TEXT;
     failed_state   TEXT;
     failed_record  TEXT := '(unknown)';
     failed_columns TEXT := '(unknown)';
@@ -152,7 +151,6 @@ BEGIN
 
     RETURN NULL;
 EXCEPTION WHEN OTHERS THEN
-    failed_error := SQLERRM;
     failed_state := SQLSTATE;
     -- Name the record and the columns that were to be logged. Working them out can
     -- fail for the same reason the log did, so it has a handler of its own and the
@@ -170,9 +168,11 @@ EXCEPTION WHEN OTHERS THEN
     EXCEPTION WHEN OTHERS THEN
         NULL;
     END;
-    RAISE WARNING 'audit: could not log % on %.% record % columns [%]: % (SQLSTATE %)',
+    -- SQLERRM is left out on purpose: some errors quote the value that was refused,
+    -- and this goes to the server log, which more people can read than the audit log.
+    RAISE WARNING 'audit: could not log % on %.% record % columns [%] (SQLSTATE %)',
         TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME, failed_record, COALESCE(failed_columns, '(none)'),
-        failed_error, failed_state;
+        failed_state;
     RETURN NULL;
 END $$;
 $fn$,

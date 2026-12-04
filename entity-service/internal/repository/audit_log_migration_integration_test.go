@@ -577,7 +577,8 @@ func TestAuditMigration_UpdatedOnAndUpdatedByAreNeverLogged(t *testing.T) {
 }
 
 // A trigger that is on the table but is not what register_audit builds (other
-// arguments, or one that also fires on INSERT) is reported, and a repair puts the
+// arguments, one that also fires on INSERT, or one with a WHEN clause or an UPDATE OF
+// column list, which skips changes) is reported, and a repair puts the
 // registered one back.
 func TestAuditMigration_ReconcileReportsATriggerThatDiffersFromItsRegistration(t *testing.T) {
 	pool := newAuditMigrationTestPool(t)
@@ -585,6 +586,8 @@ func TestAuditMigration_ReconcileReportsATriggerThatDiffersFromItsRegistration(t
 	for name, replacement := range map[string]string{
 		"other arguments": "AFTER UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION audit_log_row_change('id', 'note', '')",
 		"fires on insert": "AFTER INSERT OR UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION audit_log_row_change('id', '', '')",
+		"has a when clause": "AFTER UPDATE OR DELETE ON %s FOR EACH ROW WHEN (OLD.id > 0) EXECUTE FUNCTION audit_log_row_change('id', '', '')",
+		"update of columns": "AFTER UPDATE OF note OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION audit_log_row_change('id', '', '')",
 	} {
 		table := "zz_audit_test_drift_" + strings.ReplaceAll(name, " ", "_")
 		auditTestTable(t, pool, table)

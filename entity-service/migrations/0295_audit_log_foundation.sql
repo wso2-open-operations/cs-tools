@@ -614,9 +614,11 @@ BEGIN
 
         -- The trigger must be what register_audit builds: audit_log_row_change, AFTER
         -- UPDATE OR DELETE per row (tgtype 1 + 8 + 16), with the registered key,
-        -- excluded and masked lists as its arguments (NUL-terminated).
+        -- excluded and masked lists as its arguments (NUL-terminated), and with no WHEN
+        -- clause and no UPDATE OF column list, either of which would skip changes.
         SELECT g.tgenabled,
                g.tgfoid = 'audit_log_row_change'::regproc AND g.tgtype = 25
+               AND g.tgqual IS NULL AND g.tgattr::text = ''
                AND g.tgargs = convert_to(array_to_string(registered.key_columns, ','), 'UTF8') || '\x00'::bytea
                            || convert_to(array_to_string(registered.excluded_columns, ','), 'UTF8') || '\x00'::bytea
                            || convert_to(array_to_string(registered.masked_columns, ','), 'UTF8') || '\x00'::bytea
