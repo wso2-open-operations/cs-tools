@@ -161,6 +161,9 @@ func TestAuditLogAdmin_RefusesABadRequestWithoutCallingOut(t *testing.T) {
 		"approve, id is not a UUID": func(w *httptest.ResponseRecorder) {
 			h.Approve(w, withUser(auditDecideRequest("1;drop", `{}`)))
 		},
+		"reject, no body (a note is required)": func(w *httptest.ResponseRecorder) {
+			h.Reject(w, withUser(auditDecideRequest(auditRequestID, "")))
+		},
 		"approve, body is not JSON": func(w *httptest.ResponseRecorder) {
 			h.Approve(w, withUser(auditDecideRequest(auditRequestID, "nope")))
 		},
