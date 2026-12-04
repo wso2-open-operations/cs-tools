@@ -28066,7 +28066,7 @@ components:
           items:
             type: string
             enum: [internal, customer, system]
-          description: Filter by one or more user types. PostgreSQL data source only.
+          description: Filter by one or more user types. PostgreSQL data source only; refused with a 400 on ServiceNow.
         active:
           type: boolean
           nullable: true

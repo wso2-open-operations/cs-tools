@@ -28,7 +28,7 @@ import { useMemo, useState, type JSX } from "react";
 import type * as React from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import { useInfiniteUserSearch } from "@features/csm-cases/api/useUserSearch";
-import type { UserType } from "@features/csm-users/types/csmUsers";
+import type { SearchableUserType } from "@features/csm-users/types/csmUsers";
 
 interface CreatedByOption {
   email: string;
@@ -47,7 +47,7 @@ interface AsyncCreatedByMultiSelectProps {
    */
   roleIds?: string[];
   /** See {@link roleIds}; restrict to users of these types. */
-  userTypes?: UserType[];
+  userTypes?: SearchableUserType[];
   /** See {@link roleIds}; restrict to active accounts only. */
   active?: boolean;
   /** Defaults suit the advanced-filter row; a form field passes its own. */

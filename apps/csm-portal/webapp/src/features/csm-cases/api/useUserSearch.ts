@@ -25,7 +25,7 @@ import {
   type NormalizedUserSearchResult,
   type SearchUsersRequest,
   type SearchUsersResponse,
-  type UserType,
+  type SearchableUserType,
 } from "@features/csm-users/types/csmUsers";
 
 /** Page size for the lazy-loaded (scroll-to-load-more) assignee filter. */
@@ -51,7 +51,7 @@ export interface UserSearchOption {
  * behavior. */
 export interface UserSearchScope {
   roleIds?: string[];
-  userTypes?: UserType[];
+  userTypes?: SearchableUserType[];
   active?: boolean;
 }
 

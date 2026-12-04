@@ -219,6 +219,11 @@ func (s *snUserService) SearchUsers(ctx context.Context, req domain.SearchUsersR
 	if req.SortBy.Order != "" && !validUserSortOrder[req.SortBy.Order] {
 		return domain.SearchSNUsersResponse{}, &apierror.ValidationError{Msg: "sortBy.order contains invalid value: " + string(req.SortBy.Order)}
 	}
+	if len(req.Filters.UserTypes) > 0 {
+		// ServiceNow's /users/search has no user type filter; dropping it would
+		// return customers to a caller that asked for internal users only.
+		return domain.SearchSNUsersResponse{}, &apierror.ValidationError{Msg: "userTypes filtering is not supported when DATA_SOURCE=servicenow"}
+	}
 
 	if len(req.Filters.UserIDs) > snUserIDFilterLimit {
 		return domain.SearchSNUsersResponse{}, &apierror.ValidationError{

@@ -120,7 +120,7 @@ type SearchUsersFilters struct {
 	// carries an id at all.
 	GroupNames []string `json:"groupNames"`
 	// UserTypes restricts the search to users of these types. Postgres data
-	// source only.
+	// source only: the ServiceNow user search refuses it.
 	UserTypes []UserType `json:"userTypes"`
 	Active    *bool      `json:"active"`
 }
