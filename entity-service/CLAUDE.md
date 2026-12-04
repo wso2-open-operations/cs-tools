@@ -881,7 +881,7 @@ the list.
   multi-currency) nor `arrNow`. It is realtime-only
   in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
   roll-up it fires no event and the duplicate guard skips an unmoved
-  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.
+  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`. Migration 0321 cleared the values stored before the USD switch (they were `ARR_Now__c` in the record's currency); each account fills in again on its next event or refresh.
   It is returned as `arrToday` (a decimal string) on `GET /accounts/{id}` only, never on a project
   (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
   A NULL cleared in Salesforce clears the column. For the
