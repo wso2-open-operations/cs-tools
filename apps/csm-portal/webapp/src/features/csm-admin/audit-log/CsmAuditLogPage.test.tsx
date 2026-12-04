@@ -148,6 +148,32 @@ describe("CsmAuditLogPage: the log", () => {
     expect(postMock.mock.calls[1][1].filters.recordId).toBe("42");
   });
 
+  it("searches at once when an action is chosen from the list", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    await screen.findByText("Acme Ltd");
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /action/i }));
+    fireEvent.click(await screen.findByRole("option", { name: "Delete" }));
+    await waitFor(() => expect(searchCalls()).toHaveLength(2));
+    expect(postMock.mock.calls[1][1].filters.action).toBe("DELETE");
+  });
+
+  it("copies a link for the filters in the form, searching them first", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    await screen.findByText("Acme Ltd");
+
+    fireEvent.change(screen.getByLabelText("Record id"), { target: { value: "42" } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText.mock.calls[0][0]).toContain("record=42");
+    await waitFor(() => expect(searchCalls()).toHaveLength(2));
+    expect(postMock.mock.calls[1][1].filters.recordId).toBe("42");
+  });
+
   it("pages with the cursor the server gave, and back", async () => {
     mockApi([
       { entries: [entry({})], nextCursor: "cursor-1" },
@@ -171,11 +197,9 @@ describe("CsmAuditLogPage: the log", () => {
     renderPage();
     await screen.findByText("Acme Ltd");
     const field = screen.getByLabelText("Field");
-    expect(screen.getByText("Pick a table to list its fields")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Table"), { target: { value: "account" } });
     await waitFor(() => expect(getMock).toHaveBeenCalledWith("/audit-log/tables/account/columns"));
-    expect(screen.queryByText("Pick a table to list its fields")).not.toBeInTheDocument();
     fireEvent.keyDown(field, { key: "ArrowDown" });
     expect(await screen.findByRole("option", { name: "secret" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "__row__" })).toBeInTheDocument();

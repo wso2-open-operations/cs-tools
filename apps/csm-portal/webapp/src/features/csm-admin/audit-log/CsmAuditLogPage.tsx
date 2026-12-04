@@ -44,8 +44,8 @@ export default function CsmAuditLogPage(): JSX.Element {
       <Box>
         <Typography variant="h6">Audit log</Typography>
         <Typography variant="body2" color="text.secondary">
-          Who changed what. Every update and delete of an audited table is recorded with the old and new value, who made
-          the change and when. Rows are kept for about 18 months.
+          See who changed what, and when. Updates and deletes on audited tables are recorded with the old and new values
+          and kept for about 18 months.
         </Typography>
       </Box>
       {tables.isError && (
