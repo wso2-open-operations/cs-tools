@@ -89,11 +89,9 @@ func NewAuditLogAdminService(repo repository.AuditLogAdminRepository, users audi
 	return &auditLogAdminService{repo: repo, users: users, access: access, csmPortalBackendClientID: csmPortalBackendClientID, now: time.Now}
 }
 
-// requireCSMPortalBackendCaller admits only apps/csm-portal/backend acting for a
-// signed-in internal person, the way caseEscalationAccessService does: the admin
-// decision is csm-portal-backend's own gate, not a second role list here that could
-// disagree with it. A deactivated person is refused. It returns the person's email,
-// for the registry's audit rows.
+// requireCSMPortalBackendCaller admits only the CSM portal backend acting for a signed-in
+// internal person. Whether they are an admin is that backend's check, not a second role
+// list here. It returns the person's email.
 func (s *auditLogAdminService) requireCSMPortalBackendCaller(ctx context.Context) (string, error) {
 	if err := RequireInternalCaller(ctx, s.access, "the audit log is only available to internal staff"); err != nil {
 		return "", err
@@ -347,21 +345,26 @@ func limitedText(field, value string) (string, error) {
 	return value, nil
 }
 
-// planChange checks that the change a request asks for still fits the table as it is
-// now, and returns the lists to apply. The table's state decides which action fits:
-// START an unregistered table, EDIT or STOP an audited one, RESUME a stopped one.
-// stale says what a failed check means: false is the caller's mistake (400), true
-// means the table changed since the request was made (409).
+// changeRefused is the error for a change that does not fit the table. When the request
+// is only now being approved (stale), the table changed since it was made: a 409, not
+// the caller's mistake.
+func changeRefused(stale bool, err error) error {
+	if stale {
+		return &apierror.ConflictError{Msg: "the table has changed since the request was made: " + err.Error()}
+	}
+	return err
+}
+
+// planChange checks that the change a request asks for still fits the table as it is now,
+// and returns what to apply. START needs an unregistered table, EDIT and STOP an audited
+// one, RESUME a stopped one.
 func (s *auditLogAdminService) planChange(ctx context.Context, action, table string, req domain.RegisterAuditTableRequest, reason string, stale bool) (*repository.AuditApply, error) {
 	current, err := s.findTable(ctx, table)
 	if err != nil {
 		return nil, err
 	}
 	refuse := func(msg string) error {
-		if stale {
-			return &apierror.ConflictError{Msg: "the table has changed since the request was made: " + msg}
-		}
-		return &apierror.ValidationError{Msg: msg}
+		return changeRefused(stale, &apierror.ValidationError{Msg: msg})
 	}
 	want := map[string]string{
 		domain.AuditActionStart:  domain.AuditStatusUnregistered,
@@ -384,9 +387,7 @@ func (s *auditLogAdminService) planChange(ctx context.Context, action, table str
 	case domain.AuditActionStop:
 		return &repository.AuditApply{Table: table, Disable: true, DisableReason: reason}, nil
 	case domain.AuditActionResume:
-		// Back on with the settings it has; empty keys mean the primary key. Those settings
-		// are checked against the table as it is: a column dropped since they were stored
-		// would make the change fail inside the database.
+		// Check the stored settings too: a column dropped since would fail inside the database.
 		req = domain.RegisterAuditTableRequest{KeyColumns: current.KeyColumns, ExcludedColumns: current.ExcludedColumns, MaskedColumns: current.MaskedColumns}
 	}
 	columns, err := s.repo.ListColumns(ctx, table)
@@ -395,10 +396,7 @@ func (s *auditLogAdminService) planChange(ctx context.Context, action, table str
 	}
 	keys, excluded, masked, err := checkAuditColumns(columns, req)
 	if err != nil {
-		if stale {
-			return nil, &apierror.ConflictError{Msg: "the table has changed since the request was made: " + err.Error()}
-		}
-		return nil, err
+		return nil, changeRefused(stale, err)
 	}
 	return &repository.AuditApply{Table: table, Keys: keys, Excluded: excluded, Masked: masked}, nil
 }
@@ -487,9 +485,8 @@ func (s *auditLogAdminService) CancelChangeRequest(ctx context.Context, id, note
 	return s.decide(ctx, id, note, domain.AuditRequestCancelled)
 }
 
-// decide closes a request. The rules are checked under the request's lock, so two admins
-// deciding at once cannot both win, and an approval applies its change in the same
-// transaction: either the table is changed and the request is approved, or neither.
+// decide closes a request. The rules run under the request's lock, so two admins cannot
+// both win, and an approval changes the table in the same transaction.
 func (s *auditLogAdminService) decide(ctx context.Context, id, note, outcome string) (domain.AuditChangeRequest, error) {
 	actor, err := s.requireCSMPortalBackendCaller(ctx)
 	if err != nil {

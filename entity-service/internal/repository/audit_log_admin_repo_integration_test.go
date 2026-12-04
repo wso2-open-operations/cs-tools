@@ -295,7 +295,7 @@ func TestAuditAdmin_ChangeRequestsAreOnePerTableAndAtomicWithTheirChange(t *test
 	if got := findAuditTable(t, mustTables(t, repo), table); got.Status != domain.AuditStatusAudited {
 		t.Fatalf("table = %+v, want audited", got)
 	}
-	loggedByApprover := auditCount(t, pool, `SELECT count(*) FROM csm_audit_log WHERE table_name = 'audit_change_request'
+	loggedByApprover := auditCount(t, pool, `SELECT count(*) FROM csm_audit_log WHERE table_name = 'csm_audit_change_request'
 	    AND record_id = $1 AND field_name = 'status' AND created_by = 'other@example.com' AND new_value = to_jsonb('APPROVED'::text)`, first.ID)
 	if loggedByApprover != 1 {
 		t.Errorf("the approval was logged %d times under the approver, want 1", loggedByApprover)
@@ -344,7 +344,7 @@ func TestAuditAdmin_AnUndecidedRequestExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auditExec(t, pool, "UPDATE audit_change_request SET expires_on = now() - interval '1 minute' WHERE id = '"+old.ID+"'")
+	auditExec(t, pool, "UPDATE csm_audit_change_request SET expires_on = now() - interval '1 minute' WHERE id = '"+old.ID+"'")
 
 	if _, err := repo.CreateChangeRequest(ctx, "asker@example.com", newRequestParams(table, domain.AuditActionStart)); err != nil {
 		t.Fatalf("asking again after the first expired: %v", err)
@@ -386,7 +386,7 @@ func TestAuditAdmin_ARequestThatExpiresWhileWaitingIsNotApplied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auditExec(t, pool, "UPDATE audit_change_request SET expires_on = now() + interval '1 second' WHERE id = '"+req.ID+"'")
+	auditExec(t, pool, "UPDATE csm_audit_change_request SET expires_on = now() + interval '1 second' WHERE id = '"+req.ID+"'")
 
 	// A transaction that began before the deadline and takes the request after it.
 	tx, err := pool.Begin(ctx)
