@@ -188,3 +188,29 @@ func TestAuditAdmin_SearchFiltersAndPagesWithoutRepeatsOrGaps(t *testing.T) {
 		t.Errorf("a two-year window: err = %v, want a refusal", err)
 	}
 }
+
+// A column that only rides along in the primary key's INCLUDE list is not a key: the
+// screen must offer it for leaving out or hiding, as register_audit accepts.
+func TestAuditAdmin_AnIncludeColumnOfThePrimaryKeyIsNotAKey(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	repo, _ := newAuditAdminRepo(t)
+	ctx := context.Background()
+	table := auditUniqueTable("zz_audit_admin_include")
+	auditTestTable(t, pool, table)
+	auditExec(t, pool, "CREATE TABLE "+table+" (id int, note text, PRIMARY KEY (id) INCLUDE (note))")
+
+	columns, err := repo.ListColumns(ctx, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isKey := map[string]bool{}
+	for _, c := range columns {
+		isKey[c.ColumnName] = c.IsKey
+	}
+	if !isKey["id"] || isKey["note"] {
+		t.Fatalf("key flags = %v, want id a key and note (INCLUDE only) not", isKey)
+	}
+	if err := repo.RegisterTable(ctx, "admin@example.com", table, nil, []string{"note"}, nil); err != nil {
+		t.Fatalf("leaving out the INCLUDE column was refused: %v", err)
+	}
+}
