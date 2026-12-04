@@ -86,7 +86,7 @@ func instanceIngestionTestPool(t *testing.T) *pgxpool.Pool {
 
 	for _, ddl := range []string{
 		`CREATE TABLE product (id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, code VARCHAR(100))`,
-		`CREATE TABLE product_version (id UUID PRIMARY KEY, product_id UUID NOT NULL REFERENCES product(id), version VARCHAR(100) NOT NULL)`,
+		`CREATE TABLE product_version (id UUID PRIMARY KEY, product_id UUID NOT NULL REFERENCES product(id), version VARCHAR(100) NOT NULL, deployment_profile VARCHAR(255), public_abbreviation VARCHAR(64))`,
 		`CREATE TABLE project (id UUID PRIMARY KEY, key VARCHAR(128), product_consumption_primary_secret_key VARCHAR(128))`,
 		`CREATE TABLE deployment (id UUID PRIMARY KEY, number VARCHAR(50), project_id UUID REFERENCES project(id), is_active BOOLEAN, created_on TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
 	} {
@@ -267,6 +267,82 @@ func TestInstanceIngestionIntegration_ProductResolutionIsDeterministic(t *testin
 		}
 		if ingestStr(got) != want {
 			t.Errorf("product %q resolved to %s, want %s", tc.product, ingestStr(got), want)
+		}
+	}
+}
+
+// TestInstanceIngestionIntegration_ProductResolutionByPublicAbbreviation covers
+// profile ids reported on their own, the All In One preference for a plain
+// product id, and an abbreviation shared by two products.
+func TestInstanceIngestionIntegration_ProductResolutionByPublicAbbreviation(t *testing.T) {
+	pool := instanceIngestionTestPool(t)
+	repo := repository.NewInstanceIngestionRepository(repository.NewScoped(pool))
+	ctx := internalCtx()
+
+	const (
+		prodAPIM = "6f000000-0000-4000-8000-000000000001"
+		prodIS   = "6f000000-0000-4000-8000-000000000002"
+		prodMI   = "6f000000-0000-4000-8000-000000000003"
+		prodEIA  = "6f000000-0000-4000-8000-000000000004" // shares an abbreviation with prodEIB
+		prodEIB  = "6f000000-0000-4000-8000-000000000005"
+	)
+	for _, seed := range []string{
+		`INSERT INTO product (id, name, code) VALUES
+			('` + prodAPIM + `', 'Test API Platform', 'testam'),
+			('` + prodIS + `', 'Test Identity Server', 'testis'),
+			('` + prodMI + `', 'Test Micro Integrator', 'testmi'),
+			('` + prodEIA + `', 'Test Enterprise Integrator A', 'testeia'),
+			('` + prodEIB + `', 'Test Enterprise Integrator BB', 'testeib')`,
+		// Profiles are inserted with the plain-abbreviation rows first and the
+		// All In One row last, so a tie-break by insertion or id order would fail.
+		`INSERT INTO product_version (id, product_id, version, deployment_profile, public_abbreviation) VALUES
+			('6a000000-0000-4000-8000-000000000001', '` + prodAPIM + `', '4.6.0', 'Gateway Only', 'testam'),
+			('6a000000-0000-4000-8000-000000000002', '` + prodAPIM + `', '4.6.0', 'Key Manager', 'testam'),
+			('6a000000-0000-4000-8000-000000000003', '` + prodAPIM + `', '4.6.0', 'API Control Plane', 'testam-acp'),
+			('6a000000-0000-4000-8000-000000000004', '` + prodAPIM + `', '4.6.0', 'Traffic Manager', 'testam-tm'),
+			('6a000000-0000-4000-8000-000000000005', '` + prodAPIM + `', '4.6.0', 'Universal Gateway', 'testam-universal-gw'),
+			('6a000000-0000-4000-8000-000000000006', '` + prodAPIM + `', '4.6.0', 'All In One', 'testam'),
+			('6a000000-0000-4000-8000-000000000007', '` + prodIS + `', '4.6.0', NULL, NULL),
+			('6a000000-0000-4000-8000-000000000008', '` + prodMI + `', '4.6.0', NULL, NULL),
+			('6a000000-0000-4000-8000-000000000009', '` + prodEIB + `', '4.6.0', NULL, 'testei'),
+			('6a000000-0000-4000-8000-00000000000a', '` + prodEIA + `', '4.6.0', NULL, 'testei')`,
+	} {
+		if _, err := pool.Exec(ctx, seed); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	cases := []struct {
+		name    string
+		product string
+		want    string
+	}{
+		{"acp profile id", "testam-acp", "6a000000-0000-4000-8000-000000000003"},
+		{"tm profile id", "testam-tm", "6a000000-0000-4000-8000-000000000004"},
+		{"universal gateway profile id", "testam-universal-gw", "6a000000-0000-4000-8000-000000000005"},
+		{"abbreviation is case-insensitive", "TestAM-ACP", "6a000000-0000-4000-8000-000000000003"},
+		{"plain id prefers All In One", "testam", "6a000000-0000-4000-8000-000000000006"},
+		{"code fallback", "testis", "6a000000-0000-4000-8000-000000000007"},
+		{"code fallback, second product", "testmi", "6a000000-0000-4000-8000-000000000008"},
+		{"full name fallback", "Test Micro Integrator", "6a000000-0000-4000-8000-000000000008"},
+		{"shared abbreviation picks the shorter product name", "testei", "6a000000-0000-4000-8000-00000000000a"},
+		{"unknown id", "testam-unknown", ""},
+	}
+	for i, tc := range cases {
+		// Repeat: the answer must not depend on the plan or on the call.
+		for round := 0; round < 3; round++ {
+			node := fmt.Sprintf("abbr-%d-%d", i, round)
+			if _, err := repo.UpsertDeploymentNode(ctx, node, domain.InstanceNodeMeta{ProjectKey: "P", Product: tc.product, Version: "4.6.0"}); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			got := ingestStr(readNodes(t, pool, node)[0].VersionID)
+			want := tc.want
+			if want == "" {
+				want = "<nil>"
+			}
+			if got != want {
+				t.Errorf("%s (round %d): product %q resolved to %s, want %s", tc.name, round, tc.product, got, want)
+			}
 		}
 	}
 }
