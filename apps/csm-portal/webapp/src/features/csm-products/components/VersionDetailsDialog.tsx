@@ -136,8 +136,8 @@ export default function VersionDetailsDialog({ listing, canEdit, onClose, onEdit
           <Section
             title="Publishing"
             rows={[
-              ["On Support Matrix", yesNo(version.showInSupportMatrix)],
-              ["On Release Matrix", yesNo(version.isPublic)],
+              ["Visible on Support Matrix", yesNo(version.showInSupportMatrix)],
+              ["Visible on Release Matrix", yesNo(version.isPublic)],
               ["Public name", text(version.publicName)],
               ["Public abbreviation", text(version.publicAbbreviation)],
               ["Tags", version.tags.length > 0 ? version.tags.join(", ") : EMPTY_VALUE],

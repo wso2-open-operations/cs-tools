@@ -99,6 +99,8 @@ describe("ProductCatalogPage read-only view", () => {
     fireEvent.click(open);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Example Server 1.0.0")).toBeInTheDocument();
+    expect(within(dialog).getByText("Visible on Support Matrix")).toBeInTheDocument();
+    expect(within(dialog).getByText("Visible on Release Matrix")).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
