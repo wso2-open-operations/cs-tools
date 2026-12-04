@@ -168,8 +168,7 @@ export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelP
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Typography variant="body2" color="text.secondary">
-        A change to what is audited only happens when an admin other than the one who asked approves it. A request nobody
-        decides expires after 7 days.
+        Another admin must approve each request before it takes effect. Requests expire after 7 days.
       </Typography>
       {notice && (
         <Alert severity="success" onClose={() => setNotice(null)}>

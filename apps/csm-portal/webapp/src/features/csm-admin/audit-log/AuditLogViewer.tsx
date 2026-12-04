@@ -213,7 +213,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
           inputValue={draft.fieldName}
           onInputChange={(_, value) => change("fieldName", value)}
           renderInput={(params) => (
-            <TextField {...params} label="Field" helperText={knownTable ? undefined : "Pick a table to list its fields"} />
+            <TextField {...params} label="Field" />
           )}
         />
         <FormControl size="small" sx={{ width: 140 }}>
@@ -244,7 +244,6 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
           sx={{ width: 240 }}
           value={draft.createdBy}
           onChange={(event) => change("createdBy", event.target.value)}
-          helperText="Exact email, as logged"
         />
         <LocalizationProvider dateAdapter={AdapterDateFns}>
           <DatePicker
