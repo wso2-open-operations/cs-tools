@@ -22,6 +22,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  TextField,
   Typography,
 } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
@@ -69,6 +70,8 @@ function JsonBlock({ label, value }: { label: string; value: unknown }): JSX.Ele
 export default function AuditEntryDialog({ entry, onClose }: AuditEntryDialogProps): JSX.Element {
   const wholeRow = isWholeRowDelete(entry);
   const link = useCopyLink();
+  // The same address the button copies, shown when the browser refuses so it can be copied by hand.
+  const shareUrl = auditShareUrl(auditEntryLinkParams(entry));
   const when =
     formatBackendTimestampForDisplay(entry.createdOn, {
       dateStyle: "medium",
@@ -110,13 +113,25 @@ export default function AuditEntryDialog({ entry, onClose }: AuditEntryDialogPro
         </Box>
         <JsonBlock label={wholeRow ? "The row before it was deleted" : entry.action === "DELETE" ? "The value before the row was deleted" : "Before"} value={entry.oldValue} />
         {!wholeRow && entry.action === "UPDATE" && <JsonBlock label="After" value={entry.newValue} />}
-        {link.state === "failed" && <Alert severity="error">The link could not be copied. Copy it from the address bar instead.</Alert>}
+        {link.state === "failed" && (
+          <Alert severity="error" sx={{ "& .MuiAlert-message": { width: "100%" } }}>
+            The link could not be copied. Select it below and copy it instead.
+            <TextField
+              size="small"
+              fullWidth
+              value={shareUrl}
+              onFocus={(event) => event.target.select()}
+              slotProps={{ htmlInput: { readOnly: true, "aria-label": "Link to this change" } }}
+              sx={{ mt: 1 }}
+            />
+          </Alert>
+        )}
         <Typography variant="caption" color="text.secondary">
           Masked columns show as &quot;hidden&quot;, and a value over 8 KB is not kept.
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => void link.copy(auditShareUrl(auditEntryLinkParams(entry)))}>
+        <Button onClick={() => void link.copy(shareUrl)}>
           {link.state === "copied" ? "Link copied" : "Copy link"}
         </Button>
         <Button onClick={onClose}>Close</Button>

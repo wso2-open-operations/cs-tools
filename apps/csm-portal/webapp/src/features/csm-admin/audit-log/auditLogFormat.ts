@@ -156,7 +156,12 @@ export function auditFiltersFromParams(params: URLSearchParams, now: Date = new 
 
   const from = text("from");
   const to = text("to");
-  const isDay = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+  // A real calendar day: Date.parse rolls 2026-02-31 over to March, so the day must read back as typed.
+  const isDay = (value: string): boolean => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const at = Date.parse(`${value}T00:00:00Z`);
+    return !Number.isNaN(at) && utcDay(new Date(at)) === value;
+  };
   if (isDay(from) && isDay(to) && to <= utcDay(now) && auditWindowProblem(from, to) === null) {
     filters.fromDate = from;
     filters.toDate = to;
@@ -166,8 +171,10 @@ export function auditFiltersFromParams(params: URLSearchParams, now: Date = new 
 
 /**
  * The query parameters of a link to one entry: its table, record, field and action
- * over the day it was written, plus its id. Narrow on purpose, so the entry is on
- * the first page whoever opens it and whatever filters they had.
+ * over the day it was written, plus its id. Narrow on purpose, so the search does not
+ * depend on the filters whoever opens it had. A record changed many times in that day
+ * can still push the entry past the first page, so it is looked for on the page the
+ * link opens on only.
  */
 export function auditEntryLinkParams(entry: BeAuditLogEntry): URLSearchParams {
   const day = utcDay(new Date(entry.createdOn));

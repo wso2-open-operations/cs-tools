@@ -132,6 +132,8 @@ describe("audit links", () => {
     expect(filters.fromDate).toBe(defaultAuditFilters(now).fromDate);
     expect(auditFiltersFromParams(new URLSearchParams("from=2026-12-01&to=2026-12-31"), now).toDate).toBe("2026-12-04");
     expect(auditFiltersFromParams(new URLSearchParams("from=2024-01-01&to=2026-12-01"), now).fromDate).toBe(defaultAuditFilters(now).fromDate);
+    // A day that does not exist is not rolled over into the next month.
+    expect(auditFiltersFromParams(new URLSearchParams("from=2026-02-31&to=2026-03-04"), now).fromDate).toBe(defaultAuditFilters(now).fromDate);
   });
 
   it("links one entry over the day it was written", () => {
