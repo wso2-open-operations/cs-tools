@@ -16,6 +16,9 @@
 import { describe, expect, it } from "vitest";
 import type { BeAuditLogEntry } from "@api/backend/types";
 import {
+  auditEntryLinkParams,
+  auditFiltersFromParams,
+  auditFiltersToParams,
   auditWindowDays,
   auditWindowProblem,
   buildAuditSearchRequest,
@@ -110,5 +113,34 @@ describe("row and text helpers", () => {
     expect(prettyAuditValue(undefined)).toBe("null");
     expect(truncateAuditText("short", 10)).toBe("short");
     expect(truncateAuditText("x".repeat(20), 10)).toBe(`${"x".repeat(9)}…`);
+  });
+});
+
+describe("audit links", () => {
+  const now = new Date("2026-12-04T10:00:00Z");
+
+  it("round-trips the filters through a link", () => {
+    const filters = { ...defaultAuditFilters(now), tableName: "account", recordId: '["a","b"]', fieldName: "name", action: "DELETE" as const, createdBy: "a@b.c" };
+    expect(auditFiltersFromParams(auditFiltersToParams(filters), now)).toEqual(filters);
+  });
+
+  it("falls back to the opening filters for what a hand-edited link gets wrong", () => {
+    const bad = new URLSearchParams("action=DROP&from=nope&to=2026-12-01&table=%20t%20");
+    const filters = auditFiltersFromParams(bad, now);
+    expect(filters.action).toBe("");
+    expect(filters.tableName).toBe("t");
+    expect(filters.fromDate).toBe(defaultAuditFilters(now).fromDate);
+    expect(auditFiltersFromParams(new URLSearchParams("from=2026-12-01&to=2026-12-31"), now).toDate).toBe("2026-12-04");
+    expect(auditFiltersFromParams(new URLSearchParams("from=2024-01-01&to=2026-12-01"), now).fromDate).toBe(defaultAuditFilters(now).fromDate);
+  });
+
+  it("links one entry over the day it was written", () => {
+    const params = auditEntryLinkParams({
+      id: "e1", createdOn: "2026-12-04T23:59:59Z", schemaName: "public", tableName: "account", recordId: "42",
+      fieldName: "__row__", action: "DELETE", oldValue: {}, newValue: null, createdBy: "x", transactionId: 1,
+    } as BeAuditLogEntry);
+    expect(Object.fromEntries(params)).toEqual({
+      table: "account", record: "42", field: "__row__", action: "DELETE", from: "2026-12-04", to: "2026-12-04", entry: "e1",
+    });
   });
 });

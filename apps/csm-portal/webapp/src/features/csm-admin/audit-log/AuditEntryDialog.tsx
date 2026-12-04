@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -26,7 +27,8 @@ import {
 import type { JSX } from "react";
 import type { BeAuditLogEntry } from "@api/backend/types";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
-import { isWholeRowDelete, prettyAuditValue } from "@features/csm-admin/audit-log/auditLogFormat";
+import { auditEntryLinkParams, isWholeRowDelete, prettyAuditValue } from "@features/csm-admin/audit-log/auditLogFormat";
+import { auditShareUrl, useCopyLink } from "@features/csm-admin/audit-log/useCopyLink";
 
 interface AuditEntryDialogProps {
   entry: BeAuditLogEntry;
@@ -66,6 +68,7 @@ function JsonBlock({ label, value }: { label: string; value: unknown }): JSX.Ele
 /** One audit row in full: who, when, which record and field, and the whole old and new value. */
 export default function AuditEntryDialog({ entry, onClose }: AuditEntryDialogProps): JSX.Element {
   const wholeRow = isWholeRowDelete(entry);
+  const link = useCopyLink();
   const when =
     formatBackendTimestampForDisplay(entry.createdOn, {
       dateStyle: "medium",
@@ -107,11 +110,15 @@ export default function AuditEntryDialog({ entry, onClose }: AuditEntryDialogPro
         </Box>
         <JsonBlock label={wholeRow ? "The row before it was deleted" : entry.action === "DELETE" ? "The value before the row was deleted" : "Before"} value={entry.oldValue} />
         {!wholeRow && entry.action === "UPDATE" && <JsonBlock label="After" value={entry.newValue} />}
+        {link.state === "failed" && <Alert severity="error">The link could not be copied. Copy it from the address bar instead.</Alert>}
         <Typography variant="caption" color="text.secondary">
           Masked columns show as &quot;hidden&quot;, and a value over 8 KB is not kept.
         </Typography>
       </DialogContent>
       <DialogActions>
+        <Button onClick={() => void link.copy(auditShareUrl(auditEntryLinkParams(entry)))}>
+          {link.state === "copied" ? "Link copied" : "Copy link"}
+        </Button>
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
     </Dialog>

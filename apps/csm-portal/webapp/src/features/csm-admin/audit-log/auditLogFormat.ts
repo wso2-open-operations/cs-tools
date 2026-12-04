@@ -118,3 +118,68 @@ export function prettyAuditValue(value: unknown): string {
 export function truncateAuditText(text: string, max = 80): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
+
+const FILTER_PARAMS: Array<[keyof AuditFilterState, string]> = [
+  ["tableName", "table"],
+  ["recordId", "record"],
+  ["fieldName", "field"],
+  ["action", "action"],
+  ["createdBy", "by"],
+  ["fromDate", "from"],
+  ["toDate", "to"],
+];
+
+/** The filters as URL query parameters, so a search can be shared as a link. Empty ones are left out. */
+export function auditFiltersToParams(filters: AuditFilterState): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, name] of FILTER_PARAMS) {
+    const value = filters[key].trim();
+    if (value) params.set(name, value);
+  }
+  return params;
+}
+
+/**
+ * The filters a link carries. Anything missing or not usable (an unknown action,
+ * a date that is not a day, a day in the future, a period the server would refuse)
+ * falls back to what the screen opens with, so a hand-edited link still opens.
+ */
+export function auditFiltersFromParams(params: URLSearchParams, now: Date = new Date()): AuditFilterState {
+  const filters = defaultAuditFilters(now);
+  const text = (name: string): string => (params.get(name) ?? "").trim();
+  filters.tableName = text("table");
+  filters.recordId = text("record");
+  filters.fieldName = text("field");
+  filters.createdBy = text("by");
+  const action = text("action");
+  if (action === "UPDATE" || action === "DELETE") filters.action = action;
+
+  const from = text("from");
+  const to = text("to");
+  const isDay = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+  if (isDay(from) && isDay(to) && to <= utcDay(now) && auditWindowProblem(from, to) === null) {
+    filters.fromDate = from;
+    filters.toDate = to;
+  }
+  return filters;
+}
+
+/**
+ * The query parameters of a link to one entry: its table, record, field and action
+ * over the day it was written, plus its id. Narrow on purpose, so the entry is on
+ * the first page whoever opens it and whatever filters they had.
+ */
+export function auditEntryLinkParams(entry: BeAuditLogEntry): URLSearchParams {
+  const day = utcDay(new Date(entry.createdOn));
+  const params = auditFiltersToParams({
+    tableName: entry.tableName,
+    recordId: entry.recordId,
+    fieldName: entry.fieldName,
+    action: entry.action === "DELETE" ? "DELETE" : "UPDATE",
+    createdBy: "",
+    fromDate: day,
+    toDate: day,
+  });
+  params.set("entry", entry.id);
+  return params;
+}
