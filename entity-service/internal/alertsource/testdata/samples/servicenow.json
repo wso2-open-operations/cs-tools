@@ -1,0 +1,10 @@
+{
+  "service": "e2e-svc",
+  "metric_name": "app-1 high error rate",
+  "severity": "critical",
+  "category": "service_interruption",
+  "environment": "e2e",
+  "source": "ServiceNow",
+  "unique_identifier": "app-1-error-rate",
+  "description": "Error rate above 5% on app-1"
+}

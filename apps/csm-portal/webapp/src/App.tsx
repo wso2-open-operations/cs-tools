@@ -66,6 +66,7 @@ import { useAppMountedSignal } from "@utils/appMountedEvent";
  */
 import CsmDashboardPage from "@features/csm-dashboard/pages/CsmDashboardPage";
 import CsmDashboardsLayout from "@features/csm-dashboard/pages/CsmDashboardsLayout";
+import ProductDiscussionDashboardPage from "@features/csm-dashboard/pages/ProductDiscussionDashboardPage";
 import MyDashboardsPage from "@features/csm-custom-dashboards/pages/MyDashboardsPage";
 import SharedDashboardsPage from "@features/csm-custom-dashboards/pages/SharedDashboardsPage";
 import OpenDashboardLinkPage from "@features/csm-custom-dashboards/pages/OpenDashboardLinkPage";
@@ -83,6 +84,9 @@ import ProblemDetailPage from "@features/csm-operations/pages/ProblemDetailPage"
 import IncidentTaskDetailPage from "@features/csm-operations/pages/IncidentTaskDetailPage";
 import CreateProblemPage from "@features/csm-operations/pages/CreateProblemPage";
 import OutageDetailPage from "@features/csm-operations/pages/OutageDetailPage";
+import AlertMuteRuleFormPage from "@features/csm-operations/pages/AlertMuteRuleFormPage";
+import AlertMuteRuleDetailPage from "@features/csm-operations/pages/AlertMuteRuleDetailPage";
+import SreAlertDetailPage from "@features/csm-operations/pages/SreAlertDetailPage";
 import CreateOutagePage from "@features/csm-operations/pages/CreateOutagePage";
 import StandardChangeTemplateDetailPage from "@features/csm-operations/pages/StandardChangeTemplateDetailPage";
 import StandardChangeProposalPage from "@features/csm-operations/pages/StandardChangeProposalPage";
@@ -99,6 +103,7 @@ import RoleMembersPage from "@features/csm-admin/pages/RoleMembersPage";
 import CsmGroupsPage from "@features/csm-admin/pages/CsmGroupsPage";
 import GroupMembersPage from "@features/csm-admin/pages/GroupMembersPage";
 import CsmTeamsPage from "@features/csm-admin/pages/CsmTeamsPage";
+import CsmEscalationAccessPage from "@features/csm-admin/pages/CsmEscalationAccessPage";
 import TeamMembersPage from "@features/csm-admin/pages/TeamMembersPage";
 import DashboardBuilderRouteGuard from "@features/csm-admin/dashboards/pages/DashboardBuilderRouteGuard";
 import CsmDashboardBuilderListPage from "@features/csm-admin/dashboards/pages/CsmDashboardBuilderListPage";
@@ -107,7 +112,10 @@ import CsmDashboardSharedConfigPage from "@features/csm-admin/dashboards/pages/C
 import CsmBannersRouteGuard from "@features/csm-admin/banners/CsmBannersRouteGuard";
 import CsmBannersPage from "@features/csm-admin/banners/CsmBannersPage";
 import CsmSlaEngineRouteGuard from "@features/csm-admin/sla-engine/CsmSlaEngineRouteGuard";
+import ProductCatalogRouteGuard from "@features/csm-products/components/ProductCatalogRouteGuard";
 import CsmSlaEnginePage from "@features/csm-admin/sla-engine/CsmSlaEnginePage";
+import CsmAuditLogRouteGuard from "@features/csm-admin/audit-log/CsmAuditLogRouteGuard";
+import CsmAuditLogPage from "@features/csm-admin/audit-log/CsmAuditLogPage";
 import CsmCustomersLayout from "@features/csm-customers/pages/CsmCustomersLayout";
 import CsmAccountsPage from "@features/csm-accounts/pages/CsmAccountsPage";
 import CsmAccountDetailPage from "@features/csm-accounts/pages/CsmAccountDetailPage";
@@ -236,9 +244,10 @@ function FeatureRouteGuard(): JSX.Element {
 }
 
 /**
- * Redirects a legacy detail path (`/accounts/:id`, `/projects/:id`) to its new
- * home under `/customers`, preserving the id. Exists only so old pinned/deep
- * links survive the Accounts+Projects → Customers menu merge.
+ * Redirects a legacy path to its new home, preserving the query string, the
+ * hash and, for a detail path (`/accounts/:id`, `/projects/:id` → under
+ * `/customers`), the id. Exists only so old pinned/deep links survive a menu
+ * move (Accounts+Projects → Customers, Products → Settings ▸ Product catalogue).
  */
 function LegacyDetailRedirect({ to }: { to: string }): JSX.Element {
   const { id } = useParams();
@@ -390,6 +399,10 @@ export default function App(): JSX.Element {
                     <Route path="user-management/groups" element={<CsmGroupsPage />} />
                     <Route path="user-management/teams" element={<CsmTeamsPage />} />
                     <Route
+                      path="user-management/escalation-access"
+                      element={<CsmEscalationAccessPage />}
+                    />
+                    <Route
                       path="user-management/permissions"
                       element={
                         <CsmComingSoonPage
@@ -417,6 +430,20 @@ export default function App(): JSX.Element {
                     </Route>
                     <Route path="sla-engine" element={<CsmSlaEngineRouteGuard />}>
                       <Route index element={<CsmSlaEnginePage />} />
+                    </Route>
+                    <Route path="audit-log" element={<CsmAuditLogRouteGuard />}>
+                      <Route index element={<CsmAuditLogPage />} />
+                    </Route>
+                    {/* Product catalogue: the data behind the public Support
+                        Matrix and Release Matrix. Catalogue managers only. */}
+                    <Route path="product-catalog" element={<ProductCatalogRouteGuard />}>
+                      <Route element={<ProductsLayout />}>
+                        {/* The first catalogue tab this person may open: a deployment can hide
+                            Products and keep Release lines through feature overrides. */}
+                        <Route index element={<SectionIndexRedirect sectionId="admin.product-catalog" />} />
+                        <Route path="products" element={<ProductCatalogPage />} />
+                        <Route path="release-lines" element={<ReleaseLinesPage />} />
+                      </Route>
                     </Route>
                   </Route>
 
@@ -500,6 +527,9 @@ export default function App(): JSX.Element {
                     />
                     <Route path="dashboard/my" element={<MyDashboardsPage />} />
                     <Route path="dashboard/my/:dashboardId" element={<MyDashboardsPage />} />
+                    {/* Lead-only (canViewProductDiscussionDashboard, its nav node's
+                        `requires`); the static segment outranks :dashboardId. */}
+                    <Route path="dashboard/product-discussions" element={<ProductDiscussionDashboardPage />} />
                     <Route path="dashboard/shared" element={<SharedDashboardsPage />} />
                     <Route path="dashboard/shared/:dashboardId" element={<SharedDashboardsPage />} />
                     {/* A dashboard's link (DASHBOARD_LINK_PATH): opens it and
@@ -537,6 +567,10 @@ export default function App(): JSX.Element {
                   <Route
                     path="cases/:caseId"
                     element={<CaseDetailRouteSync kind="case" />}
+                  />
+                  <Route
+                    path="product-discussions/:id"
+                    element={<CaseDetailRouteSync kind="product_discussion" paramName="id" />}
                   />
 
                   {/* A project's chat sessions ("Conversations" sub-tab of
@@ -601,6 +635,24 @@ export default function App(): JSX.Element {
                       element={<CaseDetailRouteSync kind="incident" paramName="id" />}
                     />
                     <Route path="incident-tasks/:id" element={<IncidentTaskDetailPage />} />
+                    <Route path="alerts/:id" element={<SreAlertDetailPage />} />
+                    <Route
+                      path="alert-mute-rules/new"
+                      element={
+                        <RequireWriteAccess to="/operations/alert-mute-rules">
+                          <AlertMuteRuleFormPage />
+                        </RequireWriteAccess>
+                      }
+                    />
+                    <Route path="alert-mute-rules/:id" element={<AlertMuteRuleDetailPage />} />
+                    <Route
+                      path="alert-mute-rules/:id/edit"
+                      element={
+                        <RequireWriteAccess to="/operations/alert-mute-rules">
+                          <AlertMuteRuleFormPage />
+                        </RequireWriteAccess>
+                      }
+                    />
                     <Route
                       path="problems/new"
                       element={
@@ -707,14 +759,22 @@ export default function App(): JSX.Element {
                     <Route path="admin" element={<CsmKBAdminPage />} />
                   </Route>
 
-                  {/* Products: the product catalogue behind the public Support
-                      Matrix and Release Matrix. Editing is a catalogue
-                      manager's job; the pages offer it only to them. */}
-                  <Route path="products" element={<ProductsLayout />}>
-                    <Route index element={<Navigate to="catalogue" replace />} />
-                    <Route path="catalogue" element={<ProductCatalogPage />} />
-                    <Route path="release-lines" element={<ReleaseLinesPage />} />
-                  </Route>
+                  {/* The product catalogue was a top-level "Products" section
+                      until it moved to Settings ▸ Product catalogue; its old
+                      links land on the new pages, query string and hash
+                      included (LegacyDetailRedirect, with no :id here). */}
+                  <Route
+                    path="products"
+                    element={<LegacyDetailRedirect to="/admin/product-catalog/products" />}
+                  />
+                  <Route
+                    path="products/catalogue"
+                    element={<LegacyDetailRedirect to="/admin/product-catalog/products" />}
+                  />
+                  <Route
+                    path="products/release-lines"
+                    element={<LegacyDetailRedirect to="/admin/product-catalog/release-lines" />}
+                  />
 
                   {/* Usage Metrics and Customer Health are gated by their own
                       flags, not isSplAudience. Usage Metrics also goes to

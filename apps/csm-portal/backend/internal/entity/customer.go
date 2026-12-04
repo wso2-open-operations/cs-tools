@@ -18,10 +18,15 @@ package entity
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 )
 
 // CreateCase calls POST /cases on the entity service.
@@ -323,6 +328,13 @@ func (c *CustomerEntityClient) GetProjectMetadata(ctx context.Context, id string
 // Response is returned as raw JSON; field filtering to the portal shape is deferred.
 func (c *CustomerEntityClient) SearchProjects(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/projects/search", body)
+}
+
+// AggregateProjects calls POST /projects/aggregate on the entity service:
+// project counts per onboarding owner, onboarding status or region.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) AggregateProjects(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/projects/aggregate", body)
 }
 
 // SearchProjectContacts calls POST /projects/{id}/contacts/search on the entity service.
@@ -738,6 +750,25 @@ func (c *CustomerEntityClient) GetGroup(ctx context.Context, id string) ([]byte,
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/groups/%s", url.PathEscape(id)), nil)
 }
 
+// GetMTTRReport calls GET /reports/mttr on the entity service: MTTR by
+// severity band over a trailing window: months ("1", "3", "6" or "12") or
+// days ("7"), exactly one of them set; creTeamIDs (CRE "group" ids), when non-empty, restricts to those teams.
+// Internal callers only, enforced by entity-service. Response is returned as
+// raw JSON.
+func (c *CustomerEntityClient) GetMTTRReport(ctx context.Context, months, days string, creTeamIDs []string) ([]byte, error) {
+	q := url.Values{}
+	if months != "" {
+		q.Set("months", months)
+	}
+	if days != "" {
+		q.Set("days", days)
+	}
+	for _, id := range creTeamIDs {
+		q.Add("creTeamId", id)
+	}
+	return c.do(ctx, http.MethodGet, "/reports/mttr?"+q.Encode(), nil)
+}
+
 // GetScheduleCatalogue calls GET /team-schedule/catalogue on the entity service.
 // The Team Schedule zones, windows and absence kinds, in one payload: a client
 // needs all three to draw a single day. Response is returned as raw JSON.
@@ -763,6 +794,38 @@ func (c *CustomerEntityClient) SearchScheduleAbsences(ctx context.Context, body 
 // window. Response is returned as raw JSON.
 func (c *CustomerEntityClient) SearchScheduleEngagementAllocations(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/team-schedule/engagement-allocations/search", body)
+}
+
+// SearchSchedulePublicHolidays calls POST /team-schedule/public-holidays/search
+// on the entity service: the given users' public holidays over a date window.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchSchedulePublicHolidays(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/public-holidays/search", body)
+}
+
+// SearchHolidayAvailability calls POST /team-schedule/holiday-availability/search
+// on the entity service: each CRE team's availability on each public holiday
+// in a window. Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchHolidayAvailability(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/holiday-availability/search", body)
+}
+
+// ConfirmHolidayAvailability calls
+// PUT /team-schedule/holiday-availability/{teamKey}/{date}/confirmation.
+func (c *CustomerEntityClient) ConfirmHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, holidayConfirmationPath(teamKey, date), nil)
+}
+
+// WithdrawHolidayAvailability calls
+// DELETE /team-schedule/holiday-availability/{teamKey}/{date}/confirmation.
+func (c *CustomerEntityClient) WithdrawHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, holidayConfirmationPath(teamKey, date), nil)
+}
+
+// holidayConfirmationPath returns the entity-service path of a team's holiday
+// availability confirmation for one day, with both segments path-escaped.
+func holidayConfirmationPath(teamKey, date string) string {
+	return "/team-schedule/holiday-availability/" + url.PathEscape(teamKey) + "/" + url.PathEscape(date) + "/confirmation"
 }
 
 // DismissScheduleEngagementAllocation calls
@@ -793,6 +856,146 @@ func (c *CustomerEntityClient) SearchConfigurationItems(ctx context.Context, bod
 // Response is returned as raw JSON.
 func (c *CustomerEntityClient) CreateCaseGithubIssue(ctx context.Context, caseID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/github-issues", url.PathEscape(caseID)), body)
+}
+
+// CreateCaseProductWorkItem calls POST /cases/{id}/product-work-items on the
+// entity service (registered there only when its GIT_INTERNALS_ENABLED is on).
+// It files the case's GitHub issue and registers the internal work item.
+// Response is returned as raw JSON; the 201 and the 200 replay both succeed.
+func (c *CustomerEntityClient) CreateCaseProductWorkItem(ctx context.Context, caseID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/product-work-items", url.PathEscape(caseID)), body)
+}
+
+// ListCaseProductWorkItems calls GET /cases/{id}/product-work-items on the entity service.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) ListCaseProductWorkItems(ctx context.Context, caseID string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/cases/%s/product-work-items", url.PathEscape(caseID)), nil)
+}
+
+// GetProductWorkItem calls GET /product-work-items/{id} on the entity service.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetProductWorkItem(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/product-work-items/%s", url.PathEscape(id)), nil)
+}
+
+// GetProductWorkItemContent calls GET /product-work-items/{id}/content on the
+// entity service: the GitHub issue body and conversation, read live from GitHub.
+// Response is returned as raw JSON; a non-2xx status is an *apierror.Error that
+// carries the upstream Retry-After header when there was one.
+func (c *CustomerEntityClient) GetProductWorkItemContent(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/product-work-items/%s/content", url.PathEscape(id)), nil)
+}
+
+// StreamedAsset is a streamed upstream response body. The caller must close Body.
+type StreamedAsset struct {
+	Body          io.ReadCloser
+	ContentType   string
+	ContentLength int64  // -1 if unknown
+	Filename      string // from the upstream Content-Disposition filename; may be ""
+}
+
+// GetProductWorkItemGitHubAsset calls GET /product-work-items/{id}/github-assets
+// on the entity service and returns the body unread. It uses the client without
+// a Timeout, so the caller's context deadline bounds the call and the copy. On a
+// non-2xx status it returns an *apierror.Error. assetURL is never logged here.
+func (c *CustomerEntityClient) GetProductWorkItemGitHubAsset(ctx context.Context, id, assetURL string) (StreamedAsset, error) {
+	path := fmt.Sprintf("/product-work-items/%s/github-assets", url.PathEscape(id)) + "?" + url.Values{"url": {assetURL}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return StreamedAsset{}, fmt.Errorf("entity: build github asset request: %w", err)
+	}
+	if token := UserIDTokenFromContext(ctx); token != "" {
+		req.Header.Set("x-user-id-token", token)
+	}
+	if cid := correlationIDFromContext(ctx); cid != "" {
+		req.Header.Set("X-CSM-Correlation-ID", cid)
+	}
+
+	resp, err := c.streamHTTP.Do(req)
+	if err != nil {
+		// The error text of a *url.Error embeds the request URL, which carries the
+		// asset URL; report only the cause.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return StreamedAsset{}, fmt.Errorf("entity: GET product work item github asset: %w", err)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, maxEntityErrBody))
+		_ = resp.Body.Close()
+		return StreamedAsset{}, &apierror.Error{StatusCode: resp.StatusCode, Body: string(excerpt)}
+	}
+
+	asset := StreamedAsset{
+		Body:          resp.Body,
+		ContentType:   resp.Header.Get("Content-Type"),
+		ContentLength: resp.ContentLength,
+	}
+	if _, params, perr := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); perr == nil {
+		asset.Filename = params["filename"]
+	}
+	return asset, nil
+}
+
+// SearchProductWorkItems calls POST /product-work-items/search on the entity service.
+// Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchProductWorkItems(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/product-work-items/search", body)
+}
+
+// GetProductDiscussionDashboard calls GET /product-work-items/dashboard on the
+// entity service (registered there only when its GIT_INTERNALS_ENABLED is on).
+// query holds the already-validated-by-name parameters (from, to, bucket,
+// products); a nil or empty one sends none. Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetProductDiscussionDashboard(ctx context.Context, query url.Values) ([]byte, error) {
+	path := "/product-work-items/dashboard"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// LinkCaseProductWorkItem calls POST /cases/{id}/product-work-items/links on the
+// entity service. It returns the upstream success status (201 when a link was
+// created, 200 when the case was already linked) with the raw JSON body.
+func (c *CustomerEntityClient) LinkCaseProductWorkItem(ctx context.Context, caseID string, body []byte) (int, []byte, error) {
+	return c.doStatus(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/product-work-items/links", url.PathEscape(caseID)), body, "")
+}
+
+// UnlinkCaseProductWorkItem calls DELETE /cases/{id}/product-work-items/{workItemId}/link
+// on the entity service. The success response (204) has no body.
+func (c *CustomerEntityClient) UnlinkCaseProductWorkItem(ctx context.Context, caseID, workItemID string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/product-work-items/%s/link", url.PathEscape(caseID), url.PathEscape(workItemID)), nil)
+}
+
+// postProductWorkItemAction posts a write-back action to the entity service and
+// returns its success status (202 for a new command, 200 for an Idempotency-Key
+// replay) with the raw JSON body. idempotencyKey is sent as the Idempotency-Key
+// header when non-empty.
+func (c *CustomerEntityClient) postProductWorkItemAction(ctx context.Context, path string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.doStatus(ctx, http.MethodPost, path, body, idempotencyKey)
+}
+
+// CommentProductWorkItem calls POST /product-work-items/{id}/comments on the
+// entity service (registered there only when its GIT_INTERNALS_ENABLED is on).
+func (c *CustomerEntityClient) CommentProductWorkItem(ctx context.Context, id string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/comments", url.PathEscape(id)), body, idempotencyKey)
+}
+
+// SetProductWorkItemBoardStatus calls POST /product-work-items/{id}/board-status.
+func (c *CustomerEntityClient) SetProductWorkItemBoardStatus(ctx context.Context, id string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/board-status", url.PathEscape(id)), body, idempotencyKey)
+}
+
+// CloseProductWorkItem calls POST /product-work-items/{id}/close.
+func (c *CustomerEntityClient) CloseProductWorkItem(ctx context.Context, id string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/close", url.PathEscape(id)), body, idempotencyKey)
+}
+
+// RetryProductWorkItemCommand calls POST /product-work-items/{id}/commands/{commandId}/retry.
+func (c *CustomerEntityClient) RetryProductWorkItemCommand(ctx context.Context, id, commandID string, body []byte, idempotencyKey string) (int, []byte, error) {
+	return c.postProductWorkItemAction(ctx, fmt.Sprintf("/product-work-items/%s/commands/%s/retry", url.PathEscape(id), url.PathEscape(commandID)), body, idempotencyKey)
 }
 
 // SearchComments calls POST /comments/search on the entity service.
@@ -1013,6 +1216,26 @@ func (c *CustomerEntityClient) GetSmartAlert(ctx context.Context, id string) ([]
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/smart-alerts/%s", url.PathEscape(id)), nil)
 }
 
+// SearchSreAlerts calls POST /sre-alerts/search on the entity service: the SRE
+// alerts stored in entity-service's own alert table (not the ServiceNow
+// incident_alert behind GetAlert). Response is returned as raw JSON.
+func (c *CustomerEntityClient) SearchSreAlerts(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/sre-alerts/search", body)
+}
+
+// GetSreAlert calls GET /sre-alerts/{id} on the entity service, where id is the
+// alert's UUID or its ALT number. Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetSreAlert(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/sre-alerts/%s", url.PathEscape(id)), nil)
+}
+
+// GetSreAlertFacets calls GET /sre-alerts/facets on the entity service: the
+// distinct environments, services, severities and sources of recent SRE alerts,
+// for the list's filter bar. Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetSreAlertFacets(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/sre-alerts/facets", nil)
+}
+
 // CreateOutage calls POST /outages on the entity service.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) CreateOutage(ctx context.Context, body []byte) ([]byte, error) {
@@ -1207,6 +1430,61 @@ func (c *CustomerEntityClient) GetPagingReadiness(ctx context.Context, days int)
 // role or marks a team's rota, and what the caller may change.
 func (c *CustomerEntityClient) GetRotaAccess(ctx context.Context) ([]byte, error) {
 	return c.do(ctx, http.MethodGet, "/team-schedule/rota-access", nil)
+}
+
+// ListCaseDeescalators calls GET /case-escalation-access/deescalators on the
+// entity service: the people an admin named as allowed to de-escalate any
+// case. entity-service requires a CSM admin's user token. Response is returned
+// as raw JSON.
+func (c *CustomerEntityClient) ListCaseDeescalators(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/case-escalation-access/deescalators", nil)
+}
+
+// PutCaseDeescalator calls PUT /case-escalation-access/deescalators/{userId}.
+func (c *CustomerEntityClient) PutCaseDeescalator(ctx context.Context, userID string) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/case-escalation-access/deescalators/"+url.PathEscape(userID), nil)
+}
+
+// DeleteCaseDeescalator calls DELETE /case-escalation-access/deescalators/{userId}.
+func (c *CustomerEntityClient) DeleteCaseDeescalator(ctx context.Context, userID string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, "/case-escalation-access/deescalators/"+url.PathEscape(userID), nil)
+}
+
+// SearchAuditLog calls POST /audit-log/search on the entity service: one page of the
+// audit log. The body (filters and cursor) is forwarded as is.
+func (c *CustomerEntityClient) SearchAuditLog(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/search", body)
+}
+
+// ListAuditTables calls GET /audit-log/tables: every table with its audit state.
+func (c *CustomerEntityClient) ListAuditTables(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables", nil)
+}
+
+// ListAuditTableColumns calls GET /audit-log/tables/{table}/columns.
+func (c *CustomerEntityClient) ListAuditTableColumns(ctx context.Context, table string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables/"+url.PathEscape(table)+"/columns", nil)
+}
+
+// CreateAuditChangeRequest calls POST /audit-log/requests: ask for a change to what is
+// audited. Nothing changes until another admin approves it.
+func (c *CustomerEntityClient) CreateAuditChangeRequest(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests", body)
+}
+
+// ListAuditChangeRequests calls GET /audit-log/requests; an empty status is every state.
+func (c *CustomerEntityClient) ListAuditChangeRequests(ctx context.Context, status string) ([]byte, error) {
+	path := "/audit-log/requests"
+	if status != "" {
+		path += "?status=" + url.QueryEscape(status)
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// DecideAuditChangeRequest calls POST /audit-log/requests/{id}/{decision}, where decision
+// is approve, reject or cancel.
+func (c *CustomerEntityClient) DecideAuditChangeRequest(ctx context.Context, id, decision string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests/"+url.PathEscape(id)+"/"+url.PathEscape(decision), body)
 }
 
 // PutRotaAdmin calls PUT /team-schedule/rota-access/admins/{family}/{userId}.

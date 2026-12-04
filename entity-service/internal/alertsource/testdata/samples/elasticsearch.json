@@ -1,0 +1,11 @@
+{
+  "rule_id": "00000000-0000-0000-0000-000000000000",
+  "rule_name": "app-1 disk watermark",
+  "trigger_name": "disk-high",
+  "alert_id": "00000000-0000-0000-0000-000000000001",
+  "state": "ACTIVE",
+  "severity": "2",
+  "service": "e2e-svc",
+  "category": "service_interruption",
+  "message": "Disk watermark exceeded on es-node-1"
+}

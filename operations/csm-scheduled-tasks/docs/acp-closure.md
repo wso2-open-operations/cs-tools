@@ -59,8 +59,9 @@ How a cascade decides (`internal/acp/closure/decide.go`):
 
 - Days remaining are rounded **up**, so a project is never treated as further
   out than it is.
-- **0 or fewer days**: fire the day-0 window. Notify if no day-0 notice is
-  recorded, and suspend. Suspension has no idempotency of its own here: the
+- **Below 0 days** (the day after the date): fire the day-0 window. Notify if no
+  day-0 notice is recorded, and suspend. On the date itself (0 days) the project
+  is still in the 7-day window and is not suspended. Suspension has no idempotency of its own here: the
   caller checks the closure state.
 - **Otherwise** the narrowest window already reached and not yet recorded. Windows
   are thresholds, not exact days: a project that reaches 10 days with nothing
@@ -107,7 +108,7 @@ Per cascade, in order, and a failure stops that project:
 3. **Record the notice** in the cascade's section of `suspensionProcessState`:
    `actionSendEmailNotification` is `SUCCESSFUL` if delivered, `IGNORED` if not
    (for instance, every recipient was filtered out).
-4. **Suspend**, on day 0 only (section 5).
+4. **Suspend**, on the day-0 window only, the day after the date (section 5).
 
 Each record write replaces the whole `suspensionProcessState`, so each cascade
 builds on the previous cascade's write, not on the snapshot read at the start.
@@ -117,8 +118,13 @@ section.
 ### Renewal reset
 
 After the cascades, a track whose own closure state is still Open and whose date
-is **more than 90 days away again** (a renewal, or a paid invoice) has its saved
-`event_type` set back to `open`, so the next term's reminders start over. It never
+has **moved out past its recorded window** (more days remain than the recorded
+window's day count: 90, 60, 30, 15 or 7, and 0 for a recorded day-0 or suspend
+record) has its saved `event_type` set back to `open`, so the next term's
+reminders start over. That covers a renewal, an extended end date or due date, a
+paid invoice, and a hand-reopened project whose date is in the future again. A
+date at the recorded window's day count or below is left alone (no rewrite on
+every run). The next run then sends the window that is due. It never
 changes a closure state: reopening a suspended project is not done here
 (section 8).
 
@@ -135,7 +141,7 @@ changes a closure state: reopening a suspended project is not done here
 - **Customer** notices are never `[ACP]`-prefixed and never name the account.
   Future tense before day 0 (`Upcoming Project Suspension Notice`), past tense
   after. The invoice cascade sends a `Payment Reminder` instead.
-- **Customer recipients** are the project's `BUSINESS_CONTACT` contacts. With none,
+- **Customer recipients** are the project's `BUSINESS_CONTACT` contacts with a well-formed email. With none,
   the account's primary contacts. With neither, no customer notice goes out and an
   `[Urgent] [ACP] No Business Contacts Specified` nudge goes to the internal
   recipients instead.

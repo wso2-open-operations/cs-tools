@@ -363,7 +363,10 @@ From the detail page a CS engineer can:
   freely: **Solved (Work Around)**, **Solved (Permanently)**, **Not Solved
   (Not Reproducible)**, **False Alarm**, **Duplicate**, and **Not Actionable
   Alert** — use **Duplicate** when closing an incident as a duplicate of
-  another one.
+  another one. A New incident can only be moved to In Progress; Cancelled is
+  offered once work has started (In Progress or On Hold) and asks you to
+  confirm first, from the Change state menu, Edit and the list's bulk Edit
+  alike, since a cancelled incident can't be reopened.
 - **Escalate to specialist team**: reproduces the backing system's own
   "Escalate to Special Ops" action. Pick a reason (runbook unavailable, or
   the runbook didn't solve the incident) and, for a Choreo incident
@@ -396,6 +399,32 @@ detail popup (severity, source, environment, and a link to the incident it's
 tied to, if any) without leaving the page. A reference to an alert that's
 since been removed shows a "could no longer be found" message in the popup
 instead of an error.
+
+## Alerts
+
+The Alerts tab lists the SRE alerts the alerting pipeline has received, newest
+first. In the sidebar it sits under **Incidents**, shown while you are on
+Incidents or Alerts. Each alert has a number (**ALT** followed by nine digits) and an ID (a
+UUID); either one opens it. Search matches the number, service, metric,
+description and unique identifier. The filters are environment, service,
+severity and source (their choices are the values seen in the last 30 days),
+tier (priority or standard), whether the alert is linked to an incident, and
+the received date range in UTC. Filters are kept in the address bar, so a
+filtered list can be bookmarked or shared. Click a column header with an arrow
+to sort by it.
+
+A row opens the alert's page, laid out like an incident's: its number and ID
+(with a button to copy the ID), severity and tier, what fired (metric and
+service) as the heading, and a note listing any field the payload did not carry with the default used for it. The Overview lists the source,
+service, environment, metric, category, assignment group, unique identifier,
+and the received and created times. Below them, the Incident section shows the
+incident the alert is linked to (its subject, number, state, priority and
+opened date) with an **Open incident** button, the way an
+incident's Overview shows its runbook. Last comes the raw payload the source
+sent. One message can carry several alerts: only the first alert of a message
+keeps the payload.
+
+An incident's own page has an **Alerts** tab listing the alerts linked to it.
 
 ## Problem management
 

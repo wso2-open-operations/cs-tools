@@ -1,0 +1,19 @@
+{
+  "version": "1.2",
+  "incident": {
+    "incident_id": "0.aaaaaaaaaaaa",
+    "scoping_project_id": "project-e2e",
+    "policy_name": "app-1 5xx rate",
+    "condition_name": "5xx rate above 5%",
+    "state": "open",
+    "severity": "error",
+    "summary": "5xx rate above 5% for app-1",
+    "resource": {
+      "labels": {
+        "service": "e2e-svc",
+        "environment": "e2e",
+        "category": "service_interruption"
+      }
+    }
+  }
+}

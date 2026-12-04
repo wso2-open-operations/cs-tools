@@ -136,6 +136,9 @@ const (
 
 // Config holds all environment-driven settings for the service.
 type Config struct {
+	// AlertingConfig is the SRE alert pipeline's configuration (alerting.go).
+	AlertingConfig
+
 	DBHost string
 	DBPort string
 	// AvailabilityTimezone is the zone the availability sweep resolves its
@@ -347,11 +350,32 @@ type Config struct {
 	// ACPReopenTestProjectSfID limits the reopen check to one Salesforce
 	// project (CSM_ACP_REOPEN_TEST_PROJECT_SF_ID). Empty: every project.
 	ACPReopenTestProjectSfID string
+	// ACPInternalEmailDomains are the domains the "Back to Open state"
+	// notice may go to (ACP_INTERNAL_EMAIL_DOMAINS, comma-separated, each
+	// starting with "@"). Empty: @wso2.com only.
+	ACPInternalEmailDomains []string
 	// ACPReactivationPollInterval is how often ProjectReactivationDrainer
 	// looks for queued "Back to Open state" notices
 	// (ACP_REACTIVATION_POLL_INTERVAL, default 5s), on its own so tuning
 	// another drainer never changes it.
 	ACPReactivationPollInterval time.Duration
+	// AuditLogEnabled registers POST /audit-log/maintenance, the audit log's
+	// upkeep (CSM_AUDIT_LOG_ENABLED). Defaults to false, and while it is false
+	// routes.go does not register the route at all, so it 404s. Turn it on only
+	// once migration 0295 is applied and the database role may run the audit
+	// functions; the audit_log_maintenance sub-cron in csm-scheduled-tasks has
+	// its own switch and must be turned on after this one.
+	AuditLogEnabled bool
+	// AuditLogMonthsAhead is how many months past the current one get a
+	// partition (CSM_AUDIT_LOG_MONTHS_AHEAD, default 3, from 2 to 24). Below 2
+	// the audit log's own health check reports a problem on every run.
+	AuditLogMonthsAhead int
+	// AuditLogRetentionMonths is how long audit rows are kept
+	// (CSM_AUDIT_LOG_RETENTION_MONTHS, default 18, from 12 to 120). Each weekly
+	// maintenance run deletes the monthly partitions that ended at least this
+	// many months ago; the data is not archived. The floor stops a typo from
+	// deleting recent history.
+	AuditLogRetentionMonths int
 	// CSMMigrationMembershipRegistrationEnabled turns on POST /users/me/memberships/register,
 	// which marks the signed-in user's still-INVITED memberships as
 	// REGISTERED in Salesforce (see membership_registration_service.go). Defaults to
@@ -408,7 +432,7 @@ type Config struct {
 	// and WSO2 Case ID as a portal-created one does. Off by default: turn it on
 	// once the integration service serving /github-cases is deployed, or every
 	// new issue fails to create. Off, an issue's SR is written to Postgres only
-	// and numbered SR-GH-<n>. See GithubServiceNowFirst.
+	// and numbered as a portal SR is (CS number, <KEY>-<n> id) when its repository maps to a project, SR-GH-<n> when not. See GithubServiceNowFirst.
 	GithubSRServiceNowFirst bool
 	// GithubOutboundInterval is how often to drain the outbound queue when the
 	// last pass came back short. A backlog drains at full speed regardless.
@@ -452,7 +476,11 @@ type Config struct {
 
 	// CSMPortalBaseURL builds the link back to a change request in comments
 	// posted to GitHub, and to the incident in a specialist handoff's GitHub
-	// issue. Empty omits the link rather than rendering a broken one.
+	// issue, to a product discussion in the case work notes written when one
+	// is opened or linked, and each alert id in the SRE alert work notes to its
+	// alert page. Empty omits the GitHub and product discussion links rather
+	// than rendering broken ones; an alert id is then linked by its portal path
+	// alone.
 	CSMPortalBaseURL string
 	// GitHub label vocabulary overrides. Empty keeps .github/labels.yml's value.
 	GithubLabelTypeIncident       string
@@ -855,6 +883,46 @@ type Config struct {
 	SalesEntityClientSecret string
 	SalesEntityScopes       string
 
+	// GitInternalsEnabled is GIT_INTERNALS_ENABLED (default false): the internal
+	// Git issue management feature set. Off, none of its routes are registered.
+	// It needs EngineeringEntityBaseURL and a database pool (GitInternalsActive).
+	GitInternalsEnabled bool
+	// GitInternalsCommandInterval is GIT_INTERNALS_COMMAND_INTERVAL (default 10s): how
+	// often the write-back worker looks for queued portal actions (comment, move to
+	// WOW, close) to deliver to GitHub. Runs only when git internals is active.
+	GitInternalsCommandInterval time.Duration
+	// GitInternalsContentCacheTTL is GIT_INTERNALS_CONTENT_CACHE_TTL (default 15m): how
+	// long a product discussion's live GitHub content (issue body and comments) is
+	// kept in memory. 0 turns the cache off. A negative or unparseable value is the
+	// default, with a startup warning.
+	GitInternalsContentCacheTTL time.Duration
+	// GitInternalsLeadDashboardCacheTTL is GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL (default
+	// 30s): how long the product-lead dashboard reuses the product discussions it loaded
+	// (rows, mappings, SLA policies, status map). 0 turns the cache off. A negative or
+	// unparseable value is the default, with a startup warning.
+	GitInternalsLeadDashboardCacheTTL time.Duration
+	// GitInternalsBotLogins is GIT_INTERNALS_BOT_LOGINS (comma-separated): the
+	// portal's own GitHub accounts. A comment they post on a product discussion never
+	// counts as the product team's first response. github-project-automation[bot] is never
+	// ignored, even if listed (it sets every new issue's initial board status).
+	GitInternalsBotLogins []string
+	// GitInternalsWebhookHooks is GIT_INTERNALS_WEBHOOK_HOOKS: comma-separated
+	// "org/hookId" pairs of the GitHub organisation webhooks whose failed deliveries
+	// POST /product-work-items/webhook-redeliveries asks GitHub to deliver again.
+	// Empty: that route answers "not_configured". Validate refuses a bad entry;
+	// WebhookHooks parses them.
+	GitInternalsWebhookHooks []string
+	// EngineeringEntity* is the connection to the WSO2 engineering entity
+	// service (GitHub issues and projects). The three token fields are
+	// all-or-none; with none of them set the client sends no Authorization
+	// header (local use against http://localhost:9090). Scopes are optional.
+	// Any of them set requires EngineeringEntityBaseURL.
+	EngineeringEntityBaseURL      string
+	EngineeringEntityTokenURL     string
+	EngineeringEntityClientID     string
+	EngineeringEntityClientSecret string
+	EngineeringEntityScopes       string
+
 	// AttachmentMaxBytes caps one uploaded file (ATTACHMENT_MAX_MB, default 10, at most 100).
 	// The declared size is checked when an upload starts and the real size when
 	// it is confirmed. Provisional default, to be set from the real size
@@ -877,6 +945,22 @@ type Config struct {
 	SCIMClientID     string
 	SCIMClientSecret string
 	SCIMScopes       string
+
+	// HolidayCalendar* is the Choreo connection to the shared calendar-events
+	// service the WSO2 leave app reads public holidays from
+	// (GET /holidays?countries=...). HREntity* is the connection to the HR
+	// entity GraphQL service (employee(email){location}), whose location
+	// decides whose holidays a Team Schedule member keeps. Each set is
+	// all-or-nothing; unset, the daily public holiday refresh skips that
+	// source and the roster reads what is already stored.
+	HolidayCalendarBaseURL      string
+	HolidayCalendarTokenURL     string
+	HolidayCalendarClientID     string
+	HolidayCalendarClientSecret string
+	HREntityBaseURL             string
+	HREntityTokenURL            string
+	HREntityClientID            string
+	HREntityClientSecret        string
 
 	// Escalation* are the fixed EL1/EL2 case-escalation notification
 	// recipients EscalationService.CreateEscalation (Postgres data sources)
@@ -967,6 +1051,7 @@ func Load() *Config {
 		return n
 	}
 	cfg := &Config{
+		AlertingConfig:       loadAlertingConfig(),
 		DBHost:               getEnvOrDefault("DB_HOST", "localhost"),
 		DBPort:               getEnvOrDefault("DB_PORT", "5432"),
 		AvailabilityTimezone: os.Getenv("AVAILABILITY_TIMEZONE"),
@@ -1081,11 +1166,30 @@ func Load() *Config {
 		SalesEntityClientID:                           os.Getenv("SALES_ENTITY_CLIENT_ID"),
 		SalesEntityClientSecret:                       os.Getenv("SALES_ENTITY_CLIENT_SECRET"),
 		SalesEntityScopes:                             os.Getenv("SALES_ENTITY_SCOPES"),
+		GitInternalsEnabled:                           os.Getenv("GIT_INTERNALS_ENABLED") == "true",
+		GitInternalsCommandInterval:                   envDuration("GIT_INTERNALS_COMMAND_INTERVAL", 10*time.Second),
+		GitInternalsContentCacheTTL:                   envDurationAllowZero("GIT_INTERNALS_CONTENT_CACHE_TTL", 15*time.Minute),
+		GitInternalsLeadDashboardCacheTTL:             envDurationAllowZero("GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL", 30*time.Second),
+		GitInternalsBotLogins:                         splitLoginList(os.Getenv("GIT_INTERNALS_BOT_LOGINS")),
+		GitInternalsWebhookHooks:                      splitLoginList(os.Getenv("GIT_INTERNALS_WEBHOOK_HOOKS")),
+		EngineeringEntityBaseURL:                      strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_BASE_URL")),
+		EngineeringEntityTokenURL:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_TOKEN_URL")),
+		EngineeringEntityClientID:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_CLIENT_ID")),
+		EngineeringEntityClientSecret:                 strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_CLIENT_SECRET")),
+		EngineeringEntityScopes:                       strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_SCOPES")),
 		SCIMBaseURL:                                   os.Getenv("SCIM_BASE_URL"),
 		SCIMTokenURL:                                  os.Getenv("SCIM_TOKEN_URL"),
 		SCIMClientID:                                  os.Getenv("SCIM_CLIENT_ID"),
 		SCIMClientSecret:                              os.Getenv("SCIM_CLIENT_SECRET"),
 		SCIMScopes:                                    os.Getenv("SCIM_SCOPES"),
+		HolidayCalendarBaseURL:                        os.Getenv("HOLIDAY_CALENDAR_BASE_URL"),
+		HolidayCalendarTokenURL:                       os.Getenv("HOLIDAY_CALENDAR_TOKEN_URL"),
+		HolidayCalendarClientID:                       os.Getenv("HOLIDAY_CALENDAR_CLIENT_ID"),
+		HolidayCalendarClientSecret:                   os.Getenv("HOLIDAY_CALENDAR_CLIENT_SECRET"),
+		HREntityBaseURL:                               os.Getenv("HR_ENTITY_BASE_URL"),
+		HREntityTokenURL:                              os.Getenv("HR_ENTITY_TOKEN_URL"),
+		HREntityClientID:                              os.Getenv("HR_ENTITY_CLIENT_ID"),
+		HREntityClientSecret:                          os.Getenv("HR_ENTITY_CLIENT_SECRET"),
 		CSMMigrationMembershipRegistrationEnabled:     envFlagOn("CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED"),
 		EscalationEL1AmericasTLEmails:                 splitComma(os.Getenv("ESCALATION_EL1_AMERICAS_TL_EMAILS")),
 		EscalationEL2AmericasTUEmails:                 splitComma(os.Getenv("ESCALATION_EL2_AMERICAS_TU_EMAILS")),
@@ -1116,7 +1220,11 @@ func Load() *Config {
 	cfg.ACPReopenEnabled = os.Getenv("CSM_ACP_REOPEN_ENABLED") == "true"
 	cfg.ACPReopenDryRun = getBoolOrDefault("CSM_ACP_REOPEN_DRY_RUN", true)
 	cfg.ACPReopenTestProjectSfID = strings.TrimSpace(os.Getenv("CSM_ACP_REOPEN_TEST_PROJECT_SF_ID"))
+	cfg.ACPInternalEmailDomains = splitComma(os.Getenv("ACP_INTERNAL_EMAIL_DOMAINS"))
 	cfg.ACPReactivationPollInterval = envDuration("ACP_REACTIVATION_POLL_INTERVAL", 5*time.Second)
+	cfg.AuditLogEnabled = getBoolOrDefault("CSM_AUDIT_LOG_ENABLED", false)
+	cfg.AuditLogMonthsAhead = envIntInRange("CSM_AUDIT_LOG_MONTHS_AHEAD", 3, 2, 24)
+	cfg.AuditLogRetentionMonths = envIntInRange("CSM_AUDIT_LOG_RETENTION_MONTHS", 18, 12, 120)
 	cfg.CSMMigrationCustomerEngagementIngestEnabled = envFlagOn("CSM_MIGRATION_CUSTOMER_ENGAGEMENT_INGEST_ENABLED")
 	cfg.CustomerEngagementFirefightingTypeID = strings.TrimSpace(os.Getenv("CUSTOMER_ENGAGEMENT_FIREFIGHTING_TYPE_ID"))
 	cfg.RedisURL = strings.TrimSpace(os.Getenv("REDIS_URL"))
@@ -1295,6 +1403,9 @@ func (c *Config) Validate() error {
 	if c.loadErr != nil {
 		return c.loadErr
 	}
+	if err := c.validateAlerting(); err != nil {
+		return err
+	}
 	for _, t := range []struct {
 		name string
 		val  time.Duration
@@ -1315,6 +1426,13 @@ func (c *Config) Validate() error {
 	if c.QueryHourInternalEmailDomain != "" && !strings.HasPrefix(c.QueryHourInternalEmailDomain, "@") {
 		return fmt.Errorf("QUERY_HOUR_INTERNAL_EMAIL_DOMAIN must start with \"@\", got %q",
 			c.QueryHourInternalEmailDomain)
+	}
+	// Same reason for the ACP notice: a bare "wso2.com" would also admit
+	// someone@notwso2.com.
+	for _, d := range c.ACPInternalEmailDomains {
+		if !strings.HasPrefix(d, "@") || !strings.Contains(d[1:], ".") || strings.HasPrefix(d[1:], ".") || strings.ContainsAny(d[1:], "@ ") {
+			return fmt.Errorf("ACP_INTERNAL_EMAIL_DOMAINS entry %q must look like \"@example.com\"", d)
+		}
 	}
 	// A team id that is not a UUID can never match account.sre_team_id, so
 	// the team it was meant to automate would silently never be.
@@ -1453,9 +1571,41 @@ func (c *Config) Validate() error {
 	if salesEntitySet && !c.SalesEntityConfigured() {
 		return fmt.Errorf("SALES_ENTITY_BASE_URL, SALES_ENTITY_TOKEN_URL, SALES_ENTITY_CLIENT_ID, and SALES_ENTITY_CLIENT_SECRET must be set together or not at all")
 	}
+	engTokenSet := c.EngineeringEntityTokenURL != "" || c.EngineeringEntityClientID != "" || c.EngineeringEntityClientSecret != ""
+	if engTokenSet && !c.EngineeringEntityAuthConfigured() {
+		return fmt.Errorf("ENGINEERING_ENTITY_TOKEN_URL, ENGINEERING_ENTITY_CLIENT_ID, and ENGINEERING_ENTITY_CLIENT_SECRET must be set together or not at all")
+	}
+	if (engTokenSet || c.EngineeringEntityScopes != "") && c.EngineeringEntityBaseURL == "" {
+		return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL is required when any ENGINEERING_ENTITY_* variable is set")
+	}
+	if c.GitInternalsEnabled && c.EngineeringEntityBaseURL == "" {
+		return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL is required when GIT_INTERNALS_ENABLED=true")
+	}
+	for _, login := range c.GitInternalsBotLogins {
+		if strings.ContainsAny(login, " \t\r\n\"'<>@/\\") {
+			return fmt.Errorf("GIT_INTERNALS_BOT_LOGINS must be a comma-separated list of GitHub logins; %q is not one", login)
+		}
+	}
+	// The webhook hooks matter only while git internals is on; off, a bad value must not
+	// stop the service, so it is only reported.
+	if c.GitInternalsEnabled {
+		if _, err := ParseWebhookHooks(c.GitInternalsWebhookHooks); err != nil {
+			return err
+		}
+	} else if len(c.GitInternalsWebhookHooks) > 0 {
+		slog.Warn("GIT_INTERNALS_WEBHOOK_HOOKS is set but GIT_INTERNALS_ENABLED is not true; it is ignored")
+	}
 	scimSet := c.SCIMBaseURL != "" || c.SCIMTokenURL != "" || c.SCIMClientID != "" || c.SCIMClientSecret != "" || c.SCIMScopes != ""
 	if scimSet && !c.SCIMConfigured() {
 		return fmt.Errorf("SCIM_BASE_URL, SCIM_TOKEN_URL, SCIM_CLIENT_ID, and SCIM_CLIENT_SECRET must be set together or not at all")
+	}
+	holidayCalendarSet := c.HolidayCalendarBaseURL != "" || c.HolidayCalendarTokenURL != "" || c.HolidayCalendarClientID != "" || c.HolidayCalendarClientSecret != ""
+	if holidayCalendarSet && !c.HolidayCalendarConfigured() {
+		return fmt.Errorf("HOLIDAY_CALENDAR_BASE_URL, HOLIDAY_CALENDAR_TOKEN_URL, HOLIDAY_CALENDAR_CLIENT_ID, and HOLIDAY_CALENDAR_CLIENT_SECRET must be set together or not at all")
+	}
+	hrEntitySet := c.HREntityBaseURL != "" || c.HREntityTokenURL != "" || c.HREntityClientID != "" || c.HREntityClientSecret != ""
+	if hrEntitySet && !c.HREntityConfigured() {
+		return fmt.Errorf("HR_ENTITY_BASE_URL, HR_ENTITY_TOKEN_URL, HR_ENTITY_CLIENT_ID, and HR_ENTITY_CLIENT_SECRET must be set together or not at all")
 	}
 	if (c.CSMPortalBackendClientID == "") != (c.CSMPortalUserDomain == "") {
 		return fmt.Errorf("CSM_PORTAL_BACKEND_CLIENT_ID and CSM_PORTAL_USER_DOMAIN must be set together or not at all")
@@ -1637,12 +1787,47 @@ func (c *Config) SalesEntityConfigured() bool {
 		c.SalesEntityClientSecret != ""
 }
 
+// EngineeringEntityAuthConfigured reports whether the OAuth2 client-credentials
+// settings of the engineering entity are all set. False means the client sends
+// no Authorization header.
+func (c *Config) EngineeringEntityAuthConfigured() bool {
+	return c.EngineeringEntityTokenURL != "" &&
+		c.EngineeringEntityClientID != "" &&
+		c.EngineeringEntityClientSecret != ""
+}
+
+// GitInternalsActive reports whether the git-internals routes may be registered:
+// the flag is on and the engineering entity base URL is set. routes.go ANDs it
+// with db != nil.
+func (c *Config) GitInternalsActive() bool {
+	return c.GitInternalsEnabled && c.EngineeringEntityBaseURL != ""
+}
+
+// GitInternalsServed is the one predicate for everything git internals starts
+// (the routes and the write-back worker): active, a database pool, and not the
+// ServiceNow data source.
+func (c *Config) GitInternalsServed(havePool bool) bool {
+	return c.GitInternalsActive() && havePool && c.DataSource != DataSourceServiceNow
+}
+
 // SCIMConfigured reports whether every WSO2 internal-org SCIM search env var is set.
 func (c *Config) SCIMConfigured() bool {
 	return c.SCIMBaseURL != "" &&
 		c.SCIMTokenURL != "" &&
 		c.SCIMClientID != "" &&
 		c.SCIMClientSecret != ""
+}
+
+// HolidayCalendarConfigured reports whether every HOLIDAY_CALENDAR_* env var is set.
+func (c *Config) HolidayCalendarConfigured() bool {
+	return c.HolidayCalendarBaseURL != "" && c.HolidayCalendarTokenURL != "" &&
+		c.HolidayCalendarClientID != "" && c.HolidayCalendarClientSecret != ""
+}
+
+// HREntityConfigured reports whether every HR_ENTITY_* env var is set.
+func (c *Config) HREntityConfigured() bool {
+	return c.HREntityBaseURL != "" && c.HREntityTokenURL != "" &&
+		c.HREntityClientID != "" && c.HREntityClientSecret != ""
 }
 
 // DSN constructs a PostgreSQL connection string from the config fields.
@@ -1749,6 +1934,26 @@ func envPositiveInt(key string, def int) int {
 	return n
 }
 
+// envIntInRange reads an integer that must lie in lo..hi. Unset is def, silently.
+// A value that is not a number, or is outside the range (zero and negative
+// included), falls back to def with a warning that names the value as it was
+// written. It validates the raw text itself: going through envPositiveInt first
+// would turn a bad value into def before the range check, and no warning would
+// ever be logged.
+func envIntInRange(key string, def, lo, hi int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < lo || n > hi {
+		slog.Warn("configuration value invalid or out of range, using the default",
+			"key", key, "value", raw, "min", lo, "max", hi, "default", def)
+		return def
+	}
+	return n
+}
+
 // envDuration reads a Go duration string (e.g. "5s", "500ms"), falling back to
 // def when unset or unparseable -- a typo should cost the override, not stop
 // the service starting.
@@ -1759,6 +1964,23 @@ func envDuration(key string, def time.Duration) time.Duration {
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
+		return def
+	}
+	return d
+}
+
+// envDurationAllowZero reads a Go duration where 0 is a real value (here: the cache is
+// off). Unset gives def; a negative or unparseable value gives def with a warning
+// naming the variable.
+func envDurationAllowZero(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		slog.Warn("invalid duration configuration value, using the default",
+			"key", key, "value", v, "default", def.String())
 		return def
 	}
 	return d
@@ -1840,4 +2062,48 @@ func (c *Config) applySREEventHubTopic() {
 	}
 	c.CREventHubTopic = c.SREEventHubTopic
 	c.OutageEventHubTopic = c.SREEventHubTopic
+}
+
+// WebhookHook is one organisation webhook named in GIT_INTERNALS_WEBHOOK_HOOKS.
+type WebhookHook struct {
+	Org    string
+	HookID int64
+}
+
+// WebhookHooks returns the configured webhooks (the entries are checked by Validate).
+func (c *Config) WebhookHooks() []WebhookHook {
+	hooks, _ := ParseWebhookHooks(c.GitInternalsWebhookHooks)
+	return hooks
+}
+
+// ParseWebhookHooks reads "org/hookId" entries: a non-empty organisation of
+// [A-Za-z0-9._-] only, and a positive numeric hook id. Blank entries are ignored
+// (splitLoginList drops them before). Any other entry is an error.
+func ParseWebhookHooks(entries []string) ([]WebhookHook, error) {
+	var out []WebhookHook
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		org, idText, ok := strings.Cut(e, "/")
+		id, err := strconv.ParseInt(idText, 10, 64)
+		if !ok || org == "" || err != nil || id <= 0 || strings.Trim(org, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
+			return nil, fmt.Errorf("GIT_INTERNALS_WEBHOOK_HOOKS must be a comma-separated list of org/hookId (for example wso2-enterprise/123456789); %q is not one", e)
+		}
+		out = append(out, WebhookHook{Org: org, HookID: id})
+	}
+	return out, nil
+}
+
+// splitLoginList splits a comma-separated list of logins, trimming each and
+// dropping empty entries.
+func splitLoginList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

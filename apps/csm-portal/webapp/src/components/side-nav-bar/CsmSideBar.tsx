@@ -18,6 +18,7 @@ import { Box, Link, Sidebar, Tooltip, Typography } from "@wso2/oxygen-ui";
 import { useCallback, useEffect, useMemo, type JSX } from "react";
 import { Link as NavigateLink, useLocation } from "react-router";
 import {
+  type CsmNavNode,
   type CsmNavSection,
   navNodeById,
   navNodeHref,
@@ -28,10 +29,12 @@ import {
   featureState,
   hasVisibleShortcutChild,
   isPreviewedOnly,
+  visibleNavChildren,
   visibleNavSections,
   visibleRailChildren,
   visibleShortcutTo,
 } from "@config/featureFlags";
+import { companyName } from "@config/appearanceConfig";
 import { useFeaturePreviewOverrides } from "@config/featurePreview";
 import type { PortalAccess } from "@context/current-user/portalAccess";
 import { usePortalAccess, useSafeCurrentUserId } from "@context/current-user/usePortalAccess";
@@ -42,9 +45,8 @@ import { useNavTransition } from "@hooks/useNavTransition";
 const wipTooltip = (label: string): string =>
   `${label} — this section is still under construction`;
 
-const COMPANY_NAME = "WSO2 LLC";
-const TERMS_OF_SERVICE_URL = "https://wso2.com/terms-of-use/";
-const PRIVACY_POLICY_URL = "https://wso2.com/privacy-policy/";
+const TERMS_OF_SERVICE_URL = "https://choreolabs.com/terms-of-use/";
+const PRIVACY_POLICY_URL = "https://choreolabs.com/privacy-policy";
 
 // Persists the last resolved section across a full page reload, and is the
 // single home for it — no in-component ref/state mirror, so nothing is read
@@ -325,7 +327,23 @@ export default function CsmSideBar({
                       {itemPreviewedOnly && (
                         <Sidebar.ItemBadge color="primary">Preview</Sidebar.ItemBadge>
                       )}
-                      {children.map((child) => {
+                      {children.flatMap((child) => {
+                        // A tab's sub-tabs (Alerts under Incidents) are
+                        // listed right after it, indented, while the tab or
+                        // one of them is the current page. They are sibling
+                        // items, not nested ones: an item with nested items
+                        // only toggles in Oxygen, and the tab must still
+                        // navigate.
+                        const subTabs = child.tab
+                          ? visibleNavChildren(child, access, previewOverrides).filter((sub) => Boolean(sub.tab))
+                          : [];
+                        const subTabsShown =
+                          activeItem === child.id || subTabs.some((sub) => sub.id === activeItem);
+                        return [
+                          { node: child, isSubTab: false },
+                          ...(subTabsShown ? subTabs : []).map((sub) => ({ node: sub, isSubTab: true })),
+                        ];
+                      }).map(({ node: child, isSubTab }: { node: CsmNavNode; isSubTab: boolean }) => {
                         const childWip =
                           featureState(child.id, access, previewOverrides) === "wip";
                         const childPreviewedOnly = isPreviewedOnly(
@@ -334,10 +352,15 @@ export default function CsmSideBar({
                           previewOverrides,
                         );
                         return (
-                          <Sidebar.Item id={child.id} key={child.id}>
+                          <Sidebar.Item
+                            id={child.id}
+                            key={child.id}
+                            // Oxygen indents by depth (2 + 2 per level); a sub-tab sits one level deeper.
+                            sx={isSubTab ? { pl: 6 } : undefined}
+                          >
                             {child.icon && (
                               <Sidebar.ItemIcon>
-                                <child.icon size={18} />
+                                <child.icon size={isSubTab ? 16 : 18} />
                               </Sidebar.ItemIcon>
                             )}
                             <Sidebar.ItemLabel>{child.label}</Sidebar.ItemLabel>
@@ -385,7 +408,7 @@ export default function CsmSideBar({
             }}
           >
             <Typography variant="caption" color="text.secondary">
-              © {new Date().getFullYear()} {COMPANY_NAME}. All rights reserved.
+              © {new Date().getFullYear()} {companyName()}. All rights reserved.
             </Typography>
             <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.25 }}>
               <Link

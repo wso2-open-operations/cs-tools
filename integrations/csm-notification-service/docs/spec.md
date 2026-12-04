@@ -145,22 +145,11 @@ attempt to post the card** — there is no "first match wins" behavior
 anywhere in this decision. A failure on one of them is logged on its own
 and does not stop the others.
 
-Two things are worth flagging about how complete this decision actually is
-in practice for each alert type:
-
-- The **frustration alert** has everything it needs to make this decision
-  in full — the comment's own case data carries its team, its evaluation
-  flag, and its onboarding status.
-- The **SLA breach alert** does not: nothing published to this service any
-  longer carries a case's evaluation-account flag or onboarding status by
-  the time an SLA tracker needs them, so an SLA alert's version of this
-  decision always treats the case as not an evaluation account and as
-  having no onboarding status — meaning, in practice, an SLA breach on an
-  evaluation or newly-onboarded account's case is only ever distinguishable
-  from an ordinary one by its team-or-monitoring-space outcome (steps 1 and
-  3 above never actually apply to an SLA alert today). This is a known,
-  accepted gap, not a bug — it would need a publisher to start sending
-  those two facts on the events this tracker already consumes.
+Both alert types resolve this decision in full today: the frustration alert
+from the comment's own case data (team, evaluation flag, onboarding status),
+and the SLA breach alert from a dedicated, per-tier lookup it makes against
+the core entity service right before sending — see section 3.2 for where
+that lookup comes from and what else it is used for.
 
 #### 2.1.4 One more override just for frustration alerts: migration-type comments
 
@@ -467,6 +456,13 @@ emails, not one shared one.
   else is treated as a customer. Every time this domain fallback is used,
   it is logged as a warning, since it means the proper, role-based answer
   wasn't available.
+- **A status-change email shows customers one "In Progress" state.**
+  Work In Progress and Waiting On WSO2 are the same state to a customer, so
+  the customer copy says "In Progress" for either, and a change between the
+  two sends the customer no email at all — they would be told about a
+  change they cannot see. The staff copy keeps the real status and is
+  always sent. If the event does not say what the status was before, the
+  customer copy is sent, so nothing is lost for want of information.
 - **A small, fixed list of default internal addresses is copied onto every
   case email's internal/staff copy only** — never the customer-facing copy,
   under any circumstance, including the service's own safe-testing mode
@@ -502,7 +498,7 @@ unless noted otherwise.
 | Case created | A new case is opened | Email, and chat unless the case is low severity or one of a few case types that are email-only | The case's recipient list; chat goes to a fixed monitoring space |
 | Announcement created | An announcement case is created for a project | Email only, never chat | Every registered portal user on the project — or, for a security announcement, only that project's designated security contacts (section 2.2.3) |
 | Comment added | A comment is posted on a case | Email, with a different layout for an internal-only note | The case's recipient list, narrowed to WSO2 addresses only for an internal note (section 2.2.2) |
-| Status changed | A case's status changes | Email | The case's recipient list |
+| Status changed | A case's status changes | Email | The case's recipient list; customers see Work In Progress and Waiting On WSO2 as "In Progress" and are not emailed for a move between them (section 2.2.5) |
 | Case assigned | A case gets a new assignee | Email | The case's recipient list |
 | Case acknowledged | A case is claimed for the first time | Chat only, as a reply under the creation alert | A fixed monitoring space |
 | Severity changed | A case's severity changes | Email and chat | The case's recipient list, and a fixed monitoring space |
@@ -520,14 +516,38 @@ customer's name or contact details on the alert itself.
 ### 3.2 Service-level agreement alerts
 
 An SLA-tracking component inside the service watches each case's own
-timeline and sends a chat alert when a case crosses a warning or breach
-threshold (50%, 75%, and fully breached). These alerts follow the same
-team-aware decision as the frustration alert above (section 2.1.3) — team
-space first, general monitoring space otherwise, plus the onboarding/
-overnight/weekend additions — except that an SLA alert is never able to
-resolve the evaluation-account or onboarding-status checks in practice,
-since the information those two checks need isn't available to this part
-of the service (also noted in section 2.1.3).
+timeline and sends a chat alert — plus, as of this change, one or two
+separate emails (see below) — when a case crosses a warning or breach
+threshold (50%, 75%, and fully breached). The chat alert follows the same
+team-aware decision as the frustration alert above (section 2.1.3) in full —
+team space first, general monitoring space otherwise, plus the onboarding/
+overnight/weekend additions, including the evaluation-account and
+onboarding-status checks, resolved via the same per-tier core-entity-service
+lookup described in section 3.2.1.
+
+**The emails are a separate channel from the chat alert, not a rendering of
+the same decision.** Two are always attempted — one to the case's assigned
+engineer, one to the case's own team (its real group inbox, plus a second,
+onboarding-team inbox when the project is still onboarding) — and a third is
+attempted only during the overnight window from step 4 of section 2.1.3 (9
+PM-6 AM IST): a fixed, separately-configured team's own inbox, so that
+overnight coverage reaches a real mailbox and not only the shared chat space
+the same window also adds. That configured team is independent of whatever
+team the overnight chat audience itself routes to — a deployment can point
+the two at the same team or different ones. If the fixed team's inbox turns
+out to be the same address the case's own team already received the email
+at, it is not sent a second, identical copy. Each recipient that could not be
+resolved to a real address (no assignee, no configured team inbox, or — for
+the overnight email — no fixed team configured at all) is simply skipped,
+logged, and not treated as an error: a case with no assignee, or a team with
+no configured inbox, is a normal, unremarkable state.
+
+One known, accepted limitation specific to the overnight email: the fixed
+team it goes to is resolved from the same reference data the chat space's
+own routing table is refreshed from, on the same periodic schedule — so a
+team's inbox changed in the underlying system can take up to that refresh
+interval to take effect here, the same lag every other team-sourced lookup
+in this service already has.
 
 **What starts a clock, and for how long, is decided entirely by the core
 entity service's own SLA policy table — not a fixed table of durations per
@@ -555,10 +575,6 @@ based on stale information; if it still can't confirm after retrying, the
 alert is deferred to the next successful check rather than sent without
 being able to verify it hasn't already been resolved — an outage delays an
 alert, it never risks sending a duplicate or a false one.
-
-One known limitation: the alert is meant to name the team's own lead, but
-that information is not currently available to this part of the service, so
-the alert only shows the team name.
 
 #### 3.2.1 When an SLA alert fires, and what is checked before it is sent
 

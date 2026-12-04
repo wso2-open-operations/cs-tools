@@ -271,7 +271,7 @@ func acpRenewedSF() *acpFakeSF {
 // newACPTestService builds the reopen check with notices on when pub is set
 // (pub itself is not called: the notice is queued in the repository).
 func newACPTestService(repo *acpFakeRepo, sf *acpFakeSF, pub EventPublisherService, mod func(*ACPReopen)) *salesforceEventService {
-	r := ACPReopen{Projects: repo, SalesEntity: sf, Notify: pub != nil, InternalDomain: "@example.com",
+	r := ACPReopen{Projects: repo, SalesEntity: sf, Notify: pub != nil, InternalDomains: []string{"@example.com"},
 		Now: func() time.Time { return acpTestNow }}
 	if mod != nil {
 		mod(&r)
@@ -323,7 +323,7 @@ func TestACPReopen_RenewalReopensTheProject(t *testing.T) {
 func TestACPReopen_EndDateStillPastLeavesItSuspended(t *testing.T) {
 	repo := &acpFakeRepo{projects: map[string]*domain.ACPReopenProject{acpTestSfID: acpSuspendedProject()}}
 	sf := acpRenewedSF()
-	sf.project.EndDate = acpStr("2026-10-29") // today: ACP would suspend it again
+	sf.project.EndDate = acpStr("2026-10-28") // yesterday: ACP would suspend it again
 	pub := &acpFakePublisher{}
 	if err := newACPTestService(repo, sf, pub, nil).HandleEvent(context.Background(), acpProjectEvent(domain.SalesforceEventUpdated)); err != nil {
 		t.Fatal(err)
@@ -594,7 +594,7 @@ func TestACPReopen_OffMeansNothing(t *testing.T) {
 func TestBuildProjectReactivatedPayload_FallsBackToCSM(t *testing.T) {
 	p := domain.ACPReopenProject{ID: "pid", SfID: "sfid", Name: "CSM Name -[S]", Key: "KEY"}
 	got := buildProjectReactivatedPayload(p, salesentity.Project{}, nil,
-		domain.ACPReopenWrite{ReopenEndDate: true, ReopenInvoice: true}, acpTestNow, "@example.com")
+		domain.ACPReopenWrite{ReopenEndDate: true, ReopenInvoice: true}, acpTestNow, []string{"@example.com"})
 	if got.ProjectName != "CSM Name -[S]" || got.ProjectKey != "KEY" || got.ProjectSfID != "sfid" {
 		t.Errorf("payload = %+v", got)
 	}

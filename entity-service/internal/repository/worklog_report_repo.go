@@ -79,10 +79,10 @@ type WorklogTimeRow struct {
 //     customer allocations are recorded as ALLO_EXT. Matching ENG alone
 //     meant the exclusion never fired for a single team in scope.
 //
-// The remaining ALLOCATION kinds -- RnD, Migration, ALLO_INT -- are NOT
-// excluded: they are internal work, not a customer engagement, so they
-// have no counterpart in either ServiceNow mechanism, and blanking them
-// would understate everyone who does that work. We hold no
+// Which ALLOCATION kinds are excluded is the tag's own
+// excludes_from_timesheet (ENG, ALLO_EXT and ALLO_INT among the built-in
+// ones; see worklogLeaveQuery). RnD and Migration are not: they are working
+// time, and blanking them would understate everyone who does that work. We hold no
 // utilization figure, so every ENG absence is treated as a full
 // allocation; ServiceNow would keep a member allocated at less than 100%.
 type WorklogLeaveRow struct {
@@ -177,6 +177,14 @@ type WorklogReportRepository interface {
 	// round-the-clock SME and IaaS rotas, and somebody assigned to one
 	// on a Saturday is on weekend duty by any reading.
 	WeekendCrewUserIDs(ctx context.Context, from, to time.Time) ([]string, error)
+	// RotationTurnUserIDs returns the users holding a rotation turn
+	// (team_schedule_assignment.is_rotation: the CRE 6-9 morning and
+	// evening, the weekend and weekend-night shifts, on-call) on any date in
+	// [from, to]. Regular hours are not turns. The daily report keeps such a
+	// person even when an allocation would otherwise take them out of it:
+	// the allocation does not hide the turn on the roster, and the time
+	// logged on it is rota work the report must show.
+	RotationTurnUserIDs(ctx context.Context, from, to time.Time) ([]string, error)
 	// TeamContacts returns, per team in scope, its group address and the
 	// email of every member holding role 'lead'. It is a separate read
 	// from Roster because Roster collapses to one row per person, which
@@ -320,14 +328,17 @@ func (r *worklogReportRepo) TimeRows(ctx context.Context, from, to time.Time) ([
 //
 // WHICH ALLOCATION KINDS REMOVE SOMEBODY FROM THE REPORT.
 //
-// ALLO_INT and ALLO_EXT are a pair -- "Allocated — internal" and
-// "Allocated — external" (migration 0154) -- and ENG is the customer
-// engagement added by 0215. Someone allocated is not available for
-// support either way, so all three count. Listing EXT without INT was an
-// oversight: it inflated every team's member count and its average's
-// divisor, which is what the CS leads reported against the 27 Oct mail.
+// The ones whose tag says so: excludes_from_timesheet (migration 0281). A
+// lead sets it when adding a tag (an SRE rotation tag does, a work-from-home
+// tag does not), and 0281 set it on the three kinds this report used to name
+// by code: ALLO_INT and ALLO_EXT, a pair -- "Allocated — internal" and
+// "Allocated — external" (migration 0154) -- and ENG, the customer
+// engagement added by 0215. Someone allocated is not available for support
+// either way, so all three count. Listing EXT without INT was an oversight:
+// it inflated every team's member count and its average's divisor, which is
+// what the CS leads reported against the 27 Oct mail.
 //
-// The other active ALLOCATION kinds are deliberately NOT here:
+// The other built-in ALLOCATION kinds deliberately do not have it:
 //
 //	MIGRATION  -- the CS Migrations Team's own work. The delivered mail
 //	              lists those people with real approved hours, so
@@ -365,7 +376,7 @@ SELECT user_id, short_code, label, bucket, starts_on, ends_on
       FROM team_schedule_absence a
       JOIN team_schedule_absence_kind k ON k.id = a.kind_id
      WHERE (k.bucket IN ('LEAVE', 'EXCLUDED')
-            OR (k.bucket = 'ALLOCATION' AND k.code IN ('ENG', 'ALLO_EXT', 'ALLO_INT')))
+            OR (k.bucket = 'ALLOCATION' AND k.excludes_from_timesheet))
        AND a.starts_on <= $2
        AND (a.ends_on IS NULL OR a.ends_on >= $1)
     UNION ALL
@@ -484,6 +495,19 @@ SELECT DISTINCT a.user_id::text
  WHERE a.rota_date >= $1
    AND a.rota_date <= $2
    AND s.day_scope IN ('WEEKEND', 'ANY')`
+
+// is_rotation is the window's own flag, copied onto the assignment by
+// trigger (0153), so no join is needed.
+const worklogRotationTurnQuery = `
+SELECT DISTINCT a.user_id::text
+  FROM team_schedule_assignment a
+ WHERE a.is_rotation
+   AND a.rota_date >= $1
+   AND a.rota_date <= $2`
+
+func (r *worklogReportRepo) RotationTurnUserIDs(ctx context.Context, from, to time.Time) ([]string, error) {
+	return r.rotaUserIDs(ctx, worklogRotationTurnQuery, from, to)
+}
 
 func (r *worklogReportRepo) RosteredUserIDs(ctx context.Context, from, to time.Time) ([]string, error) {
 	return r.rotaUserIDs(ctx, worklogRosteredQuery, from, to)

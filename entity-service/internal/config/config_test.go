@@ -17,6 +17,8 @@
 package config
 
 import (
+	"bytes"
+	"log/slog"
 	"net/url"
 	"os"
 	"reflect"
@@ -1387,6 +1389,41 @@ func TestConfig_Validate_QueryHourInternalEmailDomain(t *testing.T) {
 	}
 }
 
+// ACP_INTERNAL_EMAIL_DOMAINS is matched with strings.HasSuffix like the
+// setting above, so every entry needs its "@"; unset keeps @wso2.com.
+func TestConfig_Validate_ACPInternalEmailDomains(t *testing.T) {
+	tests := []struct {
+		name    string
+		domains []string
+		wantErr bool
+	}{
+		{name: "unset is valid, the service defaults", domains: nil},
+		{name: "two domains with the @", domains: []string{"@example.com", "@example.org"}},
+		{name: "one without the @ is rejected", domains: []string{"@example.com", "example.org"}, wantErr: true},
+		{name: "no dot is rejected", domains: []string{"@localhost"}, wantErr: true},
+		{name: "a bare suffix is rejected", domains: []string{"@.com"}, wantErr: true},
+		{name: "a full address is rejected", domains: []string{"@me@example.com"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := baseValidConfig()
+			c.ACPInternalEmailDomains = tt.domains
+			err := c.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ACPInternalEmailDomains=%q: err = %v, want error %v", tt.domains, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoad_ACPInternalEmailDomains(t *testing.T) {
+	t.Setenv("ACP_INTERNAL_EMAIL_DOMAINS", " @example.com , ,@example.org")
+	cfg := Load()
+	if want := []string{"@example.com", "@example.org"}; !reflect.DeepEqual(cfg.ACPInternalEmailDomains, want) {
+		t.Errorf("ACPInternalEmailDomains = %q, want %q", cfg.ACPInternalEmailDomains, want)
+	}
+}
+
 // INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS is optional: comma-separated UUIDs,
 // trimmed, empty entries dropped; a non-UUID entry refuses
 // to start.
@@ -1581,5 +1618,348 @@ func TestConfig_Validate_ServiceRequestDefaultSeverity(t *testing.T) {
 	}
 	if got, _ := NormalizeServiceRequestSeverity(" s2 "); got != "S2" {
 		t.Errorf("\" s2 \" normalizes to %q, want S2", got)
+	}
+}
+
+// TestConfig_Validate_PublicHolidaySourcesAllOrNothing checks that the holiday
+// calendar and HR entity connections each validate only when all four settings
+// are given or none are.
+func TestConfig_Validate_PublicHolidaySourcesAllOrNothing(t *testing.T) {
+	type set struct{ base, token, id, secret string }
+	cases := []struct {
+		name     string
+		calendar set
+		hr       set
+		wantErr  bool
+	}{
+		{name: "none set"},
+		{name: "calendar only, complete", calendar: set{"b", "t", "c", "s"}},
+		{name: "hr only, complete", hr: set{"b", "t", "c", "s"}},
+		{name: "both complete", calendar: set{"b", "t", "c", "s"}, hr: set{"b", "t", "c", "s"}},
+		{name: "calendar missing secret", calendar: set{"b", "t", "c", ""}, wantErr: true},
+		{name: "hr only base URL", hr: set{base: "b"}, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := baseValidConfig()
+			c.HolidayCalendarBaseURL, c.HolidayCalendarTokenURL = tc.calendar.base, tc.calendar.token
+			c.HolidayCalendarClientID, c.HolidayCalendarClientSecret = tc.calendar.id, tc.calendar.secret
+			c.HREntityBaseURL, c.HREntityTokenURL = tc.hr.base, tc.hr.token
+			c.HREntityClientID, c.HREntityClientSecret = tc.hr.id, tc.hr.secret
+			err := c.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() = %v, wantErr %v", err, tc.wantErr)
+			}
+			if !tc.wantErr {
+				if got := c.HolidayCalendarConfigured(); got != (tc.calendar.secret != "") {
+					t.Errorf("HolidayCalendarConfigured() = %v", got)
+				}
+				if got := c.HREntityConfigured(); got != (tc.hr.secret != "") {
+					t.Errorf("HREntityConfigured() = %v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestEnvIntInRange(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  int
+	}{
+		{"unset uses the default", "", 3},
+		{"lowest allowed", "2", 2},
+		{"in range", "6", 6},
+		{"highest allowed", "24", 24},
+		{"below the range uses the default", "1", 3},
+		{"above the range uses the default", "25", 3},
+		{"not a number uses the default", "many", 3},
+		{"zero uses the default", "0", 3},
+		{"negative uses the default", "-4", 3},
+		{"surrounding spaces are ignored", " 6 ", 6},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CSM_TEST_MONTHS_AHEAD", tc.value)
+			if got := envIntInRange("CSM_TEST_MONTHS_AHEAD", 3, 2, 24); got != tc.want {
+				t.Errorf("envIntInRange(%q) = %d, want %d", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+// captureWarnings returns what slog logs while the test runs.
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &buf
+}
+
+// A value that is wrong in any way is reported, naming the setting and the value
+// as written, before the default is used. Unset and valid values log nothing.
+func TestEnvIntInRange_WarnsOnEveryKindOfBadValue(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		warn  bool
+	}{
+		{"", false}, {"12", false}, {"120", false},
+		{"many", true}, {"0", true}, {"-3", true}, {"11", true}, {"121", true}, {"1.5", true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			logs := captureWarnings(t)
+			t.Setenv("CSM_TEST_RETENTION", tc.value)
+			envIntInRange("CSM_TEST_RETENTION", 18, 12, 120)
+			got := logs.String()
+			if tc.warn != (got != "") {
+				t.Fatalf("value %q: warning logged = %v, want %v (%q)", tc.value, got != "", tc.warn, got)
+			}
+			if tc.warn && (!strings.Contains(got, "CSM_TEST_RETENTION") || !strings.Contains(got, tc.value)) {
+				t.Errorf("warning %q does not name the setting and the value %q", got, tc.value)
+			}
+		})
+	}
+}
+
+// The retention setting: 18 by default, 12 to 120 accepted, anything else falls
+// back to 18, so a typo can never shorten how long audit history is kept.
+func TestLoad_AuditLogRetentionMonths(t *testing.T) {
+	for value, want := range map[string]int{
+		"": 18, "12": 12, "24": 24, "120": 120,
+		"11": 18, "121": 18, "0": 18, "-6": 18, "eighteen": 18,
+	} {
+		t.Setenv("CSM_AUDIT_LOG_RETENTION_MONTHS", value)
+		if got := Load().AuditLogRetentionMonths; got != want {
+			t.Errorf("CSM_AUDIT_LOG_RETENTION_MONTHS=%q: AuditLogRetentionMonths = %d, want %d", value, got, want)
+		}
+	}
+}
+
+// TestLoad_AuditLogEnabled pins the audit log's switch: off unless it parses as
+// true, so a typo leaves the upkeep endpoint unregistered.
+func TestLoad_AuditLogEnabled(t *testing.T) {
+	for value, want := range map[string]bool{
+		"": false, "true": true, "TRUE": true, "1": true,
+		"false": false, "0": false, "yes": false, "on": false, "garbage": false,
+	} {
+		t.Setenv("CSM_AUDIT_LOG_ENABLED", value)
+		if got := Load().AuditLogEnabled; got != want {
+			t.Errorf("CSM_AUDIT_LOG_ENABLED=%q -> %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestConfig_Validate_EngineeringEntity(t *testing.T) {
+	tests := []struct {
+		name                          string
+		baseURL, tokenURL, id, secret string
+		scopes                        string
+		wantErr                       bool
+	}{
+		{name: "none set"},
+		{name: "base URL only (no auth, local use)", baseURL: "http://localhost:9090"},
+		{name: "all set", baseURL: "b", tokenURL: "t", id: "c", secret: "s3cr3t-value"},
+		{name: "all plus scopes", baseURL: "b", tokenURL: "t", id: "c", secret: "s3cr3t-value", scopes: "x"},
+		{name: "partial token settings", baseURL: "b", tokenURL: "t", id: "c", wantErr: true},
+		{name: "secret only", baseURL: "b", secret: "s3cr3t-value", wantErr: true},
+		{name: "token settings without base URL", tokenURL: "t", id: "c", secret: "s3cr3t-value", wantErr: true},
+		{name: "scopes without base URL", scopes: "x", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := baseValidConfig()
+			c.EngineeringEntityBaseURL = tt.baseURL
+			c.EngineeringEntityTokenURL = tt.tokenURL
+			c.EngineeringEntityClientID = tt.id
+			c.EngineeringEntityClientSecret = tt.secret
+			c.EngineeringEntityScopes = tt.scopes
+			err := c.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && tt.secret != "" && strings.Contains(err.Error(), tt.secret) {
+				t.Fatalf("error echoes the secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestConfig_GitInternalsActive(t *testing.T) {
+	for _, tc := range []struct {
+		enabled bool
+		base    string
+		want    bool
+	}{{false, "", false}, {false, "http://x", false}, {true, "", false}, {true, "http://x", true}} {
+		c := Config{GitInternalsEnabled: tc.enabled, EngineeringEntityBaseURL: tc.base}
+		if got := c.GitInternalsActive(); got != tc.want {
+			t.Errorf("%+v: got %v", tc, got)
+		}
+	}
+}
+
+func TestSplitLoginList(t *testing.T) {
+	got := splitLoginList(" a , ,b[bot],,c ")
+	if len(got) != 3 || got[0] != "a" || got[1] != "b[bot]" || got[2] != "c" {
+		t.Fatalf("got %q", got)
+	}
+	if splitLoginList("") != nil {
+		t.Error("empty must give none")
+	}
+}
+
+func TestConfig_Validate_RejectsAMalformedBotLogin(t *testing.T) {
+	c := baseValidConfig()
+	c.GitInternalsBotLogins = []string{"ok-bot", "not a login"}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "GIT_INTERNALS_BOT_LOGINS") {
+		t.Fatalf("err = %v", err)
+	}
+	c.GitInternalsBotLogins = []string{"ok-bot", "app[bot]"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid logins refused: %v", err)
+	}
+}
+
+func TestConfig_GitInternalsServed(t *testing.T) {
+	base := Config{GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://x", DataSource: DataSourcePostgres}
+	if !base.GitInternalsServed(true) {
+		t.Error("enabled, base URL, pool, postgres: want served")
+	}
+	if base.GitInternalsServed(false) {
+		t.Error("no pool: want not served")
+	}
+	sn := base
+	sn.DataSource = DataSourceServiceNow
+	if sn.GitInternalsServed(true) {
+		t.Error("servicenow data source: want not served")
+	}
+	off := base
+	off.GitInternalsEnabled = false
+	if off.GitInternalsServed(true) {
+		t.Error("flag off: want not served (neither routes nor worker)")
+	}
+}
+
+func TestConfig_GitInternalsCommandInterval(t *testing.T) {
+	t.Setenv("GIT_INTERNALS_COMMAND_INTERVAL", "")
+	if got := Load().GitInternalsCommandInterval; got != 10*time.Second {
+		t.Errorf("default = %v", got)
+	}
+	t.Setenv("GIT_INTERNALS_COMMAND_INTERVAL", "3s")
+	if got := Load().GitInternalsCommandInterval; got != 3*time.Second {
+		t.Errorf("set = %v", got)
+	}
+}
+
+func TestConfig_GitInternalsContentCacheTTL(t *testing.T) {
+	for _, c := range []struct {
+		name, env string
+		want      time.Duration
+	}{
+		{"unset", "", 15 * time.Minute},
+		{"set", "2m", 2 * time.Minute},
+		{"zero turns the cache off", "0", 0},
+		{"negative is the default", "-5s", 15 * time.Minute},
+		{"unparseable is the default", "soon", 15 * time.Minute},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("GIT_INTERNALS_CONTENT_CACHE_TTL", c.env)
+			if got := Load().GitInternalsContentCacheTTL; got != c.want {
+				t.Errorf("ttl = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestConfig_GitInternalsLeadDashboardCacheTTL(t *testing.T) {
+	for _, c := range []struct {
+		name, env string
+		want      time.Duration
+	}{
+		{"unset", "", 30 * time.Second},
+		{"set", "2m", 2 * time.Minute},
+		{"zero turns the cache off", "0", 0},
+		{"negative is the default", "-5s", 30 * time.Second},
+		{"unparseable is the default", "soon", 30 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL", c.env)
+			if got := Load().GitInternalsLeadDashboardCacheTTL; got != c.want {
+				t.Errorf("ttl = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// GIT_INTERNALS_ENABLED=true without ENGINEERING_ENTITY_BASE_URL would leave the
+// routes, worker and guard silently unregistered; Validate refuses it.
+func TestConfig_Validate_GitInternalsRequiresEngineeringBaseURL(t *testing.T) {
+	c := baseValidConfig()
+	c.GitInternalsEnabled = true
+	c.EngineeringEntityBaseURL = ""
+	err := c.Validate()
+	if err == nil || !strings.Contains(err.Error(), "ENGINEERING_ENTITY_BASE_URL") {
+		t.Fatalf("Validate() = %v, want an error naming ENGINEERING_ENTITY_BASE_URL", err)
+	}
+	c.EngineeringEntityBaseURL = "https://engineering.example.test"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate() with the base URL set = %v, want nil", err)
+	}
+}
+
+func TestParseWebhookHooks(t *testing.T) {
+	got, err := ParseWebhookHooks(splitLoginList(" wso2-enterprise/123456789 , ,my.org_1/7 "))
+	if err != nil || len(got) != 2 || got[0] != (WebhookHook{Org: "wso2-enterprise", HookID: 123456789}) || got[1] != (WebhookHook{Org: "my.org_1", HookID: 7}) {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+	if got, err := ParseWebhookHooks(nil); err != nil || got != nil {
+		t.Errorf("empty = %+v err=%v, want none", got, err)
+	}
+	for _, bad := range []string{"noslash", "org/abc", "/123", "org/", "org/0", "org/-5", "or g/1", "org$/1", "org/1/2", "org/12x", "a@b/1"} {
+		if _, err := ParseWebhookHooks([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestConfig_Validate_RejectsABadWebhookHook(t *testing.T) {
+	c := baseValidConfig()
+	c.GitInternalsEnabled = true
+	c.EngineeringEntityBaseURL = "https://engineering.example.com"
+	c.GitInternalsWebhookHooks = []string{"wso2-enterprise/1", "org/x"}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "GIT_INTERNALS_WEBHOOK_HOOKS") {
+		t.Fatalf("err = %v", err)
+	}
+	c.GitInternalsWebhookHooks = []string{"wso2-enterprise/1"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid hook refused: %v", err)
+	}
+	if h := c.WebhookHooks(); len(h) != 1 || h[0].Org != "wso2-enterprise" || h[0].HookID != 1 {
+		t.Errorf("hooks = %+v", h)
+	}
+}
+
+// With git internals off a webhook hook list is not validated (a bad one must not stop the
+// service) and is reported as ignored; the bot logins are still validated as before.
+func TestConfig_Validate_WebhookHooksIgnoredWhenGitInternalsIsOff(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	c := baseValidConfig()
+	c.GitInternalsEnabled = false
+	c.GitInternalsWebhookHooks = []string{"org/x"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("a bad hook with git internals off refused: %v", err)
+	}
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "GIT_INTERNALS_WEBHOOK_HOOKS") || !strings.Contains(out, "ignored") {
+		t.Errorf("log = %q, want a WARN that the hooks are ignored", out)
+	}
+	c.GitInternalsBotLogins = []string{"bad login"}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "GIT_INTERNALS_BOT_LOGINS") {
+		t.Fatalf("bot logins must still be validated while git internals is off: %v", err)
 	}
 }

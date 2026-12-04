@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,9 @@ type OrganizationRepository interface {
 	Search(ctx context.Context, req domain.SearchOrganizationsRequest) ([]domain.OrganizationSummary, int, error)
 	Get(ctx context.Context, id string) (*domain.OrganizationDetail, error)
 	Patch(ctx context.Context, req domain.PatchOrganizationRequest, actorID string) error
+	Identities(ctx context.Context, ids []string) ([]domain.OrganizationIdentity, error)
+	AggregateByOwner(ctx context.Context, filters domain.OrganizationSearchFilters, maxGroups int) (domain.AggregateResponse, error)
+	AggregateByCountry(ctx context.Context, filters domain.OrganizationSearchFilters, maxGroups int) (domain.AggregateResponse, error)
 }
 
 type organizationRepository struct{ db *pgxpool.Pool }
@@ -38,8 +42,13 @@ func buildConditions(f *domain.OrganizationSearchFilters, b *argBuilder) []strin
 
 	if q := strings.TrimSpace(f.Query); q != "" {
 		p := b.add("%" + strings.ToLower(q) + "%")
+		// The Cloud organisation and user ids too: a Cloud organisation has no
+		// stored name to search by.
 		conds = append(conds, `(LOWER(v.organization_name) LIKE `+p+
-			` OR LOWER(v.registered_email) LIKE `+p+`)`)
+			` OR LOWER(v.registered_email) LIKE `+p+
+			` OR LOWER(v.moesif_company_id) LIKE `+p+
+			` OR EXISTS (SELECT 1 FROM plg_organization o WHERE o.id = v.organization_id
+			             AND o.owner_user_id::TEXT LIKE `+p+`))`)
 	}
 	if v := strings.TrimSpace(f.OrganizationName); v != "" {
 		conds = append(conds, `LOWER(v.organization_name) LIKE `+b.add("%"+strings.ToLower(v)+"%"))
@@ -73,13 +82,212 @@ func buildConditions(f *domain.OrganizationSearchFilters, b *argBuilder) []strin
 	if f.Unowned != nil && *f.Unowned {
 		conds = append(conds, `v.plg_cs_owner IS NULL`)
 	}
+	conds = append(conds, ownerEmailConditions(f, b, `v.plg_cs_owner_email`)...)
 	if f.RegisteredFrom != nil {
 		conds = append(conds, `v.created_on >= `+b.add(*f.RegisteredFrom))
 	}
 	if f.RegisteredTo != nil {
 		conds = append(conds, `v.created_on <= `+b.add(*f.RegisteredTo))
 	}
+	conds = append(conds, countryConditions(f, b, `v.country_name`)...)
+	for _, c := range playbookConditions(f, b, `op.id`) {
+		conds = append(conds, `EXISTS (SELECT 1 FROM plg_org_platform op
+		                              WHERE op.organization_id = v.organization_id
+		                                AND `+c+`)`)
+	}
 	return conds
+}
+
+// playbookConditions are the playbook answer filters on pairing, a
+// registration's id column: with playbookAnswers the task named by
+// playbookTask has one of those answers on one of the registration's attached
+// runs, with playbookUnanswered it has none on any of them. A detached run is
+// history, not an answer. Codes match as written, trimmed.
+func playbookConditions(f *domain.OrganizationSearchFilters, b *argBuilder, pairing string) []string {
+	task := strings.TrimSpace(f.PlaybookTask)
+	unanswered := f.PlaybookUnanswered != nil && *f.PlaybookUnanswered
+	if task == "" || (len(f.PlaybookAnswers) == 0 && !unanswered) {
+		return nil
+	}
+	answered := func(codes string) string {
+		return `EXISTS (SELECT 1 FROM plg_run_task_reason_v a
+		               JOIN plg_playbook_run r ON r.id = a.playbook_run_id
+		               WHERE r.org_platform_id = ` + pairing + `
+		                 AND r.detached_on IS NULL
+		                 AND a.task_code = ` + b.add(task) + codes + `)`
+	}
+	var conds []string
+	if len(f.PlaybookAnswers) > 0 {
+		codes := make([]string, len(f.PlaybookAnswers))
+		for i, c := range f.PlaybookAnswers {
+			codes[i] = strings.TrimSpace(c)
+		}
+		conds = append(conds, answered(` AND a.reason_code = ANY(`+b.add(codes)+`::TEXT[])`))
+	}
+	if unanswered {
+		conds = append(conds, `NOT `+answered(``))
+	}
+	return conds
+}
+
+// ownerEmailConditions is the ownerEmails filter on column, the owner's email
+// address: any of them, trimmed and ignoring case.
+func ownerEmailConditions(f *domain.OrganizationSearchFilters, b *argBuilder, column string) []string {
+	if len(f.OwnerEmails) == 0 {
+		return nil
+	}
+	emails := make([]string, len(f.OwnerEmails))
+	for i, e := range f.OwnerEmails {
+		emails[i] = strings.ToLower(strings.TrimSpace(e))
+	}
+	return []string{`LOWER(` + column + `) = ANY(` + b.add(emails) + `::TEXT[])`}
+}
+
+// countryConditions are the country filters on column, the organisation's
+// resolved country: countryNames any of them, trimmed and ignoring case,
+// and countryUnknown no country (NULL or blank), so that each group of a
+// country grouping (countryGroupKey) is exactly what its filter lists.
+func countryConditions(f *domain.OrganizationSearchFilters, b *argBuilder, column string) []string {
+	var conds []string
+	if len(f.CountryNames) > 0 {
+		names := make([]string, len(f.CountryNames))
+		for i, n := range f.CountryNames {
+			names[i] = strings.ToLower(strings.TrimSpace(n))
+		}
+		conds = append(conds, `LOWER(TRIM(`+column+`)) = ANY(`+b.add(names)+`::TEXT[])`)
+	}
+	if f.CountryUnknown != nil && *f.CountryUnknown {
+		conds = append(conds, `NULLIF(TRIM(`+column+`), '') IS NULL`)
+	}
+	return conds
+}
+
+// countryGroupKey and countryGroupLabel group rows by column the way
+// countryConditions matches it: one group per country ignoring case and
+// surrounding spaces, labelled with one of its spellings; the rows with no
+// country are the group with key "".
+func countryGroupKey(column string) string {
+	return `COALESCE(LOWER(NULLIF(TRIM(` + column + `), '')), '')`
+}
+
+func countryGroupLabel(column string) string {
+	return `COALESCE(MIN(TRIM(` + column + `)), '')`
+}
+
+// AggregateByOwner counts the organisations filters match per PLG CS owner,
+// with the same conditions as Search, so a group's count is what the search
+// for that owner lists. Each group's key is the owner's user id and its label
+// the owner's name (or email when there is no name); the organisations with
+// no owner are one group, PlgUnownedGroupKey labelled "Unowned". Groups come
+// largest first, ties by label; with maxGroups > 0 the groups after the
+// first maxGroups are summed into OthersCount.
+func (r *organizationRepository) AggregateByOwner(ctx context.Context, filters domain.OrganizationSearchFilters, maxGroups int) (domain.AggregateResponse, error) {
+	b := &argBuilder{}
+	conds := buildConditions(&filters, b)
+
+	q := `
+		SELECT COALESCE(v.plg_cs_owner::TEXT, ''),
+		       COALESCE(NULLIF(MAX(v.plg_cs_owner_name), ''), MAX(v.plg_cs_owner_email), ''),
+		       COUNT(*)
+		FROM   plg_organization_v v` +
+		whereClause(conds) + `
+		GROUP  BY v.plg_cs_owner`
+
+	rows, err := r.db.Query(ctx, q, b.list()...)
+	if err != nil {
+		return domain.AggregateResponse{}, fmt.Errorf("aggregate organizations by owner: %w", err)
+	}
+	defer rows.Close()
+
+	groups := []domain.AggregateBucket{}
+	total := 0
+	for rows.Next() {
+		var g domain.AggregateBucket
+		if err := rows.Scan(&g.Key, &g.Label, &g.Count); err != nil {
+			return domain.AggregateResponse{}, fmt.Errorf("scan organization owner group: %w", err)
+		}
+		switch {
+		case g.Key == "":
+			g.Key, g.Label = domain.PlgUnownedGroupKey, "Unowned"
+		case g.Label == "":
+			g.Label = g.Key
+		}
+		groups = append(groups, g)
+		total += g.Count
+	}
+	if err := rows.Err(); err != nil {
+		return domain.AggregateResponse{}, fmt.Errorf("iterate organization owner groups: %w", err)
+	}
+	return rankGroups(groups, total, maxGroups), nil
+}
+
+// AggregateByCountry counts the organisations filters match per country,
+// with the same conditions as Search, so a group's count is what the search
+// for its countryNames (or countryUnknown) lists. A group's key and label
+// are the country as written; the organisations with no country are one
+// group, PlgUnknownCountryGroupKey labelled "Unknown". Groups are ranked and
+// folded as AggregateByOwner's are.
+func (r *organizationRepository) AggregateByCountry(ctx context.Context, filters domain.OrganizationSearchFilters, maxGroups int) (domain.AggregateResponse, error) {
+	b := &argBuilder{}
+	conds := buildConditions(&filters, b)
+
+	q := `
+		SELECT ` + countryGroupLabel(`v.country_name`) + `, COUNT(*)
+		FROM   plg_organization_v v` +
+		whereClause(conds) + `
+		GROUP  BY ` + countryGroupKey(`v.country_name`)
+
+	groups, total, err := scanCountryGroups(ctx, r.db, q, b.list())
+	if err != nil {
+		return domain.AggregateResponse{}, fmt.Errorf("aggregate organizations by country: %w", err)
+	}
+	return rankGroups(groups, total, maxGroups), nil
+}
+
+// scanCountryGroups runs a country grouping query (each row a label and a
+// count; the no-country row's label "") into groups and their total.
+func scanCountryGroups(ctx context.Context, db *pgxpool.Pool, q string, args []any) ([]domain.AggregateBucket, int, error) {
+	rows, err := db.Query(ctx, q, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	groups := []domain.AggregateBucket{}
+	total := 0
+	for rows.Next() {
+		var g domain.AggregateBucket
+		if err := rows.Scan(&g.Label, &g.Count); err != nil {
+			return nil, 0, err
+		}
+		g.Key = g.Label
+		if g.Label == "" {
+			g.Key, g.Label = domain.PlgUnknownCountryGroupKey, "Unknown"
+		}
+		groups = append(groups, g)
+		total += g.Count
+	}
+	return groups, total, rows.Err()
+}
+
+// rankGroups orders groups largest first, ties by label, and with
+// maxGroups > 0 sums the groups after the first maxGroups into OthersCount.
+func rankGroups(groups []domain.AggregateBucket, total, maxGroups int) domain.AggregateResponse {
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].Count != groups[j].Count {
+			return groups[i].Count > groups[j].Count
+		}
+		return groups[i].Label < groups[j].Label
+	})
+
+	resp := domain.AggregateResponse{Groups: groups, TotalRecords: total}
+	if maxGroups > 0 && maxGroups < len(groups) {
+		for _, g := range groups[maxGroups:] {
+			resp.OthersCount += g.Count
+		}
+		resp.Groups = groups[:maxGroups]
+	}
+	return resp
 }
 
 func (r *organizationRepository) Search(ctx context.Context, req domain.SearchOrganizationsRequest) ([]domain.OrganizationSummary, int, error) {
@@ -99,7 +307,8 @@ func (r *organizationRepository) Search(ctx context.Context, req domain.SearchOr
 	offset := b.add(req.Pagination.Offset)
 
 	q := `
-		SELECT v.organization_id, v.organization_name, v.registered_email, v.registered_name,
+		SELECT v.organization_id, v.organization_name, v.moesif_company_id,
+		       v.registered_email, v.registered_name,
 		       v.created_on,
 		       v.plg_cs_owner::TEXT, v.plg_cs_owner_email, v.plg_cs_owner_name,
 		       COUNT(*) OVER() AS total
@@ -124,7 +333,7 @@ func (r *organizationRepository) Search(ctx context.Context, req domain.SearchOr
 			s                              domain.OrganizationSummary
 			ownerID, ownerEmail, ownerName *string
 		)
-		if err := rows.Scan(&s.ID, &s.OrganizationName, &s.RegisteredEmail, &s.RegisteredName,
+		if err := rows.Scan(&s.ID, &s.OrganizationName, &s.MoesifCompanyID, &s.RegisteredEmail, &s.RegisteredName,
 			&s.RegisteredOn, &ownerID, &ownerEmail, &ownerName, &total); err != nil {
 			return nil, 0, fmt.Errorf("scan organization: %w", err)
 		}
@@ -191,15 +400,31 @@ func (r *organizationRepository) attachPlatformStages(ctx context.Context, out [
 // Reading through plg_organization_v means a sparse second registration shows
 // its registrant's country and region rather than blanks, with FieldsInherited
 // marking that it happened.
+//
+// id is the record id or the Cloud organisation id; the record id wins.
 func (r *organizationRepository) Get(ctx context.Context, id string) (*domain.OrganizationDetail, error) {
 	const q = `
 		SELECT v.organization_id, v.organization_name, v.created_on,
 		       v.registered_email, v.registered_name,
 		       v.plg_cs_owner::TEXT, v.plg_cs_owner_email, v.plg_cs_owner_name,
 		       v.country_name, v.company_name_from_domain,
-		       v.moesif_company_id, v.fields_inherited
+		       v.moesif_company_id, o.owner_user_id::TEXT,
+		       (SELECT t.value_text
+		        FROM   plg_org_platform op
+		        JOIN   plg_playbook_run run ON run.org_platform_id = op.id
+		        JOIN   plg_playbook pb      ON pb.id = run.playbook_id
+		        JOIN   plg_playbook_run_task t ON t.playbook_run_id = run.id
+		        WHERE  op.organization_id = v.organization_id
+		          AND  pb.lifecycle_stage = 'REGISTRATION'
+		          AND  t.code = 'REGISTERED_EMAIL_CLASSIFICATION' AND t.value_text IS NOT NULL
+		        ORDER  BY t.updated_at DESC
+		        LIMIT  1),
+		       v.fields_inherited
 		FROM   plg_organization_v v
-		WHERE  v.organization_id::TEXT = $1`
+		JOIN   plg_organization o ON o.id = v.organization_id
+		WHERE  v.organization_id::TEXT = $1 OR v.moesif_company_id = $1
+		ORDER  BY (v.organization_id::TEXT = $1) DESC
+		LIMIT  1`
 
 	var (
 		d                              domain.OrganizationDetail
@@ -208,7 +433,7 @@ func (r *organizationRepository) Get(ctx context.Context, id string) (*domain.Or
 	err := r.db.QueryRow(ctx, q, id).Scan(&d.ID, &d.OrganizationName, &d.CreatedOn,
 		&d.RegisteredEmail, &d.RegisteredName, &ownerID, &ownerEmail, &ownerName,
 		&d.CountryName, &d.CompanyNameFromDomain,
-		&d.MoesifCompanyID, &d.FieldsInherited)
+		&d.MoesifCompanyID, &d.CloudUserID, &d.EmailClassification, &d.FieldsInherited)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, &apierror.NotFoundError{Msg: "organization not found"}
 	}
@@ -217,10 +442,38 @@ func (r *organizationRepository) Get(ctx context.Context, id string) (*domain.Or
 	}
 	d.Owner = userRef(ownerID, ownerEmail, ownerName)
 
-	if d.PlatformCards, err = r.loadPlatformCards(ctx, id); err != nil {
+	if d.RegistrationMetadata, err = r.loadRegistrationMetadata(ctx, d.ID); err != nil {
+		return nil, err
+	}
+	if d.PlatformCards, err = r.loadPlatformCards(ctx, d.ID); err != nil {
 		return nil, err
 	}
 	return &d, nil
+}
+
+// loadRegistrationMetadata reads the earliest registration's visit context; nil
+// when that registration has none (a later registration's is never substituted).
+func (r *organizationRepository) loadRegistrationMetadata(ctx context.Context, orgID string) (*domain.OrganizationRegistrationMetadata, error) {
+	const q = `
+		SELECT m.utm_source, m.utm_medium, m.utm_campaign,
+		       m.initial_utm_source, m.initial_utm_medium, m.initial_utm_campaign,
+		       m.referring_domain, m.initial_referring_domain, m.sign_in_method, m.preferred_language
+		FROM  (SELECT e.id FROM plg_org_platform e
+		       WHERE  e.organization_id::TEXT = $1
+		       ORDER  BY e.registered_on, e.id
+		       LIMIT  1) op
+		JOIN   plg_registration_metadata m ON m.org_platform_id = op.id`
+	var m domain.OrganizationRegistrationMetadata
+	err := r.db.QueryRow(ctx, q, orgID).Scan(&m.UTMSource, &m.UTMMedium, &m.UTMCampaign,
+		&m.InitialUTMSource, &m.InitialUTMMedium, &m.InitialUTMCampaign,
+		&m.ReferringDomain, &m.InitialReferringDomain, &m.SignInMethod, &m.PreferredLanguage)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load registration metadata: %w", err)
+	}
+	return &m, nil
 }
 
 func (r *organizationRepository) loadPlatformCards(ctx context.Context, orgID string) ([]domain.PlatformCard, error) {
@@ -294,4 +547,31 @@ func (r *organizationRepository) Patch(ctx context.Context, req domain.PatchOrga
 		return &apierror.NotFoundError{Msg: "organization not found"}
 	}
 	return nil
+}
+
+// Identities returns what is stored to identify each existing organisation in ids.
+func (r *organizationRepository) Identities(ctx context.Context, ids []string) ([]domain.OrganizationIdentity, error) {
+	const q = `
+		SELECT v.organization_id::TEXT, v.moesif_company_id, v.organization_name, v.registered_email,
+		       o.owner_user_id::TEXT
+		FROM   plg_organization_v v
+		JOIN   plg_organization o ON o.id = v.organization_id
+		WHERE  v.organization_id::TEXT = ANY($1::TEXT[])`
+
+	rows, err := r.db.Query(ctx, q, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load organization identities: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.OrganizationIdentity{}
+	for rows.Next() {
+		var it domain.OrganizationIdentity
+		if err := rows.Scan(&it.OrganizationID, &it.MoesifCompanyID, &it.OrganizationName, &it.RegisteredEmail,
+			&it.OwnerUserID); err != nil {
+			return nil, fmt.Errorf("scan organization identity: %w", err)
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }

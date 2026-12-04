@@ -111,6 +111,36 @@ func LastNoticeWindowForInvoices(raw json.RawMessage) (*closure.NoticeWindow, er
 // and LastNoticeWindowForInvoices — both sections use the identical
 // {event_type: "..."} shape and the identical eventTypeToWindow vocabulary,
 // only the key differs.
+// HasRecordedEvent reports whether raw records any event_type other than
+// "open" (or none) for either track: a notice, a suspension, or an event type
+// this package does not know. An unparseable state counts as recorded, so a
+// caller screening on it errs toward looking at the project.
+func HasRecordedEvent(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var blob map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &blob); err != nil {
+		return true
+	}
+	for _, key := range []string{subscriptionEndDateKey, dueInvoicesKey} {
+		section, ok := blob[key]
+		if !ok {
+			continue
+		}
+		var state struct {
+			EventType string `json:"event_type"`
+		}
+		if err := json.Unmarshal(section, &state); err != nil {
+			return true
+		}
+		if state.EventType != "" && state.EventType != "open" {
+			return true
+		}
+	}
+	return false
+}
+
 func lastNoticeWindowForKey(raw json.RawMessage, key string) (*closure.NoticeWindow, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -208,8 +238,8 @@ func WithDueInvoicesState(raw json.RawMessage, window closure.NoticeWindow, acti
 
 // WithSubscriptionEndDateOpen returns a copy of raw with
 // based_on_subscription_end_date set back to {"event_type":"open"}: no
-// notice sent for the current term. Legacy saved this on every run where the
-// end date was more than 90 days away, so a renewal started the reminders
+// notice sent for the current term. Legacy saved the recomputed event on every run,
+// so a date that moved out past the recorded window started the reminders
 // over. Other keys are preserved byte-for-byte, as in
 // WithSubscriptionEndDateState.
 func WithSubscriptionEndDateOpen(raw json.RawMessage) (json.RawMessage, error) {

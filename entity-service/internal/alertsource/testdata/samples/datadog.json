@@ -1,0 +1,10 @@
+{
+  "event_id": "0000000000",
+  "event_name": "app-1 high memory",
+  "alert_id": "0000000000",
+  "transition": "Triggered",
+  "tags": "env:e2e,severity:2,category:service_interruption",
+  "body": "Memory usable below 10% on vm-e2e-1",
+  "last_updated": "1767225600000",
+  "service": "e2e-svc"
+}

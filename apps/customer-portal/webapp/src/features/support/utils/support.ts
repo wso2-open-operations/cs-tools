@@ -35,6 +35,7 @@ import {
   CallRequestStatus,
   CaseType,
   type CaseTypeInput,
+  WAITING_ON_WSO2_STATE_KEY,
 } from "@features/support/constants/supportConstants";
 import { CaseReportType } from "@features/security/types/security";
 import { SEVERITY_LABEL_TO_DISPLAY } from "@/features/dashboard/constants/dashboard";
@@ -42,6 +43,7 @@ import { isS0SeverityLabel } from "@features/dashboard/utils/dashboard";
 import type { CaseComment } from "@features/support/types/cases";
 import type { InlineAttachment } from "@features/support/types/supportInlineAttachment";
 import type { MetadataItem } from "@/types/common";
+import { stripStaffNameMarker } from "@utils/staffNameMarker";
 import { alpha, colors, type Theme } from "@wso2/oxygen-ui";
 import DOMPurify from "dompurify";
 import { createElement, type ComponentType, type ReactNode } from "react";
@@ -569,7 +571,7 @@ function getAssignedEngineerDisplayValue(obj: {
   label?: string;
   name?: string | null;
 }): string {
-  return obj.label ?? obj.name ?? "";
+  return stripStaffNameMarker(obj.label ?? obj.name ?? "");
 }
 
 /**
@@ -581,7 +583,7 @@ function getAssignedEngineerDisplayValue(obj: {
 export function getAssignedEngineerLabel(value: AssignedEngineerValue): string {
   if (value == null || value === "") return "";
   if (typeof value === "object") return getAssignedEngineerDisplayValue(value);
-  return typeof value === "string" ? value : "";
+  return typeof value === "string" ? stripStaffNameMarker(value) : "";
 }
 
 /**
@@ -618,19 +620,25 @@ export function getInitials(
     | null
     | undefined,
 ): string {
-  const label =
+  const rawLabel =
     typeof name === "object" && name
       ? getAssignedEngineerDisplayValue(name)
       : name;
+  const label = typeof rawLabel === "string" ? stripStaffNameMarker(rawLabel) : rawLabel;
   if (!label || typeof label !== "string") return "--";
+  // Only ever the first two words -- first name, last name -- never
+  // whatever comes after. More defensive than stripStaffNameMarker alone:
+  // it keeps the avatar clean against any OTHER trailing marker/icon this
+  // codebase doesn't yet know to recognize too, since a third (or later)
+  // word is never looked at at all.
   const initials = label
     .trim()
     .split(/\s+/)
     .filter(Boolean)
+    .slice(0, 2)
     .map((n) => n[0])
     .join("")
-    .toUpperCase()
-    .slice(0, 3);
+    .toUpperCase();
   return initials || "--";
 }
 
@@ -988,6 +996,7 @@ export function getStatusIcon(
     case normalized === CaseStatus.OPEN.toLowerCase():
       return CircleAlert;
     case normalized === CaseStatus.WORK_IN_PROGRESS.toLowerCase():
+    case normalized === LEGACY_WORK_IN_PROGRESS_LABEL.toLowerCase():
       return Clock;
     case normalized === CaseStatus.AWAITING_INFO.toLowerCase():
       return MessageCircle;
@@ -1017,6 +1026,7 @@ export function getCallRequestStatusColor(status?: string): string {
     case normalized.includes(CallRequestStatus.SCHEDULED.toLowerCase()):
       return "info.main";
     case normalized.includes(CallRequestStatus.PENDING.toLowerCase()):
+    case normalized.includes(CallRequestStatus.IN_PROGRESS.toLowerCase()):
       return "warning.main";
     case normalized.includes(CallRequestStatus.COMPLETED.toLowerCase()):
       return "success.main";
@@ -1100,17 +1110,20 @@ export function getSeverityColor(label?: string): string {
 }
 
 /**
- * Returns the color (hex) for a given case status label using colors.yellow[500] style.
+ * Returns the color for a given case status label: a hex color, or a theme
+ * palette path for callers to pass through {@link resolveColorFromTheme}.
  *
  * @param {string} label - The case status label.
- * @returns {string} Hex color string (e.g. colors.blue[500]).
+ * @returns {string} Hex color string (e.g. colors.blue[500]) or palette path.
  */
 export function getStatusColor(label?: string): string {
   switch (label) {
     case CaseStatus.OPEN:
       return colors.lightBlue[500];
     case CaseStatus.WORK_IN_PROGRESS:
-      return colors.green[500];
+    case LEGACY_WORK_IN_PROGRESS_LABEL:
+      // The same orange the dashboard's cases table gives In Progress.
+      return "warning.main";
     case CaseStatus.AWAITING_INFO:
       return colors.orange[900];
     case CaseStatus.WAITING_ON_WSO2:
@@ -1326,6 +1339,18 @@ const ANY_HTML_TAG = /<[a-z][\s\S]*>/i;
  * @returns {string} HTML with real line breaks preserved as `<br>`, or the
  *   input unchanged if it already contains markup.
  */
+// Matches a bare "Hello,"/"Hi Team," opening greeting only -- `[^,]*` (no
+// comma allowed before the trailing one) keeps this from also matching a
+// sentence that merely starts with a greeting word and has its own comma,
+// e.g. "Hi, I checked the configuration,".
+const GREETING_OPENING_LINE = /^(?:hello|hi|hey|dear)\b[^,]*,\s*$/i;
+// Matches a bare sign-off line only (e.g. "Thanks,", "Thanks and Regards,",
+// "Best regards") -- not a sentence that merely starts with one of these
+// words (e.g. "Thanks for your patience"). Matched against the already
+// HTML-escaped line, so "&" must also match its escaped form "&amp;".
+const SIGN_OFF_LINE =
+  /^(?:thanks(?:\s+(?:and|&(?:amp;)?)\s+regards)?|thank you|regards|kind regards|best regards)\s*[,.]?\s*$/i;
+
 export function plainTextCommentToHtml(content: string): string {
   if (!content || typeof content !== "string") return "";
   if (ANY_HTML_TAG.test(content) || /\[\\?\/?code\]/i.test(content)) {
@@ -1337,7 +1362,28 @@ export function plainTextCommentToHtml(content: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-  return escaped.replace(/\r\n|\r|\n/g, "<br>");
+
+  // A single Enter between an opening "Hello,"-style greeting and the body,
+  // or between the body and a "Thanks,"-style sign-off, renders as a bare
+  // <br> with no visual gap -- reported live as a cramped-looking email
+  // when the author didn't leave a blank line themselves. Insert one
+  // automatically at those two boundaries (and only those, and only when
+  // the author hasn't already left a blank line there) so the common
+  // greeting/body/sign-off shape always reads as separate paragraphs.
+  const lines = escaped.split(/\r\n|\r|\n/);
+  const withSpacing: string[] = [];
+  lines.forEach((line, i) => {
+    withSpacing.push(line);
+    const next = lines[i + 1];
+    if (next === undefined) return;
+    const alreadyBlank = line.trim() === "" || next.trim() === "";
+    const isGreetingBoundary = i === 0 && GREETING_OPENING_LINE.test(line.trim());
+    const isSignOffBoundary = SIGN_OFF_LINE.test(next.trim());
+    if (!alreadyBlank && (isGreetingBoundary || isSignOffBoundary)) {
+      withSpacing.push("");
+    }
+  });
+  return withSpacing.join("<br>");
 }
 
 /**
@@ -1646,6 +1692,39 @@ export function toPresentContinuousActionLabel(label: string): string {
   return map[label] ?? `${label}...`;
 }
 
+/**
+ * The label a state carried before Work In Progress and Waiting On WSO2 were
+ * shown as one In Progress. Still matched so a response that bypasses the merge
+ * does not fall back to the default colour and icon.
+ */
+const LEGACY_WORK_IN_PROGRESS_LABEL = "Work In Progress";
+
+/**
+ * Resolves the state key an action button sends. Looks the label up in the
+ * project's case states; "Waiting On WSO2" is not listed there any more (it is
+ * folded into In Progress), so its key is supplied directly.
+ *
+ * @param actionLabel - Action button label (e.g. "Waiting on WSO2").
+ * @param caseStates - Case states from the project filters.
+ * @returns {number | undefined} The state key, or undefined when none applies.
+ */
+export function resolveActionStateKey(
+  actionLabel: string,
+  caseStates?: { id: string; label: string }[],
+): number | undefined {
+  const stateLabel = ACTION_TO_CASE_STATE_LABEL[actionLabel];
+  if (!stateLabel) return undefined;
+  const entry = caseStates?.find(
+    (s) => s.label.toLowerCase() === stateLabel.toLowerCase(),
+  );
+  const num = entry?.id ? Number(entry.id) : NaN;
+  if (!Number.isNaN(num)) return num;
+  if (stateLabel === CaseStatus.WAITING_ON_WSO2) {
+    return WAITING_ON_WSO2_STATE_KEY;
+  }
+  return undefined;
+}
+
 /** Maps action labels (from getAvailableCaseActions) to caseState labels for lookup. */
 export const ACTION_TO_CASE_STATE_LABEL: Record<string, string> = {
   Closed: "Closed",
@@ -1658,10 +1737,12 @@ export const ACTION_TO_CASE_STATE_LABEL: Record<string, string> = {
  * Returns the list of available action button labels based on the case status.
  *
  * @param status - Current status of the case.
+ * @param isInternalUser - True for WSO2 staff, who alone get "Waiting on WSO2".
  * @returns {string[]} Array of action button labels to display.
  */
 export function getAvailableCaseActions(
   status: string | null | undefined,
+  isInternalUser = false,
 ): string[] {
   const normalized = status?.toLowerCase() || "";
 
@@ -1673,7 +1754,8 @@ export function getAvailableCaseActions(
       return ["Accept Solution", "Reject Solution"];
 
     case CaseStatus.AWAITING_INFO.toLowerCase():
-      return ["Closed", "Waiting on WSO2"];
+      // Handing the case back to WSO2 is a staff action; customers only close.
+      return isInternalUser ? ["Closed", "Waiting on WSO2"] : ["Closed"];
 
     default:
       // Covers Open, Work in Progress, Waiting on WSO2, Reopened.

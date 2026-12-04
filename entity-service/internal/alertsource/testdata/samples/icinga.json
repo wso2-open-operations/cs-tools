@@ -1,0 +1,13 @@
+{
+  "notification_type": "PROBLEM",
+  "host_name": "vm-e2e-1",
+  "host_display_name": "vm-e2e-1",
+  "service_name": "disk-root",
+  "service_state": "CRITICAL",
+  "service_output": "DISK CRITICAL - free space: / 1% used 99%",
+  "vars": {
+    "service": "e2e-svc",
+    "environment": "e2e",
+    "category": "service_interruption"
+  }
+}

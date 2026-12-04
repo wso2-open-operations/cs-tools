@@ -51,9 +51,11 @@ const NONE = {
   // comment.
   canViewTeamSchedule: false,
   canViewSettings: false,
+  canViewSettingsSection: false,
   canViewWorkItemsStaffView: false,
   isAdmin: false,
   canViewSlaTab: false,
+  canViewProductDiscussionDashboard: false,
 };
 
 describe("getPortalAccess", () => {
@@ -173,8 +175,11 @@ describe("getPortalAccess", () => {
       // Both are full access -- qualify for all three allow-list flags too.
       canViewTeamSchedule: true,
       canViewSettings: true,
+      canViewSettingsSection: true,
       canViewWorkItemsStaffView: true,
       canViewSlaTab: true,
+      // Admin only; cs_engineer overrides it below.
+      canViewProductDiscussionDashboard: false,
     };
     // Both hold canEscalate (any internal engineer may escalate, as in
     // ServiceNow). canManagePlaybooks is the further exception beyond
@@ -209,6 +214,7 @@ describe("getPortalAccess", () => {
       canCreateAnnouncement: true,
       canUpdateDeleteAnyComment: true,
       isAdmin: true,
+      canViewProductDiscussionDashboard: true,
     });
   });
 
@@ -326,6 +332,22 @@ describe("getPortalAccess", () => {
       expect(getPortalAccess([role]).canManageProductCatalog).toBe(false);
     }
     expect(getPortalAccess(undefined).canManageProductCatalog).toBe(false);
+  });
+
+  describe("cs_lead (Product discussions dashboard)", () => {
+    it("alone grants the dashboard capability and no portal access", () => {
+      expect(getPortalAccess(["cs_lead"])).toEqual({ ...NONE, canViewProductDiscussionDashboard: true });
+      expect(getPortalAccess(["cs_lead"]).hasAnyRole).toBe(false);
+    });
+
+    it("admin holds it, cs_engineer and other roles do not", () => {
+      expect(getPortalAccess(["admin"]).canViewProductDiscussionDashboard).toBe(true);
+      expect(getPortalAccess(["CS_Lead"]).canViewProductDiscussionDashboard).toBe(true);
+      for (const role of ["cs_engineer", "viewer", "escalator", "dashboard_designer", "security_team"]) {
+        expect(getPortalAccess([role]).canViewProductDiscussionDashboard).toBe(false);
+      }
+      expect(getPortalAccess(undefined).canViewProductDiscussionDashboard).toBe(false);
+    });
   });
 
   it("product_catalog_manager alone grants no portal access, only the catalogue edit", () => {
@@ -842,6 +864,29 @@ describe("getPortalAccess", () => {
 
     it("is false while roles are not loaded, so the controls fail closed", () => {
       expect(getPortalAccess(undefined).canViewSettings).toBe(false);
+    });
+  });
+
+  // The Settings section shell: canViewSettings holders plus catalogue
+  // managers, whose only Settings tab is Product catalogue.
+  describe("canViewSettingsSection", () => {
+    it("cs_engineer, admin and product_catalog_manager each hold it", () => {
+      expect(getPortalAccess(["cs_engineer"]).canViewSettingsSection).toBe(true);
+      expect(getPortalAccess(["admin"]).canViewSettingsSection).toBe(true);
+      expect(getPortalAccess(["product_catalog_manager"]).canViewSettingsSection).toBe(true);
+    });
+
+    it("a staff member who is also a catalogue manager holds it without canViewSettings", () => {
+      const access = getPortalAccess(["viewer", "product_catalog_manager"]);
+      expect(access.canViewSettingsSection).toBe(true);
+      expect(access.canViewSettings).toBe(false);
+    });
+
+    it("no other role grants it, and it fails closed while roles are not loaded", () => {
+      for (const role of ["viewer", "escalator", "timecard_approver", "dashboard_designer", "security_team"]) {
+        expect(getPortalAccess([role]).canViewSettingsSection).toBe(false);
+      }
+      expect(getPortalAccess(undefined).canViewSettingsSection).toBe(false);
     });
   });
 

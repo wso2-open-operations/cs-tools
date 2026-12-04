@@ -22,11 +22,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -52,6 +54,17 @@ import (
 func main() {
 	loadDotEnv(".env")
 	middleware.ConfigureLogger()
+
+	// Optional logo overrides for every email; unset keeps the built-in URLs.
+	notifications.SetLogoURLs(os.Getenv("EMAIL_LOGO_DARK_URL"), os.Getenv("EMAIL_LOGO_LIGHT_URL"))
+	// Optional support address for the onboarding emails' "contact us" line (and
+	// their default Reply-To); unset keeps the built-in address.
+	if err := notifications.SetSupportAddress(os.Getenv("EMAIL_SUPPORT_ADDRESS")); err != nil {
+		slog.Warn("EMAIL_SUPPORT_ADDRESS ignored; keeping the built-in address", "err", err)
+	}
+	// Optional company-name override for the templates' footer disclaimer/signoff
+	// and the dispatch package's email subjects; unset keeps "WSO2".
+	notifications.SetTemplateCompanyName(os.Getenv("EMAIL_TEMPLATE_COMPANY_NAME"))
 
 	// Email is not yet configured for every deployment, so its config is read
 	// with os.Getenv (never mustEnv) — a missing or invalid configuration only
@@ -90,8 +103,8 @@ func main() {
 	// once the paging configuration is loaded (applyIncidentRoutes).
 	incidentRoutes := &notifications.IncidentRoutes{}
 	googleChatClient := notifications.NewGoogleChatClient(notifications.GoogleChatConfig{
-		AudienceSpaces: append(parseGoogleChatAudienceSpaces(os.Getenv("GOOGLE_CHAT_SPACES")),
-			incidentChatSpaces...),
+		AudienceSpaces: append(append(parseGoogleChatAudienceSpaces(os.Getenv("GOOGLE_CHAT_SPACES")),
+			incidentChatSpaces...), parseSREventsWebhook(os.Getenv("SRE_EVENTS_WEBHOOK"))...),
 	})
 
 	// Twilio (the call channel, used by incident.created) is likewise
@@ -354,6 +367,18 @@ func main() {
 	if !slaEmailSendingEnabled {
 		slog.Warn("SLA_EMAIL_SENDING_ENABLED=false; SLA breach Google Chat alerts (and SLA emails) are suppressed")
 	}
+	// Incident SLA alerts are a separate, default-off switch (the cutover
+	// convention, not the killswitch one): they need every SRE and SME team's
+	// team.chat_webhook_url and group_email set first, and until they are an
+	// incident's alert would reach its assignee alone. Off, the engine
+	// registers no incident clock and sends nothing for one; cases are
+	// tracked and alerted exactly as before either way.
+	incidentSLAAlertsEnabled := envBool("INCIDENT_SLA_ALERTS_ENABLED", false)
+	if incidentSLAAlertsEnabled {
+		slog.Info("INCIDENT_SLA_ALERTS_ENABLED=true; incident SLA clocks are tracked and alerted to the holding team's space and group email")
+	} else {
+		slog.Info("INCIDENT_SLA_ALERTS_ENABLED is not true; incident SLA clocks are not tracked (case SLA alerts are unaffected)")
+	}
 
 	// Fallback on-call number (incident.created's call only) for when a
 	// publisher (e.g. entity-service) can't determine which on-call number
@@ -386,8 +411,9 @@ func main() {
 		// ACP_REACTIVATION_CC is CC'd on the "Back to Open state" email
 		// (project.reactivated), e.g. the customer lifecycle and billing lists;
 		// checked by acpReactivationCC, which stops startup on a bad entry.
-		// The email goes only to @wso2.com addresses: it is an internal notice.
-		WithACPReactivation(acpReactivationCC(), "@wso2.com")
+		// The email goes only to the internal domains (ACP_INTERNAL_EMAIL_DOMAINS,
+		// default @wso2.com): it is an internal notice.
+		WithACPReactivation(acpReactivationCC(), acpInternalEmailDomains())
 
 	// Status page webhooks (outage.status_page_due on sre-events): posted here
 	// the moment entity-service publishes them, reported back to
@@ -573,6 +599,12 @@ func main() {
 	// Case Alerts rung email's "response SLA remaining time"; nil when the
 	// fetch failed (the email then uses the published defaults).
 	var slaDurations map[string]map[string]time.Duration
+	// slaEngine is constructed below (only when Redis is configured) and read
+	// again further down to refresh its team-group-email lookup table on the
+	// same ticker as the Chat team-webhook one -- hoisted to this scope
+	// (rather than a block-local :=) so it's reachable from there; nil when
+	// Redis isn't configured, same as slaProducer above.
+	var slaEngine *slaengine.Engine
 	redisURL := os.Getenv("REDIS_URL")
 	redisAddr := os.Getenv("REDIS_ADDR")
 	if redisURL != "" || redisAddr != "" {
@@ -661,7 +693,20 @@ func main() {
 		// entity-service client it already has, wired to RegisterClocks/
 		// reconcileClock. A failure of the (unrelated) rung-email duration
 		// fetch above must not also disable SLA breach tracking.
-		slaEngine := slaengine.NewEngine(slaengine.NewStore(redisClient), slaProducer, googleChatClient, linkResolver, slaEntityClient, slaEmailSendingEnabled, emailClient, emailDebugMode, emailDebugRecipients)
+		slaEngine = slaengine.NewEngine(slaengine.NewStore(redisClient), slaProducer, googleChatClient, linkResolver, slaEntityClient, slaEmailSendingEnabled, emailClient, emailDebugMode, emailDebugRecipients).
+			WithIncidentSLAAlerts(incidentSLAAlertsEnabled)
+		if incidentSLAAlertsEnabled {
+			slaEngine = slaEngine.
+				// An incident's SLA alert reaches its SRE team(s), resolved by the
+				// SRE ladder's group mapping, as a case's reaches its CRE team.
+				WithIncidentSLATeams(incidentRoutes.SRETeams).
+				// The ticker below starts before the Alert Settings mapping is
+				// applied (applyIncidentRoutes, further down); incident tiers wait
+				// for it. Released by IncidentRoutingReady once that setup ends.
+				// With the switch off no incident tier is ever sent, so there is
+				// nothing to hold.
+				HoldIncidentTiersUntilRoutingReady()
+		}
 		dispatcher = dispatcher.WithSLAEngine(slaEngine)
 
 		// Durable record-level dedup, see dispatch.Dispatcher.redisDedup's
@@ -713,21 +758,79 @@ func main() {
 	// CUSTOMER_ENTITY_BASE_URL like every other optional entity-service
 	// feature — without it, a team simply has no Chat space unless one is
 	// still listed in GOOGLE_CHAT_SPACES.
+	if os.Getenv("CUSTOMER_ENTITY_BASE_URL") == "" && slaEngine != nil {
+		// No entity-service: no team SLA space or group email can ever load,
+		// so don't hold incident tiers for them.
+		slaEngine.IncidentTeamLookupsLoaded()
+	}
 	if os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
+		// Releases the incident SLA tier hold once both team lookups an
+		// incident alert needs have loaded; never releases with no engine.
+		incidentLookups := newIncidentTeamLookups(func() {
+			if slaEngine != nil {
+				slaEngine.IncidentTeamLookupsLoaded()
+			}
+		})
 		refreshTeamAudienceSpaces := func(ctx context.Context) error {
-			fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			webhooks, err := customerEntityClient.GetTeamChatWebhooks(fetchCtx)
-			if err != nil {
+			webhookCtx, cancelWebhooks := context.WithTimeout(ctx, 30*time.Second)
+			webhooks, webhooksErr := customerEntityClient.GetTeamChatWebhooks(webhookCtx)
+			cancelWebhooks()
+			if webhooksErr != nil {
 				// Logged, not fatal: this client keeps whatever it already
 				// had (nil on the very first failed fetch, same as a team
 				// simply having no configured space yet) rather than
 				// crash-looping the whole service over a reachability blip.
-				slog.Error("notifications: failed to refresh team chat webhooks from entity-service; keeping the previous set", "err", err)
-				return err
+				slog.Error("notifications: failed to refresh team chat webhooks from entity-service; keeping the previous set", "err", webhooksErr)
+			} else {
+				googleChatClient.SetTeamAudienceSpaces(webhooks)
 			}
-			googleChatClient.SetTeamAudienceSpaces(webhooks)
-			return nil
+
+			// Piggybacks on this same ticker (rather than a second one) to
+			// also refresh slaEngine's team.key -> group_email lookup table
+			// (see Engine.SetTeamGroupEmails's own doc comment) -- a genuinely
+			// independent fetch, on its own context (not shared with the
+			// webhook one above, so a slow webhook call can't starve this
+			// one's own budget) and always attempted regardless of whether
+			// the webhook fetch above succeeded (a CodeRabbit-caught gap: an
+			// early return on a webhook failure used to skip this fetch
+			// entirely, silently going stale until the next scheduled tick).
+			// Only when Redis (and so the SLA engine) is configured at all.
+			if slaEngine != nil {
+				emailCtx, cancelEmails := context.WithTimeout(ctx, 30*time.Second)
+				groupEmails, emailsErr := customerEntityClient.GetTeamGroupEmails(emailCtx)
+				cancelEmails()
+				if emailsErr != nil {
+					slog.Error("slaengine: failed to refresh team group emails from entity-service; keeping the previous set", "err", emailsErr)
+				} else {
+					slaEngine.SetTeamGroupEmails(groupEmails)
+					incidentLookups.groupEmailsLoaded()
+				}
+
+				// The SRE teams' incident SLA spaces: the same
+				// team.chat_webhook_url, keyed by team key (an incident's
+				// assignment group resolves to a key). Its own fetch, so the
+				// case spaces above are untouched by it. Only with incident
+				// SLA alerts on: off, nothing reads these spaces, so the
+				// request (and its 30 s budget on the initial load) is skipped.
+				if incidentSLAAlertsEnabled {
+					slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
+					byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
+					cancelSLASpaces()
+					if byKeyErr != nil {
+						slog.Error("slaengine: failed to refresh SRE team incident SLA chat spaces from entity-service; keeping the previous set", "err", byKeyErr)
+					} else {
+						googleChatClient.SetIncidentSLATeamSpaces(byKey)
+						incidentLookups.slaSpacesLoaded()
+					}
+				}
+			}
+
+			// The startup retry loop below only cares about the webhook
+			// fetch's own success (same contract as before this change) --
+			// team-routed Chat is the one dependency that gates it; a
+			// group-email hiccup is logged above and simply retried on the
+			// next ordinary ticker interval, same as any other refresh here.
+			return webhooksErr
 		}
 		// Retry the initial fetch, with backoff, before consumers start --
 		// not just one attempt. googlechat.go's own sendCardToAudience
@@ -959,6 +1062,12 @@ func main() {
 		sreCfg, sreRunning := escalationCfg.For(paging.LadderKeySRE)
 		if cfgErr == nil {
 			applyIncidentRoutes(sreCfg, googleChatClient, incidentRoutes)
+		}
+		// Routing setup has ended either way (a config that failed to load
+		// applies no mapping, so an incident resolves to no SRE team and its
+		// SLA alert reaches the assignee only): release the held tiers.
+		if slaEngine != nil {
+			slaEngine.IncidentRoutingReady()
 		}
 		escalationRunning := creRunning || sreRunning
 		if cfgErr == nil {
@@ -1520,13 +1629,13 @@ func envBool(key string, def bool) bool {
 	}
 }
 
-// emailReplyTo reads EMAIL_REPLY_TO: unset means support@wso2.com, set but
+// emailReplyTo reads EMAIL_REPLY_TO: unset means the support address, set but
 // empty means no Reply-To.
 func emailReplyTo() string {
 	if v, ok := os.LookupEnv("EMAIL_REPLY_TO"); ok {
 		return v
 	}
-	return "support@wso2.com"
+	return notifications.SupportAddress()
 }
 
 func envOrDefault(key, def string) string {
@@ -1691,6 +1800,98 @@ func parseIncidentChatSpaces(raw string) []notifications.GoogleChatAudienceSpace
 		spaces = append(spaces, notifications.GoogleChatAudienceSpace{Audience: notifications.IncidentAudience(group), WebhookURL: webhookURL})
 	}
 	return spaces
+}
+
+// sreEventsWebhooks is one SRE team's SRE_EVENTS_WEBHOOK entry.
+type sreEventsWebhooks struct {
+	// SR is the space of the SR cards (new SR, acknowledged).
+	SR string `json:"sr"`
+	// Comments is the space of the customer-comment alerts.
+	Comments string `json:"comments"`
+}
+
+// parseSREventsWebhook decodes SRE_EVENTS_WEBHOOK, {"<team key>": {"sr":
+// "<webhook URL>", "comments": "<webhook URL>"}}, keyed by team.key (e.g.
+// "apollo_sre_group", matched case-insensitively), so onboarding a team is
+// one more entry. Either URL may be left empty; an entry with neither, a
+// blank key or a key spelled twice is skipped, and an unreadable value (an
+// unknown field such as "comment", or trailing data) disables all of it.
+func parseSREventsWebhook(raw string) []notifications.GoogleChatAudienceSpace {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	entries, err := decodeSREventsWebhook(raw)
+	if err != nil {
+		// Not the decoder's error: it can quote a misplaced webhook URL.
+		slog.Error("failed to parse SRE_EVENTS_WEBHOOK; it must be a JSON object of team key to {\"sr\",\"comments\"} webhook URLs; SR and customer comment Chat alerts will use no SRE_EVENTS_WEBHOOK space")
+		return nil
+	}
+	seen := make(map[string]int, len(entries))
+	for _, e := range entries {
+		seen[strings.ToLower(strings.TrimSpace(e.key))]++
+	}
+	// Skips log the entry's index, never its key: a misplaced webhook URL
+	// would sit in the key.
+	var spaces []notifications.GoogleChatAudienceSpace
+	for i, e := range entries {
+		norm := strings.ToLower(strings.TrimSpace(e.key))
+		sr, comments := strings.TrimSpace(e.hooks.SR), strings.TrimSpace(e.hooks.Comments)
+		switch {
+		case norm == "":
+			slog.Error("SRE_EVENTS_WEBHOOK entry has an empty team key and will be skipped", "index", i)
+			continue
+		case seen[norm] > 1:
+			slog.Error("SRE_EVENTS_WEBHOOK team key is listed more than once and will be skipped", "index", i)
+			continue
+		case sr == "" && comments == "":
+			slog.Error("SRE_EVENTS_WEBHOOK entry has neither an sr nor a comments webhook URL and will be skipped", "index", i)
+			continue
+		}
+		if sr != "" {
+			spaces = append(spaces, notifications.GoogleChatAudienceSpace{Audience: notifications.SRSpaceAudience(norm), WebhookURL: sr})
+		}
+		if comments != "" {
+			spaces = append(spaces, notifications.GoogleChatAudienceSpace{Audience: notifications.SRCommentsAudience(norm), WebhookURL: comments})
+		}
+	}
+	return spaces
+}
+
+// sreEventsWebhookEntry is one team key and its webhooks, in input order.
+type sreEventsWebhookEntry struct {
+	key   string
+	hooks sreEventsWebhooks
+}
+
+// decodeSREventsWebhook reads SRE_EVENTS_WEBHOOK's object entry by entry
+// rather than into a map, so a key spelled exactly twice is still seen twice
+// (a map keeps only the last), and requires nothing but whitespace after it.
+func decodeSREventsWebhook(raw string) ([]sreEventsWebhookEntry, error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	var entries []sreEventsWebhookEntry
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := tok.(string)
+		var hooks sreEventsWebhooks
+		if err := dec.Decode(&hooks); err != nil {
+			return nil, err
+		}
+		entries = append(entries, sreEventsWebhookEntry{key: key, hooks: hooks})
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("trailing data after the JSON object")
+	}
+	return entries, nil
 }
 
 // parseIncidentChatFanout decodes INCIDENT_CHAT_FANOUT, {"<assignment group>":
@@ -1876,6 +2077,7 @@ func applyIncidentRoutes(sre paging.LadderConfig, chat *notifications.GoogleChat
 	routes.Set(table.Fanout)
 	routes.SetTeamless(table.Teamless)
 	routes.SetKnownSRETeam(func(group string) bool { return paging.KnownSRETeam(sre, group) })
+	routes.SetSRETeams(func(group string) []string { return paging.SRETeamsForGroup(sre, group) })
 	_, fallback := table.Spaces[notifications.IncidentFallbackAudience]
 	slog.Info("incident cards follow the Alert Settings group mapping",
 		"mappedGroups", table.Mapped, "defaultGroupsFannedOut", len(table.Fanout), "sharedSRERoom", fallback)
@@ -1895,6 +2097,37 @@ func acpReactivationCC() []string {
 		os.Exit(1)
 	}
 	return cc
+}
+
+// acpInternalEmailDomains reads ACP_INTERNAL_EMAIL_DOMAINS, the domains the
+// "Back to Open state" email may go to, and stops startup on an entry that
+// is not a domain: matched as a suffix, it could admit the wrong people.
+// Empty keeps the dispatcher's default (@wso2.com).
+func acpInternalEmailDomains() []string {
+	domains, err := parseACPInternalEmailDomains(os.Getenv("ACP_INTERNAL_EMAIL_DOMAINS"))
+	if err != nil {
+		slog.Error("invalid ACP_INTERNAL_EMAIL_DOMAINS", "err", err)
+		os.Exit(1)
+	}
+	return domains
+}
+
+// emailDomainPattern is a bare domain name: dot-separated labels of letters,
+// digits and inner hyphens, at least two of them. A URL ("https://...") or a
+// port fails it, so it cannot become a suffix that matches nobody.
+var emailDomainPattern = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// parseACPInternalEmailDomains splits ACP_INTERNAL_EMAIL_DOMAINS on commas
+// (entries trimmed, empty ones dropped; the leading "@" is optional) and
+// refuses an entry that is not a domain name.
+func parseACPInternalEmailDomains(raw string) ([]string, error) {
+	domains := splitComma(raw)
+	for i, d := range domains {
+		if !emailDomainPattern.MatchString(strings.TrimPrefix(d, "@")) {
+			return nil, fmt.Errorf("entry %d is not a domain like @example.com", i+1)
+		}
+	}
+	return domains, nil
 }
 
 // parseACPReactivationCC splits ACP_REACTIVATION_CC on commas (entries

@@ -1,0 +1,11 @@
+{
+  "monitor_id": "00000000-0000-0000-0000-000000000000",
+  "monitor_name": "app-1 jvm heap",
+  "trigger_name": "heap-high",
+  "alert_id": "00000000-0000-0000-0000-000000000001",
+  "state": "COMPLETED",
+  "severity": "2",
+  "service": "e2e-svc",
+  "category": "service_interruption",
+  "message": "JVM heap back below 90% on os-node-1"
+}

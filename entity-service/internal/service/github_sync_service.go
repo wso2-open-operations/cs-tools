@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -54,6 +55,9 @@ type Delivery struct {
 	ID      string
 	Event   string
 	Payload IssuePayload
+	// Raw is the delivery's body as forwarded, for the product discussion branch, which
+	// reads fields Payload does not carry. Empty in tests that build a Delivery by hand.
+	Raw json.RawMessage
 }
 
 // Outcome says what a delivery did, for the response and the log.
@@ -212,7 +216,7 @@ type githubSyncService struct {
 	// snCases creates a service request in ServiceNow first, under
 	// dual-write, so it takes ServiceNow's CS number and WSO2 Case ID as a
 	// portal-created one does (github_sn_case.go). Nil writes Postgres only
-	// and numbers the record SR-GH-<n>. Set with WithServiceNowGithubCases.
+	// and numbers the record natively (SR-GH-<n> when it has no project). Set with WithServiceNowGithubCases.
 	snCases snGithubCaseAPI
 	// slaEngine registers the CSM SLA clocks for a service request created
 	// from an issue, as caseService.CreateCase does for one created in the

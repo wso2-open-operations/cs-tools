@@ -63,6 +63,7 @@ func seedSRNoticeFixture(t *testing.T) *pgxpool.Pool {
 		_, _ = pool.Exec(ctx, `DELETE FROM tag WHERE id = $1`, srnTagID)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, srnProjectID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, srnAccountID)
+		_, _ = pool.Exec(ctx, `DELETE FROM team WHERE id = $1`, srnTeamID)
 		_, _ = pool.Exec(ctx, `DELETE FROM "group" WHERE id = $1`, srnTeamID)
 	}
 	cleanup()
@@ -75,6 +76,7 @@ func seedSRNoticeFixture(t *testing.T) *pgxpool.Pool {
 		args   []any
 	}{
 		{false, `INSERT INTO "group" (id, created_on, updated_on, created_by, updated_by, name) VALUES ($1, $2, $2, 'test', 'test', 'MS/PC SRE Group')`, []any{srnTeamID, now}},
+		{false, `INSERT INTO team (id, created_on, updated_on, created_by, updated_by, name, type, key) VALUES ($1, $2, $2, 'test', 'test', 'MS/PC SRE Group', 'SRE', 'srn_sre_group')`, []any{srnTeamID, now}},
 		{false, `INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sre_team_id) VALUES ($1, $2, $2, 'test', 'test', 'SRN Account', 'SRN-ACC-1', $3)`, []any{srnAccountID, now, srnTeamID}},
 		{false, `INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, account_id) VALUES ($1, $2, $2, 'test', 'test', 'SRNTEST', 'SRN Project', $3)`, []any{srnProjectID, now, srnAccountID}},
 		{false, `INSERT INTO tag (id, created_on, updated_on, name) VALUES ($1, $2, $2, 'DevOps-SM')`, []any{srnTagID, now}},
@@ -116,7 +118,7 @@ func TestSRNoticeRepo_EndToEnd(t *testing.T) {
 		t.Fatalf("GetServiceRequest: ok=%v err=%v", ok, err)
 	}
 	if sr.Number != "SRN-SR-1" || sr.WSO2CaseID != "SRNTEST-1" || sr.State != "OPEN" || sr.ProjectName != "SRN Project" ||
-		sr.SRETeamID != srnTeamID || sr.SRETeamName != "MS/PC SRE Group" || sr.AssignmentGroupName != "" ||
+		sr.SRETeamID != srnTeamID || sr.SRETeamName != "MS/PC SRE Group" || sr.SRETeamKey != "srn_sre_group" || sr.AssignmentGroupName != "" ||
 		len(sr.Tags) != 1 || sr.Tags[0] != "DevOps-SM" {
 		t.Fatalf("GetServiceRequest = %+v", sr)
 	}

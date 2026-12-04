@@ -74,7 +74,13 @@ import {
 } from "@features/csm-cases/utils/callRequestState";
 import { resolveAccountTier, type Account } from "@features/csm-accounts/types/csmAccounts";
 import AccountPreviewDrawer from "@features/csm-accounts/components/AccountPreviewDrawer";
+import { StatusChip } from "@features/plg/components/common";
+import { CompanyName, MaskedEmail } from "@features/plg/components/CompanyIdentity";
+import type { OrganizationSummary, RegistrationItem } from "@features/plg/api/types";
 import type { Project } from "@features/csm-projects/types/csmProjects";
+import type { ProductDiscussionSummary } from "@features/csm-cases/types/productWorkItems";
+import { productDiscussionStatusColor, productDiscussionStatusLabel } from "@features/csm-cases/utils/productWorkItems";
+import { ProductDiscussionSlaChip } from "@features/csm-cases/components/ProductDiscussionSlaStanding";
 import ClosureStateChip from "@features/csm-projects/components/ClosureStateChip";
 import ProjectPreviewDrawer from "@features/csm-projects/components/ProjectPreviewDrawer";
 import { normalizeUser, type User, type SnUser } from "@features/csm-users/types/csmUsers";
@@ -83,6 +89,7 @@ import { vulnerabilityPriorityColor } from "@features/csm-security-center/utils/
 import ProductVulnerabilityPreviewDrawer from "@features/csm-security-center/components/ProductVulnerabilityPreviewDrawer";
 import type { BeProductVulnerabilityView } from "@api/backend/types";
 import type { BeCallRequestView } from "@api/backend/types";
+import MoreLinkedCasesHint from "@features/csm-cases/components/MoreLinkedCasesHint";
 
 /** Raw item shape a dashboard widget's `/search` response resolves to —
  * matches `WidgetItem` in `widgetResourceConfig.ts` (kept loose there since
@@ -748,6 +755,171 @@ function UserWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Elem
   );
 }
 
+/** PLG organisations (`POST /plg/organizations/search` rows), with the PLG
+ * Organizations page's own columns: each registered product with its
+ * lifecycle stage, and the owner ("Unassigned" when there is none). A row
+ * opens the organisation's PLG page with the dashboard's return state. */
+function PlgOrganizationWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
+  const organizations = items as unknown as OrganizationSummary[];
+  const dashboardReturnState = useDashboardReturnState();
+  const navigate = useNavTransition();
+  return (
+    <DashboardMiniTable
+      isLoading={isLoading}
+      emptyMessage="No organisations match this widget's filters."
+      columns={[
+        { label: "Organisation", width: "minmax(140px, 2fr)" },
+        { label: "Products", width: "minmax(160px, 2fr)" },
+        { label: "Owner", width: "minmax(100px, 1fr)" },
+        { label: "Registered", width: "minmax(90px, 1fr)" },
+      ]}
+      rows={organizations.map((org) => ({
+        key: org.id,
+        onClick: () =>
+          navigate(`/plg/organizations/${encodeURIComponent(org.id)}`, {
+            state: dashboardReturnState,
+          }),
+        cells: [
+          // Masked as on the PLG pages; the organisation page reveals them.
+          <Box key="name" sx={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <CompanyName organizationId={org.id} companyId={org.moesifCompanyId} />
+            <MaskedEmail organizationId={org.id} />
+          </Box>,
+          <Box key="products" sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+            {(org.platformStages ?? []).map((ps) => (
+              <Box key={ps.orgPlatformId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                <Chip size="small" variant="outlined" label={ps.product.name} />
+                <StatusChip value={ps.lifecycleStage} kind="lifecycle" />
+              </Box>
+            ))}
+          </Box>,
+          org.owner ? (
+            <Typography key="owner" variant="body2" noWrap>
+              {org.owner.name}
+            </Typography>
+          ) : (
+            <Typography key="owner" variant="body2" color="warning.main">
+              Unassigned
+            </Typography>
+          ),
+          <Typography key="registered" variant="body2" noWrap>
+            {formatDate(org.registeredOn)}
+          </Typography>,
+        ],
+      }))}
+    />
+  );
+}
+
+/** PLG registrations (`POST /plg/registrations/search` rows): one row per
+ * organisation and product, with the product's lifecycle stage and the
+ * organisation's owner. A row opens that product's tab on the organisation's
+ * PLG page with the dashboard's return state. */
+function PlgRegistrationWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
+  const registrations = items as unknown as RegistrationItem[];
+  const dashboardReturnState = useDashboardReturnState();
+  const navigate = useNavTransition();
+  return (
+    <DashboardMiniTable
+      isLoading={isLoading}
+      emptyMessage="No registrations match this widget's filters."
+      columns={[
+        { label: "Organisation", width: "minmax(140px, 2fr)" },
+        { label: "Product", width: "minmax(120px, 1.5fr)" },
+        { label: "Stage", width: "minmax(100px, 1fr)" },
+        { label: "Owner", width: "minmax(100px, 1fr)" },
+        { label: "Registered", width: "minmax(90px, 1fr)" },
+      ]}
+      rows={registrations.map((r) => ({
+        key: r.orgPlatformId,
+        onClick: () =>
+          navigate(
+            `/plg/organizations/${encodeURIComponent(r.organizationId)}/${encodeURIComponent(r.product.code)}`,
+            { state: dashboardReturnState },
+          ),
+        cells: [
+          // Masked as on the PLG pages; the organisation page reveals them.
+          <Box key="name" sx={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <CompanyName organizationId={r.organizationId} companyId={r.moesifCompanyId} />
+            <MaskedEmail organizationId={r.organizationId} />
+          </Box>,
+          <Typography key="product" variant="body2" noWrap title={r.product.name}>
+            {r.product.name}
+          </Typography>,
+          <StatusChip key="stage" value={r.lifecycleStage} kind="lifecycle" />,
+          r.owner ? (
+            <Typography key="owner" variant="body2" noWrap>
+              {r.owner.name}
+            </Typography>
+          ) : (
+            <Typography key="owner" variant="body2" color="warning.main">
+              Unassigned
+            </Typography>
+          ),
+          <Typography key="registered" variant="body2" noWrap>
+            {formatDate(r.registeredOn)}
+          </Typography>,
+        ],
+      }))}
+    />
+  );
+}
+
+/** Renderer for `product_discussion` -- internal GitHub issues raised from cases:
+ * issue, status, SLA, linked case and when it was last active. A row opens the
+ * linked case with the dashboard's return state; an issue with no case
+ * (unmatched) is not clickable. */
+function ProductDiscussionWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
+  const issues = items as unknown as ProductDiscussionSummary[];
+  const dashboardReturnState = useDashboardReturnState();
+  const navigate = useNavTransition();
+  return (
+    <DashboardMiniTable
+      isLoading={isLoading}
+      emptyMessage="No product discussions match this widget's filters."
+      columns={[
+        { label: "Discussion", width: "minmax(160px, 3fr)" },
+        { label: "Status", width: "minmax(110px, 1.2fr)" },
+        { label: "SLA", width: "minmax(90px, 1fr)" },
+        { label: "Case", width: "minmax(100px, 1fr)" },
+        { label: "Last activity", width: "minmax(90px, 1fr)" },
+      ]}
+      rows={issues.map((issue) => {
+        const href = issue.case?.id ? `/cases/${issue.case.id}` : undefined;
+        return {
+          key: issue.id,
+          onClick: href ? () => navigate(href, { state: dashboardReturnState }) : undefined,
+          cells: [
+            <Box key="issue" sx={{ minWidth: 0 }}>
+              <Typography variant="body2" noWrap title={issue.title} sx={{ fontWeight: 600 }}>
+                {issue.title}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
+                {`${issue.number} · ${issue.github.owner}/${issue.github.repository}#${issue.github.issueNumber}`}
+              </Typography>
+            </Box>,
+            <Chip
+              key="status"
+              size="small"
+              variant="outlined"
+              color={productDiscussionStatusColor(issue)}
+              label={productDiscussionStatusLabel(issue)}
+            />,
+            <ProductDiscussionSlaChip key="sla" sla={issue.sla} />,
+            <Typography key="case" variant="body2" noWrap>
+              {issue.case?.number ?? "Unmatched"}
+              <MoreLinkedCasesHint linkedCases={issue.linkedCases} />
+            </Typography>,
+            <Typography key="activity" variant="caption" color="text.secondary" noWrap>
+              {formatDate(issue.lastActivityOn)}
+            </Typography>,
+          ],
+        };
+      })}
+    />
+  );
+}
+
 function ProductVulnerabilityWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
   const vulnerabilities = items as unknown as BeProductVulnerabilityView[];
   const dashboardReturnState = useDashboardReturnState();
@@ -996,6 +1168,23 @@ function CaseFeedbackWidgetList({ items, isLoading }: WidgetListRendererProps): 
   );
 }
 
+/**
+ * Structurally-required `shape: "list"` renderer for `resourceType: "mttr"`
+ * -- genuinely unreachable: `ParseGenerated` refuses every shape but
+ * `pie`/`bar` with `groupBy.bucket` for this resourceType (backend's own
+ * `noSlices`/`shapes` rule), so no saved dashboard can ever produce a
+ * `shape: "list"` mttr widget for this to render. Exists only because
+ * `WIDGET_LIST_RENDERERS` is a `Record<BeWidgetResourceType, ...>` -- every
+ * key needs an entry, or the map fails to compile.
+ */
+function MttrWidgetList(): JSX.Element {
+  return (
+    <Typography variant="body2" color="text.secondary">
+      MTTR has no list view.
+    </Typography>
+  );
+}
+
 /** Per-resourceType renderer for a `shape: "list"` dashboard widget. Every
  * resource type is covered — `WIDGET_RESOURCE_CONFIG` (in
  * `widgetResourceConfig.ts`) is keyed the same way, so a missing entry here
@@ -1025,4 +1214,8 @@ export const WIDGET_LIST_RENDERERS: Record<
   task: TaskWidgetList,
   call_request: CallRequestWidgetList,
   case_feedback: CaseFeedbackWidgetList,
+  plg_organization: PlgOrganizationWidgetList,
+  plg_registration: PlgRegistrationWidgetList,
+  product_discussion: ProductDiscussionWidgetList,
+  mttr: MttrWidgetList,
 };

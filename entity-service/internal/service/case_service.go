@@ -28,6 +28,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -38,6 +40,9 @@ import (
 )
 
 type caseService struct {
+	// productDiscussionSearch: a search may filter on type product_discussion
+	// (WithProductDiscussionSearch, set when git internals is served).
+	productDiscussionSearch bool
 	// csmPortalClientID is CSM_PORTAL_BACKEND_CLIENT_ID: the one caller that may
 	// ask for deleted attachments in a list (SearchAttachmentsRequest.DeletedOnly).
 	csmPortalClientID string
@@ -108,6 +113,9 @@ type caseService struct {
 	// catalog answers when the caller sent none (fillServiceRequestText). nil
 	// unless wired via WithServiceRequestCatalog.
 	srCatalog srCatalogReader
+	// csmOnlyItems backs validateCSMOnlyCatalogItem. nil unless wired via
+	// WithCSMOnlyCatalogItemCheck, in which case nothing is checked.
+	csmOnlyItems csmOnlyCatalogItems
 	// typeTransfer backs UpdateCase's type transfer (see transferCaseType). nil
 	// unless wired via WithCaseTypeTransfer, in which case a request carrying a
 	// type is refused as it was before the transfer existed.
@@ -201,6 +209,16 @@ func WithProductCategoryEnforcement(svc CaseService, referenceDataRepo repositor
 func WithCSEngineerRole(svc CaseService, csEngineerRole string) CaseService {
 	if cs, ok := svc.(*caseService); ok {
 		cs.csEngineerRole = csEngineerRole
+	}
+	return svc
+}
+
+// WithProductDiscussionSearch lets case search, aggregate and volume trend accept the
+// product_discussion type filter; without it that value is a 400, as before git internals.
+// Same post-construction wiring shape as WithCSEngineerRole; a no-op if svc is not a *caseService.
+func WithProductDiscussionSearch(svc CaseService, on bool) CaseService {
+	if cs, ok := svc.(*caseService); ok {
+		cs.productDiscussionSearch = on
 	}
 	return svc
 }
@@ -402,6 +420,17 @@ var validCaseType = map[string]bool{
 	"engagement":               true,
 }
 
+// validCaseSearchType is the type filter allow-list of case search, aggregate and
+// volume trend: every validCaseType plus product_discussion, which is a work item
+// a search may list but not a type a case can be created as or transferred to.
+var validCaseSearchType = func() map[string]bool {
+	m := map[string]bool{"product_discussion": true}
+	for t := range validCaseType {
+		m[t] = true
+	}
+	return m
+}()
+
 // caseTypeAliases maps caller-supplied case type values this API does not
 // consider canonical to the value it actually recognises. "default_case" is
 // the real, currently-in-production customer-portal frontend's value for
@@ -472,6 +501,11 @@ var validCaseAggregateField = map[string]bool{
 	"state":    true,
 	"severity": true,
 	"type":     true,
+	"product":  true,
+	// productVersion: only with a product filter naming one product.
+	"productVersion": true,
+	"project":        true,
+	"region":         true,
 }
 
 var validCaseIssueType = map[domain.CaseIssueType]bool{
@@ -750,6 +784,9 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	if err := s.validateDeployedProductCategoryForType(ctx, req); err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
+	if err := s.validateCSMOnlyCatalogItem(ctx, req); err != nil {
+		return domain.CreateCaseResponse{}, err
+	}
 	// Before both create paths: derive subject and description for a service
 	// request if not already provided, and forward both onto ServiceNow and
 	// Postgres.
@@ -824,6 +861,7 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		return domain.CreateCaseResponse{}, err
 	}
 	linkDescriptionImages(ctx, s.imageLinker, c.ID, req.ProjectID, descImageEmail, req.Description)
+	s.addDescriptionAsFirstComment(ctx, c, req)
 	// SLA-clock registration is scoped to slaClockEligibleCreateTypes -- the
 	// same restriction snCaseService.CreateCase applies (see its own
 	// comment and that var's own doc comment for which types are covered
@@ -855,6 +893,7 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		callerEmail, _ := emailFromJWT(middleware.UserIDTokenFromContext(ctx))
 		s.addRequestedWatchers(ctx, c.ID, callerEmail, watcherIDs)
 	}
+	s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
 	// Publish case.created here too -- previously only createCaseSNFirst
 	// (the SN-mirror path, reached when s.snMirror != nil) did this, so a
 	// deployment with no ServiceNow mirror at all never published
@@ -1007,7 +1046,7 @@ func (s *caseService) createCaseSNFirst(ctx context.Context, req domain.CreateCa
 	s.mirrorInitialSNComments(ctx, c.ID, req.Type, req.Description)
 
 	// Persists whatever the caller's own req.WatchList already asked for --
-	// the account's four named stakeholders are deliberately NOT persisted
+	// the account's named stakeholders are deliberately NOT persisted
 	// here (see addRequestedWatchers' own doc comment): they're resolved
 	// fresh, straight from the account row, every time a case.* event is
 	// about to be emailed instead (publishCaseCreatedEvent and friends,
@@ -1015,6 +1054,7 @@ func (s *caseService) createCaseSNFirst(ctx context.Context, req domain.CreateCa
 	// reassignment is reflected on the very next notification rather than
 	// staying stuck on whoever held the role at creation time.
 	s.addRequestedWatchers(ctx, c.ID, c.CreatedBy, watcherIDs)
+	s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
 
 	// SLA-clock registration runs BEFORE the publish below, not after --
 	// this order is load-bearing (see CreateCase's own doc comment on the
@@ -1063,6 +1103,63 @@ func (s *caseService) createCaseSNFirst(ctx context.Context, req domain.CreateCa
 			State:      responseState,
 		},
 	}, nil
+}
+
+// addDescriptionAsFirstComment gives a case created on the plain PostgreSQL
+// data source the first comment ServiceNow's case-creation rules write: the
+// description itself, as a COMMENT by the creator at the case's creation time.
+// Under dual-write that comment comes from ServiceNow (mirrorInitialSNComments);
+// with no ServiceNow behind the create nothing wrote it, so the case's activity
+// started without its description.
+//
+// Written straight to the repository, like the mirror: it is the case's own
+// history, not a new reply, so it publishes no case.comment_added, counts as
+// no support engineer response, subscribes no watcher and, carrying the
+// case's own created_on, leaves updated_on alone. An announcement is skipped
+// (its description is already shown, and the mirror drops ServiceNow's
+// repeat of it), as is a blank description. Best effort: the case already
+// exists, so a failure is logged and the create still succeeds. The write
+// gets its own deadline (descriptionCommentTimeout) so a slow insert cannot
+// use up the request's and leave the steps after it (SLA clocks, case.created)
+// without time to run.
+func (s *caseService) addDescriptionAsFirstComment(ctx context.Context, c domain.Case, req domain.CreateCaseRequest) {
+	if req.Type == "announcement" || strings.TrimSpace(req.Description) == "" {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, descriptionCommentTimeout)
+	defer cancel()
+	createdOn := c.CreatedOn
+	if _, err := s.repo.CreateCaseCommentAsSystem(writeCtx, domain.CreateCaseCommentRequest{
+		CaseID:    c.ID,
+		Type:      domain.CommentTypeComment,
+		Content:   req.Description,
+		CreatedBy: c.CreatedBy,
+	}, &createdOn); err != nil {
+		slog.ErrorContext(ctx, "create case: writing the description as the first comment failed", "caseId", c.ID, "reason", dbFailureReason(err))
+	}
+}
+
+// descriptionCommentTimeout bounds addDescriptionAsFirstComment's insert, the
+// same 5s the other best-effort steps after a create get
+// (publishCaseCreatedTimeout and its siblings).
+const descriptionCommentTimeout = 5 * time.Second
+
+// dbFailureReason summarises a repository error for a log line without
+// repeating its text: a pgx connection error names the database host, user
+// and database. A PostgreSQL error is reported by its SQLSTATE, a deadline or
+// cancellation by name, anything else only as a database error.
+func dbFailureReason(err error) string {
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.As(err, &pgErr):
+		return "database error, SQLSTATE " + pgErr.Code
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed out"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "database error"
+	}
 }
 
 // mirrorInitialSNComments copies the comments ServiceNow's own case-creation
@@ -1167,9 +1264,12 @@ func mergeUnique(a, b []string) []string {
 
 // addRequestedWatchers persists a just-created case's explicitly requested
 // watchers (the caller's own CreateCaseRequest.WatchList) to
-// work_item_watcher. The account's four named stakeholders (technical
+// work_item_watcher. The account's named stakeholders (technical
 // owner, secondary technical owner, account manager, renewal account
-// manager -- migration 0012) are deliberately NOT added here, and never
+// manager, customer success manager -- migration 0012 -- plus the
+// project's own onboarding owner, migration 0104, while onboarding is
+// IN_PROGRESS; see AccountDefaultWatcherEmails' own doc comment) are
+// deliberately NOT added here, and never
 // persisted into work_item_watcher at all, on either the create or the
 // update path (see updateCaseWatchList's own doc comment for its matching
 // rule) -- a real, reported problem with the old design this replaces: a
@@ -1201,6 +1301,42 @@ func (s *caseService) addRequestedWatchers(ctx context.Context, caseID, callerEm
 	}
 	if _, _, err := s.repo.SetCaseWatchList(ctx, caseID, requestedWatcherIDs, callerEmail); err != nil {
 		slog.ErrorContext(ctx, "create case: adding requested watchers failed", "caseId", caseID, "error", err)
+	}
+}
+
+// subscribeCreatorToWatchList adds the case's own creator as a watcher, so
+// whoever created it always sees its updates whether or not they named
+// themselves in watchList -- same reasoning as subscribeCommenterToWatchList,
+// applied at creation instead of on comment. Internal or external makes no
+// difference here: that distinction has no bearing on whether the creator
+// belongs on the watch list.
+//
+// creatorIdentity is c.CreatedBy, whatever shape it actually has -- NOT
+// reliably a resolved platform user id. The plain-Postgres path's is one
+// only when req.CreatedBy arrived empty and was resolved from the caller's
+// own token; in practice (confirmed live on a real deployment) it can
+// already be an email by the time CreateCase runs, and the ServiceNow-mirror
+// path's is always ServiceNow's own raw actor string (also, in practice, an
+// email) -- see CreateCaseFromServiceNow's own doc comment. Binding either
+// straight into work_item_watcher's real UUID user_id column the way
+// AddCaseWatcherIfAbsent (the commenter-subscribe path, which always does
+// have a resolved id from its own userRepo.GetUserByEmail call) does would
+// fail silently and leave the creator unsubscribed -- caught on review once
+// for the ServiceNow-mirror path specifically, then found live for the
+// plain-Postgres path too. AddCaseWatcherByEmailIfAbsent resolves either
+// shape itself, in the same insert statement, and skips -- never guesses --
+// when it matches no real user row.
+//
+// Additive and idempotent, so this never disturbs whatever addRequestedWatchers
+// already wrote from an explicit watchList -- in either call order.
+// Best-effort and silent on failure: the case has already been created by
+// the time this runs, so a write failure here must never fail the request.
+func (s *caseService) subscribeCreatorToWatchList(ctx context.Context, caseID, creatorIdentity string) {
+	if creatorIdentity == "" {
+		return
+	}
+	if err := s.repo.AddCaseWatcherByEmailIfAbsent(ctx, caseID, creatorIdentity); err != nil {
+		slog.ErrorContext(ctx, "create case: subscribe creator to watch list failed", "caseId", caseID, "error", err)
 	}
 }
 
@@ -2013,6 +2149,16 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	if req.ActorEmail != nil && req.MarkFixIssued == nil {
 		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "actorEmail is only allowed when markFixIssued is also provided"}
 	}
+	// AdminReopen/ReopenReason ride along with a state change only, same
+	// restriction as resolutionCode/cause/closeNotes just above -- see
+	// UpdateCaseRequest.AdminReopen's own doc comment for what they do and
+	// who is trusted to set them.
+	if req.AdminReopen != nil && req.State == nil {
+		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "adminReopen is only allowed when state is also provided"}
+	}
+	if req.ReopenReason != nil && (req.AdminReopen == nil || !*req.AdminReopen) {
+		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "reopenReason is only allowed when adminReopen is true"}
+	}
 	if req.WatchList != nil {
 		return s.updateCaseWatchList(ctx, req)
 	}
@@ -2118,6 +2264,13 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		return domain.UpdateCaseResponse{}, err
 	}
 
+	// adminReopen is set inside the state-transition guard just below and
+	// reused further down to skip the SLA-engine and status-changed-event
+	// side effects a reopen-from-closed must not trigger (no clock to
+	// resume, no "status changed" email) -- declared here so both reads are
+	// in scope regardless of which branch below set it.
+	var adminReopen bool
+
 	// State-transition guard: until this was added, entity-service only
 	// validated that a requested state was a real enum value (validCaseState,
 	// above), never that moving to it from the case's current state was a
@@ -2156,7 +2309,43 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		_, byAutoclosure := autoclosureActorFromContext(ctx)
 		autoclosureClose := byAutoclosure && *req.State == domain.CaseStateClosed &&
 			(*before.State == domain.CaseStateAwaitingInfo || *before.State == domain.CaseStateSolutionProposed)
-		if *before.State != *req.State && !autoclosureClose && !isValidCaseStateTransition(isInternalCaller, *before.State, *req.State) {
+		// adminReopen is the one other transition allowed past the table --
+		// req.AdminReopen, set only by apps/csm-portal/backend after its own
+		// PermAdmin check (see UpdateCaseRequest.AdminReopen), moving a
+		// closed case to any other state. isInternalCaller alone is NOT
+		// enough: it only distinguishes WSO2 staff from an external/customer
+		// caller, so any internal user (not just an admin) with a valid
+		// token could otherwise call this endpoint directly and set
+		// AdminReopen themselves, bypassing the portal's own PermAdmin
+		// check entirely -- CodeRabbit-caught gap in an earlier revision of
+		// this change. The actual admin-role decision is made once, by the
+		// portal backend; this additionally requires the caller's own
+		// client id to BE the portal backend's configured client id
+		// (s.csmPortalClientID, the same identity mayListDeletedAttachments
+		// already trusts for an equivalent admin-only override), so no
+		// other caller of this same domain.UpdateCaseRequest -- whatever
+		// its own access level -- can ever reach this bypass on its own.
+		// The non-empty check guards against an unset csmPortalClientID
+		// (empty string) matching an equally-empty/unset caller client id.
+		// It only ever applies to a case that is actually closed -- it
+		// grants no bypass for any other transition.
+		//
+		// Scoped to work_item type "case" only -- CaseRepository.UpdateCase's
+		// reopen_reason column write (updateCaseQuery) only exists on the
+		// "case" extension table, not the other four case-like types'
+		// (engagement/service_request/security_report_analysis/
+		// announcement, see caseLikeExtensionUpdate). Rejected explicitly
+		// here rather than silently reaching the repository and having
+		// ReopenReason just disappear unpersisted -- CodeRabbit-caught gap:
+		// an admin reopening one of those other types would otherwise get a
+		// 200 with no signal their reason was never saved.
+		if req.AdminReopen != nil && *req.AdminReopen && before.Type != nil && *before.Type != "case" {
+			return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "adminReopen is only supported for cases"}
+		}
+		adminReopen = isInternalCaller && req.AdminReopen != nil && *req.AdminReopen &&
+			s.csmPortalClientID != "" && auth.IdentityFromContext(ctx).ClientID == s.csmPortalClientID &&
+			*before.State == domain.CaseStateClosed && *req.State != domain.CaseStateClosed
+		if *before.State != *req.State && !autoclosureClose && !adminReopen && !isValidCaseStateTransition(isInternalCaller, *before.State, *req.State) {
 			return domain.UpdateCaseResponse{}, &apierror.ValidationError{
 				Msg:  fmt.Sprintf("state cannot move from %q to %q", string(*before.State), string(*req.State)),
 				Code: "case_invalid_state_transition",
@@ -2353,7 +2542,12 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// effect harmlessly. This is a real, live-observed gap this fixes: the
 	// Postgres/dual-write path never paused/resumed/completed workaround or
 	// resolution clocks on any state transition at all before now.
-	if s.slaEngine != nil && req.State != nil && c.State != nil {
+	//
+	// !adminReopen: a closed case has no open clocks left to pause/resume --
+	// they were all force-completed when it closed -- so there is nothing
+	// for this to do on an admin reopen, by design (see
+	// UpdateCaseRequest.AdminReopen's own doc comment).
+	if s.slaEngine != nil && req.State != nil && c.State != nil && !adminReopen {
 		s.slaEngine.ApplyCaseStateEffects(ctx, req.ID, *c.State)
 	}
 
@@ -2378,7 +2572,11 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// notify about it, so a future data-source change doesn't silently stop
 	// notifications from firing. State/Severity are mutually exclusive on
 	// this request (fieldCount above), so at most one of these two fires.
-	if req.State != nil && before != nil && derefState(before.State) != *req.State {
+	//
+	// !adminReopen: an admin reopen must not send a "status changed" email
+	// to the case's watchers -- see UpdateCaseRequest.AdminReopen's own doc
+	// comment.
+	if req.State != nil && before != nil && derefState(before.State) != *req.State && !adminReopen {
 		if label, ok := caseStateDisplayLabel[*req.State]; ok {
 			before.WatchList = s.filterActiveWatchListUsers(ctx, *before, before.WatchList)
 			publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, req.ID, label, *before)
@@ -2743,7 +2941,7 @@ func newlyAddedWatcherIDs(current []domain.WatchListUser, submitted []string) []
 
 // updateCaseWatchList implements UpdateCase's WatchList branch: replacing
 // the case's watch list wholesale with req's user ids via
-// CaseRepository.SetCaseWatchList. The account's four named stakeholders are
+// CaseRepository.SetCaseWatchList. The account's named stakeholders are
 // never part of this -- see addRequestedWatchers' own doc comment for why
 // they're not persisted into work_item_watcher at all, on either the create
 // or the update path: they're resolved fresh from the account row at
@@ -3435,7 +3633,9 @@ func (s *caseService) recordCaseFieldsActivity(ctx context.Context, req domain.U
 // validateCaseFieldValues rejects malformed ids and unknown enum spellings in the
 // fields a case search accepts both at the top level and inside an anyOf branch,
 // so they fail as a validation error instead of reaching SQL as a cast error.
-func validateCaseFieldValues(g domain.CaseFilterGroup) error {
+//
+// product_discussion is accepted only when allowProductDiscussion is set (git internals is served).
+func validateCaseFieldValues(g domain.CaseFilterGroup, allowProductDiscussion bool) error {
 	if err := validateUUIDs("projectId", g.ProjectIDs); err != nil {
 		return err
 	}
@@ -3443,7 +3643,7 @@ func validateCaseFieldValues(g domain.CaseFilterGroup) error {
 		return err
 	}
 	for _, t := range g.Types {
-		if !validCaseType[t] {
+		if !validCaseSearchType[t] || (t == "product_discussion" && !allowProductDiscussion) {
 			return &apierror.ValidationError{Msg: "type contains invalid value: " + t}
 		}
 	}
@@ -3479,13 +3679,13 @@ func validateCaseFieldValues(g domain.CaseFilterGroup) error {
 // defaults, returning the request with Parsed populated. SearchCases and
 // AggregateCases share it, so an aggregate rejects exactly what a search would.
 func (s *caseService) prepareCaseSearch(ctx context.Context, req domain.SearchCasesRequest) (domain.SearchCasesRequest, error) {
-	return prepareCaseSearchFilters(ctx, req)
+	return prepareCaseSearchFilters(ctx, req, s.productDiscussionSearch)
 }
 
 // prepareCaseSearchFilters is prepareCaseSearch without the receiver (the body
 // never used it), so other services -- the announcement registry -- apply the
 // exact same validation and filter parsing as /cases/search.
-func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest) (domain.SearchCasesRequest, error) {
+func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest, allowProductDiscussion bool) (domain.SearchCasesRequest, error) {
 	if err := validateSearchQuery(req.Filters.SearchQuery); err != nil {
 		return domain.SearchCasesRequest{}, err
 	}
@@ -3518,7 +3718,7 @@ func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest
 		EngagementTypes: parsed.EngagementTypes, IssueTypes: parsed.IssueTypes,
 		WorkStates: parsed.WorkStates, ProjectIDs: parsed.ProjectIDs,
 		DeploymentIDs: parsed.DeploymentIDs, AssignedUserIDs: parsed.AssignedUserIDs,
-	}); err != nil {
+	}, allowProductDiscussion); err != nil {
 		return domain.SearchCasesRequest{}, err
 	}
 
@@ -3529,7 +3729,7 @@ func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest
 		return domain.SearchCasesRequest{}, err
 	}
 	for _, g := range orGroups {
-		if err := validateCaseFieldValues(g); err != nil {
+		if err := validateCaseFieldValues(g, allowProductDiscussion); err != nil {
 			return domain.SearchCasesRequest{}, err
 		}
 	}
@@ -3599,10 +3799,24 @@ func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest
 	return req, nil
 }
 
+// validateSearchExcludeFields rejects any excludeFields value other than the
+// supported ones, so a typo is a 400 rather than a silently full response.
+func validateSearchExcludeFields(fields []string) error {
+	for _, f := range fields {
+		if f != domain.SearchExcludeFieldDescription {
+			return &apierror.ValidationError{Msg: "excludeFields contains invalid value: " + f + " (supported: description)"}
+		}
+	}
+	return nil
+}
+
 // SearchCases implements CaseService.
 func (s *caseService) SearchCases(ctx context.Context, req domain.SearchCasesRequest) (domain.SearchCasesResponse, error) {
 	if req.CountOnly && req.SkipTotal {
 		return domain.SearchCasesResponse{}, &apierror.ValidationError{Msg: "countOnly and skipTotal cannot both be set: countOnly already skips the page query, and skipTotal would leave nothing to compute"}
+	}
+	if err := validateSearchExcludeFields(req.ExcludeFields); err != nil {
+		return domain.SearchCasesResponse{}, err
 	}
 	if err := normalizePagination(&req.Pagination); err != nil {
 		return domain.SearchCasesResponse{}, err
@@ -3715,6 +3929,11 @@ func (s *caseService) AggregateCases(ctx context.Context, req domain.AggregateCa
 	search, err := s.prepareCaseSearch(ctx, domain.SearchCasesRequest{Filters: req.Filters})
 	if err != nil {
 		return domain.AggregateResponse{}, err
+	}
+	// A version is shared by several products, so versions are grouped
+	// within one product only.
+	if req.GroupBy == "productVersion" && !oneProductName(search.Parsed.ProductNames) {
+		return domain.AggregateResponse{}, &apierror.ValidationError{Msg: `groupBy "productVersion" needs a product filter naming exactly one product`}
 	}
 	scope, err := s.access.ResolveScope(ctx)
 	if err != nil {
@@ -3895,31 +4114,11 @@ func (s *caseService) CaseVolumeTrend(ctx context.Context, req domain.CaseVolume
 		}
 	}
 
-	// A day point per day; a week or month point sums its days, from the
-	// bucket's first day in the window (Date) to its last (EndDate).
-	grouped := window.bucket == caseVolumeTrendBucketWeek || window.bucket == caseVolumeTrendBucketMonth
-	var opened, closed []domain.CaseVolumeTrendPoint
-	for _, d := range allDays {
-		dc := counts[d]
-		if n := len(opened); grouped && n > 0 && caseVolumeTrendSameBucket(opened[n-1].Date, d, window.bucket) {
-			opened[n-1].Count += dc.Opened
-			opened[n-1].EndDate = d
-			closed[n-1].Count += dc.Closed
-			closed[n-1].EndDate = d
-			continue
-		}
-		var endDate string
-		if grouped {
-			endDate = d
-		}
-		opened = append(opened, domain.CaseVolumeTrendPoint{Date: d, EndDate: endDate, Count: dc.Opened})
-		closed = append(closed, domain.CaseVolumeTrendPoint{Date: d, EndDate: endDate, Count: dc.Closed})
-	}
 	resp := domain.CaseVolumeTrendResponse{
 		Days: days,
 		Series: []domain.CaseVolumeTrendSeries{
-			{Label: "Opened", Points: opened},
-			{Label: "Closed", Points: closed},
+			{Label: "Opened", Points: volumeTrendPoints(allDays, window.bucket, func(d string) int { return counts[d].Opened })},
+			{Label: "Closed", Points: volumeTrendPoints(allDays, window.bucket, func(d string) int { return counts[d].Closed })},
 		},
 	}
 	if window.fixed {
@@ -3928,6 +4127,29 @@ func (s *caseService) CaseVolumeTrend(ctx context.Context, req domain.CaseVolume
 		resp.Bucket = window.bucket
 	}
 	return resp, nil
+}
+
+// volumeTrendPoints turns days (a window's UTC days, YYYY-MM-DD, in order),
+// each counted by count, into a trend's points: a point per day, or for a
+// "week" or "month" bucket a point per bucket summing its days, from the
+// bucket's first day in the window (Date) to its last (EndDate). Shared by
+// the case trend and the PLG registration trend.
+func volumeTrendPoints(days []string, bucket string, count func(day string) int) []domain.CaseVolumeTrendPoint {
+	grouped := bucket == caseVolumeTrendBucketWeek || bucket == caseVolumeTrendBucketMonth
+	points := []domain.CaseVolumeTrendPoint{}
+	for _, d := range days {
+		if n := len(points); grouped && n > 0 && caseVolumeTrendSameBucket(points[n-1].Date, d, bucket) {
+			points[n-1].Count += count(d)
+			points[n-1].EndDate = d
+			continue
+		}
+		var endDate string
+		if grouped {
+			endDate = d
+		}
+		points = append(points, domain.CaseVolumeTrendPoint{Date: d, EndDate: endDate, Count: count(d)})
+	}
+	return points
 }
 
 // caseVolumeTrendWindow is the inclusive span of UTC days a
@@ -4363,6 +4585,26 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 	if err != nil {
 		return err
 	}
+	return s.removeCaseTagAs(ctx, caseID, tagID, actor.Email)
+}
+
+// RemoveCaseTagAs implements CaseService for a caller that already knows the
+// acting email and has no x-user-id-token to resolve one from (the mirror
+// image of AddCaseTagAs). Everything but the actor is RemoveCaseTag: the same
+// validation, the same delete and the same ServiceNow mirror.
+func (s *caseService) RemoveCaseTagAs(ctx context.Context, caseID, tagID, actorEmail string) error {
+	if err := validateUUIDs("caseId", []string{caseID}); err != nil {
+		return err
+	}
+	if err := validateUUIDs("tagId", []string{tagID}); err != nil {
+		return err
+	}
+	return s.removeCaseTagAs(ctx, caseID, tagID, actorEmail)
+}
+
+// removeCaseTagAs is the shared body behind RemoveCaseTag (token-resolved
+// actor) and RemoveCaseTagAs (caller-supplied actor); the ids are validated.
+func (s *caseService) removeCaseTagAs(ctx context.Context, caseID, tagID, actorEmail string) error {
 
 	// Whether this attachment is mirrored at all: dual-write mode, and a
 	// case-like work item (a change request's tags are Postgres-only -- see
@@ -4376,7 +4618,7 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 		snSysID, snLookupErr = s.repo.GetCaseTagSNSysID(ctx, caseID, tagID)
 	}
 
-	if err := s.repo.RemoveCaseTag(ctx, caseID, tagID, actor.Email); err != nil {
+	if err := s.repo.RemoveCaseTag(ctx, caseID, tagID, actorEmail); err != nil {
 		return err
 	}
 
