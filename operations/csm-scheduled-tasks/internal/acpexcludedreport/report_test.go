@@ -27,29 +27,33 @@ func sp(s string) *string { return &s }
 func TestReason(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		closure *string
 		columns [3]*string
 		state   string
 		want    string
 	}{
-		{"subscription end date suspended", sp("Suspended"), [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend"}}`, "Suspended: subscription end date"},
-		{"invoice suspended", sp("Suspended"), [3]*string{}, `{"based_on_due_invoices":{"event_type":"suspend"}}`, "Suspended: unpaid invoice"},
-		{"compliance suspended by action result", sp("Suspended"), [3]*string{}, `{"based_on_compliance":{"event_type":"open","actionSuspendProject":"SUCCESSFUL"}}`, "Suspended: compliance"},
-		{"two tracks keep the fixed order", sp("Suspended"), [3]*string{}, `{"based_on_due_invoices":{"event_type":"suspend"},"based_on_subscription_end_date":{"event_type":"suspend"}}`, "Suspended: subscription end date, unpaid invoice"},
-		{"notice is not a suspension", sp("Suspended"), [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend_notice"}}`, "Reason not recorded"},
-		{"failed suspend action is not a suspension", sp("Suspended"), [3]*string{}, `{"based_on_compliance":{"event_type":"open","actionSuspendProject":"FAILED"}}`, "Reason not recorded"},
-		{"per-track column backs a track", sp("Suspended"), [3]*string{sp("Closed"), nil, nil}, ``, "Suspended: subscription end date"},
-		{"column and blob agree", sp("suspended"), [3]*string{nil, sp("Suspended"), nil}, `{"based_on_due_invoices":{"event_type":"suspend"}}`, "Suspended: unpaid invoice"},
-		{"open but flagged", sp("Open"), [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend"}}`, "Not suspended (open, excluded from automatic closure)"},
-		{"restricted is not suspended", sp("Restricted"), [3]*string{}, ``, "Not suspended (open, excluded from automatic closure)"},
-		{"suspended, empty state", sp("Suspended"), [3]*string{}, ``, "Reason not recorded"},
-		{"suspended, empty object", sp("Suspended"), [3]*string{}, `{}`, "Reason not recorded"},
-		{"suspended, unrecognised keys", sp("Suspended"), [3]*string{}, `{"something_else":{"event_type":"suspend"}}`, "Reason not recorded"},
-		{"suspended, unparseable state", sp("Suspended"), [3]*string{}, `"text"`, "Reason not recorded"},
-		{"no closure state", nil, [3]*string{}, `{"based_on_due_invoices":{"event_type":"suspend"}}`, "Reason not recorded"},
+		{"subscription end date suspended", [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend"}}`, "Suspended: subscription end date"},
+		{"invoice suspended", [3]*string{}, `{"based_on_due_invoices":{"event_type":"suspend"}}`, "Suspended: unpaid invoice"},
+		{"compliance suspended by action result", [3]*string{}, `{"based_on_compliance":{"event_type":"open","actionSuspendProject":"SUCCESSFUL"}}`, "Suspended: compliance"},
+		{"two undated tracks keep the fixed order", [3]*string{}, `{"based_on_due_invoices":{"event_type":"suspend"},"based_on_subscription_end_date":{"event_type":"suspend"}}`, "Suspended: subscription end date, unpaid invoice"},
+		{"latest dated suspension wins", [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend","suspended_on":"2026-01-10"},"based_on_due_invoices":{"event_type":"suspend","suspended_on":"2026-03-05"}}`, "Suspended: unpaid invoice"},
+		{"same date lists both", [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend","suspended_on":"2026-03-05"},"based_on_due_invoices":{"event_type":"suspend","suspended_on":"2026-03-05"}}`, "Suspended: subscription end date, unpaid invoice"},
+		{"undated track is kept beside a dated one", [3]*string{nil, nil, sp("Suspended")}, `{"based_on_subscription_end_date":{"event_type":"suspend","suspended_on":"2026-01-10"}}`, "Suspended: subscription end date, compliance"},
+		{"bad date is treated as undated", [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend","suspended_on":"soon"},"based_on_due_invoices":{"event_type":"suspend","suspended_on":"2026-03-05"}}`, "Suspended: subscription end date, unpaid invoice"},
+		{"reopened project keeps the recorded suspension", [3]*string{sp("Open"), nil, nil}, `{"based_on_subscription_end_date":{"event_type":"suspend","actionSuspendProject":"SUCCESSFUL"}}`, "Suspended: subscription end date"},
+		{"notice is not a suspension", [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"suspend_notice"}}`, "Never suspended"},
+		{"failed suspend action is not a suspension", [3]*string{}, `{"based_on_compliance":{"event_type":"open","actionSuspendProject":"FAILED"}}`, "Never suspended"},
+		{"all open", [3]*string{}, `{"based_on_subscription_end_date":{"event_type":"open"},"based_on_due_invoices":{"event_type":"open"}}`, "Never suspended"},
+		{"per-track column backs a track", [3]*string{sp("Closed"), nil, nil}, ``, "Suspended: subscription end date"},
+		{"column and blob agree", [3]*string{nil, sp("suspended"), nil}, `{"based_on_due_invoices":{"event_type":"suspend"}}`, "Suspended: unpaid invoice"},
+		{"open columns, no state", [3]*string{sp("Open"), sp("Open"), nil}, ``, "Reason not recorded"},
+		{"empty state", [3]*string{}, ``, "Reason not recorded"},
+		{"empty object", [3]*string{}, `{}`, "Reason not recorded"},
+		{"null", [3]*string{}, `null`, "Reason not recorded"},
+		{"unparseable state", [3]*string{}, `"text"`, "Reason not recorded"},
+		{"unrecognised keys only", [3]*string{}, `{"something_else":{"event_type":"suspend"}}`, "Never suspended"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Reason(tc.closure, tc.columns[0], tc.columns[1], tc.columns[2], json.RawMessage(tc.state))
+			got := Reason(tc.columns[0], tc.columns[1], tc.columns[2], json.RawMessage(tc.state))
 			if got != tc.want {
 				t.Errorf("Reason = %q, want %q", got, tc.want)
 			}

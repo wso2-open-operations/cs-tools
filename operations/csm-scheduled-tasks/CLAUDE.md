@@ -1484,12 +1484,14 @@ data side is `internal/acpexcludedreport` (paging, the guard, the reason derivat
 - **Columns.** Project key, Project name, Suspended reason. Key and name both link to
   `<portal base>/customers/projects/<path-escaped id>` (`ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL`, else
   `CSM_PORTAL_WEB_BASE_URL`; neither leaves plain text). Everything is HTML-escaped.
-- **Suspended reason** is derived (`acpexcludedreport.Reason`; the mapping is in its doc comment), never stored:
-  empty `closureState` is "Reason not recorded"; not Suspended is "Not suspended (open, excluded from automatic
-  closure)"; Suspended is "Suspended: " plus the suspended tracks (subscription end date, unpaid invoice,
-  compliance), found from `suspensionProcessState` (`event_type` `suspend`, or `actionSuspendProject`
-  `SUCCESSFUL`) or the per-track closure state (Suspended or Closed); Suspended with no track found is "Reason not
-  recorded".
+- **Suspended reason** is derived (`acpexcludedreport.Reason`; the mapping is in its doc comment), never stored, and
+  is the LAST suspension in the closure process record whatever the project's state now (an Open project reopened
+  after a suspension still shows it; `closureState` is not read). A track (subscription end date, unpaid invoice,
+  compliance) is suspended when its `suspensionProcessState` section has `event_type` `suspend` or
+  `actionSuspendProject` `SUCCESSFUL`, or its per-track closure state is Suspended or Closed. The text is
+  "Suspended: " plus the suspended tracks in that order; among tracks with a `suspended_on` date only the latest
+  is kept (undated ones stay). No suspended track: "Never suspended" when the record is a non-empty JSON object,
+  "Reason not recorded" when it is empty, `{}`, null or unparseable.
 - **Audience.** To is `ACP_STANDING_CC_RECIPIENTS`, kept to `@wso2.com` unless `ACP_ALLOW_NON_WSO2_RECIPIENTS=true`
   (the ACP safeguard; `acpExcludedRecipients`). A `SUB_CRON_RECIPIENTS` `to` for the task replaces it, its `cc` is the
   Cc, its `debug` list redirects the mail. `registry.Task.To`/`Cc` stay nil: failures alert `ALERT_RECIPIENTS` alone.

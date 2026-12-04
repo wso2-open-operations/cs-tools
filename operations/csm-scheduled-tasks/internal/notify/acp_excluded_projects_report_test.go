@@ -26,7 +26,7 @@ import (
 func acpExcludedSample() []acpexcludedreport.Project {
 	return []acpexcludedreport.Project{
 		{ID: "00000000-0000-0000-0000-000000000001", Key: "PRJ-EXAMPLE-1", Name: "Example Roads & Co", Reason: "Suspended: subscription end date"},
-		{ID: "00000000-0000-0000-0000-000000000002", Key: "PRJ-EXAMPLE-2", Name: "Example Open Project", Reason: "Not suspended (open, excluded from automatic closure)"},
+		{ID: "00000000-0000-0000-0000-000000000002", Key: "PRJ-EXAMPLE-2", Name: "Example Open Project", Reason: "Never suspended"},
 		{ID: "id/with space", Key: "PRJ-EXAMPLE-3", Name: "Example Gamma", Reason: "Reason not recorded"},
 	}
 }
@@ -42,7 +42,7 @@ func TestRenderAcpExcludedProjectsReportLinksKeyAndName(t *testing.T) {
 		// The id is path-escaped.
 		"https://csm.example.com/customers/projects/id%2Fwith%20space",
 		"Suspended: subscription end date",
-		"Not suspended (open, excluded from automatic closure)",
+		"Never suspended",
 		"Reason not recorded",
 	} {
 		if !strings.Contains(body, want) {

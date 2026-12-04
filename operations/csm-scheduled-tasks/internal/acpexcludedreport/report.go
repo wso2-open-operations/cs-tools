@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 )
 
 // PageSize is the largest page entity-service's project search accepts: a
@@ -72,7 +73,6 @@ type wireProject struct {
 	ID                          string          `json:"id"`
 	Key                         string          `json:"key"`
 	Name                        string          `json:"name"`
-	ClosureState                *string         `json:"closureState"`
 	EndDateClosureState         *string         `json:"endDateClosureState"`
 	InvoiceDueDateClosureState  *string         `json:"invoiceDueDateClosureState"`
 	ComplianceClosureState      *string         `json:"complianceViolationClosureState"`
@@ -131,7 +131,7 @@ func Fetch(ctx context.Context, s Searcher) ([]Project, error) {
 			}
 			out = append(out, Project{
 				ID: p.ID, Key: p.Key, Name: p.Name,
-				Reason: Reason(p.ClosureState, p.EndDateClosureState, p.InvoiceDueDateClosureState,
+				Reason: Reason(p.EndDateClosureState, p.InvoiceDueDateClosureState,
 					p.ComplianceClosureState, p.SuspensionProcessState),
 			})
 		}
@@ -163,8 +163,8 @@ func Fetch(ctx context.Context, s Searcher) ([]Project, error) {
 // Reason texts. The cell is deterministic plain text; the report never
 // stores a reason, it is derived at send time.
 const (
-	reasonNotRecorded  = "Reason not recorded"
-	reasonNotSuspended = "Not suspended (open, excluded from automatic closure)"
+	reasonNotRecorded    = "Reason not recorded"
+	reasonNeverSuspended = "Never suspended"
 )
 
 // suspensionTracks are the tracks of suspensionProcessState, in the order a
@@ -177,77 +177,95 @@ var suspensionTracks = []struct {
 	{"based_on_compliance", "compliance"},
 }
 
-// Reason derives the "Suspended reason" cell of a flagged project.
+// Reason derives the "Suspended reason" cell of a flagged project: the LAST
+// suspension recorded in its closure process record, whatever state the
+// project is in now. A reopened project keeps its record, so an Open project
+// still shows why it was suspended. The overall closureState is not read.
 //
-// Mapping (first match wins):
+// Mapping:
 //
-//  1. closureState is empty: "Reason not recorded" (nothing to go on).
-//  2. closureState is not Suspended (Open, Restricted, anything else):
-//     "Not suspended (open, excluded from automatic closure)". An open
-//     flagged project is never suspended, so the exclusion needs a review.
-//  3. closureState is Suspended: each track is checked, and the reason is
-//     "Suspended: " plus the labels of the tracks found suspended, in the
+//  1. A track is suspended when its section of suspensionProcessState
+//     (based_on_subscription_end_date, based_on_due_invoices,
+//     based_on_compliance) has event_type "suspend" or actionSuspendProject
+//     "SUCCESSFUL" (what persists after a reopen), or when its per-track
+//     closure state column (endDateClosureState, invoiceDueDateClosureState,
+//     complianceViolationClosureState) is Suspended or Closed, any case. A
+//     "suspend_notice" is a notice, not a suspension.
+//  2. One or more suspended tracks: "Suspended: " plus their labels, in the
 //     order subscription end date, unpaid invoice, compliance, joined with
-//     ", ". A track is suspended when its section of suspensionProcessState
-//     has event_type "suspend", or has actionSuspendProject equal to
-//     "SUCCESSFUL", or when its per-track closure state column
-//     (endDateClosureState, invoiceDueDateClosureState,
-//     complianceViolationClosureState) is Suspended or Closed (any case).
-//     A "suspend_notice" event is a notice, not a suspension, and does not
-//     count.
-//  4. Suspended but no track found (empty, absent, unrecognised or
-//     unparseable state): "Reason not recorded".
-func Reason(closureState, endDateState, invoiceState, complianceState *string, state json.RawMessage) string {
-	cs := strings.TrimSpace(deref(closureState))
-	if cs == "" {
-		return reasonNotRecorded
-	}
-	if !strings.EqualFold(cs, "Suspended") {
-		return reasonNotSuspended
-	}
+//     ", ". When suspended tracks carry a suspended_on date (YYYY-MM-DD), only
+//     those with the latest date are kept among the dated ones; a suspended
+//     track with no date is kept too (nothing says it is older).
+//  3. No suspended track, and the record is a non-empty JSON object:
+//     "Never suspended".
+//  4. No suspended track, and the record is empty, null, "{}" or not a JSON
+//     object: "Reason not recorded".
+func Reason(endDateState, invoiceState, complianceState *string, state json.RawMessage) string {
 	columns := []*string{endDateState, invoiceState, complianceState}
 	var sections map[string]json.RawMessage
 	if len(state) > 0 {
 		// An unparseable blob leaves sections nil: the columns still count.
 		_ = json.Unmarshal(state, &sections)
 	}
-	var found []string
+	type hit struct{ label, on string }
+	var hits []hit
+	latest := ""
 	for i, tr := range suspensionTracks {
-		if sectionSuspended(sections[tr.key]) || columnSuspended(columns[i]) {
-			found = append(found, tr.label)
+		suspended, on := sectionSuspended(sections[tr.key])
+		if !suspended && !columnSuspended(columns[i]) {
+			continue
+		}
+		hits = append(hits, hit{tr.label, on})
+		if on > latest {
+			latest = on
 		}
 	}
-	if len(found) == 0 {
-		return reasonNotRecorded
+	var found []string
+	for _, h := range hits {
+		if h.on != "" && h.on < latest {
+			continue
+		}
+		found = append(found, h.label)
 	}
-	return "Suspended: " + strings.Join(found, ", ")
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
+	switch {
+	case len(found) > 0:
+		return "Suspended: " + strings.Join(found, ", ")
+	case len(sections) > 0:
+		return reasonNeverSuspended
 	}
-	return *s
+	return reasonNotRecorded
 }
 
 // columnSuspended is true for a per-track closure state of Suspended or
 // Closed (the end-date suspension has been recorded as either).
 func columnSuspended(s *string) bool {
-	v := strings.TrimSpace(deref(s))
+	if s == nil {
+		return false
+	}
+	v := strings.TrimSpace(*s)
 	return strings.EqualFold(v, "Suspended") || strings.EqualFold(v, "Closed")
 }
 
-// sectionSuspended reports whether one track's section records a suspension.
-func sectionSuspended(raw json.RawMessage) bool {
+// sectionSuspended reports whether one track's section records a suspension,
+// and its suspended_on date when it has a valid YYYY-MM-DD one, else "".
+func sectionSuspended(raw json.RawMessage) (bool, string) {
 	if len(raw) == 0 {
-		return false
+		return false, ""
 	}
 	var sec struct {
 		EventType            string `json:"event_type"`
 		ActionSuspendProject string `json:"actionSuspendProject"`
+		SuspendedOn          string `json:"suspended_on"`
 	}
 	if err := json.Unmarshal(raw, &sec); err != nil {
-		return false
+		return false, ""
 	}
-	return sec.EventType == "suspend" || sec.ActionSuspendProject == "SUCCESSFUL"
+	if sec.EventType != "suspend" && sec.ActionSuspendProject != "SUCCESSFUL" {
+		return false, ""
+	}
+	on := sec.SuspendedOn
+	if _, err := time.Parse("2006-01-02", on); err != nil {
+		on = ""
+	}
+	return true, on
 }
