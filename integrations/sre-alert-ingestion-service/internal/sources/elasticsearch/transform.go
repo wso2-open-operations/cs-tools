@@ -98,7 +98,7 @@ func Transform(raw []byte, cfg Config) (Alert, error) {
 		MetricName:       configValue(cfg, "METRIC_NAME", buildMetricName(ruleName, triggerName)),
 		Severity:         resolveSeverity(state, utils.Str(payload, "severity"), cfg),
 		Category:         configValue(cfg, "CATEGORY", utils.Str(payload, "category")),
-		Environment:      configValue(cfg, "ENVIRONMENT", ""), // never taken from payload
+		Environment:      configValue(cfg, "ENVIRONMENT", utils.Str(payload, "environment")),
 		Source:           source,
 		UniqueIdentifier: utils.Str(payload, "alert_id"),
 		// The trigger's message text, never the payload; the raw body is kept in raw_alerts.
