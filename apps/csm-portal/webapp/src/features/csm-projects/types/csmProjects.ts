@@ -49,8 +49,9 @@ export interface ProjectOnboardingOwnerRef {
 
 export interface Project {
   id: string;
-  /** Null/absent when the project has no linked account. */
-  account?: { id: string; name: string } | null;
+  /** Null/absent when the project has no linked account. `region` is the
+   *  account's region (e.g. "APAC"), null when none is recorded. */
+  account?: { id: string; name: string; region?: string | null } | null;
   name: string;
   // The search endpoint returns this as `key` (not `projectKey`).
   key: string;
@@ -158,6 +159,12 @@ export interface ProjectDetails {
   /** See {@link ProjectOnboardingOwnerRef}. Only meaningful when
    *  {@link onboardingStatus} indicates onboarding is enabled. */
   onboardingOwner?: ProjectOnboardingOwnerRef | null;
+  /** What the customer paid for the project's onboarding. A bare number: the
+   *  stored line has no currency, so show no symbol. `null`/absent when no
+   *  priced onboarding line is linked, and for callers the backend withholds it
+   *  from. Only meaningful when {@link onboardingStatus} indicates onboarding
+   *  is enabled. Format with `formatOnboardingPackagePrice`. */
+  onboardingPackagePrice?: number | null;
   /** Onboarding calendar dates. Each is a date with no time of day, returned
    *  as an RFC 3339 timestamp at midnight UTC (or `null`/absent when not set).
    *  Render and edit the UTC calendar day, never the viewer's local day -- see
@@ -199,6 +206,16 @@ export interface SearchProjectsRequest {
   /** Single closure state (`Open` | `Suspended` | `Restricted`). */
   closureStatus?: string;
   excludeClosureStates?: string[];
+  /** Account regions to keep (exact, case-insensitive). Postgres data sources only. */
+  regions?: string[];
+  /** Onboarding owners' platform user ids to keep. Postgres data sources only. */
+  onboardingOwnerIds?: string[];
+  /** Onboarding owners' emails to keep (case-insensitive); only arrives from a
+   *  dashboard widget's click-through. Postgres data sources only. */
+  onboardingOwnerEmails?: string[];
+  /** Teams (Team Schedule team ids) the onboarding owner is a member of; only
+   *  arrives from a dashboard widget. Postgres data sources only. */
+  onboardingOwnerTeamIds?: string[];
   /** Inclusive `yyyy-MM-dd` bounds, one From/To pair per date column. */
   onboardingStartDateFrom?: string;
   onboardingStartDateTo?: string;

@@ -50,15 +50,21 @@ window.config = {
   //
   // CSM_PORTAL_APP_NAME  (default: "CSM Portal")
   //   Product name shown beside the logo in the header and in the browser tab.
+  // CSM_PORTAL_COMPANY_NAME  (default: "WSO2 LLC")
+  //   Company named in the sidebar footer's copyright line
+  //   ("© <year> <company>. All rights reserved.").
   // CSM_PORTAL_LOGO_LIGHT_MODE_URL  (default: "/logo-dark.svg")
-  //   Logo for the light colour scheme and the light-mode tab icon. A path
+  //   Logo for the light colour scheme, the light-mode tab icon and the
+  //   avatar of every lifecycle row in a case's activity feed. A path
   //   under public/ or an absolute https URL. When no dark-mode logo is set,
   //   this one is used for both colour schemes. The defaults are the stock
   //   files public/logo-dark.svg and public/logo-white.svg; to use your own
   //   logos without changing this file, mount your SVGs over those two paths.
   // CSM_PORTAL_LOGO_DARK_MODE_URL  (default: "/logo-white.svg")
-  //   Logo for the dark colour scheme and the dark-mode tab icon.
+  //   Logo for the dark colour scheme, the dark-mode tab icon and the
+  //   lifecycle rows of a case's activity feed in dark mode.
   // CSM_PORTAL_APP_NAME: "<your-portal-name>",
+  // CSM_PORTAL_COMPANY_NAME: "<your-company-name>",
   // CSM_PORTAL_LOGO_LIGHT_MODE_URL: "/logo-dark.svg",
   // CSM_PORTAL_LOGO_DARK_MODE_URL: "/logo-white.svg",
 
@@ -90,9 +96,9 @@ window.config = {
   // .change-requests, .incidents, .problems}, engagements, security-center
   // {.reports, .vulnerabilities}, updates, time-cards, announcements,
   // customers{.accounts, .projects, .customer-health}, customer-health,
-  // usage-metrics, products{.catalogue, .release-lines},
-  // admin{.user-management{.users, .roles,
-  // .groups, .teams, .permissions}, .dashboards}. Unknown ids are ignored
+  // usage-metrics, admin{.user-management{.users, .roles,
+  // .groups, .teams, .permissions}, .dashboards, .banners, .sla-engine,
+  // .product-catalog{.products, .release-lines}}. Unknown ids are ignored
   // with a console warning.
   //
   // "customers.customer-health" is not a Customers tab but a second sidebar
@@ -239,6 +245,14 @@ window.config = {
   // reads "Unavailable". Off means no column and no request.
   CSM_MIGRATION_ONBOARDING_STATUS_ENABLED: true,
 
+  // Internal Git issues / product discussions. Normally leave this unset: the
+  // backend reports its GIT_INTERNALS_ENABLED in GET /users/me and the webapp
+  // follows it. This key only decides against a backend that does not send
+  // that field (only `true` or "true" turns it on); off hides the "Product
+  // discussions" dashboard page and the "Product discussion" option of the
+  // cases list Type filters.
+  // CSM_GIT_INTERNALS_ENABLED: true,
+
   // Early size checks for attachments (stored in Azure Blob Storage by the
   // portal backend), in megabytes. Optional:
   // leave unset for the defaults below (10 MB file, 1 MB images), which match the entity-service's own
@@ -264,6 +278,19 @@ window.config = {
   // less skip the dialog. Optional: only the boolean false or the string "false"
   // turns it off; true (or leaving it unset) keeps it on.
   // CSM_PORTAL_DOWNLOAD_TO_DISK: true,
+
+  // Whether the portal can be opened at its own address. Optional: only the
+  // boolean false or the string "false" turns it off; true (or leaving it
+  // unset) keeps it on. Turn it off where people reach the portal through a
+  // host application, and back on when they need it directly, e.g. while the
+  // host is unavailable. Inside the host the portal works either way. This
+  // steers people to the host; it is not an access control, since the host
+  // loads the portal's files from this same deployment.
+  // CSM_PORTAL_DIRECT_ACCESS_ENABLED: true,
+  // Where the portal is mounted in the host application. With direct access
+  // off, someone who opens the portal directly is sent to the same page there.
+  // Unset, they see a short notice instead.
+  // CSM_PORTAL_HOST_APP_URL: "https://<your-host-app>/csm",
 
   // Project key an announcement's "Send test" dry run creates its one real
   // test case in (mirrors the ServiceNow flow's own hardcoded

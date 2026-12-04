@@ -26,12 +26,21 @@ import (
 
 // ProductRepoMappingHandler serves GET /products/github-repo.
 type ProductRepoMappingHandler struct {
-	svc *service.ProductRepoMappingService
+	svc    *service.ProductRepoMappingService
+	access service.AccessService
 }
 
 // NewProductRepoMappingHandler returns a handler bound to svc.
 func NewProductRepoMappingHandler(svc *service.ProductRepoMappingService) *ProductRepoMappingHandler {
 	return &ProductRepoMappingHandler{svc: svc}
+}
+
+// WithInternalFieldsFor makes Get leave out isInternal and boardProjectNumber for a
+// caller that is not internal (the route is open to any authenticated caller; those
+// two fields say a repository is WSO2-private and which board tracks it).
+func (h *ProductRepoMappingHandler) WithInternalFieldsFor(access service.AccessService) *ProductRepoMappingHandler {
+	h.access = access
+	return h
 }
 
 // Get handles GET /products/github-repo?name=
@@ -40,6 +49,11 @@ func (h *ProductRepoMappingHandler) Get(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
+	}
+	if h.access != nil && service.RequireInternalCaller(r.Context(), h.access, "internal only") != nil {
+		// Fails closed: any refusal or lookup error drops the internal-only fields.
+		mapping.IsInternal = false
+		mapping.BoardProjectNumber = nil
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(mapping)

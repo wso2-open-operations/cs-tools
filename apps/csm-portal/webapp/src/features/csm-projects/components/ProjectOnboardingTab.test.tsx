@@ -149,6 +149,50 @@ describe("ProjectOnboardingTab", () => {
     });
   });
 
+  describe("onboarding package price", () => {
+    const show = (p: ProjectDetails) =>
+      render(<ProjectOnboardingTab project={p} canEdit={false} onSave={() => {}} />);
+
+    it("shows the price when onboarding is enabled, with no currency symbol", () => {
+      show({ ...PROJECT, onboardingPackagePrice: 12500.5 } as unknown as ProjectDetails);
+      expect(screen.getByText("Onboarding package price")).toBeInTheDocument();
+      expect(screen.getByText("12,500.50")).toBeInTheDocument();
+    });
+
+    it("shows a dash when onboarding is enabled but no price is known", () => {
+      show({ ...PROJECT, onboardingPackagePrice: null } as unknown as ProjectDetails);
+      expect(screen.getByText("Onboarding package price")).toBeInTheDocument();
+      expect(screen.queryByText(/\d,\d{3}/)).not.toBeInTheDocument();
+    });
+
+    it("keeps a real zero visible instead of a dash", () => {
+      show({ ...PROJECT, onboardingPackagePrice: 0 } as unknown as ProjectDetails);
+      expect(screen.getByText("0")).toBeInTheDocument();
+    });
+
+    it.each(["Not-Applicable", undefined, null])(
+      "hides the cell when onboarding status is %s, even if a price came back",
+      (status) => {
+        show({ ...PROJECT, onboardingStatus: status, onboardingPackagePrice: 5000 } as unknown as ProjectDetails);
+        expect(screen.queryByText("Onboarding package price")).not.toBeInTheDocument();
+        expect(screen.queryByText("5,000")).not.toBeInTheDocument();
+      },
+    );
+
+    it("is read-only: it has no edit pencil even for an editor", () => {
+      render(
+        <ProjectOnboardingTab
+          project={{ ...PROJECT, onboardingPackagePrice: 5000 } as unknown as ProjectDetails}
+          canEdit
+          onSave={() => {}}
+        />,
+      );
+      expect(
+        screen.queryByRole("button", { name: "Edit Onboarding package price" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("onboarding hours", () => {
     const withHours = (hours: Partial<ProjectDetails>): ProjectDetails =>
       ({ ...PROJECT, ...hours }) as ProjectDetails;

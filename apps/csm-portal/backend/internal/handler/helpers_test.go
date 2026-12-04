@@ -147,6 +147,7 @@ func decodeJSON[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 // ----- mock entity case client -----
 
 type mockEntityCaseClient struct {
+	createCaseProductWorkItemFn func(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	createCaseFn                func(ctx context.Context, body []byte) ([]byte, error)
 	patchCaseFn                 func(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	createCaseCommentFn         func(ctx context.Context, caseID string, body []byte) ([]byte, error)
@@ -364,6 +365,13 @@ func (m *mockEntityCaseClient) PatchCallRequest(ctx context.Context, callRequest
 func (m *mockEntityCaseClient) CreateCaseGithubIssue(ctx context.Context, caseID string, body []byte) ([]byte, error) {
 	if m.createCaseGithubIssueFn != nil {
 		return m.createCaseGithubIssueFn(ctx, caseID, body)
+	}
+	return []byte(`{}`), nil
+}
+
+func (m *mockEntityCaseClient) CreateCaseProductWorkItem(ctx context.Context, caseID string, body []byte) ([]byte, error) {
+	if m.createCaseProductWorkItemFn != nil {
+		return m.createCaseProductWorkItemFn(ctx, caseID, body)
 	}
 	return []byte(`{}`), nil
 }
@@ -630,6 +638,7 @@ type mockEntityProjectClient struct {
 	getProjectFn            func(ctx context.Context, id string) ([]byte, error)
 	getProjectMetadataFn    func(ctx context.Context, id string) ([]byte, error)
 	searchProjectsFn        func(ctx context.Context, body []byte) ([]byte, error)
+	aggregateProjectsFn     func(ctx context.Context, body []byte) ([]byte, error)
 	searchProjectContactsFn func(ctx context.Context, projectID string, body []byte) ([]byte, error)
 	getProjectContactFn     func(ctx context.Context, projectID, contactID string) ([]byte, error)
 	updateProjectFn         func(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -659,6 +668,13 @@ func (m *mockEntityProjectClient) GetProjectMetadata(ctx context.Context, id str
 func (m *mockEntityProjectClient) SearchProjects(ctx context.Context, body []byte) ([]byte, error) {
 	if m.searchProjectsFn != nil {
 		return m.searchProjectsFn(ctx, body)
+	}
+	return []byte(`{}`), nil
+}
+
+func (m *mockEntityProjectClient) AggregateProjects(ctx context.Context, body []byte) ([]byte, error) {
+	if m.aggregateProjectsFn != nil {
+		return m.aggregateProjectsFn(ctx, body)
 	}
 	return []byte(`{}`), nil
 }
@@ -1428,4 +1444,33 @@ func (m *mockEntityAlertMuteRuleClient) DeleteAlertMuteRule(ctx context.Context,
 		return m.deleteFn(ctx, id)
 	}
 	return nil
+}
+
+// ----- mockEntitySreAlertClient -----
+
+type mockEntitySreAlertClient struct {
+	searchFn func(ctx context.Context, body []byte) ([]byte, error)
+	getFn    func(ctx context.Context, id string) ([]byte, error)
+	facetsFn func(ctx context.Context) ([]byte, error)
+}
+
+func (m *mockEntitySreAlertClient) SearchSreAlerts(ctx context.Context, body []byte) ([]byte, error) {
+	if m.searchFn != nil {
+		return m.searchFn(ctx, body)
+	}
+	return []byte(`{"alerts":[],"total":0,"offset":0,"limit":20}`), nil
+}
+
+func (m *mockEntitySreAlertClient) GetSreAlert(ctx context.Context, id string) ([]byte, error) {
+	if m.getFn != nil {
+		return m.getFn(ctx, id)
+	}
+	return []byte(`{"id":"` + id + `"}`), nil
+}
+
+func (m *mockEntitySreAlertClient) GetSreAlertFacets(ctx context.Context) ([]byte, error) {
+	if m.facetsFn != nil {
+		return m.facetsFn(ctx)
+	}
+	return []byte(`{"environments":[],"services":[],"severities":[],"sources":[]}`), nil
 }

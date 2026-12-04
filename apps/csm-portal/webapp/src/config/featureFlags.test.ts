@@ -22,6 +22,7 @@ import {
   firstEnabledDestination,
   isFeatureEnabled,
   isFeatureVisible,
+  isGitInternalsEnabled,
   isPreviewedOnly,
   listPreviewableFeatures,
   navigableNavNodes,
@@ -129,6 +130,24 @@ describe("override parsing", () => {
     expect(console.warn).toHaveBeenCalledWith(
       expect.stringContaining("operations.typo"),
     );
+  });
+
+  it("applies a renamed catalogue id to its new id and warns to rename it", () => {
+    setOverrides({ products: "hidden" });
+    expect(featureState("admin.product-catalog")).toBe("hidden");
+    expect(featureState("admin.product-catalog.products")).toBe("hidden");
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"products" was renamed to "admin.product-catalog"'));
+
+    setOverrides({ "products.catalogue": "wip", "products.release-lines": "hidden" });
+    expect(featureState("admin.product-catalog.products")).toBe("wip");
+    expect(featureState("admin.product-catalog.release-lines")).toBe("hidden");
+  });
+
+  it("lets the new id win when both the old and the new id are set", () => {
+    setOverrides({ products: "hidden", "admin.product-catalog": "enabled" });
+    expect(featureState("admin.product-catalog")).toBe("enabled");
+    setOverrides({ "admin.product-catalog": "enabled", products: "hidden" });
+    expect(featureState("admin.product-catalog")).toBe("enabled");
   });
 
   it("ignores an unknown state and warns", () => {
@@ -417,5 +436,42 @@ describe("isPreviewedOnly", () => {
     // regardless of previewOverrides -- a stray/leftover true entry for it
     // must never read as "preview-only".
     expect(isPreviewedOnly("dashboard", admin, { dashboard: true })).toBe(false);
+  });
+});
+
+describe("git internals flag: dashboard.product-discussions", () => {
+  function setGitInternals(value: unknown): void {
+    window.config = {
+      ...window.config,
+      CSM_GIT_INTERNALS_ENABLED: value,
+    } as Window["config"];
+    resetFeatureStatesForTests();
+  }
+
+  afterEach(() => {
+    setGitInternals(undefined);
+  });
+
+  it("hides dashboard.product-discussions when git internals is off", () => {
+    setGitInternals(undefined);
+    expect(isGitInternalsEnabled()).toBe(false);
+    expect(featureState("dashboard.product-discussions")).toBe("hidden");
+    setGitInternals(false);
+    expect(featureState("dashboard.product-discussions")).toBe("hidden");
+    setGitInternals("yes");
+    expect(featureState("dashboard.product-discussions")).toBe("hidden");
+  });
+
+  it("enables it when git internals is true or the string true", () => {
+    setGitInternals(true);
+    expect(isGitInternalsEnabled()).toBe(true);
+    expect(featureState("dashboard.product-discussions")).toBe("enabled");
+    setGitInternals("true");
+    expect(featureState("dashboard.product-discussions")).toBe("enabled");
+  });
+
+  it("leaves the other dashboard tabs alone when it is off", () => {
+    setGitInternals(undefined);
+    expect(featureState("dashboard.system")).toBe("enabled");
   });
 });

@@ -47,6 +47,9 @@ type CommentRow struct {
 	// Only SearchComments populates this; CreateComment's RETURNing has no
 	// join to resolve it from and leaves it "".
 	CreatedByName string
+	// CreatedByInternal is true when CreatedBy resolved to an INTERNAL-type
+	// user. Like CreatedByName, only SearchComments populates it.
+	CreatedByInternal bool
 	// DeletedAt/DeletedBy are non-nil once SoftDeleteComment has run. Content
 	// is left untouched in the database either way -- see SoftDeleteComment's
 	// own doc comment; it is the service layer's job to decide what a given
@@ -184,7 +187,7 @@ func scanComment(row interface{ Scan(...any) error }) (CommentRow, error) {
 // scanComment's plain commentColumns shape.
 func scanCommentWithName(row interface{ Scan(...any) error }) (CommentRow, error) {
 	var c CommentRow
-	err := row.Scan(&c.ID, &c.WorkItemID, &c.Content, &c.Type, &c.CreatedBy, &c.CreatedOn, &c.DeletedAt, &c.DeletedBy, &c.LastEditedAt, &c.CreatedByName)
+	err := row.Scan(&c.ID, &c.WorkItemID, &c.Content, &c.Type, &c.CreatedBy, &c.CreatedOn, &c.DeletedAt, &c.DeletedBy, &c.LastEditedAt, &c.CreatedByName, &c.CreatedByInternal)
 	return c, err
 }
 
@@ -195,6 +198,11 @@ func (r *commentRepo) CreateComment(ctx context.Context, referenceID string, ref
 		return CommentRow{}, &apierror.ValidationError{Msg: "referenceType is not supported by the Postgres data source: " + string(referenceType)}
 	}
 	if err := r.requireVisibleReference(ctx, referenceID, referenceType); err != nil {
+		return CommentRow{}, err
+	}
+	// A product discussion's comments are written through its own routes (they
+	// are queued to GitHub); the generic route must not add one locally.
+	if err := rejectInternalOnlyWorkItem(WithSystemIdentity(ctx), r.db, referenceID, "reference not found"); err != nil {
 		return CommentRow{}, err
 	}
 
@@ -286,7 +294,8 @@ func (r *commentRepo) SearchComments(ctx context.Context, referenceID string, re
 	dataQuery := fmt.Sprintf(`
 		SELECT c.id, c.work_item_id, c.content, c.type, c.created_by, c.created_on,
 			c.deleted_at, c.deleted_by, c.last_edited_at,
-			COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), '') AS resolved_name
+			COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), '') AS resolved_name,
+			COALESCE(u.user_type::text, '') = 'INTERNAL' AS created_by_internal
 		%s
 		%s
 		%s
@@ -351,6 +360,21 @@ func (r *commentRepo) GetCommentByID(ctx context.Context, id string) (CommentRow
 
 // UpdateComment implements CommentRepository.
 func (r *commentRepo) UpdateComment(ctx context.Context, id string, newContent string, editorEmail string) (CommentRow, error) {
+	// An internal-only work item's (product discussion) comments mirror GitHub and
+	// are not edited locally. The guard runs on the pool, before the transaction, as
+	// in SoftDeleteComment: a transaction keeps the identity it started with, so
+	// WithSystemIdentity only takes effect on a fresh connection. A comment the caller
+	// cannot see is a 404.
+	var workItemID string
+	switch err := r.db.QueryRow(ctx, `SELECT work_item_id::text FROM comment WHERE id = $1`, id).Scan(&workItemID); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return CommentRow{}, &apierror.NotFoundError{Msg: "comment not found: " + id}
+	case err != nil:
+		return CommentRow{}, fmt.Errorf("update comment: look up work item: %w", err)
+	}
+	if err := rejectInternalOnlyWorkItem(WithSystemIdentity(ctx), r.db, workItemID, "comment not found: "+id); err != nil {
+		return CommentRow{}, err
+	}
 	var row CommentRow
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		var oldContent string
@@ -396,6 +420,17 @@ func (r *commentRepo) UpdateComment(ctx context.Context, id string, newContent s
 // the row is retained verbatim so the service layer can still decide, per
 // caller, whether to show it redacted or not at all.
 func (r *commentRepo) SoftDeleteComment(ctx context.Context, id string, deletedByEmail string) error {
+	// Same guard as UpdateComment: a product discussion's comments are not
+	// deleted locally. A missing comment falls through to the not-found handling.
+	var workItemID string
+	switch err := r.db.QueryRow(ctx, `SELECT work_item_id::text FROM comment WHERE id = $1`, id).Scan(&workItemID); {
+	case err == nil:
+		if err := rejectInternalOnlyWorkItem(WithSystemIdentity(ctx), r.db, workItemID, "comment not found: "+id); err != nil {
+			return err
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("soft delete comment: look up work item: %w", err)
+	}
 	hide, hideArgs := r.hiddenChangeRequestComment(ctx, "comment", []any{deletedByEmail, id})
 	query := `
 		UPDATE comment SET deleted_at = NOW(), deleted_by = $1

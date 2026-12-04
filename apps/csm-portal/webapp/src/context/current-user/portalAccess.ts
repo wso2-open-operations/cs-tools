@@ -61,6 +61,11 @@ export const PORTAL_ROLE = {
   // else. It grants no read access. See
   // canManageProductCatalog.
   productCatalogManager: "product_catalog_manager",
+  // Grants PermViewProductDiscussionDashboard on the backend
+  // (internal/handler/access.go) -- the Product discussions lead dashboard, and
+  // nothing else: it does not imply view access. See
+  // canViewProductDiscussionDashboard.
+  csLead: "cs_lead",
 } as const;
 
 // Roles that, held alone, let someone use the portal at all. announcement_creator
@@ -80,7 +85,9 @@ const ROLES_THAT_GRANT_ACCESS: readonly string[] = Object.values(PORTAL_ROLE).fi
   (role) => role !== PORTAL_ROLE.announcementCreator &&
     role !== PORTAL_ROLE.commentUpdater &&
     role !== PORTAL_ROLE.onboardingLead &&
-    role !== PORTAL_ROLE.productCatalogManager,
+    role !== PORTAL_ROLE.productCatalogManager &&
+    // cs_lead only opens the lead dashboard route; it grants no read access.
+    role !== PORTAL_ROLE.csLead,
 );
 
 export interface PortalAccess {
@@ -323,6 +330,15 @@ export interface PortalAccess {
    */
   canViewSettings: boolean;
   /**
+   * The Settings section's nav entry and `/admin` shell: {@link canViewSettings}
+   * holders, plus catalogue managers ({@link canManageProductCatalog}), whose
+   * only Settings tab is Product catalogue. Settings' other tabs (user
+   * management, dashboards, banners, SLA engine) still require
+   * {@link canViewSettings} on their own nav nodes, so a catalogue manager who
+   * is not a CS engineer sees Settings with the catalogue tab alone.
+   */
+  canViewSettingsSection: boolean;
+  /**
    * Whether a project's Work items tab shows its staff framing: the "Work
    * items" label (vs. plain "Cases"), the Chats sub-tab, and the sub-tab
    * strip itself. `cs_engineer`/`admin` (full access), or the
@@ -346,6 +362,12 @@ export interface PortalAccess {
    * does not see this tab at all.
    */
   canViewSlaTab: boolean;
+  /**
+   * The Product discussions lead dashboard (`/dashboard/product-discussions`): `admin`
+   * or `cs_lead`, mirroring the backend's `PermViewProductDiscussionDashboard`.
+   * `cs_engineer` does not see it.
+   */
+  canViewProductDiscussionDashboard: boolean;
 }
 
 /**
@@ -401,9 +423,11 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canViewStaffSections: true,
       canViewTeamSchedule: true,
       canViewSettings: true,
+      canViewSettingsSection: true,
       canViewWorkItemsStaffView: true,
       isAdmin: true,
       canViewSlaTab: true,
+      canViewProductDiscussionDashboard: true,
     };
   }
   const held = new Set((roles ?? []).map((r) => r.toLowerCase()));
@@ -443,8 +467,10 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canViewStaffSections: !(held.size === 1 && has(PORTAL_ROLE.viewer)),
     canViewTeamSchedule: full || has(PORTAL_ROLE.commentUpdater),
     canViewSettings: full,
+    canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),
     canViewWorkItemsStaffView: full || has(PORTAL_ROLE.timecardApprover),
     isAdmin,
     canViewSlaTab: full || has(PORTAL_ROLE.securityTeam),
+    canViewProductDiscussionDashboard: isAdmin || has(PORTAL_ROLE.csLead),
   };
 }

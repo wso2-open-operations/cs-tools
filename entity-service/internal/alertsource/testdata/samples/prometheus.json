@@ -1,0 +1,23 @@
+{
+  "receiver": "app-1-webhook",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "SvcAPodCrashLooping",
+        "severity": "critical",
+        "service": "e2e-svc",
+        "environment": "e2e",
+        "category": "service_interruption"
+      },
+      "annotations": {
+        "summary": "Pod app-1-0 restarted 5 times"
+      },
+      "startsAt": "2026-01-01T00:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "0000000000000000"
+    }
+  ],
+  "version": "4"
+}

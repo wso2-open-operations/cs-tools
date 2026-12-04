@@ -20,19 +20,28 @@ validation here without confirming that assumption no longer holds.
 caller. "No app-level auth" means this service performs no authentication check of
 its own; it does not mean 401/403 can't happen.
 
-## Two APIs on one port
+## Three APIs on one port
 
-`.choreo/component.yaml` declares two endpoints on port 8080: the CSM Integration Service
-API (`openapi.yaml`, every route) and the CSM Cloud Status API
-(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads).
+`.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
+API (`openapi.yaml`, every route), the CSM Cloud Status API
+(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads), and
+the CSM Product Dashboard API (`product-dashboard.openapi.yaml`: `GET /health` and the three
+`GET /product-dashboard/*` reads).
 Choreo publishes each endpoint as its own API with the operations of the contract it
 names, and a subscription admits an application to that API, so a consumer that needs
 only the public status reads (a status page) subscribes to the cloud status API.
 
-That contract is a copy: a cloud status read is changed in `openapi.yaml` first and
-copied across. Only public reads (GET) belong in it, under `openapi.yaml`'s top-level
+That contract is a copy: a cloud status or product dashboard read is changed in `openapi.yaml`
+first and copied across. Only public reads (GET) belong in it, under `openapi.yaml`'s top-level
 security requirement, and the endpoint keeps naming it: without a `schemaFilePath`,
 Choreo publishes the wildcard route.
+
+The product dashboard reads (`internal/handler/product_dashboard.go`) are raw passthroughs to
+entity-service's `/product-work-items/lead-dashboard*`: the query string is forwarded unchanged
+(`r.URL.RawQuery`, repeatable keys intact), and an upstream 400 reaches the caller through
+`mapUpstreamError`'s validation-message pass-through. This service has no per-user authorisation,
+so the dashboard's application must subscribe to this API only; priorities are open strings, never
+an enum, in the spec.
 
 ## This service is M2M-only — no end-user identity is ever forwarded
 
@@ -227,12 +236,16 @@ Portal; this service exposes nothing else about them.
 `GET /alert-mute-rules/{id}/muted-incidents`, `GET /alert-mute-rules/muted-counts` and
 `GET /alert-field-values` (`internal/handler/alert_core.go`) proxy
 sre-alert-core-service's read API for the CSM portal, through `internal/alertcore`, not
-entity-service. Alert-core answers only with its shared `ALERT_CORE_API_TOKEN`, which
-stays in this service: callers authenticate at the gateway like every other route, and
-alert-core needs no public endpoint (its `read-api` endpoint is Organization visibility, an https internal URL). The base URL must be https (http only for loopback), so the token is never sent in plaintext. Only
-the documented query parameters are forwarded, and rule ids are checked as UUIDs here.
-`ALERT_CORE_BASE_URL` or `ALERT_CORE_API_TOKEN` unset: these routes answer 503 and the
-service otherwise starts as normal.
+entity-service. This service calls alert-core's `read-api` endpoint (Organization
+visibility, an https internal URL) through the Choreo gateway with its own OAuth2 app
+(the `ENTITY_*` client credentials, plus optional `ALERT_CORE_SCOPES`), which must be
+subscribed to the "Alert Core Read API" (the gateway checks the token; alert-core does
+no authentication of its own on these routes). Callers of these routes authenticate at this service's
+gateway like every other route. The base URL must be https (http only for loopback), so
+the access token is never sent in plaintext, and redirects are not followed. Only the
+documented query parameters are forwarded, and rule ids are checked as UUIDs here.
+`ALERT_CORE_BASE_URL` unset: these routes answer 503 and the service otherwise starts as
+normal. `ALERT_CORE_API_TOKEN` (the shared secret this used before) is no longer read.
 
 ## Contacts and opportunity reads on `DATA_SOURCE=postgres`
 
@@ -353,7 +366,7 @@ make build   # runs tests then compiles ./cmd/server
 
 **`openapi.yaml` must be updated whenever the API changes.** It is the contract
 published to third-party consumers via Choreo's Developer Portal. A cloud status read is
-also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
+also copied into `cloud-status.openapi.yaml` (see "Three APIs on one port").
 
 - Error responses use `$ref: '#/components/schemas/ErrorResponse'`
 - Path parameters that expect UUIDs must declare `format: uuid` on the schema

@@ -14,18 +14,27 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   CSM_NAV_ITEMS,
   flattenNavNodes,
   navNodeById,
+  navNodeForPath,
   navNodeHref,
   navNodeMatchForPath,
   navNodePath,
   navNodeRoutes,
   navSectionForPath,
+  navTabForSearch,
   navViewForSearch,
+  withSubTabs,
 } from "@config/csmNavItems";
+import {
+  enabledNavChildren,
+  isFeatureVisible,
+  resetFeatureStatesForTests,
+  visibleNavSections,
+} from "@config/featureFlags";
 import { getPortalAccess } from "@context/current-user/portalAccess";
 
 describe("nav tree invariants", () => {
@@ -84,7 +93,6 @@ describe("top-level nav order", () => {
       "security-center",
       "customers",
       "kb-articles",
-      "products",
       "plg",
       "updates",
       "time-cards",
@@ -98,27 +106,66 @@ describe("top-level nav order", () => {
   });
 });
 
-describe("products section", () => {
-  it("sits directly below Knowledge and is staff-only", () => {
-    const ids = CSM_NAV_ITEMS.map((section) => section.id);
-    expect(ids.indexOf("products")).toBe(ids.indexOf("kb-articles") + 1);
-    expect(navNodeById("products")?.requires).toBe("canViewStaffSections");
+describe("product catalogue in Settings", () => {
+  it("is not a top-level section any more", () => {
+    expect(CSM_NAV_ITEMS.map((section) => section.id)).not.toContain("products");
   });
 
-  it("has the Catalogue and Release lines tabs, none narrower than the section", () => {
-    expect(navNodeById("products")?.children?.map((tab) => tab.id)).toEqual([
-      "products.catalogue",
-      "products.release-lines",
+  it("is the last Settings tab, after the existing ones (ids unchanged)", () => {
+    expect(navNodeById("admin")?.children?.map((tab) => tab.id)).toEqual([
+      "admin.user-management",
+      "admin.dashboards",
+      "admin.banners",
+      "admin.sla-engine",
+      "admin.audit-log",
+      "admin.product-catalog",
     ]);
-    expect(navNodeById("products.catalogue")?.requires).toBeUndefined();
   });
 
-  it("resolves each tab's route, and a section-level path to the section", () => {
-    expect(navNodeMatchForPath("/products/release-lines")).toMatchObject({
-      node: { id: "products.release-lines" },
+  it("has the Products and Release lines tabs", () => {
+    expect(navNodeById("admin.product-catalog")?.children?.map((tab) => [tab.id, tab.label])).toEqual([
+      ["admin.product-catalog.products", "Products"],
+      ["admin.product-catalog.release-lines", "Release lines"],
+    ]);
+  });
+
+  it("is shown, with its help topic, to catalogue managers only", () => {
+    expect(navNodeById("admin.product-catalog")?.requires).toBe("canManageProductCatalog");
+    expect(navNodeById("help.products")?.requires).toBe("canManageProductCatalog");
+    const sees = (roles: string[]): boolean => getPortalAccess(roles).canManageProductCatalog;
+    expect(sees(["cs_engineer"])).toBe(false);
+    expect(sees(["cs_engineer", "product_catalog_manager"])).toBe(true);
+    expect(sees(["admin"])).toBe(true);
+  });
+
+  it("shows Settings, with the catalogue as its only tab, to a manager who is not a CS engineer", () => {
+    const access = getPortalAccess(["viewer", "product_catalog_manager"]);
+    expect(visibleNavSections(access).map((section) => section.id)).toContain("admin");
+    const settings = navNodeById("admin");
+    expect(settings && enabledNavChildren(settings, access).map((tab) => tab.id)).toEqual(["admin.product-catalog"]);
+    expect(isFeatureVisible("admin.user-management", access)).toBe(false);
+    expect(isFeatureVisible("admin.user-management.users", access)).toBe(false);
+    expect(isFeatureVisible("admin.dashboards", access)).toBe(false);
+  });
+
+  it("keeps Settings' other tabs, and hides the catalogue, for a CS engineer who is not a manager", () => {
+    const access = getPortalAccess(["cs_engineer"]);
+    expect(visibleNavSections(access).map((section) => section.id)).toContain("admin");
+    expect(isFeatureVisible("admin.user-management", access)).toBe(true);
+    expect(isFeatureVisible("admin.product-catalog", access)).toBe(false);
+  });
+
+  it("hides Settings from staff who hold neither role", () => {
+    const access = getPortalAccess(["viewer", "escalator"]);
+    expect(visibleNavSections(access).map((section) => section.id)).not.toContain("admin");
+  });
+
+  it("resolves each tab's route, and the catalogue's own path to it", () => {
+    expect(navNodeMatchForPath("/admin/product-catalog/release-lines")).toMatchObject({
+      node: { id: "admin.product-catalog.release-lines" },
     });
-    expect(navNodeMatchForPath("/products")).toMatchObject({
-      node: { id: "products" },
+    expect(navNodeMatchForPath("/admin/product-catalog")).toMatchObject({
+      node: { id: "admin.product-catalog" },
     });
   });
 });
@@ -199,6 +246,25 @@ describe("navNodeMatchForPath", () => {
     });
   });
 
+  it("nests Alerts under Incidents as a sub-tab of Operations", () => {
+    const alerts = navNodeById("operations.incidents.alerts")!;
+    expect(navNodeById("operations.incidents")!.children).toContain(alerts);
+    expect(navNodeById("operations")!.children).not.toContain(alerts);
+    expect(navNodeHref(alerts)).toBe("/operations/alerts");
+    expect(navNodeMatchForPath("/operations/alerts/ALT000000042")).toMatchObject({
+      node: { id: "operations.incidents.alerts" },
+      prefix: "/operations/alerts",
+    });
+    // Incidents keeps its own pages.
+    expect(navNodeForPath("/operations/incidents/INC0001")?.id).toBe("operations.incidents");
+    expect(navTabForSearch(navNodeById("operations")!, "?tab=alerts")).toBe(alerts);
+    expect(withSubTabs(navNodeById("operations")!.children!).map((n) => n.id)).toEqual(
+      expect.arrayContaining(["operations.incidents", "operations.incidents.alerts"]),
+    );
+    const ids = withSubTabs(navNodeById("operations")!.children!).map((n) => n.id);
+    expect(ids.indexOf("operations.incidents.alerts")).toBe(ids.indexOf("operations.incidents") + 1);
+  });
+
   it("puts standard changes under Change requests, not in a tab of their own", () => {
     // Standard changes are templated change requests: their catalogue and
     // proposals are sub-views of the Change requests tab, and the template and
@@ -236,10 +302,10 @@ describe("navNodeMatchForPath", () => {
     expect(navNodeMatchForPath("/nothing-here")).toBeUndefined();
   });
 
-  it("prefers a child over its parent on an equal-length prefix tie (plg's href aliases plg.dashboard's)", () => {
-    expect(navNodeMatchForPath("/plg/dashboard")).toMatchObject({
-      node: { id: "plg.dashboard" },
-      prefix: "/plg/dashboard",
+  it("prefers a child over its parent on an equal-length prefix tie (plg's href aliases plg.overview's)", () => {
+    expect(navNodeMatchForPath("/plg/overview")).toMatchObject({
+      node: { id: "plg.overview" },
+      prefix: "/plg/overview",
     });
   });
 });
@@ -314,5 +380,51 @@ describe("rendersOwnWipPage", () => {
       .filter((node) => node.rendersOwnWipPage)
       .map((node) => node.id);
     expect(flagged).toEqual(["admin.user-management.permissions"]);
+  });
+});
+
+describe("Product discussions lead dashboard", () => {
+  it("is a Dashboards tab at /dashboard/product-discussions, for the lead capability only", () => {
+    const node = navNodeById("dashboard.product-discussions");
+    expect(node).toMatchObject({
+      label: "Product discussions",
+      href: "/dashboard/product-discussions",
+      requires: "canViewProductDiscussionDashboard",
+    });
+    expect(navNodeById("dashboard")?.children?.map((tab) => tab.id)).toEqual([
+      "dashboard.system",
+      "dashboard.my",
+      "dashboard.shared",
+      "dashboard.product-discussions",
+    ]);
+  });
+
+  it("resolves its own path to the tab, not to a system dashboard", () => {
+    expect(navNodeMatchForPath("/dashboard/product-discussions")).toMatchObject({
+      node: { id: "dashboard.product-discussions" },
+    });
+  });
+
+  afterEach(() => {
+    window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: undefined } as Window["config"];
+    resetFeatureStatesForTests();
+  });
+
+  it("is hidden for everyone while git internals is off (the default)", () => {
+    resetFeatureStatesForTests();
+    expect(isFeatureVisible("dashboard.product-discussions", getPortalAccess(["admin"]))).toBe(false);
+  });
+
+  it("is visible to cs_lead and admin, not to cs_engineer or viewer, when git internals is on", () => {
+    window.config = { ...window.config, CSM_GIT_INTERNALS_ENABLED: true } as Window["config"];
+    resetFeatureStatesForTests();
+    const sees = (roles: string[]): boolean =>
+      isFeatureVisible("dashboard.product-discussions", getPortalAccess(roles));
+    expect(sees(["cs_lead"])).toBe(true);
+    expect(sees(["cs_engineer", "cs_lead"])).toBe(true);
+    expect(sees(["admin"])).toBe(true);
+    expect(sees(["cs_engineer"])).toBe(false);
+    expect(sees(["viewer"])).toBe(false);
+    expect(sees([])).toBe(false);
   });
 });

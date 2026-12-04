@@ -37,7 +37,39 @@ import (
 )
 
 // Platforms maps a portal product to its Moesif metadata.platform.
-var Platforms = map[string]string{"AGENT_PLATFORM": "Agent Manager"}
+var Platforms = map[string]string{
+	"AGENT_PLATFORM":       "Agent Manager",
+	"IAM":                  "Identity Platform",
+	"API_PLATFORM":         "API Platform",
+	"INTEGRATION_PLATFORM": "Integration Platform",
+}
+
+// CloudProduct is the entry product of a signup on the Cloud itself. It has no
+// platform of its own, so it is validated like the others, against every platform.
+const CloudProduct = "WSO2_CLOUD"
+
+// KnownProduct reports whether a registration entering through code can be validated.
+func KnownProduct(code string) bool {
+	_, ok := Platforms[code]
+	return ok || code == CloudProduct
+}
+
+// platformNames are the Moesif platforms read for every registration, whatever its
+// entry product: a registration is active if its owner did real work on any of them.
+func platformNames() []string {
+	names := make([]string, 0, len(Platforms))
+	for _, n := range Platforms {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// ActionField is the Moesif field every product's events name their action in:
+// created-agent style for Agent Manager, identity-platform.organization.overview-view,
+// apip.admin.landing-page-open or integration-platform.console.navigation.page-view
+// for the others. It is the one property populated in all products.
+const ActionField = "action_name"
 
 // Task codes and option codes of the registration playbook.
 const (
@@ -73,7 +105,7 @@ type Entity interface {
 
 // Options configure a run.
 type Options struct {
-	Products   []string      // portal product codes, each in Platforms
+	Products   []string      // entry products to validate: each in Platforms, or CloudProduct
 	Window     time.Duration // activity counted after signup
 	Thresholds Thresholds
 	Grace      time.Duration // how long a closed window stays in the queue
@@ -128,7 +160,7 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, pro
 	if err != nil {
 		return nil, fmt.Errorf("plg registration validation: %s queue: %w", product, err)
 	}
-	events, err := readEvents(ctx, src, opts, Platforms[product], items, now)
+	events, err := readEvents(ctx, src, opts, platformNames(), items, now)
 	if err != nil {
 		return nil, fmt.Errorf("plg registration validation: %s: read Moesif events: %w", product, err)
 	}
@@ -141,6 +173,9 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, pro
 		class := it.EmailClassification
 		var newClass *string
 		if deref(class) == "" || deref(class) == classUnknown {
+			if canClassify(opts, it) {
+				counts["classifyAttempts"]++ // one Directory read each
+			}
 			if c, ok := classify(ctx, opts, it); ok {
 				class, newClass = &c, &c
 				counts["classified"]++
@@ -182,6 +217,7 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, pro
 	slog.InfoContext(ctx, "plg registration validation: done", "product", product, "dryRun", opts.DryRun,
 		"pairings", len(items), "eligible", counts[OutcomeEligible], "monitor", counts[OutcomeMonitor],
 		"excluded", counts[OutcomeExcluded], "abandoned", counts["abandoned"], "stale", counts["stale"], "classified", counts["classified"],
+		"classifyAttempts", counts["classifyAttempts"],
 		"valuesWritten", counts["written"],
 		"valuesSkipped", counts["skipped"], "failed", len(failed))
 	return failed, nil
@@ -189,12 +225,18 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, pro
 
 const classUnknown = "UNKNOWN"
 
+// canClassify says whether classification is on and the pairing has an owner, so
+// classify will read the Directory.
+func canClassify(opts Options, it QueueItem) bool {
+	return opts.Directory != nil && opts.Classifier != nil && it.OwnerUserID != nil
+}
+
 // classify reads the owner's email, keeps only its domain and whether it is a
 // role mailbox, and asks the AI service about the domain. A personal domain
 // with a role or test mailbox is DISPOSABLE. Any failure leaves the pairing
 // unclassified until the next run; logs carry the pairing id only.
 func classify(ctx context.Context, opts Options, it QueueItem) (string, bool) {
-	if opts.Directory == nil || opts.Classifier == nil || it.OwnerUserID == nil {
+	if !canClassify(opts, it) {
 		return "", false
 	}
 	email, err := opts.Directory.UserEmail(ctx, *it.OwnerUserID)
@@ -219,7 +261,7 @@ func classify(ctx context.Context, opts Options, it QueueItem) (string, bool) {
 }
 
 // readEvents reads the platform's events for the queued companies, grouped by company id.
-func readEvents(ctx context.Context, src Searcher, opts Options, platform string, items []QueueItem, now time.Time) (map[string][]plgactivity.Event, error) {
+func readEvents(ctx context.Context, src Searcher, opts Options, platforms []string, items []QueueItem, now time.Time) (map[string][]plgactivity.Event, error) {
 	byCompany := map[string][]plgactivity.Event{}
 	for start := 0; start < len(items); start += opts.BatchSize {
 		batch := items[start:min(start+opts.BatchSize, len(items))]
@@ -235,8 +277,8 @@ func readEvents(ctx context.Context, src Searcher, opts Options, platform string
 		hits, more, err := src.SearchEvents(ctx, moesif.Query{
 			From:     from,
 			To:       minTime(to, now),
-			Filter:   platformFilter(platform, ids),
-			Fields:   []string{"company_id", "request.time", "metadata.action"},
+			Filter:   platformFilter(platforms, ids),
+			Fields:   []string{"company_id", "request.time", ActionField},
 			MaxPages: opts.MaxPages,
 		})
 		if err != nil {
@@ -251,17 +293,17 @@ func readEvents(ctx context.Context, src Searcher, opts Options, platform string
 			if !ok || company == "" {
 				continue
 			}
-			byCompany[company] = append(byCompany[company], plgactivity.Event{At: at, Action: moesif.Text(h.Source, "metadata.action")})
+			byCompany[company] = append(byCompany[company], plgactivity.Event{At: at, Action: moesif.Text(h.Source, ActionField)})
 		}
 	}
 	return byCompany, nil
 }
 
-func platformFilter(platform string, companyIDs []string) map[string]any {
+func platformFilter(platforms []string, companyIDs []string) map[string]any {
 	return map[string]any{"bool": map[string]any{"must": []map[string]any{
-		{"term": map[string]any{"metadata.platform.raw": platform}},
+		{"terms": map[string]any{"metadata.platform.raw": platforms}},
 		{"terms": map[string]any{"company_id.raw": companyIDs}},
-		{"exists": map[string]any{"field": "metadata.action"}},
+		{"exists": map[string]any{"field": ActionField}},
 	}}}
 }
 

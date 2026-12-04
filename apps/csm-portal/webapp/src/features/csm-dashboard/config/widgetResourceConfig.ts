@@ -35,6 +35,7 @@ import {
   type LucideIcon,
 } from "@wso2/oxygen-ui-icons-react";
 import type { BeCallRequestStateKey, BeWidgetResourceType } from "@api/backend/types";
+import { CURRENT_USER_PLACEHOLDER } from "@features/csm-dashboard/utils/currentUserFilterPlaceholder";
 import { humanizeState } from "@features/csm-dashboard/utils/abtDashboard";
 import type { CaseState } from "@features/csm-dashboard/types/abtDashboard";
 import {
@@ -658,6 +659,9 @@ const PROJECT_LIST_FILTER_KEYS = [
   "closureStates",
   "closureStatus",
   "excludeClosureStates",
+  "regions",
+  "onboardingOwnerIds",
+  "onboardingOwnerEmails",
   ...PROJECT_DATE_FILTER_KEYS.flatMap((k) => [`${k}From`, `${k}To`]),
 ] as const;
 
@@ -670,6 +674,49 @@ const PROJECT_SORT_FIELDS: readonly string[] = [
   "productionReadinessCompletionDate",
 ];
 
+/** The free-text list keys the projects list reads back verbatim. */
+const PROJECT_FREE_LIST_KEYS = ["regions", "onboardingOwnerIds", "onboardingOwnerEmails"] as const;
+
+/**
+ * Whether a project widget's free-text list filters can open the projects
+ * list as they are: each must be absent or a list of strings (a scalar would
+ * read back as no filter at all, widening the list past what the tile
+ * counted), and an owner must not still be the unresolved
+ * `__current_user__` placeholder (the profile is still loading; the list
+ * would send it as an id and get a 400, while the preview page resolves it).
+ */
+function projectFreeListsCanOpenList(filters: Record<string, unknown>): boolean {
+  return PROJECT_FREE_LIST_KEYS.every((k) => {
+    const v = filters[k];
+    if (v === undefined) return true;
+    if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) return false;
+    return !v.includes(CURRENT_USER_PLACEHOLDER);
+  });
+}
+
+/**
+ * A project widget's filters as `POST /projects/search` (and the aggregate's
+ * `filters`) take them. The preview page's URL round-trip decodes every filter
+ * value as a comma-split array; the endpoint's single-valued string fields
+ * reject that shape, so they are unwrapped back to scalars (a no-op for a
+ * tile-level fetch, whose filters never went through that round-trip).
+ */
+function projectSearchFilters(filters: Record<string, unknown>): Record<string, unknown> {
+  const body: Record<string, unknown> = { ...filters };
+  for (const key of [
+    "searchQuery",
+    "closureStatus",
+    "accountId",
+    "arrTodayGte",
+    "subRegion",
+    ...PROJECT_DATE_FILTER_KEYS.flatMap((k) => [`${k}From`, `${k}To`]),
+  ]) {
+    const v = body[key];
+    if (Array.isArray(v)) body[key] = v[0];
+  }
+  return body;
+}
+
 /** A widget's `project` filters as the projects list's own filter state. */
 function translateProjectDashboardFilters(filters: Record<string, unknown>): ProjectFilters {
   const out: ProjectFilters = { ...EMPTY_PROJECT_FILTERS };
@@ -677,6 +724,9 @@ function translateProjectDashboardFilters(filters: Record<string, unknown>): Pro
   out.closureStates = asStringArray(filters.closureStates) ?? [];
   out.excludeClosureStates = asStringArray(filters.excludeClosureStates) ?? [];
   out.closureStatus = asString(filters.closureStatus) ?? "";
+  out.regions = asStringArray(filters.regions) ?? [];
+  out.onboardingOwnerIds = asStringArray(filters.onboardingOwnerIds) ?? [];
+  out.onboardingOwnerEmails = asStringArray(filters.onboardingOwnerEmails) ?? [];
   for (const k of PROJECT_DATE_FILTER_KEYS) {
     out[`${k}From`] = asString(filters[`${k}From`]) ?? "";
     out[`${k}To`] = asString(filters[`${k}To`]) ?? "";
@@ -1117,22 +1167,7 @@ export const WIDGET_RESOURCE_CONFIG: Record<
     // rejects any unknown top-level field — including a `filters` wrapper,
     // even an empty one — so the default `{filters, pagination}` body 400s.
     buildSearchRequestBody: ({ filters, offset, limit, sortBy }) => {
-      // The preview page's URL round-trip decodes every filter value as a
-      // comma-split array; the endpoint's single-valued string fields reject
-      // that shape, so unwrap them back to scalars (a no-op for a tile-level
-      // fetch, whose filters never went through that round-trip).
-      const body: Record<string, unknown> = { ...filters };
-      for (const key of [
-        "searchQuery",
-        "closureStatus",
-        "accountId",
-        "arrTodayGte",
-        "subRegion",
-        ...PROJECT_DATE_FILTER_KEYS.flatMap((k) => [`${k}From`, `${k}To`]),
-      ]) {
-        const v = body[key];
-        if (Array.isArray(v)) body[key] = v[0];
-      }
+      const body = projectSearchFilters(filters);
       // The endpoint takes `sortBy`/`sortOrder` as plain strings and only
       // accepts the dates in `PROJECT_SORT_FIELDS`; a widget's `{field, order}`
       // sort is flattened to that, and anything else is dropped rather than
@@ -1143,6 +1178,10 @@ export const WIDGET_RESOURCE_CONFIG: Record<
       }
       return { ...body, pagination: { offset, limit } };
     },
+    // `POST /projects/aggregate` groups by onboarding owner, onboarding status
+    // or region; it takes the search's own filters under `filters`.
+    groupByEndpoint: "/projects/aggregate",
+    buildGroupByBody: (filters) => ({ filters: projectSearchFilters(filters) }),
     // Opens the projects list with the tile's filters in the URL, in the
     // list's own scheme (`projectFilters.ts`, the same names as the tile's
     // query: `onboardingStatus`, `closureStates`, the `<date>From`/`To` ranges,
@@ -1153,7 +1192,7 @@ export const WIDGET_RESOURCE_CONFIG: Record<
     // otherwise land on a broader list than the tile counted, so that case
     // goes to the preview page instead.
     buildHref: (filters, ctx) => {
-      if (hasFiltersBeyond(filters, PROJECT_LIST_FILTER_KEYS)) {
+      if (hasFiltersBeyond(filters, PROJECT_LIST_FILTER_KEYS) || !projectFreeListsCanOpenList(filters)) {
         return widgetPreviewFallbackHref("projects", "project", filters, ctx);
       }
       const wanted = translateProjectDashboardFilters(filters);
@@ -1416,6 +1455,36 @@ export const WIDGET_RESOURCE_CONFIG: Record<
       return caseId ? `/cases/${caseId}` : undefined;
     },
   },
+  // MTTR (mean time to resolution): a pure server-side aggregate
+  // (`GET /reports/mttr`, see `useMttrReportData`) with no raw record of its
+  // own at all -- no search, no list, no count, no slices (backend-enforced,
+  // `noSlices` in generated_resources.go). `searchEndpoint`/`itemsKey`/
+  // `primaryLabel` are structurally required by `WidgetResourceConfig` but
+  // never actually read: ParseGenerated refuses every shape except
+  // `pie`/`bar` with `groupBy.bucket` for this resourceType, so `useWidgetData`
+  // (the only reader of `searchEndpoint`/`itemsKey`/`primaryLabel`) never
+  // runs for an mttr widget.
+  mttr: {
+    searchEndpoint: "/reports/mttr",
+    itemsKey: "bands",
+    primaryLabel: () => "—",
+    // No standalone MTTR list page exists (it's a chart-only metric), so —
+    // like `case_feedback`/`task` above — a click routes through the
+    // generic dashboard-widget preview page.
+    buildHref: (filters, ctx) =>
+      buildWidgetPreviewHref({
+        previewSlug: "mttr",
+        widgetId: ctx?.widgetId ?? "",
+        displayName: ctx?.displayName ?? "",
+        filters,
+        resourceType: "mttr",
+      }),
+    icon: Clock,
+    iconColor: "info",
+    previewSlug: "mttr",
+    // No detail page: a severity band isn't a single record.
+    detailHref: () => undefined,
+  },
   plg_organization: {
     searchEndpoint: "/plg/organizations/search",
     buildSearchRequestBody: plgOrganizationSearchBody,
@@ -1470,7 +1539,88 @@ export const WIDGET_RESOURCE_CONFIG: Record<
     previewSlug: "plg-registrations",
     detailHref: plgRegistrationHref,
   },
+  product_discussion: {
+    // Internal GitHub issues raised from cases. The search is PermView on the
+    // backend and exists only when git internals is on: with the flag off the
+    // tile gets a 404 and shows its error state, like any unavailable source.
+    // No group-by: the search has no aggregate route.
+    searchEndpoint: "/product-work-items/search",
+    buildSearchRequestBody: productDiscussionSearchBody,
+    itemsKey: "items",
+    primaryLabel: (item) => {
+      const title = asString(item.title);
+      const number = asString(item.number);
+      return title && number ? `${number} ${title}` : (title ?? number ?? "—");
+    },
+    secondaryLabel: (item) => {
+      const github = item.github;
+      if (!github || typeof github !== "object") return undefined;
+      const { owner, repository, issueNumber } = github as Record<string, unknown>;
+      return typeof owner === "string" && typeof repository === "string"
+        ? `${owner}/${repository}#${String(issueNumber ?? "")}`
+        : undefined;
+    },
+    // There is no product discussion list page; the preview page lists exactly
+    // what the tile counted.
+    buildHref: (filters, ctx) =>
+      widgetPreviewFallbackHref("product-discussions", "product_discussion", filters, ctx),
+    icon: GitPullRequest,
+    iconColor: "warning",
+    previewSlug: "product-discussions",
+    // A row opens the case the issue is linked to; an unmatched issue has none.
+    detailHref: (item) => {
+      const caseId = nestedID(item.case);
+      return caseId ? `/cases/${caseId}` : undefined;
+    },
+  },
 };
+
+/** The string filters of `POST /product-work-items/search`. */
+const PRODUCT_DISCUSSION_STRING_FILTERS = ["caseId", "githubState", "owner", "repository", "query", "sort"] as const;
+/** Its boolean filters. */
+const PRODUCT_DISCUSSION_BOOLEAN_FILTERS = ["unmatched", "mine"] as const;
+
+/**
+ * `POST /product-work-items/search`'s body: `{filters, pagination}` with every
+ * filter that search accepts (`caseId`, `githubState`, `boardStatuses`,
+ * `owner`, `repository`, `unmatched`, `query`, `mine`, `sort`) and nothing
+ * else. The preview page's URL round trip decodes every value as a
+ * comma-split array, so the string filters are unwrapped (`query` is re-joined,
+ * a comma may be part of it), the booleans read back as JSON booleans and
+ * `boardStatuses` stays a list. The preview page's search box adds
+ * `searchQuery`, which this search calls `query`. The search sorts through
+ * `filters.sort`, so a widget's `sortBy` is not sent.
+ */
+function productDiscussionSearchBody({
+  filters,
+  offset,
+  limit,
+}: {
+  filters: Record<string, unknown>;
+  offset: number;
+  limit: number;
+}): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const source: Record<string, unknown> = { ...filters };
+  if (typeof source.searchQuery === "string" && source.searchQuery.trim()) {
+    source.query = source.searchQuery.trim();
+  }
+  for (const key of PRODUCT_DISCUSSION_STRING_FILTERS) {
+    const v = source[key];
+    const value = Array.isArray(v) ? (key === "query" ? v.join(",") : v[0]) : v;
+    if (typeof value === "string" && value.trim()) out[key] = key === "query" ? value.trim() : value;
+  }
+  const statuses = source.boardStatuses;
+  const list = (Array.isArray(statuses) ? statuses : statuses === undefined ? [] : [statuses]).filter(
+    (x): x is string => typeof x === "string" && x.length > 0,
+  );
+  if (list.length > 0) out.boardStatuses = list;
+  for (const key of PRODUCT_DISCUSSION_BOOLEAN_FILTERS) {
+    const value = plgBoolean(source[key]);
+    if (value !== undefined) out[key] = value;
+  }
+  return { filters: out, pagination: { limit, offset } };
+}
 
 /** A registration's own product tab on its organisation's PLG page. */
 function plgRegistrationHref(item: WidgetItem): string | undefined {

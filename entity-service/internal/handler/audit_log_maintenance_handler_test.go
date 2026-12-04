@@ -44,6 +44,7 @@ func TestAuditLogMaintenanceHandler_Body(t *testing.T) {
 		{"malformed json", "{not json", http.StatusBadRequest, 0},
 		{"unknown field", `{"monthsAhead": 12}`, http.StatusBadRequest, 0},
 		{"two objects", "{}{}", http.StatusBadRequest, 0},
+		{"json null", "null", http.StatusBadRequest, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

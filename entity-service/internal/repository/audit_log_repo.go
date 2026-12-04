@@ -22,16 +22,27 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
+// lockTimeout is how long a deletion waits for a lock before giving up. The next
+// daily run tries again.
+const lockTimeout = "2s"
+
 // AuditLogRepository runs the audit log's upkeep functions (migration 0295).
 // They are SECURITY DEFINER, so the application role needs EXECUTE on them and
-// nothing else on the audit tables. Retiring old partitions is deliberately not
-// here: an admin does that by hand.
+// nothing else on the audit tables.
 type AuditLogRepository interface {
+	// DeleteExpiredPartitions drops the monthly partitions that ended at least
+	// retentionMonths ago and returns their names.
+	DeleteExpiredPartitions(ctx context.Context, retentionMonths int) ([]string, error)
+	// DeleteExpiredDefaultRows deletes the catch-all partition's rows older than
+	// retentionMonths, which dropping partitions cannot reach, and returns how many.
+	DeleteExpiredDefaultRows(ctx context.Context, retentionMonths int) (int64, error)
 	// CreatePartitions creates the missing monthly partitions and returns how
 	// many it created.
 	CreatePartitions(ctx context.Context, monthsAhead int) (int, error)
-	// PartitionHealth returns one message per problem; none means healthy.
-	PartitionHealth(ctx context.Context) ([]string, error)
+	// PartitionHealth returns one message per problem; none means healthy. It
+	// reports a catch-all row and fewer than monthsAhead future monthly
+	// partitions.
+	PartitionHealth(ctx context.Context, monthsAhead int) ([]string, error)
 	// Reconcile compares the registry with the triggers that exist. With repair,
 	// missing or disabled triggers are put back.
 	Reconcile(ctx context.Context, repair bool) ([]domain.AuditTriggerProblem, error)
@@ -56,9 +67,41 @@ func (r *auditLogRepository) CreatePartitions(ctx context.Context, monthsAhead i
 	return created, nil
 }
 
+// DeleteExpiredPartitions implements AuditLogRepository.
+func (r *auditLogRepository) DeleteExpiredPartitions(ctx context.Context, retentionMonths int) ([]string, error) {
+	rows, err := r.db.Query(WithSystemIdentity(ctx), `SELECT audit_delete_expired_partitions($1, $2)`, retentionMonths, lockTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("audit log: delete expired partitions: %w", err)
+	}
+	defer rows.Close()
+
+	var deleted []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("audit log: scan deleted partition: %w", err)
+		}
+		deleted = append(deleted, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("audit log: delete expired partitions: %w", err)
+	}
+	return deleted, nil
+}
+
+// DeleteExpiredDefaultRows implements AuditLogRepository.
+func (r *auditLogRepository) DeleteExpiredDefaultRows(ctx context.Context, retentionMonths int) (int64, error) {
+	var deleted int64
+	err := r.db.QueryRow(WithSystemIdentity(ctx), `SELECT audit_delete_expired_default_rows($1, $2)`, retentionMonths, lockTimeout).Scan(&deleted)
+	if err != nil {
+		return 0, fmt.Errorf("audit log: delete expired default rows: %w", err)
+	}
+	return deleted, nil
+}
+
 // PartitionHealth implements AuditLogRepository.
-func (r *auditLogRepository) PartitionHealth(ctx context.Context) ([]string, error) {
-	rows, err := r.db.Query(WithSystemIdentity(ctx), `SELECT problem FROM audit_partition_health()`)
+func (r *auditLogRepository) PartitionHealth(ctx context.Context, monthsAhead int) ([]string, error) {
+	rows, err := r.db.Query(WithSystemIdentity(ctx), `SELECT problem FROM audit_partition_health($1)`, monthsAhead)
 	if err != nil {
 		return nil, fmt.Errorf("audit log: partition health: %w", err)
 	}

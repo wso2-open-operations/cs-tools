@@ -28,7 +28,9 @@ import (
 // retries a failed run and sends the failure mail.
 type AuditLogMaintenanceService interface {
 	// RunMaintenance creates the coming monthly partitions, checks the log's
-	// health and puts back audit triggers that went missing. It always tries
+	// health, puts back audit triggers that went missing and deletes what is past
+	// the retention period (old partitions, and old rows in the catch-all). A
+	// deletion that fails is reported as a step error. It always tries
 	// every step and returns what it found, including a step that could not run
 	// (StepErrors), so one failing step never hides the others' results. The
 	// error is set only when the request itself was cancelled.
@@ -36,20 +38,23 @@ type AuditLogMaintenanceService interface {
 }
 
 type auditLogMaintenanceService struct {
-	repo        repository.AuditLogRepository
-	monthsAhead int
+	repo            repository.AuditLogRepository
+	monthsAhead     int
+	retentionMonths int
 }
 
 // NewAuditLogMaintenanceService constructs the service. monthsAhead is how many
-// months past the current one get a partition.
-func NewAuditLogMaintenanceService(repo repository.AuditLogRepository, monthsAhead int) AuditLogMaintenanceService {
-	return &auditLogMaintenanceService{repo: repo, monthsAhead: monthsAhead}
+// months past the current one get a partition; retentionMonths is how long audit
+// rows are kept before their partition is deleted.
+func NewAuditLogMaintenanceService(repo repository.AuditLogRepository, monthsAhead, retentionMonths int) AuditLogMaintenanceService {
+	return &auditLogMaintenanceService{repo: repo, monthsAhead: monthsAhead, retentionMonths: retentionMonths}
 }
 
 // RunMaintenance implements AuditLogMaintenanceService.
 func (s *auditLogMaintenanceService) RunMaintenance(ctx context.Context) (domain.AuditLogMaintenanceResponse, error) {
 	// Empty slices, not nil, so the JSON shows [] and not null.
 	resp := domain.AuditLogMaintenanceResponse{
+		PartitionsDeleted:  []string{},
 		HealthProblems:     []string{},
 		RepairedTriggers:   []domain.AuditTriggerProblem{},
 		UnresolvedTriggers: []domain.AuditTriggerProblem{},
@@ -62,12 +67,6 @@ func (s *auditLogMaintenanceService) RunMaintenance(ctx context.Context) (domain
 	}
 	resp.PartitionsCreated = created
 
-	healthProblems, err := s.repo.PartitionHealth(ctx)
-	if err != nil {
-		resp.StepErrors = append(resp.StepErrors, s.stepFailed(ctx, "could not check partition health", err))
-	}
-	resp.HealthProblems = append(resp.HealthProblems, healthProblems...)
-
 	repaired, unresolved, err := s.reconcileTriggers(ctx)
 	if err != nil {
 		resp.StepErrors = append(resp.StepErrors, s.stepFailed(ctx, "could not reconcile triggers", err))
@@ -75,11 +74,45 @@ func (s *auditLogMaintenanceService) RunMaintenance(ctx context.Context) (domain
 	resp.RepairedTriggers = append(resp.RepairedTriggers, repaired...)
 	resp.UnresolvedTriggers = append(resp.UnresolvedTriggers, unresolved...)
 
+	s.deleteExpired(ctx, &resp)
+
+	// Read-only, and last so it reports the state this run leaves: a partition
+	// created above counts, and so does one it failed to create.
+	healthProblems, err := s.repo.PartitionHealth(ctx, s.monthsAhead)
+	if err != nil {
+		resp.StepErrors = append(resp.StepErrors, s.stepFailed(ctx, "could not check partition health", err))
+	}
+	resp.HealthProblems = append(resp.HealthProblems, healthProblems...)
+
 	slog.InfoContext(ctx, "audit log: maintenance run finished",
-		"partitionsCreated", resp.PartitionsCreated, "healthProblems", len(resp.HealthProblems),
+		"partitionsCreated", resp.PartitionsCreated, "partitionsDeleted", len(resp.PartitionsDeleted),
+		"defaultRowsDeleted", resp.DefaultRowsDeleted, "healthProblems", len(resp.HealthProblems),
 		"repairedTriggers", len(resp.RepairedTriggers), "unresolvedTriggers", len(resp.UnresolvedTriggers),
 		"failedSteps", len(resp.StepErrors))
 	return resp, ctx.Err()
+}
+
+// deleteExpired removes what is past retention: old partitions first, then old
+// rows in the catch-all partition. Names and counts are logged because dropping
+// is irreversible.
+func (s *auditLogMaintenanceService) deleteExpired(ctx context.Context, resp *domain.AuditLogMaintenanceResponse) {
+	partitions, err := s.repo.DeleteExpiredPartitions(ctx, s.retentionMonths)
+	if err != nil {
+		resp.StepErrors = append(resp.StepErrors, s.stepFailed(ctx, "could not delete expired partitions", err))
+	}
+	resp.PartitionsDeleted = append(resp.PartitionsDeleted, partitions...)
+	if len(partitions) > 0 {
+		slog.InfoContext(ctx, "audit log: deleted expired partitions", "partitions", partitions)
+	}
+
+	rows, err := s.repo.DeleteExpiredDefaultRows(ctx, s.retentionMonths)
+	if err != nil {
+		resp.StepErrors = append(resp.StepErrors, s.stepFailed(ctx, "could not delete expired rows from the catch-all partition", err))
+	}
+	resp.DefaultRowsDeleted = rows
+	if rows > 0 {
+		slog.InfoContext(ctx, "audit log: deleted expired rows from the catch-all partition", "rows", rows)
+	}
 }
 
 // stepFailed logs a step's full error and returns the short, detail-free text

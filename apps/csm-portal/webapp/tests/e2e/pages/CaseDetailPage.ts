@@ -93,7 +93,7 @@ export class CaseDetailPage {
    * reassign engineer…", "Change severity…", "Edit case details…", "Manage
    * watchers…", "Hold auto-closure…", "Link to another case…", "Create
    * task…", "Set fix ETA…", "Request a call…", "Log time…", "Copy case
-   * link", "Pause work"/"Resume work", "Raise internal Git issue…") — see
+   * link", "Pause work"/"Resume work", "Open product discussion…") — see
    * `buildSecondaryItems` in `CaseActionBar.tsx` for the full, state-gated
    * list. */
   async moreAction(label: string): Promise<void> {
@@ -216,13 +216,12 @@ export class CaseDetailPage {
       .click();
   }
 
-  // ── Watchers (Related tab) ───────────────────────────────────────────────
+  // ── Watchers (Details tab) ───────────────────────────────────────────────
 
-  /** The "Add watcher" toggle on the Watchers widget (Related tab) — opens
+  /** The "Add watcher" toggle on the Watchers card (Details tab) — opens
    * the inline `WatcherAddPicker` search panel below the watcher chips. There
    * is no separate "Manage watchers" dialog anymore (`WatchersWidget` in
-   * `CaseDetailWidgets.tsx`) — the "Manage watchers…" item in the "More" menu
-   * just jumps to this tab. */
+   * `CaseDetailWidgets.tsx`) and no Watchers tab. */
   addWatcherButton(): Locator {
     return this.page.getByRole("button", { name: "Add watcher" });
   }

@@ -25,6 +25,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/slacalendar"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/slacondition"
 )
 
@@ -157,23 +158,30 @@ func isCasePolicy(conditions ...string) bool {
 }
 
 // slaPolicyIncidentFieldMarkers names condition fields confirmed, against
-// the real sla_policy table, to appear ONLY on an incident-targeting row --
-// "business_service" is the one marker every real incident policy carries
-// today (ServiceNow's own business-service picklist has no case-policy
-// equivalent at all). Mirrors slaPolicyCaseFieldMarkers' own role for
-// isCasePolicy. A future incident policy conditioned purely on
-// "priority"/"state"/"category" with no "business_service" clause at all
-// would NOT be classified as an incident policy by this check -- those three
-// field names are shared with case policies (see this package's own
-// translateIncidentSLACondition doc comment) and are deliberately not
-// treated as incident-exclusive markers for the same reason
-// isCasePolicy's own doc comment gives for excluding "priority"/"state"
-// there: a generic field name alone is not enough to classify a policy's
-// entity type. If that shape of policy is ever added for real, this list
-// (and isIncidentPolicy) needs a new, genuinely incident-exclusive marker to
-// go with it, not a guess at "priority"/"state" alone.
+// the real sla_policy table, to appear ONLY on an incident-targeting row.
+// Mirrors slaPolicyCaseFieldMarkers' own role for isCasePolicy.
+//
+//   - "business_service": the previous system's business-service picklist,
+//     which no case policy has an equivalent of. The raw "Cloud Incident -
+//     High Priority" row carried it; its decoded form (migration 0293) no
+//     longer does, since the policy stopped being gated on a service.
+//   - "category=" / "category!=": an incident's category, a column no
+//     case-like work item has, and the one clause the decoded row still
+//     carries. It is also in slaPolicySkipFieldMarkers for exactly that
+//     reason -- a case policy can never carry it -- and an escalation row is
+//     already rejected first by slaPolicyIncidentSkipFieldMarkers, so a row
+//     with a category clause and no escalation marker is an incident policy.
+//
+// "priority"/"state" are deliberately not here: both are generic field
+// names case policies use too (see this package's own
+// translateIncidentSLACondition doc comment), and isCasePolicy's own doc
+// comment gives the reason a generic field name alone must never classify a
+// policy's entity type. A future incident policy conditioned on nothing but
+// those two would need a new, genuinely incident-exclusive marker here.
 var slaPolicyIncidentFieldMarkers = []string{
 	"business_service",
+	"category=",
+	"category!=",
 }
 
 // slaPolicyIncidentSkipFieldMarkers names condition fields confirmed to
@@ -358,8 +366,8 @@ func slaPolicyConditionText(candidate repository.SLAPolicyRef, raw string) strin
 	return raw
 }
 
-// resolve returns every sla_policy row whose start_condition currently
-// matches facts, for the given sla_policy_target_enum label (RESPONSE/
+// resolveSubject returns every sla_policy row whose start_condition currently
+// matches the subject's facts (a case or an incident), for the given sla_policy_target_enum label (RESPONSE/
 // WORKAROUND/RESOLUTION) -- not just one. More than one candidate matching
 // the same facts is a real possibility in the live data: a Hosting case's
 // RESOLUTION target legitimately matches both an open-source-track policy
@@ -378,26 +386,54 @@ func slaPolicyConditionText(candidate repository.SLAPolicyRef, raw string) strin
 // couldn't be read (a database blip), not that no policy applies -- see
 // resolveApplicablePolicies' own doc comment in sla_engine_service.go for
 // why callers must tell the two apart.
-func (r *slaPolicyResolver) resolve(ctx context.Context, target string, facts repository.CaseFacts) ([]repository.SLAPolicyRef, error) {
-	candidates, err := r.repo.ListCandidatePolicies(ctx, target)
+//
+// It classifies candidates with subj.IsPolicy (the policy family), translates
+// condition text with subj.ConditionText and evaluates start conditions against
+// subj.Facts(). The log messages name subj.Kind() ("case"/"incident").
+func (r *slaPolicyResolver) resolveSubject(ctx context.Context, target string, subj slaSubject) ([]repository.SLAPolicyRef, error) {
+	candidates, err := r.loadCandidates(ctx, target, subj.Family())
+	if err != nil {
+		return nil, err
+	}
+	return r.matchCandidates(ctx, target, subj, candidates), nil
+}
+
+// loadCandidates reads (from the pool) the active candidate policies of a target:
+// the family's own when family is set, else the case/incident ones.
+func (r *slaPolicyResolver) loadCandidates(ctx context.Context, target, family string) ([]repository.SLAPolicyRef, error) {
+	var candidates []repository.SLAPolicyRef
+	var err error
+	if family == "" {
+		candidates, err = r.repo.ListCandidatePolicies(ctx, target)
+	} else {
+		candidates, err = r.repo.ListFamilyCandidatePolicies(ctx, target, family)
+	}
 	if err != nil {
 		slog.ErrorContext(ctx, "sla policy resolver: list candidate policies failed", "target", target, "err", err)
 		return nil, err
 	}
+	return candidates, nil
+}
 
-	f := caseConditionFacts{c: facts}
+// matchCandidates is the pure half of resolveSubject: it evaluates already-loaded
+// candidates against the subject's facts and touches no database, so it can run
+// inside a transaction on facts read under a lock.
+func (r *slaPolicyResolver) matchCandidates(ctx context.Context, target string, subj slaSubject, candidates []repository.SLAPolicyRef) []repository.SLAPolicyRef {
+	family := subj.Family()
+	kind := subj.Kind()
+	f := subj.Facts()
 	var matches []repository.SLAPolicyRef
-	var skippedNonCase []string
+	var skipped []string
 	for _, candidate := range candidates {
-		if !isCasePolicy(candidate.StartCondition, candidate.StopCondition, candidate.PauseCondition, candidate.ResumeCondition, candidate.CancelCondition) {
-			skippedNonCase = append(skippedNonCase, candidate.Name)
+		if family == "" && !subj.IsPolicy(candidate.StartCondition, candidate.StopCondition, candidate.PauseCondition, candidate.ResumeCondition, candidate.CancelCondition) {
+			skipped = append(skipped, candidate.Name)
 			continue
 		}
-		if candidate.Schedule != "" && candidate.Schedule != "24 x 7" && candidate.Schedule != slaScheduleWSO2BusinessDaysLabel {
+		if _, known := slacalendar.For(candidate.Schedule); !known {
 			slog.WarnContext(ctx, "sla policy resolver: unsupported schedule, evaluating with flat wall-clock time anyway",
 				"policy", candidate.Name, "schedule", candidate.Schedule)
 		}
-		startCondition := slaPolicyConditionText(candidate, candidate.StartCondition)
+		startCondition := subj.ConditionText(candidate, candidate.StartCondition)
 		parsed := slacondition.Parse(startCondition)
 		// A clause that fails closed with no visible trace is exactly how a
 		// translation gap (an un-mapped raw value, a field the translator
@@ -411,23 +447,29 @@ func (r *slaPolicyResolver) resolve(ctx context.Context, target string, facts re
 			matches = append(matches, candidate)
 		}
 	}
-	if len(skippedNonCase) > 0 {
-		slog.DebugContext(ctx, "sla policy resolver: skipped non-case policy candidates", "target", target, "skipped", skippedNonCase)
+	if len(skipped) > 0 {
+		slog.DebugContext(ctx, "sla policy resolver: skipped non-"+kind+" policy candidates", "target", target, "skipped", skipped)
 	}
 
 	switch len(matches) {
 	case 0:
-		slog.InfoContext(ctx, "sla policy resolver: no case policy matched", "target", target)
+		if family != "" && len(candidates) == 0 {
+			// A family with no policy at all for this target (a product discussion has no
+			// RESPONSE or WORKAROUND policy): not worth an info line per resolve.
+			slog.DebugContext(ctx, "sla policy resolver: no "+kind+" policy matched", "target", target)
+		} else {
+			slog.InfoContext(ctx, "sla policy resolver: no "+kind+" policy matched", "target", target)
+		}
 	case 1:
 	default:
 		names := make([]string, len(matches))
 		for i, m := range matches {
 			names[i] = m.Name
 		}
-		slog.InfoContext(ctx, "sla policy resolver: more than one policy matched the same case, registering/evaluating each independently",
+		slog.InfoContext(ctx, "sla policy resolver: more than one policy matched the same "+kind+", registering/evaluating each independently",
 			"target", target, "matches", names)
 	}
-	return matches, nil
+	return matches
 }
 
 // slaIncidentPolicyConditionText is slaPolicyConditionText for an
@@ -440,64 +482,3 @@ func slaIncidentPolicyConditionText(candidate repository.SLAPolicyRef, raw strin
 	}
 	return raw
 }
-
-// resolveIncident is resolve()'s incident counterpart: returns every
-// sla_policy row whose start_condition currently matches facts for target,
-// classifying candidates with isIncidentPolicy and translating their
-// condition text with slaIncidentPolicyConditionText instead of resolve()'s
-// own isCasePolicy/slaPolicyConditionText. See that method's own doc comment
-// for the "more than one match, no fallback duration, error vs. no-match"
-// semantics, identical here.
-func (r *slaPolicyResolver) resolveIncident(ctx context.Context, target string, facts repository.IncidentFacts) ([]repository.SLAPolicyRef, error) {
-	candidates, err := r.repo.ListCandidatePolicies(ctx, target)
-	if err != nil {
-		slog.ErrorContext(ctx, "sla policy resolver: list candidate policies failed", "target", target, "err", err)
-		return nil, err
-	}
-
-	f := incidentConditionFacts{i: facts}
-	var matches []repository.SLAPolicyRef
-	var skippedNonIncident []string
-	for _, candidate := range candidates {
-		if !isIncidentPolicy(candidate.StartCondition, candidate.StopCondition, candidate.PauseCondition, candidate.ResumeCondition, candidate.CancelCondition) {
-			skippedNonIncident = append(skippedNonIncident, candidate.Name)
-			continue
-		}
-		if candidate.Schedule != "" && candidate.Schedule != "24 x 7" && candidate.Schedule != slaScheduleWSO2BusinessDaysLabel {
-			slog.WarnContext(ctx, "sla policy resolver: unsupported schedule, evaluating with flat wall-clock time anyway",
-				"policy", candidate.Name, "schedule", candidate.Schedule)
-		}
-		startCondition := slaIncidentPolicyConditionText(candidate, candidate.StartCondition)
-		parsed := slacondition.Parse(startCondition)
-		if unknown := parsed.UnknownClauses(); len(unknown) > 0 {
-			slog.WarnContext(ctx, "sla policy resolver: start condition has unknown/untranslated clauses, they evaluate false",
-				"policy", candidate.Name, "target", target, "unknownClauses", unknown)
-		}
-		if parsed.Evaluate(f) {
-			matches = append(matches, candidate)
-		}
-	}
-	if len(skippedNonIncident) > 0 {
-		slog.DebugContext(ctx, "sla policy resolver: skipped non-incident policy candidates", "target", target, "skipped", skippedNonIncident)
-	}
-
-	switch len(matches) {
-	case 0:
-		slog.InfoContext(ctx, "sla policy resolver: no incident policy matched", "target", target)
-	case 1:
-	default:
-		names := make([]string, len(matches))
-		for i, m := range matches {
-			names[i] = m.Name
-		}
-		slog.InfoContext(ctx, "sla policy resolver: more than one policy matched the same incident, registering/evaluating each independently",
-			"target", target, "matches", names)
-	}
-	return matches, nil
-}
-
-// slaScheduleWSO2BusinessDaysLabel mirrors
-// repository.slaScheduleWSO2BusinessDays (unexported in that package) --
-// kept as a separate literal here rather than exporting that constant
-// purely for one string comparison in a warning log.
-const slaScheduleWSO2BusinessDaysLabel = "WSO2 Business days"

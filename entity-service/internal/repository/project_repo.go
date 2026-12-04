@@ -314,6 +314,47 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		argIdx++
 	}
 
+	// regions: the linked account's region, any of the given values, exact
+	// but case-insensitive like subRegion. A NULL region matches none.
+	if len(req.Regions) > 0 {
+		lower := make([]string, len(req.Regions))
+		for i, r := range req.Regions {
+			lower[i] = strings.ToLower(strings.TrimSpace(r))
+		}
+		where += fmt.Sprintf(" AND LOWER(TRIM(a.region)) = ANY($%d::text[])", argIdx)
+		filterArgs = append(filterArgs, lower)
+		argIdx++
+	}
+
+	// onboardingOwnerIds: UUIDs (validated by the service). A project with no
+	// onboarding owner matches none.
+	if len(req.OnboardingOwnerIDs) > 0 {
+		where += fmt.Sprintf(" AND p.onboarding_owner_id = ANY($%d::uuid[])", argIdx)
+		filterArgs = append(filterArgs, req.OnboardingOwnerIDs)
+		argIdx++
+	}
+
+	// onboardingOwnerEmails: the owner's email, case-insensitive. A subquery
+	// rather than the data query's own "user" join, so the COUNT query (which
+	// has no such join) filters identically.
+	if len(req.OnboardingOwnerEmails) > 0 {
+		lower := make([]string, len(req.OnboardingOwnerEmails))
+		for i, e := range req.OnboardingOwnerEmails {
+			lower[i] = strings.ToLower(strings.TrimSpace(e))
+		}
+		where += fmt.Sprintf(` AND p.onboarding_owner_id IN (SELECT ou.id FROM "user" ou WHERE LOWER(ou.email) = ANY($%d::text[]))`, argIdx)
+		filterArgs = append(filterArgs, lower)
+		argIdx++
+	}
+
+	// onboardingOwnerTeamIds: the owner is a current member of one of these
+	// teams, as time cards' teamIds (UUIDs, validated by the service).
+	if len(req.OnboardingOwnerTeamIDs) > 0 {
+		where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM team_member tm WHERE tm.user_id = p.onboarding_owner_id AND tm.team_id = ANY($%d::uuid[]))", argIdx)
+		filterArgs = append(filterArgs, req.OnboardingOwnerTeamIDs)
+		argIdx++
+	}
+
 	return where, filterArgs, argIdx, nil
 }
 
@@ -648,6 +689,18 @@ func (r *projectRepo) GetProjectByID(ctx context.Context, id string, scope Searc
 		v.HasSr = srAccessForProject(*projectTypeName, hasSr != nil && *hasSr, isPdpSubscription)
 	}
 	v.OnboardingOwner = onboardingOwnerRef(ownerID, ownerName, ownerEmail)
+	// What the customer paid for onboarding is commercial data: internal staff
+	// reading through an internal portal only. A customer, and WSO2 staff looking
+	// at the customer's view through the customer portal's backend, never get it.
+	// A failed read leaves it empty instead of failing the whole project, since
+	// every other field on this view is still correct.
+	if scope.Unrestricted && !scope.ViaCustomerPortal {
+		price, priceErr := readOnboardingPackagePrice(ctx, r.db, id)
+		if priceErr != nil {
+			slog.WarnContext(ctx, "get project by id: onboarding package price unavailable", "projectId", id, "error", priceErr)
+		}
+		v.OnboardingPackagePrice = price
+	}
 	// The backing data source stores a sign-inverted consumed balance for some
 	// projects; normalise at read, leaving the stored value untouched.
 	v.ConsumedQueryHours = absHours(v.ConsumedQueryHours)

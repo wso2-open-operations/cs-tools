@@ -68,6 +68,8 @@ func InvalidValue(field, value, what string, accepted []string) *ValidationError
 // be reported as HTTP 404. The Msg is safe to log and return to the caller.
 type NotFoundError struct {
 	Msg string
+	// Code, when set, is the refusal's machine-readable errorCode (codes.go).
+	Code string
 }
 
 // Error implements the error interface.

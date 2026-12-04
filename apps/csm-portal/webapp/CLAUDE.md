@@ -41,6 +41,13 @@ gating on top of a real server-side gate, by explicit choice rather than by the 
 default. If a future admin-only action is added, default to the show-and-reject norm unless there's a
 specific reason (as here) to also hide it.
 
+**The Product discussions lead dashboard** (`/dashboard/product-discussions`, `ProductDiscussionDashboardPage.tsx`, nav node
+`dashboard.product-discussions`) is another such exception: hidden (nav tab and route, via the node's
+`requires: "canViewProductDiscussionDashboard"`) unless the caller holds `cs_lead` or `admin`. The backend
+enforces the same (`PermViewProductDiscussionDashboard`, 403 otherwise), so this is client-side hiding on top
+of a real server-side gate. `cs_lead` is deliberately not in `ROLES_THAT_GRANT_ACCESS`: it opens only
+this page and grants no view access of its own.
+
 **Editing a project's closure state** (`CsmProjectDetailPage.tsx`'s pencil icon next to the "State"
 chip, `EditProjectClosureStateDialog.tsx`) is a third such exception, gated on
 `usePortalAccess().canUpdateProjectClosureState` — `admin` only, same shape as `canCreateUser`. The
@@ -49,6 +56,12 @@ backend genuinely enforces it too: `PATCH /projects/{id}` narrows its `closureSt
 permission (see `apps/csm-portal/backend`'s own `CLAUDE.md`, "PATCH /projects/{id}: closureState
 requires PermAdmin") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
 would 403 for them.
+
+**Escalation access** (Settings > User management > Escalation access, `CsmEscalationAccessPage`) is admin only,
+gated on `usePortalAccess().isAdmin` (the nav node's `requires: "isAdmin"` hides the tile, the page also renders the
+403 page): an admin adds or removes the people who may de-escalate any case besides each case's ABT team leads. The
+backend enforces the same (`PermAdmin`). `CsmCaseDetailPage` shows De-escalate to a named person (`deescalators`) whatever their roles, and to a team lead
+(`teamLeads`) only with an escalation role (`canEscalate`), matching the backend (`useGetCsmCaseEscalations`), and the mutation hook refreshes those histories.
 
 **Skills** (`features/csm-skills`, `/skills`) hides two tabs by explicit product decision, on top of a real backend
 gate: **Skill Directory** and **Administration** (Requests / Skills / Categories sub-tabs) render only for the
@@ -67,7 +80,7 @@ catalogue lacks is requested (`RequestSkillDialog`, with a live duplicate check)
 `ReviewSkillRequestDialog`; approving adds it to the requester's profile at the requested level. Filtering and paging
 for the catalogue, the directory and the request queue are always sent to the backend, never done in the browser.
 
-**Products** (`features/csm-products`, `/products`) is another deliberate exception, on top of a real backend
+**Product catalogue** (`features/csm-products`, Settings ▸ Product catalogue at `/admin/product-catalog`, tabs Products and Release lines; the old top-level `/products` links redirect there; the tab, its pages (`ProductCatalogRouteGuard`) and its help topic are shown only to `canManageProductCatalog`) is another deliberate exception, on top of a real backend
 gate: every edit control (Add product, Add product version and each product's Add version action, the Edit pencil,
 New release line, and the Retire action inside each edit dialog) renders only for `usePortalAccess().canManageProductCatalog` (`product_catalog_manager` or `admin`). The
 backend's `PermManageProductCatalog` refuses the catalogue write routes of the products API (`POST /products`,
@@ -76,14 +89,13 @@ reader each control would only ever 403. A save applies at once (there is no dra
 changed keys (`utils/catalogChange.ts`), and the backend applies a version's listing-wide fields to every live
 deployment-profile row of the version (the rows sharing its `publicId`, or for an unpublished version the live rows
 with the same product and version), in one transaction, which the edit dialog spells out before saving. The edit
-dialog sends one PATCH with only the support fields it shows (`buildVersionSupportPayload`), and one retire call
+dialog sends one PATCH with only the fields it changed (`buildVersionEditPayload`: support status and EOL dates up front, release date and publishing settings under a collapsed "Advanced"), and one retire call
 for the whole version; Add version creates every profile in one call. The API sends dates as RFC 3339 timestamps
 and the support status upper case; `utils/catalogWire.ts` turns them into the `YYYY-MM-DD` / lower-case shapes
 the feature works with, in the read hooks only. The Catalogue never lists cloud (SaaS)
 products or end-of-life products (every version retired or discontinued), nor retired or discontinued versions or
 retired release lines, so there is no Restore (`isListedProduct`, `listedVersions`, `utils/catalogProducts.ts`). Adding a version pre-fills
-its publishing settings from the product's latest live version (`listingFormFrom`), shown in a collapsed "Advanced
-configuration" section (on a release-date tie the "All In One" row, then the lowest `publicId`, so a profile that
+its publishing settings from the product's latest live version (`listingFormFrom`), shown openly under "Publishing" (on a release-date tie the "All In One" row, then the lowest `publicId`, so a profile that
 is its own listing is not copied), and creates one row per deployment profile in a single
 `POST /products/{id}/versions` (`useAddCatalogVersion`); if the product's versions fail to load, the dialog warns
 instead of prefilling. A refusal's message is shown inside the
@@ -340,6 +352,8 @@ Two knock-on rules:
 
 Every paginated data table backed by a real MUI `<Table>` (`ProductVulnerabilitiesTab.tsx`, `DirectoryEntityTable.tsx`, `ChangeRequestsTab.tsx`, `IncidentsTab.tsx`, `ProblemsTab.tsx`) should match this shape — a new one should too. (`ConversationsTab.tsx` used to be listed here too, but it's actually a hand-rolled CSS Grid like `CasesList.tsx` below, not a real `<Table>` — it just has no long-text column today, so the gotcha two paragraphs down doesn't currently apply to it.)
 
+**A column picker lists every column, the default ones included.** `IncidentsTab.tsx`'s picker used to cover only the optional columns, so the seven it always showed (Number, Subject, Caller, State, Priority, Opened, Updated) could never be removed. All of them are now in `INCIDENT_COLUMNS` (`incidentListColumns.ts`), the original seven are the default visible set, and `useColumnPreferences` still keeps at least one on. Its saved choice is under its own view id (`INCIDENT_COLUMNS_VIEW_ID`) because the earlier one held only the optional ids, which read as the full list would put the defaults after them. A table that adds a picker should put every column in it, not just the extra ones. The CSV export follows the same chosen columns (`cellText`, mirroring `renderCell`), so a new column needs a case in both.
+
 - **Wrapper**: `<Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>` around `<TableContainer>`, not `<Paper variant="outlined">` (the two render visually differently; `Box` is the established one). `TablePagination` (when present) is a sibling of `TableContainer`, inside that same `Box`. `TableContainer`'s own built-in `overflow-x: auto` is what makes a wide table scroll horizontally instead of squishing its columns — don't strip or override it.
 - **`<Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>`**, with the header row as `<TableRow sx={{ bgcolor: "action.hover" }}>` — a plain `<TableRow>` header with no `sx` reads inconsistently against tables that do set it.
 - **Loading skeleton row count must equal the current page size**, not a hardcoded number — `Array.from({ length: rowsPerPage })` (or a `skeletonCount` prop threaded through, per `CasesList.tsx`), so switching "rows per page" to 50 shows 50 skeleton rows, matching what's about to load. A hardcoded `Array.from({ length: 3 })` is the recurring mistake to avoid (it doesn't scale with the selected page size and reads as a different, lesser table). A table with no pagination at all (e.g. `ProjectContactsTab.tsx`, which loads every row up front) has no page-size state to tie to and a small fixed skeleton count is fine there.
@@ -413,6 +427,28 @@ Every attachment (case, incident, change request, deployment, comment image) is 
 - **Comment images**: `useResolvedInlineImageHtml` reads `GET /attachments/inline/{id}/content` (a 410 shows the "removed" placeholder, a 404/400 leaves the image unresolved). A pasted image is kept in the editor as a local `blob:` preview and uploaded only when the comment is sent (`inlineImageUploads.ts`).
 - **Inline image limits (comments and descriptions)**: at most 5 images (`MAX_COMMENT_IMAGES`) and `inlineImageMaxBytes()` in total (`CSM_PORTAL_INLINE_IMAGE_MAX_MB`, default 1; also the largest single image). `components/rich-text-editor/inlineImageLimits.ts` totals the sizes of the images already in the draft (`rememberInlineImageSize` is called when the editor hands a file to its uploader) plus the new one and refuses the one that goes over, on both paste and the toolbar button, before anything is uploaded; the refusal reasons are `size`, `type`, `count`, `total` and `disabled`. An editor with no `onImageUpload` shows no image button and refuses a pasted image (`disabled`); **nothing is ever embedded as base64 any more**. Without an `onPasteError` handler the editor says why in a line under itself.
 - **Create forms upload description images before the record exists**: images stay local `blob:` previews while the person writes (`queueInlineImage`); on submit `usePreCreateInlineImages(projectId)` (`uploadImagesBeforeCreate` in `inlineImageUploads.ts`) first uploads them all in parallel as draft images of the project (`uploadEntityAttachment` with `projectId` in place of `parentId`, `type: "comment"`), rewrites each src to `/<attachment id>`, and only then is the single create request sent, followed by the separate attachments (`uploadAttachmentsToCase`). Entity-service links the referenced images to the new record and answers 400 with a message for a bad reference. If an image upload fails nothing is created, the message is shown and the form is kept; a retry re-sends only the images that failed (stored ones are remembered per blob URL and project). The hook returns `onImageUpload: undefined` until a project is chosen, which switches image insertion off. Wired on the case, security report and engagement create pages. Every other rich-text field (problem and change request forms, service request catalog variables, announcements, KB articles, time cards, edit dialogs such as `EditCaseDetailsDialog`, comment editing) has no project to scope to or no description-link support, so it passes no uploader and has image insertion disabled; turn one on by passing `usePreCreateInlineImages(projectId).onImageUpload` and calling `uploadImages` before the create call.
+
+## Product discussion bodies render raw GitHub HTML: never regex over that HTML
+
+`CsmCaseCommentBubble`'s `githubAssets` prop (passed only by `ProductDiscussionTimeline`) switches a body to
+`markdownToHtmlGitHub` (markdown-it with `html: true`) and `sanitizeGitHubHtml` (its own DOMPurify instance), then
+`useGitHubAssetHtml` loads GitHub images through `GET /product-work-items/{id}/github-assets` and turns file links
+into chips (`utils/githubAssets.ts`). On that path the bubble does **not** run `linkifyBareUrls`, `replaceSnLinks`
+or `replaceCallRequestLinks`: they match tags with `<[^>]*>` over the HTML string, so a `>` kept inside an
+attribute value of raw HTML (`alt="a>https://x/onerror=..."`) is rewritten into live markup after sanitizing
+(found in review; `CsmCaseCommentBubble.test.tsx` "never turns a '>' inside an attribute into markup"). Any
+transform added after `sanitizeGitHubHtml` must work on the DOM, not on the string. Only GitHub asset images load
+(through the proxy): `rewriteGitHubAssetHtml` turns any other http(s) `<img>` into an "Open image" link and removes
+every `<source>`, so a body cannot make the viewer's browser fetch from another host. Without the prop (every case
+comment and description) nothing here runs and the old pipeline is unchanged.
+
+## The React Compiler memoises reads of the clock
+
+`vite.config.ts` runs `babel-plugin-react-compiler`, which caches any call whose arguments never change. A
+component that reads "today" or "now" in render (`new Date()` behind a helper) keeps the first value forever:
+the product discussion dashboard's date window stayed on yesterday after midnight until "now" became state
+(`ProductDiscussionDashboardPage.tsx`, refreshed on a timer and on Refresh). Keep the current time in state; an
+`eslint-disable` comment above the code also makes the compiler skip the component, which hid the bug once.
 
 ## Data fetching
 
@@ -635,6 +671,8 @@ Both lists have a checkbox column (for `canWrite` only), a selection bar (`BulkS
   - State offers what every selected incident can move to (`bulkIncidentTargetStates`, the Edit dialog's table), never
     narrowed by one closed since it was picked (it is skipped). Resolved / Closed need a resolution code and notes,
     applied to all; the two can also be set alone.
+    Cancelled (terminal) confirms first with `CancelIncidentDialog`, as on the detail page (its action bar and Edit
+    save); New can't move to Cancelled, here or in the backend's `incidentNextStates`.
   - Subcategory follows the category being set, or the category every selected incident shares (else it is disabled
     with the reason). A new category needs a subcategory (the single Edit dialog's rule): a PATCH can't clear one, so
     on the ServiceNow paths the old category's subcategory would stay. Service offering is disabled until a service is
@@ -1042,9 +1080,61 @@ sharing by link"); the webapp only shows them.
   <owner>" (`sharedViaLink`); a team share's wording wins when both are set. A dashboard whose owner was
   deleted names them "a former user"; it stays while somebody can still see it, its link included.
 
+## Product discussion page: GitHub Markdown in and out
+
+The description and comments are a separate query (`GET /product-work-items/{id}/content`, `useProductWorkItemContent`) that is enabled only for an ACTIVE link and has `retry: false`: a dead link (inaccessible, transferred, deleted) or a `link_not_active` / `github_issue_not_found` answer shows a neutral notice with Open on GitHub and no Retry, and only `github_unavailable` (or anything else) offers Retry; nothing refetches it automatically, and a caller must not `refetch()` it while the link is dead. `Retry-After` is not honoured: `BackendApiError` carries no response headers.
+
+The product discussion page (`ProductDiscussionDetailPage.tsx`) reads and writes GitHub-flavoured Markdown. Comments
+are not stored by the portal: the body and the comments are read live from GitHub through `/content` and comments are
+sent to GitHub as Markdown. Bodies and comments render through `CsmCaseCommentBubble` with the `githubAssets` prop
+(`markdownToHtmlGitHub`: markdown-it with `html: true`, `linkify: true`, `breaks: true`, then `sanitizeGitHubHtml`; see
+the section "Product discussion bodies render raw GitHub HTML" above), not through `markdownToHtml` / `html: false`. The
+composer (`MarkdownCommentInput`) uses `Editor` with `format="markdown"`: `value`/`onChange` are Markdown (converted
+with `@lexical/markdown`, transformers in `markdownTransformers.ts`; tables export as GFM tables), the toolbar hides
+what Markdown cannot express, and the initial value is imported once per mount, so give the editor a new `key` to
+load a different value (re-importing while typing moved the caret to the start). Switching back from "Markdown
+source" remounts it with `keepImportedMarkdown`, so the import (which escapes raw HTML and flattens what it does not
+model) does not replace the source until the user edits. The default `format="html"` is unchanged for every other editor.
+
+A closed discussion takes no comments (server 409 `discussion_closed`; the composer shows the blocked box with "Open
+follow-up discussion"). The write-back state lives in `ProductDiscussionActionsProvider`, so the menu and the box share
+it; the case tab's single-discussion card (`CaseProductDiscussionCard`) uses the same provider and hooks.
+"Waiting for GitHub" judges only the newest command of a kind (commands are newest first, SET_STATE carries
+`targetState`): judging every command let an older delivered close keep the page waiting after a newer confirmed
+state change.
+The Git issue dialog is mounted only through `RaiseProductDiscussionDialog` (case page and follow-ups), never inline.
+
+The page's data comes from two queries. `useProductWorkItem` is the detail (database only, polled while a command is
+pending); `useProductWorkItemContent` is what lives on GitHub (description, issue facts, comments), read live, never
+polled, `staleTime` 30 s with `refetchOnMount: true`, and enabled only once the detail of that id has loaded. Polling or
+invalidating the detail must never fetch the content, and two things guarantee it: the content key has its own root
+(`CSM_PRODUCT_WORK_ITEM_CONTENT`, not under the detail's key) so no prefix invalidation of the detail reaches it, and
+the only code that invalidates the content from the detail side is the one check in the detail's `queryFn`
+(`commandDeliveredBetween`, skipped while a content read that is at least as new is already in flight). Do not add
+another invalidation or an `onSuccess` refetch. `pendingComments` (portal comments GitHub does not have yet:
+PENDING, FAILED or CANCELLED) come from the detail, not the content; `useDiscussionComments` merges them after the
+content's comments and keeps a just-delivered one until the content carries its command id.
+
+## Audit log (Settings > Audit log, admin only)
+
+`features/csm-admin/audit-log/`: `CsmAuditLogPage` has two parts. **Log** (`AuditLogViewer`) is the audit log newest first with filters (table, record id,
+field, action, changed by exactly as logged, a UTC day range that opens on the last 7 days and may not exceed 366). Filters apply on Search, not per keystroke. Picking a table the schema has lists its columns (and `__row__`) as the Field suggestions. The searched filters are also in the address (`table`, `record`, `field`, `action`, `by`, `from`, `to`), so the page can be shared; an unusable value falls back to the opening filter. An entry's **Copy link** adds `entry=<id>` over a one-day window of its table, record and field, so the search does not depend on the opener's filters. A record changed many times that day on one field can still push it past the first page, and then the screen says it is not in these results; a lookup by id would close that gap.
+Paging is by cursor, through `TablePagination` with `count={-1}` (the log is large and growing, so there is no total): previous, next and first buttons and rows per page, no last button, the range counts only the rows on the page (`nextCursor` from the server; the page keeps
+the stack of cursors it came through). A delete is one `__row__` entry holding the whole old row, or, in older rows, one DELETE entry per column; the screen shows both. A masked column's value arrives as the string `"[hidden]"`.
+**Audited tables** (`AuditedTablesPanel`) lists every table of the schema as Audited, Stopped or Not audited. Nothing is changed from it directly: **Request to start / Request edit / Request stop / Request to turn on** each send `POST /audit-log/requests` (`START`, `EDIT`, `STOP`, `RESUME`) and the screen says another admin has to approve it. A table with a request waiting shows "Waiting for approval" and its buttons are off (the server allows one open request per table). The tab filters and pages in the browser instead: the server returns every table at once (a few hundred), so it uses `TablePagination` (25, 50 or 100 a page), going back to page 1 when the search, status or sort changes. The sort is newest set up first by default (`registeredOn`, the first time a table was registered), or oldest first, or by name; a table never set up has no date and comes last.
+**Requests** (`AuditRequestsPanel`, the tab label carries the number waiting) lists the requests, waiting ones by default, with a status filter and the same `TablePagination`. On a request somebody else made: **Approve** (the dialog says what will happen first, then makes the change at once) and **Reject** (a note is required); on your own: **Cancel request** only (compared with `useCurrentUser().user.email`, ignoring case). That is a convenience: the server refuses the asker approving or rejecting, and anyone but the asker cancelling, and the dialog shows its reason. A request nobody decides expires after 7 days. The list is 200 at most; when older ones were left out (`truncated`) the tab says so and the status filter narrows it. If the check for waiting requests fails, the Audited tables tab says so instead of showing none waiting.
+
+- **Choose the columns before the first request** (`AuditTableSettingsDialog`): a value that has been logged cannot be taken back. A column is left out (nothing
+  recorded) or hidden (recorded as changed, value not kept), never both; a key column can be neither, and a binary column is never logged.
+- Admin only in three places: the tab filter in `CsmAdminLayout`, `CsmAuditLogRouteGuard`, and `PermAdmin` on every backend route. The rows hold old and new values
+  of everything audited, so nothing from them is stored in the browser or logged.
+- Entity-service serves it only with `CSM_AUDIT_LOG_ENABLED=true`; without it the page shows "not available" on the tables call and an error on the log.
+
 ## Testing
 
 - Runner: Vitest (`jsdom` environment), configured inline in `vite.config.ts` — no separate `vitest.config.ts`.
+- On Node 25+ run Vitest with `NODE_OPTIONS=--no-experimental-webstorage`: Node's own `localStorage` global
+  shadows jsdom's and every test that uses storage fails with "Cannot read properties of undefined".
 - **`@api/backend/client` and `@config/apiConfig` read `window.config` at module load time**, which doesn't exist under Vitest. Any test that transitively imports the real client/config (even through an unrelated import chain — e.g. a dashboard list-widget renderer pulling in a mapper that imports `@config/apiConfig`) must mock it first:
   ```ts
   vi.mock("@api/backend/client", () => ({ useBackendApi: () => ({ post: postMock }) }));

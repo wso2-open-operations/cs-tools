@@ -556,7 +556,7 @@ inbound webhook signature is checked by a separate component, so no webhook secr
 | `GITHUB_LABEL_TYPE_SERVICE_REQUEST` | No | from `.github/labels.yml` | Override label. | `<label>` |
 | `GITHUB_LABELS_CLASS` | No | from `.github/labels.yml` | Override label vocabulary. | `<label>` |
 | `GITHUB_LABEL_STATUS_ASSIGNED` | No | from `.github/labels.yml` | Override label. | `<label>` |
-| `CSM_PORTAL_BASE_URL` | No | none | Base URL of the CSM portal, used to build links in GitHub comments and issues. Empty omits the link. | `https://portal.example.com` |
+| `CSM_PORTAL_BASE_URL` | No | none | Base URL of the CSM portal, used to build links in GitHub comments and issues, and to link each alert id in SRE alert work notes to its alert page. Empty omits the GitHub links; an alert id is then linked by its portal path alone. | `https://portal.example.com` |
 
 ### Sales-record integration (optional)
 
