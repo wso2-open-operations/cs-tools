@@ -45,7 +45,6 @@ vi.mock("@features/csm-cases/api/useUserSearch", () => ({
 import CatalogVariableFields from "@features/csm-operations/components/CatalogVariableFields";
 import { getFirstEmptyRequiredField } from "@features/csm-operations/utils/catalogVariables";
 import { useInfiniteUserSearch } from "@features/csm-cases/api/useUserSearch";
-import { INTERNAL_USER_ROLES } from "@features/csm-users/types/csmUsers";
 
 /** Opens a MUI select by its accessible name and returns its option list. */
 function openSelect(name: RegExp | string): HTMLElement {
@@ -407,7 +406,7 @@ describe("CatalogVariableFields — List Collector", () => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: /people who need access/i }));
 
     expect(vi.mocked(useInfiniteUserSearch)).toHaveBeenLastCalledWith("", true, {
-      roleIds: INTERNAL_USER_ROLES,
+      userTypes: ["internal"],
       active: true,
     });
   });

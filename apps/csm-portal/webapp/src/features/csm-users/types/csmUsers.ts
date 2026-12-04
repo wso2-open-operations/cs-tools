@@ -193,6 +193,8 @@ export interface UserSearchFilters {
   teamIds?: string[];
   userNames?: string[];
   emails?: string[];
+  /** Restrict to users of these types. Postgres data source only. */
+  userTypes?: UserType[];
   /** Backing data source only. */
   active?: boolean | null;
 }

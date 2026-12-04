@@ -25,6 +25,7 @@ import {
   type NormalizedUserSearchResult,
   type SearchUsersRequest,
   type SearchUsersResponse,
+  type UserType,
 } from "@features/csm-users/types/csmUsers";
 
 /** Page size for the lazy-loaded (scroll-to-load-more) assignee filter. */
@@ -50,6 +51,7 @@ export interface UserSearchOption {
  * behavior. */
 export interface UserSearchScope {
   roleIds?: string[];
+  userTypes?: UserType[];
   active?: boolean;
 }
 
@@ -88,11 +90,12 @@ export function useInfiniteUserSearch(
   const q = query.trim();
 
   const result = useInfiniteQuery<NormalizedUserSearchResult, Error>({
-    queryKey: ["csm-users", "assignee-search", q, scope?.roleIds, scope?.active],
+    queryKey: ["csm-users", "assignee-search", q, scope?.roleIds, scope?.userTypes, scope?.active],
     queryFn: async ({ pageParam }) => {
       const filters: SearchUsersRequest["filters"] = {
         ...(q.length > 0 && { searchQuery: q }),
         ...(scope?.roleIds && { roleIds: scope.roleIds }),
+        ...(scope?.userTypes && { userTypes: scope.userTypes }),
         ...(scope?.active !== undefined && { active: scope.active }),
       };
       const request: SearchUsersRequest = {

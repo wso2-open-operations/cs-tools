@@ -43,7 +43,6 @@ import {
   usableChoices,
   variableLabel,
 } from "@features/csm-operations/utils/catalogVariables";
-import { INTERNAL_USER_ROLES } from "@features/csm-users/types/csmUsers";
 import { formatDateTimeLocal, parseDateTimeLocal } from "@utils/dateTime";
 
 const { DateTimePicker, LocalizationProvider } = DatePickers;
@@ -119,7 +118,7 @@ export default function CatalogVariableFields({
                   required={required}
                   disabled={readOnly}
                   compactSelectedValues={false}
-                  roleIds={INTERNAL_USER_ROLES}
+                  userTypes={["internal"]}
                   active
                   values={splitListCollectorValue(value)}
                   onChange={(emails) => onChange(v.id, joinListCollectorValue(emails))}

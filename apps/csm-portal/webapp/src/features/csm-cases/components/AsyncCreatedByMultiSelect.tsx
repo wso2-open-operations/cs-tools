@@ -28,6 +28,7 @@ import { useMemo, useState, type JSX } from "react";
 import type * as React from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import { useInfiniteUserSearch } from "@features/csm-cases/api/useUserSearch";
+import type { UserType } from "@features/csm-users/types/csmUsers";
 
 interface CreatedByOption {
   email: string;
@@ -45,6 +46,8 @@ interface AsyncCreatedByMultiSelectProps {
    * unscoped (this component's original behavior).
    */
   roleIds?: string[];
+  /** See {@link roleIds}; restrict to users of these types. */
+  userTypes?: UserType[];
   /** See {@link roleIds}; restrict to active accounts only. */
   active?: boolean;
   /** Defaults suit the advanced-filter row; a form field passes its own. */
@@ -72,6 +75,7 @@ export default function AsyncCreatedByMultiSelect({
   values,
   onChange,
   roleIds,
+  userTypes,
   active,
   id = "advanced-filter-created-by",
   label = "Value(s)",
@@ -85,7 +89,7 @@ export default function AsyncCreatedByMultiSelect({
   const query = debounced.trim();
 
   const { users, isFetching, isFetchingNextPage, hasNextPage, isError, fetchNextPage } =
-    useInfiniteUserSearch(query, open, { roleIds, active });
+    useInfiniteUserSearch(query, open, { roleIds, userTypes, active });
 
   const handleListboxScroll = (event: React.UIEvent<HTMLElement>): void => {
     const el = event.currentTarget;
