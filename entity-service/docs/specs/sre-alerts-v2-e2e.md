@@ -30,7 +30,9 @@ flow runs; it proves the CSM side takes what the edge sends, not that the real e
 - The tier in the URL and the 3 tries are the stand-in's choices; the diagram does not fix them.
 
 Scenarios pin a gateway (a header only the stand-in reads) to pick the cloud. On the dev target, `ALERT_E2E_EDGE_URL`
-sends to the real edge instead; without it, dev sends straight to the queues.
+sends to the real edge instead; without it, dev sends straight to the queues. The real edge's load balancer picks the
+gateway, so there S1 reports the clouds it was seen to use (from each alert's `delivery_id`), and covers both only if
+both are listed. The edge URL is shown as scheme, host and path only, never with a query or user that may hold a key.
 
 ## How to run it
 
@@ -46,7 +48,8 @@ to, with `{source}` and, if the tier is in the URL, `{tier}` (e.g. `https://<edg
 delivery id it gave a request, so the suite finds the alert by its service. SQS (`ALERT_E2E_SQS_PRIORITY_URL`,
 `ALERT_E2E_SQS_STANDARD_URL`, optional `ALERT_E2E_SQS_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_REGION`) or Service Bus
 (`ALERT_E2E_SERVICEBUS`, a connection string with Send rights, `ALERT_E2E_SB_PRIORITY`, `ALERT_E2E_SB_STANDARD`), or
-both, still needed for S6 and S9, which send straight to the queues; `ALERT_E2E_MODE` is what dev runs (`v2`, the default, or `hybrid`); `ALERT_E2E_SOURCES` picks the sources
+both, still needed for S6, which sends straight to the queues. Dev runs `v2` only: `ALERT_E2E_MODE=hybrid` is refused
+there, as S12 runs locally and in CI only. `ALERT_E2E_SOURCES` picks the sources
 (default `prometheus`). A GitHub runner reaches the queues but usually not the dev database, so the dev target runs
 from a machine that can.
 
@@ -79,16 +82,15 @@ The dev target sends the suite's alerts to the queues the dev deployment's consu
 to check what it did. Nothing in the repository changes; everything is set in the environment of the machine that
 runs it.
 
-1. **The deployment.** Dev runs this build with `ALERTING_VERSION=v2` (or `hybrid`; then set `ALERT_E2E_MODE=hybrid`)
+1. **The deployment.** Dev runs this build with `ALERTING_VERSION=v2` (a `hybrid` deployment has no dev scenario yet)
    and reads its queues from `ALERT_SERVICEBUS_CONNECTION_STRING`, `ALERT_SERVICEBUS_PRIORITY_QUEUES` and
    `ALERT_SERVICEBUS_STANDARD_QUEUES`. The suite sends to those same queues: a queue no consumer reads only fills up.
 2. **The queues.** One priority and one standard queue, as the local emulator has them
    (`scripts/csm-compose/alert-e2e/servicebus-config.json`): no sessions, lock duration 1 minute, max delivery count
    10, the dead-letter queue on. The consumer renews the lock while it holds a message and dead-letters what it cannot
    read.
-3. **A policy for the suite.** A shared access policy on the namespace (or on each of the two queues) with **Send** and
-   **Listen**: Send to put alerts on the queues, Listen only to peek at the dead-letter queues (S9), which takes
-   nothing. Not Manage. Its connection string is `Endpoint=sb://<namespace>.servicebus.windows.net/;
+3. **A policy for the suite.** A shared access policy on the namespace (or on each of the two queues) with **Send**
+   only, to put alerts on the queues. Not Listen or Manage: the dev scenarios peek at no queue. Its connection string is `Endpoint=sb://<namespace>.servicebus.windows.net/;
    SharedAccessKeyName=<policy>;SharedAccessKey=<key>`. Keep it in a secrets manager or the shell's environment, never
    in a file in the repository.
 4. **The network.** The machine reaches the namespace over AMQP (TCP 5671 out) and the dev database (VPN or a port
@@ -106,7 +108,7 @@ runs it.
    ALERT_E2E_DEV_CONFIRM=yes scripts/csm-compose/alert-e2e.sh dev
    ```
 
-   It runs the dev scenarios (S1, S2, S3, S5, S6, S9) and raises real incidents on services named `e2e-...`, which may
+   It runs the dev scenarios (S1, S2, S3, S5, S6) and raises real incidents on services named `e2e-...`, which may
    page whoever dev pages; resolve them afterwards, the suite does not.
 
 ## Real alerts: watch one go through
@@ -133,9 +135,14 @@ decision, so the outcome is read from the links (the first alert linked to an in
 
 Settings: `ALERT_E2E_OBSERVE_SINCE` (how far back, default `30m`), `ALERT_E2E_OBSERVE_FOLLOW` (keep watching; prints an
 alert once it is decided, or a minute after it was stored), `ALERT_E2E_OBSERVE_SOURCE`, `ALERT_E2E_OBSERVE_SERVICE`
-(a substring), `ALERT_E2E_OBSERVE_LIMIT` (default 200), `ALERT_E2E_OBSERVE_INCLUDE_E2E=1` (also the suite's own
-`e2e-...` alerts, left out by default). Run against the local stack after `ALERT_E2E_KEEP=1 alert-e2e.sh`, it shows
-the suite's own run the same way.
+(a substring), `ALERT_E2E_OBSERVE_LIMIT` (alerts read at a time, default 200; while following, each read goes on from
+the first alert not printed yet), `ALERT_E2E_OBSERVE_INCLUDE_E2E=1` (also the suite's own `e2e-...` alerts, left out
+by default). To see the suite's own run the same way, after `ALERT_E2E_KEEP=1 alert-e2e.sh`:
+
+```bash
+ALERT_E2E_OBSERVE_INCLUDE_E2E=1 ALERT_E2E_DATABASE_URL='postgres://postgres:devpassword@127.0.0.1:5433/csm_alert_e2e?sslmode=disable' \
+  scripts/csm-compose/alert-e2e.sh observe
+```
 
 ## Scenarios
 
@@ -149,17 +156,17 @@ which send straight to the queues because they need messages a working gateway n
 | S2 | One message with two alerts | Two rows under the message's one delivery id, each with the raw body, each its own incident | yes |
 | S3 | A repeat and a resolve | Both repeats and the resolve attach to the open incident; four work notes (creation, two "Duplicate", one "OK"), each linking its alert | yes |
 | S4 | Unreadable messages | No source, an unknown source, a refused body, an empty alert list: each dead-lettered, nothing stored | |
-| S5 | A resolve with nothing open | Stored, nothing raised | yes |
-| S6 | A firing alert a later alert already resolved | The resolve (gateway-accepted later) is decided first; the firing alert is stored with its `received_at` as `gateway_received_on` and raises nothing | yes |
+| S5 | A resolve with nothing open | Stored, nothing raised. The table keeps no decision: locally the empty queues show it was decided; on dev it is watched for a further 40 s, so only a decision later than that goes unseen | yes |
+| S6 | A firing alert a later alert already resolved | The resolve (gateway-accepted later) is decided first; the firing alert is stored with its `received_at` as `gateway_received_on` and raises nothing (checked as S5) | yes |
 | S7 | Re-fire inside and after the related incident window | Inside: a new incident whose parent is the resolved one, which stays resolved, with a note saying why; after: a new incident with no link | |
 | S8 | An old open incident | Past `ALERT_PROCESSOR_MAX_INCIDENT_AGE` a resolve still attaches to it; a new firing alert opens a new incident | |
-| S9 | One gateway delivery id sent through several tiers and clouds | Stored once, one incident, nothing dead-lettered | yes |
-| S10 | A storm of 400 standard and 40 priority alerts, 16 requests at a time through the edge | One incident per fingerprint; priority p95 from accepted by the edge to incident created under 5 s | |
+| S9 | One gateway delivery id sent through several tiers and clouds | Once the queues are empty (every copy taken): stored once, one incident, nothing dead-lettered. Not on dev: with other traffic on its queues, it cannot tell when every copy was taken | |
+| S10 | A storm of 400 standard and 40 priority alerts, 16 requests at a time through the edge | One incident per fingerprint, no two fingerprints sharing one; priority p95 from the gateway's `received_at` (stamped when the stand-in gateway took the request, stored as `gateway_received_on`) to incident created under 5 s | |
 | S11 | The database is down while alerts arrive | Postgres paused 25 s: every message stays on its queue, none acknowledged or dead-lettered; after: all stored once and decided | |
 | S12 | Hybrid | Alerts stored with raw bodies; no incident, link or work note; the script checks the logged shadow decisions | |
-| S13 | The edge: a gateway down | Sent at once: the load balancer cannot reach it and retries the other gateway; once the health check marks it down, requests skip it; back up, it takes them again. Each alert stored and raises its incident | |
+| S13 | The edge: a gateway down | With the health check held, the first request finds it marked up, cannot reach it and is retried on the other gateway; once the health check marks it down, requests skip it; back up, it takes them again. Each step's route is checked, and each alert stored and raises its incident | |
 | S14 | The edge: the queue refuses twice | The gateway's third try queues it: 202, stored once, an incident, nothing posted to Chat | |
-| S15 | The edge: the queue stays down | After 3 tries the gateway posts "Not in CSM" to Chat (delivery id, no body) and answers 202; with Chat down too, it logs the failure and answers 503. Nothing stored either way | |
+| S15 | The edge: the queue stays down | After 3 tries the gateway posts "Not in CSM" to Chat (delivery id; neither the body nor its service in the post) and answers 202; with Chat down too, it logs the failure and answers 503. Either way the gateway put nothing on a queue, and nothing is stored | |
 | — | No alert left unlinked | Every alert of the run is linked, except S5's and S6's | yes |
 
 S7 and S8 write to the database (they resolve or age their own incidents), so they run locally and in CI only; S13 to

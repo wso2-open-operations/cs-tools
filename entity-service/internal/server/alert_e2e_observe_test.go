@@ -73,7 +73,8 @@ func TestServeAlertObserve(t *testing.T) {
 		t.Fatalf("set the internal identity: %v", err)
 	}
 
-	o := &alertObserver{conn: conn, limit: limit, from: time.Now().Add(-since), printed: map[string]bool{},
+	from := time.Now().Add(-since)
+	o := &alertObserver{conn: conn, limit: limit, from: from, cursor: from, printed: map[string]bool{},
 		source: os.Getenv("ALERT_E2E_OBSERVE_SOURCE"), service: os.Getenv("ALERT_E2E_OBSERVE_SERVICE"),
 		withE2E: os.Getenv("ALERT_E2E_OBSERVE_INCLUDE_E2E") == "1"}
 	fmt.Printf("Alerts received since %s UTC (%s ago)", o.from.UTC().Format("2006-01-02 15:04:05"), since)
@@ -82,7 +83,8 @@ func TestServeAlertObserve(t *testing.T) {
 	}
 	fmt.Println()
 	fmt.Println("each line: received at the gateway -> Alert Edge gateway -> queue tier -> CSM consumer (stored) -> alert processor (outcome)")
-	o.report(t, false)
+	// While following, an alert not decided yet waits for its decision instead of being printed as raising nothing.
+	o.report(t, follow > 0)
 	if follow > 0 {
 		fmt.Printf("\nwatching for %s; fire a test alert at a monitoring source now\n", follow)
 		end := time.Now().Add(follow)
@@ -98,6 +100,7 @@ type alertObserver struct {
 	conn            *pgx.Conn
 	limit           int
 	from            time.Time
+	cursor          time.Time // where the next read starts: the first alert not printed yet, or the last one read
 	source, service string
 	withE2E         bool
 	printed         map[string]bool
@@ -130,10 +133,11 @@ ORDER BY a.gateway_received_on, a.number
 LIMIT $5`
 
 // report prints the alerts not printed yet. While following, an alert still unlinked less than a minute after it was
-// stored waits for its decision before it is printed.
+// stored waits for its decision before it is printed. Each read starts at the cursor, so a window holding more than
+// the limit still reaches the alerts that arrive while watching, and a pending alert is read again until it is printed.
 func (o *alertObserver) report(t *testing.T, following bool) {
 	t.Helper()
-	rows, err := o.conn.Query(context.Background(), observeQuery, o.from, o.source, o.service, o.withE2E, o.limit)
+	rows, err := o.conn.Query(context.Background(), observeQuery, o.cursor, o.source, o.service, o.withE2E, o.limit)
 	if err != nil {
 		t.Fatalf("read the alerts: %v", err)
 	}
@@ -146,16 +150,29 @@ func (o *alertObserver) report(t *testing.T, following bool) {
 	if err != nil {
 		t.Fatalf("read the alerts: %v", err)
 	}
-	if !following && len(alerts) == o.limit {
-		fmt.Printf("(the first %d only; set ALERT_E2E_OBSERVE_SINCE shorter or ALERT_E2E_OBSERVE_LIMIT higher)\n", o.limit)
+	if o.cursor.Equal(o.from) && len(alerts) == o.limit {
+		fmt.Printf("(read %d at a time; set ALERT_E2E_OBSERVE_SINCE shorter or ALERT_E2E_OBSERVE_LIMIT higher to see the window at once)\n", o.limit)
 	}
+	var pendingFrom *time.Time
 	for _, a := range alerts {
-		if o.printed[a.number] || (following && a.incident == nil && time.Since(a.storedOn) < time.Minute) {
+		if o.printed[a.number] {
+			continue
+		}
+		if following && a.incident == nil && time.Since(a.storedOn) < time.Minute {
+			if pendingFrom == nil {
+				pendingFrom = &a.receivedOn
+			}
 			continue
 		}
 		o.printed[a.number] = true
 		o.seen = append(o.seen, a)
 		fmt.Println(a.line())
+	}
+	switch {
+	case pendingFrom != nil:
+		o.cursor = *pendingFrom
+	case len(alerts) > 0:
+		o.cursor = alerts[len(alerts)-1].receivedOn
 	}
 }
 

@@ -34,6 +34,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] An HTTP client error is not printed whole when its URL may carry a key (a query token, a user in the URL): a
+      `*url.Error`'s text includes the full URL, so show its cause and the host only (found in the alert e2e suite's
+      `ALERT_E2E_EDGE_URL` diagnostics).
 - [ ] A per-request context deadline longer than `REQUEST_TIMEOUT` / `SERVER_WRITE_TIMEOUT` (60 s by
       default) never takes effect — the middleware and the server cut the request first; size it under them
       (found reviewing the GitHub asset proxy).

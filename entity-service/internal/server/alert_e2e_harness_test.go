@@ -78,7 +78,7 @@ func TestServeAlertE2EHarness(t *testing.T) {
 				"the gateway stamps received_at itself; the scenario sets it to send two alerts out of order"},
 			{"S7", "a re-fire inside and after the related incident window", false, h.relatedIncident, ""},
 			{"S8", "an old open incident: a resolve still reaches it, a new firing alert opens another", false, h.oldOpenIncident, ""},
-			{"S9", "one gateway delivery id through both tiers and both clouds is stored once", true, h.gatewayDeliveryID,
+			{"S9", "one gateway delivery id through both tiers and both clouds is stored once", false, h.gatewayDeliveryID,
 				"it plays a gateway resending one request under its delivery id"},
 			{"S10", "a storm of 400 standard and 40 priority alerts", false, h.storm, ""},
 			{"S11", "the database is down while alerts arrive", false, h.databaseDown, ""},
@@ -90,6 +90,9 @@ func TestServeAlertE2EHarness(t *testing.T) {
 		}
 		t.Run("no alert left unlinked", func(t *testing.T) { h.noneUnlinked(t) })
 	case "hybrid":
+		if h.dev {
+			t.Fatal("ALERT_E2E_MODE=hybrid has no dev scenario yet (S12 runs locally and in CI only): run dev in v2")
+		}
 		h.scenario(t, e2eScenario{"S12", "hybrid stores alerts and raises nothing", false, h.hybrid, ""})
 	default:
 		t.Fatalf("ALERT_E2E_MODE = %q, want v2 or hybrid", mode)
@@ -123,9 +126,12 @@ func (h *alertE2E) scenario(t *testing.T, sc e2eScenario) {
 		start := time.Now()
 		defer func() {
 			took := time.Since(start).Round(100 * time.Millisecond)
-			if t.Failed() {
+			switch {
+			case t.Failed():
 				fmt.Printf("   FAILED %s after %s\n", sc.id, took)
-			} else {
+			case t.Skipped():
+				fmt.Printf("   SKIPPED %s after %s\n", sc.id, took)
+			default:
 				fmt.Printf("   PASSED %s in %s\n", sc.id, took)
 			}
 		}()
@@ -528,7 +534,12 @@ func str(p *string) string {
 
 func (h *alertE2E) everySource(t *testing.T) {
 	var sent []e2eSent
-	for _, cloud := range h.clouds {
+	clouds := h.clouds
+	if h.realEdge() {
+		// The real edge's load balancer picks the gateway, so the cloud is what it reports, not what was asked for.
+		clouds = []string{""}
+	}
+	for _, cloud := range clouds {
 		for _, tier := range []string{e2eTierPriority, e2eTierStandard} {
 			for _, src := range h.sources {
 				token := h.token("s1", src, cloud, tier)
@@ -536,7 +547,11 @@ func (h *alertE2E) everySource(t *testing.T) {
 			}
 		}
 	}
-	say("sent %d alerts: %d sources x %d clouds x 2 tiers, each with its own fingerprint", len(sent), len(h.sources), len(h.clouds))
+	if h.realEdge() {
+		say("sent %d alerts through the real edge: %d sources x 2 tiers, each with its own fingerprint", len(sent), len(h.sources))
+	} else {
+		say("sent %d alerts: %d sources x %d clouds x 2 tiers, each with its own fingerprint", len(sent), len(h.sources), len(clouds))
+	}
 	say("each line: source, tier -> Alert Edge -> queue -> CSM consumer (stored, with the raw body) -> alert processor (incident)")
 	decided := h.waitLinked(t, 2*time.Minute, sent...)
 	incidents := map[string]string{}
@@ -554,6 +569,13 @@ func (h *alertE2E) everySource(t *testing.T) {
 	}
 	if len(incidents) != len(sent) {
 		t.Errorf("incidents = %d, want one per message (%d): every message has its own fingerprint", len(incidents), len(sent))
+	}
+	if h.realEdge() {
+		used := map[string]int{}
+		for _, s := range sent {
+			used[cmpOr(s.cloud, "an unknown cloud ("+s.edge.gateway+")")]++
+		}
+		say("clouds the real edge used: %v (both are covered only if both are listed)", used)
 	}
 	h.checkIncidentsAlertBorn(t, incidents)
 	h.checkQueuesEmpty(t)
@@ -720,12 +742,31 @@ func (h *alertE2E) settled(t *testing.T) {
 	})
 }
 
+// staysUnlinked, on the dev target, watches an alert for 40 s more after settled and fails as soon as it is linked. The
+// alert table keeps no decision, so "not decided yet" and "raised nothing" look the same; locally the empty queues say
+// it was decided, while on dev, with other traffic on the queues, a decision that comes late is caught only within this
+// window.
+func (h *alertE2E) staysUnlinked(t *testing.T, s e2eSent) {
+	t.Helper()
+	if !h.dev {
+		return
+	}
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Second) {
+		for _, r := range h.rows(t, s) {
+			if r.IncidentID != nil {
+				t.Fatalf("alert %s linked to %s while watched after settling; want nothing raised", r.ID, *r.IncidentID)
+			}
+		}
+	}
+}
+
 func (h *alertE2E) resolveWithNothingOpen(t *testing.T) {
 	token := h.token("s5")
 	s := h.send(t, h.clouds[0], e2eTierPriority, "prometheus", token, h.sample(t, "prometheus", true, token))
 	say("sent a resolve (OK) for %s, which has no open incident", token)
 	h.waitStored(t, time.Minute, s)
 	h.settled(t)
+	h.staysUnlinked(t, s)
 	for _, r := range h.rows(t, s) {
 		if r.IncidentID != nil {
 			t.Errorf("resolve %s linked to %s; want nothing raised", r.ID, *r.IncidentID)
@@ -745,6 +786,7 @@ func (h *alertE2E) firingAlreadyResolved(t *testing.T) {
 	say("firing alert for %s, accepted earlier (%s UTC) but arriving after the resolve", token, accepted.Format(time.TimeOnly))
 	h.waitStored(t, time.Minute, firing)
 	h.settled(t)
+	h.staysUnlinked(t, firing)
 	for _, r := range h.rows(t, firing) {
 		if !r.ReceivedOn.Equal(accepted) {
 			t.Errorf("firing alert %s: gateway_received_on %s, want the received_at sent (%s)", r.ID, r.ReceivedOn, accepted)
@@ -1029,10 +1071,13 @@ func (h *alertE2E) storm(t *testing.T) {
 			distinct[id] = true
 		}
 	}
-	say("%d incidents for %d fingerprints; accepted by the edge to incident created, p95: priority %s, standard %s",
+	if len(distinct) != len(incidentOf) {
+		t.Errorf("%d incidents for %d fingerprints, want one each: fingerprints must not share an incident", len(distinct), len(incidentOf))
+	}
+	say("%d incidents for %d fingerprints; the gateway's received_at to incident created, p95: priority %s, standard %s",
 		len(distinct), len(incidentOf), p95(priorityWaits).Round(time.Millisecond), p95(standardWaits).Round(time.Millisecond))
 	if p := p95(priorityWaits); p > 5*time.Second {
-		t.Errorf("priority p95 received to incident created = %s, want under 5s", p)
+		t.Errorf("priority p95, the gateway's received_at to incident created = %s, want under 5s", p)
 	}
 }
 
@@ -1112,7 +1157,8 @@ func (h *alertE2E) sqsMessages(t *testing.T, url string) int {
 	return n
 }
 
-// sbPeek counts up to 100 messages on a Service Bus queue, or its dead-letter queue, without taking them.
+// sbPeek counts the messages on a Service Bus queue, or its dead-letter queue, without taking them: page by page (the
+// receiver peeks on from the last message it saw), up to 10,000.
 func (h *alertE2E) sbPeek(t *testing.T, queue string, deadLetter bool) int {
 	t.Helper()
 	opts := &azservicebus.ReceiverOptions{}
@@ -1126,11 +1172,18 @@ func (h *alertE2E) sbPeek(t *testing.T, queue string, deadLetter bool) int {
 	defer func() { _ = r.Close(context.Background()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	msgs, err := r.PeekMessages(ctx, 100, nil)
-	if err != nil {
-		t.Fatalf("peek %s: %v", queue, err)
+	n := 0
+	for n < 10_000 {
+		msgs, err := r.PeekMessages(ctx, 100, nil)
+		if err != nil {
+			t.Fatalf("peek %s: %v", queue, err)
+		}
+		n += len(msgs)
+		if len(msgs) < 100 {
+			break
+		}
 	}
-	return len(msgs)
+	return n
 }
 
 // gatewayDeliveryID sends one request three times under one gateway delivery id, through the priority and standard queues

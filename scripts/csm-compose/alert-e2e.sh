@@ -43,8 +43,8 @@
 # dev settings: ALERT_E2E_DATABASE_URL (read access is enough), ALERT_E2E_EDGE_URL (the real edge, with {source} and
 # {tier}; optional ALERT_E2E_EDGE_HEADER "Name: value"), and SQS (ALERT_E2E_SQS_PRIORITY_URL,
 # ALERT_E2E_SQS_STANDARD_URL, optional ALERT_E2E_SQS_ACCESS_KEY_ID / _SECRET_ACCESS_KEY / _REGION) or Service Bus
-# (ALERT_E2E_SERVICEBUS with Send rights, ALERT_E2E_SB_PRIORITY, ALERT_E2E_SB_STANDARD), or both. ALERT_E2E_MODE is
-# what the dev deployment runs (v2, the default, or hybrid); ALERT_E2E_SOURCES picks the sources (default prometheus).
+# (ALERT_E2E_SERVICEBUS with Send rights, ALERT_E2E_SB_PRIORITY, ALERT_E2E_SB_STANDARD), or both. Dev runs v2 only
+# (hybrid's S12 is local and CI only); ALERT_E2E_SOURCES picks the sources (default prometheus).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -233,9 +233,13 @@ dev() {
     echo "which may page whoever the dev environment pages. Set ALERT_E2E_DEV_CONFIRM=yes to run it." >&2
     exit 2
   fi
+  if [ "${ALERT_E2E_MODE:-v2}" != v2 ]; then
+    echo "The dev target runs v2 only: hybrid's scenario (S12) runs locally and in CI only. Unset ALERT_E2E_MODE." >&2
+    exit 2
+  fi
   export ALERT_E2E_RUN="${ALERT_E2E_RUN:-dev$(date +%s)}"
-  log "harness against the dev environment (${ALERT_E2E_MODE:-v2})"
-  (cd entity-service && ALERT_E2E=1 ALERT_E2E_TARGET=dev ALERT_E2E_MODE="${ALERT_E2E_MODE:-v2}" \
+  log "harness against the dev environment (v2)"
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_TARGET=dev ALERT_E2E_MODE=v2 \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 15m)
 }
 
