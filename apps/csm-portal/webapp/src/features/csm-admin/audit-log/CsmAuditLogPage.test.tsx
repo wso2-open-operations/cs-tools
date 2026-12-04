@@ -324,6 +324,18 @@ describe("CsmAuditLogPage: audited tables", () => {
     expect(await screen.findByText("Could not load the tables.")).toBeInTheDocument();
   });
 
+  it("lists the most recently set up tables first, and the other way round on request", async () => {
+    await openTables();
+    const order = (): string[] =>
+      screen.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent ?? "");
+    // account (Nov 2026) is newer than gadget (Oct 2026); widget was never set up and comes last.
+    expect(order()).toEqual(["account", "gadget", "widget"]);
+
+    fireEvent.mouseDown(screen.getByLabelText("Sort by"));
+    fireEvent.click(await screen.findByRole("option", { name: "Oldest first" }));
+    expect(order()).toEqual(["gadget", "account", "widget"]);
+  });
+
   it("flags an audited table whose trigger is missing", async () => {
     getMock.mockImplementation(async (path: string) =>
       path === "/audit-log/tables" ? { tables: [{ ...tables[0], triggerPresent: false }] } : { columns },
