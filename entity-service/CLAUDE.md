@@ -13703,6 +13703,9 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
   projects were recorded has no project and its link names the account only.
 - Upgrades raised before 0312 have a NULL kind and are treated as internal.
+- **No names are stored** (migration 0314 drops `target_label`): WSO2 Cloud's Directory API terms say not to store
+  an org's handle or a user's email, so a request keeps only `targetId` and the CSM portal looks the rest up when it
+  shows the request.
 - An upgrade may name `contractEnd` (`contract_end DATE`, migration 0312, upgrades only): the last day of the
   customer's contract, after today and at most ten years ahead. The CSM backend sends it to WSO2 Cloud as the
   upgrade's `contract_end`.
@@ -13738,7 +13741,8 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
 /wso2-cloud-requests/{id}/salesforce-account` (the CSM backend re-checks the subscription before applying an approval)
 and `PUT /wso2-cloud-requests/{id}/salesforce-link` (after approval: Sales Entity's `PUT /organizations/{organizationId}/link` with the
 org's UUID, handle, region, the account and the project, so the org goes under the account and is linked to the project,
-diagram steps ② and ③). `allowMove` is sent only when the org's record sits under another account with no active
+diagram steps ② and ③). The handle comes in the PUT's body (`{"handle"}`), read by the CSM backend from WSO2 Cloud's
+Directory API just before; a blank one records a failed link without calling Salesforce. `allowMove` is sent only when the org's record sits under another account with no active
 subscription (`moveAllowed`: an org is created under a default account while the customer may pay through another);
 a record under an account that has one is left there and the link fails with `ORG_OTHER_ACCOUNT`, as a wrong account id
 is more likely than a default account, and a failed read moves nothing. The link's outcome is stored

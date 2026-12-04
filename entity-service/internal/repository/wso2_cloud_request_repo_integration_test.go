@@ -88,7 +88,7 @@ func wso2CloudRequestTestPool(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply 0180 part %q: %v", part.from, err)
 		}
 	}
-	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql", "0313_wso2_cloud_request_ai_credit_limit.sql"} {
+	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql", "0313_wso2_cloud_request_ai_credit_limit.sql", "0314_wso2_cloud_request_drop_target_label.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -120,7 +120,7 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 
 	product, sub, plan, prevPlan := "identity", "sub-1", "enterprise-identity", "payg-identity"
 	upgradeReq := domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1", TargetLabel: "acme",
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1",
 		Product: &product, SubscriptionID: &sub, PlanCode: &plan,
 	}
 	full := upgradeReq
@@ -155,7 +155,7 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 
 	reason := "Customer reported a compromised account"
 	lock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com", Reason: &reason,
+		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", Reason: &reason,
 	})
 	if err != nil {
 		t.Fatalf("create lock: %v", err)
@@ -170,21 +170,21 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 
 	// The database refuses a plan on a non-upgrade, and an upgrade without one, even if the service were bypassed.
 	_, err = repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestDeleteUser, TargetID: "scim-2", TargetLabel: "x@acme.com", PlanCode: &plan, SubscriptionID: &sub,
+		Type: domain.WSO2CloudRequestDeleteUser, TargetID: "scim-2", PlanCode: &plan, SubscriptionID: &sub,
 	})
 	wantCheckViolation(t, "delete_user with a plan", err, "wso2_cloud_request_upgrade_has_plan")
 	// Only one of the two upgrade fields on a non-upgrade is refused too.
 	_, err = repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestDeleteUser, TargetID: "scim-2", TargetLabel: "x@acme.com", PlanCode: &plan,
+		Type: domain.WSO2CloudRequestDeleteUser, TargetID: "scim-2", PlanCode: &plan,
 	})
 	wantCheckViolation(t, "delete_user with a plan code only", err, "wso2_cloud_request_upgrade_has_plan")
 	_, err = repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-9", TargetLabel: "beta", SubscriptionID: &sub,
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-9", SubscriptionID: &sub,
 	})
 	wantCheckViolation(t, "upgrade without a plan", err, "wso2_cloud_request_upgrade_has_plan")
 	// A decision records who and when, both or neither.
-	_, err = pool.Exec(ctx, `INSERT INTO wso2_cloud_request (type, target_id, target_label, requested_by, status, resolved_by)
-		VALUES ('unlock_user', 'u-9', 'x', 'e@wso2.com', 'rejected', 'a@wso2.com')`)
+	_, err = pool.Exec(ctx, `INSERT INTO wso2_cloud_request (type, target_id, requested_by, status, resolved_by)
+		VALUES ('unlock_user', 'u-9', 'e@wso2.com', 'rejected', 'a@wso2.com')`)
 	wantCheckViolation(t, "rejected with no resolved_on", err, "wso2_cloud_request_resolution_matches_status")
 
 	// Resolve once; a second resolve finds nothing pending.
@@ -246,7 +246,7 @@ func TestWSO2CloudRequestIntegration_Lifecycle(t *testing.T) {
 
 	// A cancelled request's number is not given out again (numbers can have gaps: the refused insert above took one).
 	next, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com", Reason: &reason,
+		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", Reason: &reason,
 	})
 	if err != nil || next.Number <= lock.Number {
 		t.Fatalf("next number %q after %q: %v", next.Number, lock.Number, err)
@@ -262,7 +262,7 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 	customer, internal := domain.WSO2CloudUpgradeCustomer, domain.WSO2CloudUpgradeInternal
 	account, project, region := "001000000000001AAA", "a0P000000000001AAA", "eu"
 	req := domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1", TargetLabel: "acme",
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1",
 		Product: &product, SubscriptionID: &sub, PlanCode: &plan,
 		UpgradeKind: &customer, SalesforceAccountID: &account, SalesforceProjectID: &project, Region: &region,
 	}
@@ -319,23 +319,23 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 
 	// The table refuses a customer upgrade without an account, and an account on an internal one.
 	for name, c := range map[string]struct{ constraint, sql string }{
-		"customer without an account": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, region)
-			VALUES ('upgrade_organization', 'org-3', 'x', 's', 'p', 'e@wso2.com', 'customer', 'eu')`},
-		"internal with an account": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
-			VALUES ('upgrade_organization', 'org-4', 'x', 's', 'p', 'e@wso2.com', 'internal', '001000000000001AAA')`},
-		"project on an internal upgrade": {"wso2_cloud_request_project_on_customer", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, region, sf_project_id)
-			VALUES ('upgrade_organization', 'org-8', 'x', 's', 'p', 'e@wso2.com', 'internal', 'us', 'a0P000000000001AAA')`},
-		"project on an upgrade with no kind": {"wso2_cloud_request_project_on_customer", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, sf_project_id)
-			VALUES ('upgrade_organization', 'org-9', 'x', 's', 'p', 'e@wso2.com', 'a0P000000000001AAA')`},
-		"kind on a lock": {"wso2_cloud_request_upgrade_kind_check", `INSERT INTO wso2_cloud_request (type, target_id, target_label, reason, requested_by, upgrade_kind)
-			VALUES ('lock_user', 'u-1', 'x', 'r', 'e@wso2.com', 'internal')`},
-		"customer without a region": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
-			VALUES ('upgrade_organization', 'org-5', 'x', 's', 'p', 'e@wso2.com', 'customer', '001000000000001AAA')`},
-		"region on an upgrade with no kind": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, target_label, subscription_id, plan_code, requested_by, region)
-			VALUES ('upgrade_organization', 'org-6', 'x', 's', 'p', 'e@wso2.com', 'eu')`},
+		"customer without an account": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, subscription_id, plan_code, requested_by, upgrade_kind, region)
+			VALUES ('upgrade_organization', 'org-3', 's', 'p', 'e@wso2.com', 'customer', 'eu')`},
+		"internal with an account": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
+			VALUES ('upgrade_organization', 'org-4', 's', 'p', 'e@wso2.com', 'internal', '001000000000001AAA')`},
+		"project on an internal upgrade": {"wso2_cloud_request_project_on_customer", `INSERT INTO wso2_cloud_request (type, target_id, subscription_id, plan_code, requested_by, upgrade_kind, region, sf_project_id)
+			VALUES ('upgrade_organization', 'org-8', 's', 'p', 'e@wso2.com', 'internal', 'us', 'a0P000000000001AAA')`},
+		"project on an upgrade with no kind": {"wso2_cloud_request_project_on_customer", `INSERT INTO wso2_cloud_request (type, target_id, subscription_id, plan_code, requested_by, sf_project_id)
+			VALUES ('upgrade_organization', 'org-9', 's', 'p', 'e@wso2.com', 'a0P000000000001AAA')`},
+		"kind on a lock": {"wso2_cloud_request_upgrade_kind_check", `INSERT INTO wso2_cloud_request (type, target_id, reason, requested_by, upgrade_kind)
+			VALUES ('lock_user', 'u-1', 'r', 'e@wso2.com', 'internal')`},
+		"customer without a region": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, subscription_id, plan_code, requested_by, upgrade_kind, sf_account_id)
+			VALUES ('upgrade_organization', 'org-5', 's', 'p', 'e@wso2.com', 'customer', '001000000000001AAA')`},
+		"region on an upgrade with no kind": {"wso2_cloud_request_upgrade_salesforce_fields", `INSERT INTO wso2_cloud_request (type, target_id, subscription_id, plan_code, requested_by, region)
+			VALUES ('upgrade_organization', 'org-6', 's', 'p', 'e@wso2.com', 'eu')`},
 		"a link on an approved upgrade with no kind": {"wso2_cloud_request_link_on_approved_customer", `INSERT INTO wso2_cloud_request
-			(type, target_id, target_label, subscription_id, plan_code, requested_by, status, resolved_by, resolved_on, sf_link_status)
-			VALUES ('upgrade_organization', 'org-7', 'x', 's', 'p', 'e@wso2.com', 'approved', 'a@wso2.com', NOW(), 'linked')`},
+			(type, target_id, subscription_id, plan_code, requested_by, status, resolved_by, resolved_on, sf_link_status)
+			VALUES ('upgrade_organization', 'org-7', 's', 'p', 'e@wso2.com', 'approved', 'a@wso2.com', NOW(), 'linked')`},
 	} {
 		_, err := pool.Exec(ctx, c.sql)
 		wantCheckViolation(t, name, err, c.constraint)
@@ -349,7 +349,7 @@ func TestWSO2CloudRequestIntegration_Claim(t *testing.T) {
 
 	reason := "compromised"
 	lock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com", Reason: &reason,
+		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", Reason: &reason,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -391,7 +391,7 @@ func TestWSO2CloudRequestIntegration_Claim(t *testing.T) {
 
 	// A lapsed claim stands in nobody's way.
 	unlock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUnlockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com",
+		Type: domain.WSO2CloudRequestUnlockUser, TargetID: "scim-1",
 	})
 	if err != nil {
 		t.Fatalf("create unlock: %v", err)
@@ -416,7 +416,7 @@ func TestWSO2CloudRequestIntegration_ContractEnd(t *testing.T) {
 
 	product, sub, plan, end := "identity", "sub-1", "enterprise-identity", "2030-11-30"
 	created, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1", TargetLabel: "acme",
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1",
 		Product: &product, SubscriptionID: &sub, PlanCode: &plan, ContractEnd: &end,
 	})
 	if err != nil {
@@ -444,7 +444,7 @@ func TestWSO2CloudRequestIntegration_CreditLimit(t *testing.T) {
 	reason, region, expires, plan := "Ticket https://example.com/T-1: PoC this month", "us", "2030-11-30", "free"
 	limit, previous := int64(40000), int64(20000)
 	created, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "org-1", TargetLabel: "acme", Reason: &reason,
+		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "org-1", Reason: &reason,
 		Region: &region, CreditLimit: &limit, CreditLimitExpiresOn: &expires, PreviousCreditLimit: &previous,
 		CreditPlanCode: &plan,
 	})
@@ -463,7 +463,7 @@ func TestWSO2CloudRequestIntegration_CreditLimit(t *testing.T) {
 
 	// One pending raise per organization.
 	_, err = repo.Create(ctx, "other@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "org-1", TargetLabel: "acme", Reason: &reason,
+		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "org-1", Reason: &reason,
 		Region: &region, CreditLimit: &limit, CreditLimitExpiresOn: &expires,
 	})
 	var conflict *apierror.ConflictError
@@ -479,7 +479,7 @@ func TestWSO2CloudRequestIntegration_CreditLimit(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET credit_limit = 0 WHERE id = $1::uuid`, created.ID)
 	wantCheckViolation(t, "raise with a zero limit", err, "wso2_cloud_request_credit_limit_fields")
 	lock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", TargetLabel: "jane@acme.com", Reason: &reason,
+		Type: domain.WSO2CloudRequestLockUser, TargetID: "scim-1", Reason: &reason,
 	})
 	if err != nil {
 		t.Fatalf("create lock: %v", err)

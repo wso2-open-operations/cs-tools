@@ -32,7 +32,7 @@ import (
 
 const (
 	maxWSO2CloudTargetIDLength    = 255
-	maxWSO2CloudTargetLabelLength = 320
+	maxWSO2CloudHandleLength      = 255
 	maxWSO2CloudReasonLength      = 2000
 	maxWSO2CloudConsentLength     = 1000
 	maxWSO2CloudRemarkLength      = 2000
@@ -435,7 +435,7 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 		name  string
 		value *string
 	}{
-		{"targetId", &req.TargetID}, {"targetLabel", &req.TargetLabel}, {"reason", req.Reason},
+		{"targetId", &req.TargetID}, {"reason", req.Reason},
 		{"customerConsent", req.CustomerConsent}, {"product", req.Product}, {"subscriptionId", req.SubscriptionID},
 		{"planCode", req.PlanCode}, {"previousPlanCode", req.PreviousPlanCode},
 		{"salesforceAccountId", req.SalesforceAccountID}, {"salesforceProjectId", req.SalesforceProjectID}, {"region", req.Region},
@@ -448,7 +448,6 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	out := domain.CreateWSO2CloudRequestRequest{
 		Type:            req.Type,
 		TargetID:        strings.TrimSpace(req.TargetID),
-		TargetLabel:     strings.TrimSpace(req.TargetLabel),
 		Reason:          trimmedOrNil(req.Reason),
 		CustomerConsent: trimmedOrNil(req.CustomerConsent),
 	}
@@ -457,12 +456,6 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	}
 	if utf8.RuneCountInString(out.TargetID) > maxWSO2CloudTargetIDLength {
 		return req, &apierror.ValidationError{Msg: fmt.Sprintf("targetId must be at most %d characters", maxWSO2CloudTargetIDLength)}
-	}
-	if out.TargetLabel == "" {
-		return req, &apierror.ValidationError{Msg: "targetLabel is required"}
-	}
-	if utf8.RuneCountInString(out.TargetLabel) > maxWSO2CloudTargetLabelLength {
-		return req, &apierror.ValidationError{Msg: fmt.Sprintf("targetLabel must be at most %d characters", maxWSO2CloudTargetLabelLength)}
 	}
 	if out.Reason != nil && utf8.RuneCountInString(*out.Reason) > maxWSO2CloudReasonLength {
 		return req, &apierror.ValidationError{Msg: fmt.Sprintf("reason must be at most %d characters", maxWSO2CloudReasonLength)}

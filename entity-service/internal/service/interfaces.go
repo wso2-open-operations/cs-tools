@@ -240,7 +240,7 @@ type WSO2CloudRequestService interface {
 	SalesforceOrganization(ctx context.Context, orgID string) (domain.WSO2CloudSalesforceStatus, error)
 	SalesforceAccount(ctx context.Context, accountID string) (domain.WSO2CloudSalesforceAccount, error)
 	RequestSalesforceAccount(ctx context.Context, id string) (domain.WSO2CloudSalesforceAccount, error)
-	LinkSalesforce(ctx context.Context, id string) (domain.WSO2CloudRequest, error)
+	LinkSalesforce(ctx context.Context, id, handle string) (domain.WSO2CloudRequest, error)
 }
 
 // AlertMuteRuleService manages alert mute rules (Operations > Alert mute rules): one-time windows during which SRE alerts matching every

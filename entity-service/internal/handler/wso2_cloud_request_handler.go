@@ -170,9 +170,14 @@ func (h *WSO2CloudRequestHandler) GetWSO2CloudRequestSalesforceAccount(w http.Re
 }
 
 // PutWSO2CloudRequestSalesforceLink handles PUT /wso2-cloud-requests/{id}/salesforce-link: links an approved
-// customer upgrade's org to its account in Salesforce and answers the request with the outcome. Safe to repeat.
+// customer upgrade's org to its account in Salesforce and answers the request with the outcome. Safe to repeat. The
+// body ({"handle": ...}) may be left out.
 func (h *WSO2CloudRequestHandler) PutWSO2CloudRequestSalesforceLink(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.LinkSalesforce(r.Context(), r.PathValue("id"))
+	var req domain.LinkWSO2CloudSalesforceRequest
+	if !decodeOptionalRequest(w, r, &req) {
+		return
+	}
+	out, err := h.svc.LinkSalesforce(r.Context(), r.PathValue("id"), req.Handle)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

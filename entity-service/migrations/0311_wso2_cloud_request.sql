@@ -32,9 +32,10 @@
 --
 -- type and status use the same lowercase values as the API.
 --
--- target_label and previous_plan_code are copied in when the request is
--- created, because WSO2 Cloud won't have them later (a deleted org has no name
--- any more, and an approved upgrade replaces the old plan).
+-- previous_plan_code is copied in when the request is created, because an
+-- approved upgrade replaces the old plan. The org's handle and the user's email
+-- are not stored: WSO2 Cloud's Directory API terms say to look them up each
+-- time, so a request keeps only the target's id.
 --
 -- Not synced from ServiceNow. No RLS, since all the routes are internal.
 --
@@ -59,8 +60,6 @@ CREATE TABLE IF NOT EXISTS wso2_cloud_request (
                                         'enable_user', 'delete_user')),
     -- WSO2 Cloud org UUID or user SCIM id.
     target_id          VARCHAR(255) NOT NULL CHECK (btrim(target_id) <> ''),
-    -- Org handle or user email at the time the request was made.
-    target_label       VARCHAR(320) NOT NULL CHECK (btrim(target_label) <> ''),
     -- Needed for lock_user and disable_user (the service checks this);
     -- optional for the rest.
     reason             TEXT         CHECK (reason IS NULL OR char_length(reason) <= 2000),

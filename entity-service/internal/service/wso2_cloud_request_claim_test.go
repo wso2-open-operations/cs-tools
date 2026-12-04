@@ -54,7 +54,7 @@ func TestWSO2CloudRequestService_WritesOnlyThroughTheCSMBackend(t *testing.T) {
 			_, err := s.SetBillingAccount(other, testWCRID, domain.SetWSO2CloudBillingAccountRequest{BillingAccountID: "ba-1"})
 			return err
 		},
-		"salesforce link": func(s WSO2CloudRequestService) error { _, err := s.LinkSalesforce(other, testWCRID); return err },
+		"salesforce link": func(s WSO2CloudRequestService) error { _, err := s.LinkSalesforce(other, testWCRID, "acme"); return err },
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestWSO2CloudRequestService_ClaimedRequestCannotBeRejectedOrCancelled(t *te
 func TestWSO2CloudRequestService_RejectsNULCharacters(t *testing.T) {
 	svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: pendingWCR()}, internalAccess{}, nil, testWCRCSMClient)
 	_, err := svc.Create(wcrUserCtx("e@wso2.com"), domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", TargetLabel: "a@b.c", Reason: strp("A\x00B"),
+		Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", Reason: strp("A\x00B"),
 	})
 	var ve *apierror.ValidationError
 	if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "reason must not contain a NUL") {
@@ -205,7 +205,7 @@ func TestWSO2CloudRequestService_LinkSalesforceEdges(t *testing.T) {
 		svc := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient)
 		// The early "already linked" check passed; another call stored linked before this one finished.
 		sf.onLink = func() { stored.SalesforceLinkStatus = &linked }
-		got, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID)
+		got, err := svc.LinkSalesforce(wcrUserCtx("approver@wso2.com"), testWCRID, "acme")
 		if err != nil || got.SalesforceLinkStatus == nil || *got.SalesforceLinkStatus != linked {
 			t.Fatalf("got %+v, %v", got, err)
 		}
@@ -216,7 +216,7 @@ func TestWSO2CloudRequestService_LinkSalesforceEdges(t *testing.T) {
 		sf := subscribedSF()
 		sf.onLink = cancel
 		sf.linkErr = context.Canceled
-		_, err := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient).LinkSalesforce(ctx, testWCRID)
+		_, err := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient).LinkSalesforce(ctx, testWCRID, "acme")
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("got %v, want context.Canceled", err)
 		}

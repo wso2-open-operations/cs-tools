@@ -73,7 +73,7 @@ func NewWSO2CloudRequestRepository(db *pgxpool.Pool) WSO2CloudRequestRepository 
 	return &wso2CloudRequestRepo{db: db}
 }
 
-const wso2CloudRequestColumns = `id::text, number, type, target_id, target_label, reason, customer_consent,
+const wso2CloudRequestColumns = `id::text, number, type, target_id, reason, customer_consent,
 	product, subscription_id, plan_code, previous_plan_code, billing_account_id,
 	upgrade_kind, sf_account_id, sf_project_id, region, sf_link_status, sf_link_error, sf_linked_on,
 	to_char(contract_end, 'YYYY-MM-DD'), credit_limit, to_char(credit_limit_expires_on, 'YYYY-MM-DD'),
@@ -82,7 +82,7 @@ const wso2CloudRequestColumns = `id::text, number, type, target_id, target_label
 func scanWSO2CloudRequest(row pgx.Row) (domain.WSO2CloudRequest, error) {
 	var r domain.WSO2CloudRequest
 	var upgradeKind, linkStatus *string
-	err := row.Scan(&r.ID, &r.Number, &r.Type, &r.TargetID, &r.TargetLabel, &r.Reason, &r.CustomerConsent,
+	err := row.Scan(&r.ID, &r.Number, &r.Type, &r.TargetID, &r.Reason, &r.CustomerConsent,
 		&r.Product, &r.SubscriptionID, &r.PlanCode, &r.PreviousPlanCode,
 		&r.BillingAccountID, &upgradeKind, &r.SalesforceAccountID, &r.SalesforceProjectID, &r.Region, &linkStatus, &r.SalesforceLinkError,
 		&r.SalesforceLinkedOn, &r.ContractEnd, &r.CreditLimit, &r.CreditLimitExpiresOn, &r.PreviousCreditLimit,
@@ -112,13 +112,13 @@ func upgradeKindParam(k *domain.WSO2CloudUpgradeKind) any {
 func (r *wso2CloudRequestRepo) Create(ctx context.Context, requestedBy string, req domain.CreateWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error) {
 	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
 		`INSERT INTO wso2_cloud_request
-		   (type, target_id, target_label, reason, customer_consent, product, subscription_id, plan_code,
+		   (type, target_id, reason, customer_consent, product, subscription_id, plan_code,
 		    previous_plan_code, requested_by, upgrade_kind, sf_account_id, sf_project_id, region, contract_end,
 		    credit_limit, credit_limit_expires_on, previous_credit_limit, credit_plan_code)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::date,
-		         $16::bigint, $17::date, $18::bigint, $19)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::date,
+		         $15::bigint, $16::date, $17::bigint, $18)
 		 RETURNING `+wso2CloudRequestColumns,
-		string(req.Type), req.TargetID, req.TargetLabel, req.Reason, req.CustomerConsent, req.Product, req.SubscriptionID,
+		string(req.Type), req.TargetID, req.Reason, req.CustomerConsent, req.Product, req.SubscriptionID,
 		req.PlanCode, req.PreviousPlanCode, requestedBy,
 		upgradeKindParam(req.UpgradeKind), req.SalesforceAccountID, req.SalesforceProjectID, req.Region, req.ContractEnd,
 		req.CreditLimit, req.CreditLimitExpiresOn, req.PreviousCreditLimit, req.CreditPlanCode))

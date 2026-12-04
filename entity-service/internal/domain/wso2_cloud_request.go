@@ -69,10 +69,9 @@ type WSO2CloudRequest struct {
 	// Number is the request's own number (WCR0000001), given when it is raised and never reused.
 	Number string               `json:"number"`
 	Type   WSO2CloudRequestType `json:"type"`
-	// TargetID is the organization's UUID or the user's SCIM id in WSO2 Cloud.
+	// TargetID is the organization's UUID or the user's SCIM id in WSO2 Cloud. The org's handle and the user's email
+	// are not stored (WSO2 Cloud's Directory API terms): the CSM portal looks them up when it shows a request.
 	TargetID string `json:"targetId"`
-	// TargetLabel is the organization's handle or the user's email, as it was when the request was raised.
-	TargetLabel string `json:"targetLabel"`
 	// Reason is the requester's reason; always present for lock_user and disable_user.
 	Reason *string `json:"reason"`
 	// CustomerConsent is the subject of the customer's consent email, when one was given (deletions).
@@ -128,7 +127,6 @@ type WSO2CloudRequest struct {
 type CreateWSO2CloudRequestRequest struct {
 	Type            WSO2CloudRequestType `json:"type"`
 	TargetID        string               `json:"targetId"`
-	TargetLabel     string               `json:"targetLabel"`
 	Reason          *string              `json:"reason,omitempty"`
 	CustomerConsent *string              `json:"customerConsent,omitempty"`
 	// Upgrade only: subscriptionId and planCode are required, the rest optional.
@@ -243,4 +241,11 @@ type WSO2CloudSalesforceRecord struct {
 type WSO2CloudSalesforceStatus struct {
 	Record  *WSO2CloudSalesforceRecord  `json:"record"`
 	Account *WSO2CloudSalesforceAccount `json:"account"`
+}
+
+// LinkWSO2CloudSalesforceRequest is the body of PUT /wso2-cloud-requests/{id}/salesforce-link. Handle is the org's
+// handle, which the caller has just read from WSO2 Cloud (requests do not store it). Blank, or no body, means it could
+// not be read: the link is then recorded as failed without calling Salesforce, and can be retried.
+type LinkWSO2CloudSalesforceRequest struct {
+	Handle string `json:"handle"`
 }

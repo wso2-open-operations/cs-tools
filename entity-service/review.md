@@ -36,6 +36,8 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] Nothing read from WSO2 Cloud's Directory API (an org's name or handle, a user's email) is stored — its terms say
+      to look them up each time; WSO2 Cloud requests once kept `target_label` (dropped by 0314).
 - [ ] No person's email in an apierror message: `writeServiceError` logs ValidationError and ConflictError
       messages (a WSO2 Cloud claim conflict once named the approver). Put who on the record, not in the message.
 

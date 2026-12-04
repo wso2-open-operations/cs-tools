@@ -16441,14 +16441,28 @@ paths:
     put:
       summary: Link an approved customer upgrade's org in Salesforce.
       description: >
-        Creates or updates the org's Organization__c record under the request's account, with
-        the org's handle and region (Sales Entity's PUT /organizations/{organizationId}/link; a record under
-        another account is never moved). The outcome is stored on the request and returned with
+        Creates or updates the org's Organization__c record under the request's account and project, with
+        the org's handle and region (Sales Entity's PUT /organizations/{organizationId}/link; a record is
+        moved only from an account with no active subscription). The handle is sent in the body, read by the
+        caller from WSO2 Cloud just before (requests do not store it); with no handle the link is recorded
+        as failed without calling Salesforce. The outcome is stored on the request and returned with
         it: salesforceLinkStatus linked, or failed with salesforceLinkError, a reason written for
         the person who will put it right. A refusal or an unreachable Salesforce is a failed
         link, not an error, so the same call can be retried. A linked request is returned as it
-        is. Needs a user token. Internal callers only.
+        is. Needs a user token. CSM portal backend only.
       operationId: putWSO2CloudRequestSalesforceLink
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                handle:
+                  type: string
+                  maxLength: 255
+                  description: The org's handle as just read from WSO2 Cloud. Blank or absent means it could not be read.
       responses:
         "200":
           description: The request with the link's outcome.
@@ -16457,7 +16471,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/WSO2CloudRequest'
         "400":
-          description: Invalid id, or not a customer upgrade.
+          description: Invalid id, not a customer upgrade, or a handle that is too long or holds a NUL.
           content:
             application/json:
               schema:
@@ -38938,7 +38952,7 @@ components:
       description: A cancelled request is deleted, so there is no cancelled status.
     WSO2CloudRequest:
       type: object
-      required: [id, number, type, targetId, targetLabel, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, contractEnd, creditLimit, creditLimitExpiresOn, previousCreditLimit, creditPlanCode, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
+      required: [id, number, type, targetId, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, contractEnd, creditLimit, creditLimitExpiresOn, previousCreditLimit, creditPlanCode, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
       properties:
         id:
           type: string
@@ -38950,10 +38964,9 @@ components:
           $ref: '#/components/schemas/WSO2CloudRequestType'
         targetId:
           type: string
-          description: The organization's UUID or the user's SCIM id in WSO2 Cloud.
-        targetLabel:
-          type: string
-          description: The organization's handle or the user's email, as it was when the request was raised.
+          description: >
+            The organization's UUID or the user's SCIM id in WSO2 Cloud. The org's handle and the user's
+            email are not stored (WSO2 Cloud's Directory API terms); callers look them up by this id.
         reason:
           type: string
           nullable: true
@@ -39073,16 +39086,13 @@ components:
     CreateWSO2CloudRequestRequest:
       type: object
       additionalProperties: false
-      required: [type, targetId, targetLabel]
+      required: [type, targetId]
       properties:
         type:
           $ref: '#/components/schemas/WSO2CloudRequestType'
         targetId:
           type: string
           maxLength: 255
-        targetLabel:
-          type: string
-          maxLength: 320
         reason:
           type: string
           maxLength: 2000

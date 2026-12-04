@@ -19,11 +19,13 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -58,6 +60,9 @@ var salesforceAccountIDRe = regexp.MustCompile(`^001[A-Za-z0-9]{12}(?:[A-Za-z0-9
 // salesforceRecordIDRe is any Salesforce record Id, 15 or 18 characters. A Project__c's key prefix is set per org,
 // so a project Id is only checked for shape; whether it is the account's is asked of Salesforce.
 var salesforceRecordIDRe = regexp.MustCompile(`^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$`)
+
+// wso2CloudNoHandleReason is the failed link's reason when the caller could not read the org's handle from WSO2 Cloud.
+const wso2CloudNoHandleReason = "the organization's handle could not be read from WSO2 Cloud, so it was not linked in Salesforce; try the link again"
 
 const msgSalesforceNotConnected = "Salesforce is not connected to this service, so a customer upgrade cannot be checked or linked"
 
@@ -293,11 +298,21 @@ func (s *wso2CloudRequestService) RequestSalesforceAccount(ctx context.Context, 
 // outcome is stored on the request and returned with it; a refusal or an unreachable Salesforce is a failed link with
 // the reason, not an error, so it can be retried. A request already linked is returned as it is.
 //
+// handle is the org's handle as the caller has just read it from WSO2 Cloud: requests do not store it (the Directory
+// API's terms). Blank means it could not be read, and the link is recorded as failed without calling Salesforce.
+//
 // A link whose answer never came (Salesforce too slow, or the caller gave up) is stored as failed: the link is safe to
 // repeat, so a retry settles whether it reached Salesforce. A late failure never overwrites a recorded link.
-func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id string) (domain.WSO2CloudRequest, error) {
+func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id, handle string) (domain.WSO2CloudRequest, error) {
 	if _, err := s.requireCSMPortalBackend(ctx); err != nil {
 		return domain.WSO2CloudRequest{}, err
+	}
+	if err := rejectNUL("handle", &handle); err != nil {
+		return domain.WSO2CloudRequest{}, err
+	}
+	handle = strings.TrimSpace(handle)
+	if utf8.RuneCountInString(handle) > maxWSO2CloudHandleLength {
+		return domain.WSO2CloudRequest{}, &apierror.ValidationError{Msg: fmt.Sprintf("handle must be at most %d characters", maxWSO2CloudHandleLength)}
 	}
 	r, err := s.customerUpgrade(ctx, id)
 	if err != nil {
@@ -314,20 +329,26 @@ func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id string)
 		return domain.WSO2CloudRequest{}, err
 	}
 	status, reason := domain.WSO2CloudSalesforceLinked, (*string)(nil)
-	linkCtx, cancelLink := context.WithTimeout(ctx, linkTimeout(ctx))
-	_, linkErr := sf.LinkOrganization(linkCtx, salesentity.LinkOrganizationInput{
-		OrganizationID: strings.ToLower(r.TargetID),
-		Handle:         r.TargetLabel,
-		Region:         *r.Region,
-		CustomerID:     *r.SalesforceAccountID,
-		ProjectID:      derefString(r.SalesforceProjectID),
-		AllowMove:      s.moveAllowed(linkCtx, sf, r),
-	}, r.Number)
-	cancelLink()
-	if linkErr != nil {
-		msg := salesforceLinkFailure(linkErr)
+	if handle == "" {
+		msg := wso2CloudNoHandleReason
 		status, reason = domain.WSO2CloudSalesforceFailed, &msg
-		slog.WarnContext(ctx, "wso2 cloud request: salesforce link failed", "requestId", r.ID, "reason", msg)
+		slog.WarnContext(ctx, "wso2 cloud request: salesforce link skipped, no org handle", "requestId", r.ID)
+	} else {
+		linkCtx, cancelLink := context.WithTimeout(ctx, linkTimeout(ctx))
+		_, linkErr := sf.LinkOrganization(linkCtx, salesentity.LinkOrganizationInput{
+			OrganizationID: strings.ToLower(r.TargetID),
+			Handle:         handle,
+			Region:         *r.Region,
+			CustomerID:     *r.SalesforceAccountID,
+			ProjectID:      derefString(r.SalesforceProjectID),
+			AllowMove:      s.moveAllowed(linkCtx, sf, r),
+		}, r.Number)
+		cancelLink()
+		if linkErr != nil {
+			msg := salesforceLinkFailure(linkErr)
+			status, reason = domain.WSO2CloudSalesforceFailed, &msg
+			slog.WarnContext(ctx, "wso2 cloud request: salesforce link failed", "requestId", r.ID, "reason", msg)
+		}
 	}
 	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), wso2CloudLinkRecordTime)
 	defer cancelRecord()

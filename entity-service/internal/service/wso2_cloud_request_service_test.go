@@ -129,7 +129,7 @@ func wcrUserCtx(email string) context.Context {
 // wcrUpgrade is a complete upgrade request; tests change one field at a time.
 func wcrUpgrade() domain.CreateWSO2CloudRequestRequest {
 	return domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "o1", TargetLabel: "acme",
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "o1",
 		Product: strp("identity"), SubscriptionID: strp("sub-1"), PlanCode: strp("enterprise-identity"),
 		UpgradeKind: kindp(domain.WSO2CloudUpgradeInternal), Region: strp("us"),
 	}
@@ -149,17 +149,16 @@ func TestWSO2CloudRequestService_CreateValidation(t *testing.T) {
 		req     domain.CreateWSO2CloudRequestRequest
 		wantErr string
 	}{
-		{"unknown type", domain.CreateWSO2CloudRequestRequest{Type: "rename_user", TargetID: "u1", TargetLabel: "a@b.c"}, "not a valid WSO2 Cloud request type"},
-		{"no target id", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "  ", TargetLabel: "a@b.c"}, "targetId is required"},
-		{"no target label", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "u1"}, "targetLabel is required"},
-		{"lock needs a reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", TargetLabel: "a@b.c", Reason: strp("   ")}, "reason is required for a lock user request"},
-		{"disable needs a reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDisableUser, TargetID: "u1", TargetLabel: "a@b.c"}, "reason is required for a disable user request"},
+		{"unknown type", domain.CreateWSO2CloudRequestRequest{Type: "rename_user", TargetID: "u1"}, "not a valid WSO2 Cloud request type"},
+		{"no target id", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "  "}, "targetId is required"},
+		{"lock needs a reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", Reason: strp("   ")}, "reason is required for a lock user request"},
+		{"disable needs a reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDisableUser, TargetID: "u1"}, "reason is required for a disable user request"},
 		{"upgrade needs a subscription", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SubscriptionID = strp(" ") }), "subscriptionId is required"},
 		{"upgrade needs a plan", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = nil }), "planCode is required"},
 		{"plan already held", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PreviousPlanCode = strp("enterprise-identity") }), "already on"},
 		{"long plan code", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = strp(strings.Repeat("p", 101)) }), "planCode must be at most 100 characters"},
-		{"plan only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", PlanCode: strp("x")}, "only accepted on an upgrade_organization request"},
-		{"long reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", TargetLabel: "a@b.c", Reason: strp(strings.Repeat("x", 2001))}, "reason must be at most 2000 characters"},
+		{"plan only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", PlanCode: strp("x")}, "only accepted on an upgrade_organization request"},
+		{"long reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", Reason: strp(strings.Repeat("x", 2001))}, "reason must be at most 2000 characters"},
 		{"contract end not a date", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("30/11/2027") }), "contractEnd must be a date"},
 		{"contract end in the past", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("2001-01-01") }), "contractEnd must be after today"},
 		{"contract end too far ahead", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("2999-01-01") }), "within 10 years"},
@@ -173,7 +172,7 @@ func TestWSO2CloudRequestService_CreateValidation(t *testing.T) {
 		{"raise needs a reason", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.Reason = nil }), "reason is required for a raise ai credit limit request"},
 		{"raise takes no plan", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = strp("x") }), "only accepted on an upgrade_organization request"},
 		{"credit limit only on a raise", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimit = int64p(10) }), "only accepted on a raise_ai_credit_limit request"},
-		{"contract end only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", TargetLabel: "acme", ContractEnd: strp("2030-01-01")}, "only accepted on an upgrade_organization request"},
+		{"contract end only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", ContractEnd: strp("2030-01-01")}, "only accepted on an upgrade_organization request"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,7 +194,7 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 	repo := &fakeWCRRepo{}
 	svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 	_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: " o1 ", TargetLabel: " acme ",
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: " o1 ",
 		Reason: strp("  "), Product: strp(" identity "), SubscriptionID: strp(" sub-1 "), PlanCode: strp(" enterprise-identity "),
 		PreviousPlanCode: strp(""),
 		UpgradeKind:      kindp(domain.WSO2CloudUpgradeInternal), Region: strp(" EU "), ContractEnd: strp(" 2030-11-30 "),
@@ -204,7 +203,7 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := repo.created[0]
-	if got.TargetID != "o1" || got.TargetLabel != "acme" || got.Reason != nil {
+	if got.TargetID != "o1" || got.Reason != nil {
 		t.Fatalf("not normalised: %+v", got)
 	}
 	if got.Region == nil || *got.Region != "eu" {
@@ -224,7 +223,7 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 func TestWSO2CloudRequestService_InternalCallersOnly(t *testing.T) {
 	repo := &fakeWCRRepo{}
 	svc := NewWSO2CloudRequestService(repo, customerAccess{}, nil, testWCRCSMClient)
-	_, err := svc.Create(wcrUserCtx("customer@example.com"), domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "u1", TargetLabel: "a@b.c"})
+	_, err := svc.Create(wcrUserCtx("customer@example.com"), domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "u1"})
 	var fe *apierror.ForbiddenError
 	if !errors.As(err, &fe) {
 		t.Fatalf("got %v, want ForbiddenError", err)
@@ -234,7 +233,7 @@ func TestWSO2CloudRequestService_InternalCallersOnly(t *testing.T) {
 func TestWSO2CloudRequestService_CreateNeedsAPerson(t *testing.T) {
 	svc := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, nil, testWCRCSMClient)
 	ctx := auth.WithIdentity(context.Background(), auth.Identity{Validated: true, ClientID: "m2m"})
-	_, err := svc.Create(ctx, domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "u1", TargetLabel: "a@b.c"})
+	_, err := svc.Create(ctx, domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "u1"})
 	var ue *apierror.UnauthorizedError
 	if !errors.As(err, &ue) {
 		t.Fatalf("got %v, want UnauthorizedError", err)
@@ -435,7 +434,7 @@ func int64p(v int64) *int64 { return &v }
 // wcrRaise is a complete AI credit limit request, changed by change.
 func wcrRaise(change func(*domain.CreateWSO2CloudRequestRequest)) domain.CreateWSO2CloudRequestRequest {
 	r := domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "o1", TargetLabel: "acme",
+		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "o1",
 		Reason: strp("https://example.com/T-1 PoC"), Region: strp("us"),
 		CreditLimit: int64p(40000), CreditLimitExpiresOn: strp(time.Now().UTC().AddDate(0, 1, 0).Format(time.DateOnly)),
 	}
