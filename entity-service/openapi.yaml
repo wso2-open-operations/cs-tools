@@ -35987,7 +35987,7 @@ components:
       type: object
       required: [periodStart, periodEnd, generatedOn, bucket, products, totals, trend, byProduct, wocAgeing, blockedCases, breachedOpen]
       properties:
-        periodStart: {type: string, format: date-time, description: Start of the period (Asia/Kolkata, inclusive).}
+        periodStart: {type: string, format: date-time, description: "Start of the period (Asia/Kolkata, inclusive)."}
         periodEnd: {type: string, format: date-time, description: End of the period (exclusive).}
         generatedOn: {type: string, format: date-time}
         bucket: {type: string, enum: [week, month]}
