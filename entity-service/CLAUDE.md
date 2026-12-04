@@ -19,7 +19,7 @@ Handler → Service → Repository → PostgreSQL (pgx/v5)
 
 All wiring happens explicitly in `internal/server/routes.go` (no DI framework). The full dependency graph is built there: `NewRepository(db) → NewService(repo) → NewHandler(svc)`, then registered on a `net/http.ServeMux`.
 
-Middleware chain wraps the mux: **CorrelationID → Recovery → Logger → UserIDToken → auth.Middleware → Timeout** (10 s per request; `auth.Middleware` was missing from this list before — see "Token validation and caller-scoped access" below for what it does).
+Middleware chain wraps the mux: **CorrelationID → Recovery → Logger → UserIDToken → auth.Middleware → Timeout** (`REQUEST_TIMEOUT`, default 60 s per request; `auth.Middleware` was missing from this list before — see "Token validation and caller-scoped access" below for what it does).
 
 `CorrelationID` reads the `X-CSM-Correlation-ID` request header forwarded by the portal BFF, or generates a UUID v4 if absent. The ID is stored in the request context and echoed in the response header. All access log lines and panic logs include the correlation ID for end-to-end request tracing.
 
@@ -65,6 +65,17 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `SALES_ENTITY_CLIENT_ID` | no* | — | Choreo connection client id |
 | `SALES_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection client secret |
 | `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service` |
+| `GIT_INTERNALS_ENABLED` | no | `false` | Must be `"true"` to register the git-internals routes (`POST /cases/{id}/product-work-items`, internal only). Also needs a pool and `ENGINEERING_ENTITY_BASE_URL`. Off means the routes are **not registered at all** |
+| `GIT_INTERNALS_BOT_LOGINS` | no | — | Comma-separated GitHub logins of the portal's own accounts. A comment they post on a linked product discussion never counts as its first response (comments only; their issue and board events are applied). Echoes of portal comments are also recognised through `github_command`, so the list is a second guard; **set it to the bot account(s) the engineering entity writes as** (startup logs a WARN while it is empty and git internals is active). `github-project-automation[bot]` is never ignored even if listed. Entries with spaces or `<>"'@/\` refuse to start |
+| `GIT_INTERNALS_WEBHOOK_HOOKS` | no | — | Comma-separated `org/hookId` pairs (for example `wso2-enterprise/123456789`) of the GitHub organisation webhooks whose failed deliveries `POST /product-work-items/webhook-redeliveries` asks GitHub to deliver again. Empty = not configured (that route answers `{"skipped":"not_configured"}`). Blank entries are ignored; an entry with no slash, a non-numeric or non-positive id, an empty org, or characters outside `[A-Za-z0-9._-]` in the org refuses to start when `GIT_INTERNALS_ENABLED=true`; with it off the value is ignored (startup WARN) |
+| `GIT_INTERNALS_COMMAND_INTERVAL` | no | `10s` | How often the git-internals write-back worker delivers queued portal actions (comment, move to WOW, close) to GitHub. Runs only where the git-internals routes are registered |
+| `GIT_INTERNALS_CONTENT_CACHE_TTL` | no | `15m` | How long `GET /product-work-items/{id}/content` keeps a discussion's live GitHub content (issue body, comments) in memory, per process. `0` turns the cache off (every read goes to GitHub, no stale fallback). Negative or unparseable gives the default with a startup WARN. Delivery and webhooks evict an entry early through `github_issue_link.content_changed_on` |
+| `GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL` | no | `30s` | How long the product-lead dashboard reads (`GET /product-work-items/lead-dashboard` and its `/timeseries` and `/items`) reuse the product discussion rows, mappings, SLA policies and status map they loaded, per process. `0` turns the cache off. Negative or unparseable gives the default with a startup WARN. The SLA standing is computed per request and never cached; `POST /product-work-items/sla-snapshots` never reads the cache |
+| `ENGINEERING_ENTITY_BASE_URL` | no* | — | WSO2 engineering entity service base URL. *Required when the gate is on or any `ENGINEERING_ENTITY_*` var is set |
+| `ENGINEERING_ENTITY_TOKEN_URL` | no* | — | OAuth2 token endpoint. Token URL, client id and client secret are all-or-none; with none set the client sends no `Authorization` header (local use) and startup logs a WARN |
+| `ENGINEERING_ENTITY_CLIENT_ID` | no* | — | OAuth2 client id |
+| `ENGINEERING_ENTITY_CLIENT_SECRET` | no* | — | OAuth2 client secret. Secret |
+| `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes |
 | `ATTACHMENT_MAX_MB` | no | 10 | Largest uploaded file, in megabytes (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
 | `INLINE_IMAGES_TOTAL_MAX_MB` | no | 1 | Total size of all images in ONE comment or description, in megabytes (at most 5 images, `service.MaxInlineImagesPerContent`); one image can be at most that big too, there is no separate per-image setting. Same fallback rule, hard ceiling 25 MB; the older `INLINE_IMAGES_TOTAL_MAX_BYTES` still works |
 | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` | no | `false` | Must be `"true"` for `POST /users/me/memberships/register` to be registered at all (see "Membership registration" below). Off = the route 404s and nothing on that path can write to Salesforce |
@@ -79,7 +90,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `CSM_ACP_REOPEN_TEST_PROJECT_SF_ID` | no | — | When set, the reopen check acts on this one Salesforce project only (15- or 18-character id). For staging tests |
 | `ACP_INTERNAL_EMAIL_DOMAINS` | no | `@wso2.com` | Comma-separated domains the "Back to Open state" notice may go to. Each must start with `@` (it is matched as a suffix, so `wso2.com` would admit `someone@notwso2.com`); `Validate` refuses anything else. Add a domain here, not in code, when internal addresses move to another one |
 | `ACP_REACTIVATION_POLL_INTERVAL` | no | `5s` | How often `ProjectReactivationDrainer` looks for queued "Back to Open state" notices. Its own setting, so tuning `INCIDENT_REPORT_POLL_INTERVAL` never changes it |
-| `CSM_AUDIT_LOG_ENABLED` | no | `false` | Registers `POST /audit-log/maintenance`, the audit log's upkeep (see "Audit log maintenance" below). Off = the route is not registered and answers 404, and nothing runs. Parsed as a boolean; an unparseable value keeps it off, with a warning. Turn it on only once migration `0295` is applied and the database role has `EXECUTE` on the audit functions, then turn on csm-scheduled-tasks' `AUDIT_LOG_MAINTENANCE_ENABLED` |
+| `CSM_AUDIT_LOG_ENABLED` | no | `false` | Registers `POST /audit-log/maintenance`, the audit log's upkeep, and the CSM portal's audit log screen API (`/audit-log/search`, `/audit-log/tables...`); see "Audit log maintenance" below. Off = the routes are not registered and answer 404, and nothing runs. Parsed as a boolean; an unparseable value keeps it off, with a warning. Turn it on only once migration `0295` is applied and the database role has `EXECUTE` on the audit functions, then turn on csm-scheduled-tasks' `AUDIT_LOG_MAINTENANCE_ENABLED` |
 | `CSM_AUDIT_LOG_MONTHS_AHEAD` | no | `3` | Months past the current one that get an audit log partition when `POST /audit-log/maintenance` runs (see "Audit log maintenance" below). Must be 2 to 24: below 2 the log's own health check reports a problem every day. Any other value falls back to 3, with a warning naming it |
 | `CSM_AUDIT_LOG_RETENTION_MONTHS` | no | `18` | How long audit rows are kept. Each weekly `POST /audit-log/maintenance` run deletes (detaches and drops) the monthly partitions that ended at least this many months ago; nothing is archived. Must be 12 to 120: the floor stops a typo from deleting recent history. Any other value falls back to 18, with a warning naming it |
 | `SALESFORCE_INGEST_RETRY_INTERVAL` | no | `5m` | How often the Salesforce ingest retry worker re-runs memberships whose DATABASE step FAILED because their project or account was not in CSM yet, and how old such a failure must be before it is re-run (see "Salesforce ingest ledger and the delayed-retry job" below). `0` disables the job, and so does an unparseable or negative value (logged as a warning; it fails closed rather than falling back to `5m`). Only runs when `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=true` |
@@ -99,22 +110,17 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS` | no | — | Comma-separated `"group"` UUIDs an incident may be created in although they support no service (e.g. the security operations group). Trimmed, empty entries ignored; a non-UUID entry refuses to start. Joins the incident-assignable set (create check + `supportGroupsOnly` picker); never case-alert route options. See "Incident assignment group on create" |
 | `SERVICE_REQUEST_DEFAULT_SEVERITY` | no | `S4` | Internal severity (`S1`..`S4`, case-insensitive) a service request gets when created without one; unset = `S4`; any other value (`S0` included) refuses to start. Internal-only field (customers neither set nor see it), Postgres only, never sent to the backing data source, no SLA or event effect. A customer's or customer-portal-routed caller's explicit severity on create is dropped, on update it is a 403. Set via `PATCH /cases/{id}` `{severity}` by internal users and integration clients only; a case moved to a service request keeps it (`S0` is stored as `S1` with a `SEVERITY_DOWNGRADED` entry in the response's `warnings`; none becomes `S4`) |
 | `INCIDENT_DEFAULT_SERVICE_ID` | no | — | UUID of the service whose support group a new incident gets when no `assignmentGroupId` is sent and its own service has no support group (logged WARN each time). Unset / missing / groupless: such incidents are created unassigned (logged ERROR). A non-UUID refuses to start; checked at startup, log only. See "Incident assignment group on create" |
-| `ALERTING_VERSION` | no | `v1` | The SRE alert pipeline: `v1` off (the v1 alert services only); `hybrid` stores and decides every alert and records the decision (SHADOWED), raising nothing; `v2` raises incidents. `hybrid` and `v2` need the database, `INCIDENT_DEFAULT_SERVICE_ID`, `EVENT_HUB_BROKER`, `EVENT_HUB_CONNECTION_STRING` and at least one cloud below; `v2` also `ALERT_PROCESSOR_CALLER_ID`. Any other value refuses to start. See "SRE alert pipeline (v2)". Under `v1` with alert queues configured, startup logs `alert pipeline off`: the queues are not read and nothing reaches `ALERT_EVENT_HUB_TOPIC` |
+| `ALERTING_VERSION` | no | `v1` | The SRE alert pipeline: `v1` off (the v1 alert services only); `hybrid` stores and decides every alert and logs the decision ("alert shadowed"), raising nothing; `v2` raises incidents. `hybrid` and `v2` need the database, `INCIDENT_DEFAULT_SERVICE_ID` and at least one cloud below (no Event Hub: the consumer calls the processor directly); `v2` also `ALERT_PROCESSOR_CALLER_ID`. Any other value refuses to start. See "SRE alert pipeline (v2)". Under `v1` with alert queues configured, startup logs `alert pipeline off`: the queues are not read |
 | `ALERT_SERVICEBUS_CONNECTION_STRING` | no | none | A shared access policy's connection string (Listen) for the Azure gateway's Service Bus namespace; never logged. Unset leaves Azure out |
 | `ALERT_SERVICEBUS_PRIORITY_QUEUES` / `ALERT_SERVICEBUS_STANDARD_QUEUES` | with Service Bus | none | Comma-separated queue names per tier; at least one each, no name twice (names ignore case) |
 | `ALERT_SQS_PRIORITY_QUEUE_URLS` / `ALERT_SQS_STANDARD_QUEUE_URLS` | with SQS | none | Comma-separated SQS standard queue URLs per tier; at least one each, all in one region. None leaves AWS out |
 | `ALERT_SQS_REGION` | no | from the first URL | The queues' region, for URLs that name none (a local stand-in) |
 | `ALERT_SQS_ACCESS_KEY_ID` / `ALERT_SQS_SECRET_ACCESS_KEY` | no | default chain | An IAM user's keys, set together, with `sqs:ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility`, and `SendMessage` on the dead-letter queue |
-| `ALERT_SQS_DEAD_LETTER_QUEUE_URL` | no | none | Where a message that can never be stored goes, with its reason; unset leaves it to the queue's redrive policy |
-| `ALERT_CONSUMER_CONCURRENCY` | no | `8` | Queue messages stored at once (1-64) |
-| `ALERT_EVENT_HUB_TOPIC` | no | `alert-events` | The Event Hub `alert.created` goes over; must differ from every other topic setting (csm-notification-service dead-letters unknown types) |
-| `ALERT_PROCESSOR_CONSUMER_GROUP` | no | `entity-service-alert-processor` | The processor's consumer group on it |
-| `ALERT_SWEEP_INTERVAL` | no | `1m` | How often the sweep publishes alerts the consumer could not (unpublished for over a minute), retries that are due and alerts published but undecided for 5 minutes; it also runs at start |
+| `ALERT_SQS_DEAD_LETTER_QUEUE_URL` | with SQS | none | Where a message that cannot be read or stored goes, with its reason; nothing else keeps such a message, so SQS queues refuse to start without it. Not one of the alert queues |
+| `ALERT_CONSUMER_CONCURRENCY` | no | `8` | Queue messages stored and decided at once (1-64); twice this must stay below `DB_POOL_MAX_CONNS` |
 | `ALERT_PROCESSOR_CALLER_ID` | v2 | none | The `"user"` UUID alert-born incidents are raised by (alert-core's `CALLER_ID`) |
-| `ALERT_PROCESSOR_CONCURRENCY` | no | `4` | `alert.created` consumers per replica (1-16). `ALERT_CONSUMER_CONCURRENCY` + 2 (the sweep) + twice this must stay below `DB_POOL_MAX_CONNS` |
-| `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `24h` | How old an open incident may be and still take new alerts of its fingerprint; `0` is no limit |
+| `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `10m` | One incident per fingerprint for this window: an open incident created within it takes new alerts of its fingerprint; after it a firing alert raises a new incident; a resolving alert reaches the open incident whatever its age; `0` is no limit |
 | `ALERT_RELATED_INCIDENT_WINDOW` | no | `2m` | How long after an incident of a fingerprint is resolved (or closed) a firing alert of it opens a new incident linked to it as its parent; it pages like any other. `0` links nothing; at most 7 days; a value that does not parse keeps the default |
-| `ALERT_WORK_NOTE_ROLLUP_INTERVAL` | no | `5m` | The least time between two work notes repeat alerts add to one open incident; the alerts in between are summed up in the next note. `0` writes a note for every alert; at most 24h; a value that does not parse keeps the default |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
 | `CR_STRICT_VISIBILITY_FROM` | no | — | RFC 3339 instant **with a zone**: change requests created at or after it are visible to a customer only when designated to them; earlier ones are "legacy" and keep today's visibility. Unset/empty = no cutover, every change request is legacy (the safe default and the rollback; a WARN is logged at startup). An unparsable value refuses to start. Set once per environment at release and never move it — see "Customer visibility and the cutover" |
 | `MIGRATION_CASE_REPORT_HOLD_TAG` | no | `s_mig_hold` | Tag (ignoring case) for the weekly migration scan's "customer requested to hold" table |
@@ -209,12 +215,13 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 
 ### What is logged
 
-- **Updates and deletes only.** Every audit trigger is `AFTER UPDATE OR DELETE`, `audit_config` included. An update logs each changed field (old and new value); a delete logs every non-NULL column.
+- **Updates and deletes only.** Every audit trigger is `AFTER UPDATE OR DELETE`, `audit_config` included. An update logs each changed field (old and new value). A delete logs one row per record (migration `0307`): `field_name` is `__row__` and `old_value` holds the whole old row as a JSON object, so the record can still be read after it is gone. NULL, excluded and `updated_on` / `updated_by` columns are left out of it, a masked column reads `[hidden]`, and a value over 8192 bytes reads `[value too large]`, each column on its own so one large field does not hide the rest.
 - **`updated_on` and `updated_by` are never logged**, on any table. `audit_log_row_change` always leaves them out: each log row already has the actor and the time, and jobs that rewrite them on every run (the Salesforce ingest) would only add noise. An update that changes only those two logs nothing.
 - **Who added or changed a row is the row's own columns** (`created_by`, `created_on`, `updated_by`, `updated_on`), not the log. An audited table must carry them or an equivalent: `work_item`'s cover the 14 type tables that share its id, `case_attachment` has `uploaded_by`, `plg_note_revision` has `edited_by` / `edited_on`.
 - **Adding the columns to a table that lacks them** goes in a migration of its own, as `0304` did: nullable, `created_on DEFAULT now()`, `created_by DEFAULT audit_actor()`, and a `BEFORE UPDATE` trigger `csm_stamp_update` (`audit_stamp_update()`) that sets `updated_on` / `updated_by`. It is an ordinary trigger, so it does not fire under `session_replication_role = replica`; the audit trigger does.
 - **`created_by` is mandatory on `role`, `team`, `team_member`, `"user"` and `user_role`** (`0305`): `NOT NULL` with `DEFAULT audit_actor()`, so an insert that leaves it out is stamped instead of failing. A table that still holds a NULL stops the migration, naming the table and the row count.
 - **Who is the actor.** The trigger reads `app.audit_actor`, then `app.viewer_email`, then the database role. `repository.WithSystemIdentity` clears the viewer, so it keeps the person in `SearchScope.AuditActor`, and `queueIdentity` / `setCallerIdentity` set `app.audit_actor` with `app.viewer_email`. `ResolveScope` fills `AuditActor` for staff on any portal and for an `M2M_CLIENT_IDS` service that forwards a user token. A job with no request has no person, so its rows name the database role.
+- **A failing log insert does not fail the business write** (migration `0306`, which replaces the function `0295` installed; `0295` is not edited because prod had already applied it). `audit_log_row_change` runs its work in a block with an `EXCEPTION WHEN OTHERS` handler (a subtransaction per audited row change), so an error while logging (disk full, a damaged log table, a fault in the function) becomes one WARNING per row change, `audit: could not log UPDATE on public.user record <record id> columns [first_name, last_name]: <error> (SQLSTATE <code>)`, and the update or delete goes through. It names the table, the record (the audit key) and every column that was to be logged, never a value; it carries no actor, as an email is personal data. If working those out fails too, they read `(unknown)`. That change's log rows are all skipped, never half written. The cost is silent gaps in the history, so alert on that WARNING in the database log, on disk space and on `audit_partition_health()`. Measured on 10,000 audited updates, the handler adds no visible time. A transaction that logs more than 64 row changes holds more than 64 subtransaction ids; PostgreSQL then slows other sessions' snapshots until it ends (not measured here), so keep bulk jobs to short transactions. A missed month is not such an error: its rows go to the catch-all partition.
 - The `INSERT` branch in `audit_log_row_change` and `'INSERT'` in the action check are unused but kept: a database with older INSERT triggers keeps working while it is converted.
 
 ### Tables that are audited
@@ -236,10 +243,21 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
 
 - **Off unless `CSM_AUDIT_LOG_ENABLED=true`** (default false): the route is not registered and answers 404. Turning it on does not audit any table.
 - **Steps, in order:** create the coming partitions (`CSM_AUDIT_LOG_MONTHS_AHEAD`, default 3), reconcile triggers, delete expired partitions, delete expired catch-all rows, check health. Every step runs even if an earlier one fails. The SQL functions take an advisory lock, so a repeated or concurrent call is harmless.
-- **200 means the request was handled, not that all is well.** The body lists `partitionsDeleted`, `defaultRowsDeleted`, `healthProblems`, `repairedTriggers` (were missing or disabled, so the history had a gap), `unresolvedTriggers` (need a person) and `stepErrors` (a step that could not run, with no database detail; the full error is in this service's log). The scheduled task turns any problem into a failure and mails it. A 500 means only that the request was cancelled.
+- **200 means the request was handled, not that all is well.** The body lists `partitionsDeleted`, `defaultRowsDeleted`, `healthProblems`, `repairedTriggers` (were missing, disabled or different from their registration, so the history had a gap), `unresolvedTriggers` (need a person) and `stepErrors` (a step that could not run, with no database detail; the full error is in this service's log). The scheduled task turns any problem into a failure and mails it. A 500 means only that the request was cancelled.
 - **Reconcile runs twice**, with repair on and then off. What the second call still lists is unresolved. A table that cannot be repaired logs a WARNING and does not stop the others.
 - **Locks are bounded.** The partition functions and a repairing `audit_reconcile` set a 2s `lock_timeout` first, so it covers the wait for the advisory lock too. A timeout is a step error, and the next weekly run tries again.
-- **Health** (`audit_partition_health(p_months_ahead)`) reports rows in the catch-all partition and any of the next `CSM_AUDIT_LOG_MONTHS_AHEAD` months with no monthly partition, checked month by month, so a missed month is reported on the next run. Data past retention is not reported: a failed deletion is already a step error, and a second alert would cost more than the storage it protects. `SELECT count(*) FROM audit_partition_health()` (2 months ahead) works for a monitoring role even if the scheduled task is down.
+- **Health** (`audit_partition_health(p_months_ahead)`) reports rows in the catch-all partition, and the current month and any of the next `CSM_AUDIT_LOG_MONTHS_AHEAD` months with no monthly partition, checked month by month, so a missed month is reported on the next run. Data past retention is not reported: a failed deletion is already a step error, and a second alert would cost more than the storage it protects. `SELECT count(*) FROM audit_partition_health()` (2 months ahead) works for a monitoring role even if the scheduled task is down.
+
+### The admin screen (CSM portal)
+
+Migration `0318` adds three `SECURITY DEFINER` readers, so the application role reads the log without any privilege on the tables: `audit_log_search` (one page, newest first, keyset cursor, a window of at most 366 days, 30 by default, so Postgres skips the partitions outside it), `audit_table_overview` (every table of the schema as `AUDITED`, `NOT_AUDITED` or `UNREGISTERED`) and `audit_table_columns`. Code: `service/audit_log_admin_service.go`, `repository/audit_log_admin_repo.go`, `handler/audit_log_admin_handler.go`; routes behind `CSM_AUDIT_LOG_ENABLED`.
+
+- **`audit_table_columns` marks only the primary key's key columns** (`0319`), not columns that ride along in its `INCLUDE` list, the same as `register_audit` chooses its default key.
+- **Only csm-portal-backend, for a signed-in internal person**, as for the de-escalators: whether they are an admin is that backend's own check, not a role list here. Responses carry `Cache-Control: no-store` because rows hold old and new values.
+- `POST /audit-log/search` (filters are exact matches: table, record id, field, action, actor, window), `GET /audit-log/tables`, `GET /audit-log/tables/{table}/columns`.
+- **Turning auditing on is `PUT /audit-log/tables/{table}`** with the excluded and masked columns, which calls `register_audit`: the registry row and the trigger in one transaction, from then on, never for earlier changes. The service checks the columns first (they must exist, a key cannot be excluded, masked or binary) and sets a 2 s `lock_timeout`, since `CREATE TRIGGER` blocks writers; a busy table is a 503 to retry. **A logged value cannot be taken back**, so the screen asks for exclusions before the first save.
+- **`PATCH /audit-log/tables/{table}` `{enabled, reason}`** stops auditing (a reason is required; the trigger goes, the old rows stay until retention) or starts it again with the stored settings. Repeating a change is a 204.
+- The call runs with the person as the audit actor, so the change to `audit_config` is itself logged under them.
 
 ### Retention: 18 months, set in configuration
 
@@ -252,7 +270,7 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
 
 ### Operating it
 
-- **Grants.** The application role needs `EXECUTE` on `audit_create_partitions(int)`, `audit_partition_health(int)`, `audit_reconcile(boolean)`, `audit_delete_expired_partitions(int, text)` and `audit_delete_expired_default_rows(int, text)`, and nothing on the audit tables. The functions are `SECURITY DEFINER` and revoked from `PUBLIC`. The role must not own the audit tables, or it could drop the trigger or insert rows. Without the grants the daily run fails and mails every day. Re-running `0295` drops a function whose name or signature changed, and its grant goes with it.
+- **Grants.** The application role needs `EXECUTE` on `audit_create_partitions(int)`, `audit_partition_health(int)`, `audit_reconcile(boolean)`, `audit_delete_expired_partitions(int, text)` and `audit_delete_expired_default_rows(int, text)`, and nothing on the audit tables. The admin screen (below) also needs `EXECUTE` on `register_audit(text, text, text[], text[], text[])`, `unregister_audit(text, text, text)`, `audit_log_search(text, text, text, text, text, timestamptz, timestamptz, timestamptz, uuid, int)`, `audit_table_overview()` and `audit_table_columns(text)`. The functions are `SECURITY DEFINER` and revoked from `PUBLIC`, as is the trigger function `audit_log_row_change()` (a trigger needs no grant to run). The role must not own the audit tables, or it could drop the trigger or insert rows. Without the grants the daily run fails and mails every day. Re-running `0295` drops a function whose name or signature changed, and its grant goes with it.
 - **Who may read the log.** It holds old and new field values, so `0295` revokes everything on `csm_audit_log` and `audit_config` from `PUBLIC` and grants `SELECT` on `csm_audit_log` only to the login-less role `csm_audit_reader`. It creates that role only when the migration role has `CREATEROLE`; otherwise it prints a notice and nobody but the owner can read. In prod a DBA runs this, adding only named people, never the application role or `PUBLIC`:
 
   ```sql
@@ -269,7 +287,7 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
   SELECT member::regrole FROM pg_auth_members WHERE roleid = 'csm_audit_reader'::regrole;
   ```
 
-- **A database that applied an older `0295`** keeps the old functions and INSERT-firing triggers, because an applied migration does not re-run. To convert it: re-run the edited `0295` (safe to repeat), rebuild the other tables' triggers, then redo the grants above. Read the registry into an array first: a loop still reading `audit_config` fails on its own row ("being used by active queries").
+- **A database that applied an older `0295`** keeps the old functions and INSERT-firing triggers, because an applied migration does not re-run. To convert it: re-run the edited `0295` (safe to repeat), apply `0306` (the fail-open trigger) and then `0307` (a delete as one row), in the schema that holds the audit log (`make migrate` runs both for a database that is behind and skips one already recorded in `csm_migration_applied_migration`; a database that ran the dist script by hand may not have them recorded), rebuild the other tables' triggers, then redo the grants above. Read the registry into an array first: a loop still reading `audit_config` fails on its own row ("being used by active queries").
 
   ```sql
   DO $$
@@ -287,6 +305,9 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
   ```sql
   BEGIN;
   SET LOCAL lock_timeout = '5s';
+  -- Block audit writes first, so the count below stays true until COMMIT.
+  LOCK TABLE csm_audit_log IN SHARE MODE;
+  CREATE TEMP TABLE audit_rows_before ON COMMIT DROP AS SELECT count(*) AS n FROM csm_audit_log;
   ALTER TABLE csm_audit_log DETACH PARTITION csm_audit_log_default;
   ALTER TABLE csm_audit_log_default RENAME TO csm_audit_log_default_old;
   CREATE TABLE csm_audit_log_default PARTITION OF csm_audit_log DEFAULT;
@@ -300,19 +321,20 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
       FOR EACH STATEMENT EXECUTE FUNCTION audit_log_reject_change();
   INSERT INTO csm_audit_log SELECT * FROM csm_audit_log_default_old;
   -- Verify: this must return true, else ROLLBACK (everything above is undone).
-  SELECT count(*) = <rows_before> AS all_rows_moved FROM csm_audit_log;
+  SELECT count(*) = (SELECT n FROM audit_rows_before) AS all_rows_moved FROM csm_audit_log;
   DROP TABLE csm_audit_log_default_old;
   COMMIT;
   ```
 
-  Take `<rows_before>` from `SELECT count(*) FROM csm_audit_log` just before `BEGIN`. `audit_create_partitions` covers only the current and coming months, so a past month with rows in the catch-all needs its own `CREATE TABLE … PARTITION OF` as above. Rows whose month still has no partition land in the new catch-all.
+  The lock holds audit writes (and the business writes behind them) until `COMMIT`, which is why the lock timeout is short; if it times out, run it again. `audit_create_partitions` covers only the current and coming months, so a past month with rows in the catch-all needs its own `CREATE TABLE … PARTITION OF` as above. Rows whose month still has no partition land in the new catch-all.
 
 ### Rules for new code
 
-- `register_audit` refuses a key column that is also excluded or masked: the record id is built from the key columns and stored in clear. A one-column key is the plain value (`42`); a composite key is a JSON array (`["acme","prod"]`), so two keys never share an id.
+- `register_audit` refuses a key column that is also excluded or masked, or that is binary (`bytea`, which is left out of the fields but would still go into the record id): the record id is built from the key columns and stored in clear. It also refuses a column name with a comma, which the trigger's comma-separated lists would split. A key is the primary key's key columns only, not its `INCLUDE` columns. A one-column key is the plain value (`42`); a composite key is a JSON array (`["acme","prod"]`), so two keys never share an id.
 - `exclude_from_audit` on a registered table also drops its trigger, as `unregister_audit` does.
 - Every partition carries its own `csm_audit_log_no_truncate` guard, because a statement trigger on the parent does not reach them. `audit_create_partitions` adds it to each new month.
 - Everything lives in the schema the migration runs in (`current_schema()`), so the audit log works in `public` or in a `DB_SCHEMA`. The `SECURITY DEFINER` functions are installed through `DO` blocks that fill the schema into their search path and table names (`__SCHEMA__` / `__SCHEMA_LIT__`). A new function that touches the audit tables must be added the same way, never with `public` written in. Inside `format()` pass the schema as an argument (`%I`), never inside the format string. Their search path ends with `pg_temp`, so a caller's temp table cannot stand in for `audit_config`.
+- A migration that replaces an audit function (`0306`, `0307`) must run in the schema that holds the audit log: from a session whose `search_path` points elsewhere (`public` when the log is in `DB_SCHEMA`) it would install a second, unused copy, or fail with "permission denied for schema public". `0307` checks first and stops with a message naming the schema; run `SET search_path TO <schema>;` before it.
 - The new-table warning (an event trigger, needs superuser) watches that schema only.
 
 ### Tests
@@ -450,86 +472,97 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`alertIntakeTokens`), so a standard long poll on an empty queue never holds the capacity a priority message needs.
   An SQS receive has a deadline (`receiveTimeout`, the 20 s poll plus 20 s), so a stalled connection gives its tokens
   back. A held message's lock (Service Bus) or visibility (SQS) is renewed every 20 s until it is settled. An alert's
-  `received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
+  `gateway_received_on` is the gateway's `received_at` property, else when the queue accepted the message, else now: it
   survives a redelivery, so a fire whose first store failed still sorts before a resolve stored meanwhile. The `source` message
   property picks the transform in `internal/alertsource` (a copy of alert-ingestion's, kept in step until v1 is
-  retired). Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
-  the registry; it replaced `description`). Each alert becomes a row with its fingerprint; `raw_body` on the message's
-  first row is written from that raw payload, which the stored `alert` JSON leaves out. A message
-  with no source, an unknown source, a body the transform refuses or no alerts is one ERROR row and is completed. The
-  message is completed only after its rows commit **and** their `alert.created` is published (`publishThenComplete`:
-  mark the message's undecided alerts published, publish them in message order, then complete); a database outage or
-  a failed publish gives it back for redelivery, which stores nothing new and publishes again. After 3 failed
-  publishes in a row the breaker (`alertPublishBreaker`) pauses every receiver, 1 s doubling to 30 s, so an Event Hub
-  outage keeps messages in the queues instead of using up their delivery count; a success closes it. An error row
-  needs no publish and is completed at once. A failed store is retried while the message is held (0.5 s, 1 s, 2 s,
-  `alertStoreRetryDelays`), so a database blip costs no delivery; a refusal is not retried. Stored text is cleaned of
-  NUL characters and invalid UTF-8 (`storableAlert`; the fingerprint and raw body are taken as received), so one bad
-  field cannot make the database refuse a whole batch. Rows the database refuses become one `StoreRefused` error row,
-  and only if even that is refused is the message dead-lettered.
-- **Store** (`repository/alert_repo.go`, migrations 0308, 100029). The table is `sre_alert` (not `alert`: an earlier pipeline's table has that name in some environments); it is internal only (RLS); every reader and
-  writer uses the system identity. The stored message id is `<queue>/<message id>`, unique with the alert's index, so a
-  redelivery stores nothing.
-- **Sweep** (`service/alert_sweep.go`, `repository/alert_outbox_repo.go`). The alert row is the outbox
-  (`published_on`): an alert is marked and committed before its publish, no lock is held while publishing, and a
-  failed publish clears `published_on` on it and the rest of the batch. `alert.created` is keyed by fingerprint, with a
-  5 ms batch wait (`eventbus.PromptBatchTimeout`). Its payload is the transformed alert itself with its message's raw
-  body as `raw_payload`, and the envelope's `entityId` is the alert id (the topic keeps these payloads for its
-  retention). A message of N alerts sends its raw body N times. The value is encoded without HTML escaping and kept
-  within 900 KiB (`maxAlertEventBytes`, under Event Hubs' 1 MiB): a larger one has `raw_payload` cut on a character
-  boundary, the whole body staying in `raw_body`. An alert whose event cannot be built is logged and skipped, never
-  holding up the alerts after it; only a failed publish stops the batch. The sweep is the safety net
-  behind the consumer: at start and every `ALERT_SWEEP_INTERVAL` it returns to the outbox alerts published over 5
-  minutes ago that are undecided and unclaimed, then publishes, 50 at a time and priority first, alerts never
-  published and older than a minute (a crash between the commit and the publish) and alerts whose retry is due. No
-  LISTEN connection and no backpressure.
+  retired). AWS handles CloudWatch alarms only: an AWS Budgets notification is plain-text SNS and takes the
+  `SNS Message Parse Error` fallback, identified by its SNS `MessageId` (else its topic) so notifications from different
+  accounts or budgets never share an incident. Every alert a transform returns carries the request body as `raw_payload` (`model.Alert.RawPayload`, set by
+  the registry; it replaced `description`), and every alert's row keeps it, byte for byte, in `raw_body`. A message
+  with no source, an unknown source, a body the transform refuses or no alerts stores nothing and is dead-lettered
+  with the reason (`domain.AlertError*`). The worker then has the processor decide each stored alert, in message order,
+  in the same goroutine (`decideThenComplete`, `AlertDecider`): there is no Event Hub between them. The message is
+  completed only after its alerts commit **and** are decided; a crash, a database outage or a decision that keeps
+  failing leaves it to be delivered again. A decision that fails for a reason a retry can fix is retried while the
+  message is held (`alertDecideRetryDelays`: 8 attempts, 5 s doubling to 5 min, about ten minutes, its lock renewed,
+  so an outage that long uses no delivery; a shutdown ends the waits), then the message is given back. The gateway's `delivery_id` message property (its id for the request:
+  `azure-apim:<request id>` from the Azure gateway, the same request id as the message id) is stored on every alert of
+  the message, and is how a redelivery is recognised: `StoreAlerts` takes a transaction lock on it and, when the
+  delivery id already has alerts, stores nothing and returns them, so the redelivery decides them again (the processor
+  skips those already linked). It is used only as sent: one that is empty, longer than 255 characters, would be cleaned
+  (NUL, invalid UTF-8) or has a `/` gives way to the queue's own identity for the message, `<queue>/<message id>`
+  (`storeKey`; `queue-message-sha256/<hex>` when too long for the column), which its redeliveries keep too. Every queue
+  key has a `/` and no gateway key does, so the two never match. Deciding does
+  not share the store's 30 s deadline: each decision has its own 60 s timeout. After 3 messages in a row whose
+  store or decisions failed the breaker (`alertDecideBreaker`) pauses every receiver, 1 s doubling to 30 s, so a database or
+  CSM outage keeps messages in the queues instead of using up their delivery count; a message decided in full closes it. A failed store is retried while the message is held (0.5 s, 1 s, 2 s, `alertStoreRetryDelays`), so a
+  database blip costs no delivery; a refusal is not retried, and the message is dead-lettered (`StoreRefused`). Stored
+  text is cleaned of NUL characters and invalid UTF-8 (`storableAlert`; the raw body is taken as received), so one
+  bad field cannot make the database refuse a whole batch; each field is also cut to its column's length, and the
+  fields alert has no column for (`assignment_group`, `source_topic`, `source_account`) are left out.
+- **Store** (`repository/alert_repo.go`, migrations 0306, 0308, 0309, 0315, 0316, 0317, 100029). The table is `alert`; it is
+  internal only (RLS); every reader and writer uses the system identity. It holds the alert alone: `id` (a UUID the
+  table generates), its ALT `number` (from `alert_seq`), `tier` (`priority` or `standard`), the fields `source`,
+  `service`, `environment`, `metric_name`, `severity`, `category` and `alert_identifier` (the source's own id for the
+  alert, the canonical alert's `unique_identifier`; each field NULL when the source sent none, read back as empty, so
+  the fingerprint is unchanged), `raw_body`, `gateway_received_on`, `created_on`, `incident_id` and `delivery_id`.
+  0317 renamed `unique_identifier` and `received_on` to these names and dropped `description`, which the pipeline
+  never wrote. The alert API names it `alertIdentifier` and keeps `receivedOn` for `gateway_received_on`, and returns
+  `deliveryId`; the portal labels the time "Gateway received". No pipeline state is kept on the row: 0316 drops the outbox, claim, decision,
+  error-row and note columns 0315 had added, and `assignment_group`, after deleting the error rows and copying each
+  message's body onto all its alerts. It refuses to run while the old build has unfinished work there (undecided
+  alerts, or attached alerts waiting for their rolled-up note): run the old build until it is done, or
+  `SET app.alert_trim_discard_pending = 'true'` in the session to drop it knowingly.
 - **Processor** (`service/alert_processor.go`, rules in `alert_incident_rules.go`, `repository/alert_processor_repo.go`,
-  migrations 0309, 0310). `ALERT_PROCESSOR_CONCURRENCY` consumers per replica share the group. An event claims the
-  alert it names (2-minute lease) only while it is published, due and unclaimed; anything else is acknowledged and
-  skipped. The claim returns the fingerprint, tier, receive time and attempt count from the same `UPDATE`; the alert itself is
-  decided from the event's copy, not read back. An
-  event without the alert (published by an older build) is skipped unclaimed, and the sweep republishes the alert once
-  it is stale. The creation note shows `raw_payload` in place of the description, cut to 4000 characters. Under `pg_advisory_xact_lock` on the fingerprint, recorded in `sre_alert.decision`:
-  1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE`, takes
-     the alert (ATTACHED);
+  migrations 0309, 0310, 0316). Called by the consumer's worker (`Decide`) with each alert as its columns hold it.
+  Under `pg_advisory_xact_lock` on the fingerprint (computed from the alert's fields), the alert's row is locked
+  (`AlertToDecide`, which also gives its tier and `gateway_received_on`); an alert already linked to an incident (its message
+  delivered again) is skipped, so it is decided once. Then:
+  1. an open incident (NEW, IN_PROGRESS, ON_HOLD) tagged `[fp:<12>:`, within `ALERT_PROCESSOR_MAX_INCIDENT_AGE` for a
+     firing alert and at any age for a resolving one (so an incident always gets its recovery), takes
+     the alert (ATTACHED), with a work note of its own: alert-core's `BuildWorkNote` text word for word ("Duplicate
+     alert received." for a firing alert, "OK alert received." for a resolving one), through
+     `UpdateIncident{WorkNotes}` (the system actor);
   2. a resolving alert (OK, Clear) with none raises nothing (IGNORED);
-  3. so does a firing alert when a resolving alert of the fingerprint was received after it (IGNORED): the resolve was
-     decided first;
+  3. so does a firing alert when a resolving alert with the same fingerprint fields (a NULL column matching an empty
+     field) was received after it (IGNORED, `alert_identity_received_idx`): the resolve was decided first;
   4. otherwise `CreateIncident` (alert-core's request mapping, correlation id `[fp:<12>:<ms>]`, looked up first so a
-     lost create is found, not repeated). When an incident of the fingerprint was resolved or closed within
-     `ALERT_RELATED_INCIDENT_WINDOW` (`resolved_on`, set on entering RESOLVED), the new one gets it as
-     `parentIncidentId` (RELATED), like related cases; the resolved one is never reopened or changed. Else CREATED.
+     lost create is found, not repeated), with a short creation note ("New alert received.", the alert, metric and
+     source). When an incident of the fingerprint was resolved or closed within `ALERT_RELATED_INCIDENT_WINDOW`
+     (`resolved_on`, set on entering RESOLVED), the new one gets it as `parentIncidentId` (RELATED), like related
+     cases; the resolved one is never reopened or changed. Else CREATED.
 
-  `hybrid` records `WOULD_CREATE` / `WOULD_ATTACH` / `WOULD_RELATE` / `WOULD_IGNORE` (SHADOWED) and writes no notes. A
-  failure clears `published_on` and sets `next_attempt_on` (5 s doubling to 5 min); the next sweep after that
-  republishes it; the 8th attempt, an unreadable alert or a create refused as invalid is FAILED (logged at ERROR).
-  `processed_on` is `clock_timestamp()`, the decision's real end. No mute rules yet.
-- **Rolled-up work notes.** An ATTACHED alert waits (`noted_on` NULL) for a note. When the incident's last note from
-  its alerts (the creation note counts: the creating alert is recorded noted) is older than
-  `ALERT_WORK_NOTE_ROLLUP_INTERVAL`, one note sums up every waiting alert: alert-core's `BuildWorkNote` text word for
-  word for one alert ("Duplicate" / "OK"), else the counts, first and last arrival and the newest alert. It is written
-  through `UpdateIncident{WorkNotes}` (the system actor) and its alerts are marked noted in the same fingerprint-locked
-  transaction, by the decision that makes it due or, for the alerts after a burst, by the sweep
-  (`AlertProcessor.FlushWorkNotes`, every pass, 50 incidents at most). A failed write leaves them for the next sweep;
-  a note the incident refuses (gone, invalid) is dropped. The note commits in the incident service's own transaction,
-  so a crash between it and the alert transaction's commit writes it again on the next pass.
-- **Not audited.** 0308 excludes `sre_alert` from the audit log; its rows carry their own outcome.
+  The alert is linked to its incident (`incident_id`) in the same transaction; the decision itself is only logged.
+  Every alert work note links its alert id to its portal page, `<CSM_PORTAL_BASE_URL>/operations/alerts/<id>`, or
+  `/operations/alerts/<id>` when that is unset (it opens from the portal's own incident page) — except under
+  `DATA_SOURCE=postgres-servicenow-dual-write`, where the note is mirrored to ServiceNow and an unset URL leaves the
+  id as text (`RelativeAlertLinks`). Before anything else, a create of this alert that reached CSM on an earlier
+  attempt is found by the alert's own tag and linked, so it is never noted as a repeat of itself; the alerts of one
+  message share that tag, so an incident that already has an alert linked counts as another alert's (`IncidentHasAlerts`). A note that fails for a
+  reason a retry can fix rolls the attach back; a note the incident refuses (gone, invalid) is dropped and the alert
+  stays attached. `hybrid` logs `WOULD_CREATE` / `WOULD_ATTACH` / `WOULD_RELATE` / `WOULD_IGNORE` ("alert shadowed")
+  and raises, notes and links nothing. An error a retry can fix (the database or CSM unreachable) is returned to the
+  consumer, which retries and then gives the queue message back (see above); an alert that is not stored, or a create
+  refused as invalid, is logged at ERROR and not retried. No mute rules yet.
+- **Not audited.** 0315 excludes `alert` from the audit log.
 
-Tests: `alert_consumer_test.go` (publish before complete, the breaker), `alert_processor_test.go`, `alert_sweep_test.go`
-(service, fakes),
+Tests: `alert_consumer_test.go` (decide before complete, retries, redelivery, dead-lettering, the breaker),
+`alert_processor_test.go` (service, fakes),
 `internal/alertqueue/*/queue_test.go`, `internal/alertsource/...` (the ported transform tests),
 `config/alerting_test.go`, and against real Postgres (skipped without `ENTITY_TEST_DATABASE_URL`; run as a role
-without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go` (the processor and the outbox).
+without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go`.
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` (repo root; needs the base stack's `postgres` and
 `kafka` running). It builds this service, copies `csm_platform` to a throwaway `csm_alert_e2e` with the alert
 migrations, starts LocalStack SQS and the Azure Service Bus emulator (`alert-e2e.compose.yml`; the emulator and its SQL
 Edge start with `ACCEPT_EULA=Y`), runs the build as `alert-entity-service` with short windows, and runs
 `internal/server/alert_e2e_harness_test.go` (`TestServeAlertE2EHarness`, skipped unless `ALERT_E2E=1`): in `v2` E1
-every source on both clouds and tiers (raw body byte for byte, one incident each), E2 duplicates, a resolve, three
-unreadable messages and the rolled-up note, E3 the related incident window, E4 a 440-alert storm (priority p95 under
-5 s), E5 Kafka paused during intake (nothing acknowledged or dead-lettered, all decided after); then in `hybrid` E11
-(SHADOWED, no incident or note). Every check is SQL against the alert, incident and comment tables. It sends the
+every source on both clouds and tiers (raw body byte for byte, one incident each), E2 duplicates and a resolve with a
+work note each and three unreadable messages dead-lettered, E3 the related incident window, E4 a 440-alert storm
+(priority p95 under 5 s);
+then in `hybrid` E11 (stored, nothing linked, no incident or note; the script checks the logged shadow decisions).
+Every message carries a `delivery_id`, and every check is SQL against the alert, incident and comment tables or a
+look at the queues. It sends the
 samples in `internal/alertsource/testdata/samples` (one per source, `e2e-svc` replaced per message), which
 `samples_test.go` keeps valid in the ordinary test run. `ALERT_E2E_KEEP=1` leaves everything up; `alert-e2e.sh down`
 removes it. Not covered yet: a crash between commit and publish, a crash mid-decision, a database outage, two
@@ -573,6 +606,12 @@ Chat cards in the SR's SRE-team space.
   `createCaseCommentAs` (plain and dual-write), independent of
   `case.comment_added`'s recipient gate. Carries the author and the SR's tags;
   the consumer decides the devops-sm customer-comment alert.
+
+Every `sr.*` payload carries the account's SRE team as `sreTeamId`/`sreTeamName`
+(the `"group"`) and `sreTeamKey` (`team.key` of the team whose id is that group's
+id, e.g. `apollo_sre_group`): the consumer's `SRE_EVENTS_WEBHOOK` key for the
+team's SR and customer-comments Chat spaces. Deploy csm-notification-service
+before entity-service sends `sreTeamKey`: it decodes `sr.*` payloads strictly.
 
 Wired in `routes.go` only when there is an SRE topic and a publisher: the
 acknowledgement must never be posted with no card announcing the SR.
@@ -3619,7 +3658,7 @@ the Query/SecReport Analysis family) on no severity at all.
   (single-clock detail) did this from the start; `SearchActiveSLAStatuses`
   (bulk `GET /sla-status`, the CSM Portal table view) did not, so the exact
   same clock showed two different percentages in the two views. Both now
-  call the same shared `businessDayElapsedSnapshot` helper
+  call the same shared `calendarElapsedSnapshot` helper
   (`sla_engine_repo.go`) for a live business-day row and leave every other
   row (24x7, or `PAUSED`/terminal regardless of schedule) reading
   `sla_live`'s own value unchanged, since those are already correct.
@@ -13750,3 +13789,430 @@ is more likely than a default account, and a failed read moves nothing. The link
 reason, not an error, so the same PUT retries it. The Sales Entity client is optional (`SALES_ENTITY_*`): without it
 customer upgrades are a 503 and internal ones still work. The link path is built in one function
 (`salesentity.organizationLinkPath`).
+
+## Product discussions (internal GitHub issues raised from a case)
+
+Work item type `PRODUCT_DISCUSSION` (number series `PD`, migrations 0311, 0312 and 100030): an
+issue in a product team's internal repository, raised from a support case. **Thin mirror: no GitHub content is stored** (no
+issue body, no comment; the title and metadata only). Tables:
+`product_discussion` (extension), `github_issue_link` (the GitHub side, one row per GitHub-backed
+work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one active per (issue, case) pair since 0312, so an issue can affect many cases),
+`work_item_status_event` (status history, `dedupe_key` unique),
+`work_item_creation_request` (idempotency of the create endpoint).
+
+- **Internal only.** Every new table is internal-only under RLS. Product discussions copy the
+  case's `project_id`, so `work_item` has a RESTRICTIVE policy, `work_item_internal_only_types`,
+  that hides the types listed in `work_item_type_is_internal_only()` from non-internal
+  sessions; child tables follow through their own `work_item` subqueries. A later
+  internal-only type is added to that one function. `sla`, `work_item_feedback` and
+  `case_autoclosure_event` have no RLS at all: never write product-discussion rows there without
+  checking every customer-facing reader.
+- **Never set `work_item.github_*`** on a product discussion or its case: the comment trigger
+  (0206) would send the case's comments to that repository. The GitHub side lives in
+  `github_issue_link` only.
+- **GitHub assets** `GET /product-work-items/{id}/github-assets?url=` (same gate and `internalOnly`):
+  streams an image or attachment shown in a discussion. The URL must pass `ParseGitHubAssetURL`
+  (https, exact hosts and paths, `/files/` refused) and be in the discussion's content, asked of a `discussionContentSource`
+  (`ContainsAssetURL`; `routes.go` wires the live content service, so a URL is allowed when it occurs, as GitHub holds it and also in its `&amp;` form, in the issue body or a comment; content that cannot be loaded at all is 503 `github_unavailable`; owner, repository and issue number
+  come from the discussion's link, never the URL (a repo-asset of another repository is 400). 60 per minute per
+  caller, 25 MB cap (413 from Content-Length before any body; a body sent without a length that runs past the cap is
+  cut at the cap and the connection aborted, `http.ErrAbortHandler`, which `Recovery` re-raises), `nosniff`, `Cache-Control: private, no-store`.
+  Never log the `url` or a signed URL. `engineeringentity.Client.GetIssueAsset` uses a separate
+  `streamClient` with no overall Timeout (only a 30s header timeout), so a streamed body is not cut.
+- **Live content** `GET /product-work-items/{id}/content` (same gate, `internalOnly`; `service/product_discussion_content.go`):
+  CSM stores no GitHub content. The route reads the issue body and the newest 100 comments live through
+  `engineeringentity.Client.GetIssueContent` (20 s budget) and answers `{description, descriptionEditedOn, issueInfo,
+  conversation[], conversationTotal, conversationTruncated, fetchedOn, stale}`. The link must be ACTIVE (else 409
+  `link_not_active`). A comment is `origin: PORTAL` when its id is the `github_comment_id` of an ADD_COMMENT command of the item
+  (then `author` = the command's requester e-mail, `commandId` set, and the `**name** (CS) wrote:` line is removed by shape,
+  `stripPortalAttribution`, because the display name is not stored); else `GITHUB`. An in-memory cache per process (never persisted)
+  holds 500 entries, LRU, keyed by work item id, and at most 64 MiB of body text (least recently used go first; a read over 4 MiB is
+  served but never cached, so it has no stale copy). An entry is served while younger than `GIT_INTERNALS_CONTENT_CACHE_TTL`
+  (app monotonic clock) and read after the link's `content_changed_on`: both compared on the database's clock, the entry carrying the
+  `clock_timestamp()` returned with the link read that preceded its upstream call (also its `fetchedOn`); a stamp is `NOW()`, the start of
+  the stamping transaction, so stamping transactions must start after the GitHub change. The link is read on every request, so a webhook
+  or delivered portal command on any replica evicts it. One upstream call per id at a time (also with TTL 0, which stores nothing); a
+  request whose stamp is newer than the running call shares one follow-up call; a panic in the call is an error for its waiters. When
+  GitHub fails and an entry younger than 24 hours exists it is served with `stale: true` (older entries are removed); with none the
+  answer is 503 `github_unavailable`, with `Retry-After` (1..3600 s) only on a rate limit; a read over the client's 8 MB limit is that
+  503 too, with a WARN "content larger than the read limit"; only GitHub's own 404 (the engineering entity's 404 with `X-GitHub-Status: 404`) drops the entry and answers 404 `github_issue_not_found`, any other 404 (unknown organisation or token, a missing route) is an upstream failure.
+  Page views must not multiply GitHub calls, so a failed read is remembered in memory per id (at most 1000, LRU) for 15 s, or for the upstream Retry-After (1..300 s) on a rate limit, and further requests in that time get the stale entry or the same 503 (with the seconds left) without an upstream call, and a rate limit also pauses every id's reads until its Retry-After has passed. At most 8 upstream reads run at once per process: a request that would start a ninth waits up to 2 s for a slot, then gets the stale entry or 503 `github_unavailable` with `Retry-After: 2`; the asset route applies its per-user limit before any content read. The constants are in one block in `product_discussion_content.go`.
+  The cache keeps the bodies as GitHub sent them (the asset check needs the originals, and matches a URL only as a whole: followed by
+  end of text, white space or one of `) ] > < " ' \``); bodies are never logged.
+- `product_repo_mapping.board_project_number` / `is_internal` say which board tracks a
+  product's issues and whether its repository is internal; rows are maintained by hand.
+- **Create endpoint** `POST /cases/{id}/product-work-items` (`GIT_INTERNALS_ENABLED=true`, an
+  `ENGINEERING_ENTITY_*` base URL and a Postgres pool, else not registered; `internalOnly`). Files
+  the issue through `internal/engineeringentity` (Choreo OAuth2 client credentials; no token
+  settings = no `Authorization` header, for a local engineering entity) in the repository mapped
+  to the case's product, then registers the product discussion, link and case link in one
+  transaction. `Type/Patch` registers no work item (kind `UNTRACKED_PATCH`). After that commit
+  the `patch` case tag (patch only) and the creation work note ("Product discussion opened: <PD number> - <portal link>",
+  link from `CSM_PORTAL_BASE_URL` and left out when it is unset; "GitHub issue filed: <url>" for an untracked patch) are written through
+  the case service (`AddCaseTagAs`, `CreateCaseCommentAs`), so its follow-ups run as for any
+  note (comment event, ServiceNow mirror in dual-write); the request stays GITHUB_CREATED until
+  both succeed, and a retry redoes them (a duplicate note is possible only if the final
+  COMPLETED write fails after the note). Idempotent on `(case, idempotencyKey)` in
+  `work_item_creation_request`: PENDING → GITHUB_CREATED (recorded straight after the create) →
+  COMPLETED; an ambiguous failure (timeout, 5xx, 408/409/425/429, a failed GITHUB_CREATED write;
+  only 400/401/403/404/422 are definite, `engineeringentity.Error.Definite`) leaves PENDING with a
+  note and the retry searches the repository's recent `Origin/CS` issues for the earlier attempt's
+  (same title, footer lines `WSO2 case id` and `Opened by`) before creating again. A row
+  that is in flight (no note) is leased 2 minutes, an ambiguous one 60 seconds since its last write
+  (`productRequestLease`, `productAmbiguousLease`; 409 `request_in_progress` meanwhile). Only a
+  row this attempt inserted or retried after FAILED is ever marked FAILED; a refusal on an
+  inherited PENDING row keeps it PENDING. **Twins (a lost answer and a new key):** an unfinished row keeps only the kind and
+  the title (`creationSnapshot`: `{"kind","title"}`) in its `response` column, never the description or any other issue text; only the
+  reconcile's recovery reads it (to search by title). The answer replaces it at COMPLETED, an abandoned row has it removed, a claim of
+  a FAILED row puts it back. A **twin** is another row of the same case, requester (`created_by`) and `request_hash` (so the same text,
+  type, priority) created within 15 minutes of this one (`productTwinWindow`, either side; a changed request, or one 16 minutes later,
+  is a new issue). Before a PENDING row goes to GitHub (`twinsOf`): a COMPLETED twin answers it (the row is stored COMPLETED with the
+  twin's answer and `work_item_id`, `error` says `served by creation request <id>`, `created` is false); a twin another attempt runs
+  is 409 `request_in_progress` (this row is marked FAILED, or PENDING with a note when it is not its own, so its replay is not held and
+  asks again); otherwise the row runs its own flow, and the earlier-issue search is run even for a fresh key, from the EARLIEST of the
+  row and its twins minus a minute (never a later row's time). An issue recorded by a twin is not adopted: a COMPLETED twin serves the
+  row, a GITHUB_CREATED twin nobody runs is finished here under its own key (`serveHeldByTwin`; nothing is filed) and serves it.
+  One GitHub issue belongs to one row (`RecordGitHubCreated` locks the issue and refuses a second row, `ErrIssueClaimed`). A GITHUB_CREATED
+  row is claimed like a PENDING one (`CreationInFlight`: fresh and no note = a runner holds it for 2 minutes; the user's retry and the
+  reconcile cannot both run its tail), and a failed tail writes a note that frees it at once. A search that stops at `adoptionMaxPages`
+  with a full page is `Truncated`: the user's flow still creates (it can duplicate an issue beyond the limit), the reconcile keeps the row.
+  **Orphans:** the reconcile's last phase `creations` (`ProductCreationRecovery`, implemented by this service) takes unfinished rows
+  written over 10 minutes ago and created under 24 hours ago, 20 per call: an issue found is registered through `finishCreation`
+  (the create path's own tail) or the row is served by its twin; a complete search that finds none marks the row FAILED and drops its
+  snapshot (`AbandonCreation`); a truncated or failed search (5xx, 429, timeout) leaves it for the next run (counted in `failed`); a
+  definite error (case or mapping gone, issue linked elsewhere, no stored title) abandons it at once with the reason in `error` (there
+  is no attempt counter column); it never creates. A recovered
+  row has only a title, so its priority, labels and public issue URL come from the issue itself. Counters
+  `creationsRecovered` (a row served by its twin counts), `creationsAbandoned`. Footer and labels are in
+  `service/product_discussion_github_body.go` (the footer is parsed by workflows in the product
+  repositories: keep its seven lines; O19 labels `Type/Patch` only, `Affected/Onboarding`).
+  Labels and body match the CSM backend's engineering path byte for byte (priority labels
+  `Priority/Immediate(P0)`..`Priority/Low(P3)`; `Type/Feature` gets no priority label; body
+  sections Reproducing Steps, Business Use Case, Priority Justification (P0-P2), Hotfix,
+  Related Internal / Git Issue(s); fields of the other type ignored): both modules' tests read
+  `internal/service/testdata/github_issue_parity.json`, so change both together. A Feature
+  Request is a tracked discussion with no priority (no clock). `productDiscussionPriority`
+  takes a `(Pn)` in the label before any name (`Priority/Medium(P2)` is P2).
+- **Internal-only types on the case routes.** `repository.InternalOnlyWorkItemTypes` (a denylist,
+  kept in step with `work_item_type_is_internal_only()`; an integration test compares them) is
+  refused with the route's normal 404 on `PATCH /cases/{id}`, `POST /cases/{id}/comments`,
+  `POST /cases/{id}/comments/search`, `POST /cases/{id}/tags`, `DELETE /cases/{id}/tags/{tagId}`,
+  `GET /cases/{id}/escalations`, `POST /cases/{id}/escalations`, `POST /cases/{id}/activities/search`,
+  `GET|POST /cases/{id}/feedback`, `POST /cases/{id}/github-issues`, `POST /cases/{id}/tasks[/search]` and
+  `POST /cases/{id}/sla/recalculate`; `GET /cases/{id}` is not wrapped, `GetCaseByID` answers only case-like types
+  (`guardCaseID` / `refuseInternalOnlyWorkItem` in `internal/server`, one lookup per request).
+  The guard is wired **only when git internals is active** (`GIT_INTERNALS_ENABLED`, base URL, a
+  pool, not the ServiceNow data source): with the flag off these routes are not wrapped. It
+  **fails open**: a database error in the lookup logs a WARN with the work item id and passes the
+  request on to the route. The other id-addressed case routes already refuse a product discussion by
+  their own SQL (case-like type filter or a join to `"case"`). `POST /attachments/search`
+  for a case (`SearchCaseAttachments`) and the stored-attachment parent lookup.
+- **Inbound webhook branch** (`service/product_discussion_webhook.go`, `repository/product_discussion_sync_repo.go`,
+  wired by `server/github_delivery_wiring.go`). `POST /github/deliveries` is registered when the customer
+  sync is on **or** git internals is active (`newGithubDeliveryService`; the service-request routes still need
+  the customer sync). With git internals off nothing is wrapped: the route and the code are as before.
+  With it on, `productDiscussionFrontDoor` offers each `issues` / `issue_comment` / `projects_v2_item` delivery to
+  `ProductDiscussionDeliveries` first (the handler passes the body as `Delivery.Raw`; a richer struct is decoded
+  from it). A delivery is the branch's when its issue (owner/repository/number, case-insensitive) or its board
+  item's `content_node_id` has a `github_issue_link`; otherwise it goes to the customer path unchanged (and is
+  skipped when that sync is off). Only a delivery that will write is claimed (`ClaimDelivery`; released on
+  failure, so GitHub's retry runs; ignored ones leave no claim). Each delivery is one transaction under the
+  system identity. Per event: `issues` opened/edited/labeled/unlabeled/closed/reopened apply the whole issue
+  (subject cut to 255, `labels`, state, reason, closed date, priority and category from the labels), skipped as
+  stale when older than `github_updated_on`; closed/reopened also write a status event (`CLOSED` / `REOPENED`,
+  keyed by the delivery id); the body is **not** stored (an `edited` delivery sets `github_issue_link.content_changed_on`, in the snapshot's transaction); `deleted` -> link `DELETED`;
+  `transferred` -> link `TRANSFERRED` + WARN (no fixture of the payload, so no re-pointing). A non-ACTIVE link
+  ignores later events. `issue_comment` created/edited/deleted store **nothing**: in one transaction (the delivery claim, the link lock) every
+  action sets `content_changed_on` (a bot sender's comment is skipped as before and counts for nothing, but still stamps it; a bot's `created` one is also adopted when it echoes a command), and a `created` comment that
+  is a **qualifying reply** sets `first_response_on = LEAST(existing, comment created_at)` (and `first_response_by`, the comment's
+  login) and, when that moved it, runs the recalculate follow-up. Qualifying = neither sender nor author is a bot login and the
+  comment is not a **portal echo**: a `github_command` of the work item already carries its id (`github_comment_id`), or its body
+  equals a PENDING/FAILED ADD_COMMENT command's `payload->>'body'` (line endings compared as LF; the oldest wins and is marked
+  DELIVERED with the id: `AdoptPendingPortalCommand`). edited/deleted never move `first_response_on` (a deleted reply still counts).
+  A database error while looking the link up is returned (500, a failed delivery), no longer "not linked". `projects_v2_item` edited with `field_name == "Status"` is applied only when
+  `changes.field_value.project_number` (the payload carries it) is the `board_project_number` of a
+  `product_repo_mapping` row for the link's repository (and the payload's organisation is the link's owner):
+  raw name -> the board status map, a constant in code (`repository.boardStatusMap`, `ResolveBoardStatus`; a column not in it is OTHER, and adding a column is a code change), `board_status_*` and `board_item_id` (the numeric item id)
+  on the link, and an event (source WEBHOOK, dedupe key = delivery id, `occurred_on` = the item's `updated_at`,
+  from = the link's previous board status); an older move is kept as history without moving the link. Item
+  `created` carries no project number, so it records the item only for a project node id a Status edit already
+  taught this process (in-memory cache); the Status edit records the item id anyway. `InsertStatusEvent`
+  and `ResolveBoardStatus` take a transaction for reconciliation and backfill to reuse.
+- **Issue body: not stored.** `work_item.description` stays NULL for a product discussion on every inbound path (webhook, reconcile,
+  backfill, manual link, portal create). The footer fields (`opened_by_email`, `abt_team`, `public_issue_url`) are still parsed
+  from the body in memory at manual link and backfill (`ParseProductDiscussionFooter`) or taken from the request at create, and
+  stored in `product_discussion`. `GET /product-work-items/{id}` no longer returns `description`/`issueInfo`.
+- **Read and link routes** (same gate and `internalOnly`; `service/product_discussion_service.go`, all reads under the
+  system identity, database only, no GitHub call on read). `GET /cases/{id}/product-work-items` lists the issues
+  with an active `AFFECTS` link to a case-like work item (an untracked patch has no work item, so it is not
+  listed); `GET /product-work-items/{id}` is one issue (404 for any other type) with its status events, its
+  commands (`commands[].githubCommentId` once an ADD_COMMENT is delivered) and `pendingComments` (the ADD_COMMENT commands that are PENDING,
+  FAILED or CANCELLED within 7 days, oldest first, `{commandId, body (payload text), author (requestedBy), createdOn, status}`; always an
+  array); it carries no issue body and no conversation (not stored); `POST /product-work-items/search` filters on case, GitHub state, board statuses, owner/repository,
+  `unmatched` (no active link, P-37) and `query` (PD number or title, `%`/`_` literal; digits also match the
+  issue number), newest first. `POST /cases/{id}/product-work-items/links` takes `workItemId` or
+  `owner/repository/issueNumber`: a closed case is 409 `case_closed`; a known issue is linked with source MANUAL (already linked
+  to this case: 200, nothing written; to other cases: fine, one link per case; a resolved or closed issue is 409
+  `issue_resolved`, an inactive GitHub link 409 `link_inactive`, patch labels 422); an unknown one must be in `product_repo_mapping` (any row),
+  is read once through `GetIssueDetail` (patch labels and pull requests refused) and registered in one transaction
+  through the same insert as create (priority/category from labels, opener/ABT team/public URL from the body footer
+  via `ParseProductDiscussionFooter`, last line wins; the footer email is stored in `opened_by_email` but
+  never resolved to `opened_by_user_id`, since the body is user-editable), a unique-index violation being
+  re-read, not a 500. An issue that a case's create request (PENDING or GITHUB_CREATED) already claims is
+  409 `request_in_progress` ("being registered from a case"), so a manual link cannot steal it. A new link (201)
+  writes a case work note ("Linked to product discussion <PD number> by <name>: <portal link>") and queues one GitHub comment ("Also affects WSO2 case
+  <number> (linked by <name>).", idempotency key `case-link:<linkID>`) through the write-back queue, then runs the
+  s_dip rule; both effects are best effort. `DELETE /cases/{id}/product-work-items/{workItemId}/link` sets the
+  active link inactive (404 if none, 204 otherwise; 409 `originating_link` for the CREATION link), writes a case work
+  note and runs the s_dip rule; nothing goes to GitHub, and the issue is unmatched only when no active link remains.
+  `case`/`linkSource`/`linkedOn` of a summary are the originating link (CREATION, else the earliest active); `linkedCases`
+  lists all.
+- **Reconciliation and backfill** (`service/product_discussion_reconcile.go`, `repository/product_discussion_reconcile_repo.go`;
+  same gate, `serviceOnly`: an internal service credential, a user token is refused). Both reuse the webhook branch's
+  repository functions with the sources `RECONCILE` / `BACKFILL`, work against the request's deadline less a reserve of min(15 s, a quarter of the time left at the start; a 30 s budget with the full 15 s when there is no deadline) (a
+  call always does at least one unit, then returns `nextCursor` + `more`), and stop at once on an engineering 429
+  with `retryAfterSeconds`. The cursor is opaque base64 JSON; call again with it until `more` is false.
+  - `POST /product-work-items/reconcile` `{cursor?, limit?}` (default 200, max 500 units a call; the scheduled task
+    `product_discussion_reconcile` calls it hourly). Per distinct `(owner, board_project_number)` of `product_repo_mapping` it
+    pages `items-with-content` and, for each item with an ACTIVE link (content node id, else owner/repo/number; the
+    repository must map to that board), refreshes title/labels/priority/category/state (not if the item is older than
+    what is stored: the engineering entity may serve a minute-old read) and, when the Status differs from the stored
+    raw status, reads `GetProjectStatusHistory` and records the board's changes as events (key = the timeline event
+    node id; an existing event for the same column within a minute is the same move, so a webhook's is not doubled),
+    then sets the link's board columns from the history's current status; if no recorded event ends in that column it
+    writes one stamped now with key `reconcile:<work item>:<to status>:<UTC date>`. A link on another board of a shared
+    repository keeps that board's status. ACTIVE links of the board's repositories that the listing did not show
+    (archived off the board, never on it) are refreshed with `GetIssueDetail` (only GitHub's own 404 or 410, the `X-GitHub-Status` header the engineering entity forwards, -> `INACCESSIBLE`; a 404 without it leaves the link as it is and counts in `failed`) and counted in
+    `notOnBoard`; "seen" is `last_synced_on >= run start` (the run start is read from the database clock and carried
+    in the cursor), so **a pass with nothing to change still writes `last_synced_on`**, nothing else. A CLOSED
+    unlisted link is only rechecked when last synced over 7 days before the run, an OPEN one every run. No CLOSED /
+    REOPENED events are written here (the webhook writes those). Whether `items-with-content` returns archived items is not
+    in the engineering code (it calls GitHub's REST project-items list with only `per_page`, `fields`, `after`, `q`), hence the
+    not-seen pass. A webhook board move that arrives after a reconciliation already recorded a synthetic event for the
+    same column (source `RECONCILE`, key `reconcile:...`, stamped later than the move and within 24 h) corrects that event's
+    time (and `from_status`) instead of adding a second one.
+  - **First-response phase** (third per-board phase, after items and missing). Reads ACTIVE links of the board's repositories (same
+    board scoping as the missing phase) with `first_response_on IS NULL` that are OPEN or were closed within 7 days of the run
+    start (`COALESCE(github_closed_on, github_updated_on)`; a link with a value drops out, so a resumed cursor stays idempotent;
+    this is not the missing phase's `last_synced_on` rule) **and** whose watermark allows it: `first_response_checked_on IS NULL`, or
+    `content_changed_on > first_response_checked_on`, or checked over 24 h ago. `ListIssueComments` 100 a page, no `since`, capped at
+    200 pages. **All pages are read** and the earliest qualifying comment (creation time, then id) is picked: the engineering
+    entity's route passes no sort or direction to GitHub, so the order is not pinned (its doc says "oldest first", which is only
+    GitHub's default). Echoes are told in memory (`LoadCommentCommands` once per link: comment ids, body hashes, bodies of
+    PENDING/FAILED commands; `CommentCommands.Match`), and ONE transaction per link (`FinishFirstResponseRead`, under the link
+    lock) adopts the echoes of waiting commands, applies the reply (re-checked in the transaction with the webhook's
+    `recordFirstResponseInTx`) and stamps `first_response_checked_on` with the database time taken before the first page was
+    requested; a reply found to be an echo then (a worker delivered meanwhile) stamps nothing. Not a first reply: a configured bot
+    login, a login ending in `[bot]` (any case; also `github-project-automation[bot]`; in the webhook path too, in
+    `recordFirstResponseInTx`) and a portal echo. The SLA facts read `first_response_on`, so the issue is converged when it is set. A
+    read that cannot reach the end within one call's whole budget, or hits the page cap, is skipped and counted in `failed` once
+    (WARN with the work item id), writing nothing but `first_response_checked_on`, so it falls back to the 24 h / content rule
+    instead of being read every run. The echo match comes before the bot skip (the portal's own comment is posted by the bot
+    account): a bot-authored echo of a PENDING command is adopted, never a reply. An adoption stamps `content_changed_on`, so
+    the watermark is `GREATEST(read start, that)`: no re-read for it. A link with no qualifying reply stays NULL and is read again once its watermark is old or its content changed.
+    Counters `commentsChecked` (comments read) and `firstResponsesSet`. **Run lock:** a call holds a session advisory lock for its
+    whole run; a second call gets 409 `reconcile_in_progress` (data safety does not depend on it; it saves GitHub budget).
+  - **Phases after the last board** (cursor `phase` `boardless`, `recover`, `history`, then the run ends):
+    - `boardless`: ACTIVE links of repositories that have `product_repo_mapping` rows but none with a board (`ListBoards` never
+      returns them) go through the same refresh as the missing phase (`ListBoardlessLinksNotSeen`: `last_synced_on` NULL or over 23 h before the run start, so daily;
+      CLOSED weekly). A repository with a board is never listed here, so a link seen on a board is not read twice. No first-response
+      read for them.
+    - `recover` (R1): INACCESSIBLE links with `last_synced_on` NULL or over 23 h old are read with `GetIssueDetail`. Readable AND the
+      same issue (`detail.number` = the link's, and the node id when the link stored one): the link is set ACTIVE, the snapshot
+      applied and converged, counted in `linksRecovered` (and `linksUpdated`). Readable but another issue (a transfer redirect, a
+      reused number): TRANSFERRED, nothing applied. GitHub's 404 or 410 only: `last_synced_on` is stamped, so the next look is a day
+      away. Anything else (403, 401, 5xx, timeout): untouched, retried next run, counted in `failed`; a 429 stops the call. Every state
+      change is a compare-and-set on INACCESSIBLE (`SetLinkStateIf`): a link a webhook changed meanwhile is skipped.
+    - `history` (R2): ACTIVE OPEN links of repositories with a board and `status_history_checked_on` NULL or over 23 h old get
+      `GetProjectStatusHistory`; `ApplyStatusHistory` records the missing events with `applyBoardSync` (same event-node-id and
+      column-and-time dedupe as the board-difference path), writes no synthetic event, moves the current column only if the link has
+      none, and stamps `status_history_checked_on`. Counters `statusHistoriesChecked`, `statusEventsRecovered`; the issue is
+      converged when events were inserted or the current column moved. A link that sits on a board
+      (`board_project_number`) reads only that board's entry of the history; with none, today's choice among the repository's
+      boards (and `BoardCurrentIfUnset` never moves a link onto another board). A failed read leaves the link unstamped (`failed`).
+  - **Alert counts** (call that ends the run, else 0), against durable markers in `product_discussion_sync_state`
+    (`key`, `reported_on`): `command_alerts` M (absent: now - 65 min; never over 24 h back) to T (database now): `commandsFailed` =
+    FAILED commands with `updated_on` in (M, T], `commandsStuck` = PENDING commands whose two-hour mark (`created_on + 2 h`) fell
+    in (M, T]; M moves to T in the same transaction, so a late, skipped or repeated run reports each command once.
+    `linksNeedingAttention` (INACCESSIBLE plus TRANSFERRED, when above 0) only when the `link_attention` marker is absent or over
+    23 h old, then the marker moves. A failing marker transaction is logged, reports zeros and does not fail the run (the marker did
+    not move, the next run reports).
+  - **Known limits.** A board item whose history read failed is counted in `failed` and its link is rechecked in the
+    missing phase, where it counts as not on the board for that run. Items added to or removed from a board between
+    two calls can shift the page offset, so a status correction may wait for the next hourly run. The REST board
+    listing does not return archived items (checked live: also not with `q=is:archived`), so an archived item is covered
+    only by the missing phase, which refreshes its issue fields, not its board status.
+  - `POST /product-work-items/webhook-redeliveries` (service credential only, no body; `service/product_discussion_webhook_redelivery.go`)
+    asks GitHub to deliver again the webhook deliveries that failed, since GitHub never retries one by itself. For each
+    `GIT_INTERNALS_WEBHOOK_HOOKS` hook it lists the last 24 hours of deliveries through the engineering entity, groups the
+    attempts by `guid` and redelivers the newest attempt of each event whose newest attempt is outside 200-299, for the events
+    `issues`, `issue_comment` and `projects_v2_item` and only for a product repository (a distinct `product_repo_mapping` repository
+    under the hook's organisation, its id resolved up front through the engineering entity's `GET /orgs/{org}/repos/{owner}/{repo}`
+    and kept in memory for 24 hours; a repository that cannot be resolved (an unknown one included) is logged, left out of that call and counted once in `failed`, failures are not
+    remembered) or a `projects_v2_item`; the customer-repository sync's deliveries are untouched. An event already redelivered 3 times is
+    left alone (`givenUp`, informational, one summary log line); at most 200 redeliveries per call; the whole call has 50 seconds
+    (under the 60 s request timeout) and answers the counts so far when they run out. Answers
+    `{checked, redelivered, skipped, failed, givenUp}` or `{"skipped":"not_configured"}` (`failed` = redelivery calls that errored,
+    listings that failed and product repositories that could not be resolved: a scheduler treats `failed > 0` as a failed run); a 429 stops with the counts so far; a second
+    concurrent call gets 409 `redelivery_in_progress` (session advisory lock). Nothing is persisted. The engineering entity's
+    GitHub token needs the `admin:org_hook` scope. Driven hourly by csm-scheduled-tasks' `product_discussion_webhook_redelivery`.
+  - `POST /product-work-items/backfill` `{owner, repository, dryRun, cursor?, maxIssues?, sinceDays?}` is an operator's
+    tool (no scheduled task): call it with `dryRun: true` first, then without, repeating with the answer's `nextCursor`
+    while `more` is true (default 25 issues a call, max 100; `sinceDays` default 180, fixed by the first call). The
+    repository must be in `product_repo_mapping` (400 otherwise). Considered: `Origin/CS` issues, every open one and
+    closed ones closed within `sinceDays` (the cursor is `open` then `closed` phase, page, offset; the listing leaves pull
+    requests out, so only an empty page ends a phase). `Type/Patch` / `patch` issues and pull requests are skipped and
+    counted. An issue with a link only has its missing board events filled in; the
+    link's board status is set only while it has none. No comment or body is imported; a newly registered issue gets the
+    first-response read for that one link (the same rule as the reconcile phase; a 429 stops the call). A new one is matched by the footer: `WSO2 case id` = a case-like
+    work item's `wso2_id`, `Case number` = its `number`; both lines must be present, each resolve to exactly one case,
+    and name the same case; anything else leaves it unmatched (registered with `Unmatched`, no account, project or
+    AFFECTS link: the unmatched list; the create path and manual registration refuse an empty case id). A known issue
+    gets its footer case attached (source `BACKFILL`) unless it already has a link row to that case, active or not;
+    it never removes or replaces links. The case's account and project are copied onto the work item only when the
+    issue had no active link.
+- **Write-back** (migration 0312 `github_command`, RLS 100030; `service/product_discussion_write.go`,
+  `service/product_discussion_commands.go`, `repository/github_command_repo.go`; routes in the same gate, `internalOnly`):
+  `POST /product-work-items/{id}/comments` (`{body}`, 1-60000 chars), `/board-status` (`{status: WAITING_ON_PRODUCT_TEAM}`),
+  `/close` and `/commands/{commandId}/retry` queue the portal's actions on an issue (comment, board move
+  WOC to WOW, close as completed) and answer 202 (200 for an `Idempotency-Key` repeat on the same item; a key reused for
+  another kind, by another user, or with another comment text or target column is 409 `idempotency_key_reused`;
+  a delivered comment keeps only its body hash, so its replay is compared by the body the caller would send now). Refusals are 409 `{message, errorCode}` (`link_inactive`,
+  `not_waiting_on_cs`, `command_pending`, `no_tracking_board`, `already_closed`, `not_closed`, `discussion_closed`, `not_failed`) or 400 `unsupported_status`.
+  There is no re-open route any more; a SET_STATE `open`/`reopened` command queued earlier is still delivered by the worker
+  (`InsertReopen` stays in the repository for that). Comments are refused with 409 `discussion_closed` while the stored GitHub state is CLOSED (replays of an
+  earlier key and retries of comments queued before the close are not). A pending close blocks a re-open and the reverse
+  (409 `command_pending`); the worker reads a SET_STATE payload's state, empty or missing meaning closed.
+  A portal comment is **only a command** (no `comment` row): an ADD_COMMENT whose payload is `{body, text, bodySha256}` (body = the text sent
+  to GitHub, text = the user's own text, bodySha256 = hex SHA-256 of the body with CRLF read as LF). The add-comment 202 returns
+  `{pendingComment, command}`. When it is DELIVERED (the worker, or an echo's adoption) ONE update sets the status and
+  `github_comment_id` and removes `body` and `text` from the payload (the hash stays), and `github_issue_link.content_changed_on` is
+  stamped in the same transaction; SET_STATE and SET_BOARD_STATUS stamp it on DELIVERED too. PENDING, FAILED and CANCELLED keep body and
+  text. An ADD_COMMENT is never DELIVERED without a `github_comment_id` (`MarkCommentDelivered`; `MarkDelivered` refuses it). GitHub gets
+  `**<name>** (CS) wrote:` + blank line + text (name from `"user"`, else the email). **Stored `board_status` and `github_state`
+  are never changed by these routes or the worker**: they change only when GitHub confirms, through the webhook or
+  reconciliation (which run SLA and s_dip). The worker (`ProductDiscussionCommandWorker`, started in `cmd/api/main.go` under
+  `Config.GitInternalsServed`, the predicate `routes.go` uses; `GIT_INTERNALS_COMMAND_INTERVAL`, default 10s) claims due
+  PENDING rows with a 5-minute lease (`next_attempt_on` and `leased_until`, both cleared or moved by every completion or reschedule) and writes the attempt count before the first call (so a crash
+  mid-call leaves `attempts > 0`, which makes an ADD_COMMENT first look for its own body among the issue's comments since
+  `created_on` instead of posting twice). **Order and leases:** one command per discussion is in flight, oldest first. A command is claimable when it is due and (1) no OLDER
+  command of its work item (`(created_on, id)`; `id` is a uuidv7, so a re-open's two commands are ordered state first) is PENDING **and
+  fresh** (never attempted **and due** (`next_attempt_on <= NOW()`; one parked in the future, like a re-open's reason comment waiting for its re-open, does not hold the younger ones back, apart from its first 15 minutes), or `window_started_on` less than 15 minutes ago, `commandOrderingGrace`): ordering protects against short
+  transient failures, a long failure must not freeze a discussion, so a stuck command keeps retrying on its own schedule without blocking;
+  (2) no OTHER PENDING command of it has `leased_until > NOW()` (a Retry or a late insert cannot overtake one mid-delivery). `ClaimDue`
+  is one transaction of three statements: candidates (one per work item, `DISTINCT ON`), `pg_try_advisory_xact_lock` per candidate
+  work item (a held lock skips the item for the tick), then the claiming `UPDATE ... FOR UPDATE SKIP LOCKED` re-evaluating the
+  conditions in a fresh snapshot (a single statement cannot see a claim that committed after it began). Claiming a never-attempted
+  command starts its 24 h window (`window_started_on = NOW()`). Other discussions are unaffected.
+  **Re-open:** its reason comment carries `payload.after` = the SET_STATE id: while that command is PENDING the comment is rescheduled 30 s
+  ahead (no attempt, window untouched); FAILED or CANCELLED cancels the comment ("The discussion was not re-opened, so this note was not
+  posted."); `Retry` of the re-open puts such a CANCELLED comment back to PENDING in the same transaction.
+  **Locks:** every worker transaction that touches the command and the link (`markDelivered`) locks the link row first, like the
+  webhook paths (link, then command); a single-row command update (`MarkFailed`, `MarkCancelled`, `Reschedule`, `BeginAttempt`) takes no link lock, and neither does the `ClaimDue` transaction (it only try-locks and updates rows it already holds, so it cannot deadlock with them).
+  **One GitHub comment, one command:** a unique violation on `github_comment_id` makes the delivery FAILED ("the GitHub comment was
+  already recorded for another portal comment"; ids only in the log) and makes an echo adoption (in a savepoint) a non-echo.
+  Re-checks before calling: a close, re-open or comment needs an ACTIVE link (else CANCELLED; a move too, "issue left WOC before delivery").
+  A move, close and re-open store `expected = {githubState, boardStatusRaw, boardProjectNumber}` (the link's values at queue time) and, at delivery
+  and after the attempt is counted, read **GitHub's live state** (`GetIssueDetail`; `GetProjectStatusHistory`, the entry of the link's
+  `BoardProjectNumber`) instead of the stored copy: a close or re-open already in its target state, or a move already in the target
+  column, is DELIVERED without a write; a move whose live column differs from `expected.boardStatusRaw` (trimmed, case-insensitive) is CANCELLED
+  with `The card was moved on GitHub to "<column>" after this action was requested.` (the text is `lastError`; no reason code exists),
+  but only when the board resolved at delivery is the one in `expected.boardProjectNumber` (absent in older rows: compared). Where
+  there is no live comparison (NULL `expected`, another board, or no entry for the board in the live history) the stored
+  `board_status` must still be WAITING_ON_CS, else CANCELLED "issue left WOC before delivery" (DELIVERED when this command had been
+  attempted and the stored status is its target). A failed live read is handled like a failed write (classified, backed off, counts as an
+  attempt), except that the issue not being found (404, either read; 422 on the status history) is FAILED for good: "The issue no longer
+  exists on GitHub or cannot be read." A close that finds the issue already closed is DELIVERED (INFO log, ids only).
+  The WOW option is found by name (trimmed, case-insensitive, HTML-unescaped) in the board's Status field, cached per
+  (org, board) and re-read once on a miss; the item id is `github_issue_link.board_item_id`, else found by paging
+  items-with-content for the link's node id (its `itemId`; 0 or absent = "not on the tracking board") and stored.
+  Permanent (FAILED): GitHub status (`X-GitHub-Status`, else the engineering entity's own) 404, 410, 422, 403 without
+  Retry-After, or an engineering entity 400; anything else retries at min(30s*2^(n-1), 1h), at least Retry-After, and gives
+  up (FAILED "gave up after 24 h") once `window_started_on` is 24 h old; Retry puts FAILED back with a fresh window.
+  **Echo:** the webhook's created comment and the first-response read call `AdoptPendingPortalCommand`: the oldest ADD_COMMENT command
+  of the work item whose payload body equals the GitHub body (line endings compared as LF) becomes DELIVERED (a PENDING one wins over a FAILED one; FAILED only when no PENDING matches) and
+  takes the GitHub id (`github_command.github_comment_id`), loses body and text from its payload and stamps `content_changed_on`; the comment is not a
+  first response. A third rule recognises a **second copy** (a retry posted the text twice): the SHA-256 of the comment's body equals
+  `payload->>'bodySha256'` of any ADD_COMMENT command of the item, whatever its status (no state change). A bot sender's `created` comment
+  (webhook) is claimed and only run through the adoption (no first-response write), so a lost POST answer is not retried into a duplicate. The old `github_outbound_queue` is not involved (trigger 0206 acts on
+  type COMMENT only; these are WORK_NOTE with no `github_*` columns).
+    Created in one transaction with source `BACKFILL` for the link, all comments (origin GITHUB) and the history on
+    the repository's board (the unarchived board entry with the lowest number when a shared repository has several);
+    the footer email is stored, never resolved to a user. A failed read of one issue is counted in `failed` /
+    `failedIssueNumbers` and the issue is retried by the next run; a 429 stops the call with the cursor on that issue.
+- **SLA clocks and tag follow-ups** (`service/product_discussion_effects.go`; optional, wired with git internals only through
+  `ProductDiscussionDeliveries.WithWorkItemSLA` and `service.WithWorkItemSLA`). After a repository write has committed, the
+  webhook branch calls the product-discussion SLA engine and the `s_dip` rule: a close/reopen event applies at its own time
+  (`SnapshotOutcome.EventNewest` = nothing later is stored, else rebuild); a board move applies inline when in order
+  (`Inserted && Applied`) and rebuilds when late or when it corrected a reconcile's synthetic event
+  (`BoardStatusOutcome.Adopted`); a changed priority (`PriorityChanged`) revises the clocks; a `github_state` flip with no
+  event of its own rebuilds. **On the webhook path they run asynchronously** (a goroutine over `WithoutCancel`, one 30 s
+  timeout for all steps of a delivery, SLA step then tag rule, at most 8 at once, a delivery waits 1 s for a slot and then
+  drops its follow-up with a warning; a panic in one is recovered and logged; at shutdown `closePublishers` waits up to 10 s for the running ones first). They are best effort, an error is logged and
+  never fails the delivery, and a dropped or failed one is **repaired by the hourly reconcile**, which for every ACTIVE
+  linked issue it visits (board items and the missing-link refresh), changed or not, rebuilds the clocks, revises them
+  (old-priority clock cancelled, missing one registered back-dated) and runs the tag rule; `RewriteClock` skips a row whose values are unchanged (`sla` is audited per column, so an unchanged hourly rewrite would log churn). Backfill registers the clocks
+  of a created issue and converges a known one it fills; both run synchronously inside their own time budget. A duplicate
+  delivery is refused before any of this. The read model: summaries and the detail carry `sla` (state, consumed,
+  remaining, budget, running, paused-since, from the newest started, not cancelled RESOLUTION clock; the budget is the
+  policy's duration) and `nonStandardColumn`; search takes `mine`, `boardStatuses` and `sort` (`created`, `pausedSince`,
+  `slaPercentage`; the percentage sorts on the stored column, as of the last engine write). `POST /slas/search` and
+  `GET /slas/{id}` never return a clock of an internal-only work item (a product discussion).
+- **Product discussion SLA, two clocks (migration 0312, `docs/sla.md`).** Per priority an Acknowledgement/Response clock and a
+  Resolution clock (P0: Response only; no priority: none). `acknowledged` is a
+  `slacondition` field (known to the grammar, never matches case or incident facts): "TRUE" once `github_issue_link.first_response_on`
+  is set (see the `issue_comment` rule above; deleted comments still count; the bot list is applied when it is written, not by the facts
+  query). A last-activity time is `GREATEST(github_updated_on, newest status event)`. The replay inserts it as a
+  pseudo-event, so the RESPONSE clock completes at the comment's time; `identityFacts` clears it so an acknowledged issue's
+  RESPONSE policy stays relevant. The RESPONSE start condition ends in `acknowledgedISEMPTY` (registration is blocked only by
+  an OPEN clock of the policy). A webhook comment `created` that moved `first_response_on` runs a recalculate follow-up.
+  **Closed discussions keep their old results:** `rebuildRelevantClocks` does not create missing clocks for a RESOLVED/CLOSED
+  issue that already has any clock of a `PRODUCT_DISCUSSION` policy (`HasAnyProductDiscussionClock`). **`ReviseWorkItemClocks`
+  keeps** applicable policies' clocks plus those relevant by identity, so a just-acknowledged RESPONSE clock is completed, not
+  cancelled; a clock of another priority or of a retired policy is still cancelled. The whole decision (applicable and relevant lists, the keep set, the cancellations, then the retire, register and rebuild) is made inside the per-issue lock from the facts read there; only the candidate policies are loaded before the transaction (`runLocked` with a `pdRevise`), so a follow-up of an older priority change cannot cancel the newer priority's clock.
+- **A new product discussion's SLA clock is registered at creation** (`WithProductWorkItemSLA`, after the request is
+  COMPLETED and before the s_dip rule; best effort, logged), back-dated to the issue's GitHub creation, so a board
+  that does not auto-add new issues still has a clock before the first status event or reconciliation.
+- **Dashboard and report routes (phase 4, same gate, `internalOnly`):** `GET /product-work-items/dashboard`,
+  `GET /reports/product-discussions` (same answer, `ProductDiscussionDashboard`, over one week or month) and
+  `GET /reports/product-discussions/recipients`. Every definition (open, resolved on, waits on, WOC since, SLA outcome,
+  blocked case, product of an issue) is in one pure function, `BuildProductDiscussionDashboard`
+  (`service/product_discussion_dashboard.go`), fed by `repository/product_discussion_dashboard_repo.go` (one row per issue
+  with a non-DELETED link, newest clock via `loadProductDiscussionClocks`); calendar is Asia/Kolkata. An issue's product
+  is the `product_repo_mapping` row of its owner/repository, preferring board number, then label, then active, then
+  name; none is "Unmapped". `product_repo_mapping.lead_emails` (migration 0311, set by SQL) feeds only the
+  recipients route; it is deliberately not in `domain.ProductRepoMapping` or `GET /products/github-repo`, which has
+  no access check (it leaves out `isInternal` and `boardProjectNumber` for a caller that is not internal). Test: `product_discussion_dashboard_test.go`, `..._integration_test.go`, `server/product_discussion_dashboard_routes_test.go`.
+- **Product-lead dashboard routes (same gate):** `GET /product-work-items/lead-dashboard`, `.../timeseries` and `.../items`
+  (`internalOnly`) and `POST /product-work-items/sla-snapshots` (`serviceOnly`; csm-scheduled-tasks, once a day).
+  Every definition is in `service/product_lead_dashboard.go` (`leadModel`, pure: `now` is passed in), fed by the phase 4
+  loader plus the RESPONSE clock, `github_updated_on` and `board_status_raw`, and by `repository/product_lead_dashboard_repo.go`
+  (tier policies, the board status map constant `repository.boardStatusMap`, the snapshot table). Two clocks always: acknowledgement (RESPONSE) and resolution; a
+  discussion's bucket per clock is violated, atRisk, onTrack, paused, finished or none, and the six partition the open set.
+  **No priority is named in Go:** the tiers are the `priority=X` equality terms of the active `PRODUCT_DISCUSSION`
+  `sla_policy.start_condition` rows (read with `internal/slacondition`), natural order; a stored priority that is not a tier
+  reads as null. A new tier is new policy rows, nothing else. `products` filters all but `byProduct`/`volume`/`options`,
+  `priorities` all but `byPriority`/`options`; a count on the overview equals `total` of the matching `/items` call.
+  `product_discussion_sla_snapshot` (migration 0312, RLS 100030, not audited) holds one row per open discussion per
+  Asia/Kolkata day (`status` is the effective state: reopen applied, OPEN when off the board); the write replaces the day
+  (`?date=` today or yesterday only, so a run just after midnight can still label its own day; the state is always live) and
+  prunes rows older than 400 days from today. `options.statuses` is built in code (OPEN, REOPENED, the non-terminal map
+  statuses once each, states present in the open set, OTHER) and is what the items `statuses` filter validates against; the product is resolved at read time
+  from the current rows (a snapshot row whose discussion is gone has none, so a `products` filter drops it). The loaded rows
+  are cached `GIT_INTERNALS_LEAD_DASHBOARD_CACHE_TTL`; standing never is. Test: `product_lead_dashboard_test.go`,
+  `..._service_test.go`, `..._integration_test.go`, `repository/product_lead_dashboard_repo_integration_test.go`,
+  `server/product_lead_dashboard_routes_test.go`.
+- **`s_dip` is maintained by entity-service** (`service/product_discussion_case_tags.go`,
+  `repository/product_discussion_case_tag_repo.go`; wired only with git internals active). A case that has at least one
+  AFFECTS link from a product discussion carries `s_dip` exactly while one of its actively linked product discussions is open
+  (not RESOLVED, not CLOSED; CLOSED when the GitHub issue is closed; a GitHub reopen newer than the latest board move
+  makes a card still on RESOLVED/CLOSED open again, as the SLA engine reads it; not on a board = open). The rule runs
+  after a create (once the request is COMPLETED), a link and an unlink, a webhook state change, deleted or transferred
+  delivery, and every reconcile visit, under a per-case advisory lock, and never fails the
+  request. **It only removes an `s_dip` when every attachment of the tag on the case was created by the rule's own actor**
+  (`work_item_tag.created_by` = `product-discussion-case-tags`); a tag a person attached, or re-attached after removing it, is manual and is never removed.
+  A case with no product-discussion link is never touched; `patch` is never removed. Each automatic change writes a work
+  note. Tags go through `CaseService.AddCaseTagAs` / `RemoveCaseTagAs` (the latter is `RemoveCaseTag` with an explicit
+  actor, for callers with no user token). The lock is taken with `pg_try_advisory_xact_lock` in a short transaction, retried with a jittered backoff (50 ms doubling to 1 s) until the caller's deadline, so waiting holds no connection. Known limits: the lock holder's transaction holds a pooled connection while the tag
+  and note calls take another (two per holder); a person removing and re-adding `s_dip` in the instant between the rule's read and its
+  delete can lose the re-add until the next run.

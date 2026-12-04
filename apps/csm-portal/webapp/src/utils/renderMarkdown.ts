@@ -46,10 +46,22 @@ const mdProse: MarkdownIt = new MarkdownIt({
   breaks: false,
 });
 
+/**
+ * GitHub-flavoured variant: raw HTML in the source is kept (GitHub issue and
+ * comment bodies carry `<img>`, `<details>`, `<br>`, `<sub>`, ...). Output MUST
+ * go through `sanitizeGitHubHtml` before it reaches the DOM. Opt-in only; used
+ * by the product discussion timeline.
+ */
+const mdGitHub: MarkdownIt = new MarkdownIt({
+  html: true,
+  linkify: true,
+  breaks: true,
+});
+
 // Wrap tables in a scrollable container instead of making the <table> itself a
 // scroll box: `display: block` on a <table> drops its implicit table/row/cell
 // roles for assistive tech. The wrapper scrolls; the table keeps native display.
-for (const target of [md, mdProse]) {
+for (const target of [md, mdProse, mdGitHub]) {
   target.renderer.rules.table_open = () => '<div class="md-table-wrap">\n<table>\n';
   target.renderer.rules.table_close = () => "</table>\n</div>\n";
 }
@@ -61,4 +73,12 @@ export function markdownToHtml(source: string | undefined | null): string {
 /** {@link markdownToHtml}, for hand-wrapped long-form prose — see {@link mdProse}. */
 export function markdownToHtmlProse(source: string | undefined | null): string {
   return mdProse.render(source ?? "");
+}
+
+/**
+ * {@link markdownToHtml} for GitHub-authored Markdown: raw HTML is kept, so the
+ * result must be sanitized with `sanitizeGitHubHtml` before use.
+ */
+export function markdownToHtmlGitHub(source: string | undefined | null): string {
+  return mdGitHub.render(source ?? "");
 }

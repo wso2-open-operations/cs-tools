@@ -38,7 +38,7 @@ import type { BeSreAlertSearchPayload } from "@api/backend/types";
 import { useSearchSreAlerts } from "@features/csm-operations/api/useSreAlerts";
 import { sreAlertSeverityColor, sreAlertSeverityLabel } from "@features/csm-operations/utils/sreAlerts";
 
-const COLUMNS = ["Number", "Received", "Severity", "Metric", "Environment"];
+const COLUMNS = ["Number", "Gateway received", "Severity", "Metric", "Environment"];
 const ROWS_PER_PAGE_OPTIONS = [10, 20, 50];
 
 interface IncidentSreAlertsWidgetProps {

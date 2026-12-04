@@ -67,6 +67,7 @@ import { useAppMountedSignal } from "@utils/appMountedEvent";
  */
 import CsmDashboardPage from "@features/csm-dashboard/pages/CsmDashboardPage";
 import CsmDashboardsLayout from "@features/csm-dashboard/pages/CsmDashboardsLayout";
+import ProductDiscussionDashboardPage from "@features/csm-dashboard/pages/ProductDiscussionDashboardPage";
 import MyDashboardsPage from "@features/csm-custom-dashboards/pages/MyDashboardsPage";
 import SharedDashboardsPage from "@features/csm-custom-dashboards/pages/SharedDashboardsPage";
 import OpenDashboardLinkPage from "@features/csm-custom-dashboards/pages/OpenDashboardLinkPage";
@@ -114,6 +115,8 @@ import CsmBannersPage from "@features/csm-admin/banners/CsmBannersPage";
 import CsmSlaEngineRouteGuard from "@features/csm-admin/sla-engine/CsmSlaEngineRouteGuard";
 import ProductCatalogRouteGuard from "@features/csm-products/components/ProductCatalogRouteGuard";
 import CsmSlaEnginePage from "@features/csm-admin/sla-engine/CsmSlaEnginePage";
+import CsmAuditLogRouteGuard from "@features/csm-admin/audit-log/CsmAuditLogRouteGuard";
+import CsmAuditLogPage from "@features/csm-admin/audit-log/CsmAuditLogPage";
 import CsmCustomersLayout from "@features/csm-customers/pages/CsmCustomersLayout";
 import CsmAccountsPage from "@features/csm-accounts/pages/CsmAccountsPage";
 import CsmAccountDetailPage from "@features/csm-accounts/pages/CsmAccountDetailPage";
@@ -433,6 +436,9 @@ export default function App(): JSX.Element {
                     <Route path="sla-engine" element={<CsmSlaEngineRouteGuard />}>
                       <Route index element={<CsmSlaEnginePage />} />
                     </Route>
+                    <Route path="audit-log" element={<CsmAuditLogRouteGuard />}>
+                      <Route index element={<CsmAuditLogPage />} />
+                    </Route>
                     {/* Product catalogue: the data behind the public Support
                         Matrix and Release Matrix. Catalogue managers only. */}
                     <Route path="product-catalog" element={<ProductCatalogRouteGuard />}>
@@ -526,6 +532,9 @@ export default function App(): JSX.Element {
                     />
                     <Route path="dashboard/my" element={<MyDashboardsPage />} />
                     <Route path="dashboard/my/:dashboardId" element={<MyDashboardsPage />} />
+                    {/* Lead-only (canViewProductDiscussionDashboard, its nav node's
+                        `requires`); the static segment outranks :dashboardId. */}
+                    <Route path="dashboard/product-discussions" element={<ProductDiscussionDashboardPage />} />
                     <Route path="dashboard/shared" element={<SharedDashboardsPage />} />
                     <Route path="dashboard/shared/:dashboardId" element={<SharedDashboardsPage />} />
                     {/* A dashboard's link (DASHBOARD_LINK_PATH): opens it and
@@ -563,6 +572,10 @@ export default function App(): JSX.Element {
                   <Route
                     path="cases/:caseId"
                     element={<CaseDetailRouteSync kind="case" />}
+                  />
+                  <Route
+                    path="product-discussions/:id"
+                    element={<CaseDetailRouteSync kind="product_discussion" paramName="id" />}
                   />
 
                   {/* A project's chat sessions ("Conversations" sub-tab of

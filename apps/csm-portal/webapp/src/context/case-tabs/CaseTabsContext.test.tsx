@@ -111,6 +111,41 @@ describe("CaseTabsProvider", () => {
     expect(screen.getByTestId("active")).toHaveTextContent(ids[0]);
   });
 
+  it("drops persisted tabs whose kind this build no longer knows", () => {
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        tabs: [
+          { caseId: "c-1", kind: "case" },
+          { caseId: "wi-9", kind: "product_issue" },
+        ],
+        activeCaseId: "wi-9",
+      }),
+    );
+    function PathsProbe(): JSX.Element {
+      const { tabs, activeTabId } = useCaseTabsController();
+      return (
+        <div>
+          <div data-testid="count">{tabs.length}</div>
+          <div data-testid="paths">{tabs.map((t) => t.path).join(",")}</div>
+          <div data-testid="active-path">{tabs.find((t) => t.id === activeTabId)?.path ?? ""}</div>
+        </div>
+      );
+    }
+    render(
+      <CaseTabsBehaviorProvider>
+        <CaseTabsProvider>
+          <PathsProbe />
+        </CaseTabsProvider>
+      </CaseTabsBehaviorProvider>,
+    );
+    expect(screen.getByTestId("count")).toHaveTextContent("1");
+    expect(screen.getByTestId("paths")).toHaveTextContent("/cases/c-1");
+    expect(screen.getByTestId("paths").textContent).not.toContain("undefined");
+    // The persisted active tab was the dropped one, so the remaining tab is active.
+    expect(screen.getByTestId("active-path")).toHaveTextContent("/cases/c-1");
+  });
+
   it("resolves the active tab by caseId, and reopens an incident/change-request tab as the right kind", () => {
     sessionStorage.setItem(
       STORAGE_KEY,

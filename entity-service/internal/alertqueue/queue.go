@@ -29,6 +29,10 @@ import (
 type Message interface {
 	// ID is the queue's message id; a redelivery of the message keeps it.
 	ID() string
+	// DeliveryID is the gateway's id for the request the message carries (its DeliveryIDProperty), e.g.
+	// azure-apim:<request id>; empty when the gateway did not set one. Unlike ID it is the same on every send of one
+	// request (a redelivery, a re-send, the other tier's queue).
+	DeliveryID() string
 	Body() []byte
 	ContentType() string
 	// Source is the route the gateway named in the message's "source" property, e.g. prometheus or azure.
@@ -66,6 +70,11 @@ const SourceProperty = "source"
 
 // ReceivedAtProperty is the message property the gateways set to when they accepted the request, in RFC 3339.
 const ReceivedAtProperty = "received_at"
+
+// DeliveryIDProperty is the message property the gateways set to their id for the request: the gateway's name, a colon
+// and its request id (azure-apim:<request id>), the same request id as the message id. The consumer stores a message
+// once per id and keeps it on every row of the message.
+const DeliveryIDProperty = "delivery_id"
 
 // ParseReceivedAt reads a ReceivedAtProperty value; zero when it is empty or not an RFC 3339 time.
 func ParseReceivedAt(raw string) time.Time {

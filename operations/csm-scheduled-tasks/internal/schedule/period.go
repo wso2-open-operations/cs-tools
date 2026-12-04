@@ -89,3 +89,29 @@ func LongestGap(expr string, from time.Time) (time.Duration, error) {
 	}
 	return longest, nil
 }
+
+// ShortestGap is the shortest time between two consecutive firings of expr,
+// over the firings of the eight days after from (and at least one gap, for a
+// schedule that fires less often than that).
+func ShortestGap(expr string, from time.Time) (time.Duration, error) {
+	if !gronx.IsValid(expr) {
+		return 0, fmt.Errorf("schedule: invalid cron expression %q", expr)
+	}
+	end := from.Add(8 * 24 * time.Hour)
+	prev, err := gronx.NextTickAfter(expr, from, false)
+	if err != nil {
+		return 0, err
+	}
+	shortest := time.Duration(-1)
+	for shortest < 0 || prev.Before(end) {
+		next, err := gronx.NextTickAfter(expr, prev, false)
+		if err != nil {
+			return 0, err
+		}
+		if gap := next.Sub(prev); shortest < 0 || gap < shortest {
+			shortest = gap
+		}
+		prev = next
+	}
+	return shortest, nil
+}

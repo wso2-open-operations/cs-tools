@@ -25,6 +25,9 @@ import "fmt"
 type Error struct {
 	StatusCode int
 	Body       string
+	// RetryAfter is the upstream Retry-After header value, when the client
+	// captured one (the entity service sets it on a 503 github_unavailable).
+	RetryAfter string
 }
 
 func (e *Error) Error() string {

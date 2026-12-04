@@ -40,6 +40,9 @@ import (
 )
 
 type caseService struct {
+	// productDiscussionSearch: a search may filter on type product_discussion
+	// (WithProductDiscussionSearch, set when git internals is served).
+	productDiscussionSearch bool
 	// csmPortalClientID is CSM_PORTAL_BACKEND_CLIENT_ID: the one caller that may
 	// ask for deleted attachments in a list (SearchAttachmentsRequest.DeletedOnly).
 	csmPortalClientID string
@@ -110,6 +113,9 @@ type caseService struct {
 	// catalog answers when the caller sent none (fillServiceRequestText). nil
 	// unless wired via WithServiceRequestCatalog.
 	srCatalog srCatalogReader
+	// csmOnlyItems backs validateCSMOnlyCatalogItem. nil unless wired via
+	// WithCSMOnlyCatalogItemCheck, in which case nothing is checked.
+	csmOnlyItems csmOnlyCatalogItems
 	// typeTransfer backs UpdateCase's type transfer (see transferCaseType). nil
 	// unless wired via WithCaseTypeTransfer, in which case a request carrying a
 	// type is refused as it was before the transfer existed.
@@ -203,6 +209,16 @@ func WithProductCategoryEnforcement(svc CaseService, referenceDataRepo repositor
 func WithCSEngineerRole(svc CaseService, csEngineerRole string) CaseService {
 	if cs, ok := svc.(*caseService); ok {
 		cs.csEngineerRole = csEngineerRole
+	}
+	return svc
+}
+
+// WithProductDiscussionSearch lets case search, aggregate and volume trend accept the
+// product_discussion type filter; without it that value is a 400, as before git internals.
+// Same post-construction wiring shape as WithCSEngineerRole; a no-op if svc is not a *caseService.
+func WithProductDiscussionSearch(svc CaseService, on bool) CaseService {
+	if cs, ok := svc.(*caseService); ok {
+		cs.productDiscussionSearch = on
 	}
 	return svc
 }
@@ -403,6 +419,17 @@ var validCaseType = map[string]bool{
 	"announcement":             true,
 	"engagement":               true,
 }
+
+// validCaseSearchType is the type filter allow-list of case search, aggregate and
+// volume trend: every validCaseType plus product_discussion, which is a work item
+// a search may list but not a type a case can be created as or transferred to.
+var validCaseSearchType = func() map[string]bool {
+	m := map[string]bool{"product_discussion": true}
+	for t := range validCaseType {
+		m[t] = true
+	}
+	return m
+}()
 
 // caseTypeAliases maps caller-supplied case type values this API does not
 // consider canonical to the value it actually recognises. "default_case" is
@@ -755,6 +782,9 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		}
 	}
 	if err := s.validateDeployedProductCategoryForType(ctx, req); err != nil {
+		return domain.CreateCaseResponse{}, err
+	}
+	if err := s.validateCSMOnlyCatalogItem(ctx, req); err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
 	// Before both create paths: derive subject and description for a service
@@ -3603,7 +3633,9 @@ func (s *caseService) recordCaseFieldsActivity(ctx context.Context, req domain.U
 // validateCaseFieldValues rejects malformed ids and unknown enum spellings in the
 // fields a case search accepts both at the top level and inside an anyOf branch,
 // so they fail as a validation error instead of reaching SQL as a cast error.
-func validateCaseFieldValues(g domain.CaseFilterGroup) error {
+//
+// product_discussion is accepted only when allowProductDiscussion is set (git internals is served).
+func validateCaseFieldValues(g domain.CaseFilterGroup, allowProductDiscussion bool) error {
 	if err := validateUUIDs("projectId", g.ProjectIDs); err != nil {
 		return err
 	}
@@ -3611,7 +3643,7 @@ func validateCaseFieldValues(g domain.CaseFilterGroup) error {
 		return err
 	}
 	for _, t := range g.Types {
-		if !validCaseType[t] {
+		if !validCaseSearchType[t] || (t == "product_discussion" && !allowProductDiscussion) {
 			return &apierror.ValidationError{Msg: "type contains invalid value: " + t}
 		}
 	}
@@ -3647,13 +3679,13 @@ func validateCaseFieldValues(g domain.CaseFilterGroup) error {
 // defaults, returning the request with Parsed populated. SearchCases and
 // AggregateCases share it, so an aggregate rejects exactly what a search would.
 func (s *caseService) prepareCaseSearch(ctx context.Context, req domain.SearchCasesRequest) (domain.SearchCasesRequest, error) {
-	return prepareCaseSearchFilters(ctx, req)
+	return prepareCaseSearchFilters(ctx, req, s.productDiscussionSearch)
 }
 
 // prepareCaseSearchFilters is prepareCaseSearch without the receiver (the body
 // never used it), so other services -- the announcement registry -- apply the
 // exact same validation and filter parsing as /cases/search.
-func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest) (domain.SearchCasesRequest, error) {
+func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest, allowProductDiscussion bool) (domain.SearchCasesRequest, error) {
 	if err := validateSearchQuery(req.Filters.SearchQuery); err != nil {
 		return domain.SearchCasesRequest{}, err
 	}
@@ -3686,7 +3718,7 @@ func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest
 		EngagementTypes: parsed.EngagementTypes, IssueTypes: parsed.IssueTypes,
 		WorkStates: parsed.WorkStates, ProjectIDs: parsed.ProjectIDs,
 		DeploymentIDs: parsed.DeploymentIDs, AssignedUserIDs: parsed.AssignedUserIDs,
-	}); err != nil {
+	}, allowProductDiscussion); err != nil {
 		return domain.SearchCasesRequest{}, err
 	}
 
@@ -3697,7 +3729,7 @@ func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest
 		return domain.SearchCasesRequest{}, err
 	}
 	for _, g := range orGroups {
-		if err := validateCaseFieldValues(g); err != nil {
+		if err := validateCaseFieldValues(g, allowProductDiscussion); err != nil {
 			return domain.SearchCasesRequest{}, err
 		}
 	}
@@ -4553,6 +4585,26 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 	if err != nil {
 		return err
 	}
+	return s.removeCaseTagAs(ctx, caseID, tagID, actor.Email)
+}
+
+// RemoveCaseTagAs implements CaseService for a caller that already knows the
+// acting email and has no x-user-id-token to resolve one from (the mirror
+// image of AddCaseTagAs). Everything but the actor is RemoveCaseTag: the same
+// validation, the same delete and the same ServiceNow mirror.
+func (s *caseService) RemoveCaseTagAs(ctx context.Context, caseID, tagID, actorEmail string) error {
+	if err := validateUUIDs("caseId", []string{caseID}); err != nil {
+		return err
+	}
+	if err := validateUUIDs("tagId", []string{tagID}); err != nil {
+		return err
+	}
+	return s.removeCaseTagAs(ctx, caseID, tagID, actorEmail)
+}
+
+// removeCaseTagAs is the shared body behind RemoveCaseTag (token-resolved
+// actor) and RemoveCaseTagAs (caller-supplied actor); the ids are validated.
+func (s *caseService) removeCaseTagAs(ctx context.Context, caseID, tagID, actorEmail string) error {
 
 	// Whether this attachment is mirrored at all: dual-write mode, and a
 	// case-like work item (a change request's tags are Postgres-only -- see
@@ -4566,7 +4618,7 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 		snSysID, snLookupErr = s.repo.GetCaseTagSNSysID(ctx, caseID, tagID)
 	}
 
-	if err := s.repo.RemoveCaseTag(ctx, caseID, tagID, actor.Email); err != nil {
+	if err := s.repo.RemoveCaseTag(ctx, caseID, tagID, actorEmail); err != nil {
 		return err
 	}
 

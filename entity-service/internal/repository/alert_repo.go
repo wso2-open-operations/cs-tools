@@ -18,38 +18,43 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource/model"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
 // AlertRepository is the alert consumer's storage. Callers run it under the system identity: alert is internal only.
 type AlertRepository interface {
-	// ReserveAlertIDs returns n new alert ids (ALT followed by nine digits), in ascending order.
-	ReserveAlertIDs(ctx context.Context, n int) ([]string, error)
-	// InsertAlerts stores alert and error rows in one statement and returns how many were new. A row whose message was
-	// already stored is skipped, so a redelivered message stores nothing.
-	InsertAlerts(ctx context.Context, alerts []domain.NewAlert) (int64, error)
+	// StoreAlerts stores one queue message's alerts, numbering them (ALT followed by nine digits, from alert_seq) in
+	// order, and returns them, with stored true. A message whose delivery id already has alerts (a redelivery) stores
+	// nothing: those alerts are returned instead, oldest first, with stored false. Alerts with no delivery id are always
+	// stored; the consumer always passes one.
+	StoreAlerts(ctx context.Context, deliveryID string, alerts []domain.NewAlert) (stored []domain.StoredAlert, isNew bool, err error)
 }
 
-// alertIDFormat turns a sequence value into an alert id.
+// alertIDFormat turns a sequence value into an alert number.
 const alertIDFormat = "ALT%09d"
 
-const reserveAlertIDsQuery = `SELECT nextval('sre_alert_seq') FROM generate_series(1, $1)`
+const reserveAlertIDsQuery = `SELECT nextval('alert_seq') FROM generate_series(1, $1)`
 
-// insertAlertsQuery stores the rows in one statement. An error row is stored as ERROR, so NEW counts only alerts the
-// processor will take.
-const insertAlertsQuery = `INSERT INTO sre_alert (id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type,
-                   error_reason, error, received_on, status)
-SELECT a.*, CASE WHEN a.error_reason IS NULL THEN 'NEW' ELSE 'ERROR' END
-FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bytea[],
-            $9::text[], $10::text[], $11::text[], $12::timestamptz[])
-    AS a(id, source, alert, fingerprint, tier, message_id, message_index, raw_body, content_type, error_reason,
-         error, received_on)
-ON CONFLICT (message_id, message_index) DO NOTHING`
+// lockAlertDeliveryQuery serialises the stores of one delivery id, so two deliveries of one message never both store it.
+const lockAlertDeliveryQuery = `SELECT pg_advisory_xact_lock(hashtextextended('alert-delivery:' || $1, 0))`
+
+// storedAlertsByDeliveryQuery reads alert_delivery_id_idx (migration 0316).
+var storedAlertsByDeliveryQuery = `SELECT number, ` + alertFieldColumns("") + `, raw_body FROM alert WHERE delivery_id = $1 ORDER BY number`
+
+// insertAlertsQuery stores the alerts in one statement, each field in its own column, keyed by the ALT number
+// (alert.id is a UUID the table generates).
+const insertAlertsQuery = `INSERT INTO alert (number, source, service, environment, metric_name, severity, category, alert_identifier,
+                   tier, raw_body, gateway_received_on, delivery_id)
+SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[],
+                     $9::text[], $10::bytea[], $11::timestamptz[], $12::text[])`
 
 type alertRepository struct {
 	db *Scoped
@@ -60,11 +65,48 @@ func NewAlertRepository(db *Scoped) AlertRepository {
 	return &alertRepository{db: db}
 }
 
-func (r *alertRepository) ReserveAlertIDs(ctx context.Context, n int) ([]string, error) {
-	if n <= 0 {
-		return nil, nil
+func (r *alertRepository) StoreAlerts(ctx context.Context, deliveryID string, alerts []domain.NewAlert) ([]domain.StoredAlert, bool, error) {
+	if len(alerts) == 0 {
+		return nil, false, nil
 	}
-	rows, err := r.db.Query(ctx, reserveAlertIDsQuery, n)
+	var result []domain.StoredAlert
+	stored := false
+	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+		if deliveryID != "" {
+			if _, err := tx.Exec(ctx, lockAlertDeliveryQuery, deliveryID); err != nil {
+				return fmt.Errorf("lock alert delivery: %w", err)
+			}
+			existing, err := storedAlertsByDelivery(ctx, tx, deliveryID)
+			if err != nil {
+				return err
+			}
+			if len(existing) > 0 {
+				result = existing
+				return nil
+			}
+		}
+		ids, err := reserveAlertIDs(ctx, tx, len(alerts))
+		if err != nil {
+			return err
+		}
+		if err := insertAlerts(ctx, tx, ids, alerts); err != nil {
+			return err
+		}
+		result = make([]domain.StoredAlert, len(alerts))
+		for i, a := range alerts {
+			result[i] = domain.StoredAlert{ID: ids[i], Alert: a.Alert, RawBody: a.RawBody, DeliveryID: a.DeliveryID}
+		}
+		stored = true
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return result, stored, nil
+}
+
+func reserveAlertIDs(ctx context.Context, tx pgx.Tx, n int) ([]string, error) {
+	rows, err := tx.Query(ctx, reserveAlertIDsQuery, n)
 	if err != nil {
 		return nil, fmt.Errorf("reserve alert ids: %w", err)
 	}
@@ -72,47 +114,100 @@ func (r *alertRepository) ReserveAlertIDs(ctx context.Context, n int) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("reserve alert ids: %w", err)
 	}
-	ids := make([]string, len(seqs))
+	if len(seqs) != n {
+		return nil, fmt.Errorf("reserve alert ids: got %d for %d alerts", len(seqs), n)
+	}
+	ids := make([]string, n)
 	for i, v := range seqs {
 		ids[i] = fmt.Sprintf(alertIDFormat, v)
 	}
 	return ids, nil
 }
 
-func (r *alertRepository) InsertAlerts(ctx context.Context, alerts []domain.NewAlert) (int64, error) {
-	if len(alerts) == 0 {
-		return 0, nil
-	}
+func insertAlerts(ctx context.Context, tx pgx.Tx, ids []string, alerts []domain.NewAlert) error {
 	n := len(alerts)
 	var (
-		ids, sources, fingerprints, tiers, messageIDs = make([]string, n), make([]*string, n), make([]*string, n), make([]string, n), make([]string, n)
-		bodies                                        = make([]*string, n)
-		indexes                                       = make([]int32, n)
-		rawBodies                                     = make([][]byte, n)
-		contentTypes, errorReasons, errorTexts        = make([]*string, n), make([]*string, n), make([]*string, n)
-		receivedOn                                    = make([]time.Time, n)
+		tiers                                        = make([]string, n)
+		sources, services, environments, metricNames = make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n)
+		uniqueIDs                                    = make([]*string, n)
+		severities, categories, deliveryIDs          = make([]*string, n), make([]*string, n), make([]*string, n)
+		rawBodies                                    = make([][]byte, n)
+		receivedOn                                   = make([]time.Time, n)
 	)
 	for i, a := range alerts {
-		ids[i] = a.ID
-		sources[i] = nullIfEmpty(a.Source)
-		if len(a.Alert) > 0 {
-			body := string(a.Alert)
-			bodies[i] = &body
+		var f model.Alert
+		if err := json.Unmarshal(a.Alert, &f); err != nil {
+			return fmt.Errorf("insert alerts: read alert %d: %w", i, err)
 		}
-		fingerprints[i] = nullIfEmpty(a.Fingerprint)
+		// A field the source sent none of is NULL; reading it back gives "" again, so the fingerprint is unchanged.
+		sources[i], services[i], environments[i], metricNames[i], uniqueIDs[i] =
+			nullIfEmpty(f.Source), nullIfEmpty(f.Service), nullIfEmpty(f.Environment), nullIfEmpty(f.MetricName), nullIfEmpty(f.UniqueIdentifier)
+		severities[i], categories[i] = nullIfEmpty(f.Severity), nullIfEmpty(f.Category)
 		tiers[i] = string(a.Tier)
-		messageIDs[i] = a.MessageID
-		indexes[i] = int32(a.MessageIndex) // #nosec G115 -- a message carries a handful of alerts
 		rawBodies[i] = a.RawBody
-		contentTypes[i] = nullIfEmpty(a.ContentType)
-		errorReasons[i] = nullIfEmpty(a.ErrorReason)
-		errorTexts[i] = nullIfEmpty(a.Error)
 		receivedOn[i] = a.ReceivedOn
+		deliveryIDs[i] = nullIfEmpty(a.DeliveryID)
 	}
-	tag, err := r.db.Exec(ctx, insertAlertsQuery, ids, sources, bodies, fingerprints, tiers, messageIDs, indexes,
-		rawBodies, contentTypes, errorReasons, errorTexts, receivedOn)
+	if _, err := tx.Exec(ctx, insertAlertsQuery, ids, sources, services, environments, metricNames, severities, categories,
+		uniqueIDs, tiers, rawBodies, receivedOn, deliveryIDs); err != nil {
+		return fmt.Errorf("insert alerts: %w", err)
+	}
+	return nil
+}
+
+func storedAlertsByDelivery(ctx context.Context, tx pgx.Tx, deliveryID string) ([]domain.StoredAlert, error) {
+	rows, err := tx.Query(ctx, storedAlertsByDeliveryQuery, deliveryID)
 	if err != nil {
-		return 0, fmt.Errorf("insert alerts: %w", err)
+		return nil, fmt.Errorf("find the alerts of delivery %s: %w", deliveryID, err)
 	}
-	return tag.RowsAffected(), nil
+	defer rows.Close()
+	var out []domain.StoredAlert
+	for rows.Next() {
+		a := domain.StoredAlert{DeliveryID: deliveryID}
+		var fields alertFields
+		if err := rows.Scan(append(append([]any{&a.ID}, fields.dests()...), &a.RawBody)...); err != nil {
+			return nil, fmt.Errorf("read an alert of delivery %s: %w", deliveryID, err)
+		}
+		if a.Alert, err = fields.json(); err != nil {
+			return nil, fmt.Errorf("read an alert of delivery %s: %w", deliveryID, err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find the alerts of delivery %s: %w", deliveryID, err)
+	}
+	return out, nil
+}
+
+// alertFieldColumns are an alert's fields as alert stores them, in the order alertFields scans them; prefix names the
+// table's alias, with its dot.
+func alertFieldColumns(prefix string) string {
+	cols := []string{"source", "service", "environment", "metric_name", "severity", "category", "alert_identifier"}
+	for i, c := range cols {
+		cols[i] = prefix + c
+	}
+	return strings.Join(cols, ", ")
+}
+
+// alertFields receives alertFieldColumns; a NULL column is an empty field.
+type alertFields struct {
+	source, service, environment, metricName, severity, category, uniqueIdentifier *string
+}
+
+func (f *alertFields) dests() []any {
+	return []any{&f.source, &f.service, &f.environment, &f.metricName, &f.severity, &f.category, &f.uniqueIdentifier}
+}
+
+// json is the canonical alert the columns hold, as the processor decides it.
+func (f *alertFields) json() (json.RawMessage, error) {
+	str := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	return json.Marshal(model.Alert{
+		Source: str(f.source), Service: str(f.service), Environment: str(f.environment), MetricName: str(f.metricName),
+		Severity: str(f.severity), Category: str(f.category), UniqueIdentifier: str(f.uniqueIdentifier),
+	})
 }

@@ -24,83 +24,50 @@ import (
 // AlertTier is the kind of queue an SRE alert arrived on: a priority queue (high-tier services) or a standard one.
 type AlertTier string
 
-// Alert tiers. The consumer takes high before default, and so does the sweep, so a priority alert is decided first.
+// Alert tiers (alert.tier), named after the queue an alert arrived on. The consumer takes priority before standard and
+// decides its alerts as it stores them, so a priority alert is decided first.
 const (
-	AlertTierHigh    AlertTier = "high"
-	AlertTierDefault AlertTier = "default"
+	AlertTierPriority AlertTier = "priority"
+	AlertTierStandard AlertTier = "standard"
 )
 
-// NewAlert is one row the alert consumer stores: a canonical alert, or an error row for a message it could not read.
+// NewAlert is one alert the alert consumer stores.
 type NewAlert struct {
 	ID string
-	// Source is the route the gateway named; empty only on an error row whose message named none.
-	Source string
-	// Alert and Fingerprint are empty on an error row.
-	Alert       json.RawMessage
-	Fingerprint string
-	Tier        AlertTier
-	// MessageID and MessageIndex identify the queue message and the alert's place in it, so a redelivery stores nothing.
-	MessageID    string
-	MessageIndex int
-	// RawBody and ContentType are the message as the source sent it, kept on its first row (MessageIndex 0) only.
-	RawBody     []byte
-	ContentType string
-	// ErrorReason and Error say why the message could not be read; both are empty on an alert row.
-	ErrorReason string
-	Error       string
-	ReceivedOn  time.Time
+	// Alert is the canonical alert as stored, cleaned and cut to its columns, which hold it field by field.
+	Alert json.RawMessage
+	Tier  AlertTier
+	// DeliveryID is the gateway's id for the request the message carried (its delivery_id property), on every alert of
+	// the message; empty when the gateway set none. A redelivered message is recognised by it.
+	DeliveryID string
+	// RawBody is the message as the source sent it, kept on every alert of the message.
+	RawBody    []byte
+	ReceivedOn time.Time
 }
 
-// Alert statuses (sre_alert.status, migration 0308). NEW waits for the alert processor; ERROR is a message that could not
-// be read, which the processor never takes; the rest are the processor's final outcomes.
-const (
-	AlertStatusNew       = "NEW"
-	AlertStatusError     = "ERROR"
-	AlertStatusProcessed = "PROCESSED"
-	AlertStatusShadowed  = "SHADOWED"
-	AlertStatusFailed    = "FAILED"
-)
-
-// Why the consumer stored an error row instead of an alert (alert.error_reason).
+// Why the consumer dead-lettered a message instead of storing its alerts.
 const (
 	AlertErrorNoSource        = "NoSource"
 	AlertErrorUnknownSource   = "UnknownSource"
 	AlertErrorTransformFailed = "TransformFailed"
 	AlertErrorNoAlerts        = "NoAlerts"
-	// AlertErrorStoreRefused: the database refused the alerts themselves, so the message is kept as this error row.
+	// AlertErrorStoreRefused: the database refused the alerts themselves.
 	AlertErrorStoreRefused = "StoreRefused"
 )
 
-// ClaimedAlert is one alert the alert processor claimed: a NEW alert row it must decide on.
-type ClaimedAlert struct {
-	ID          string
-	Source      string
-	Alert       json.RawMessage
-	Fingerprint string
-	Tier        AlertTier
-	ReceivedOn  time.Time
-	Attempts    int
-}
-
-// AlertProcessorOutcome is what the alert processor recorded for one alert.
-type AlertProcessorOutcome struct {
-	Status string
-	// Decision is what was done in v2 (Status PROCESSED): one of the AlertDecision* values.
-	Decision string
-	// IncidentID is the incident the alert was linked to (PROCESSED), empty when none.
+// AlertToDecide is the stored state of the alert being decided, read and locked by the processor.
+type AlertToDecide struct {
+	Tier       AlertTier
+	ReceivedOn time.Time
+	// IncidentID is the incident the alert is already linked to; empty while it has none.
 	IncidentID string
-	// Noted records the alert as already in a work note: the creation note of the incident it raised.
-	Noted bool
-	// ShadowDecision and ShadowIncidentID are set in hybrid mode only (Status SHADOWED).
-	ShadowDecision   string
-	ShadowIncidentID string
 }
 
-// Decisions (alert.decision): what the alert processor did with an alert in v2.
+// Decisions: what the alert processor did with an alert in v2, as it logs them.
 const (
 	// AlertDecisionCreated raised a new incident.
 	AlertDecisionCreated = "CREATED"
-	// AlertDecisionAttached joined the open incident of the fingerprint; it waits for the next rolled-up work note.
+	// AlertDecisionAttached joined the open incident of the fingerprint, with a work note of its own.
 	AlertDecisionAttached = "ATTACHED"
 	// AlertDecisionRelated raised a new incident linked (parent_incident_id) to one of the fingerprint that was
 	// resolved within the related incident window.
@@ -110,7 +77,7 @@ const (
 	AlertDecisionIgnored = "IGNORED"
 )
 
-// Shadow decisions: what the alert processor would have done in v2.
+// Shadow decisions: what the alert processor would have done in v2, as hybrid mode logs them.
 const (
 	AlertShadowWouldCreate = "WOULD_CREATE"
 	AlertShadowWouldAttach = "WOULD_ATTACH"
@@ -118,32 +85,12 @@ const (
 	AlertShadowWouldIgnore = "WOULD_IGNORE"
 )
 
-// AlertNoteSummary sums up the attached alerts of one incident that no work note covers yet.
-type AlertNoteSummary struct {
-	// Firing and Resolving count the alerts by kind: a firing one is a "Duplicate", a resolving one an "OK".
-	Firing, Resolving int
-	// FirstSeen and LastSeen are the earliest and latest received_on among them.
-	FirstSeen, LastSeen time.Time
-	// LatestID is the newest of them (alert ids grow); the note names it and covers every alert up to it.
-	LatestID string
-	// Latest is LatestID's canonical alert.
-	Latest json.RawMessage
-}
-
-// AlertNoteDue is an incident with alerts waiting for a rolled-up work note whose last note is older than the work
-// note roll-up interval, and the fingerprint whose lock guards its notes.
-type AlertNoteDue struct {
-	IncidentID  string
-	Fingerprint string
-}
-
-// AlertToPublish is one waiting alert the consumer or the sweep took to publish as alert.created, with what the event
-// carries: the transformed alert as stored and its message's raw body.
-type AlertToPublish struct {
-	ID          string
-	Alert       json.RawMessage
-	RawBody     []byte
-	Fingerprint string
-	Tier        AlertTier
-	ReceivedOn  time.Time
+// StoredAlert is one alert as the alert table holds it, which the consumer hands to the alert processor to decide.
+type StoredAlert struct {
+	ID string
+	// Alert is the canonical alert its columns hold.
+	Alert   json.RawMessage
+	RawBody []byte
+	// DeliveryID is the key its message was stored under: the gateway's delivery id, else <queue>/<message id>.
+	DeliveryID string
 }

@@ -337,6 +337,11 @@ const (
 	// time card approver) while who may see totals per user is still to be
 	// decided; a separate permission so that decision changes one line here.
 	PermViewTimeCardTotals
+	// PermViewProductDiscussionDashboard is GET /product-work-items/dashboard: the
+	// product discussion dashboard (internal GitHub issues linked to support
+	// cases, aggregated per product). Held ONLY by the cs_lead role and admin.
+	// It grants no read access: cs_lead does not imply PermView.
+	PermViewProductDiscussionDashboard
 )
 
 // AccessConfig names, per portal role, the role names on the token that grant
@@ -404,6 +409,12 @@ type AccessConfig struct {
 	// permission's own doc comment) and nothing else. Like onboarding_lead, an
 	// unset variable is not a lockout: admin already holds the permission.
 	Wso2CloudApprover []string
+	// CsLead grants PermViewProductDiscussionDashboard (see that permission's own
+	// doc comment) -- the product discussion dashboard -- and nothing else: no read
+	// access and no write. Like product_catalog_manager, an unset variable is
+	// not a lockout: admin already holds PermViewProductDiscussionDashboard
+	// regardless.
+	CsLead []string
 	// SecurityTeam grants PermView, PermViewOperations,
 	// PermViewSecurityCenter and PermViewSecurityReportCases -- the
 	// dedicated role for security-team staff who need to see the Operations
@@ -505,6 +516,8 @@ type portalRole struct {
 // deliberately does not. product_catalog_manager is the same shape: it implies
 // only PermManageProductCatalog, which admin alone also holds, and
 // wso2_cloud_approver only PermApproveWso2CloudRequest.
+// cs_lead is the same shape: it implies only PermViewProductDiscussionDashboard (not
+// PermView), which admin alone also holds.
 func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 	build := func(lists ...[]string) map[string]struct{} {
 		set := make(map[string]struct{})
@@ -532,6 +545,7 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "onboarding_lead", names: build(cfg.OnboardingLead)},
 			{key: "product_catalog_manager", names: build(cfg.ProductCatalogManager)},
 			{key: "wso2_cloud_approver", names: build(cfg.Wso2CloudApprover)},
+			{key: "cs_lead", names: build(cfg.CsLead)},
 			{key: "security_team", names: build(cfg.SecurityTeam)},
 		},
 		allowed: map[Permission]map[string]struct{}{
@@ -610,6 +624,9 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// comment.
 			PermApproveWso2CloudRequest: build(cfg.Wso2CloudApprover, cfg.Admin),
 			PermViewTimeCardTotals:      build(cfg.CsEngineer, cfg.Admin),
+			// cs_lead and admin only. See PermViewProductDiscussionDashboard's own
+			// doc comment.
+			PermViewProductDiscussionDashboard: build(cfg.CsLead, cfg.Admin),
 		},
 	}
 }

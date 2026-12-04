@@ -329,3 +329,33 @@ func (c *Client) GetCloudStatusIncidentDetail(ctx context.Context, id, cloud str
 func (c *Client) GetCloudStatusAvailabilityHistory(ctx context.Context, cloud string) ([]byte, error) {
 	return c.do(ctx, http.MethodGet, "/cloud-status/availability-history?cloud="+url.QueryEscape(cloud), nil)
 }
+
+// productDashboardPath builds an entity-service product lead dashboard path,
+// carrying the caller's query string through unchanged. The parameters are
+// repeatable keys (products, priorities, statuses, ...) and entity-service owns
+// their validation, so the raw query is neither parsed nor re-encoded here.
+func productDashboardPath(suffix, rawQuery string) string {
+	path := "/product-work-items/lead-dashboard" + suffix
+	if rawQuery != "" {
+		path += "?" + rawQuery
+	}
+	return path
+}
+
+// GetProductDashboardOverview calls GET /product-work-items/lead-dashboard on the
+// entity service with rawQuery forwarded as received. Response is returned as raw JSON.
+func (c *Client) GetProductDashboardOverview(ctx context.Context, rawQuery string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, productDashboardPath("", rawQuery), nil)
+}
+
+// GetProductDashboardTimeseries calls GET /product-work-items/lead-dashboard/timeseries
+// on the entity service with rawQuery forwarded as received. Response is returned as raw JSON.
+func (c *Client) GetProductDashboardTimeseries(ctx context.Context, rawQuery string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, productDashboardPath("/timeseries", rawQuery), nil)
+}
+
+// GetProductDashboardItems calls GET /product-work-items/lead-dashboard/items on the
+// entity service with rawQuery forwarded as received. Response is returned as raw JSON.
+func (c *Client) GetProductDashboardItems(ctx context.Context, rawQuery string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, productDashboardPath("/items", rawQuery), nil)
+}
