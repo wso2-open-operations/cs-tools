@@ -49033,16 +49033,22 @@ components:
       properties:
         cluster:
           type: string
+          pattern: '\S'
         environment:
           type: string
+          pattern: '\S'
         podName:
           type: string
+          pattern: '\S'
         startTime:
           type: string
+          pattern: '\S'
         endTime:
           type: string
+          pattern: '\S'
         namedEmails:
           type: string
+          pattern: '\S'
           description: Comma-separated emails of the people given access to the logs.
         namespace:
           type: string

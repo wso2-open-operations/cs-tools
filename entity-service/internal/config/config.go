@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
@@ -1649,7 +1650,7 @@ func (c *Config) Validate() error {
 	}
 	if v := c.LogCollectionRepo; v != "" {
 		owner, repo, ok := strings.Cut(v, "/")
-		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsAny(v, " \t") {
+		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsFunc(v, unicode.IsSpace) {
 			return fmt.Errorf("LOG_COLLECTION_REPO %q is not owner/repository", v)
 		}
 		_, byRepo := repoTokens[strings.ToLower(v)]

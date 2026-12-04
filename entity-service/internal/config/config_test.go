@@ -1294,6 +1294,7 @@ func TestConfig_Validate_LogCollectionRepo(t *testing.T) {
 		{"/saas-sre-automations", `{"wso2-cs":"pat"}`},
 		{"wso2-cs/saas/sre", `{"wso2-cs":"pat"}`},
 		{"wso2-cs/ saas-sre-automations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/saas-sre\nautomations", `{"wso2-cs":"pat"}`},
 		{"wso2-cs/saas-sre-automations", `{"wso2-enterprise/choreo":"pat"}`},
 		{"wso2-cs/saas-sre-automations", ""},
 	} {
