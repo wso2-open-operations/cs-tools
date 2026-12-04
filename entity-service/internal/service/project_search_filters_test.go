@@ -101,11 +101,12 @@ func TestSearchProjects_NewFiltersReachRepository(t *testing.T) {
 func TestSearchProjects_OnboardingFiltersReachRepository(t *testing.T) {
 	req := domain.SearchProjectsRequest{
 		SortBy: "productionReadinessCompletionDate", SortOrder: "desc",
-		ClosureStates:           []string{"Open", "Suspended"},
-		Regions:                 []string{"APAC"},
-		OnboardingOwnerIDs:      []string{"11111111-1111-1111-1111-111111111111"},
-		OnboardingOwnerEmails:   []string{"owner@example.com"},
-		OnboardingStartDateFrom: "2026-01-01", OnboardingStartDateTo: "2026-01-01",
+		ClosureStates:               []string{"Open", "Suspended"},
+		SuspensionProcessOverridden: func() *bool { b := true; return &b }(),
+		Regions:                     []string{"APAC"},
+		OnboardingOwnerIDs:          []string{"11111111-1111-1111-1111-111111111111"},
+		OnboardingOwnerEmails:       []string{"owner@example.com"},
+		OnboardingStartDateFrom:     "2026-01-01", OnboardingStartDateTo: "2026-01-01",
 		GoLivePlanDateFrom: "2026-02-01", GoLiveDateTo: "2026-03-01",
 		OnboardingExpiryDateFrom: "2026-04-01", ProductionReadinessCompletionDateTo: "2026-05-01",
 	}
@@ -122,17 +123,18 @@ func TestSearchProjects_OnboardingFiltersReachRepository(t *testing.T) {
 // source must answer a 400, not silently ignore the option, before any upstream call.
 func TestSearchProjects_LegacySourceRejectsPostgresOnlyOptions(t *testing.T) {
 	cases := map[string]domain.SearchProjectsRequest{
-		"closureStates":          {ClosureStates: []string{"Open"}},
-		"regions":                {Regions: []string{"APAC"}},
-		"onboardingOwnerIds":     {OnboardingOwnerIDs: []string{"11111111-1111-1111-1111-111111111111"}},
-		"onboardingOwnerEmails":  {OnboardingOwnerEmails: []string{"owner@example.com"}},
-		"onboardingOwnerTeamIds": {OnboardingOwnerTeamIDs: []string{"11111111-1111-1111-1111-111111111111"}},
-		"onboardingStartDate":    {OnboardingStartDateFrom: "2026-01-01"},
-		"goLivePlanDate":         {GoLivePlanDateTo: "2026-01-01"},
-		"goLiveDate":             {GoLiveDateFrom: "2026-01-01"},
-		"onboardingExpiryDate":   {OnboardingExpiryDateTo: "2026-01-01"},
-		"productionReadiness":    {ProductionReadinessCompletionDateFrom: "2026-01-01"},
-		"sortBy goLiveDate":      {SortBy: "goLiveDate"},
+		"closureStates":               {ClosureStates: []string{"Open"}},
+		"suspensionProcessOverridden": {SuspensionProcessOverridden: func() *bool { b := false; return &b }()},
+		"regions":                     {Regions: []string{"APAC"}},
+		"onboardingOwnerIds":          {OnboardingOwnerIDs: []string{"11111111-1111-1111-1111-111111111111"}},
+		"onboardingOwnerEmails":       {OnboardingOwnerEmails: []string{"owner@example.com"}},
+		"onboardingOwnerTeamIds":      {OnboardingOwnerTeamIDs: []string{"11111111-1111-1111-1111-111111111111"}},
+		"onboardingStartDate":         {OnboardingStartDateFrom: "2026-01-01"},
+		"goLivePlanDate":              {GoLivePlanDateTo: "2026-01-01"},
+		"goLiveDate":                  {GoLiveDateFrom: "2026-01-01"},
+		"onboardingExpiryDate":        {OnboardingExpiryDateTo: "2026-01-01"},
+		"productionReadiness":         {ProductionReadinessCompletionDateFrom: "2026-01-01"},
+		"sortBy goLiveDate":           {SortBy: "goLiveDate"},
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
