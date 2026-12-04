@@ -107,6 +107,7 @@ import CaseActionBar, {
 } from "@features/csm-cases/components/CaseActionBar";
 import AssignEngineerDialog from "@features/csm-cases/components/AssignEngineerDialog";
 import ResolutionDialog from "@features/csm-cases/components/ResolutionDialog";
+import { isLogRequest, logRequestPurgeGraceHours } from "@config/logRequestConfig";
 import ChangeSeverityDialog from "@features/csm-cases/components/ChangeSeverityDialog";
 import ReopenCaseDialog from "@features/csm-cases/components/ReopenCaseDialog";
 import ChangeCaseTypeDialog, {
@@ -3525,6 +3526,16 @@ export default function CsmCaseDetailPage(): JSX.Element {
                   cause: data.resolution.cause,
                   closeNotes: data.resolution.notes,
                 }
+              : undefined
+          }
+          // A log request's logs are deleted from storage a grace period after
+          // it closes, so closing one warns about that and needs the engineer
+          // to confirm the logs were downloaded (see logRequestConfig.ts). Like
+          // the backend's deletion, it goes by the tag alone, so a log request
+          // later changed to another case type still warns.
+          logRetrievalWarning={
+            isLogRequest(data?.tags)
+              ? { purgeGraceHours: logRequestPurgeGraceHours() }
               : undefined
           }
           onClose={() => setResolutionDialog(null)}
