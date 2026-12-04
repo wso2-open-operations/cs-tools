@@ -1472,7 +1472,8 @@ reopen logs a WARN at every start as the reminder.
     date is later. A Partner account with no primary partner has no invoice track, so it is clear. A
     date that cannot be read keeps the track suspended.
 - **Writes, in one transaction** (`ACPReopenRepository.Reopen`): lock the project row, re-check under
-  the lock (still ACP-suspended, not set by hand), set the track to `OPEN`, set its section to
+  the lock (still ACP-suspended, not set by hand, and the overall closure state unchanged since the
+  decision, so an admin's edit in between is decided again later), set the track to `OPEN`, set its section to
   `{"event_type":"open"}` (every other section kept byte for byte) so ACP's reminders start over,
   `updated_by = acp-reopen`, recompute `wso2_closure_state` with `wso2ClosureStateRule`. Then, still
   inside the transaction and **only when the overall state is now OPEN** (every track, compliance
