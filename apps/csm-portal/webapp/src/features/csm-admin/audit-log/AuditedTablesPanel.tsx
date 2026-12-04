@@ -36,11 +36,26 @@ import {
 } from "@wso2/oxygen-ui";
 import { useMemo, useState, type ChangeEvent, type JSX } from "react";
 import type { BeAuditTable, BeAuditTableStatus } from "@api/backend/types";
+import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import AuditTableSettingsDialog from "@features/csm-admin/audit-log/AuditTableSettingsDialog";
 import StopAuditingDialog from "@features/csm-admin/audit-log/StopAuditingDialog";
 import { useUpdateAuditTable } from "@features/csm-admin/audit-log/useAuditLog";
 
 const ROWS_PER_PAGE_OPTIONS = [25, 50, 100];
+
+type TableSort = "newest" | "oldest" | "name";
+
+/** When a table was first set up, newest or oldest first; a table never set up has no date, so it comes after the others, by name. */
+function compareTables(sort: TableSort, a: BeAuditTable, b: BeAuditTable): number {
+  const byName = a.tableName.localeCompare(b.tableName);
+  if (sort === "name") return byName;
+  const at = a.registeredOn ? Date.parse(a.registeredOn) : NaN;
+  const bt = b.registeredOn ? Date.parse(b.registeredOn) : NaN;
+  if (Number.isNaN(at) && Number.isNaN(bt)) return byName;
+  if (Number.isNaN(at)) return 1;
+  if (Number.isNaN(bt)) return -1;
+  return (sort === "newest" ? bt - at : at - bt) || byName;
+}
 
 interface AuditedTablesPanelProps {
   tables: BeAuditTable[];
@@ -78,6 +93,7 @@ function CountChip({ label, names }: { label: string; names: string[] }): JSX.El
 export default function AuditedTablesPanel({ tables, isLoading, isError }: AuditedTablesPanelProps): JSX.Element {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"" | BeAuditTableStatus>("");
+  const [sort, setSort] = useState<TableSort>("newest");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(ROWS_PER_PAGE_OPTIONS[0]);
   const [settings, setSettings] = useState<BeAuditTable | null>(null);
@@ -86,8 +102,10 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return tables.filter((t) => (!status || t.status === status) && (!needle || t.tableName.toLowerCase().includes(needle)));
-  }, [tables, search, status]);
+    return tables
+      .filter((t) => (!status || t.status === status) && (!needle || t.tableName.toLowerCase().includes(needle)))
+      .sort((a, b) => compareTables(sort, a, b));
+  }, [tables, search, status, sort]);
 
   // Every table is loaded at once, so paging is over the filtered list. A list that
   // got shorter (a filter, a refetch) never leaves the page past its end.
@@ -139,6 +157,26 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
             <MenuItem value="UNREGISTERED">Not audited</MenuItem>
           </Select>
         </FormControl>
+        <FormControl size="small" sx={{ width: 180 }}>
+          <InputLabel id="audit-sort-label" shrink>
+            Sort by
+          </InputLabel>
+          <Select
+            labelId="audit-sort-label"
+            label="Sort by"
+            displayEmpty
+            notched
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value as TableSort);
+              setPage(0);
+            }}
+          >
+            <MenuItem value="newest">Newest first</MenuItem>
+            <MenuItem value="oldest">Oldest first</MenuItem>
+            <MenuItem value="name">Name A–Z</MenuItem>
+          </Select>
+        </FormControl>
       </Box>
 
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
@@ -149,6 +187,7 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
                 <TableCell>Table</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell>What is logged</TableCell>
+                <TableCell>Set up</TableCell>
                 <TableCell align="right" />
               </TableRow>
             </TableHead>
@@ -156,14 +195,14 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
               {isLoading ? (
                 Array.from({ length: rowsPerPage }).map((_, index) => (
                   <TableRow key={index}>
-                    <TableCell colSpan={4}>
+                    <TableCell colSpan={5}>
                       <Skeleton variant="text" />
                     </TableCell>
                   </TableRow>
                 ))
               ) : visible.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4}>
+                  <TableCell colSpan={5}>
                     <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
                       No table matches.
                     </Typography>
@@ -194,6 +233,15 @@ export default function AuditedTablesPanel({ tables, isLoading, isError }: Audit
                       {table.status === "NOT_AUDITED" && (
                         <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
                           Stopped: {table.reason}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace: "nowrap" }}>
+                      {table.registeredOn ? (
+                        formatBackendTimestampForDisplay(table.registeredOn, { dateStyle: "medium" }) ?? table.registeredOn
+                      ) : (
+                        <Typography variant="body2" color="text.disabled">
+                          —
                         </Typography>
                       )}
                     </TableCell>
