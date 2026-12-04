@@ -10716,7 +10716,9 @@ type ACPReopenCheckRequest struct {
 // every project looked at; Reopened those with a track set back to Open;
 // Finished those a person had already set back to Open, now finished
 // (Salesforce Open; the email queued only for a suspension in the last 7
-// days); SkippedSetByHand those left alone as set by hand; FailedProjectIDs those whose check
+// days); SkippedSetByHand those left alone as set by hand (to anything but
+// Open, or to Open while a track ACP suspended is still due; one set to Open
+// and now renewed or paid is reopened and counted in Reopened); FailedProjectIDs those whose check
 // failed (the error is logged). More is true while projects are left: call
 // again with NextCursor as the cursor. More false means every project is done.
 type ACPReopenCheckResponse struct {

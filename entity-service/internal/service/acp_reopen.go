@@ -43,7 +43,10 @@ import (
 // Only a track ACP suspended is touched: its suspensionProcessState section
 // must carry event_type "suspend", which ACP writes when it suspends and a
 // manual suspension never does. A project whose overall closure state was set
-// by hand (it differs from what the three sub-states give) is left alone. A
+// by hand (it differs from what the three sub-states give) is left alone,
+// unless it was set to Open: then the person wanted it open, and the tracks
+// are reopened once renewed or paid, as long as that leaves the whole project
+// Open (acpSetByHandBlocks). A
 // reopened track gets event_type "open", so ACP's reminders start over for
 // the new term. The Salesforce project's State__c goes back to Open only once
 // the overall closure state is OPEN (every track, compliance included), and
@@ -274,11 +277,53 @@ func acpDerivedClosureState(p domain.ACPReopenProject) string {
 // acpClosureStateSetByHand reports whether the project's overall closure
 // state was set directly (the admin "Edit closure state" action): it differs
 // from what its sub-states give. Such a project is a person's decision and is
-// left alone. Migrated rows whose overall state the legacy system computed
+// left alone, except when it was set to Open (acpSetByHandBlocks). Migrated
+// rows whose overall state the legacy system computed
 // differently also match; the daily check counts them (SkippedSetByHand) so
 // they are seen, and CLAUDE.md has the query to count them before go-live.
 func acpClosureStateSetByHand(p domain.ACPReopenProject) bool {
 	return p.ClosureState != nil && *p.ClosureState != acpDerivedClosureState(p)
+}
+
+// acpClosureStateSetOpenByHand reports whether a person set the overall
+// closure state to Open while a track underneath is still suspended. The CSM
+// portal's "Edit closure state" dialog changes only the overall state, so
+// this is what reopening a project by hand there leaves behind.
+func acpClosureStateSetOpenByHand(p domain.ACPReopenProject) bool {
+	return acpClosureStateSetByHand(p) && derefString(p.ClosureState) == "OPEN"
+}
+
+// acpDerivedAfterReopen is the overall closure state p derives once the
+// tracks in reopen are set to Open: the value the reopen transaction stores,
+// since it recomputes the overall state from the tracks
+// (wso2ClosureStateRule). p is a copy, so the caller's project is unchanged.
+func acpDerivedAfterReopen(p domain.ACPReopenProject, reopen acpTracks) string {
+	open := "OPEN"
+	if reopen.endDate {
+		p.EndDateClosureState = &open
+	}
+	if reopen.invoice {
+		p.InvoiceDueDateClosureState = &open
+	}
+	return acpDerivedClosureState(p)
+}
+
+// acpSetByHandBlocks reports whether a closure state set by hand stops the
+// reopen of the tracks in reopen.
+//
+//   - Not set by hand: never blocks.
+//   - Set by hand to anything but Open: blocks. The person wants the project
+//     held, and a renewal or a payment must not undo that.
+//   - Set by hand to Open: the person wanted the project open, so reopening
+//     the tracks agrees with them and goes ahead, but only when the project
+//     ends up Open overall. The transaction recomputes the overall state from
+//     the tracks, so a track still suspended (one renewed, the other still
+//     unpaid) would turn the person's Open back into Suspended.
+func acpSetByHandBlocks(p domain.ACPReopenProject, reopen acpTracks) bool {
+	if !acpClosureStateSetByHand(p) {
+		return false
+	}
+	return !acpClosureStateSetOpenByHand(p) || acpDerivedAfterReopen(p, reopen) != "OPEN"
 }
 
 // reopenProject is the check for one project, by its Salesforce id. It
@@ -313,7 +358,12 @@ func (a *ACPReopen) checkProject(ctx context.Context, proj domain.ACPReopenProje
 			"projectId", proj.ID, "projectSfId", sfID, "err", err)
 		return acpNothing, nil
 	}
-	if acpClosureStateSetByHand(proj) {
+	// A closure state set by hand is a person's decision. Set to anything but
+	// Open, or with no track ACP suspended, it is left alone here, before any
+	// Salesforce call. Set to Open over a track ACP suspended, it goes on to
+	// the decision below: reopening that track agrees with the person.
+	openByHand := acpClosureStateSetOpenByHand(proj)
+	if acpClosureStateSetByHand(proj) && (!openByHand || (!suspended.endDate && !suspended.invoice)) {
 		if suspended.endDate || suspended.invoice {
 			slog.WarnContext(ctx, "acp reopen: closure state was set by hand, leaving the project as it is",
 				"projectId", proj.ID, "projectSfId", sfID, "closureState", derefString(proj.ClosureState),
@@ -372,10 +422,19 @@ func (a *ACPReopen) checkProject(ctx context.Context, proj domain.ACPReopenProje
 			"endDateSuspended", suspended.endDate, "invoiceSuspended", suspended.invoice)
 		return acpNothing, nil
 	}
+	// Set to Open by hand: reopen only when it leaves the project Open, as the
+	// person set it (one track renewed while the other is still unpaid would
+	// make the transaction store Suspended over their Open).
+	if acpSetByHandBlocks(proj, reopen) {
+		slog.WarnContext(ctx, "acp reopen: closure state was set to Open by hand, but a track ACP suspended is still due, leaving the project as it is",
+			"projectId", proj.ID, "projectSfId", sfID,
+			"endDateClear", reopen.endDate, "invoiceClear", reopen.invoice)
+		return acpSetByHand, nil
+	}
 	if a.DryRun {
 		slog.InfoContext(ctx, "acp reopen: dry run, would reopen",
 			"projectId", proj.ID, "projectSfId", sfID,
-			"endDate", reopen.endDate, "invoice", reopen.invoice)
+			"endDate", reopen.endDate, "invoice", reopen.invoice, "openByHand", openByHand)
 		return acpNothing, nil
 	}
 	// The notice needs the account's people; read them before anything is
@@ -389,7 +448,14 @@ func (a *ACPReopen) checkProject(ctx context.Context, proj domain.ACPReopenProje
 	plan := func(current domain.ACPReopenProject) (domain.ACPReopenWrite, bool, error) {
 		// Re-read under the row lock: ACP or a person may have changed the
 		// project since it was read above.
-		if acpClosureStateSetByHand(current) {
+		//
+		// The overall closure state first: the decision was made on the
+		// value read above. One that changed since (an admin setting an
+		// Open-by-hand project to Suspended while Salesforce was being read)
+		// could look like ACP's own suspension now and slip past the rule
+		// below, so nothing is written and the next event or daily check
+		// decides again on the new value.
+		if derefString(current.ClosureState) != derefString(proj.ClosureState) {
 			return domain.ACPReopenWrite{}, false, nil
 		}
 		still, err := acpSuspendedTracks(current)
@@ -403,6 +469,11 @@ func (a *ACPReopen) checkProject(ctx context.Context, proj domain.ACPReopenProje
 		}
 		if !w.ReopenEndDate && !w.ReopenInvoice {
 			return w, false, nil
+		}
+		// The same closure-state-set-by-hand rule as before the Salesforce
+		// reads, on the row as it is now.
+		if acpSetByHandBlocks(current, acpTracks{endDate: w.ReopenEndDate, invoice: w.ReopenInvoice}) {
+			return domain.ACPReopenWrite{}, false, nil
 		}
 		if w.ReopenEndDate {
 			if w.SuspensionProcessState, err = acpWithSectionOpen(w.SuspensionProcessState, acpEndDateSection); err != nil {
@@ -432,7 +503,8 @@ func (a *ACPReopen) checkProject(ctx context.Context, proj domain.ACPReopenProje
 	}
 	slog.InfoContext(ctx, "acp reopen: reopened",
 		"projectId", proj.ID, "projectSfId", sfID,
-		"endDate", written.ReopenEndDate, "invoice", written.ReopenInvoice, "projectOpen", outcome.Open)
+		"endDate", written.ReopenEndDate, "invoice", written.ReopenInvoice, "projectOpen", outcome.Open,
+		"openByHand", openByHand)
 	a.mirror(ctx, proj.ID, written)
 	return acpReopened, nil
 }

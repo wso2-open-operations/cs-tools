@@ -1440,7 +1440,14 @@ reopen logs a WARN at every start as the reminder.
   was set by hand** (the admin "Edit closure state" action: `wso2_closure_state` differs from what
   `wso2ClosureStateRule` gives for its sub-states) is left alone too, checked before any Salesforce
   call and again under the row lock. Such a skip is a WARN and is counted in the daily check's
-  `skippedSetByHand`. Migrated rows whose overall state the legacy system computed differently match
+  `skippedSetByHand`. **Except a closure state set by hand to Open** (`acpSetByHandBlocks`): the
+  portal's dialog changes only the overall state, so reopening a project by hand there leaves the
+  ACP-suspended track underneath. The person wanted it open, so once the track is renewed or paid it
+  is reopened as usual (track Open, Salesforce Open, the notice), but only when that leaves the whole
+  project Open: the transaction recomputes the overall state from the tracks, and a track still due
+  would store Suspended over the person's Open (a WARN, counted as `skippedSetByHand`). Not yet
+  renewed or paid: `still suspended`, nothing written, the person's Open kept. A project set by hand
+  to anything else is held on purpose and stays untouched. Migrated rows whose overall state the legacy system computed differently match
   too, without anyone having touched them. **Before going live**, count them read-only; if the count is
   not near zero, fix the rule or the data first:
 
@@ -1471,7 +1478,8 @@ reopen logs a WARN at every start as the reminder.
     date is later. A Partner account with no primary partner has no invoice track, so it is clear. A
     date that cannot be read keeps the track suspended.
 - **Writes, in one transaction** (`ACPReopenRepository.Reopen`): lock the project row, re-check under
-  the lock (still ACP-suspended, not set by hand), set the track to `OPEN`, set its section to
+  the lock (still ACP-suspended, not set by hand, and the overall closure state unchanged since the
+  decision, so an admin's edit in between is decided again later), set the track to `OPEN`, set its section to
   `{"event_type":"open"}` (every other section kept byte for byte) so ACP's reminders start over,
   `updated_by = acp-reopen`, recompute `wso2_closure_state` with `wso2ClosureStateRule`. Then, still
   inside the transaction and **only when the overall state is now OPEN** (every track, compliance
@@ -1486,7 +1494,8 @@ reopen logs a WARN at every start as the reminder.
   /projects/{id} copies for ACP's suspension (`endDateClosureState` / `invoiceDueDateClosureState`
   "Open", `suspensionProcessState`); a failed copy lands in `sn_writeback_failures`.
 - **A project a person set back to Open.** When a person sets the remaining suspended track to Open
-  (PATCH /projects/{id}), the project is Open in CSM but Salesforce still says Suspended, no email
+  (PATCH /projects/{id} with the track field; the portal's "Edit closure state" dialog sets only the
+  overall state, the case above), the project is Open in CSM but Salesforce still says Suspended, no email
   went out, and the section still says "suspend". The daily check finishes it: sections set to
   "open", Salesforce Open, the notice queued with no reason ("The following project has been
   reopened."), and the copy to the previous system. It reads the Salesforce project first: one

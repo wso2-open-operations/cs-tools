@@ -828,7 +828,9 @@ net for ACP suspensions: `POST /acp/reopen-check`, `{cursor, limit: 5}`, page af
 the answer says `more` (a page short of time stops early, after at least one project, with `more`
 set). entity-service checks every project ACP's record still shows suspended,
 reopens the ones whose renewal or payment an event missed, and finishes a project a person set back
-to Open (Salesforce Open, the "Back to Open state" email); see its CLAUDE.md, "ACP reopen". This task
+to Open (Salesforce Open, the "Back to Open state" email). A project an admin set to Open with the
+portal's "Edit closure state" dialog (overall state only, the track still suspended) is reopened
+once renewed or paid; one set by hand to anything else is left alone. See its CLAUDE.md, "ACP reopen". This task
 decides nothing itself. **Off unless `ACP_REOPEN_CHECK_ENABLED=true`**, and it needs entity-service
 with `CSM_ACP_REOPEN_ENABLED=true` (the route is not registered otherwise: the run fails with a 404
 and alerts). Whether anything is written is entity-service's `CSM_ACP_REOPEN_DRY_RUN`, so after that
