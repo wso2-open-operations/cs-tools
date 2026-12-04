@@ -68,6 +68,85 @@ function when(value: string | null): string {
   return formatBackendTimestampForDisplay(value, { dateStyle: "medium", timeStyle: "short" }) ?? value;
 }
 
+interface RequestRowProps {
+  request: BeAuditChangeRequest;
+  own: boolean;
+  onDecide: (request: BeAuditChangeRequest, decision: AuditDecision) => void;
+}
+
+function RequestRow({ request, own, onDecide }: RequestRowProps): JSX.Element {
+  return (
+    <TableRow>
+      <TableCell>{request.tableName}</TableCell>
+      <TableCell sx={{ maxWidth: 320 }}>
+        <Typography variant="body2">{AUDIT_ACTION_LABEL[request.action]}</Typography>
+        {(request.action === "START" || request.action === "EDIT") && (
+          <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap", mt: 0.5 }}>
+            {request.excludedColumns.length === 0 && request.maskedColumns.length === 0 && (
+              <Chip size="small" variant="outlined" label="all columns" />
+            )}
+            <CountChip label="left out" names={request.excludedColumns} />
+            <CountChip label="hidden" names={request.maskedColumns} />
+          </Box>
+        )}
+        {request.action === "STOP" && request.reason && (
+          <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+            {request.reason}
+          </Typography>
+        )}
+      </TableCell>
+      <TableCell sx={{ maxWidth: 240 }}>
+        <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+          {request.requestedBy}
+          {own ? " (you)" : ""}
+        </Typography>
+        <Typography variant="caption" color="text.secondary">
+          {when(request.requestedOn)}
+        </Typography>
+      </TableCell>
+      <TableCell sx={{ maxWidth: 260 }}>
+        <Chip
+          size="small"
+          variant="outlined"
+          color={AUDIT_REQUEST_STATUS_COLOR[request.status]}
+          label={AUDIT_REQUEST_STATUS_LABEL[request.status]}
+        />
+        {request.status === "PENDING" ? (
+          <Typography variant="caption" color="text.secondary" display="block">
+            Expires {when(request.expiresOn)}
+          </Typography>
+        ) : (
+          request.decidedBy && (
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ overflowWrap: "anywhere" }}>
+              {request.decidedBy}, {when(request.decidedOn)}
+              {request.decisionNote ? `: ${request.decisionNote}` : ""}
+            </Typography>
+          )
+        )}
+      </TableCell>
+      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+        {request.status === "PENDING" &&
+          (own ? (
+            <Tooltip title="Another admin has to approve your request." describeChild>
+              <Button size="small" color="inherit" onClick={() => onDecide(request, "cancel")}>
+                Cancel request
+              </Button>
+            </Tooltip>
+          ) : (
+            <>
+              <Button size="small" onClick={() => onDecide(request, "approve")}>
+                Approve
+              </Button>
+              <Button size="small" color="error" onClick={() => onDecide(request, "reject")}>
+                Reject
+              </Button>
+            </>
+          ))}
+      </TableCell>
+    </TableRow>
+  );
+}
+
 /**
  * The requests to change what is audited. Nothing here is applied until an admin other
  * than the one who asked approves it: the person who asked sees Cancel, everyone else
@@ -158,79 +237,14 @@ export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelP
                   </TableCell>
                 </TableRow>
               ) : (
-                pageRows.map((request) => {
-                  const own = isOwnRequest(request, currentEmail);
-                  return (
-                    <TableRow key={request.id}>
-                      <TableCell>{request.tableName}</TableCell>
-                      <TableCell sx={{ maxWidth: 320 }}>
-                        <Typography variant="body2">{AUDIT_ACTION_LABEL[request.action]}</Typography>
-                        {(request.action === "START" || request.action === "EDIT") && (
-                          <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap", mt: 0.5 }}>
-                            {request.excludedColumns.length === 0 && request.maskedColumns.length === 0 && (
-                              <Chip size="small" variant="outlined" label="all columns" />
-                            )}
-                            <CountChip label="left out" names={request.excludedColumns} />
-                            <CountChip label="hidden" names={request.maskedColumns} />
-                          </Box>
-                        )}
-                        {request.action === "STOP" && request.reason && (
-                          <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
-                            {request.reason}
-                          </Typography>
-                        )}
-                      </TableCell>
-                      <TableCell sx={{ maxWidth: 240 }}>
-                        <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                          {request.requestedBy}
-                          {own ? " (you)" : ""}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {when(request.requestedOn)}
-                        </Typography>
-                      </TableCell>
-                      <TableCell sx={{ maxWidth: 260 }}>
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          color={AUDIT_REQUEST_STATUS_COLOR[request.status]}
-                          label={AUDIT_REQUEST_STATUS_LABEL[request.status]}
-                        />
-                        {request.status === "PENDING" ? (
-                          <Typography variant="caption" color="text.secondary" display="block">
-                            Expires {when(request.expiresOn)}
-                          </Typography>
-                        ) : (
-                          request.decidedBy && (
-                            <Typography variant="caption" color="text.secondary" display="block" sx={{ overflowWrap: "anywhere" }}>
-                              {request.decidedBy}, {when(request.decidedOn)}
-                              {request.decisionNote ? `: ${request.decisionNote}` : ""}
-                            </Typography>
-                          )
-                        )}
-                      </TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                        {request.status === "PENDING" &&
-                          (own ? (
-                            <Tooltip title="Another admin has to approve your request." describeChild>
-                              <Button size="small" color="inherit" onClick={() => setDeciding({ request, decision: "cancel" })}>
-                                Cancel request
-                              </Button>
-                            </Tooltip>
-                          ) : (
-                            <>
-                              <Button size="small" onClick={() => setDeciding({ request, decision: "approve" })}>
-                                Approve
-                              </Button>
-                              <Button size="small" color="error" onClick={() => setDeciding({ request, decision: "reject" })}>
-                                Reject
-                              </Button>
-                            </>
-                          ))}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
+                pageRows.map((request) => (
+                  <RequestRow
+                    key={request.id}
+                    request={request}
+                    own={isOwnRequest(request, currentEmail)}
+                    onDecide={(target, decision) => setDeciding({ request: target, decision })}
+                  />
+                ))
               )}
             </TableBody>
           </Table>
