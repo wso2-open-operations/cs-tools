@@ -19,6 +19,15 @@ endpoints:
     networkVisibilities:
       - Public
     schemaFilePath: cloud-status.openapi.yaml
+  - name: csm-product-dashboard-api
+    displayName: CSM Product Dashboard API
+    service:
+      basePath: /
+      port: 8080
+    type: REST
+    networkVisibilities:
+      - Public
+    schemaFilePath: product-dashboard.openapi.yaml
   # The CSM Product API (v1: the retired wso2-product-service's read contract),
   # served under /product-api so its paths stay apart from the routes above.
   - name: csm-product-api

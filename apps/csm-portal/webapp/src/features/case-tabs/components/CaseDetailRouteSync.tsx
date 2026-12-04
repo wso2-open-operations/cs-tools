@@ -28,7 +28,8 @@ import type { CaseRouteKind } from "@context/case-tabs/caseTabsTypes";
  * `App.tsx` (the five case-like ones — `/cases/:caseId`,
  * `/engagements/:caseId`, `/operations/service-requests/:caseId`,
  * `/announcements/:caseId`, `/security-center/security-reports/:caseId` —
- * plus `/operations/incidents/:id` and `/operations/change-requests/:id`),
+ * plus `/operations/incidents/:id`, `/operations/change-requests/:id` and
+ * `/product-discussions/:id`),
  * replacing a direct page-component mount.
  *
  * Its job is narrow: given the REAL matched route (real `useParams`/

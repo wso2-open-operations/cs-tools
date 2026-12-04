@@ -44,6 +44,7 @@ import {
   navNodeById,
   navNodeForPath,
 } from "@config/csmNavItems";
+import { isGitInternalsEnabled, onGitInternalsChange } from "@config/gitInternalsConfig";
 import type { ComponentType } from "react";
 import type { PortalAccess } from "@context/current-user/portalAccess";
 
@@ -66,6 +67,11 @@ export type FeatureState = "enabled" | "wip" | "hidden";
  */
 export const SLA_TIMELINE_FEATURE_ID = "support.case-sla-timeline";
 const EMBEDDED_FEATURE_IDS: readonly string[] = [SLA_TIMELINE_FEATURE_ID];
+
+export { isGitInternalsEnabled };
+
+/** The Product discussions dashboard page: absent unless git internals is on. */
+const PRODUCT_DISCUSSIONS_DASHBOARD_ID = "dashboard.product-discussions";
 
 const FEATURE_STATES: readonly string[] = ["enabled", "wip", "hidden"];
 
@@ -187,6 +193,9 @@ function computeStates(): Map<string, FeatureState> {
   };
   inherit(CSM_NAV_ITEMS, "enabled");
   for (const id of EMBEDDED_FEATURE_IDS) states.set(id, overrides[id] ?? "enabled");
+  // Git internals off (the backend's flag, see gitInternalsConfig.ts) hides the page
+  // through the normal nav filtering and route guard.
+  if (!isGitInternalsEnabled()) states.set(PRODUCT_DISCUSSIONS_DASHBOARD_ID, "hidden");
 
   const promote = (nodes: readonly CsmNavNode[]): void => {
     for (const node of nodes) {
@@ -206,6 +215,12 @@ function computeStates(): Map<string, FeatureState> {
 }
 
 let cachedStates: Map<string, FeatureState> | undefined;
+
+// The backend reports the git internals flag in GET /users/me, after this
+// module may already have resolved its states: resolve again when it changes.
+onGitInternalsChange(() => {
+  cachedStates = undefined;
+});
 
 function states(): Map<string, FeatureState> {
   cachedStates ??= computeStates();

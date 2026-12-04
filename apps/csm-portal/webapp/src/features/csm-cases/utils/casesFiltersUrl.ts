@@ -19,12 +19,11 @@ import type {
   Severity,
 } from "@features/csm-dashboard/types/abtDashboard";
 import type {
-  BeCaseType,
   BeCaseWorkState,
   BeEngagementType,
 } from "@api/backend/types";
 import type { CasesFilters } from "@features/csm-cases/components/CasesFilterBar";
-import { ALL_CASE_TYPES } from "@features/csm-cases/utils/caseType";
+import { filterableCaseTypes } from "@features/csm-cases/utils/caseType";
 import {
   isCompleteAdvancedFilterRow,
   parseAdvancedFiltersParam,
@@ -85,7 +84,6 @@ const VALID_STATES: CaseState[] = [
   "reopened",
   "closed",
 ];
-const VALID_CASE_TYPES: BeCaseType[] = ALL_CASE_TYPES;
 const VALID_WORK_STATES: BeCaseWorkState[] = ["ongoing", "paused"];
 const VALID_ENGAGEMENT_TYPES: BeEngagementType[] = [
   "migration",
@@ -175,7 +173,7 @@ export function readCasesFiltersFromUrl(
     severities: parseCsv(params.get("severities"), VALID_SEVERITIES),
     states,
     excludeStates: parseCsv(params.get("excludeStates"), VALID_STATES),
-    caseTypes: parseCsv(params.get("types"), VALID_CASE_TYPES),
+    caseTypes: parseCsv(params.get("types"), filterableCaseTypes()),
     assignees: parseFreeFormCsv(params.get("assignees")),
     workStates,
     projects: parseFreeFormCsv(params.get("projects")),

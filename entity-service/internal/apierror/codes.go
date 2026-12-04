@@ -138,3 +138,66 @@ const (
 // that was deleted or removed after its work item closed. A client shows
 // "removed" for it and a plain "not available" for a 404.
 const CodeAttachmentRemoved = "attachment_removed"
+
+// Refusals of an idempotent create (POST /cases/{id}/product-work-items).
+const (
+	// CodeIdempotencyKeyReused is the 409 for an idempotency key already used by
+	// a different request body on the same case: the key names one request, so
+	// nothing is created and the first request's result is not returned.
+	CodeIdempotencyKeyReused = "idempotency_key_reused"
+
+	// CodeRequestInProgress is the 409 for a request whose key another attempt is
+	// still processing. Nothing was created by this call; retry the same request
+	// shortly and it returns the first attempt's result.
+	CodeRequestInProgress = "request_in_progress"
+)
+
+// Refusals of the product discussion link routes (POST /cases/{id}/product-work-items/links,
+// DELETE /cases/{id}/product-work-items/{workItemId}/link). Nothing was changed.
+const (
+	// CodeCaseClosed: the case is closed.
+	CodeCaseClosed = "case_closed"
+	// CodeIssueResolved: the product discussion is resolved or closed.
+	CodeIssueResolved = "issue_resolved"
+	// CodeOriginatingLink: the case is the one the issue was raised from; that link is never removed.
+	CodeOriginatingLink = "originating_link"
+)
+
+// Refusals of the product discussion write-back routes (POST /product-work-items/{id}/
+// comments, /board-status, /close and /commands/{commandId}/retry). Nothing was
+// queued.
+const (
+	// CodeLinkInactive: the issue's GitHub link is no longer ACTIVE (deleted or
+	// transferred on GitHub).
+	CodeLinkInactive = "link_inactive"
+	// CodeNotWaitingOnCS: the stored board status is not WAITING_ON_CS.
+	CodeNotWaitingOnCS = "not_waiting_on_cs"
+	// CodeCommandPending: the issue already has an open command of this kind.
+	CodeCommandPending = "command_pending"
+	// CodeNoTrackingBoard: no product_repo_mapping row names a board for the issue's repository.
+	CodeNoTrackingBoard = "no_tracking_board"
+	// CodeAlreadyClosed: the stored GitHub state is already closed.
+	CodeAlreadyClosed = "already_closed"
+	// CodeNotClosed: the stored GitHub state is not closed, so it cannot be re-opened.
+	CodeNotClosed = "not_closed"
+	// CodeDiscussionClosed: the issue is closed; comments are refused while it is closed.
+	CodeDiscussionClosed = "discussion_closed"
+	// CodeCommandNotFailed: a retry was asked for a command that is not FAILED.
+	CodeCommandNotFailed = "not_failed"
+	// CodeUnsupportedStatus: the board status asked for is not one the portal sets.
+	CodeUnsupportedStatus = "unsupported_status"
+	// CodeLinkNotActive: the issue's GitHub link is not ACTIVE, so its content cannot be read.
+	CodeLinkNotActive = "link_not_active"
+	// CodeGitHubUnavailable: GitHub (through the engineering entity) could not be read.
+	CodeGitHubUnavailable = "github_unavailable"
+	// CodeGitHubIssueNotFound: the issue no longer exists on GitHub.
+	CodeGitHubIssueNotFound = "github_issue_not_found"
+)
+
+// CodeReconcileInProgress: another POST /product-work-items/reconcile call holds the
+// reconciliation lock; call again shortly. Nothing was done.
+const CodeReconcileInProgress = "reconcile_in_progress"
+
+// CodeRedeliveryInProgress: another POST /product-work-items/webhook-redeliveries call
+// holds the redelivery lock; call again shortly. Nothing was done.
+const CodeRedeliveryInProgress = "redelivery_in_progress"

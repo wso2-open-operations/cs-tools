@@ -22,6 +22,7 @@ import {
   firstEnabledDestination,
   isFeatureEnabled,
   isFeatureVisible,
+  isGitInternalsEnabled,
   isPreviewedOnly,
   listPreviewableFeatures,
   navigableNavNodes,
@@ -435,5 +436,42 @@ describe("isPreviewedOnly", () => {
     // regardless of previewOverrides -- a stray/leftover true entry for it
     // must never read as "preview-only".
     expect(isPreviewedOnly("dashboard", admin, { dashboard: true })).toBe(false);
+  });
+});
+
+describe("git internals flag: dashboard.product-discussions", () => {
+  function setGitInternals(value: unknown): void {
+    window.config = {
+      ...window.config,
+      CSM_GIT_INTERNALS_ENABLED: value,
+    } as Window["config"];
+    resetFeatureStatesForTests();
+  }
+
+  afterEach(() => {
+    setGitInternals(undefined);
+  });
+
+  it("hides dashboard.product-discussions when git internals is off", () => {
+    setGitInternals(undefined);
+    expect(isGitInternalsEnabled()).toBe(false);
+    expect(featureState("dashboard.product-discussions")).toBe("hidden");
+    setGitInternals(false);
+    expect(featureState("dashboard.product-discussions")).toBe("hidden");
+    setGitInternals("yes");
+    expect(featureState("dashboard.product-discussions")).toBe("hidden");
+  });
+
+  it("enables it when git internals is true or the string true", () => {
+    setGitInternals(true);
+    expect(isGitInternalsEnabled()).toBe(true);
+    expect(featureState("dashboard.product-discussions")).toBe("enabled");
+    setGitInternals("true");
+    expect(featureState("dashboard.product-discussions")).toBe("enabled");
+  });
+
+  it("leaves the other dashboard tabs alone when it is off", () => {
+    setGitInternals(undefined);
+    expect(featureState("dashboard.system")).toBe("enabled");
   });
 });

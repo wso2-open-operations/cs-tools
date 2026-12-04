@@ -114,6 +114,8 @@ type UsersHandler struct {
 	// nil/empty (every existing call site and test) means no grantRoles value
 	// is ever valid -- cmd/server/main.go sets it with WithGrantableRoles.
 	grantableRoles []GrantableRole
+	// gitInternals is GIT_INTERNALS_ENABLED, reported by GET /users/me.
+	gitInternals bool
 }
 
 // WithGrantableRoles makes CreateUser able to grant the given portal roles
@@ -131,6 +133,15 @@ func (h *UsersHandler) WithGrantableRoles(roles []GrantableRole) *UsersHandler {
 // Returns h for chaining at the construction site.
 func (h *UsersHandler) WithAccessGuard(g *AccessGuard) *UsersHandler {
 	h.access = g
+	return h
+}
+
+// WithGitInternals makes GET /users/me report whether git internals is on for
+// this backend (GIT_INTERNALS_ENABLED), so the webapp shows the product
+// discussion pages and filters from this one setting instead of a second flag
+// of its own. Returns h for chaining at the construction site.
+func (h *UsersHandler) WithGitInternals(on bool) *UsersHandler {
+	h.gitInternals = on
 	return h
 }
 
@@ -165,6 +176,10 @@ type userMeResponse struct {
 	// read from the identity provider. Omitted when the record has none.
 	PhoneNumber *string           `json:"phoneNumber,omitempty"`
 	Team        *userTeamResponse `json:"team"`
+	// GitInternalsEnabled is this backend's GIT_INTERNALS_ENABLED. Always
+	// present, so the webapp can tell "off" from a backend that predates the
+	// field (which sends nothing and leaves the webapp on its own config key).
+	GitInternalsEnabled bool `json:"gitInternalsEnabled"`
 }
 
 // userTeamResponse is the caller's resolved ABT (Account-Based Team). Nil when
@@ -228,8 +243,9 @@ func (h *UsersHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := userMeResponse{
-		Email: user.Email,
-		Roles: []string{},
+		Email:               user.Email,
+		Roles:               []string{},
+		GitInternalsEnabled: h.gitInternals,
 	}
 	if h.access != nil {
 		resp.Roles = h.access.RolesFor(user.Roles)

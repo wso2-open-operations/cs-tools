@@ -81,6 +81,7 @@ func main() {
 	itServiceHandler := handler.NewITServiceHandler(entityClient)
 	alertIncidentMappingHandler := handler.NewAlertIncidentMappingHandler(entityClient)
 	cloudStatusHandler := handler.NewCloudStatusHandler(entityClient)
+	productDashboardHandler := handler.NewProductDashboardHandler(entityClient)
 	catalogHandler := handler.NewCatalogHandler(entityClient)
 
 	mux := http.NewServeMux()
@@ -119,6 +120,10 @@ func main() {
 	mux.HandleFunc("GET /cloud-status/availabilities", cloudStatusHandler.GetAvailabilities)
 	mux.HandleFunc("GET /cloud-status/availability-history", cloudStatusHandler.GetAvailabilityHistory)
 	mux.HandleFunc("GET /cloud-status/incidents/{id}", cloudStatusHandler.GetIncidentDetail)
+	mux.HandleFunc("GET /product-dashboard/overview", productDashboardHandler.GetOverview)
+	mux.HandleFunc("GET /product-dashboard/timeseries", productDashboardHandler.GetTimeseries)
+	mux.HandleFunc("GET /product-dashboard/items", productDashboardHandler.GetItems)
+
 	// The CSM Product API (its own Choreo endpoint and contract, product-api.openapi.yaml)
 	// under /product-api; see productapi.Mount.
 	productapi.Mount(mux, productapi.NewProductAPIHandler(entityClient), productapi.RequestBudget)

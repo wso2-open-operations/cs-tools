@@ -122,6 +122,11 @@ var caseLikeStateLookupTables = map[string]string{
 	"service_request":          `SELECT id FROM service_request WHERE state = ANY(` + caseLikeEnumStateList("service_request_state_enum") + `)`,
 	"security_report_analysis": `SELECT id FROM security_report_analysis WHERE state = ANY(` + caseLikeEnumStateList("security_report_analysis_state_enum") + `)`,
 	"announcement":             `SELECT id FROM announcement WHERE (CASE WHEN state::TEXT = 'CLOSE' THEN 'CLOSED' ELSE state::TEXT END) = ANY(%[1]s)`,
+	// product_discussion is not a case-like type and is deliberately absent from
+	// caseLikeStateLookupAllTypes; it is reachable only when named explicitly.
+	"product_discussion": `SELECT pdwi.id FROM work_item pdwi LEFT JOIN github_issue_link pdg ON pdg.work_item_id = pdwi.id
+	WHERE pdwi.type = 'PRODUCT_DISCUSSION'
+	  AND (CASE WHEN ` + productDiscussionEffectiveOpenSQL("pdwi", "pdg") + ` THEN 'OPEN' ELSE 'CLOSED' END) = ANY(%[1]s)`,
 }
 
 // caseLikeEnumStateList returns the SQL for an array of enumType holding the

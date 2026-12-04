@@ -422,6 +422,14 @@ describe("WatchersWidget", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the watcher count in the header only when asked to", () => {
+    const { unmount } = renderWithRouter(<WatchersWidget entityKind="case" watchers={WATCHERS} />);
+    expect(screen.getByText("Watchers")).toBeInTheDocument();
+    unmount();
+    renderWithRouter(<WatchersWidget entityKind="case" watchers={WATCHERS} showCount />);
+    expect(screen.getByText(`Watchers (${WATCHERS.length})`)).toBeInTheDocument();
+  });
+
   it("lists every watcher, marking the current user", () => {
     renderWithRouter(<WatchersWidget entityKind="case" watchers={WATCHERS} />);
     expect(screen.getByText("Jane Doe")).toBeInTheDocument();

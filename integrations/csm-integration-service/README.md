@@ -46,18 +46,23 @@ event backbone), see the
 
 This service stores nothing itself; all data lives behind the entity service.
 
-### Three APIs
+### Four APIs
 
-`.choreo/component.yaml` declares three endpoints on the same port, and Choreo publishes
+`.choreo/component.yaml` declares four endpoints on the same port, and Choreo publishes
 each as its own API from the contract it names:
 
 | API | Contract | Base path | Operations |
 |---|---|---|---|
 | CSM Integration Service API | `openapi.yaml` | `/` | every operation in [API endpoints](#api-endpoints) |
 | CSM Cloud Status API | `cloud-status.openapi.yaml` | `/` | `GET /health` and the five `GET /cloud-status/*` reads |
+| CSM Product Dashboard API | `product-dashboard.openapi.yaml` | `/` | `GET /health` and the three `GET /product-dashboard/*` reads |
 | CSM Product API | `product-api.openapi.yaml` | `/product-api` | the 20 product reads in [CSM Product API](#product-api) |
 
-A subscription admits an application to every operation of its API. A consumer that
+A subscription admits an application to every operation of its API. The CSM Product
+Dashboard API is an organisation-wide read: its reads carry no user and, without
+`products`, cover every product (internal GitHub issue titles, URLs, PD numbers), so a
+subscription to it hands out all of that; a lead's product filter is a UI convenience,
+not an access control. A consumer that
 needs only the cloud status reads, such as a status page, subscribes to the CSM Cloud
 Status API, which serves only the public status data the status pages already show. The
 main API keeps the same reads for its existing consumers. A new endpoint's API is
@@ -144,12 +149,13 @@ csm-integration-service/
 │   ├── handler/                # One file per resource (accounts, projects, cases, incidents,
 │   │                           #   it_services, alert_incident_mappings, opportunities,
 │   │                           #   invoices, project_opportunity_links, vulnerabilities,
-│   │                           #   cloud_status) plus response.go (shared helpers)
+│   │                           #   cloud_status, product_dashboard) plus response.go (shared helpers)
 │   └── productapi/             # The CSM Product API: routes, mapping to its JSON, mount.go
 │                               #   (served under /product-api)
-├── .choreo/component.yaml      # Deployment descriptor (port 8080, three endpoints)
+├── .choreo/component.yaml      # Deployment descriptor (port 8080, four endpoints)
 ├── openapi.yaml                # Published contract of the main API
 ├── cloud-status.openapi.yaml   # Published contract of the cloud status API (copied reads)
+├── product-dashboard.openapi.yaml  # Published contract of the product dashboard API (copied reads)
 ├── product-api.openapi.yaml    # Published contract of the CSM Product API
 ├── Makefile
 └── .env.example
@@ -238,7 +244,7 @@ suppressing it. `#nosec` annotations in the code each carry a justification.
    `uuidRe` and `maxRequestBodyBytes` from `response.go`.
 3. Register the route in `cmd/server/main.go`.
 4. Document it in `openapi.yaml` (this file is the published contract; keep it in step).
-   A new or changed cloud status read is copied into `cloud-status.openapi.yaml` too.
+   A new or changed cloud status read is copied into `cloud-status.openapi.yaml` too, and a product dashboard read into `product-dashboard.openapi.yaml`.
 5. Add handler tests, including an upstream-error case.
 6. Before exposing an operation that needs an end-user identity upstream, remember this
    service cannot supply one (see [Authentication model](#authentication-model)).

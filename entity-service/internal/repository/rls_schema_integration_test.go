@@ -70,6 +70,14 @@ var rlsProtectedTables = []string{
 	"deployed_product",
 	"change_request_deployment",
 	"change_request_deployed_product",
+	"product_discussion",
+	"github_issue_link",
+	"work_item_link",
+	"work_item_status_event",
+	"work_item_creation_request",
+	"product_discussion_sync_state",
+	"product_discussion_sla_snapshot",
+	"github_command",
 }
 
 // TestRLSSchemaIntegration_EveryProtectedTableHasForceRowLevelSecurity is the

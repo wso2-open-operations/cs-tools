@@ -20,21 +20,29 @@ validation here without confirming that assumption no longer holds.
 caller. "No app-level auth" means this service performs no authentication check of
 its own; it does not mean 401/403 can't happen.
 
-## Three APIs on one port
+## Four APIs on one port
 
-`.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
+`.choreo/component.yaml` declares four endpoints on port 8080: the CSM Integration Service
 API (`openapi.yaml`, every route), the CSM Cloud Status API
-(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads), and
-the CSM Product API (`product-api.openapi.yaml`, basePath `/product-api`; see "CSM Product API"
-below).
+(`cloud-status.openapi.yaml`: `GET /health` and the five `GET /cloud-status/*` reads), the
+CSM Product Dashboard API (`product-dashboard.openapi.yaml`: `GET /health` and the three
+`GET /product-dashboard/*` reads), and the CSM Product API (`product-api.openapi.yaml`, basePath
+`/product-api`; see "CSM Product API" below).
 Choreo publishes each endpoint as its own API with the operations of the contract it
 names, and a subscription admits an application to that API, so a consumer that needs
 only the public status reads (a status page) subscribes to the cloud status API.
 
-That contract is a copy: a cloud status read is changed in `openapi.yaml` first and
-copied across. Only public reads (GET) belong in it, under `openapi.yaml`'s top-level
+That contract is a copy: a cloud status or product dashboard read is changed in `openapi.yaml`
+first and copied across. Only public reads (GET) belong in it, under `openapi.yaml`'s top-level
 security requirement, and the endpoint keeps naming it: without a `schemaFilePath`,
 Choreo publishes the wildcard route.
+
+The product dashboard reads (`internal/handler/product_dashboard.go`) are raw passthroughs to
+entity-service's `/product-work-items/lead-dashboard*`: the query string is forwarded unchanged
+(`r.URL.RawQuery`, repeatable keys intact), and an upstream 400 reaches the caller through
+`mapUpstreamError`'s validation-message pass-through. This service has no per-user authorisation,
+so the dashboard's application must subscribe to this API only; priorities are open strings, never
+an enum, in the spec.
 
 ## This service is M2M-only — no end-user identity is ever forwarded
 
@@ -342,7 +350,7 @@ make build   # runs tests then compiles ./cmd/server
 
 **`openapi.yaml` must be updated whenever the API changes.** It is the contract
 published to third-party consumers via Choreo's Developer Portal. A cloud status read is
-also copied into `cloud-status.openapi.yaml` (see "Two APIs on one port").
+also copied into `cloud-status.openapi.yaml` (see "Four APIs on one port").
 
 - Error responses use `$ref: '#/components/schemas/ErrorResponse'`
 - Path parameters that expect UUIDs must declare `format: uuid` on the schema

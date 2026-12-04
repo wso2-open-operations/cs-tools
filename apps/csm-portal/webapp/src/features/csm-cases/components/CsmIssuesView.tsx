@@ -196,7 +196,7 @@ interface CsmIssuesViewProps {
    */
   defaultCaseTypes?: CasesFilters["caseTypes"];
   /** Label for the case-type filter control; see `CasesFilterBar`'s own
-   * `typeFilterLabel` doc comment. Defaults to "Case type". */
+   * `typeFilterLabel` doc comment. Defaults to "Type". */
   typeFilterLabel?: string;
   /** Hide the project filter control (use when the view is project-scoped). */
   hideProjectFilter?: boolean;
