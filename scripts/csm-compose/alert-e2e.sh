@@ -15,28 +15,33 @@
 # specific language governing permissions and limitations
 # under the License.
 #
-# The SRE alert pipeline (v2) end to end: the automated suite that shows the whole flow working, from a queued alert to
-# its incident, and fails if any step does not.
+# The SRE alert pipeline (v2) end to end: the automated suite that shows the whole flow working, through its three
+# diagrams (Alert Edge -> queue -> CSM consumer -> alert processor -> incident), and fails if any step does not.
 #
-# Sends real (scrubbed) sample alerts of every source to AWS SQS and Azure Service Bus, lets entity-service store and
-# decide them, and checks every step in the database and the queues, narrating each one: the raw body as sent, the
-# incident each alert raised or joined, a work note per repeat, one request sent twice stored once, unreadable messages
-# dead-lettered, a database outage survived, hybrid raising nothing. The scenarios (S1-S12) are in
-# entity-service/internal/server/alert_e2e_harness_test.go and entity-service/docs/specs/sre-alerts-v2-e2e.md.
+# POSTs real (scrubbed) sample alerts of every source to the Alert Edge (locally a stand-in), which queues them on AWS
+# SQS and Azure Service Bus, lets entity-service store and decide them, and checks every step in the database and the
+# queues, narrating each one: the gateway that took it, the raw body as sent, the incident each alert raised or joined,
+# a work note per repeat, one request sent twice stored once, unreadable messages dead-lettered, a database outage
+# survived, the edge's failover, retries and Chat fallback, hybrid raising nothing. The scenarios (S1-S15) are in
+# entity-service/internal/server/alert_e2e_*_test.go and entity-service/docs/specs/sre-alerts-v2-e2e.md.
 #
 # Usage:
 #   alert-e2e.sh            local: up, run, then down (ALERT_E2E_KEEP=1 keeps everything for a look afterwards)
 #   alert-e2e.sh ci         the same on a bare machine (GitHub Actions): starts postgres itself and builds the database
 #                           from every migration instead of copying the local csm_platform
-#   alert-e2e.sh dev        against the dev environment's queues and database; no containers. Needs the ALERT_E2E_*
+#   alert-e2e.sh dev        against the dev environment's edge, queues and database; no containers. Needs the ALERT_E2E_*
 #                           settings below and ALERT_E2E_DEV_CONFIRM=yes: it raises real incidents there
+#   alert-e2e.sh observe    sends nothing: traces the real alerts an environment received (ALERT_E2E_DATABASE_URL, read
+#                           access), each through gateway, tier, stored and incident. ALERT_E2E_OBSERVE_SINCE (default
+#                           30m), ALERT_E2E_OBSERVE_FOLLOW=10m keeps watching while you fire a test alert at a source
 #   alert-e2e.sh up | run | down   the local steps one at a time
 #
 # Local needs the base stack's postgres (docker compose up -d postgres); with its kafka running too, incident.created
 # is published as in a real deployment. The Service Bus emulator and SQL Edge start with ACCEPT_EULA=Y: running this
 # accepts Microsoft's license terms for them, for local use.
 #
-# dev settings: ALERT_E2E_DATABASE_URL (read access is enough), and SQS (ALERT_E2E_SQS_PRIORITY_URL,
+# dev settings: ALERT_E2E_DATABASE_URL (read access is enough), ALERT_E2E_EDGE_URL (the real edge, with {source} and
+# {tier}; optional ALERT_E2E_EDGE_HEADER "Name: value"), and SQS (ALERT_E2E_SQS_PRIORITY_URL,
 # ALERT_E2E_SQS_STANDARD_URL, optional ALERT_E2E_SQS_ACCESS_KEY_ID / _SECRET_ACCESS_KEY / _REGION) or Service Bus
 # (ALERT_E2E_SERVICEBUS with Send rights, ALERT_E2E_SB_PRIORITY, ALERT_E2E_SB_STANDARD), or both. ALERT_E2E_MODE is
 # what the dev deployment runs (v2, the default, or hybrid); ALERT_E2E_SOURCES picks the sources (default prometheus).
@@ -234,6 +239,12 @@ dev() {
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 15m)
 }
 
+observe() {
+  : "${ALERT_E2E_DATABASE_URL:?set ALERT_E2E_DATABASE_URL to the database to read the alerts from; read access is enough}"
+  log "real alerts received (read only, nothing is sent)"
+  (cd entity-service && ALERT_E2E_OBSERVE=1 go test ./internal/server/ -run 'TestServeAlertObserve' -count=1 -v -timeout 2h)
+}
+
 ci() {
   export ALERT_E2E_FRESH_DB=1
   log "starting postgres"
@@ -256,11 +267,12 @@ case "${1:-all}" in
   run) run ;;
   down) down ;;
   dev) dev ;;
+  observe) observe ;;
   ci) ci ;;
   all)
     if [ "${ALERT_E2E_KEEP:-}" != 1 ]; then trap down EXIT; fi
     up
     run
     ;;
-  *) sed -n '18,45p' "$0"; exit 2 ;;
+  *) sed -n '18,47p' "$0"; exit 2 ;;
 esac

@@ -8,7 +8,8 @@ shown.
 
 - Script: `scripts/csm-compose/alert-e2e.sh` (repo root).
 - Scenarios: `entity-service/internal/server/alert_e2e_harness_test.go` (`TestServeAlertE2EHarness`, skipped unless
-  `ALERT_E2E=1`); the edge stand-in and its scenarios: `alert_e2e_edge_test.go`.
+  `ALERT_E2E=1`); the edge stand-in and its scenarios: `alert_e2e_edge_test.go`; the read-only trace of real alerts
+  (`alert-e2e.sh observe`): `alert_e2e_observe_test.go`.
 - Samples: `entity-service/internal/alertsource/testdata/samples`, one per source (`<source>.json`, and
   `<source>-resolved.json` where the source can resolve). `samples_test.go` keeps them valid in the ordinary test run.
 - The flow it checks: `sre-alerts-v2.md` and the three flow diagrams (Edge, CSM Consumer, Alert Processor).
@@ -59,6 +60,82 @@ number and raw body, the incident it raised or joined by number, its work notes,
    path: monitoring source -> Alert Edge -> queue -> CSM consumer -> alert processor -> incident
    prometheus    priority -> edge aws-apigw 202 -> sqs priority -> consumer: stored ALT000000101 (raw body 745 B, as sent) -> processor: new incident INC0000201
 ```
+
+## Which run shows what
+
+The suite's sample alerts are scrubbed copies of real ones, but a run on the local stack proves the code, not the
+environment. Each level below adds what the one before cannot show; a release needs the first two, and each source the
+third once before it goes live.
+
+| Level | Run | What it adds | When |
+|---|---|---|---|
+| 1. The rules | `alert-e2e.sh` (local) or the workflow (CI) | Every rule of the three diagrams, repeatably, safely, in minutes; the default demo | Every change |
+| 2. The environment | `alert-e2e.sh dev` on real Service Bus queues (and the real edge) | The deployment's settings, credentials, network and real queues (locks, dead-letter) | Before staging |
+| 3. Real alerts | A source's own test alert to the dev edge, watched with `alert-e2e.sh observe` | The source's real payload and the real gateway's properties, end to end | Once per source before go-live; then hybrid on real traffic |
+
+## Against real Azure Service Bus queues (dev)
+
+The dev target sends the suite's alerts to the queues the dev deployment's consumer reads, and reads the dev database
+to check what it did. Nothing in the repository changes; everything is set in the environment of the machine that
+runs it.
+
+1. **The deployment.** Dev runs this build with `ALERTING_VERSION=v2` (or `hybrid`; then set `ALERT_E2E_MODE=hybrid`)
+   and reads its queues from `ALERT_SERVICEBUS_CONNECTION_STRING`, `ALERT_SERVICEBUS_PRIORITY_QUEUES` and
+   `ALERT_SERVICEBUS_STANDARD_QUEUES`. The suite sends to those same queues: a queue no consumer reads only fills up.
+2. **The queues.** One priority and one standard queue, as the local emulator has them
+   (`scripts/csm-compose/alert-e2e/servicebus-config.json`): no sessions, lock duration 1 minute, max delivery count
+   10, the dead-letter queue on. The consumer renews the lock while it holds a message and dead-letters what it cannot
+   read.
+3. **A policy for the suite.** A shared access policy on the namespace (or on each of the two queues) with **Send** and
+   **Listen**: Send to put alerts on the queues, Listen only to peek at the dead-letter queues (S9), which takes
+   nothing. Not Manage. Its connection string is `Endpoint=sb://<namespace>.servicebus.windows.net/;
+   SharedAccessKeyName=<policy>;SharedAccessKey=<key>`. Keep it in a secrets manager or the shell's environment, never
+   in a file in the repository.
+4. **The network.** The machine reaches the namespace over AMQP (TCP 5671 out) and the dev database (VPN or a port
+   forward). A GitHub runner usually reaches the first but not the second, so run it from a machine that has both.
+5. **The database.** A read-only role on the dev database is enough. `alert` and the incident tables are FORCE ROW
+   LEVEL SECURITY; the suite sets the internal identity (`app.is_internal`) on its connections, so the role needs no
+   BYPASSRLS.
+6. **Run it** (Service Bus alone is enough on dev; add the SQS settings to cover both clouds):
+
+   ```bash
+   export ALERT_E2E_DATABASE_URL='postgres://<read-only role>:<password>@<host>:5432/<database>?sslmode=require'
+   export ALERT_E2E_SERVICEBUS='Endpoint=sb://<namespace>.servicebus.windows.net/;SharedAccessKeyName=<policy>;SharedAccessKey=<key>'
+   export ALERT_E2E_SB_PRIORITY=<priority queue> ALERT_E2E_SB_STANDARD=<standard queue>
+   export ALERT_E2E_EDGE_URL='https://<edge host>/alerts/{source}/{tier}'   # optional: through the real edge
+   ALERT_E2E_DEV_CONFIRM=yes scripts/csm-compose/alert-e2e.sh dev
+   ```
+
+   It runs the dev scenarios (S1, S2, S3, S5, S6, S9) and raises real incidents on services named `e2e-...`, which may
+   page whoever dev pages; resolve them afterwards, the suite does not.
+
+## Real alerts: watch one go through
+
+`alert-e2e.sh observe` sends nothing. It reads the database and prints, for every alert received in a window, its way
+through the three diagrams: the gateway that took it (from its `delivery_id`), the tier, when it was stored, and what
+the processor did (raised an incident, with its number, state and a related parent; attached to one; or raised
+nothing). Then it sums up per gateway and tier, with the time from the gateway to the incident. The table keeps no
+decision, so the outcome is read from the links (the first alert linked to an incident raised it).
+
+1. Fire a test alert at a real monitoring source whose webhook is the dev edge: the source's own "send test
+   notification", or a test rule (for Prometheus, an Alertmanager receiver pointing at the dev edge and an alert added
+   with `amtool alert add`). Use a service name you can find.
+2. Watch it arrive:
+
+   ```bash
+   export ALERT_E2E_DATABASE_URL='postgres://<read-only role>:<password>@<host>:5432/<database>?sslmode=require'
+   ALERT_E2E_OBSERVE_FOLLOW=10m ALERT_E2E_OBSERVE_SERVICE=<service> scripts/csm-compose/alert-e2e.sh observe
+   ```
+
+   Each alert prints as one line, for example
+   `09:14:03  prometheus/critical  <service> (dev)  -> edge azure-apim -> priority -> consumer: stored ALT000000812 (+42ms) -> processor: new incident INC0000431 (+188ms) [NEW]`.
+3. Clear the alert at the source: its resolve prints as `attached to INC...`, with the incident's OK note.
+
+Settings: `ALERT_E2E_OBSERVE_SINCE` (how far back, default `30m`), `ALERT_E2E_OBSERVE_FOLLOW` (keep watching; prints an
+alert once it is decided, or a minute after it was stored), `ALERT_E2E_OBSERVE_SOURCE`, `ALERT_E2E_OBSERVE_SERVICE`
+(a substring), `ALERT_E2E_OBSERVE_LIMIT` (default 200), `ALERT_E2E_OBSERVE_INCLUDE_E2E=1` (also the suite's own
+`e2e-...` alerts, left out by default). Run against the local stack after `ALERT_E2E_KEEP=1 alert-e2e.sh`, it shows
+the suite's own run the same way.
 
 ## Scenarios
 

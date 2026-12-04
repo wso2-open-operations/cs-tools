@@ -38,6 +38,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertqueue/sqs"
@@ -219,7 +220,17 @@ func newAlertE2E(t *testing.T) *alertE2E {
 	default:
 		t.Fatalf("ALERT_E2E_TARGET = %q, want local or dev", target)
 	}
-	db, err := pgxpool.New(ctx, need("ALERT_E2E_DATABASE_URL"))
+	poolConfig, err := pgxpool.ParseConfig(need("ALERT_E2E_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("ALERT_E2E_DATABASE_URL: %v", err)
+	}
+	// alert and the incident tables are FORCE ROW LEVEL SECURITY: a dev role without BYPASSRLS sees their rows only as
+	// the internal identity. Locally the harness connects as postgres, which bypasses RLS anyway.
+	poolConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `SELECT set_config('app.is_internal', 'true', false)`)
+		return err
+	}
+	db, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		t.Fatalf("connect to the harness database: %v", err)
 	}

@@ -559,7 +559,8 @@ configuration outside cs-tools), queued, stored by the consumer and decided by t
 locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as
 `alert-entity-service`), in CI (`ci`, the "SRE Alerts v2 End to End" workflow, on demand, with a database built from
 every migration) or against the dev environment (`dev`, its own edge via `ALERT_E2E_EDGE_URL`, queues and database, safe
-scenarios only, after `ALERT_E2E_DEV_CONFIRM=yes`). Scenarios,
+scenarios only, after `ALERT_E2E_DEV_CONFIRM=yes`). `alert-e2e.sh observe` sends nothing: it traces the real alerts
+an environment received, each to its incident, from the database alone. Scenarios,
 settings and what is not covered: `docs/specs/sre-alerts-v2-e2e.md`. A new behaviour of the pipeline gets a scenario
 there.
 
