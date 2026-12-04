@@ -187,7 +187,8 @@ var suspensionTracks = []struct {
 //  1. A track is suspended when its section of suspensionProcessState
 //     (based_on_subscription_end_date, based_on_due_invoices,
 //     based_on_compliance) has event_type "suspend" or actionSuspendProject
-//     "SUCCESSFUL" (what persists after a reopen), or when its per-track
+//     "SUCCESSFUL" (what persists after a reopen) and its actionSuspendProject
+//     is not "FAILED", or when its per-track
 //     closure state column (endDateClosureState, invoiceDueDateClosureState,
 //     complianceViolationClosureState) is Suspended or Closed, any case. A
 //     "suspend_notice" is a notice, not a suspension.
@@ -258,6 +259,12 @@ func sectionSuspended(raw json.RawMessage) (bool, string) {
 		SuspendedOn          string `json:"suspended_on"`
 	}
 	if err := json.Unmarshal(raw, &sec); err != nil {
+		return false, ""
+	}
+	// A suspend whose action failed is not a suspension (the legacy-saved
+	// shape; suspensionstate.SuspensionCompleted reads it the same way). The
+	// per-track column can still make the track suspended: see Reason.
+	if sec.ActionSuspendProject == "FAILED" {
 		return false, ""
 	}
 	if sec.EventType != "suspend" && sec.ActionSuspendProject != "SUCCESSFUL" {

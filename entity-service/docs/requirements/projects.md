@@ -85,7 +85,9 @@ closure state (Open, Restricted or Suspended), closure states to include or excl
 range, one account, onboarding status, region, sub region, onboarding owner (by id, email
 or team), five onboarding date ranges, Salesforce project ids, subscription types to
 exclude, project keys to exclude, and whether the project is overridden out of the
-automatic Account Closure Process (true or false; omitted means no filter).
+automatic Account Closure Process (true or false; omitted means no filter). That last
+filter is supported only on the Postgres data source; the legacy data source refuses a
+request that sets it.
 Any value that is not one of the allowed choices shall be refused with a message listing
 the allowed choices. A date range whose start is after its end shall be refused.
 *Check:* filter by closure state "Closed"; refused, because only Open, Restricted and

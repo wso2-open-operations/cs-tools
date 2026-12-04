@@ -66,6 +66,9 @@ Colombo is UTC+5:30 with no daylight saving.
 | `query_hours_usage_notifications` | `15 * * * *` | Always | Per-project query hour threshold crossings (75, 90, 100 percent) |
 | `query_hours_weekly_report` | `0 4 * * 1` | Always | Weekly query hour consumption report |
 | `product_regression_report_apim`, `_iam`, `_integration` | `30 3 1 * *` each | Always (send only with a `to`) | Last month's regression cases, one report per business unit |
+| `eol_product_usage_report` | `30 4 * * 1` | Always (sends only with a `to`; first Monday of the month) | Customers still running a product version past its EOL date |
+| `deprecated_product_usage_report` | `30 4 * * 1` | Always (sends only with a `to`; first Monday of the month) | Customers running a product version whose support status is Deprecated |
+| `sla_breach_weekly_report`, `sla_breach_weekly_report_onboarding` | `30 4 * * 1` each | Always (send only with a `to`) | Last week's breached SLA clocks, one report per team |
 | `time_card_report` | `30 5 2 * *` | Always (does nothing without `TIME_CARD_REPORT_PROJECT_KEYS`) | Mail each configured project's contacts last month's approved effort |
 | `publish_scheduled_announcements` | `*/15 * * * *` | Always | Publish scheduled announcements that have come due |
 | `cloud_status_webhooks` | `*/5 * * * *` | `CLOUD_STATUS_ENABLED=true` | Post service-status transitions to the public status dashboards |
@@ -73,17 +76,21 @@ Colombo is UTC+5:30 with no daylight saving.
 | `audit_log_maintenance` | `0 1 * * 1` | `AUDIT_LOG_MAINTENANCE_ENABLED=true` | Trigger the audit log upkeep: coming partitions, health, missing triggers |
 | `usage_rollup_daily` | `30 0 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild recent daily usage rows |
 | `usage_rollup_monthly` | `30 1 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild last and current month usage rows |
+| `plg_moesif_sync` | `*/15 * * * *` | `PLG_MOESIF_SYNC_ENABLED=true` | Sync PLG signups from Moesif |
+| `plg_product_activation` | `0 3 * * 1` | `PLG_MOESIF_SYNC_ENABLED=true` and `PLG_MOESIF_SYNC_ACTIVATION_ENABLED=true` | Add a product to an organisation the first time its console is opened |
+| `plg_registration_validation` | `20 * * * *` | `PLG_REGISTRATION_VALIDATION_ENABLED=true` | Fill registration playbooks from Moesif activity |
 | `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Access switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
 | `rota_weekend_notice` | `30 3 * * 1-4` | Same | Announce the coming weekend once it is fully marked |
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` | Same | Tell the rota admins, the evening before, about a weekday rotation not fully marked |
 | `rota_weekend_reminder` | `30 3 * * 5` | Same | Friday re-send of the weekend summary, with updates and cancellations |
 | `rota_manual_reminder` | `*/5 * * * *` | Same | Fulfil "Send now" and "Send a test to me" requests |
+| `holiday_availability_reminder` | `30 3 * * 1-5` | Same | Remind people about a coming public holiday they are marked to work |
 | `case_autoclosure` | `30 2 * * *` | `AUTOCLOSURE_ENABLED=true` | Remind and close cases idle in Awaiting Info or Solution Proposed |
 | `acp_reopen_check` | `30 3 * * *` | `ACP_REOPEN_CHECK_ENABLED=true` | Drive entity-service's daily ACP reopen check |
 | `acp_closure` | `0 4 * * 1-5` | `ACP_ENABLED=true` | Account Closure Process: notices and suspension |
 | `acp_excluded_projects_report` | `0 5 * * 1` | `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true` | Weekly list of projects excluded from automatic closure, to the ACP standing recipients |
 
-That is 27 registered names. Task names are API contracts: a rename orphans the
+That is 36 registered names, counting the conditional ones, counted from the registrations in `cmd/server/main.go`. Task names are API contracts: a rename orphans the
 task's ledger history and stops matching any schedule or recipient override.
 
 ### Who gets what
