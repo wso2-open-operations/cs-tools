@@ -384,8 +384,10 @@ func (s *auditLogAdminService) planChange(ctx context.Context, action, table str
 	case domain.AuditActionStop:
 		return &repository.AuditApply{Table: table, Disable: true, DisableReason: reason}, nil
 	case domain.AuditActionResume:
-		// Back on with the settings it has; empty keys mean the primary key.
-		return &repository.AuditApply{Table: table, Keys: current.KeyColumns, Excluded: current.ExcludedColumns, Masked: current.MaskedColumns}, nil
+		// Back on with the settings it has; empty keys mean the primary key. Those settings
+		// are checked against the table as it is: a column dropped since they were stored
+		// would make the change fail inside the database.
+		req = domain.RegisterAuditTableRequest{KeyColumns: current.KeyColumns, ExcludedColumns: current.ExcludedColumns, MaskedColumns: current.MaskedColumns}
 	}
 	columns, err := s.repo.ListColumns(ctx, table)
 	if err != nil {
@@ -459,9 +461,13 @@ func (s *auditLogAdminService) ListChangeRequests(ctx context.Context, status st
 			"ALL", domain.AuditRequestPending, domain.AuditRequestApproved, domain.AuditRequestRejected,
 			domain.AuditRequestCancelled, domain.AuditRequestExpired})
 	}
-	requests, err := s.repo.ListChangeRequests(ctx, actor, status)
+	// One more than a page, to know whether older ones were left out.
+	requests, err := s.repo.ListChangeRequests(ctx, actor, status, domain.AuditRequestsPageSize+1)
 	if err != nil {
 		return domain.AuditChangeRequestsResponse{}, err
+	}
+	if len(requests) > domain.AuditRequestsPageSize {
+		return domain.AuditChangeRequestsResponse{Requests: requests[:domain.AuditRequestsPageSize], Truncated: true}, nil
 	}
 	return domain.AuditChangeRequestsResponse{Requests: requests}, nil
 }

@@ -23116,7 +23116,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The table already has a request waiting, the request is already decided, or the table changed since it was made.
+          description: The request is no longer open (already decided or expired), or the table changed since it was made so the change no longer fits.
           content:
             application/json:
               schema:
@@ -23149,11 +23149,11 @@ paths:
             format: uuid
           description: The request.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DecideAuditChangeRequest'
+              $ref: '#/components/schemas/RejectAuditChangeRequest'
       responses:
         "200":
           description: The request as it now stands.
@@ -23186,7 +23186,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The table already has a request waiting, the request is already decided, or the table changed since it was made.
+          description: The request is no longer open (already approved, rejected or cancelled, or expired).
           content:
             application/json:
               schema:
@@ -23250,7 +23250,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The table already has a request waiting, the request is already decided, or the table changed since it was made.
+          description: The request is no longer open (already approved, rejected or cancelled, or expired).
           content:
             application/json:
               schema:
@@ -41911,7 +41911,13 @@ components:
     DecideAuditChangeRequest:
       type: object
       properties:
-        note: {type: string, maxLength: 500, description: "Required to reject."}
+        note: {type: string, maxLength: 500, description: An optional note.}
+
+    RejectAuditChangeRequest:
+      type: object
+      required: [note]
+      properties:
+        note: {type: string, minLength: 1, maxLength: 500, pattern: '\S', description: Why the request is turned down; not blank. Shown to the person who asked.}
 
     AuditChangeRequest:
       type: object
@@ -41934,6 +41940,7 @@ components:
     AuditChangeRequestsResponse:
       type: object
       properties:
+        truncated: {type: boolean, description: "True when there were more than 200 requests and older ones were left out: choose a status to narrow the list."}
         requests:
           type: array
           items:
