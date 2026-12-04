@@ -60,12 +60,17 @@ func decodeNoOptions(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	var none struct{}
+	// A pointer, so a JSON null (which leaves it nil) is told apart from {}.
+	var none *struct{}
 	if err := dec.Decode(&none); err != nil {
 		if errors.Is(err, io.EOF) {
 			return true
 		}
 		writeServiceError(w, r, &apierror.ValidationError{Msg: decodeErrMsg(err)})
+		return false
+	}
+	if none == nil {
+		writeServiceError(w, r, &apierror.ValidationError{Msg: "request body must be a JSON object"})
 		return false
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
