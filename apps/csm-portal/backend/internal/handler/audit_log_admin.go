@@ -18,10 +18,12 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"regexp"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
@@ -30,8 +32,9 @@ type entityAuditLogClient interface {
 	SearchAuditLog(ctx context.Context, body []byte) ([]byte, error)
 	ListAuditTables(ctx context.Context) ([]byte, error)
 	ListAuditTableColumns(ctx context.Context, table string) ([]byte, error)
-	PutAuditTable(ctx context.Context, table string, body []byte) ([]byte, error)
-	PatchAuditTable(ctx context.Context, table string, body []byte) ([]byte, error)
+	CreateAuditChangeRequest(ctx context.Context, body []byte) ([]byte, error)
+	ListAuditChangeRequests(ctx context.Context, status string) ([]byte, error)
+	DecideAuditChangeRequest(ctx context.Context, id, decision string, body []byte) ([]byte, error)
 }
 
 // auditTableNameRe is a Postgres identifier as the audit schema's tables use it. The
@@ -40,7 +43,7 @@ type entityAuditLogClient interface {
 var auditTableNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
 // AuditLogAdminHandler proxies the audit log screen: searching the log, listing which
-// tables are audited and starting or stopping auditing one. The routes are PermAdmin
+// tables are audited, and asking for, approving or turning down a change to that. The routes are PermAdmin
 // and entity-service accepts only this backend acting for the signed-in person, so
 // this checks only the shape of the request. Responses are passed through as they
 // came; the log holds old and new values, so nothing here caches or logs them.
@@ -135,46 +138,99 @@ func (h *AuditLogAdminHandler) ListColumns(w http.ResponseWriter, r *http.Reques
 	writeAuditJSON(w, http.StatusOK, result)
 }
 
-// PutTable handles PUT /audit-log/tables/{table}: start auditing a table or change what
-// is logged for it.
-func (h *AuditLogAdminHandler) PutTable(w http.ResponseWriter, r *http.Request) {
-	h.change(w, r, "PutAuditTable", "Failed to save the audit settings. If the table is busy, try again in a moment.",
-		h.entity.PutAuditTable, false)
-}
+var (
+	auditRequestIDRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	auditRequestStatusRe = regexp.MustCompile(`^[A-Za-z]{1,12}$`)
+)
 
-// PatchTable handles PATCH /audit-log/tables/{table}: stop auditing a table, or start it
-// again.
-func (h *AuditLogAdminHandler) PatchTable(w http.ResponseWriter, r *http.Request) {
-	h.change(w, r, "PatchAuditTable", "Failed to change auditing for the table. If it is busy, try again in a moment.",
-		h.entity.PatchAuditTable, true)
-}
-
-// change checks the path and the body, forwards them and answers 204. The refusals
-// worth explaining (a column that does not exist, a missing reason) keep entity-service's
-// own wording, which carries no internals; everything else is a fixed message.
-func (h *AuditLogAdminHandler) change(w http.ResponseWriter, r *http.Request, op, fallbackMsg string,
-	call func(ctx context.Context, table string, body []byte) ([]byte, error), bodyRequired bool) {
+// CreateRequest handles POST /audit-log/requests: ask for a change to what is audited
+// (start, edit, stop or turn back on). Nothing changes until another admin approves it.
+// The refusals worth explaining (a column that does not exist, a missing reason, a table
+// that already has a request waiting) keep entity-service's own wording, which carries
+// no internals; everything else is a fixed message.
+func (h *AuditLogAdminHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
 		return
 	}
-	table, ok := tableFromPath(w, r)
+	body, ok := readJSONBody(w, r)
 	if !ok {
 		return
 	}
-	var body []byte
-	if bodyRequired {
-		if body, ok = readJSONBody(w, r); !ok {
-			return
-		}
-	} else if body, ok = optionalJSONBody(w, r); !ok {
+	result, err := h.entity.CreateAuditChangeRequest(r.Context(), body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity CreateAuditChangeRequest failed", "userID", user.UserID, "err", err)
+		mapUpstreamError(w, err, "Failed to send the request. Try again in a moment.")
 		return
 	}
-	if _, err := call(r.Context(), table, body); err != nil {
-		slog.ErrorContext(r.Context(), "entity "+op+" failed", "userID", user.UserID, "table", table, "err", err)
+	writeAuditJSON(w, http.StatusCreated, result)
+}
+
+// ListRequests handles GET /audit-log/requests?status=.
+func (h *AuditLogAdminHandler) ListRequests(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	status := r.URL.Query().Get("status")
+	if status != "" && !auditRequestStatusRe.MatchString(status) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	result, err := h.entity.ListAuditChangeRequests(r.Context(), status)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity ListAuditChangeRequests failed", "userID", user.UserID, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to load the requests.")
+		return
+	}
+	writeAuditJSON(w, http.StatusOK, result)
+}
+
+// Approve handles POST /audit-log/requests/{id}/approve: another admin makes the change.
+func (h *AuditLogAdminHandler) Approve(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, "approve", "Failed to approve the request. If the table is busy, try again in a moment.")
+}
+
+// Reject handles POST /audit-log/requests/{id}/reject.
+func (h *AuditLogAdminHandler) Reject(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, "reject", "Failed to reject the request.")
+}
+
+// Cancel handles POST /audit-log/requests/{id}/cancel: the person who asked withdraws it.
+func (h *AuditLogAdminHandler) Cancel(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, "cancel", "Failed to cancel the request.")
+}
+
+// decide forwards an approve, reject or cancel. Who may do which is entity-service's rule
+// (not the person who asked for an approval or rejection, only that person for a cancel),
+// so its refusal is explained to the caller: those messages are fixed text with no internals.
+func (h *AuditLogAdminHandler) decide(w http.ResponseWriter, r *http.Request, decision, fallbackMsg string) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if !auditRequestIDRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	body, ok := optionalJSONBody(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.entity.DecideAuditChangeRequest(r.Context(), id, decision, body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity DecideAuditChangeRequest failed", "userID", user.UserID, "request", id, "decision", decision, "err", err)
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden {
+			writeErrorCode(w, http.StatusForbidden, upstreamErrorMessage(apiErr.Body, ErrMsgForbidden), upstreamErrorCode(apiErr.Body))
+			return
+		}
 		mapUpstreamError(w, err, fallbackMsg)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeAuditJSON(w, http.StatusOK, result)
 }

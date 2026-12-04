@@ -1457,16 +1457,25 @@ func (c *CustomerEntityClient) ListAuditTableColumns(ctx context.Context, table 
 	return c.do(ctx, http.MethodGet, "/audit-log/tables/"+url.PathEscape(table)+"/columns", nil)
 }
 
-// PutAuditTable calls PUT /audit-log/tables/{table}: start auditing a table or change
-// what is logged for it.
-func (c *CustomerEntityClient) PutAuditTable(ctx context.Context, table string, body []byte) ([]byte, error) {
-	return c.do(ctx, http.MethodPut, "/audit-log/tables/"+url.PathEscape(table), body)
+// CreateAuditChangeRequest calls POST /audit-log/requests: ask for a change to what is
+// audited. Nothing changes until another admin approves it.
+func (c *CustomerEntityClient) CreateAuditChangeRequest(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests", body)
 }
 
-// PatchAuditTable calls PATCH /audit-log/tables/{table}: stop auditing a table or start
-// it again.
-func (c *CustomerEntityClient) PatchAuditTable(ctx context.Context, table string, body []byte) ([]byte, error) {
-	return c.do(ctx, http.MethodPatch, "/audit-log/tables/"+url.PathEscape(table), body)
+// ListAuditChangeRequests calls GET /audit-log/requests; an empty status is every state.
+func (c *CustomerEntityClient) ListAuditChangeRequests(ctx context.Context, status string) ([]byte, error) {
+	path := "/audit-log/requests"
+	if status != "" {
+		path += "?status=" + url.QueryEscape(status)
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// DecideAuditChangeRequest calls POST /audit-log/requests/{id}/{decision}, where decision
+// is approve, reject or cancel.
+func (c *CustomerEntityClient) DecideAuditChangeRequest(ctx context.Context, id, decision string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests/"+url.PathEscape(id)+"/"+url.PathEscape(decision), body)
 }
 
 // PutRotaAdmin calls PUT /team-schedule/rota-access/admins/{family}/{userId}.
