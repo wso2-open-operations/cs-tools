@@ -56,7 +56,7 @@ describe("CloudRequestsPage", () => {
 
   it("shows how many requests are pending next to My requests and Pending approvals", async () => {
     // One pending request is seeded (someone else's); add one of yours.
-    fakeCloudBackend.raise({ type: "disable_user", targetId: "u-1003", targetLabel: "alex.lee@example.org", reason: "Customer asked us to." });
+    fakeCloudBackend.raise({ type: "disable_user", targetId: "u-1003", reason: "Customer asked us to." });
     renderPage("pending");
 
     await waitFor(() => expect(tabCount("My requests")).toBe("1"));
@@ -66,13 +66,14 @@ describe("CloudRequestsPage", () => {
 
   it("counts your requests whatever the letter case of the email they were raised with", async () => {
     fakeCloudBackend.raise(
-      { type: "disable_user", targetId: "u-1003", targetLabel: "alex.lee@example.org", reason: "Customer asked us to." },
+      { type: "disable_user", targetId: "u-1003", reason: "Customer asked us to." },
       " Engineer@Example.com ",
     );
     renderPage("mine");
 
     await waitFor(() => expect(tabCount("My requests")).toBe("1"));
-    expect(screen.getByText("alex.lee@example.org")).toBeInTheDocument();
+    // Lists show the id: the email is not stored (WSO2 Cloud's Directory API terms).
+    expect(screen.getByText("u-1003")).toBeInTheDocument();
   });
 
   it("shows no number on a tab with nothing pending", async () => {
@@ -88,7 +89,7 @@ describe("CloudRequestsPage", () => {
     await waitFor(() => expect(tabCount("Pending approvals")).toBe("1"));
 
     const request = fakeCloudBackend.raise(
-      { type: "lock_user", targetId: "u-1001", targetLabel: "jane.doe@example.com", reason: "Suspicious sign-ins." },
+      { type: "lock_user", targetId: "u-1001", reason: "Suspicious sign-ins." },
       "someone@example.com",
     );
     await vi.advanceTimersByTimeAsync(WSO2_CLOUD_REQUESTS_REFRESH_MS);
@@ -101,7 +102,6 @@ describe("CloudRequestsPage", () => {
     const request = fakeCloudBackend.raise({
       type: "disable_user",
       targetId: "u-1003",
-      targetLabel: "alex.lee@example.org",
       reason: "Customer asked us to.",
     });
     renderPage("mine");
@@ -118,7 +118,7 @@ describe("CloudRequestsPage", () => {
 
   it("asks for a reason before rejecting, and shows it with the decision", async () => {
     const request = fakeCloudBackend.raise(
-      { type: "lock_user", targetId: "u-1001", targetLabel: "jane.doe@example.com", reason: "Suspicious sign-ins." },
+      { type: "lock_user", targetId: "u-1001", reason: "Suspicious sign-ins." },
       "someone@example.com",
     );
     renderPage("pending");
@@ -148,7 +148,7 @@ describe("CloudRequestsPage", () => {
 
   it("keeps an approval that could not be applied pending and says why", async () => {
     const lock = fakeCloudBackend.raise(
-      { type: "lock_user", targetId: "u-1002", targetLabel: "john.smith@example.com", reason: "Suspicious sign-ins." },
+      { type: "lock_user", targetId: "u-1002", reason: "Suspicious sign-ins." },
       "someone@example.com",
     );
     fakeCloudBackend.applyError = "WSO2 Cloud is not connected yet, so the change cannot be applied. The request stays pending.";

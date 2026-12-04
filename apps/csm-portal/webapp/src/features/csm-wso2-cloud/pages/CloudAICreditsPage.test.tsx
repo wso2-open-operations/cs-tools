@@ -159,7 +159,6 @@ describe("CloudAICreditsPage: raising an allowance", () => {
     expect(await screen.findByText(`at /wso2-cloud/requests/${raised.id}`)).toBeInTheDocument();
     expect(raised).toMatchObject({
       targetId: "org-northwind",
-      targetLabel: "org-northwind",
       status: "pending",
       region: "us",
       creditLimit: 60000,
@@ -183,7 +182,7 @@ describe("CloudAICreditsPage: raising an allowance", () => {
   it("shows the backend's refusal, such as a raise already waiting", async () => {
     fakeCloudBackend.raise(
       {
-        type: "raise_ai_credit_limit", targetId: "org-cedar", targetLabel: "org-cedar", region: "us",
+        type: "raise_ai_credit_limit", targetId: "org-cedar", region: "us",
         creditLimit: 60000, creditLimitExpiresOn: "2026-12-31", reason: "https://x.example/T-1\nfirst",
       },
       "someone@example.com",

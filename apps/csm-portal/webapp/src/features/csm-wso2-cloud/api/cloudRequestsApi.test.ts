@@ -22,6 +22,7 @@ import {
   createCloudRequest,
   describeCloudRequest,
   getCloudRequest,
+  getCloudTargetName,
   listCloudPlans,
   listCloudRequests,
   linkCloudRequestSalesforce,
@@ -39,7 +40,6 @@ function be(overrides: Partial<BeCloudRequest> = {}): BeCloudRequest {
     number: "WCR0000001",
     type: "lock_user",
     targetId: "scim-1",
-    targetLabel: "jane@example.com",
     reason: "Suspicious sign-ins.",
     customerConsent: null,
     product: null,
@@ -67,8 +67,9 @@ describe("toCloudRequest", () => {
     expect(r).toMatchObject({
       id: ID,
       number: "WCR0000001",
-      target: { kind: "user", id: "scim-1", label: "jane@example.com" },
-      summary: "Lock user jane@example.com",
+      // The email is not stored: lists show the id, the request page reads the email live.
+      target: { kind: "user", id: "scim-1", label: "scim-1" },
+      summary: "Lock user scim-1",
       reason: "Suspicious sign-ins.",
       status: "pending",
     });
@@ -81,7 +82,6 @@ describe("toCloudRequest", () => {
       be({
         type: "upgrade_organization",
         targetId: "org-1",
-        targetLabel: "acme",
         reason: null,
         product: "identity",
         subscriptionId: "sub-1",
@@ -168,7 +168,6 @@ describe("the single-request calls", () => {
     expect(post).toHaveBeenCalledWith("/wso2-cloud-requests", {
       type: "lock_user",
       targetId: "scim-1",
-      targetLabel: "jane@example.com",
       reason: "Suspicious sign-ins.",
     });
   });
@@ -183,7 +182,6 @@ describe("the single-request calls", () => {
     expect(post).toHaveBeenCalledWith("/wso2-cloud-requests", {
       type: "upgrade_organization",
       targetId: "org-1",
-      targetLabel: "acme",
       product: "identity",
       subscriptionId: "sub-1",
       planCode: "identity-enterprise",
@@ -295,5 +293,20 @@ describe("the upgrade form's reads", () => {
     expect(await listCloudPlans(api({ get }))).toEqual(plans);
     expect(get).toHaveBeenCalledWith("/wso2-cloud/plans");
     expect(await listCloudPlans(api({ get }))).toEqual({});
+  });
+});
+
+describe("getCloudTargetName", () => {
+  it("reads an org's handle and a user's email from WSO2 Cloud's directory", async () => {
+    const get = vi.fn().mockResolvedValueOnce({ handle: "acme", name: "Acme" }).mockResolvedValueOnce({ email: "jane@example.com" });
+    await expect(getCloudTargetName(api({ get }), { kind: "organization", id: "org 1" }, "eu")).resolves.toBe("acme");
+    expect(get).toHaveBeenLastCalledWith("/wso2-cloud/organizations/org%201?region=eu");
+    await expect(getCloudTargetName(api({ get }), { kind: "user", id: "u-1" })).resolves.toBe("jane@example.com");
+    expect(get).toHaveBeenLastCalledWith("/wso2-cloud/users/u-1");
+  });
+
+  it("is null when no region knows the id", async () => {
+    const get = vi.fn().mockResolvedValue(null);
+    await expect(getCloudTargetName(api({ get }), { kind: "user", id: "u-1" })).resolves.toBeNull();
   });
 });

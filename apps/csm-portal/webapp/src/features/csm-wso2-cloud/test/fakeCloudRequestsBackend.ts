@@ -114,7 +114,6 @@ function seeded(): BeCloudRequest[] {
       number: "WCR0000003",
       type: "upgrade_organization",
       targetId: "org-initech",
-      targetLabel: "initech",
       product: "identity",
       subscriptionId: "sub-initech-identity",
       planCode: "identity-enterprise",
@@ -129,7 +128,6 @@ function seeded(): BeCloudRequest[] {
       number: "WCR0000002",
       type: "unlock_user",
       targetId: "u-1002",
-      targetLabel: "john.smith@example.com",
       status: "rejected",
       requestedBy: "sam.taylor@example.com",
       requestedOn: "2026-10-20T13:30:00Z",
@@ -143,7 +141,6 @@ function seeded(): BeCloudRequest[] {
       number: "WCR0000001",
       type: "upgrade_organization",
       targetId: "org-globex",
-      targetLabel: "globex",
       product: "identity",
       subscriptionId: "sub-globex-identity",
       planCode: "identity-enterprise",
@@ -204,6 +201,15 @@ class FakeCloudBackend {
   salesforceOrgs: Record<string, { accountId: string | null; region: string | null; projectId?: string | null; handle?: string }> = {};
   /** When set, linking fails with this reason. */
   linkError: string | null = null;
+  /**
+   * WSO2 Cloud's Directory API: an org's handle or a user's email by id. Requests store
+   * only the id, so the request page reads these live. Ids not listed here 404.
+   */
+  directory: Record<string, string> = {
+    "org-initech": "initech",
+    "u-1002": "john.smith@example.com",
+    "org-globex": "globex",
+  };
   /** When set, a read of an organisation's Salesforce record waits for it before answering. */
   organizationSalesforceGate: Promise<void> | null = null;
   /** How many of the next account reads fail (500) before they answer again. */
@@ -277,7 +283,7 @@ class FakeCloudBackend {
   }
 
   /** Raises a request as `requestedBy`, by the backend's own rules. */
-  raise(body: Partial<BeCloudRequest> & Pick<BeCloudRequest, "type" | "targetId" | "targetLabel">, requestedBy = this.me): BeCloudRequest {
+  raise(body: Partial<BeCloudRequest> & Pick<BeCloudRequest, "type" | "targetId">, requestedBy = this.me): BeCloudRequest {
     if (REASON_REQUIRED.has(body.type) && !body.reason?.trim()) {
       throw new FakeBackendError(400, "reason is required to lock or disable a user");
     }
@@ -449,7 +455,7 @@ class FakeCloudBackend {
         accountId: request.salesforceAccountId ?? null,
         region: request.region ?? null,
         projectId: request.salesforceProjectId ?? null,
-        handle: request.targetLabel,
+        handle: this.directory[request.targetId] ?? undefined,
       };
     }
     this.requests = this.requests.map((r) => (r.id === id ? linked : r));
@@ -468,6 +474,13 @@ class FakeCloudBackend {
   /** Answers a GET; a refusal (404 included) throws, as the real backend answers it. */
   private read = async <T>(path: string): Promise<T | null> => {
       if (path === "/wso2-cloud/plans") return { plans: this.plans } as T;
+      const named = path.match(/^\/wso2-cloud\/(organizations|users)\/([^/?]+)(?:\?region=[a-z]+)?$/);
+      if (named) {
+        const id = decodeURIComponent(named[2]);
+        const name = this.directory[id];
+        if (!name) throw new FakeBackendError(404, "Not found in WSO2 Cloud.");
+        return (named[1] === "organizations" ? { id, name, handle: name, region: "us" } : { id, email: name, region: "us" }) as T;
+      }
       if (path.startsWith("/wso2-cloud/ai-credits") || path.includes("/ai-credit-overrides")) return this.readAICredits(path) as T;
       if (path === "/wso2-cloud/regions") return { regions: this.subscriptions === null ? [] : this.regions } as T;
       const subs = path.match(/^\/wso2-cloud\/organizations\/([^/?]+)\/subscriptions(?:\?region=([a-z]+))?$/);

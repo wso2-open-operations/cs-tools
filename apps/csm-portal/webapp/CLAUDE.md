@@ -1064,6 +1064,11 @@ sharing by link"); the webapp only shows them.
   in `dry_run` it records the approval and changes nothing, so a sample user stays as it was. The request
   page says so (`NOT_CARRIED_OUT_PENDING` / `NOT_CARRIED_OUT_APPROVED`). Drop those lines once a type gets
   an API.
+- **Requests keep only the target's id.** WSO2 Cloud's Directory API terms say not to store names, handles or
+  emails, so nothing sends `targetLabel` any more: lists, dialogs and summaries show the id, and the request page
+  reads the org's handle or the user's email live (`useGetCloudTargetName`, `GET /wso2-cloud/organizations/{id}` /
+  `GET /wso2-cloud/users/{id}`, not retried or refetched on focus), showing the id with "not available" when WSO2
+  Cloud cannot say. The fake backend keeps its directory in `directory`.
 - **The org page's Upgrade button checks the subscription** (mentor, 2026-12-01: no separate check step).
   `useCheckUpgradeKind` reads the org's Salesforce record afresh: under an account with an active subscription it is a
   customer upgrade, anything else (no record, no account, lapsed, Salesforce down) an internal one. The kind rides to

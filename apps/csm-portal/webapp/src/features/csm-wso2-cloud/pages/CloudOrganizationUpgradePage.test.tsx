@@ -116,7 +116,6 @@ describe("CloudOrganizationUpgradePage", () => {
     expect(raised).toMatchObject({
       type: "upgrade_organization",
       targetId: ORG_ID,
-      targetLabel: "acme",
       product: "identity",
       subscriptionId: "sub-identity",
       planCode: "identity-enterprise",

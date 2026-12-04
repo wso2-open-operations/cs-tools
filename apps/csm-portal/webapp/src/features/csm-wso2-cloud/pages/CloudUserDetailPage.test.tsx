@@ -73,7 +73,7 @@ describe("CloudUserDetailPage", () => {
 
   it("says why when the same request is already waiting", async () => {
     fakeCloudBackend.raise(
-      { type: "lock_user", targetId: "u-1003", targetLabel: "alex.lee@example.org", reason: "Suspicious sign-ins." },
+      { type: "lock_user", targetId: "u-1003", reason: "Suspicious sign-ins." },
       "someone@example.com",
     );
     renderPage("u-1003");

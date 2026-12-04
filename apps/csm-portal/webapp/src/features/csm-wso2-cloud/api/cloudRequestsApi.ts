@@ -42,6 +42,7 @@ import {
   type CloudUpgradeKind,
   type CloudRequest,
   type CloudRequestStatus,
+  type CloudRequestTarget,
   type CloudRequestList,
   type CloudRequestType,
   type CloudSubscription,
@@ -61,10 +62,11 @@ export interface BeCloudRequest {
   /** WCR0000001: shown to people, never reused. */
   number: string;
   type: CloudRequestType;
-  /** The organisation's UUID or the user's SCIM id. */
+  /**
+   * The organisation's UUID or the user's SCIM id. Its handle or email is not stored
+   * (WSO2 Cloud's Directory API terms): read it with getCloudTargetName.
+   */
   targetId: string;
-  /** The organisation's handle or the user's email, as it was when raised. */
-  targetLabel: string;
   reason: string | null;
   customerConsent: string | null;
   /** The upgrade fields: null for every other type. */
@@ -112,7 +114,6 @@ interface BeSearchCloudRequestsResponse {
 interface BeCreateCloudRequestBody {
   type: CloudRequestType;
   targetId: string;
-  targetLabel: string;
   reason?: string;
   customerConsent?: string;
   product?: string;
@@ -193,9 +194,9 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
     target: {
       kind: isUserRequest(be.type) ? "user" : "organization",
       id: be.targetId,
-      label: be.targetLabel,
+      label: be.targetId,
     },
-    summary: describeCloudRequest(be.type, be.targetLabel, upgrade?.planCode, upgrade?.product, creditLimit),
+    summary: describeCloudRequest(be.type, be.targetId, upgrade?.planCode, upgrade?.product, creditLimit),
     reason: be.reason ?? undefined,
     customerConsent: be.customerConsent ?? undefined,
     upgrade,
@@ -244,7 +245,6 @@ export async function createCloudRequest(api: BackendApi, input: NewCloudRequest
   const body: BeCreateCloudRequestBody = {
     type: input.type,
     targetId: input.target.id,
-    targetLabel: input.target.label,
   };
   const reason = input.reason?.trim();
   if (reason) body.reason = reason;
@@ -321,6 +321,25 @@ export async function listCloudSubscriptions(
   );
   const res = (await response.json()) as { subscriptions: CloudSubscription[] | null } | null;
   return res?.subscriptions ?? [];
+}
+
+/**
+ * A request target's name, read from WSO2 Cloud's Directory API each time (it is not
+ * stored): an organisation's handle, a user's email. `null` when no region knows the id.
+ */
+export async function getCloudTargetName(
+  api: BackendApi,
+  target: Pick<CloudRequestTarget, "kind" | "id">,
+  region?: CloudRegion | string,
+): Promise<string | null> {
+  const query = region ? `?region=${encodeURIComponent(region)}` : "";
+  const id = encodeURIComponent(target.id);
+  if (target.kind === "organization") {
+    const org = await api.get<{ handle: string; name: string }>(`/wso2-cloud/organizations/${id}${query}`);
+    return org?.handle || org?.name || null;
+  }
+  const user = await api.get<{ email: string }>(`/wso2-cloud/users/${id}${query}`);
+  return user?.email || null;
 }
 
 /**

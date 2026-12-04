@@ -133,7 +133,7 @@ describe("CloudRequestDetailPage", () => {
 
   it("says a user change is recorded but not carried out, before and after approval", async () => {
     const unlock = fakeCloudBackend.raise(
-      { type: "unlock_user", targetId: "u-1002", targetLabel: "john.smith@example.com" },
+      { type: "unlock_user", targetId: "u-1002" },
       "sam.taylor@example.com",
     );
     const { unmount } = renderPage(unlock.id);
@@ -146,6 +146,19 @@ describe("CloudRequestDetailPage", () => {
     expect(screen.queryByText(NOT_CARRIED_OUT_PENDING)).not.toBeInTheDocument();
   });
 
+  it("reads the org's handle live from WSO2 Cloud and shows its id beside it", async () => {
+    renderPage(SEEDED.rejectedUnlock);
+    expect(await screen.findByRole("link", { name: "john.smith@example.com" })).toBeInTheDocument();
+    expect(screen.getByText("u-1002")).toBeInTheDocument();
+  });
+
+  it("shows the id when WSO2 Cloud cannot say who the target is", async () => {
+    const request = fakeCloudBackend.raise({ type: "enable_user", targetId: "u-unknown" });
+    renderPage(request.id);
+    expect(await screen.findByText("Email not available from WSO2 Cloud")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "u-unknown" })).toBeInTheDocument();
+  });
+
   it("says nothing about carrying out on an upgrade, which is applied", async () => {
     renderPage(SEEDED.approvedUpgrade);
     expect(await screen.findByText("What it changed")).toBeInTheDocument();
@@ -156,7 +169,6 @@ describe("CloudRequestDetailPage", () => {
     const request = fakeCloudBackend.raise({
       type: "enable_user",
       targetId: "u-1001",
-      targetLabel: "jane.doe@example.com",
     });
     renderPage(request.id);
 
@@ -189,7 +201,7 @@ describe("CloudRequestDetailPage", () => {
   });
 
   it("shows why the backend refuses an approval of your own request", async () => {
-    const own = fakeCloudBackend.raise({ type: "enable_user", targetId: "u-1001", targetLabel: "jane.doe@example.com" });
+    const own = fakeCloudBackend.raise({ type: "enable_user", targetId: "u-1001"});
     renderPage(own.id);
 
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
@@ -216,7 +228,6 @@ function raiseCustomerUpgrade(): string {
     {
       type: "upgrade_organization",
       targetId: "org-hooli",
-      targetLabel: "hooli",
       product: "identity",
       subscriptionId: "sub-hooli",
       planCode: "identity-enterprise",
@@ -327,7 +338,7 @@ describe("CloudRequestDetailPage: raising an AI credit allowance", () => {
   const raiseNorthwind = () =>
     fakeCloudBackend.raise(
       {
-        type: "raise_ai_credit_limit", targetId: "org-northwind", targetLabel: "org-northwind", region: "us",
+        type: "raise_ai_credit_limit", targetId: "org-northwind", region: "us",
         creditLimit: 60000, creditLimitExpiresOn: "2026-12-31", previousCreditLimit: 20000, creditPlanCode: "free",
         reason: "https://support.example.com/T-42\nPoC this month",
       },

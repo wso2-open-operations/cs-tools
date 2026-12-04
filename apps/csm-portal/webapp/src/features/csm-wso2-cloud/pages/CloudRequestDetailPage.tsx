@@ -34,6 +34,7 @@ import { useNavTransition } from "@hooks/useNavTransition";
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { useGetCloudRequest } from "@features/csm-wso2-cloud/api/useGetCloudRequest";
+import { useGetCloudTargetName } from "@features/csm-wso2-cloud/api/useGetCloudTargetName";
 import { usePatchCloudRequest } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
 import { useLinkCloudRequestSalesforce } from "@features/csm-wso2-cloud/api/useLinkCloudRequestSalesforce";
 import CancelRequestDialog from "@features/csm-wso2-cloud/components/CancelRequestDialog";
@@ -87,6 +88,11 @@ export default function CloudRequestDetailPage(): JSX.Element {
   const resolve = usePatchCloudRequest();
   const [rejecting, setRejecting] = useState<CloudRequest | null>(null);
   const [cancelling, setCancelling] = useState<CloudRequest | null>(null);
+  // The org's handle or the user's email is not stored with the request: read it live.
+  const targetName = useGetCloudTargetName(
+    request?.target,
+    request?.upgrade?.region ?? request?.creditLimit?.region,
+  );
 
   const back = <BackButton onClick={() => navigate(backPath)} />;
 
@@ -182,8 +188,19 @@ export default function CloudRequestDetailPage(): JSX.Element {
           <MetaCell label="Type">{CLOUD_REQUEST_TYPE_LABELS[request.type]}</MetaCell>
           <MetaCell label={request.target.kind === "organization" ? "Organization" : "User"}>
             <Link component={RouterLink} to={targetPath} state={{ from: here }}>
-              {request.target.label}
+              {targetName.data ?? request.target.id}
             </Link>
+            {targetName.data ? (
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontFamily: "monospace" }}>
+                {request.target.id}
+              </Typography>
+            ) : (
+              !targetName.isLoading && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                  {request.target.kind === "organization" ? "Handle" : "Email"} not available from WSO2 Cloud
+                </Typography>
+              )
+            )}
           </MetaCell>
           <MetaCell label="Requested by">{request.requestedBy}</MetaCell>
           <MetaCell label="Requested">{formatDateTime(request.requestedOn)}</MetaCell>

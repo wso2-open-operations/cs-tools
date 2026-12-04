@@ -127,7 +127,11 @@ export type CloudRequestStatus = "pending" | "approved" | "rejected";
 export interface CloudRequestTarget {
   kind: "organization" | "user";
   id: string;
-  /** Handle for an organisation, email for a user. */
+  /**
+   * What lists and dialogs show. A stored request has only the id here: handles and emails
+   * are not stored (WSO2 Cloud's Directory API terms), so the request page reads them live.
+   * When raising a request it is the handle or email the page has; it is not sent.
+   */
   label: string;
 }
 
