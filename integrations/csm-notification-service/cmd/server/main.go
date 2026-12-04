@@ -969,30 +969,33 @@ func main() {
 	// sre-events): rules from flows/sme.flow.yaml, teams, leads and saved
 	// settings from entity-service's Alert Settings SME tab. Needs Redis and
 	// CUSTOMER_ENTITY_BASE_URL; otherwise the event is logged and acknowledged.
-	// Without SME_GIT_ISSUE_GITHUB_TOKEN there is no stop check and every
-	// round is called. Wired before the consumers start, like mail paging.
+	// The stop check reads entity-service. Wired before the consumers start,
+	// like mail paging.
 	if redisClient != nil && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
 		if flow, err := flows.LoadCaseGitIssues(); err != nil {
 			slog.Error("invalid flows/sme.flow.yaml; SME calls for case Git issues are off", "err", err)
 		} else {
-			var checker smegitissue.IssueChecker
-			if token := os.Getenv("SME_GIT_ISSUE_GITHUB_TOKEN"); token != "" {
-				checker = smegitissue.NewGitHubClient("", token)
-			} else {
-				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is not set; SME calls for case Git issues run every round with no GitHub stop check")
-			}
-			gitIssuePager := smegitissue.New(redisClient, paging.NewEntityClient(paging.EntityConfig{
+			smeEntity := paging.NewEntityClient(paging.EntityConfig{
 				BaseURL:        os.Getenv("CUSTOMER_ENTITY_BASE_URL"),
 				TokenURL:       os.Getenv("OAUTH2_TOKEN_URL"),
 				ClientID:       os.Getenv("OAUTH2_CLIENT_ID"),
 				ClientSecret:   os.Getenv("OAUTH2_CLIENT_SECRET"),
 				Scopes:         splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
 				NoteActorEmail: os.Getenv("INCIDENT_ESCALATION_NOTE_ACTOR"),
-			}), twilioClient, checker, flow, callSendingEnabled)
+			})
+			// The stop check: entity-service, which keeps what GitHub's
+			// webhooks said about the issue (each SME repository's webhook
+			// sends Issues; the organization webhook sends Projects v2
+			// items). No GitHub token is read any more.
+			if os.Getenv("SME_GIT_ISSUE_GITHUB_TOKEN") != "" {
+				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is no longer read; the SME stop check reads entity-service")
+			}
+			checker := smegitissue.NewEntityIssueChecker(smeEntity)
+			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled)
 			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
 			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
 			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
-				"githubCheck", checker != nil, "sending", callSendingEnabled)
+				"sending", callSendingEnabled)
 		}
 	} else {
 		slog.Warn("SME calls for case Git issues need Redis and CUSTOMER_ENTITY_BASE_URL; case.github_issue_opened will be ignored")

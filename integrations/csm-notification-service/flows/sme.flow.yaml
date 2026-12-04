@@ -46,10 +46,16 @@ flows:
       together: true
       channel: log
 
+    # The issue's state is read from entity-service (GET
+    # /sme-git-issues/status), which keeps what GitHub's webhooks said about
+    # it: each SME repository's webhook (Issues) and the organization's
+    # webhook (Projects v2 items: the issue's Status on a project board).
+    # issueInProgress is a Status of "In Progress" on any board the issue is
+    # on. A failed read never stops the calls.
     observe:
       checkEvery: 1m
       stopWhen:
-        - allOf: [issueAssigned, humanComment]
+        - allOf: [issueAssigned, issueInProgress]
         - issueClosed
       afterLastRound: summaryNote
 

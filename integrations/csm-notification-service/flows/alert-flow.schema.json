@@ -79,7 +79,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["allOf"],
-                    "properties": {"allOf": {"type": "array", "items": {"enum": ["issueAssigned", "humanComment"]}}}
+                    "properties": {"allOf": {"type": "array", "items": {"enum": ["issueAssigned", "issueInProgress"]}}}
                   }
                 ]
               }

@@ -162,12 +162,28 @@ Two choices to keep:
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
   redelivered (the sync answers the redelivery as already applied); a failed publish is the
   drainer's to retry and fails nothing.
+- **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
+  `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
+  only). The calls stop when the issue is assigned and "In Progress" on a project
+  board, or closed. The recorder wraps the P0 trigger on the delivery handler and
+  records every `issues` / `issue_comment` delivery for an SME repository (state,
+  assignees, node id) and every `projects_v2_item` delivery for one of those issues'
+  board items, with or without an event publisher. Board events come only from an
+  **organization** webhook (GitHub sends them to no repository webhook), which sends
+  every board in the organization: an item is kept only when its issue's node id is
+  already in `sme_git_issue_state`. A failed write fails the delivery before the
+  trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
+  `updated_at`; a deleted or archived item is kept, marked removed, and an edit never
+  brings it back. "In Progress" is any single-select field's option name, ignoring
+  case and spaces (`smeGitIssueInProgress`), so the rule does not depend on the
+  field being called Status.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
   stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
-  integration on (the route) and each SME repository's webhook sending Issues events to
-  `operations/csm-webhooks/github`.
+  integration on (the route), each SME repository's webhook sending Issues events, and the
+  organization webhook sending Projects v2 items, both to `operations/csm-webhooks/github`
+  with its one secret.
 
 ## Team Schedule public holidays
 

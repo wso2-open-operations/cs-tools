@@ -549,12 +549,12 @@ func (p *Pager) step(ctx context.Context, id string) {
 		switch {
 		case err != nil:
 			// A failed check never stops the calls; it is tried again.
-			slog.WarnContext(ctx, "sme git issue: GitHub check failed; carrying on", append([]any{"ladder", id}, errAttrs(err)...)...)
+			slog.WarnContext(ctx, "sme git issue: stop check failed; carrying on", append([]any{"ladder", id}, errAttrs(err)...)...)
 		case st.Closed:
 			p.finish(ctx, l, "the issue was closed")
 			return
 		case st.Taken:
-			p.finish(ctx, l, "the issue was taken on GitHub (assigned, and commented on by "+st.TakenBy+")")
+			p.finish(ctx, l, "the issue was taken on GitHub (assigned to "+st.TakenBy+" and In Progress)")
 			return
 		}
 		// A case may have been adopted while GitHub was being checked: its
@@ -685,6 +685,10 @@ func errAttrs(err error) []any {
 		return []any{"errKind", "timeout"}
 	case errors.Is(err, context.Canceled):
 		return []any{"errKind", "canceled"}
+	case errors.Is(err, errIssueNotRecorded):
+		return []any{"errKind", "issue_not_recorded"}
+	case errors.Is(err, errStatusNotJSON):
+		return []any{"errKind", "status_not_json"}
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) {

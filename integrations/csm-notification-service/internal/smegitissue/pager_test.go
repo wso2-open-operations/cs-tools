@@ -18,9 +18,6 @@ package smegitissue
 
 import (
 	"context"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -238,56 +235,5 @@ func TestPager_LogChannelCallsNobody(t *testing.T) {
 	}
 	if !strings.Contains(ent.notes[len(ent.notes)-1], "logged (no call placed)") {
 		t.Fatalf("summary = %q", ent.notes[len(ent.notes)-1])
-	}
-}
-
-func TestGitHubClient_Check(t *testing.T) {
-	// The fixture changes between checks while the server goroutine reads
-	// it: both sides hold mu.
-	var mu sync.Mutex
-	var assignees, comments string
-	set := func(a, c string) {
-		mu.Lock()
-		defer mu.Unlock()
-		assignees, comments = a, c
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		if r.Header.Get("Authorization") != "Bearer tkn" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/issues/42"):
-			fmt.Fprintf(w, `{"state":"open","user":{"login":"filing-bot","type":"User"},"assignees":%s}`, assignees)
-		case strings.HasSuffix(r.URL.Path, "/issues/42/comments"):
-			fmt.Fprint(w, comments)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-	g := NewGitHubClient(srv.URL, "tkn")
-	check := func() IssueStatus {
-		t.Helper()
-		st, err := g.Check(context.Background(), "example-org/integration-repo", 42, opened)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return st
-	}
-
-	set(`[]`, `[{"user":{"login":"sme-person","type":"User"}}]`)
-	if check().Taken {
-		t.Fatal("taken with no assignee")
-	}
-	set(`[{"login":"sme-person","type":"User"}]`, `[{"user":{"login":"filing-bot","type":"User"}},{"user":{"login":"helper[bot]","type":"Bot"}}]`)
-	if check().Taken {
-		t.Fatal("taken by the author or a bot")
-	}
-	set(`[{"login":"sme-person","type":"User"}]`, `[{"user":{"login":"sme-person","type":"User"}}]`)
-	if st := check(); !st.Taken || st.TakenBy != "sme-person" {
-		t.Fatalf("status = %+v, want taken by sme-person", st)
 	}
 }

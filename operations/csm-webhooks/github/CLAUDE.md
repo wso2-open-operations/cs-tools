@@ -12,6 +12,11 @@ service-request issue sync, and the SME calls for a P0 issue in an SME team's
 repository (entity-service `CLAUDE.md`, "SME leads for CRE case Git issues").
 An SME team's repository calls nobody for a P0 issue opened on GitHub until its
 webhook (Issues events, this endpoint, the same secret) is set up.
+The SME calls stop when the issue is assigned and "In Progress" on a project
+board. Board changes come only from an **organization** webhook (GitHub sends
+`projects_v2_item` to no repository webhook): on the organization, payload URL
+this endpoint, the same secret, event **Projects v2 items** only. It is
+forwarded like any other event; entity-service keeps only items of SME issues.
 
 ```
 GitHub ──POST /webhooks/github──▶ this component (Public)
