@@ -936,16 +936,31 @@ file's `sme.enabled`:
 
 ### Case Paging from customer cases (`cases.go`)
 
-The rules are `task-call-alert-flow/Case Paging Rules.xlsx` (agreed 2026-10-07),
-which is the source of truth; change a rule there first. Both engines read the
+The rules are `task-call-alert-flow/Case Alerts Rules.xlsx` (which replaced
+`Case Paging Rules.xlsx` on 2026-11-04), the source of truth; change a rule
+there first. Its "Case types & SLA" tab, and `task-call-alert-flow/case-types.yaml`
+(checked by `case-types.schema.json`), say per case type whether and how it is
+paged. Both engines read the
 case events from the shared topic (`case.created`, `case.severity_changed`,
 `case.assigned`, `case.comment_added`, `case.status_changed`); the ladder state
 is keyed by the case id, and `Trigger.Record` is `case`.
 
-- **Start**: `case.created` for a support case (`caseType` CASE; other types are
-  never paged). S0 pages CRE and SRE, S1-S4 CRE only; which severities CRE pages
-  is `cre.trigger.priorities` (the local file leaves S4 out: paging S4 is
-  optional).
+- **Start**: `case.created` for a support case (`caseType` CASE) or a security
+  report (`SECURITY_REPORT_ANALYSIS`, below); service request, engagement and
+  announcement are never paged (`pagedCaseType`). S0 pages CRE and SRE, S1-S4
+  CRE only; which severities CRE pages is `cre.trigger.priorities` (the local
+  file leaves S4 out: paging S4 is optional).
+- **A security report** (decided 2026-12-04, workbook row T17) has no severity
+  and a 1h response SLA, S1's. `triggerFromCaseCreated` gives it
+  `securityReportPriority` (CRITICAL) and `Trigger.CaseType`, so it runs the S1
+  CRE chain by the case's ABT (no ABT: U1/U2), passes the gate only while S1 is
+  in `cre.trigger.priorities`, and never pages SRE (S0 only). Stop rules are a
+  support case's; it never gets a severity change. Everything shown
+  (`Trigger.shownPriority`: rung cards, unanswered and no-one-on-call cards, the
+  stop reply, the call script, the rung emails' subject, rung line and colours)
+  says `notifications.SecurityReportAnalysisLabel`, never S1 or CRITICAL; the
+  colours and the Chat mark are S1's. A chain saved before `CaseType` existed
+  decodes as a support case. Tests: `paging/security_report_test.go`.
 - **A case on no ABT team** (no CRE team on the case's account, or one that is
   not an ABT) routes by `UnassignedRule` (`U1` by IST day, `U2` at night) unless
   `cre.teams.unassignedLeads` is `rules` (Alert Settings, "Case with no ABT

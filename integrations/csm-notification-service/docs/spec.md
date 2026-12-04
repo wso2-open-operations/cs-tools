@@ -93,6 +93,14 @@ case's product or team. A case of the "security report analysis" type gets
 its own distinct card layout, but it still goes to the same fixed
 monitoring audience as every other case-created alert.
 
+A "security report analysis" case is also phoned, like a critical (S1)
+support case, because it has the same one-hour response target: the customer
+team's (CRE) call chain for the case's team, with S1's timing, and only while
+S1 cases are being phoned. Its call cards, its call script and its reminder
+emails name it "Security Report Analysis", never S1, and its cards go to the
+CRE chain's space like any other case's. Service requests, engagements and
+announcements are never phoned.
+
 #### 2.1.3 Team-aware alerts: SLA warnings/breaches and customer-frustration alerts
 
 Exactly two kinds of alert look at the case's own team before choosing
