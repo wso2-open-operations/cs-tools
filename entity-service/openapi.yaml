@@ -10601,7 +10601,7 @@ paths:
                   closed: { type: boolean }
                   inProgress: { type: boolean, description: An item of the issue still on its board has a field set to "In Progress". }
                   taken: { type: boolean, description: Assigned and In Progress. }
-                  takenBy: { type: string, description: The issue's first assignee, when taken. }
+                  takenBy: { type: string, description: "The issue's first assignee, when taken." }
                   assignees: { type: array, items: { type: string } }
                   updatedOn: { type: string, format: date-time, description: When the stored state last changed. }
         "400":
