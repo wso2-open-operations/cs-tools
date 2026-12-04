@@ -151,6 +151,12 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
     if (sameRequest) void query.refetch();
   };
 
+  // The link is for what is in the form, so it is searched first and the two agree.
+  const copyLink = (): void => {
+    search();
+    void filtersLink.copy(auditShareUrl(auditFiltersToParams(draft)));
+  };
+
   const reset = (): void => {
     const fresh = defaultAuditFilters();
     setDraft(fresh);
@@ -278,11 +284,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
         <Button color="inherit" onClick={reset} sx={{ mt: 0.25 }}>
           Reset
         </Button>
-        <Button color="inherit" onClick={() => {
-            // The link is for what is in the form, so that is searched first and the two agree.
-            search();
-            void filtersLink.copy(auditShareUrl(auditFiltersToParams(draft)));
-          }} sx={{ mt: 0.25 }}>
+        <Button color="inherit" onClick={copyLink} disabled={windowProblem !== null} sx={{ mt: 0.25 }}>
           {filtersLink.state === "copied" ? "Link copied" : "Copy link"}
         </Button>
       </Box>
