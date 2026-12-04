@@ -1115,6 +1115,21 @@ another invalidation or an `onSuccess` refetch. `pendingComments` (portal commen
 PENDING, FAILED or CANCELLED) come from the detail, not the content; `useDiscussionComments` merges them after the
 content's comments and keeps a just-delivered one until the content carries its command id.
 
+## Audit log (Settings > Audit log, admin only)
+
+`features/csm-admin/audit-log/`: `CsmAuditLogPage` has two parts. **Log** (`AuditLogViewer`) is the audit log newest first with filters (table, record id,
+field, action, changed by exactly as logged, a UTC day range that opens on the last 7 days and may not exceed 366). Filters apply on Search, not per keystroke.
+Paging is by cursor, not `TablePagination`: the log is large and growing, so there is no total, only Newer and Older (`nextCursor` from the server; the page keeps
+the stack of cursors it came through). A delete is one `__row__` entry holding the whole old row, or, in older rows, one DELETE entry per column; the screen shows both. A masked column's value arrives as the string `"[hidden]"`.
+**Audited tables** (`AuditedTablesPanel`) lists every table of the schema as Audited, Stopped or Not audited, and starts (`PUT`), edits, stops (`PATCH`, reason
+required) or turns a stopped table back on (`PATCH enabled: true`, keeping its settings), so a new table is audited from here and not through a migration.
+
+- **Choose the columns before the first save** (`AuditTableSettingsDialog`): a value that has been logged cannot be taken back. A column is left out (nothing
+  recorded) or hidden (recorded as changed, value not kept), never both; a key column can be neither, and a binary column is never logged.
+- Admin only in three places: the tab filter in `CsmAdminLayout`, `CsmAuditLogRouteGuard`, and `PermAdmin` on every backend route. The rows hold old and new values
+  of everything audited, so nothing from them is stored in the browser or logged.
+- Entity-service serves it only with `CSM_AUDIT_LOG_ENABLED=true`; without it the page shows "not available" on the tables call and an error on the log.
+
 ## Testing
 
 - Runner: Vitest (`jsdom` environment), configured inline in `vite.config.ts` — no separate `vitest.config.ts`.

@@ -1,0 +1,213 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
+  Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@wso2/oxygen-ui";
+import { useMemo, useState, type JSX } from "react";
+import type { BeAuditTable, BeAuditTableStatus } from "@api/backend/types";
+import AuditTableSettingsDialog from "@features/csm-admin/audit-log/AuditTableSettingsDialog";
+import StopAuditingDialog from "@features/csm-admin/audit-log/StopAuditingDialog";
+import { useUpdateAuditTable } from "@features/csm-admin/audit-log/useAuditLog";
+
+interface AuditedTablesPanelProps {
+  tables: BeAuditTable[];
+  isLoading: boolean;
+  isError: boolean;
+}
+
+const STATUS_LABEL: Record<BeAuditTableStatus, string> = {
+  AUDITED: "Audited",
+  NOT_AUDITED: "Stopped",
+  UNREGISTERED: "Not audited",
+};
+
+const STATUS_COLOR: Record<BeAuditTableStatus, "success" | "warning" | "default"> = {
+  AUDITED: "success",
+  NOT_AUDITED: "warning",
+  UNREGISTERED: "default",
+};
+
+function CountChip({ label, names }: { label: string; names: string[] }): JSX.Element | null {
+  if (names.length === 0) return null;
+  return (
+    <Tooltip title={names.join(", ")}>
+      <Chip size="small" variant="outlined" label={`${names.length} ${label}`} />
+    </Tooltip>
+  );
+}
+
+/**
+ * Which tables are audited. A table the schema has but nobody registered shows as
+ * "Not audited", so a new table can be turned on from here without a migration.
+ * Starting or editing opens the column choices; stopping asks for a reason;
+ * turning a stopped table back on keeps the choices it had.
+ */
+export default function AuditedTablesPanel({ tables, isLoading, isError }: AuditedTablesPanelProps): JSX.Element {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<"" | BeAuditTableStatus>("");
+  const [settings, setSettings] = useState<BeAuditTable | null>(null);
+  const [stopping, setStopping] = useState<BeAuditTable | null>(null);
+  const turnOn = useUpdateAuditTable();
+
+  const visible = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return tables.filter((t) => (!status || t.status === status) && (!needle || t.tableName.toLowerCase().includes(needle)));
+  }, [tables, search, status]);
+
+  const counts = useMemo(() => {
+    const result: Record<BeAuditTableStatus, number> = { AUDITED: 0, NOT_AUDITED: 0, UNREGISTERED: 0 };
+    for (const t of tables) result[t.status] += 1;
+    return result;
+  }, [tables]);
+
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <Typography variant="body2" color="text.secondary">
+        {counts.AUDITED} audited, {counts.NOT_AUDITED} stopped, {counts.UNREGISTERED} not audited. Only updates and deletes are
+        logged, from the moment a table is turned on.
+      </Typography>
+      {turnOn.isError && <Alert severity="error">{turnOn.error.message}</Alert>}
+      {isError && <Alert severity="error">Could not load the tables.</Alert>}
+      <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
+        <TextField size="small" label="Search tables" sx={{ width: 260 }} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <FormControl size="small" sx={{ width: 180 }}>
+          <InputLabel id="audit-status-label">Status</InputLabel>
+          <Select
+            labelId="audit-status-label"
+            label="Status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as "" | BeAuditTableStatus)}
+          >
+            <MenuItem value="">All</MenuItem>
+            <MenuItem value="AUDITED">Audited</MenuItem>
+            <MenuItem value="NOT_AUDITED">Stopped</MenuItem>
+            <MenuItem value="UNREGISTERED">Not audited</MenuItem>
+          </Select>
+        </FormControl>
+      </Box>
+
+      <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+        <TableContainer>
+          <Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
+            <TableHead>
+              <TableRow sx={{ bgcolor: "action.hover" }}>
+                <TableCell>Table</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>What is logged</TableCell>
+                <TableCell align="right" />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {isLoading ? (
+                Array.from({ length: 8 }).map((_, index) => (
+                  <TableRow key={index}>
+                    <TableCell colSpan={4}>
+                      <Skeleton variant="text" />
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : visible.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4}>
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
+                      No table matches.
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                visible.map((table) => (
+                  <TableRow key={table.tableName}>
+                    <TableCell>{table.tableName}</TableCell>
+                    <TableCell>
+                      <Chip size="small" variant="outlined" color={STATUS_COLOR[table.status]} label={STATUS_LABEL[table.status]} />{" "}
+                      {table.status === "AUDITED" && !table.triggerPresent && (
+                        <Tooltip title="The audit trigger is missing or disabled, so changes are not being recorded. The weekly upkeep puts it back.">
+                          <Chip size="small" color="error" variant="outlined" label="Trigger missing" />
+                        </Tooltip>
+                      )}
+                    </TableCell>
+                    <TableCell sx={{ maxWidth: 360 }}>
+                      {table.status === "AUDITED" && (
+                        <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
+                          {table.excludedColumns.length === 0 && table.maskedColumns.length === 0 && (
+                            <Chip size="small" variant="outlined" label="all columns" />
+                          )}
+                          <CountChip label="left out" names={table.excludedColumns} />
+                          <CountChip label="hidden" names={table.maskedColumns} />
+                        </Box>
+                      )}
+                      {table.status === "NOT_AUDITED" && (
+                        <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                          Stopped: {table.reason}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                      {table.status === "UNREGISTERED" && (
+                        <Button size="small" onClick={() => setSettings(table)}>
+                          Start auditing
+                        </Button>
+                      )}
+                      {table.status === "AUDITED" && (
+                        <>
+                          <Button size="small" onClick={() => setSettings(table)}>
+                            Edit
+                          </Button>
+                          <Button size="small" color="error" onClick={() => setStopping(table)}>
+                            Stop
+                          </Button>
+                        </>
+                      )}
+                      {table.status === "NOT_AUDITED" && (
+                        <Button
+                          size="small"
+                          disabled={turnOn.isPending}
+                          onClick={() => turnOn.mutate({ table: table.tableName, payload: { enabled: true } })}
+                        >
+                          Turn on again
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Box>
+
+      {settings && <AuditTableSettingsDialog table={settings} onClose={() => setSettings(null)} />}
+      {stopping && <StopAuditingDialog table={stopping} onClose={() => setStopping(null)} />}
+    </Box>
+  );
+}

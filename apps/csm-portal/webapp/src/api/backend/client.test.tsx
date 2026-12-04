@@ -58,3 +58,27 @@ describe("useBackendApi post headers", () => {
     ]);
   });
 });
+
+describe("useBackendApi patch", () => {
+  beforeEach(() => {
+    authFetchMock.mockReset();
+    window.config = { CSM_PORTAL_BACKEND_BASE_URL: "https://be.test" } as typeof window.config;
+  });
+
+  it("resolves a 204 with no body instead of failing to parse one", async () => {
+    // A body-less 204 has no JSON: reading it would throw after the change was made.
+    authFetchMock.mockResolvedValue({
+      ok: true,
+      status: 204,
+      json: () => Promise.reject(new SyntaxError("Unexpected end of JSON input")),
+    });
+    const { result } = renderHook(() => useBackendApi());
+    await expect(result.current.patch("/audit-log/tables/account", { enabled: true })).resolves.toBeNull();
+  });
+
+  it("still reads the body of any other success", async () => {
+    authFetchMock.mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({ ok: 1 }) });
+    const { result } = renderHook(() => useBackendApi());
+    await expect(result.current.patch("/x", {})).resolves.toEqual({ ok: 1 });
+  });
+});
