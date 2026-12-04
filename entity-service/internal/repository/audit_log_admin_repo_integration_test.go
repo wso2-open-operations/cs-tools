@@ -21,6 +21,7 @@ package repository_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -53,6 +54,27 @@ func findAuditTable(t *testing.T, tables []domain.AuditTable, name string) domai
 	return domain.AuditTable{}
 }
 
+// approveChange asks for a change and has it approved by another person, as the service does:
+// the request and the change commit together.
+func approveChange(t *testing.T, repo repository.AuditLogAdminRepository, asker, approver, table, action string, apply *repository.AuditApply) domain.AuditChangeRequest {
+	t.Helper()
+	ctx := context.Background()
+	req, err := repo.CreateChangeRequest(ctx, asker, repository.AuditChangeRequestParams{
+		Table: table, Action: action, Reason: apply.DisableReason,
+		Keys: apply.Keys, Excluded: apply.Excluded, Masked: apply.Masked, ExpiryDays: 7,
+	})
+	if err != nil {
+		t.Fatalf("request %s %s: %v", action, table, err)
+	}
+	decided, err := repo.DecideChangeRequest(ctx, approver, req.ID, domain.AuditRequestApproved, "", func(domain.AuditChangeRequest) (*repository.AuditApply, error) {
+		return apply, nil
+	})
+	if err != nil {
+		t.Fatalf("approve %s %s: %v", action, table, err)
+	}
+	return decided
+}
+
 func TestAuditAdmin_RegisterLogsChangesAndNamesThePersonAndDisableStops(t *testing.T) {
 	pool := newAuditMigrationTestPool(t)
 	repo, schema := newAuditAdminRepo(t)
@@ -77,9 +99,8 @@ func TestAuditAdmin_RegisterLogsChangesAndNamesThePersonAndDisableStops(t *testi
 		t.Errorf("unknown table columns = %v, err %v; want none", none, err)
 	}
 
-	if err := repo.RegisterTable(ctx, "admin@example.com", table, nil, []string{"note"}, []string{"secret"}); err != nil {
-		t.Fatal(err)
-	}
+	approveChange(t, repo, "asker@example.com", "admin@example.com", table, domain.AuditActionStart,
+		&repository.AuditApply{Table: table, Excluded: []string{"note"}, Masked: []string{"secret"}})
 	tables, _ = repo.ListTables(ctx)
 	got := findAuditTable(t, tables, table)
 	if got.Status != domain.AuditStatusAudited || !got.TriggerPresent || got.ExcludedColumns[0] != "note" || got.MaskedColumns[0] != "secret" || got.KeyColumns[0] != "id" {
@@ -101,9 +122,8 @@ func TestAuditAdmin_RegisterLogsChangesAndNamesThePersonAndDisableStops(t *testi
 	byAdmin := `SELECT count(*) FROM csm_audit_log WHERE table_name = 'audit_config' AND field_name = 'reason'
 	    AND created_by = 'admin@example.com' AND new_value = to_jsonb('retired'::text)`
 	adminRowsBefore := auditCount(t, pool, byAdmin)
-	if err := repo.DisableTable(ctx, "admin@example.com", table, "retired"); err != nil {
-		t.Fatal(err)
-	}
+	approveChange(t, repo, "asker@example.com", "admin@example.com", table, domain.AuditActionStop,
+		&repository.AuditApply{Table: table, Disable: true, DisableReason: "retired"})
 	if after := auditCount(t, pool, byAdmin); after != adminRowsBefore+1 {
 		t.Errorf("stopping auditing logged %d registry rows under the admin, want 1", after-adminRowsBefore)
 	}
@@ -210,7 +230,143 @@ func TestAuditAdmin_AnIncludeColumnOfThePrimaryKeyIsNotAKey(t *testing.T) {
 	if !isKey["id"] || isKey["note"] {
 		t.Fatalf("key flags = %v, want id a key and note (INCLUDE only) not", isKey)
 	}
-	if err := repo.RegisterTable(ctx, "admin@example.com", table, nil, []string{"note"}, nil); err != nil {
-		t.Fatalf("leaving out the INCLUDE column was refused: %v", err)
+	approveChange(t, repo, "asker@example.com", "admin@example.com", table, domain.AuditActionStart,
+		&repository.AuditApply{Table: table, Excluded: []string{"note"}})
+}
+
+func newRequestParams(table, action string) repository.AuditChangeRequestParams {
+	return repository.AuditChangeRequestParams{Table: table, Action: action, ExpiryDays: 7}
+}
+
+// A table has one open request; an approved request makes its change and is logged under
+// both people; a request whose change fails, or that the rules refuse, stays open.
+func TestAuditAdmin_ChangeRequestsAreOnePerTableAndAtomicWithTheirChange(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	repo, _ := newAuditAdminRepo(t)
+	ctx := context.Background()
+	table := auditUniqueTable("zz_audit_admin_request")
+	auditTestTable(t, pool, table)
+	auditExec(t, pool, "CREATE TABLE "+table+" (id int PRIMARY KEY, note text)")
+
+	first, err := repo.CreateChangeRequest(ctx, "asker@example.com", newRequestParams(table, domain.AuditActionStart))
+	if err != nil || first.Status != domain.AuditRequestPending || first.RequestedBy != "asker@example.com" || !first.ExpiresOn.After(time.Now().Add(6*24*time.Hour)) {
+		t.Fatalf("first request = %+v, err %v", first, err)
+	}
+	if _, err := repo.CreateChangeRequest(ctx, "other@example.com", newRequestParams(table, domain.AuditActionStart)); !errors.Is(err, repository.ErrAuditRequestPending) {
+		t.Fatalf("a second open request: err = %v, want ErrAuditRequestPending", err)
+	}
+
+	// The rules refuse: nothing is applied and the request stays open.
+	refused := errors.New("not you")
+	if _, err := repo.DecideChangeRequest(ctx, "asker@example.com", first.ID, domain.AuditRequestApproved, "",
+		func(domain.AuditChangeRequest) (*repository.AuditApply, error) { return nil, refused }); !errors.Is(err, refused) {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+	// The change fails (the table has no such column): the request is not closed either.
+	if _, err := repo.DecideChangeRequest(ctx, "other@example.com", first.ID, domain.AuditRequestApproved, "",
+		func(domain.AuditChangeRequest) (*repository.AuditApply, error) {
+			return &repository.AuditApply{Table: table, Excluded: []string{"no_such_column"}}, nil
+		}); err == nil {
+		t.Fatal("approving a change that cannot be made succeeded")
+	}
+	pending, err := repo.ListChangeRequests(ctx, "other@example.com", domain.AuditRequestPending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var open bool
+	for _, r := range pending {
+		open = open || r.ID == first.ID
+	}
+	if !open {
+		t.Fatal("a refused or failed approval closed the request")
+	}
+	if got := findAuditTable(t, mustTables(t, repo), table); got.Status != domain.AuditStatusUnregistered {
+		t.Fatalf("table = %+v, want it untouched", got)
+	}
+
+	// Approved: the table is audited, the request is closed, and the change to it is logged under the approver.
+	decided, err := repo.DecideChangeRequest(ctx, "other@example.com", first.ID, domain.AuditRequestApproved, "go ahead",
+		func(domain.AuditChangeRequest) (*repository.AuditApply, error) {
+			return &repository.AuditApply{Table: table, Excluded: []string{"note"}}, nil
+		})
+	if err != nil || decided.Status != domain.AuditRequestApproved || decided.DecidedBy == nil || *decided.DecidedBy != "other@example.com" {
+		t.Fatalf("approved = %+v, err %v", decided, err)
+	}
+	if got := findAuditTable(t, mustTables(t, repo), table); got.Status != domain.AuditStatusAudited {
+		t.Fatalf("table = %+v, want audited", got)
+	}
+	loggedByApprover := auditCount(t, pool, `SELECT count(*) FROM csm_audit_log WHERE table_name = 'audit_change_request'
+	    AND record_id = $1 AND field_name = 'status' AND created_by = 'other@example.com' AND new_value = to_jsonb('APPROVED'::text)`, first.ID)
+	if loggedByApprover != 1 {
+		t.Errorf("the approval was logged %d times under the approver, want 1", loggedByApprover)
+	}
+
+	// Decided once: a second decision finds nothing open.
+	if _, err := repo.DecideChangeRequest(ctx, "third@example.com", first.ID, domain.AuditRequestRejected, "late",
+		func(r domain.AuditChangeRequest) (*repository.AuditApply, error) {
+			if r.Status != domain.AuditRequestPending {
+				return nil, errors.New("already " + r.Status)
+			}
+			return nil, nil
+		}); err == nil || err.Error() != "already APPROVED" {
+		t.Errorf("deciding again: err = %v, want it to see the request as approved", err)
+	}
+	if _, err := repo.DecideChangeRequest(ctx, "other@example.com", "0199aaaa-0000-7000-8000-00000000ffff", domain.AuditRequestRejected, "x",
+		func(domain.AuditChangeRequest) (*repository.AuditApply, error) { return nil, nil }); !errors.Is(err, repository.ErrAuditRequestNotFound) {
+		t.Errorf("unknown id: err = %v, want ErrAuditRequestNotFound", err)
+	}
+
+	// With it decided, the table can be asked about again.
+	if _, err := repo.CreateChangeRequest(ctx, "asker@example.com", newRequestParams(table, domain.AuditActionEdit)); err != nil {
+		t.Errorf("a new request after the old one was decided: %v", err)
+	}
+}
+
+func mustTables(t *testing.T, repo repository.AuditLogAdminRepository) []domain.AuditTable {
+	t.Helper()
+	tables, err := repo.ListTables(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tables
+}
+
+// A request nobody decided in time stops being open, so the table can be asked for again.
+func TestAuditAdmin_AnUndecidedRequestExpires(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	repo, _ := newAuditAdminRepo(t)
+	ctx := context.Background()
+	table := auditUniqueTable("zz_audit_admin_expiry")
+	auditTestTable(t, pool, table)
+	auditExec(t, pool, "CREATE TABLE "+table+" (id int PRIMARY KEY)")
+
+	old, err := repo.CreateChangeRequest(ctx, "asker@example.com", newRequestParams(table, domain.AuditActionStart))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditExec(t, pool, "UPDATE audit_change_request SET expires_on = now() - interval '1 minute' WHERE id = '"+old.ID+"'")
+
+	if _, err := repo.CreateChangeRequest(ctx, "asker@example.com", newRequestParams(table, domain.AuditActionStart)); err != nil {
+		t.Fatalf("asking again after the first expired: %v", err)
+	}
+	all, err := repo.ListChangeRequests(ctx, "asker@example.com", domain.AuditRequestExpired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expired bool
+	for _, r := range all {
+		expired = expired || r.ID == old.ID
+	}
+	if !expired {
+		t.Error("the old request is not listed as expired")
+	}
+	if _, err := repo.DecideChangeRequest(ctx, "other@example.com", old.ID, domain.AuditRequestApproved, "",
+		func(r domain.AuditChangeRequest) (*repository.AuditApply, error) {
+			if r.Status != domain.AuditRequestExpired {
+				t.Errorf("an expired request reads as %s", r.Status)
+			}
+			return nil, errors.New("expired")
+		}); err == nil {
+		t.Error("an expired request was approved")
 	}
 }
