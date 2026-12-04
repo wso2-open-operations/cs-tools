@@ -17,6 +17,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -54,11 +55,18 @@ type AuditLogAdminService interface {
 	ListTables(ctx context.Context) (domain.AuditTablesResponse, error)
 	// ListColumns returns one table's columns; a table that does not exist is a 404.
 	ListColumns(ctx context.Context, table string) (domain.AuditTableColumnsResponse, error)
-	// RegisterTable starts auditing a table or changes what is logged for it.
-	RegisterTable(ctx context.Context, table string, req domain.RegisterAuditTableRequest) error
-	// UpdateTable stops auditing a table (with a reason) or starts it again with the
-	// settings it had. Repeating the same change is not an error.
-	UpdateTable(ctx context.Context, table string, req domain.UpdateAuditTableRequest) error
+	// CreateChangeRequest asks for a change to what is audited: start, edit, stop or
+	// turn a stopped table back on. Nothing changes until another admin approves it.
+	CreateChangeRequest(ctx context.Context, req domain.CreateAuditChangeRequest) (domain.AuditChangeRequest, error)
+	// ListChangeRequests returns the requests newest first; status "" or "ALL" is every state.
+	ListChangeRequests(ctx context.Context, status string) (domain.AuditChangeRequestsResponse, error)
+	// ApproveChangeRequest makes the change a pending request asks for. Not the person
+	// who asked.
+	ApproveChangeRequest(ctx context.Context, id, note string) (domain.AuditChangeRequest, error)
+	// RejectChangeRequest turns a pending request down, with a note. Not the person who asked.
+	RejectChangeRequest(ctx context.Context, id, note string) (domain.AuditChangeRequest, error)
+	// CancelChangeRequest withdraws a pending request. Only the person who asked.
+	CancelChangeRequest(ctx context.Context, id, note string) (domain.AuditChangeRequest, error)
 }
 
 // auditUserChecker is the one question the service asks about the caller's own user row.
@@ -238,34 +246,7 @@ func (s *auditLogAdminService) ListColumns(ctx context.Context, table string) (d
 	return domain.AuditTableColumnsResponse{Columns: columns}, nil
 }
 
-// RegisterTable implements AuditLogAdminService.
-func (s *auditLogAdminService) RegisterTable(ctx context.Context, table string, req domain.RegisterAuditTableRequest) error {
-	actor, err := s.requireCSMPortalBackendCaller(ctx)
-	if err != nil {
-		return err
-	}
-	if _, err := s.findTable(ctx, table); err != nil {
-		return err
-	}
-	columns, err := s.repo.ListColumns(ctx, table)
-	if err != nil {
-		return err
-	}
-	keys, excluded, masked, err := checkAuditColumns(columns, req)
-	if err != nil {
-		return err
-	}
-	return s.register(ctx, actor, table, keys, excluded, masked)
-}
-
-// register runs the change and turns "the table's lock was busy" into a retryable 503.
-func (s *auditLogAdminService) register(ctx context.Context, actor, table string, keys, excluded, masked []string) error {
-	if err := s.repo.RegisterTable(ctx, actor, table, keys, excluded, masked); err != nil {
-		return auditChangeError(err)
-	}
-	slog.InfoContext(ctx, "audit log: table audit settings saved", "table", table)
-	return nil
-}
+const auditRequestExpiryDays = 7
 
 func auditChangeError(err error) error {
 	if repository.IsAuditLockTimeout(err) {
@@ -356,49 +337,202 @@ func quoteForMessage(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `'`) + `"`
 }
 
-// UpdateTable implements AuditLogAdminService.
-func (s *auditLogAdminService) UpdateTable(ctx context.Context, table string, req domain.UpdateAuditTableRequest) error {
-	actor, err := s.requireCSMPortalBackendCaller(ctx)
-	if err != nil {
-		return err
+// limitedText trims a note or reason and refuses one that is too long, counting
+// characters, not bytes: the screen counts what a person typed.
+func limitedText(field, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if utf8.RuneCountInString(value) > auditMaxReasonLen {
+		return "", &apierror.ValidationError{Msg: field + " is too long"}
 	}
-	if req.Enabled == nil {
-		return &apierror.ValidationError{Msg: "enabled is required"}
-	}
+	return value, nil
+}
+
+// planChange checks that the change a request asks for still fits the table as it is
+// now, and returns the lists to apply. The table's state decides which action fits:
+// START an unregistered table, EDIT or STOP an audited one, RESUME a stopped one.
+// stale says what a failed check means: false is the caller's mistake (400), true
+// means the table changed since the request was made (409).
+func (s *auditLogAdminService) planChange(ctx context.Context, action, table string, req domain.RegisterAuditTableRequest, reason string, stale bool) (*repository.AuditApply, error) {
 	current, err := s.findTable(ctx, table)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	if *req.Enabled {
+	refuse := func(msg string) error {
+		if stale {
+			return &apierror.ConflictError{Msg: "the table has changed since the request was made: " + msg}
+		}
+		return &apierror.ValidationError{Msg: msg}
+	}
+	want := map[string]string{
+		domain.AuditActionStart:  domain.AuditStatusUnregistered,
+		domain.AuditActionEdit:   domain.AuditStatusAudited,
+		domain.AuditActionStop:   domain.AuditStatusAudited,
+		domain.AuditActionResume: domain.AuditStatusNotAudited,
+	}[action]
+	if current.Status != want {
 		switch current.Status {
 		case domain.AuditStatusAudited:
-			return nil
-		case domain.AuditStatusUnregistered:
-			return &apierror.ValidationError{Msg: "the table was never audited; choose what to log with PUT first"}
+			return nil, refuse("the table is already audited")
+		case domain.AuditStatusNotAudited:
+			return nil, refuse("auditing of the table is stopped; ask to turn it back on")
+		default:
+			return nil, refuse("the table is not audited")
 		}
-		// Back on with the settings it had; empty keys mean the primary key.
-		return s.register(ctx, actor, table, current.KeyColumns, current.ExcludedColumns, current.MaskedColumns)
 	}
 
-	reason := strings.TrimSpace(req.Reason)
-	if reason == "" {
-		return &apierror.ValidationError{Msg: "a reason is required to stop auditing a table"}
+	switch action {
+	case domain.AuditActionStop:
+		return &repository.AuditApply{Table: table, Disable: true, DisableReason: reason}, nil
+	case domain.AuditActionResume:
+		// Back on with the settings it has; empty keys mean the primary key.
+		return &repository.AuditApply{Table: table, Keys: current.KeyColumns, Excluded: current.ExcludedColumns, Masked: current.MaskedColumns}, nil
 	}
-	// Characters, not bytes: the screen counts what a person typed, so a reason in a
-	// script that takes several bytes a letter fits the same 500.
-	if utf8.RuneCountInString(reason) > auditMaxReasonLen {
-		return &apierror.ValidationError{Msg: "reason is too long"}
+	columns, err := s.repo.ListColumns(ctx, table)
+	if err != nil {
+		return nil, err
 	}
-	switch current.Status {
-	case domain.AuditStatusNotAudited:
-		return nil
-	case domain.AuditStatusUnregistered:
-		return &apierror.ValidationError{Msg: "the table is not audited"}
+	keys, excluded, masked, err := checkAuditColumns(columns, req)
+	if err != nil {
+		if stale {
+			return nil, &apierror.ConflictError{Msg: "the table has changed since the request was made: " + err.Error()}
+		}
+		return nil, err
 	}
-	if err := s.repo.DisableTable(ctx, actor, table, reason); err != nil {
-		return auditChangeError(err)
+	return &repository.AuditApply{Table: table, Keys: keys, Excluded: excluded, Masked: masked}, nil
+}
+
+// CreateChangeRequest implements AuditLogAdminService.
+func (s *auditLogAdminService) CreateChangeRequest(ctx context.Context, req domain.CreateAuditChangeRequest) (domain.AuditChangeRequest, error) {
+	actor, err := s.requireCSMPortalBackendCaller(ctx)
+	if err != nil {
+		return domain.AuditChangeRequest{}, err
 	}
-	slog.InfoContext(ctx, "audit log: table auditing stopped", "table", table)
-	return nil
+	action := strings.ToUpper(strings.TrimSpace(req.Action))
+	switch action {
+	case domain.AuditActionStart, domain.AuditActionEdit, domain.AuditActionStop, domain.AuditActionResume:
+	default:
+		return domain.AuditChangeRequest{}, apierror.InvalidValue("action", req.Action, "action",
+			[]string{domain.AuditActionStart, domain.AuditActionEdit, domain.AuditActionStop, domain.AuditActionResume})
+	}
+	table := strings.TrimSpace(req.TableName)
+	reason, err := limitedText("reason", req.Reason)
+	if err != nil {
+		return domain.AuditChangeRequest{}, err
+	}
+	if action == domain.AuditActionStop && reason == "" {
+		return domain.AuditChangeRequest{}, &apierror.ValidationError{Msg: "a reason is required to stop auditing a table"}
+	}
+	plan, err := s.planChange(ctx, action, table, domain.RegisterAuditTableRequest{
+		KeyColumns: req.KeyColumns, ExcludedColumns: req.ExcludedColumns, MaskedColumns: req.MaskedColumns,
+	}, reason, false)
+	if err != nil {
+		return domain.AuditChangeRequest{}, err
+	}
+	created, err := s.repo.CreateChangeRequest(ctx, actor, repository.AuditChangeRequestParams{
+		Table: table, Action: action, Reason: reason,
+		Keys: plan.Keys, Excluded: plan.Excluded, Masked: plan.Masked, ExpiryDays: auditRequestExpiryDays,
+	})
+	if errors.Is(err, repository.ErrAuditRequestPending) {
+		return domain.AuditChangeRequest{}, &apierror.ConflictError{Msg: "the table already has a request waiting for approval"}
+	}
+	if err != nil {
+		return domain.AuditChangeRequest{}, err
+	}
+	slog.InfoContext(ctx, "audit log: change requested", "table", table, "action", action, "request", created.ID)
+	return created, nil
+}
+
+// ListChangeRequests implements AuditLogAdminService.
+func (s *auditLogAdminService) ListChangeRequests(ctx context.Context, status string) (domain.AuditChangeRequestsResponse, error) {
+	actor, err := s.requireCSMPortalBackendCaller(ctx)
+	if err != nil {
+		return domain.AuditChangeRequestsResponse{}, err
+	}
+	status = strings.ToUpper(strings.TrimSpace(status))
+	switch status {
+	case "ALL":
+		status = ""
+	case "", domain.AuditRequestPending, domain.AuditRequestApproved, domain.AuditRequestRejected,
+		domain.AuditRequestCancelled, domain.AuditRequestExpired:
+	default:
+		return domain.AuditChangeRequestsResponse{}, apierror.InvalidValue("status", status, "status", []string{
+			"ALL", domain.AuditRequestPending, domain.AuditRequestApproved, domain.AuditRequestRejected,
+			domain.AuditRequestCancelled, domain.AuditRequestExpired})
+	}
+	requests, err := s.repo.ListChangeRequests(ctx, actor, status)
+	if err != nil {
+		return domain.AuditChangeRequestsResponse{}, err
+	}
+	return domain.AuditChangeRequestsResponse{Requests: requests}, nil
+}
+
+// ApproveChangeRequest implements AuditLogAdminService.
+func (s *auditLogAdminService) ApproveChangeRequest(ctx context.Context, id, note string) (domain.AuditChangeRequest, error) {
+	return s.decide(ctx, id, note, domain.AuditRequestApproved)
+}
+
+// RejectChangeRequest implements AuditLogAdminService.
+func (s *auditLogAdminService) RejectChangeRequest(ctx context.Context, id, note string) (domain.AuditChangeRequest, error) {
+	return s.decide(ctx, id, note, domain.AuditRequestRejected)
+}
+
+// CancelChangeRequest implements AuditLogAdminService.
+func (s *auditLogAdminService) CancelChangeRequest(ctx context.Context, id, note string) (domain.AuditChangeRequest, error) {
+	return s.decide(ctx, id, note, domain.AuditRequestCancelled)
+}
+
+// decide closes a request. The rules are checked under the request's lock, so two admins
+// deciding at once cannot both win, and an approval applies its change in the same
+// transaction: either the table is changed and the request is approved, or neither.
+func (s *auditLogAdminService) decide(ctx context.Context, id, note, outcome string) (domain.AuditChangeRequest, error) {
+	actor, err := s.requireCSMPortalBackendCaller(ctx)
+	if err != nil {
+		return domain.AuditChangeRequest{}, err
+	}
+	if !auditCursorUUID.MatchString(id) {
+		return domain.AuditChangeRequest{}, &apierror.NotFoundError{Msg: "change request not found"}
+	}
+	if note, err = limitedText("note", note); err != nil {
+		return domain.AuditChangeRequest{}, err
+	}
+	if outcome == domain.AuditRequestRejected && note == "" {
+		return domain.AuditChangeRequest{}, &apierror.ValidationError{Msg: "a note is required to reject a request"}
+	}
+
+	decided, err := s.repo.DecideChangeRequest(ctx, actor, id, outcome, note, func(req domain.AuditChangeRequest) (*repository.AuditApply, error) {
+		if req.Status != domain.AuditRequestPending {
+			return nil, &apierror.ConflictError{Msg: "this request is already " + strings.ToLower(req.Status)}
+		}
+		asker := strings.EqualFold(req.RequestedBy, actor)
+		switch outcome {
+		case domain.AuditRequestCancelled:
+			if !asker {
+				return nil, &apierror.ForbiddenError{Msg: "only the person who asked can cancel a request"}
+			}
+			return nil, nil
+		case domain.AuditRequestRejected:
+			if asker {
+				return nil, &apierror.ForbiddenError{Msg: "cancel your own request instead of rejecting it"}
+			}
+			return nil, nil
+		}
+		if asker {
+			return nil, &apierror.ForbiddenError{Msg: "another admin has to approve your request"}
+		}
+		reason := ""
+		if req.Reason != nil {
+			reason = *req.Reason
+		}
+		return s.planChange(ctx, req.Action, req.TableName, domain.RegisterAuditTableRequest{
+			KeyColumns: req.KeyColumns, ExcludedColumns: req.ExcludedColumns, MaskedColumns: req.MaskedColumns,
+		}, reason, true)
+	})
+	if errors.Is(err, repository.ErrAuditRequestNotFound) {
+		return domain.AuditChangeRequest{}, &apierror.NotFoundError{Msg: "change request not found"}
+	}
+	if err != nil {
+		return domain.AuditChangeRequest{}, auditChangeError(err)
+	}
+	slog.InfoContext(ctx, "audit log: change request decided", "request", id, "table", decided.TableName, "action", decided.Action, "outcome", outcome)
+	return decided, nil
 }

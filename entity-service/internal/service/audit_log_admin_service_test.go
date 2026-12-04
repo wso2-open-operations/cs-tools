@@ -17,6 +17,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,8 @@ type fakeAuditAdminRepo struct {
 	registered []auditRegistered
 	disabled   []string
 	changeErr  error
+	requests   map[string]domain.AuditChangeRequest
+	pendingErr error
 }
 
 type auditRegistered struct {
@@ -55,13 +58,57 @@ func (f *fakeAuditAdminRepo) ListTables(context.Context) ([]domain.AuditTable, e
 func (f *fakeAuditAdminRepo) ListColumns(context.Context, string) ([]domain.AuditTableColumn, error) {
 	return f.columns, nil
 }
-func (f *fakeAuditAdminRepo) RegisterTable(_ context.Context, _, table string, keys, excluded, masked []string) error {
-	f.registered = append(f.registered, auditRegistered{table, keys, excluded, masked})
-	return f.changeErr
+func (f *fakeAuditAdminRepo) CreateChangeRequest(_ context.Context, actor string, p repository.AuditChangeRequestParams) (domain.AuditChangeRequest, error) {
+	if f.pendingErr != nil {
+		return domain.AuditChangeRequest{}, f.pendingErr
+	}
+	if f.requests == nil {
+		f.requests = map[string]domain.AuditChangeRequest{}
+	}
+	id := fmt.Sprintf("0199aaaa-0000-7000-8000-%012d", len(f.requests)+1)
+	var reason *string
+	if p.Reason != "" {
+		reason = &p.Reason
+	}
+	req := domain.AuditChangeRequest{ID: id, TableName: p.Table, Action: p.Action, KeyColumns: p.Keys, ExcludedColumns: p.Excluded,
+		MaskedColumns: p.Masked, Reason: reason, RequestedBy: actor, Status: domain.AuditRequestPending}
+	f.requests[id] = req
+	return req, nil
 }
-func (f *fakeAuditAdminRepo) DisableTable(_ context.Context, _, table, _ string) error {
-	f.disabled = append(f.disabled, table)
-	return f.changeErr
+func (f *fakeAuditAdminRepo) ListChangeRequests(_ context.Context, _, status string) ([]domain.AuditChangeRequest, error) {
+	out := []domain.AuditChangeRequest{}
+	for _, r := range f.requests {
+		if status == "" || r.Status == status {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// DecideChangeRequest behaves as the real one: the rules run on the request as stored, and
+// nothing is applied or closed when they refuse or the change fails.
+func (f *fakeAuditAdminRepo) DecideChangeRequest(_ context.Context, _, id, status, _ string, decide repository.AuditRequestDecision) (domain.AuditChangeRequest, error) {
+	req, ok := f.requests[id]
+	if !ok {
+		return domain.AuditChangeRequest{}, repository.ErrAuditRequestNotFound
+	}
+	apply, err := decide(req)
+	if err != nil {
+		return domain.AuditChangeRequest{}, err
+	}
+	if apply != nil {
+		if f.changeErr != nil {
+			return domain.AuditChangeRequest{}, f.changeErr
+		}
+		if apply.Disable {
+			f.disabled = append(f.disabled, apply.Table)
+		} else {
+			f.registered = append(f.registered, auditRegistered{apply.Table, apply.Keys, apply.Excluded, apply.Masked})
+		}
+	}
+	req.Status = status
+	f.requests[id] = req
+	return req, nil
 }
 func (f *fakeAuditAdminRepo) IsDeactivated(context.Context, string) (bool, error) {
 	return f.gone, nil
@@ -73,6 +120,10 @@ func newAuditAdmin(repo *fakeAuditAdminRepo) AuditLogAdminService {
 
 func auditAdminCaller() context.Context {
 	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "admin@example.com", ClientID: auditAdminTestClientID})
+}
+
+func auditAdminCallerAs(email string) context.Context {
+	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: email, ClientID: auditAdminTestClientID})
 }
 
 func auditColumns() []domain.AuditTableColumn {
@@ -95,7 +146,6 @@ func auditTables(status string) []domain.AuditTable {
 func TestAuditLogAdminIsForTheCSMPortalBackendOnly(t *testing.T) {
 	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited), columns: auditColumns()}
 	svc := newAuditAdmin(repo)
-	enabled := false
 	for name, ctx := range map[string]context.Context{
 		"another client": auth.WithIdentity(context.Background(), auth.Identity{
 			Validated: true, UserEmail: "admin@example.com", ClientID: "some-other-client", Roles: []string{"cs_admin"}}),
@@ -108,8 +158,16 @@ func TestAuditLogAdminIsForTheCSMPortalBackendOnly(t *testing.T) {
 		wantForbidden(t, err, "tables: "+name)
 		_, err = svc.ListColumns(ctx, "thing")
 		wantForbidden(t, err, "columns: "+name)
-		wantForbidden(t, svc.RegisterTable(ctx, "thing", domain.RegisterAuditTableRequest{}), "register: "+name)
-		wantForbidden(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &enabled, Reason: "x"}), "update: "+name)
+		_, err = svc.CreateChangeRequest(ctx, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionEdit})
+		wantForbidden(t, err, "request: "+name)
+		_, err = svc.ListChangeRequests(ctx, "")
+		wantForbidden(t, err, "list requests: "+name)
+		for _, decide := range []func(context.Context, string, string) (domain.AuditChangeRequest, error){
+			svc.ApproveChangeRequest, svc.RejectChangeRequest, svc.CancelChangeRequest,
+		} {
+			_, err = decide(ctx, "0199aaaa-0000-7000-8000-000000000001", "x")
+			wantForbidden(t, err, "decide: "+name)
+		}
 	}
 
 	repo.gone = true
@@ -191,12 +249,27 @@ func TestAuditLogAdminSearchPagesByCursor(t *testing.T) {
 	}
 }
 
-func TestAuditLogAdminRegisterChecksTheColumns(t *testing.T) {
+func newRequest(t *testing.T, svc AuditLogAdminService, req domain.CreateAuditChangeRequest) domain.AuditChangeRequest {
+	t.Helper()
+	created, err := svc.CreateChangeRequest(auditAdminCaller(), req)
+	if err != nil {
+		t.Fatalf("request %+v: %v", req, err)
+	}
+	return created
+}
+
+// Asking for a change checks it against the table now, so a mistake is told to the person
+// who made it, and nothing changes until somebody else approves.
+func TestAuditLogAdminRequestChecksTheChange(t *testing.T) {
 	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered), columns: auditColumns()}
 	svc := newAuditAdmin(repo)
 	ctx := auditAdminCaller()
+	ask := func(req domain.CreateAuditChangeRequest) error {
+		_, err := svc.CreateChangeRequest(ctx, req)
+		return err
+	}
 
-	for name, req := range map[string]domain.RegisterAuditTableRequest{
+	for name, req := range map[string]domain.CreateAuditChangeRequest{
 		"unknown excluded column": {ExcludedColumns: []string{"nope"}},
 		"unknown masked column":   {MaskedColumns: []string{"nope"}},
 		"masked key column":       {MaskedColumns: []string{"id"}},
@@ -204,84 +277,116 @@ func TestAuditLogAdminRegisterChecksTheColumns(t *testing.T) {
 		"binary key":              {KeyColumns: []string{"blob"}},
 		"left out and masked":     {ExcludedColumns: []string{"note"}, MaskedColumns: []string{"note"}},
 	} {
-		wantInvalid(t, svc.RegisterTable(ctx, "thing", req), name)
+		req.TableName, req.Action = "thing", domain.AuditActionStart
+		wantInvalid(t, ask(req), name)
 	}
-	if len(repo.registered) != 0 {
-		t.Fatalf("an invalid request reached the repository: %+v", repo.registered)
-	}
-
-	err := svc.RegisterTable(ctx, "thing", domain.RegisterAuditTableRequest{ExcludedColumns: []string{"note", "note"}, MaskedColumns: []string{"secret"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(repo.registered) != 1 || len(repo.registered[0].excluded) != 1 || repo.registered[0].keys != nil && len(repo.registered[0].keys) != 0 {
-		t.Errorf("registered = %+v, want one call with the repeat dropped and the primary key as the default", repo.registered)
+	wantInvalid(t, ask(domain.CreateAuditChangeRequest{TableName: "thing", Action: "DROP"}), "unknown action")
+	wantInvalid(t, ask(domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStop}), "start fits a table never audited, not stop")
+	wantInvalid(t, ask(domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionEdit}), "edit an unregistered table")
+	wantInvalid(t, ask(domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionResume}), "resume an unregistered table")
+	if len(repo.requests) != 0 {
+		t.Fatalf("an invalid request was recorded: %+v", repo.requests)
 	}
 
-	// A table that is not in the schema is a 404, not a database error.
+	got := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: "start",
+		ExcludedColumns: []string{"note", "note"}, MaskedColumns: []string{"secret"}})
+	if got.Status != domain.AuditRequestPending || got.RequestedBy != "admin@example.com" || len(got.ExcludedColumns) != 1 {
+		t.Errorf("request = %+v, want pending, by the asker, the repeat dropped", got)
+	}
+	if len(repo.registered) != 0 || len(repo.disabled) != 0 {
+		t.Fatal("asking for a change changed the table")
+	}
+
+	// A table that is not in the schema is a 404; one with no primary key needs key columns.
 	var notFound *apierror.NotFoundError
-	if err := svc.RegisterTable(ctx, "missing", domain.RegisterAuditTableRequest{}); !errors.As(err, &notFound) {
+	if err := ask(domain.CreateAuditChangeRequest{TableName: "missing", Action: domain.AuditActionStart}); !errors.As(err, &notFound) {
 		t.Errorf("unknown table: err = %v, want NotFoundError", err)
 	}
-
-	// A table with no primary key needs explicit key columns.
 	repo.columns = []domain.AuditTableColumn{{ColumnName: "note", DataType: "text"}}
-	wantInvalid(t, svc.RegisterTable(ctx, "thing", domain.RegisterAuditTableRequest{}), "no primary key and no keys")
+	wantInvalid(t, ask(domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStart}), "no primary key and no keys")
 }
 
-func TestAuditLogAdminRegisterReportsABusyTable(t *testing.T) {
-	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered), columns: auditColumns(),
-		changeErr: &lockTimeoutError{}}
-	err := newAuditAdmin(repo).RegisterTable(auditAdminCaller(), "thing", domain.RegisterAuditTableRequest{})
-	var unavailable *apierror.ServiceUnavailableError
-	if !errors.As(err, &unavailable) {
-		t.Fatalf("err = %v, want a retryable 503 when the table's lock is not free", err)
+func TestAuditLogAdminRequestForAnAuditedOrStoppedTable(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited), columns: auditColumns()}
+	svc := newAuditAdmin(repo)
+	ctx := auditAdminCaller()
+
+	// Stopping needs a reason, counted in characters.
+	for name, reason := range map[string]string{"blank": "  ", "too long": strings.Repeat("r", 501), "too long, two bytes a letter": strings.Repeat("é", 501)} {
+		_, err := svc.CreateChangeRequest(ctx, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStop, Reason: reason})
+		wantInvalid(t, err, name)
+	}
+	newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStop, Reason: strings.Repeat("é", 500)})
+
+	_, err := svc.CreateChangeRequest(ctx, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStart})
+	wantInvalid(t, err, "start an audited table")
+	_, err = svc.CreateChangeRequest(ctx, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionResume})
+	wantInvalid(t, err, "resume an audited table")
+
+	repo.tables = auditTables(domain.AuditStatusNotAudited)
+	_, err = svc.CreateChangeRequest(ctx, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStop, Reason: "again"})
+	wantInvalid(t, err, "stop a stopped table")
+	newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionResume})
+}
+
+func TestAuditLogAdminOneOpenRequestPerTable(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited), columns: auditColumns(), pendingErr: repository.ErrAuditRequestPending}
+	_, err := newAuditAdmin(repo).CreateChangeRequest(auditAdminCaller(), domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionEdit})
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("err = %v, want a conflict when the table already has a request waiting", err)
 	}
 }
 
-type lockTimeoutError struct{}
+// The person who asked can never approve, however many roles they hold; another admin can,
+// and only then does the table change.
+func TestAuditLogAdminApprovalNeedsAnotherAdmin(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered), columns: auditColumns()}
+	svc := newAuditAdmin(repo)
+	asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStart,
+		ExcludedColumns: []string{"note"}, MaskedColumns: []string{"secret"}})
 
-func (*lockTimeoutError) Error() string    { return "lock timeout" }
-func (*lockTimeoutError) SQLState() string { return "55P03" }
+	for _, email := range []string{"admin@example.com", "ADMIN@Example.com"} {
+		_, err := svc.ApproveChangeRequest(auditAdminCallerAs(email), asked.ID, "")
+		wantForbidden(t, err, "the asker approving as "+email)
+	}
+	if len(repo.registered) != 0 {
+		t.Fatal("the asker's own approval changed the table")
+	}
 
-func TestAuditLogAdminUpdateTable(t *testing.T) {
-	on, off := true, false
-	ctx := auditAdminCaller()
+	done, err := svc.ApproveChangeRequest(auditAdminCallerAs("other@example.com"), asked.ID, "ok")
+	if err != nil || done.Status != domain.AuditRequestApproved {
+		t.Fatalf("approve: %+v, %v", done, err)
+	}
+	if len(repo.registered) != 1 || repo.registered[0].table != "thing" || repo.registered[0].excluded[0] != "note" || repo.registered[0].masked[0] != "secret" {
+		t.Errorf("registered = %+v, want the requested columns", repo.registered)
+	}
 
-	t.Run("stopping needs a reason", func(t *testing.T) {
-		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited)}
+	// Decided once.
+	var conflict *apierror.ConflictError
+	if _, err := svc.ApproveChangeRequest(auditAdminCallerAs("third@example.com"), asked.ID, ""); !errors.As(err, &conflict) {
+		t.Errorf("approving twice: err = %v, want a conflict", err)
+	}
+	if len(repo.registered) != 1 {
+		t.Error("a second approval changed the table again")
+	}
+}
+
+func TestAuditLogAdminApprovalMakesTheChangeAsked(t *testing.T) {
+	other := auditAdminCallerAs("other@example.com")
+	t.Run("stop", func(t *testing.T) {
+		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited), columns: auditColumns()}
 		svc := newAuditAdmin(repo)
-		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: "  "}), "blank reason")
-		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: strings.Repeat("r", 501)}), "long reason")
-		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: strings.Repeat("é", 501)}), "long reason, two bytes a letter")
-		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{}), "no enabled")
-		if len(repo.disabled) != 0 {
-			t.Fatal("an invalid request stopped auditing")
-		}
-		if err := svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: "retired"}); err != nil || len(repo.disabled) != 1 {
-			t.Fatalf("stop: err = %v, disabled = %v", err, repo.disabled)
-		}
-		// 500 letters of two bytes each is 500 characters: within the limit the screen shows.
-		if err := svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: strings.Repeat("é", 500)}); err != nil || len(repo.disabled) != 2 {
-			t.Fatalf("a reason of 500 two-byte letters: err = %v, disabled = %v", err, repo.disabled)
+		asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStop, Reason: "retired"})
+		if _, err := svc.ApproveChangeRequest(other, asked.ID, ""); err != nil || len(repo.disabled) != 1 {
+			t.Fatalf("err = %v, disabled = %v", err, repo.disabled)
 		}
 	})
-
-	t.Run("repeating a change is not an error", func(t *testing.T) {
-		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusNotAudited)}
+	t.Run("resume keeps the settings the table has", func(t *testing.T) {
+		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusNotAudited), columns: auditColumns()}
 		svc := newAuditAdmin(repo)
-		if err := svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: "again"}); err != nil || len(repo.disabled) != 0 {
-			t.Errorf("stop an already stopped table: err = %v, disabled = %v", err, repo.disabled)
-		}
-		repo.tables = auditTables(domain.AuditStatusAudited)
-		if err := svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &on}); err != nil || len(repo.registered) != 0 {
-			t.Errorf("start an audited table: err = %v, registered = %v", err, repo.registered)
-		}
-	})
-
-	t.Run("starting again keeps the settings it had", func(t *testing.T) {
-		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusNotAudited)}
-		if err := newAuditAdmin(repo).UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &on}); err != nil {
+		asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionResume})
+		if _, err := svc.ApproveChangeRequest(other, asked.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		got := repo.registered[0]
@@ -289,11 +394,95 @@ func TestAuditLogAdminUpdateTable(t *testing.T) {
 			t.Errorf("registered = %+v, want the stored exclusions and masks", got)
 		}
 	})
-
-	t.Run("a table that was never audited is chosen with PUT first", func(t *testing.T) {
-		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered)}
+	t.Run("a busy table is a retryable 503 and the request stays open", func(t *testing.T) {
+		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered), columns: auditColumns(), changeErr: &lockTimeoutError{}}
 		svc := newAuditAdmin(repo)
-		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &on}), "start unregistered")
-		wantInvalid(t, svc.UpdateTable(ctx, "thing", domain.UpdateAuditTableRequest{Enabled: &off, Reason: "x"}), "stop unregistered")
+		asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStart})
+		_, err := svc.ApproveChangeRequest(other, asked.ID, "")
+		var unavailable *apierror.ServiceUnavailableError
+		if !errors.As(err, &unavailable) {
+			t.Fatalf("err = %v, want a retryable 503 when the table's lock is not free", err)
+		}
+		if repo.requests[asked.ID].Status != domain.AuditRequestPending {
+			t.Error("a failed approval closed the request")
+		}
 	})
 }
+
+// The table is checked again at approval: what was valid when asked may not be now.
+func TestAuditLogAdminApprovalChecksTheTableAgain(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered), columns: auditColumns()}
+	svc := newAuditAdmin(repo)
+	other := auditAdminCallerAs("other@example.com")
+	var conflict *apierror.ConflictError
+
+	asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStart, ExcludedColumns: []string{"note"}})
+	repo.tables = auditTables(domain.AuditStatusAudited) // someone registered it meanwhile
+	if _, err := svc.ApproveChangeRequest(other, asked.ID, ""); !errors.As(err, &conflict) {
+		t.Errorf("table state changed: err = %v, want a conflict", err)
+	}
+
+	repo.tables = auditTables(domain.AuditStatusUnregistered)
+	repo.columns = []domain.AuditTableColumn{{ColumnName: "id", DataType: "uuid", IsKey: true}} // note was dropped
+	if _, err := svc.ApproveChangeRequest(other, asked.ID, ""); !errors.As(err, &conflict) {
+		t.Errorf("column dropped: err = %v, want a conflict", err)
+	}
+	if len(repo.registered) != 0 || repo.requests[asked.ID].Status != domain.AuditRequestPending {
+		t.Error("a request that no longer fits was applied or closed")
+	}
+}
+
+func TestAuditLogAdminRejectAndCancel(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited), columns: auditColumns()}
+	svc := newAuditAdmin(repo)
+	asker, other := auditAdminCaller(), auditAdminCallerAs("other@example.com")
+
+	asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStop, Reason: "x"})
+	_, err := svc.RejectChangeRequest(other, asked.ID, "  ")
+	wantInvalid(t, err, "reject without a note")
+	_, err = svc.RejectChangeRequest(asker, asked.ID, "no")
+	wantForbidden(t, err, "the asker rejecting their own request")
+	_, err = svc.CancelChangeRequest(other, asked.ID, "")
+	wantForbidden(t, err, "somebody else cancelling")
+
+	rejected, err := svc.RejectChangeRequest(other, asked.ID, "not now")
+	if err != nil || rejected.Status != domain.AuditRequestRejected {
+		t.Fatalf("reject: %+v, %v", rejected, err)
+	}
+	if len(repo.disabled) != 0 {
+		t.Error("a rejected request changed the table")
+	}
+
+	again := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStop, Reason: "x"})
+	cancelled, err := svc.CancelChangeRequest(asker, again.ID, "")
+	if err != nil || cancelled.Status != domain.AuditRequestCancelled {
+		t.Fatalf("cancel: %+v, %v", cancelled, err)
+	}
+
+	var notFound *apierror.NotFoundError
+	if _, err := svc.ApproveChangeRequest(other, "not-a-uuid", ""); !errors.As(err, &notFound) {
+		t.Errorf("a malformed id: err = %v, want NotFoundError", err)
+	}
+	if _, err := svc.ApproveChangeRequest(other, "0199aaaa-0000-7000-8000-00000000ffff", ""); !errors.As(err, &notFound) {
+		t.Errorf("an unknown id: err = %v, want NotFoundError", err)
+	}
+}
+
+func TestAuditLogAdminListRequestsFiltersByStatus(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited), columns: auditColumns()}
+	svc := newAuditAdmin(repo)
+	newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionEdit})
+	for status, want := range map[string]int{"": 1, "ALL": 1, "pending": 1, "APPROVED": 0} {
+		got, err := svc.ListChangeRequests(auditAdminCaller(), status)
+		if err != nil || len(got.Requests) != want {
+			t.Errorf("status %q: %d requests, err %v; want %d", status, len(got.Requests), err, want)
+		}
+	}
+	_, err := svc.ListChangeRequests(auditAdminCaller(), "SOON")
+	wantInvalid(t, err, "unknown status")
+}
+
+type lockTimeoutError struct{}
+
+func (*lockTimeoutError) Error() string    { return "lock timeout" }
+func (*lockTimeoutError) SQLState() string { return "55P03" }
