@@ -874,11 +874,11 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. Also `arr_today` (`arrNow`, Account.ARR_Now__c,
-  migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
-  (`writeAccountArrQuery`), so the shared column lists stay as they are. `arrNow`
-  is unconverted and its currency is unconfirmed, so it is read as a bare number.
-  It is realtime-only
+  `deactivation_date`. Also `arr_today` (`arrTodayInUsd`, Account.ARR_TODAY__c
+  converted to USD by Salesforce, migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
+  (`writeAccountArrQuery`), so the shared column lists stay as they are. Only
+  `arrTodayInUsd` is read, never the record-currency `arrToday` (the org is
+  multi-currency) nor `arrNow`. It is realtime-only
   in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
   roll-up it fires no event and the duplicate guard skips an unmoved
   `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.

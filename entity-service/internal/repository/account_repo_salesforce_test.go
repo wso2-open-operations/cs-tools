@@ -266,7 +266,7 @@ func TestUpsertAccountFromSalesforce_ResolutionAndLedger(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			q := &accountTxQuerier{updateResults: tc.updateResults}
 			arr := 125000.5
-			row := domain.SalesforceAccountUpsert{SfID: "001xx", Name: "Acme", Number: "001xx", ArrNow: &arr}
+			row := domain.SalesforceAccountUpsert{SfID: "001xx", Name: "Acme", Number: "001xx", ArrToday: &arr}
 			if err := upsertAccountFromSalesforce(context.Background(), q, row, sampleAccountState(domain.SalesforceEventUpdated)); err != nil {
 				t.Fatalf("upsert: %v", err)
 			}
