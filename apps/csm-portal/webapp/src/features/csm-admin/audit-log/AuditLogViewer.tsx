@@ -169,7 +169,11 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
   };
 
   const searchOnEnter = (event: KeyboardEvent): void => {
-    if (event.key === "Enter") search();
+    if (event.key !== "Enter") return;
+    // Enter on a highlighted suggestion picks it (the input names it in aria-activedescendant);
+    // it is not also a request to search.
+    if ((event.target as HTMLElement).getAttribute?.("aria-activedescendant")) return;
+    search();
   };
 
   const entries = query.data?.entries ?? [];
