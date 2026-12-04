@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router";
 
 const getMock = vi.fn();
 const postMock = vi.fn();
@@ -31,10 +32,12 @@ vi.mock("@api/backend/client", () => ({
 
 import CsmAuditLogPage from "@features/csm-admin/audit-log/CsmAuditLogPage";
 
-function renderPage(): ReturnType<typeof render> {
+function renderPage(url = "/"): ReturnType<typeof render> {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <MemoryRouter initialEntries={[url]}>
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    </MemoryRouter>
   );
   return render(<CsmAuditLogPage />, { wrapper });
 }
@@ -131,15 +134,99 @@ describe("CsmAuditLogPage: the log", () => {
     ]);
     renderPage();
     await screen.findByText("Acme Ltd");
-    expect(screen.getByRole("button", { name: "Newer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /previous page/i })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Older" }));
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
     expect(await screen.findByText("Second page")).toBeInTheDocument();
     expect(postMock.mock.calls[1][1].pagination).toEqual({ limit: 25, cursor: "cursor-1" });
-    expect(screen.getByRole("button", { name: "Older" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /next page/i })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Newer" }));
+    fireEvent.click(screen.getByRole("button", { name: /previous page/i }));
     expect(await screen.findByText("Acme Ltd")).toBeInTheDocument();
+  });
+
+  it("offers the fields of the table that was picked", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    await screen.findByText("Acme Ltd");
+    const field = screen.getByLabelText("Field");
+    expect(screen.getByText("Pick a table to list its fields")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Table"), { target: { value: "account" } });
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/audit-log/tables/account/columns"));
+    expect(screen.queryByText("Pick a table to list its fields")).not.toBeInTheDocument();
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(await screen.findByRole("option", { name: "secret" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "__row__" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "blob" })).not.toBeInTheDocument();
+  });
+
+  it("picks a highlighted field suggestion on Enter without also searching", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage("/?table=account");
+    await screen.findByText("Acme Ltd");
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/audit-log/tables/account/columns"));
+    const field = screen.getByLabelText("Field");
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    await screen.findByRole("option", { name: "secret" });
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect((field as HTMLInputElement).value).not.toBe("");
+
+    // With nothing highlighted, Enter still searches.
+    fireEvent.keyDown(screen.getByLabelText("Record id"), { key: "Enter" });
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows the link to copy by hand when the browser refuses", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockRejectedValue(new Error("no")) }, configurable: true });
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /View the change to name of account record 42/ }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Copy link" }));
+    const box = await screen.findByLabelText("Link to this change");
+    const url = new URL((box as HTMLInputElement).value);
+    expect(url.searchParams.get("entry")).toBeTruthy();
+    expect(url.searchParams.get("table")).toBe("account");
+  });
+
+  it("starts from the filters in the link and opens the entry it names", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    const id = (entry({}) as { id: string }).id;
+    renderPage(`/?table=account&record=42&field=name&action=UPDATE&from=2026-11-01&to=2026-11-02&entry=${id}`);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(postMock.mock.calls[0][1].filters).toMatchObject({
+      tableName: "account",
+      recordId: "42",
+      fieldName: "name",
+      action: "UPDATE",
+      from: "2026-11-01T00:00:00.000Z",
+      to: "2026-11-03T00:00:00.000Z",
+    });
+  });
+
+  it("says so when the entry in the link is not in the results", async () => {
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage("/?entry=0199ffff-0000-7000-8000-00000000ffff");
+    expect(await screen.findByText(/The change in this link is not in these results/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("copies a link to one entry that finds it by itself", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mockApi([{ entries: [entry({})], nextCursor: "" }]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /View the change to name of account record 42/ }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const url = new URL(writeText.mock.calls[0][0] as string);
+    expect(url.searchParams.get("table")).toBe("account");
+    expect(url.searchParams.get("record")).toBe("42");
+    expect(url.searchParams.get("field")).toBe("name");
+    expect(url.searchParams.get("from")).toBe(url.searchParams.get("to"));
+    expect(url.searchParams.get("entry")).toBeTruthy();
   });
 
   it("shows a delete written one column at a time like any other row", async () => {
@@ -267,6 +354,18 @@ describe("CsmAuditLogPage: audited tables", () => {
     expect(await screen.findByText("Could not load the tables.")).toBeInTheDocument();
   });
 
+  it("lists the most recently set up tables first, and the other way round on request", async () => {
+    await openTables();
+    const order = (): string[] =>
+      screen.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent ?? "");
+    // account (Nov 2026) is newer than gadget (Oct 2026); widget was never set up and comes last.
+    expect(order()).toEqual(["account", "gadget", "widget"]);
+
+    fireEvent.mouseDown(screen.getByLabelText("Sort by"));
+    fireEvent.click(await screen.findByRole("option", { name: "Oldest first" }));
+    expect(order()).toEqual(["gadget", "account", "widget"]);
+  });
+
   it("flags an audited table whose trigger is missing", async () => {
     getMock.mockImplementation(async (path: string) =>
       path === "/audit-log/tables" ? { tables: [{ ...tables[0], triggerPresent: false }] } : { columns },
@@ -274,5 +373,27 @@ describe("CsmAuditLogPage: audited tables", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
     expect(await screen.findByText("Trigger missing")).toBeInTheDocument();
+  });
+
+  it("pages the tables 25 at a time and starts over when the search changes", async () => {
+    const many = Array.from({ length: 60 }, (_, n) => ({
+      ...tables[2],
+      tableName: `t_${String(n).padStart(2, "0")}`,
+    }));
+    getMock.mockImplementation(async (path: string) => (path === "/audit-log/tables" ? { tables: many } : { columns }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    expect(await screen.findByText("t_00")).toBeInTheDocument();
+    expect(screen.getByText("t_24")).toBeInTheDocument();
+    expect(screen.queryByText("t_25")).not.toBeInTheDocument();
+    expect(screen.getByText("1\u201325 of 60")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(await screen.findByText("t_25")).toBeInTheDocument();
+    expect(screen.queryByText("t_00")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Search tables"), { target: { value: "t_5" } });
+    expect(await screen.findByText("t_50")).toBeInTheDocument();
+    expect(screen.getByText("1\u201310 of 10")).toBeInTheDocument();
   });
 });

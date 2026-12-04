@@ -31,16 +31,20 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
-import { useState, type JSX, type KeyboardEvent } from "react";
+import { useMemo, useState, type ChangeEvent, type JSX, type KeyboardEvent } from "react";
+import { useSearchParams } from "react-router";
 import type { BeAuditLogEntry } from "@api/backend/types";
 import { formatBackendTimestampForDisplay, formatDateOnly, parseDateOnly } from "@utils/dateTime";
 import AuditEntryDialog from "@features/csm-admin/audit-log/AuditEntryDialog";
 import {
+  auditFiltersFromParams,
+  auditFiltersToParams,
   auditWindowProblem,
   buildAuditSearchRequest,
   defaultAuditFilters,
@@ -50,7 +54,8 @@ import {
   type AuditActionFilter,
   type AuditFilterState,
 } from "@features/csm-admin/audit-log/auditLogFormat";
-import { useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
+import { useGetAuditTableColumns, useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
+import { auditShareUrl, useCopyLink } from "@features/csm-admin/audit-log/useCopyLink";
 
 const { DesktopDatePicker: DatePicker, LocalizationProvider } = DatePickers;
 
@@ -97,14 +102,28 @@ function ValueCell({ value }: { value: unknown }): JSX.Element {
  * page never repeats or skips a row, and there is no total to count.
  */
 export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX.Element {
-  const [draft, setDraft] = useState<AuditFilterState>(() => defaultAuditFilters());
+  // The searched filters live in the address too, so the page can be shared as a link;
+  // `entry` is the row to open once it is on the page.
+  const [params, setParams] = useSearchParams();
+  const [draft, setDraft] = useState<AuditFilterState>(() => auditFiltersFromParams(params));
   const [applied, setApplied] = useState<AuditFilterState>(draft);
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
   // The cursor that opens each page; the first page has none.
   const [cursors, setCursors] = useState<string[]>([""]);
   const [selected, setSelected] = useState<BeAuditLogEntry | null>(null);
+  const filtersLink = useCopyLink();
+  const linkedEntryId = params.get("entry");
 
   const page = cursors.length - 1;
+
+  // Once the table typed is one the schema has, its columns are offered as the field.
+  const knownTable = tableNames.includes(draft.tableName.trim()) ? draft.tableName.trim() : null;
+  const columns = useGetAuditTableColumns(knownTable);
+  const fieldOptions = useMemo(
+    // A whole-row delete is logged as `__row__`. Binary columns are never logged.
+    () => (knownTable ? ["__row__", ...(columns.data ?? []).filter((c) => !c.isBinary).map((c) => c.columnName)] : []),
+    [knownTable, columns.data],
+  );
   const query = useSearchAuditLog(buildAuditSearchRequest(applied, pageSize, cursors[page]));
 
   // Recomputed every render (not memoized): a `useMemo(..., [])` would freeze
@@ -128,6 +147,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
         JSON.stringify(buildAuditSearchRequest(applied, pageSize, ""));
     setApplied(draft);
     setCursors([""]);
+    setParams(auditFiltersToParams(draft), { replace: true });
     if (sameRequest) void query.refetch();
   };
 
@@ -136,14 +156,31 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
     setDraft(fresh);
     setApplied(fresh);
     setCursors([""]);
+    setParams(new URLSearchParams(), { replace: true });
+  };
+
+  const closeEntry = (): void => {
+    setSelected(null);
+    if (linkedEntryId) {
+      const next = new URLSearchParams(params);
+      next.delete("entry");
+      setParams(next, { replace: true });
+    }
   };
 
   const searchOnEnter = (event: KeyboardEvent): void => {
-    if (event.key === "Enter") search();
+    if (event.key !== "Enter") return;
+    // Enter on a highlighted suggestion picks it (the input names it in aria-activedescendant);
+    // it is not also a request to search.
+    if ((event.target as HTMLElement).getAttribute?.("aria-activedescendant")) return;
+    search();
   };
 
   const entries = query.data?.entries ?? [];
   const nextCursor = query.data?.nextCursor ?? "";
+  // A link names a row to open: shown once it is among the results.
+  const linkedEntry = linkedEntryId ? entries.find((e) => e.id === linkedEntryId) ?? null : null;
+  const shown = selected ?? linkedEntry;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -167,18 +204,27 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
           value={draft.recordId}
           onChange={(event) => change("recordId", event.target.value)}
         />
-        <TextField
+        <Autocomplete
+          freeSolo
           size="small"
-          label="Field"
-          sx={{ width: 180 }}
-          value={draft.fieldName}
-          onChange={(event) => change("fieldName", event.target.value)}
+          sx={{ width: 200 }}
+          options={fieldOptions}
+          loading={columns.isLoading}
+          inputValue={draft.fieldName}
+          onInputChange={(_, value) => change("fieldName", value)}
+          renderInput={(params) => (
+            <TextField {...params} label="Field" helperText={knownTable ? undefined : "Pick a table to list its fields"} />
+          )}
         />
         <FormControl size="small" sx={{ width: 140 }}>
-          <InputLabel id="audit-action-label">Action</InputLabel>
+          <InputLabel id="audit-action-label" shrink>
+            Action
+          </InputLabel>
           <Select
             labelId="audit-action-label"
             label="Action"
+            displayEmpty
+            notched
             value={draft.action}
             onChange={(event) => change("action", event.target.value as AuditActionFilter)}
           >
@@ -228,8 +274,17 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
         <Button color="inherit" onClick={reset} sx={{ mt: 0.25 }}>
           Reset
         </Button>
+        <Button color="inherit" onClick={() => void filtersLink.copy(auditShareUrl(auditFiltersToParams(applied)))} sx={{ mt: 0.25 }}>
+          {filtersLink.state === "copied" ? "Link copied" : "Copy link"}
+        </Button>
       </Box>
       {windowProblem && <Alert severity="warning">{windowProblem}</Alert>}
+      {filtersLink.state === "failed" && <Alert severity="error">The link could not be copied. Copy it from the address bar instead.</Alert>}
+      {linkedEntryId && !selected && !linkedEntry && !query.isFetching && !query.isError && (
+        <Alert severity="info">
+          The change in this link is not in these results. It may be older than the period shown, or already deleted at the end of the retention period.
+        </Alert>
+      )}
 
       {query.isError && <Alert severity="error">Could not load the audit log. {query.error.message}</Alert>}
 
@@ -326,53 +381,32 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
             </TableBody>
           </Table>
         </TableContainer>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            gap: 2,
-            px: 2,
-            py: 1,
-            borderTop: 1,
-            borderColor: "divider",
+        <TablePagination
+          component="div"
+          // The log has no total, so only the rows on this page are counted; Next is
+          // on while the server gave a cursor.
+          count={-1}
+          page={page}
+          onPageChange={(_, next) => {
+            if (next === 0) setCursors([""]);
+            else if (next > page) setCursors((current) => [...current, nextCursor]);
+            else setCursors((current) => current.slice(0, next + 1));
           }}
-        >
-          <FormControl size="small" sx={{ minWidth: 120 }}>
-            <InputLabel id="audit-page-size-label">Rows per page</InputLabel>
-            <Select
-              labelId="audit-page-size-label"
-              label="Rows per page"
-              value={pageSize}
-              onChange={(event) => {
-                setPageSize(Number(event.target.value));
-                setCursors([""]);
-              }}
-            >
-              {PAGE_SIZES.map((size) => (
-                <MenuItem key={size} value={size}>
-                  {size}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <Typography variant="body2" color="text.secondary">
-            Page {page + 1}
-          </Typography>
-          <Button size="small" onClick={() => setCursors((current) => current.slice(0, -1))} disabled={page === 0}>
-            Newer
-          </Button>
-          <Button
-            size="small"
-            onClick={() => setCursors((current) => [...current, nextCursor])}
-            disabled={nextCursor === "" || query.isFetching}
-          >
-            Older
-          </Button>
-        </Box>
+          rowsPerPage={pageSize}
+          onRowsPerPageChange={(event: ChangeEvent<HTMLInputElement>) => {
+            setPageSize(parseInt(event.target.value, 10));
+            setCursors([""]);
+          }}
+          rowsPerPageOptions={PAGE_SIZES}
+          labelDisplayedRows={() =>
+            entries.length === 0 ? "0" : `${page * pageSize + 1}\u2013${page * pageSize + entries.length}`
+          }
+          slotProps={{ actions: { nextButton: { disabled: nextCursor === "" || query.isFetching } } }}
+          showFirstButton
+        />
       </Box>
 
-      {selected && <AuditEntryDialog entry={selected} onClose={() => setSelected(null)} />}
+      {shown && <AuditEntryDialog entry={shown} onClose={closeEntry} />}
     </Box>
   );
 }
