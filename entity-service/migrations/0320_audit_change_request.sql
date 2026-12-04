@@ -146,12 +146,17 @@ SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
 #variable_conflict use_column
 BEGIN
     PERFORM audit_request_expire();
+    -- Wait for the lock first, then look at the clock again: the wait can outlast the
+    -- deadline, and now() is the start of the transaction, before the wait. A request
+    -- that ran out meanwhile is closed as expired, so it is never applied.
+    PERFORM 1 FROM audit_change_request r WHERE r.id = p_id FOR UPDATE;
+    UPDATE audit_change_request r SET status = 'EXPIRED', decided_on = r.expires_on
+     WHERE r.id = p_id AND r.status = 'PENDING' AND r.expires_on <= clock_timestamp();
     RETURN QUERY
     SELECT r.id, r.table_name, r.action, r.key_columns, r.excluded_columns, r.masked_columns, r.reason,
            r.requested_by, r.requested_on, r.expires_on, r.status, r.decided_by, r.decided_on, r.decision_note
       FROM audit_change_request r
-     WHERE r.id = p_id
-       FOR UPDATE;
+     WHERE r.id = p_id;
 END $$;
 
 -- Closes an open request. Nothing happens to one that is already decided.

@@ -269,7 +269,7 @@ func TestAuditAdmin_ChangeRequestsAreOnePerTableAndAtomicWithTheirChange(t *test
 		}); err == nil {
 		t.Fatal("approving a change that cannot be made succeeded")
 	}
-	pending, err := repo.ListChangeRequests(ctx, "other@example.com", domain.AuditRequestPending)
+	pending, err := repo.ListChangeRequests(ctx, "other@example.com", domain.AuditRequestPending, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestAuditAdmin_AnUndecidedRequestExpires(t *testing.T) {
 	if _, err := repo.CreateChangeRequest(ctx, "asker@example.com", newRequestParams(table, domain.AuditActionStart)); err != nil {
 		t.Fatalf("asking again after the first expired: %v", err)
 	}
-	all, err := repo.ListChangeRequests(ctx, "asker@example.com", domain.AuditRequestExpired)
+	all, err := repo.ListChangeRequests(ctx, "asker@example.com", domain.AuditRequestExpired, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,5 +368,40 @@ func TestAuditAdmin_AnUndecidedRequestExpires(t *testing.T) {
 			return nil, errors.New("expired")
 		}); err == nil {
 		t.Error("an expired request was approved")
+	}
+}
+
+// The deadline is read again once the request is locked: waiting for the lock can outlast it, and
+// now() is the start of the transaction. A request that ran out meanwhile reads as expired, so it
+// is never applied.
+func TestAuditAdmin_ARequestThatExpiresWhileWaitingIsNotApplied(t *testing.T) {
+	pool := newAuditMigrationTestPool(t)
+	repo, _ := newAuditAdminRepo(t)
+	ctx := context.Background()
+	table := auditUniqueTable("zz_audit_admin_late")
+	auditTestTable(t, pool, table)
+	auditExec(t, pool, "CREATE TABLE "+table+" (id int PRIMARY KEY)")
+
+	req, err := repo.CreateChangeRequest(ctx, "asker@example.com", newRequestParams(table, domain.AuditActionStart))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditExec(t, pool, "UPDATE audit_change_request SET expires_on = now() + interval '1 second' WHERE id = '"+req.ID+"'")
+
+	// A transaction that began before the deadline and takes the request after it.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT now(), pg_sleep(1.5)"); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := tx.QueryRow(ctx, "SELECT status FROM audit_request_take($1::uuid)", req.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != domain.AuditRequestExpired {
+		t.Errorf("a request taken after its deadline reads %s, want EXPIRED", status)
 	}
 }

@@ -75,12 +75,15 @@ func (f *fakeAuditAdminRepo) CreateChangeRequest(_ context.Context, actor string
 	f.requests[id] = req
 	return req, nil
 }
-func (f *fakeAuditAdminRepo) ListChangeRequests(_ context.Context, _, status string) ([]domain.AuditChangeRequest, error) {
+func (f *fakeAuditAdminRepo) ListChangeRequests(_ context.Context, _, status string, limit int) ([]domain.AuditChangeRequest, error) {
 	out := []domain.AuditChangeRequest{}
 	for _, r := range f.requests {
 		if status == "" || r.Status == status {
 			out = append(out, r)
 		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -465,6 +468,44 @@ func TestAuditLogAdminRejectAndCancel(t *testing.T) {
 	}
 	if _, err := svc.ApproveChangeRequest(other, "0199aaaa-0000-7000-8000-00000000ffff", ""); !errors.As(err, &notFound) {
 		t.Errorf("an unknown id: err = %v, want NotFoundError", err)
+	}
+}
+
+// Resuming applies the settings the table has, so a column dropped since they were stored is a
+// conflict at approval, not a failure inside the database.
+func TestAuditLogAdminResumeChecksTheStoredSettingsAgain(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusNotAudited), columns: auditColumns()}
+	svc := newAuditAdmin(repo)
+	asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionResume})
+
+	repo.columns = []domain.AuditTableColumn{{ColumnName: "id", DataType: "uuid", IsKey: true}} // note and secret were dropped
+	var conflict *apierror.ConflictError
+	if _, err := svc.ApproveChangeRequest(auditAdminCallerAs("other@example.com"), asked.ID, ""); !errors.As(err, &conflict) {
+		t.Errorf("stored settings that no longer fit: err = %v, want a conflict", err)
+	}
+	if len(repo.registered) != 0 || repo.requests[asked.ID].Status != domain.AuditRequestPending {
+		t.Error("a resume that no longer fits was applied or closed")
+	}
+
+	// And asking for one when the stored settings no longer fit is refused at once.
+	_, err := svc.CreateChangeRequest(auditAdminCaller(), domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionResume})
+	wantInvalid(t, err, "resume with settings that no longer fit")
+}
+
+func TestAuditLogAdminListRequestsSaysWhenOlderOnesWereLeftOut(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusAudited), columns: auditColumns(), requests: map[string]domain.AuditChangeRequest{}}
+	for i := 0; i < domain.AuditRequestsPageSize+5; i++ {
+		id := fmt.Sprintf("0199aaaa-0000-7000-8000-%012d", i+1)
+		repo.requests[id] = domain.AuditChangeRequest{ID: id, TableName: "thing", Action: domain.AuditActionEdit, Status: domain.AuditRequestApproved}
+	}
+	got, err := newAuditAdmin(repo).ListChangeRequests(auditAdminCaller(), "APPROVED")
+	if err != nil || len(got.Requests) != domain.AuditRequestsPageSize || !got.Truncated {
+		t.Errorf("%d requests, truncated %v, err %v; want a full page and truncated", len(got.Requests), got.Truncated, err)
+	}
+	repo.requests = map[string]domain.AuditChangeRequest{"0199aaaa-0000-7000-8000-000000000001": {ID: "0199aaaa-0000-7000-8000-000000000001", Status: domain.AuditRequestApproved}}
+	got, _ = newAuditAdmin(repo).ListChangeRequests(auditAdminCaller(), "")
+	if got.Truncated {
+		t.Error("a short list is marked truncated")
 	}
 }
 

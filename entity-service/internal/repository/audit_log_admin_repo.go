@@ -47,8 +47,8 @@ type AuditLogAdminRepository interface {
 	// CreateChangeRequest records a request to change what is audited, asked by actor.
 	// ErrAuditRequestPending when the table already has one open.
 	CreateChangeRequest(ctx context.Context, actor string, p AuditChangeRequestParams) (domain.AuditChangeRequest, error)
-	// ListChangeRequests returns requests newest first; an empty status is every state.
-	ListChangeRequests(ctx context.Context, actor, status string) ([]domain.AuditChangeRequest, error)
+	// ListChangeRequests returns up to limit requests newest first; an empty status is every state.
+	ListChangeRequests(ctx context.Context, actor, status string, limit int) ([]domain.AuditChangeRequest, error)
 	// DecideChangeRequest closes one request as status (APPROVED, REJECTED or
 	// CANCELLED), in one transaction with the row locked. decide sees the request as it
 	// is under the lock and returns what to apply (nil for a rejection or cancellation),
@@ -245,8 +245,8 @@ func (r *auditLogAdminRepository) CreateChangeRequest(ctx context.Context, actor
 }
 
 // ListChangeRequests implements AuditLogAdminRepository.
-func (r *auditLogAdminRepository) ListChangeRequests(ctx context.Context, actor, status string) ([]domain.AuditChangeRequest, error) {
-	rows, err := r.db.Query(actorContext(ctx, actor), `SELECT `+auditRequestColumns+` FROM audit_request_list($1, 200)`, auditFilter(status))
+func (r *auditLogAdminRepository) ListChangeRequests(ctx context.Context, actor, status string, limit int) ([]domain.AuditChangeRequest, error) {
+	rows, err := r.db.Query(actorContext(ctx, actor), `SELECT `+auditRequestColumns+` FROM audit_request_list($1, $2)`, auditFilter(status), limit)
 	if err != nil {
 		return nil, fmt.Errorf("audit log: list requests: %w", err)
 	}

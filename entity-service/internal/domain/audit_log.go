@@ -211,10 +211,16 @@ type AuditChangeRequest struct {
 	DecisionNote    *string    `json:"decisionNote"`
 }
 
-// AuditChangeRequestsResponse is the body of GET /audit-log/requests, newest first.
+// AuditChangeRequestsResponse is the body of GET /audit-log/requests, newest first, at
+// most AuditRequestsPageSize of them. Truncated says there were more, older ones: choose
+// a status to narrow the list.
 type AuditChangeRequestsResponse struct {
-	Requests []AuditChangeRequest `json:"requests"`
+	Requests  []AuditChangeRequest `json:"requests"`
+	Truncated bool                 `json:"truncated"`
 }
+
+// AuditRequestsPageSize is how many requests one list returns.
+const AuditRequestsPageSize = 200
 
 // AuditLogMaxWindowDays is the longest period one search may cover.
 const AuditLogMaxWindowDays = 366
