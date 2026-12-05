@@ -287,16 +287,23 @@ func (r *smeGitIssueAlertRepository) CreateTeam(ctx context.Context, actor strin
 		return fmt.Errorf("create SME team: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var keyTaken, repoTaken bool
+	// The team's type is 'sme-' || key, and its roster finds its rota by
+	// that type (0321), so a type another team or rota already has would
+	// share that rota: a key "apim" next to the team typed sme-apim.
+	var keyTaken, typeTaken, repoTaken bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM team WHERE lower(key) = lower($1)),
+		       EXISTS (SELECT 1 FROM team WHERE lower(type) = lower('sme-' || $1))
+		         OR EXISTS (SELECT 1 FROM team_schedule_rota WHERE lower(team_type) = lower('sme-' || $1)),
 		       EXISTS (SELECT 1 FROM sme_git_issue_team WHERE lower(repository) = lower($2))`,
-		req.Key, req.Repository).Scan(&keyTaken, &repoTaken); err != nil {
+		req.Key, req.Repository).Scan(&keyTaken, &typeTaken, &repoTaken); err != nil {
 		return fmt.Errorf("create SME team: check: %w", err)
 	}
 	switch {
 	case keyTaken:
 		return smeTeamTaken("The team key", req.Key)
+	case typeTaken:
+		return smeTeamTaken("The team type", "sme-"+strings.ToLower(req.Key))
 	case repoTaken:
 		return smeTeamTaken("The repository", req.Repository)
 	}

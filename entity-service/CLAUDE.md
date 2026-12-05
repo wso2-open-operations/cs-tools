@@ -134,8 +134,13 @@ Two choices to keep:
   the incident flow must leave them out the same way. Since 0321 each has an SME roster (its own
   rota, Day and Night windows, L1-L3 turns), so the Roster, the catalogue and the paging
   readiness SME teams include them. The catalogue reads their members from `sme_git_issue_member`
-  (lead from `sme_git_issue_lead`), `UserInTeam` accepts a member there, removing a member also removes
-  their upcoming turns on the team (`DeleteMember`, one transaction), and the worklog report's
+  (lead from `sme_git_issue_lead`), active internal users only (`smeGitIssueActiveInternal`), and so
+  do `UserInTeam`, the lead lookups (`LeadsTeam`, `LeadTeamsFor`, `LeadFamiliesFor`) and the Rota
+  Manager checks (`RotaMarkerTeamsFor`, `ListRotaMarkers`). Removing a member also removes
+  their upcoming turns on the team (`DeleteMember`, one transaction), and every turn write holds the
+  member row (`lockSMEGitIssueMember`, `FOR KEY SHARE`, 409 `sme_team_not_member`) so the two
+  serialize. The ordinary `team_member` writes refuse these teams (409 `sme_git_issue_team`), and a
+  new team whose `sme-<key>` type is taken is a 409 (one rota per type, so it would share one), and the worklog report's
   rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
   transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
   Settings `priorities` (0323, `TEXT[]`, default `{P0}`, a check keeps it within P0-P3 and with
@@ -189,11 +194,17 @@ Two choices to keep:
   commit after its issue already took the held ones. A failed write fails the delivery before the
   trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
   `updated_at`; it is whole seconds, so an issue snapshot with an equal one keeps
-  only the assignees both name and is closed only when both are (a tie never stops
-  the calls). A deleted or archived item is kept, marked removed, and an edit never
+  only what both say (the assignees both name; closed only when both are). Board
+  events at an equal second likewise never depend on arrival order: removed if
+  either says so, a value kept only if both agree (else cleared). A held event
+  past 3 days is never applied. A deleted or archived item is kept, marked removed, and an edit never
   brings it back. Only the board field named "Status" counts (recorder and `Status()`,
-  ignoring case and spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
-  the issue, and another field with an "In Progress" option does not.
+  ignoring case and leading or trailing spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
+  the issue, and another field with an "In Progress" option does not. Another field's
+  edit is passed as `RenameOnly` and only renames what is stored for that field id
+  (GitHub sends no rename event, so a renamed Status field stops counting at its next
+  edit). A draft item's Status edits are held under `draft:<item>` and move to the
+  issue on `converted`.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`

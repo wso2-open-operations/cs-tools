@@ -37,6 +37,8 @@ export type {
 } from "../utils/smeGitIssueAlerts";
 
 const KEY = ["team-schedule", "sme-git-issue-alerts"] as const;
+// The schedule catalogue (teams and their members): the same key useTeamSchedule's catalogue hook and useChangeRotaAccess use.
+const CATALOGUE_KEY = ["team-schedule", "catalogue"] as const;
 const BASE = "/team-schedule/sme-git-issue-alerts";
 
 export function useGetSmeGitIssueAlerts(enabled = true): UseQueryResult<SmeGitIssueAlerts, Error> {
@@ -125,7 +127,10 @@ export function usePostSmeTeam(): UseMutationResult<SmeGitIssueTeam, Error, SmeT
   const qc = useQueryClient();
   return useMutation<SmeGitIssueTeam, Error, SmeTeamCreate>({
     mutationFn: (body) => api.post<SmeTeamCreate, SmeGitIssueTeam>(`${BASE}/teams`, body),
-    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: CATALOGUE_KEY });
+    },
   });
 }
 
@@ -143,7 +148,10 @@ export function usePutSmeMember(): UseMutationResult<SmeGitIssueTeam, Error, Sme
   const qc = useQueryClient();
   return useMutation<SmeGitIssueTeam, Error, SmeMemberChange>({
     mutationFn: ({ teamKey, userId }) => api.put<Record<string, never>, SmeGitIssueTeam>(memberPath(teamKey, userId), {}),
-    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: CATALOGUE_KEY });
+    },
   });
 }
 
@@ -191,7 +199,10 @@ export function useAddSmeMember(opts?: {
         throw new SmeLeadAfterMemberError(err.message ?? "The request failed.", err.status);
       }
     },
-    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: CATALOGUE_KEY });
+    },
   });
 }
 
@@ -200,7 +211,10 @@ export function useDeleteSmeMember(): UseMutationResult<null, Error, SmeMemberCh
   const qc = useQueryClient();
   return useMutation<null, Error, SmeMemberChange>({
     mutationFn: ({ teamKey, userId }) => api.del<null>(memberPath(teamKey, userId)),
-    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: CATALOGUE_KEY });
+    },
   });
 }
 

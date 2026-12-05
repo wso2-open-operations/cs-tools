@@ -121,13 +121,17 @@ func (r *rotaAccessRepository) ListRotaAdmins(ctx context.Context) ([]domain.Rot
 	return out, rows.Err()
 }
 
-// ListRotaMarkers implements RotaAccessRepository.
+// ListRotaMarkers implements RotaAccessRepository. A grant is active while its
+// holder is internal and a member of the team: team_member, or for a Product
+// SME team sme_git_issue_member (an active user), as RotaMarkerTeamsFor.
 func (r *rotaAccessRepository) ListRotaMarkers(ctx context.Context, families, teamKeys []string) ([]domain.RotaMarkerGrant, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT m.team_key, `+teamFamilyExpr+`, u.id::text, COALESCE(u.name, ''), COALESCE(u.email, ''),
 		       m.created_by, m.created_on,
 		       u.user_type = 'INTERNAL'::user_type_enum
-		         AND EXISTS (SELECT 1 FROM team_member tm WHERE tm.team_id = t.id AND tm.user_id = u.id)
+		         AND (EXISTS (SELECT 1 FROM team_member tm WHERE tm.team_id = t.id AND tm.user_id = u.id)
+		              OR (u.is_active AND EXISTS (SELECT 1 FROM sme_git_issue_member gm
+		                                           WHERE gm.team_id = t.id AND gm.user_id = u.id)))
 		  FROM team_schedule_rota_marker m
 		  JOIN team t   ON t.key = m.team_key
 		  JOIN "user" u ON u.id = m.user_id
@@ -264,6 +268,25 @@ func (r *rotaAccessRepository) RevokeRotaMarker(ctx context.Context, userID, tea
 	return removed, err
 }
 
+// refuseSMEGitIssueTeams refuses a team_member write to a Product SME team:
+// its people live in sme_git_issue_member (0313), which worklogs, CR
+// approvals and profiles do not read, and are managed on the SME Git issue
+// endpoints.
+func refuseSMEGitIssueTeams(ctx context.Context, tx pgx.Tx, teamKeys ...string) error {
+	var key string
+	err := tx.QueryRow(ctx, `
+		SELECT t.key FROM sme_git_issue_team g JOIN team t ON t.id = g.team_id
+		 WHERE t.key = ANY(SELECT lower(k) FROM unnest($1::text[]) k) LIMIT 1`, teamKeys).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check SME Git issue team: %w", err)
+	}
+	return &apierror.ConflictError{Code: "sme_git_issue_team",
+		Msg: fmt.Sprintf("%s is a Product SME team; its members are managed on the Product SMEs tab", key)}
+}
+
 // AddTeamMember implements RotaAccessRepository.
 //
 // team_member has no unique key on (team, user), so "not already on it" is
@@ -280,6 +303,9 @@ func (r *rotaAccessRepository) AddTeamMember(ctx context.Context, userID, teamKe
 		}
 		if err != nil {
 			return fmt.Errorf("lock team: %w", err)
+		}
+		if err := refuseSMEGitIssueTeams(ctx, tx, teamKey); err != nil {
+			return err
 		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
@@ -491,6 +517,9 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromTeamKey, toTeamKey, actorEmail string) (domain.TeamMemberMove, error) {
 	var out domain.TeamMemberMove
 	err := r.inTx(ctx, actorEmail, func(tx pgx.Tx) error {
+		if err := refuseSMEGitIssueTeams(ctx, tx, fromTeamKey, toTeamKey); err != nil {
+			return err
+		}
 		trows, err := tx.Query(ctx, `
 			SELECT id::text, key FROM team WHERE key = ANY(ARRAY[lower($1), lower($2)])
 			 ORDER BY id FOR UPDATE`, fromTeamKey, toTeamKey)

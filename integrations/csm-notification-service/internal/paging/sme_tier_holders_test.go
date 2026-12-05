@@ -115,3 +115,50 @@ func TestEntityClient_SMETierHolders_FailureAndBlankTeam(t *testing.T) {
 		t.Fatalf("blank team: %v %v, %d calls", got, err, calls)
 	}
 }
+
+// Scenario: someone still rostered but no longer one of the team's members in
+// the catalogue (removed, left, or became external) is not a holder, so the
+// level falls back to the leads; a team the catalogue sends no members for
+// filters nobody.
+func TestEntityClient_SMETierHolders_OnlyCurrentMembers(t *testing.T) {
+	for name, c := range map[string]struct {
+		teams, want string
+	}{
+		"members listed": {`[{"key":"integration","members":[{"email":"Member@Example.com"}]}]`, "member@example.com"},
+		"no members":     {`[{"key":"integration","members":[]}]`, ""},
+		"not sent":       {`[{"key":"integration"}]`, "member@example.com,gone@example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/team-schedule/catalogue":
+					_, _ = w.Write([]byte(`{"teams":` + c.teams + `,"zones":[],"shifts":[{"code":"SMEG_A_DAY","family":"SME"}]}`))
+				case "/team-schedule/on-duty":
+					_, _ = w.Write([]byte(`{"assignments":[
+						{"engineer":{"name":"Member","email":"member@example.com"},"teamKey":"integration","shiftCode":"SMEG_A_DAY","tier":"L1"},
+						{"engineer":{"name":"Gone","email":"gone@example.com"},"teamKey":"integration","shiftCode":"SMEG_A_DAY","tier":"L1"}]}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+			}))
+			defer tokenSrv.Close()
+			cl := NewEntityClient(EntityConfig{BaseURL: srv.URL, TokenURL: tokenSrv.URL, ClientID: "c", ClientSecret: "s"})
+			got, err := cl.SMETierHolders(context.Background(), time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), "integration")
+			if err != nil {
+				t.Fatalf("SMETierHolders: %v", err)
+			}
+			var emails []string
+			for _, h := range got["L1"] {
+				emails = append(emails, h.Email)
+			}
+			if e := strings.Join(emails, ","); e != c.want {
+				t.Fatalf("L1 = %q, want %q", e, c.want)
+			}
+		})
+	}
+}

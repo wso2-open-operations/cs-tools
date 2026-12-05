@@ -187,20 +187,23 @@ func TestSMEGitIssueStateRecorder_WhichFieldEditsCount(t *testing.T) {
 		name, fieldValue string
 		record           bool
 		value            string
+		renameOnly       bool
 	}{
-		{"option object", statusToInProgress, true, "In Progress"},
-		{"plain name", `{"field_node_id":"F","field_type":"single_select","field_name":"Status","to":"In Progress"}`, true, "In Progress"},
-		{"cleared", `{"field_node_id":"F","field_type":"single_select","field_name":"Status","from":{"name":"In Progress"},"to":null}`, true, ""},
-		{"no field type, option object", `{"field_node_id":"F","field_name":"Status","to":{"name":"In Progress"}}`, true, "In Progress"},
+		{"option object", statusToInProgress, true, "In Progress", false},
+		{"plain name", `{"field_node_id":"F","field_type":"single_select","field_name":"Status","to":"In Progress"}`, true, "In Progress", false},
+		{"cleared", `{"field_node_id":"F","field_type":"single_select","field_name":"Status","from":{"name":"In Progress"},"to":null}`, true, "", false},
+		{"no field type, option object", `{"field_node_id":"F","field_name":"Status","to":{"name":"In Progress"}}`, true, "In Progress", false},
 		// Only the Status field takes the issue: "Phase: In Progress" while
 		// Status is still Todo must not stop the calls.
-		{"status, any case and spaces", `{"field_node_id":"F","field_type":"single_select","field_name":" status ","to":{"name":"In Progress"}}`, true, "In Progress"},
-		{"another field", `{"field_node_id":"F","field_type":"single_select","field_name":"Phase","to":{"name":"In Progress"}}`, false, ""},
-		{"no field name", `{"field_node_id":"F","field_type":"single_select","to":{"name":"In Progress"}}`, false, ""},
-		{"a text field", `{"field_node_id":"F","field_type":"text","to":"In Progress"}`, false, ""},
-		{"no field type, plain text", `{"field_node_id":"F","to":"In Progress"}`, false, ""},
-		{"no value sent", `{"field_node_id":"F","field_type":"single_select"}`, false, ""},
-		{"no field id", `{"field_type":"single_select","to":{"name":"In Progress"}}`, false, ""},
+		{"status, any case and spaces", `{"field_node_id":"F","field_type":"single_select","field_name":" status ","to":{"name":"In Progress"}}`, true, "In Progress", false},
+		// Another field's edit only carries its name (a renamed Status
+		// field stops counting); the repository stores nothing new for it.
+		{"another field", `{"field_node_id":"F","field_type":"single_select","field_name":"Phase","to":{"name":"In Progress"}}`, true, "In Progress", true},
+		{"no field name", `{"field_node_id":"F","field_type":"single_select","to":{"name":"In Progress"}}`, false, "", false},
+		{"a text field", `{"field_node_id":"F","field_type":"text","to":"In Progress"}`, false, "", false},
+		{"no field type, plain text", `{"field_node_id":"F","to":"In Progress"}`, false, "", false},
+		{"no value sent", `{"field_node_id":"F","field_type":"single_select"}`, false, "", false},
+		{"no field id", `{"field_type":"single_select","to":{"name":"In Progress"}}`, false, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -215,8 +218,9 @@ func TestSMEGitIssueStateRecorder_WhichFieldEditsCount(t *testing.T) {
 				}
 				return
 			}
-			if len(repo.board) != 1 || repo.board[0].Field == nil || repo.board[0].Field.Value != c.value {
-				t.Fatalf("board %+v, want value %q", repo.board, c.value)
+			if len(repo.board) != 1 || repo.board[0].Field == nil || repo.board[0].Field.Value != c.value ||
+				repo.board[0].Field.RenameOnly != c.renameOnly {
+				t.Fatalf("board %+v, want value %q rename only %v", repo.board, c.value, c.renameOnly)
 			}
 		})
 	}
@@ -245,7 +249,7 @@ func TestSMEGitIssueStateRecorder_ItemOnAndOffTheBoard(t *testing.T) {
 				return
 			}
 			if len(repo.board) != 1 || repo.board[0].Removed == nil || *repo.board[0].Removed != *want ||
-				repo.board[0].Field != nil {
+				repo.board[0].Field != nil || repo.board[0].Converted != (action == "converted") {
 				t.Fatalf("board %+v, want removed %v", repo.board, *want)
 			}
 		})
@@ -254,11 +258,42 @@ func TestSMEGitIssueStateRecorder_ItemOnAndOffTheBoard(t *testing.T) {
 
 func ptrBool(b bool) *bool { return &b }
 
-// Scenario: a board item that is not an issue (a draft or a pull request),
-// or one with no ids, records nothing and goes to the sync.
-func TestSMEGitIssueStateRecorder_BoardItemNotAnIssue(t *testing.T) {
+// Scenario: a draft item's Status edit is recorded as a draft's (no issue
+// yet), so it can carry over when the draft is converted; a draft's other
+// actions record nothing.
+func TestSMEGitIssueStateRecorder_DraftStatusEdit(t *testing.T) {
 	draft := boardItem("edited", statusToInProgress)
 	draft.Payload.ProjectsV2Item.ContentType = "DraftIssue"
+	draft.Payload.ProjectsV2Item.ContentNodeID = "DI_draft1"
+	repo := &fakeStateRepo{}
+	inner, svc := newStateRig(repo)
+	if _, err := svc.HandleWebhook(context.Background(), draft); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.board) != 1 || !repo.board[0].Draft || repo.board[0].IssueNodeID != "" ||
+		repo.board[0].ItemNodeID != "PVTI_item1" || repo.board[0].Field == nil || repo.board[0].Field.Value != "In Progress" {
+		t.Fatalf("board %+v", repo.board)
+	}
+	if len(inner.deliveries) != 1 {
+		t.Fatalf("sync got %v", inner.deliveries)
+	}
+	for _, action := range []string{"created", "deleted", "archived", "reordered"} {
+		d := boardItem(action, "")
+		d.Payload.ProjectsV2Item.ContentType = "DraftIssue"
+		repo := &fakeStateRepo{}
+		_, svc := newStateRig(repo)
+		if _, err := svc.HandleWebhook(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+		if len(repo.board) != 0 {
+			t.Fatalf("draft %s recorded %+v", action, repo.board)
+		}
+	}
+}
+
+// Scenario: a board item that is not an issue or a draft (a pull request),
+// or one with no ids, records nothing and goes to the sync.
+func TestSMEGitIssueStateRecorder_BoardItemNotAnIssue(t *testing.T) {
 	pr := boardItem("edited", statusToInProgress)
 	pr.Payload.ProjectsV2Item.ContentType = "PullRequest"
 	noContent := boardItem("edited", statusToInProgress)
@@ -267,7 +302,7 @@ func TestSMEGitIssueStateRecorder_BoardItemNotAnIssue(t *testing.T) {
 	noItem.Payload.ProjectsV2Item.NodeID = ""
 	missing := boardItem("edited", statusToInProgress)
 	missing.Payload.ProjectsV2Item = nil
-	for name, d := range map[string]Delivery{"draft": draft, "pull request": pr, "no content": noContent,
+	for name, d := range map[string]Delivery{"pull request": pr, "no content": noContent,
 		"no item id": noItem, "no item": missing} {
 		t.Run(name, func(t *testing.T) {
 			repo := &fakeStateRepo{known: true}

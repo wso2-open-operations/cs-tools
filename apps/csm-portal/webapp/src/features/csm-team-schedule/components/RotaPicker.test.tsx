@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import RotaPicker from "./RotaPicker";
@@ -41,5 +41,29 @@ describe("RotaPicker", () => {
     expect(select.value).toBe("SRE_SAAS");
     fireEvent.change(select, { target: { value: "SRE_IAAS" } });
     expect(onRotaChange).toHaveBeenCalledWith("SRE_IAAS");
+  });
+
+  it("lists options under an optgroup when they carry a group, and ungrouped ones as before", () => {
+    render(
+      <RotaPicker
+        rotas={[
+          { code: "SME_A", label: "Cloud A", group: "Cloud SMEs" },
+          { code: "SMEG_B", label: "Product B", group: "Product SMEs" },
+          { code: "SME_C", label: "Cloud C", group: "Cloud SMEs" },
+        ]}
+        rotaCode="SME_A"
+        onRotaChange={vi.fn()}
+      />,
+    );
+    const groups = screen.getAllByRole("group");
+    expect(groups.map((g) => g.getAttribute("label"))).toEqual(["Cloud SMEs", "Product SMEs"]);
+    expect(within(groups[0]).getAllByRole("option").map((o) => o.textContent)).toEqual(["Cloud A", "Cloud C"]);
+    expect(within(groups[1]).getAllByRole("option").map((o) => o.textContent)).toEqual(["Product B"]);
+  });
+
+  it("renders ungrouped options with no optgroup", () => {
+    render(<RotaPicker rotas={ROTAS} rotaCode="SRE_SAAS" onRotaChange={vi.fn()} />);
+    expect(screen.queryAllByRole("group")).toHaveLength(0);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
   });
 });

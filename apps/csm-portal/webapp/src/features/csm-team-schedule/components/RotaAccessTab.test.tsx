@@ -392,6 +392,8 @@ describe("RotaAccessTab", () => {
         { key: "nova", name: "Nova", family: "SME", sortOrder: 1, members: [member(LEO, "Leo", true), member(BEN, "Ben")] },
         { key: "pulsar", name: "Pulsar", family: "SME", sortOrder: 2, members: [member(ANA, "Ana", true)] },
       ];
+      // The Product SME teams have loaded (none): SME teams are listed here only once they are known.
+      smeGit.data = { teams: [], canEdit: false };
       access.data = {
         canManage: { rotaAdmins: false, markerFamilies: [], markerTeams: ["nova"], memberFamilies: [], memberTeams: ["nova"] },
         rotaAdmins: [],
@@ -522,5 +524,24 @@ describe("RotaAccessTab: the SME Git issue teams", () => {
     expect(screen.queryByRole("table", { name: "Cloud SMEs" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Cloud SMEs" })).toBeNull();
     expect(screen.getByRole("rowheader", { name: "Apollo" })).toBeInTheDocument();
+  });
+
+  it("gives a Product SME editor with no SME rota-admin right the SME choice, without granting SME marking", () => {
+    smeGit.data = { teams: [{ key: "sme-integration", name: "Integration" }], canEdit: true };
+    access.data = { ...access.data!, canManage: { rotaAdmins: false, markerFamilies: ["CRE"], memberFamilies: [] } };
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    expect(screen.getByText("SME Git issue teams: Integration (editable)")).toBeInTheDocument();
+    // They may not mark SME teams: no SME team is offered in the Rota Managers tables.
+    const markers = screen.getByRole("region", { name: "Rota Managers" });
+    expect(within(markers).queryByRole("rowheader", { name: /SME heads|Integration/ })).toBeNull();
+  });
+
+  it("keeps SME teams out of the ordinary member table until the Product SME teams have loaded", () => {
+    smeGit.data = undefined;
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    expect(screen.queryByRole("list", { name: /SME heads members/i })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Integration members" })).toBeNull();
   });
 });

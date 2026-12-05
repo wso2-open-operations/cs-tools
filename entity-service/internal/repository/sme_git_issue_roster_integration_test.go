@@ -26,6 +26,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -247,8 +248,24 @@ func TestSMEGitIssueRoster(t *testing.T) {
 
 	// Scenario: an SME Git issue turn is not worklog time: a weekend turn
 	// on the team does not make its holder weekend crew, nor a rotation turn
-	// that keeps them in a daily.
-	sat := time.Date(2031, 1, 4, 0, 0, 0, 0, time.UTC) // a Saturday nobody is rostered on
+	// that keeps them in a daily. Compared with before the turn, since the
+	// user may hold an ordinary team's turn that day, which counts.
+	sat := time.Date(2031, 1, 4, 0, 0, 0, 0, time.UTC)
+	worklog := NewWorklogReportRepository(NewScoped(pool))
+	sys := WithSystemIdentity(ctx)
+	counted := func() (crew, turns bool) {
+		t.Helper()
+		c, err := worklog.WeekendCrewUserIDs(sys, sat, sat)
+		if err != nil {
+			t.Fatalf("WeekendCrewUserIDs: %v", err)
+		}
+		r, err := worklog.RotationTurnUserIDs(sys, sat, sat)
+		if err != nil {
+			t.Fatalf("RotationTurnUserIDs: %v", err)
+		}
+		return slices.Contains(c, userID), slices.Contains(r, userID)
+	}
+	crewBefore, turnsBefore := counted()
 	mustExec(t, pool, `
 		INSERT INTO team_schedule_assignment (user_id, team_id, team_key, shift_id, zone_id, rota_date, starts_at, ends_at, created_by, updated_by)
 		SELECT $1::uuid, t.id, t.key, s.id, s.zone_id, $3::date, $3::date + interval '4 hours', $3::date + interval '13 hours', 'fixture', 'fixture'
@@ -260,20 +277,9 @@ func TestSMEGitIssueRoster(t *testing.T) {
 	t.Cleanup(func() {
 		mustExec(t, pool, `DELETE FROM team_schedule_assignment WHERE team_key = $1`, smeRosterITKey)
 	})
-	worklog := NewWorklogReportRepository(NewScoped(pool))
-	sys := WithSystemIdentity(ctx)
-	crew, err := worklog.WeekendCrewUserIDs(sys, sat, sat)
-	if err != nil {
-		t.Fatalf("WeekendCrewUserIDs: %v", err)
-	}
-	turns, err := worklog.RotationTurnUserIDs(sys, sat, sat)
-	if err != nil {
-		t.Fatalf("RotationTurnUserIDs: %v", err)
-	}
-	for _, id := range append(crew, turns...) {
-		if id == userID {
-			t.Fatalf("the SME Git issue turn counted in the worklog: crew %v, turns %v", crew, turns)
-		}
+	if crew, turns := counted(); crew != crewBefore || turns != turnsBefore {
+		t.Fatalf("the SME Git issue turn counted in the worklog: crew %v -> %v, turns %v -> %v",
+			crewBefore, crew, turnsBefore, turns)
 	}
 
 	// Scenario: the readiness check reads the team as an SME team with its

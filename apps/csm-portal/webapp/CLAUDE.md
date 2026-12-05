@@ -468,8 +468,15 @@ are kept apart from team members everywhere else, so:
   a reader of the SME group.
 - A lead is called for the whole team: "Make lead" and "Also make them a lead" send `products: []`.
   There is no per-product scope in the UI any more; the endpoint still takes one.
-- **Alert Settings > SME** (`SmeGitIssueAlertsPanel.tsx`) holds only the settings: on/off, channel,
-  first wait and interval, and which priorities call. There are always three levels, so `rounds` is
+- **Alert Settings > SME** (`SmeGitIssueAlertsPanel.tsx`) holds only the settings: on/off (first, with
+  a status line), channel (Call or Log only; a saved `both` shows as Call and is kept unless changed),
+  first wait and interval, and which priorities call. The fixed rules (who is called, what stops the
+  calls, the case note) sit in a closed "How the calls work" disclosure. The Roster legend names SME
+  tiers "L1 level" to "L3 level" and always lists all three; the rota picker groups SME rotas into
+  Cloud SMEs and Product SMEs (`SMEG_` codes) and is left off the SME Roster and This week views. In
+  Rota Access, an SME editor (`canEdit` of the SME alert endpoint) gets the SME choice without SME
+  marking rights, SME teams stay out of the ordinary member table until the Product SME teams have
+  loaded, and team and member writes also refresh the schedule catalogue. There are always three levels, so `rounds` is
   neither shown nor sent. P0 always calls (shown fixed); P1, P2 and P3 are switches, off by default,
   saved as `priorities` (always with P0, `smePriorities`), and called like P0. The note names the
   priorities still off (`offPrioritiesText`). An entity service that sends no `priorities` reads as

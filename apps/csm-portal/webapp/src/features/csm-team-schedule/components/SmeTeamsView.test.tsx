@@ -242,6 +242,21 @@ describe("SME team panel", () => {
     expect(within(rowOf("Dilan")).getByText("Member")).toBeInTheDocument();
   });
 
+  it("warns above the table how many people can't be called, only when someone has no phone", () => {
+    const { unmount } = render(view());
+    expect(within(panel()).getByText("1 of 3 can't be called")).toBeInTheDocument();
+    unmount();
+    teams = [
+      {
+        ...integration,
+        leads: integration.leads.map((l) => ({ ...l, hasPhone: true })),
+        members: integration.members.map((m) => ({ ...m, hasPhone: true })),
+      },
+    ];
+    render(view());
+    expect(within(panel()).queryByText(/can't be called/)).not.toBeInTheDocument();
+  });
+
   it("caps the Person column so a long email cannot push the other columns out", () => {
     render(view());
     expect(within(panel()).getByRole("columnheader", { name: "Person" })).toHaveClass("sme-who");
@@ -349,12 +364,15 @@ describe("SME removals", () => {
     expect(screen.getByRole("heading", { name: "People" })).toHaveFocus();
   });
 
-  it("does not remove a lead from the team: the button is aria-disabled with the reason in view", () => {
+  it("does not remove a lead from the team: the button is aria-disabled with the reason as its description", () => {
     render(view());
     const row = within(rowOf("Hasini"));
     const btn = row.getByRole("button", { name: /Remove from team/ });
     expect(btn).toHaveAttribute("aria-disabled", "true");
-    expect(row.getByText("Remove as lead first")).toBeInTheDocument();
+    expect(btn).toHaveAccessibleDescription("Remove as lead first");
+    expect(btn).toHaveAttribute("title", "Remove as lead first");
+    // The reason is a visually hidden description, not a visible hint.
+    expect(row.getByText("Remove as lead first")).toHaveClass("cp-vh");
     fireEvent.click(btn);
     expect(screen.queryByRole("group", { name: /Confirm removing/ })).not.toBeInTheDocument();
     expect(delMember).not.toHaveBeenCalled();

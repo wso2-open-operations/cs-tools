@@ -276,8 +276,14 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		return nil
 	}
 	// Nothing is stored for a priority that is off, so the same issue raised
-	// to a priority that is on is scheduled then.
+	// to a priority that is on is scheduled then. The switch only decides
+	// whether calls start: a schedule already running for the issue (its
+	// priority switched off since) still adopts the case, so the case gets
+	// its notes.
 	if !priorityOn(saved.Settings.Priorities, ev.Priority) {
+		if adopted, err := p.adoptIntoRunning(ctx, ev); adopted || err != nil {
+			return err
+		}
 		slog.InfoContext(ctx, "sme git issue: calls for this priority are switched off; recorded only", append(logAttrs, "priority", issuePriority(ev.Priority))...)
 		return nil
 	}
@@ -318,14 +324,8 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		// Calls already scheduled for this issue (from its GitHub event) go
 		// on: the case is adopted, not told nobody is called. A team with no
 		// lead is still scheduled: its roster may have someone on.
-		if ev.CaseID != "" {
-			n, err := p.rdb.Exists(ctx, statePrefix+id).Result()
-			if err != nil {
-				return fmt.Errorf("sme git issue: look for a schedule: %w", err)
-			}
-			if n > 0 {
-				return p.adoptCase(ctx, id, ev, nil)
-			}
+		if adopted, err := p.adoptIntoRunning(ctx, ev); adopted || err != nil {
+			return err
 		}
 		// Nobody to call: the note is written once per issue and case.
 		first, err := p.rdb.SetNX(ctx, nonePrefix+id+"|"+ev.CaseID, "1", pageTTL).Result()
@@ -361,6 +361,34 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		l.Priority, ev.IssueURL, whoAndWhen(l), channel, stopRuleText))
 	slog.InfoContext(ctx, "sme git issue: calls scheduled", append(logAttrs, "team", l.Team, "leads", len(l.Leads), "rounds", len(l.Times))...)
 	return nil
+}
+
+// adoptIntoRunning adopts the event's case into the schedule already stored
+// for its issue; adopted is false when the event has no case or the issue
+// has no schedule.
+func (p *Pager) adoptIntoRunning(ctx context.Context, ev events.CaseGitHubIssueOpenedPayload) (bool, error) {
+	if ev.CaseID == "" {
+		return false, nil
+	}
+	id := ladderID(ev.Repository, ev.IssueNumber)
+	n, err := p.rdb.Exists(ctx, statePrefix+id).Result()
+	if err != nil {
+		return false, fmt.Errorf("sme git issue: look for a schedule: %w", err)
+	}
+	if n == 0 {
+		return false, nil
+	}
+	return true, p.adoptCase(ctx, id, ev, nil)
+}
+
+// spokenPriority is the priority as the call says it: "P two" for P2.
+func spokenPriority(p string) string {
+	p = issuePriority(p)
+	words := map[string]string{"P0": "P zero", "P1": "P one", "P2": "P two", "P3": "P three"}
+	if w, ok := words[p]; ok {
+		return w
+	}
+	return p
 }
 
 // stopRuleText is what ends the calls, as the case notes say it.
@@ -668,8 +696,8 @@ func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	if l.CaseNumber == "" {
 		from = fmt.Sprintf("on GitHub, issue number %d", l.IssueNumber)
 	}
-	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team %s. Please assign the issue to yourself and set it to In Progress to stop these calls.",
-		notifications.CompanyName(), l.Team, from)
+	msg := fmt.Sprintf("%s Support Alert. A %s GitHub issue was opened for the %s team %s. Please assign the issue to yourself and set it to In Progress to stop these calls.",
+		notifications.CompanyName(), spokenPriority(l.Priority), l.Team, from)
 	called, missing, failed := 0, 0, 0
 	for _, x := range who {
 		n, ok := numbers[x.Email]

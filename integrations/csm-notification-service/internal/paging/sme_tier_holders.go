@@ -31,8 +31,12 @@ type TierHolder struct {
 // SMETierHolders returns, keyed by tier (L1, L2, L3), who is rostered on an
 // SME-family window of the team at that instant. A turn with no tier of its
 // own takes its window's tier, else counts as L1 (as resolveSME reads it).
-// People on leave are left out. The SME Git issue calls read it at each
-// level's call time, so a turn changed after the issue opened is used.
+// People on leave are left out, and so is anyone the catalogue no longer lists
+// as one of the team's members (a turn kept past a removal, or a member who
+// left or became external): the calls then go to the leads instead. A
+// catalogue that sends no members for the team filters nobody. The SME Git
+// issue calls read it at each level's call time, so a turn changed after the
+// issue opened is used.
 func (c *EntityClient) SMETierHolders(ctx context.Context, at time.Time, teamKey string) (map[string][]TierHolder, error) {
 	team := teamKeyFor(teamKey)
 	out := map[string][]TierHolder{}
@@ -42,6 +46,16 @@ func (c *EntityClient) SMETierHolders(ctx context.Context, at time.Time, teamKey
 	cat, err := c.ScheduleCatalogue(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var members map[string]bool // nil: the catalogue sent none, so nobody is filtered
+	for _, t := range cat.Teams {
+		if teamKeyFor(t.Key) != team || t.Members == nil {
+			continue
+		}
+		members = map[string]bool{}
+		for _, m := range *t.Members {
+			members[strings.ToLower(strings.TrimSpace(m.Email))] = true
+		}
 	}
 	windowTier := map[string]string{} // SME window code -> its fixed tier, if any
 	for _, s := range cat.Shifts {
@@ -57,7 +71,8 @@ func (c *EntityClient) SMETierHolders(ctx context.Context, at time.Time, teamKey
 	for _, a := range onDuty {
 		fixed, isSME := windowTier[a.ShiftCode]
 		email := strings.ToLower(strings.TrimSpace(a.Engineer.Email))
-		if !isSME || email == "" || seen[email] || teamKeyFor(a.TeamKey) != team {
+		if !isSME || email == "" || seen[email] || teamKeyFor(a.TeamKey) != team ||
+			(members != nil && !members[email]) {
 			continue
 		}
 		tier := strings.ToUpper(strings.TrimSpace(deref(a.Tier)))

@@ -267,6 +267,7 @@ function TeamPanel({
     // A lead is called for the whole team: no product scope.
     makeLead.mutate({ teamKey: team.key, userId, products: [] });
   };
+  const noPhone = people.filter((m) => !m.hasPhone).length;
   const cols = canEdit ? 4 : 3;
 
   return (
@@ -318,6 +319,12 @@ function TeamPanel({
             headingRef.current?.focus();
           }}
         />
+      ) : null}
+
+      {noPhone > 0 ? (
+        <p className="sme-warn">
+          {noPhone} of {people.length} can&apos;t be called
+        </p>
       ) : null}
 
       {people.length === 0 ? (
@@ -373,11 +380,12 @@ function TeamPanel({
                                   className="btn sm ghost"
                                   aria-disabled="true"
                                   aria-describedby={hintId}
+                                  title="Remove as lead first"
                                   onClick={(e) => e.preventDefault()}
                                 >
                                   Remove from team<span className="cp-vh"> {who}</span>
                                 </button>
-                                <span id={hintId} className="sme-hint">
+                                <span id={hintId} className="cp-vh">
                                   Remove as lead first
                                 </span>
                               </>

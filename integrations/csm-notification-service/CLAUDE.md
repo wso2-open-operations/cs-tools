@@ -166,7 +166,8 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   decoder) holds the trigger (P0 to P3 can call; P0 always does, P1-P3 only when the saved settings'
   `priorities` list them, `priorityOn`, else the event is recorded only and nothing is stored, so the
   same issue raised to a priority that is on is scheduled then; a schedule already running for the
-  issue keeps going, nothing restarts), the default schedule (first call at
+  issue keeps going, nothing restarts, and a case event for it still adopts the case even when its
+  priority has been switched off since, `adoptIntoRunning`), the default schedule (first call at
   10 min, then every 10 min), the stop rule and the limits the saved settings must keep within. There are
   always 3 rounds, one per roster level (`calls.who: smeRoster`, `resolve: [rosterTier, productLeads,
   teamLeads]`): a saved `rounds` is ignored, and the Alert Settings SME tab no longer offers it.
@@ -209,12 +210,14 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   plus a comment) is no longer read; a deployment that still sets it logs a warning at startup.
 - **Who each round calls** (`pager_rota_test.go`): round N is level LN. At the round's own time
   `SMETierHolders` reads who is on duty on the team's SME roster (its Day 09:30-18:30 and Night
-  18:30-09:30 IST windows, entity-service migration 0321; people on leave left out) and calls everyone
-  holding that level. An empty L1 or L2 is skipped while someone holds another level; nobody rostered at
+  18:30-09:30 IST windows, entity-service migration 0321; people on leave left out, and anyone the
+  catalogue no longer lists among the team's members, who are its active internal members) and calls
+  everyone holding that level. An empty L1 or L2 is skipped while someone holds another level; nobody rostered at
   all, nobody holding L3, or a roster that cannot be read calls the leads in that round instead, so a P0
   level is never silenced. A team with no lead still calls its roster. A schedule stored before the roster
   (no `teamKey`) keeps calling its own leads. The case notes say who was called at each level, and the
-  call asks the SME to assign the issue and set it to In Progress.
+  call names the issue's priority ("A P two GitHub issue", `spokenPriority`; P0 for an older schedule)
+  and asks the SME to assign the issue and set it to In Progress.
 - **Calls**: each round calls everyone resolved for it (their CSM number from `DialNumbers`); `channel: log`
   or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls; the Chat card
   is not built yet. The case gets a work note when calls are scheduled and a summary when they end.

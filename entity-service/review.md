@@ -115,6 +115,12 @@ failure class turns up during review that isn't on this list, add it here in the
       as "CSM portal caller") — staff using a portal had no email on their scope, so the audit log named
       the database role. A CSM portal scope already carries the person in `ViewerEmail` and leaves
       `AuditActor` empty: the audit trigger falls back to `ViewerEmail`.
+- [ ] A lookup of a team's leads, members or Rota Manager grants reads `sme_git_issue_member` /
+      `sme_git_issue_lead` (active internal users only) as well as `team_member`: Product SME leads could
+      not mark their own roster, and a member's Rota Manager grant showed inactive and wrote 403.
+- [ ] A membership check made before a write's transaction is made again, under a lock the removal also
+      takes, inside it: a turn written while the member was being removed survived the removal and kept
+      the removed person on the P0 calls (`lockSMEGitIssueMember`).
 - [ ] A customer-visible response doesn't leak an internal-only field (WSO2 team routing, Salesforce
       ids, another customer's data) — check the field against what the BFF layer is expected to
       trim, don't assume entity-service's own shape is already customer-safe.
@@ -153,3 +159,9 @@ failure class turns up during review that isn't on this list, add it here in the
       dropped: a board "In Progress" that came before its issue's first delivery was lost for good (0322).
 - [ ] A rule about one named field filters by that field, not by a value any field can take: "In Progress"
       on any single-select field (a Phase field, say) would have stopped the SME calls.
+- [ ] A held webhook event has a lifetime that is enforced when it is applied, not only when rows are
+      cleaned up: an event held past its 3 days was still applied if its issue arrived before the next
+      cleanup (0322).
+- [ ] A value a later webhook can no longer see (a field renamed, a draft converted to an issue) is carried
+      over by the event that changes it: GitHub sends no rename event, and a draft's Status was lost when it
+      became an issue, so the SME calls missed the In Progress stop.

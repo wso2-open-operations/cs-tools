@@ -103,6 +103,7 @@ import { creRowsAtWork } from "../utils/standingDay";
 import { SCHEDULE_THEME_VARS } from "../utils/useScheduleTheme";
 import ScheduleSkeleton, { TabStripSkeleton } from "../components/ScheduleSkeleton";
 import { rotaIsLoading } from "../utils/rotaLoading";
+import { rotaGroupOf, rotaPickerMatters } from "../utils/rotaGroups";
 import "../teamSchedule.css";
 import { teamDisplayName } from "../utils/teamDisplayName";
 import { addKindRefusal, deleteKindRefusal } from "../utils/tagRefusal";
@@ -608,9 +609,14 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     teams: shownTeams,
     families,
     // The rota picker, over the rotas shown (see picksRota).
-    rotas: picksRota
-      ? familyRotas.filter((r) => shownRotas.includes(r.code)).map((r) => ({ code: r.code, label: r.label }))
-      : [],
+    // SME's rotas are grouped Cloud / Product, and the picker is left off the
+    // Roster and This week, where the rota would change nothing.
+    rotas:
+      picksRota && rotaPickerMatters(family, view)
+        ? familyRotas
+            .filter((r) => shownRotas.includes(r.code))
+            .map((r) => ({ code: r.code, label: r.label, group: rotaGroupOf(family, r.code) }))
+        : [],
     rotaCode: rota,
     onRotaChange: (code: string) => {
       setRotaChoice(code);

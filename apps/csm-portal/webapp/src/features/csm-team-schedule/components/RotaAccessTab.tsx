@@ -96,7 +96,15 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
   );
   const ledHere = (t: ScheduleTeam): boolean => markerTeams.has(t.key.toLowerCase());
   // Every group the reader may change some team of, in the usual order.
-  const groups = FAMILIES.filter((f) => markerFamilies.includes(f) || teams.some((t) => t.family === f && ledHere(t)));
+  // Someone who may change the Product SMEs (the SME alert endpoint's canEdit, e.g. a CS head) gets the SME
+  // choice too, even with no SME rota-admin right: that right is `markerFamilies`, which this does not touch.
+  const editsProductSMEs = smeGit.data?.canEdit === true;
+  const groups = FAMILIES.filter(
+    (f) =>
+      markerFamilies.includes(f) ||
+      teams.some((t) => t.family === f && ledHere(t)) ||
+      (f === "SME" && editsProductSMEs),
+  );
   const [familyChoice, setFamily] = useState<RotaFamily | null>(null);
   const family = familyChoice && groups.includes(familyChoice) ? familyChoice : groups[0];
 
@@ -114,13 +122,17 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
   // an SME group reader; under SME only, beside the Cloud SMEs.
   const showProductSMEs =
     !!smeGit.data && (smeGit.data.canEdit || groups.includes("SME")) && (family === "SME" || !family);
-  const memberTeamsOf = (f: RotaFamily): ScheduleTeam[] =>
-    teams.filter(
+  // Until the Product SME teams are known (loading or failed), no SME team is listed here: a Product SME
+  // team would land in this table, and a grant or removal here writes team_member, not the Git issue roster.
+  const memberTeamsOf = (f: RotaFamily): ScheduleTeam[] => {
+    if (f === "SME" && !smeGit.data) return [];
+    return teams.filter(
       (t) =>
         t.family === f &&
         !gitTeamKeys.has(t.key.toLowerCase()) &&
         (memberFamilies.includes(f) || memberTeamKeys.has(t.key.toLowerCase())),
     );
+  };
 
   const apply = (c: RotaAccessChange): void => {
     setError(null);

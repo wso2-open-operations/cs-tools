@@ -109,12 +109,22 @@ var boardItemRemoved = map[string]bool{
 }
 
 // observeSMEGitIssueBoardItem reads a projects_v2_item delivery about an
-// issue's item; ok is false when it has nothing to record: not an issue's
-// item, a reorder, or an edit that is not the Status field's value.
+// issue's item, or a draft item's field edit; ok is false when it has nothing
+// to record: another kind of item, a reorder, a draft's move, or an edit that
+// is not a single-select field's value.
+//
+// A draft item's Status edits are recorded (held under the item) so that a
+// draft set "In Progress" and then converted to an issue keeps its Status:
+// the conversion (Converted) moves them to the issue. An edit to a field not
+// named Status is passed on as RenameOnly: GitHub sends no event when a field
+// is renamed, so this is how a renamed Status field stops counting.
 func observeSMEGitIssueBoardItem(ctx context.Context, d Delivery) (repository.SMEGitIssueBoardObservation, bool) {
 	item := d.Payload.ProjectsV2Item
-	if d.Event != "projects_v2_item" || item == nil || item.NodeID == "" || item.ContentNodeID == "" ||
-		!strings.EqualFold(item.ContentType, "Issue") {
+	if d.Event != "projects_v2_item" || item == nil || item.NodeID == "" {
+		return repository.SMEGitIssueBoardObservation{}, false
+	}
+	draft := strings.EqualFold(item.ContentType, "DraftIssue")
+	if !draft && (item.ContentNodeID == "" || !strings.EqualFold(item.ContentType, "Issue")) {
 		return repository.SMEGitIssueBoardObservation{}, false
 	}
 	b := repository.SMEGitIssueBoardObservation{
@@ -122,9 +132,15 @@ func observeSMEGitIssueBoardItem(ctx context.Context, d Delivery) (repository.SM
 		IssueNodeID:   item.ContentNodeID,
 		ProjectNodeID: item.ProjectNodeID,
 		UpdatedAt:     item.UpdatedAt,
+		Draft:         draft,
 	}
-	if removed, ok := boardItemRemoved[d.Payload.Action]; ok {
+	if draft {
+		// Only a draft's field edits matter; it is not on any issue's
+		// board place until converted.
+		b.IssueNodeID = ""
+	} else if removed, ok := boardItemRemoved[d.Payload.Action]; ok {
 		b.Removed = &removed
+		b.Converted = d.Payload.Action == "converted"
 		return b, true
 	}
 	if d.Payload.Action != "edited" || d.Payload.Changes == nil || d.Payload.Changes.FieldValue == nil {
@@ -151,10 +167,8 @@ func observeSMEGitIssueBoardItem(ctx context.Context, d Delivery) (repository.SM
 			"delivery", d.ID, "item", item.NodeID, "field", fv.FieldNodeID)
 		return repository.SMEGitIssueBoardObservation{}, false
 	}
-	if !strings.EqualFold(name, smeGitIssueStatusFieldName) {
-		return repository.SMEGitIssueBoardObservation{}, false
-	}
-	b.Field = &repository.SMEGitIssueBoardFieldChange{FieldNodeID: fv.FieldNodeID, FieldName: fv.FieldName, Value: value}
+	b.Field = &repository.SMEGitIssueBoardFieldChange{FieldNodeID: fv.FieldNodeID, FieldName: fv.FieldName, Value: value,
+		RenameOnly: !strings.EqualFold(name, smeGitIssueStatusFieldName)}
 	return b, true
 }
 

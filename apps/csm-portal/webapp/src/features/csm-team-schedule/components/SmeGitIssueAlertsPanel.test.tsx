@@ -286,7 +286,7 @@ describe("SmeGitIssueAlertsPanel: which priorities call", () => {
 
   it("keeps P0 fixed and offers P1, P2 and P3 off by default", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.getByText(/call the team's SME roster/)).toBeInTheDocument();
+    expect(screen.getByText(/Immediate → call the team's SME roster/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: /^P0/ })).not.toBeInTheDocument();
     for (const p of ["P1", "P2", "P3"]) expect(prio(p)).not.toBeChecked();
     expect(screen.getByText(/P1, P2 and P3 call nobody/)).toBeInTheDocument();
@@ -336,7 +336,7 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
 
   it("calls the team's SME roster, for an issue filed from a case or opened on GitHub", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.getByText(/call the team's SME roster/)).toBeInTheDocument();
+    expect(screen.getByText(/Immediate → call the team's SME roster/)).toBeInTheDocument();
     expect(screen.getByText(/Filed from a case, or opened on GitHub with its priority label/)).toBeInTheDocument();
     expect(screen.getByText("Calls for Git issues")).toBeInTheDocument();
     expect(screen.queryByText(/case Git issues/)).not.toBeInTheDocument();
@@ -354,8 +354,11 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
 
   it("stops on assigned and In Progress, or closed; never on a comment or a closed case", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.getByText(/set to In Progress on a project board, or the issue is closed\./)).toBeInTheDocument();
-    expect(screen.getByText(/without them, every level is called\./)).toBeInTheDocument();
+    expect(screen.getByText(/set to In Progress on its project board, or the issue is closed\./)).toBeInTheDocument();
+    // Board state is what the webhooks recorded; without the organization webhook only closing (or an already-recorded In Progress) stops the calls.
+    expect(screen.getByText(/an item recorded In Progress still counts until a removal is recorded/)).toBeInTheDocument();
+    expect(screen.getByText(/Without the organization Projects v2 webhook no new board change is seen/)).toBeInTheDocument();
+    expect(screen.queryByText(/every level is called/)).not.toBeInTheDocument();
     expect(screen.queryByText(/comment from/)).not.toBeInTheDocument();
     expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
   });
@@ -366,10 +369,51 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
     expect(screen.queryByText(/round/)).not.toBeInTheDocument();
   });
 
-  it("does not promise a Chat card, and keeps a saved 'both' selected", () => {
+  it("offers Call and Log only, shows a saved 'both' as Call, and keeps 'both' when untouched", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.queryByRole("radio", { name: "Call and Chat card" })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Call (Chat card not sent yet)" })).toBeChecked();
+    expect(screen.queryByRole("radio", { name: /Chat card/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Call only" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Call" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Log only (calls nobody)" })).not.toBeChecked();
+    // Clicking the already-checked Call changes nothing: nothing to save.
+    fireEvent.click(screen.getByRole("radio", { name: "Call" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenCalledWith(expect.objectContaining({ channel: "both" }));
+  });
+
+  it("saves 'call' after choosing Log only and then Call again", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(screen.getByRole("radio", { name: "Log only (calls nobody)" }));
+    expect(screen.getByRole("radio", { name: "Call" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Call" }));
+    fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenCalledWith(expect.objectContaining({ channel: "call" }));
+  });
+});
+
+describe("SmeGitIssueAlertsPanel layout", () => {
+  it("puts the on/off switch first, with a status line that follows it", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    const region = screen.getByRole("region", { name: "SME Git issue alert settings" });
+    const on = screen.getByRole("radio", { name: "On" });
+    const first = within(region).getAllByRole("radio")[0];
+    expect(first).toBe(on);
+    expect(screen.getByText("On: Git issues call the team's SME roster.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
+    expect(screen.getByText("Off: no Git issue calls anyone.")).toBeInTheDocument();
+  });
+
+  it("folds the fixed rules into a closed 'How the calls work' disclosure", () => {
+    const { container } = render(<SmeGitIssueAlertsPanel />);
+    const d = container.querySelector("details")!;
+    expect(d).not.toHaveAttribute("open");
+    expect(within(d).getByText("How the calls work").tagName).toBe("SUMMARY");
+    expect(d).toHaveTextContent("Who is called");
+    expect(d).toHaveTextContent("What stops the calls");
+    expect(d).toHaveTextContent("On the case");
   });
 });
 

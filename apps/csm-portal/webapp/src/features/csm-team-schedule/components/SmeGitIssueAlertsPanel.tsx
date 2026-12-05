@@ -24,7 +24,6 @@ import {
   offPrioritiesText,
   OPTIONAL_SME_PRIORITIES,
   smePriorities,
-  type SmeGitIssueChannel,
   type SmeGitIssuePriority,
   type SmeGitIssueSettings,
 } from "../utils/smeGitIssueAlerts";
@@ -137,10 +136,9 @@ export default function SmeGitIssueAlertsPanel({
   );
 }
 
-const CHANNELS: { value: SmeGitIssueChannel; label: string }[] = [
-  // "both" places the calls; csm-notification-service sends no Chat card yet.
-  { value: "both", label: "Call (Chat card not sent yet)" },
-  { value: "call", label: "Call only" },
+// "both" (a saved value from before the Chat card was dropped) places the calls like "call", so it shows as Call.
+const CHANNELS: { value: "call" | "log"; label: string }[] = [
+  { value: "call", label: "Call" },
   { value: "log", label: "Log only (calls nobody)" },
 ];
 
@@ -204,6 +202,22 @@ function SmeSettings({
       {!canEdit ? (
         <p className="cp-from">Only an SME rota admin, the CS head or a portal admin can change these.</p>
       ) : null}
+      <div className="sme-row">
+        <div className="sme-k">Calls for Git issues</div>
+        <div>
+          <div className="sme-radios">
+          <label>
+            <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On
+          </label>
+          <label>
+            <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={!draft.enabled} onChange={() => change({ enabled: false })} /> Off
+          </label>
+          </div>
+          <div className="cp-note">
+            {draft.enabled ? "On: Git issues call the team's SME roster." : "Off: no Git issue calls anyone."}
+          </div>
+        </div>
+      </div>
       <div className="sme-row">
         <div className="sme-k">
           Which Git issues call<small>P0 always; the others when switched on</small>
@@ -272,6 +286,28 @@ function SmeSettings({
         </div>
       </div>
       <div className="sme-row">
+        <div className="sme-k">How people are told</div>
+        <div className="sme-radios">
+          {CHANNELS.map((c) => (
+            <label key={c.value}>
+              <input
+                type="radio"
+                name={`${base}-ch`}
+                disabled={!canEdit || saving}
+                checked={(draft.channel === "log" ? "log" : "call") === c.value}
+                onChange={() => {
+                  // Leaving a saved "both" untouched keeps it; picking Call again after Log saves "call".
+                  if ((draft.channel === "log" ? "log" : "call") !== c.value) change({ channel: c.value });
+                }}
+              />{" "}
+              {c.label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <details className="sme-how">
+        <summary>How the calls work</summary>
+      <div className="sme-row">
         <div className="sme-k">
           Who is called<small>Fixed rule</small>
         </div>
@@ -283,29 +319,14 @@ function SmeSettings({
         </div>
       </div>
       <div className="sme-row">
-        <div className="sme-k">How people are told</div>
-        <div className="sme-radios">
-          {CHANNELS.map((c) => (
-            <label key={c.value}>
-              <input
-                type="radio"
-                name={`${base}-ch`}
-                disabled={!canEdit || saving}
-                checked={draft.channel === c.value}
-                onChange={() => change({ channel: c.value })}
-              />{" "}
-              {c.label}
-            </label>
-          ))}
-        </div>
-      </div>
-      <div className="sme-row">
         <div className="sme-k">
           What stops the calls<small>Fixed rule</small>
         </div>
         <div>
-          The issue is assigned <b>and</b> set to In Progress on a project board, or the issue is closed. Checked every
-          minute from GitHub&apos;s webhooks; without them, every level is called.
+          The issue is assigned <b>and</b> set to In Progress on its project board, or the issue is closed. Checked every
+          minute against the board state the webhooks recorded: an item recorded In Progress still counts until a removal
+          is recorded. Without the organization Projects v2 webhook no new board change is seen, so only closing the issue
+          (or assigning one already recorded In Progress) stops the calls.
         </div>
       </div>
       <div className="sme-row">
@@ -316,17 +337,7 @@ function SmeSettings({
           only.
         </div>
       </div>
-      <div className="sme-row">
-        <div className="sme-k">Calls for Git issues</div>
-        <div className="sme-radios">
-          <label>
-            <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On
-          </label>
-          <label>
-            <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={!draft.enabled} onChange={() => change({ enabled: false })} /> Off
-          </label>
-        </div>
-      </div>
+      </details>
       {canEdit ? (
         <div className="sme-submit">
           <p>
