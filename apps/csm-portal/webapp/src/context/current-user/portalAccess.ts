@@ -120,6 +120,14 @@ export interface PortalAccess {
    */
   canViewIncidents: boolean;
   /**
+   * "Assign to me" on an incident: {@link canWrite} holders, plus `product_team`.
+   * Mirrors the backend's `PermAssignIncident`, which widens
+   * `PATCH /incidents/{id}` to `product_team` but narrows it in the handler to a
+   * body of exactly `{ assignedEngineerId: <the caller's own user id> }` --
+   * nothing else on an incident is editable without {@link canWrite}.
+   */
+  canAssignIncidentToSelf: boolean;
+  /**
    * The Time Cards and Updates sections, and every time-card and update-level
    * call behind them. Full-access roles have it, and so does the time-card
    * approver, so viewing/managing time cards does not require being a CS
@@ -419,6 +427,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canDownloadAttachment: true,
       canUseOperations: true,
       canViewIncidents: true,
+      canAssignIncidentToSelf: true,
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canWrite: true,
@@ -465,6 +474,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canViewIncidents: full || has(PORTAL_ROLE.securityTeam) || has(PORTAL_ROLE.productTeam),
     canUseTimeCardsAndUpdates: full || has(PORTAL_ROLE.timecardApprover),
     canViewUpdates: full || has(PORTAL_ROLE.timecardApprover) || has(PORTAL_ROLE.viewer),
+    canAssignIncidentToSelf: full || has(PORTAL_ROLE.productTeam),
     canWrite: full,
     canAddWorkNotes: full || has(PORTAL_ROLE.worknoteCreator),
     canCreateUser: isAdmin,

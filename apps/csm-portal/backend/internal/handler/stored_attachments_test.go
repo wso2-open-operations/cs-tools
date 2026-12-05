@@ -29,8 +29,20 @@ import (
 const storedAttID = "11111111-1111-1111-1111-111111111111"
 
 type fakeStoredEntity struct {
-	upload []byte
-	err    error
+	upload      []byte
+	err         error
+	incident    []byte
+	incidentErr error
+}
+
+func (f *fakeStoredEntity) GetIncident(context.Context, string) ([]byte, error) {
+	return f.incident, f.incidentErr
+}
+func (f *fakeStoredEntity) GetUserMe(context.Context) ([]byte, error) {
+	return []byte(`{"id":"u"}`), nil
+}
+func (f *fakeStoredEntity) CreateUser(context.Context, []byte) ([]byte, error) {
+	return []byte(`{}`), nil
 }
 
 func (f *fakeStoredEntity) InitiateStoredAttachmentUpload(_ context.Context, b []byte) ([]byte, error) {
@@ -43,7 +55,7 @@ func serveStoredAtt(h http.HandlerFunc, method, target, body string, user bool) 
 	mux.HandleFunc("POST /attachments/upload", h)
 	r := httptest.NewRequest(method, target, strings.NewReader(body))
 	if user {
-		r = withUser(r)
+		r = withCsEngineerUser(r)
 	}
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, r)
@@ -52,7 +64,7 @@ func serveStoredAtt(h http.HandlerFunc, method, target, body string, user bool) 
 
 func TestStoredAttachments_ForwardBodiesAndStatuses(t *testing.T) {
 	f := &fakeStoredEntity{}
-	h := NewStoredAttachmentHandler(f)
+	h := NewStoredAttachmentHandler(f).WithAccessGuard(NewAccessGuard(testAccessConfig()))
 
 	rec := serveStoredAtt(h.InitiateUpload, http.MethodPost, "/attachments/upload", `{"type":"work_item","parentId":"p","name":"a.pdf","sizeBytes":5}`, true)
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"attachmentId"`) || len(f.upload) == 0 || rec.Header().Get("Cache-Control") != "no-store" {
@@ -62,7 +74,7 @@ func TestStoredAttachments_ForwardBodiesAndStatuses(t *testing.T) {
 
 func TestStoredAttachments_RequireAUserAndAValidRequest(t *testing.T) {
 	f := &fakeStoredEntity{}
-	h := NewStoredAttachmentHandler(f)
+	h := NewStoredAttachmentHandler(f).WithAccessGuard(NewAccessGuard(testAccessConfig()))
 	for name, tc := range map[string]struct {
 		body string
 		user bool
@@ -99,7 +111,7 @@ func TestStoredAttachments_MapEntityErrors(t *testing.T) {
 		"raw body":     {409, `not json secret`, 409, "Failed to start"},
 	} {
 		f := &fakeStoredEntity{err: &apierror.Error{StatusCode: tc.status, Body: tc.body}}
-		h := NewStoredAttachmentHandler(f)
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(NewAccessGuard(testAccessConfig()))
 		rec := serveStoredAtt(h.InitiateUpload, "POST", "/attachments/upload", `{"type":"work_item","parentId":"x"}`, true)
 		if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.message) || strings.Contains(rec.Body.String(), "secret") {
 			t.Errorf("%s: status = %d body = %s, want %d containing %q and no upstream detail", name, rec.Code, rec.Body.String(), tc.want, tc.message)
@@ -123,7 +135,7 @@ func TestStoredAttachments_CommentImageTarget(t *testing.T) {
 		"work_item untouched": {`{"type":"work_item","parentId":"p","name":"a","sizeBytes":1}`, http.StatusCreated},
 	} {
 		f := &fakeStoredEntity{}
-		h := NewStoredAttachmentHandler(f)
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(NewAccessGuard(testAccessConfig()))
 		rec := serveStoredAtt(h.InitiateUpload, http.MethodPost, "/attachments/upload", tc.body, true)
 		if rec.Code != tc.want {
 			t.Errorf("%s: status %d, want %d (%s)", name, rec.Code, tc.want, rec.Body.String())
@@ -135,4 +147,60 @@ func TestStoredAttachments_CommentImageTarget(t *testing.T) {
 			t.Errorf("%s: entity was called", name)
 		}
 	}
+}
+
+func TestStoredAttachments_ProductTeamOnlyOnIncidents(t *testing.T) {
+	const incidentID = "22222222-2222-2222-2222-222222222222"
+	body := `{"type":"work_item","parentId":"` + incidentID + `","name":"a.pdf","sizeBytes":5}`
+	post := func(h *StoredAttachmentHandler, body string) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /attachments/upload", h.InitiateUpload)
+		r := withProductTeamUser(httptest.NewRequest(http.MethodPost, "/attachments/upload", strings.NewReader(body)))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec
+	}
+	guard := NewAccessGuard(testAccessConfig())
+
+	t.Run("an incident outside the restricted types is allowed", func(t *testing.T) {
+		f := &fakeStoredEntity{incident: []byte(`{"id":"i","project":{"subscriptionType":"standard"}}`)}
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(guard).WithRestrictedProductTeamProjectTypes([]string{"managed_cloud_subscription"})
+		if rec := post(h, body); rec.Code != http.StatusCreated {
+			t.Errorf("status %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("a restricted project type is refused", func(t *testing.T) {
+		f := &fakeStoredEntity{incident: []byte(`{"id":"i","project":{"subscriptionType":"managed_cloud_subscription"}}`)}
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(guard).WithRestrictedProductTeamProjectTypes([]string{"managed_cloud_subscription"})
+		if rec := post(h, body); rec.Code != http.StatusForbidden || f.upload != nil {
+			t.Errorf("status %d, forwarded=%v", rec.Code, f.upload != nil)
+		}
+	})
+	t.Run("a parent that is not an incident is refused", func(t *testing.T) {
+		f := &fakeStoredEntity{incidentErr: &apierror.Error{StatusCode: http.StatusNotFound, Body: "nope"}}
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(guard)
+		if rec := post(h, body); rec.Code != http.StatusForbidden || f.upload != nil {
+			t.Errorf("status %d, forwarded=%v", rec.Code, f.upload != nil)
+		}
+	})
+	t.Run("an upstream outage is not a permission refusal", func(t *testing.T) {
+		f := &fakeStoredEntity{incidentErr: &apierror.Error{StatusCode: http.StatusServiceUnavailable, Body: "down"}}
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(guard)
+		if rec := post(h, body); rec.Code == http.StatusForbidden || rec.Code < 500 {
+			t.Errorf("status %d, want a 5xx", rec.Code)
+		}
+	})
+	t.Run("a draft upload with no parentId is refused", func(t *testing.T) {
+		f := &fakeStoredEntity{}
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(guard)
+		if rec := post(h, `{"type":"comment","projectId":"`+incidentID+`","name":"a.png"}`); rec.Code != http.StatusForbidden || f.upload != nil {
+			t.Errorf("status %d, forwarded=%v", rec.Code, f.upload != nil)
+		}
+	})
+	t.Run("no access guard fails closed", func(t *testing.T) {
+		f := &fakeStoredEntity{incident: []byte(`{"id":"i"}`)}
+		if rec := post(NewStoredAttachmentHandler(f), body); rec.Code != http.StatusForbidden {
+			t.Errorf("status %d", rec.Code)
+		}
+	})
 }

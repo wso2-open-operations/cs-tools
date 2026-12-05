@@ -359,6 +359,22 @@ const (
 	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES -- see
 	// IncidentHandler.restrictedProjectTypes' own doc comment.
 	PermCreateIncidentComment
+	// PermAssignIncident is the route-level floor for PATCH /incidents/{id} --
+	// ProductTeam ∪ CsEngineer ∪ Admin. A product_team-only caller (one without
+	// full PermWrite) reaches the handler but is narrowed there to exactly one
+	// edit: a body of {assignedEngineerId: <their own user id>}, i.e. "Assign
+	// to me". Any other field, or another user's id, is a 403 -- see
+	// IncidentHandler.PatchIncident. cs_engineer/admin are unaffected.
+	PermAssignIncident
+	// PermUploadAttachment is the route-level floor for the attachment upload
+	// routes (initiate, chunks, confirm) -- PermWrite's holders plus
+	// ProductTeam. A product_team-only caller may only start an upload whose
+	// parentId is an incident (and not on a restricted project type); see
+	// StoredAttachmentHandler.InitiateUpload. The chunk and confirm routes are
+	// keyed by the upload id that initiate created, which entity-service
+	// authorizes for the caller, so they need no further narrowing here.
+	// Deleting an attachment stays on PermWrite.
+	PermUploadAttachment
 )
 
 // AccessConfig names, per portal role, the role names on the token that grant
@@ -653,6 +669,11 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// The route-level floor for POST /incidents/{id}/comments -- see
 			// PermCreateIncidentComment's own doc comment.
 			PermCreateIncidentComment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			// Route floors for PATCH /incidents/{id} and the attachment upload
+			// routes -- see PermAssignIncident's and PermUploadAttachment's own
+			// doc comments for the in-handler narrowing for product_team.
+			PermAssignIncident:   build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			PermUploadAttachment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
 		},
 	}
 }

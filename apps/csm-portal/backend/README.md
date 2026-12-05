@@ -432,7 +432,7 @@ unset one (except the three marked optional).
 | `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. This is the only check: entity-service accepts catalogue writes only from this backend's client id, as for banners |
 | `AUTH_ONBOARDING_LEAD_ROLES` | No (optional) | Setting a project's onboarding status, owner and dates (`PATCH /projects/{id}`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_SALES_SOLUTIONS_ROLES` | No (optional) | Only `view_shared_entity` (the shared case, account, project and team-member reads); also reported by `GET /users/me` so the webapp can pick a navigation |
-| `AUTH_PRODUCT_TEAM_ROLES` | No (optional) | `view_incidents` (incidents only, not the rest of Operations) and `create_incident_comment` only; no other read or write. `admin`/`cs_engineer` always can. Unset means nobody holds it (not a lockout) |
+| `AUTH_PRODUCT_TEAM_ROLES` | No (optional) | `view_incidents` (incidents only, not the rest of Operations), `create_incident_comment`, `assign_incident` (assign to self only) and `upload_attachment` (onto incidents only); no other read or write. `admin`/`cs_engineer` always can. Unset means nobody holds it (not a lockout) |
 
 Example: `AUTH_ESCALATOR_ROLES=example-escalators-role,example-leads-role`.
 
@@ -449,6 +449,8 @@ Permissions and the routes they guard (`internal/handler/access.go` is the sourc
 | `view_shared_entity` | The subset of reads shared with the sales audience (`GET /cases/{id}`, `POST /cases/search`, accounts, projects, team members): everyone with `view` plus the sales-solutions role |
 | `view_operations` | Operations reads: change requests, problems, incident tasks, outages, alerts (incidents are `view_incidents`, below). `cs_engineer`, `admin`, `security_team` |
 | `view_incidents` | Incident reads only: `POST /incidents/search`/`aggregate`, `GET /incidents/create-defaults`/`{id}`, `POST /incidents/{id}/comments`/`activities` search. The identical set `view_operations` grants, plus `product_team` |
+| `assign_incident` | `PATCH /incidents/{id}`; a `product_team`-only caller may send only `{assignedEngineerId: <own user id>}` (assign to me), on a project not in the restricted list. `product_team`, `cs_engineer`, `admin` |
+| `upload_attachment` | `POST /attachments/upload` and its chunk/confirm routes; a `product_team`-only caller may upload only onto an incident (`parentId`), on a project not in the restricted list. Deleting stays `write`. `product_team`, `cs_engineer`, `admin` |
 | `create_incident_comment` | `POST /incidents/{id}/comments`; a `product_team`-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` (see above). `product_team`, `cs_engineer`, `admin` |
 | `time_cards_and_updates` | Time-card routes and update-level lookups. `cs_engineer`, `admin`, time-card approver |
 | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state`; checked inside the handler. Time-card approver and `admin` |
