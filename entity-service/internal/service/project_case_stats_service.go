@@ -43,8 +43,7 @@ const (
 // SOLUTION_PROPOSED appears here AND is counted as active/outstanding below:
 // that overlap is the ServiceNow implementation's
 // (CASE_RESOLVED_STATE_VALUES and CASE_ACTIVE_STATE_VALUES both contain it),
-// and is reproduced rather than corrected so both data sources report the
-// same numbers during the migration.
+// and is reproduced rather than corrected so the reported numbers stay the same.
 var caseStatsResolvedStates = []string{caseStateClosed, caseStateSolutionProposed}
 
 // caseStatsActionRequiredStates are the case states waiting on the customer:
@@ -274,10 +273,8 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 }
 
 // createdBySelf is the only value the createdBy filter accepts. It is not an
-// email: ServiceNow's scripted APIs reject anything else with a 400 and then
-// substitute the authenticated caller's own address, and the ServiceNow-backed
-// service here forwards the caller's value to them untouched -- so "me" is
-// the whole vocabulary of this parameter on both data sources.
+// email: the filter always meant the caller's own address, so "me" is the
+// whole vocabulary of this parameter.
 const createdBySelf = "me"
 
 // resolveCreatedByFilter turns the createdBy query value into the email the

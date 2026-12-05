@@ -748,9 +748,8 @@ func (r *timeCardRepo) SearchCaseTimeCards(ctx context.Context, req domain.Searc
 // time_card_issue_complexity_enum's real label "NOT_APPLICABLE" -- the two
 // spellings have never agreed. The portal webapp's IssueComplexity type is
 // deliberately "N/A"/"Low"/"Medium"/"High" (ServiceNow's own vocabulary,
-// shared by both data sources on one contract), and the ServiceNow-backed
-// write path forwards that string unchanged -- only Postgres has ever had an
-// enum of its own to disagree with it. Confirmed live: every time card
+// the API contract) -- only Postgres has an enum of its own to disagree
+// with it. Confirmed live: every time card
 // logged through the portal with the default "N/A" complexity against this
 // data source failed the INSERT outright with "invalid input value for enum
 // time_card_issue_complexity_enum" (SQLSTATE 22P02), since "N/A" ignored a

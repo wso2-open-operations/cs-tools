@@ -39,7 +39,7 @@ func NewUserHandler(svc service.UserService) *UserHandler {
 	return &UserHandler{svc: svc}
 }
 
-// SearchUsers handles POST /users/search for the postgres data source.
+// SearchUsers handles POST /users/search.
 func (h *UserHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
 	var req domain.SearchUsersRequest
 	if !decodeRequest(w, r, &req) {
@@ -54,7 +54,7 @@ func (h *UserHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// GetMe handles GET /users/me for the postgres data source.
+// GetMe handles GET /users/me.
 func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.GetMe(r.Context())
 	if err != nil {
@@ -65,7 +65,7 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// PatchMe handles PATCH /users/me for the postgres data source.
+// PatchMe handles PATCH /users/me.
 func (h *UserHandler) PatchMe(w http.ResponseWriter, r *http.Request) {
 	var req domain.PatchUserMeRequest
 	if !decodeRequest(w, r, &req) {
@@ -110,7 +110,7 @@ func (h *UserHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// CreateUser handles POST /users for the postgres data source.
+// CreateUser handles POST /users.
 func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	var req domain.CreateUserRequest
 	if !decodeRequest(w, r, &req) {
@@ -131,7 +131,7 @@ type getUsersByIDsRequest struct {
 	IDs []string `json:"ids"`
 }
 
-// GetUsersByIDs handles POST /users/by-ids for the postgres data source.
+// GetUsersByIDs handles POST /users/by-ids.
 func (h *UserHandler) GetUsersByIDs(w http.ResponseWriter, r *http.Request) {
 	var req getUsersByIDsRequest
 	if !decodeRequest(w, r, &req) {

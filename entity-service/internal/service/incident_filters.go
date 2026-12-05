@@ -79,17 +79,12 @@ func parseIncidentFilterDate(f domain.IncidentFieldFilter, value string, now tim
 }
 
 // parseIncidentFilterNonNegativeIntString validates that value looks like a
-// non-negative integer and returns it unchanged as a string -- this layer
-// stays data-source-agnostic and must not commit to Go's int type for a
-// ServiceNow-only raw numeric key; the actual int conversion belongs solely
-// to sn_incident_service.go (see snIncidentStateKeysFromStrings), the one
-// branch that knows these values are ServiceNow incident_state keys. Any
-// non-negative integer is accepted without validating it against a known
-// state -- see this field's own doc comment on why it's passed through
-// unmapped, unlike "state" (translated via snIncidentStateKeyMap). The
-// Postgres branch maps them onto its one state column instead
-// (incidentStatesFromSNKeys, incident_service.go), where an unknown key is
-// refused.
+// non-negative integer and returns it unchanged as a string -- this layer must
+// not commit to Go's int type for a raw numeric key. Any non-negative integer
+// is accepted without validating it against a known state -- see this field's
+// own doc comment on why it's passed through unmapped. The Postgres branch
+// maps them onto its one state column (incidentStatesFromSNKeys,
+// incident_service.go), where an unknown key is refused.
 func parseIncidentFilterNonNegativeIntString(f domain.IncidentFieldFilter, value string) (string, error) {
 	n, err := strconv.Atoi(value)
 	if err != nil || n < 0 {

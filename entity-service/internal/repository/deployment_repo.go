@@ -38,10 +38,8 @@ type DeploymentRepository interface {
 	SearchDeployments(ctx context.Context, req domain.SearchDeploymentsRequest) ([]domain.DeploymentView, int, error)
 	// CreateDeployment inserts a deployment row generating id and sequential number natively in PostgreSQL.
 	CreateDeployment(ctx context.Context, req domain.CreateDeploymentRequest, createdBy string) (domain.CreatedDeployment, error)
-	// UpdateDeploymentFields applies a Postgres-side update for the same
-	// field group UpdateDeploymentRequest itself enforces (detail fields XOR
-	// Active=false) -- called on the DUAL_WRITE data source's Postgres-first
-	// leg; the ServiceNow mirror runs separately and asynchronously.
+	// UpdateDeploymentFields applies an update for the same field group
+	// UpdateDeploymentRequest itself enforces (detail fields XOR Active=false).
 	UpdateDeploymentFields(ctx context.Context, req domain.UpdateDeploymentRequest, updatedBy string) (domain.UpdatedDeployment, error)
 }
 

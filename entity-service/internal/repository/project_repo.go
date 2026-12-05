@@ -231,11 +231,9 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		argIdx++
 	}
 
-	// AccountID was previously documented "ServiceNow data source only" even
-	// though project.account_id (migration 000009) is a plain FK already
-	// selected/returned by this same query below -- this is what actually
-	// applies it as a filter for the Postgres data source too. The service
-	// layer validates it's a UUID before this point (project_service.go).
+	// AccountID filters on project.account_id (migration 000009), a plain FK
+	// already selected by this query below. The service layer validates it's a
+	// UUID before this point (project_service.go).
 	if req.AccountID != "" {
 		where += fmt.Sprintf(" AND p.account_id = $%d::uuid", argIdx)
 		filterArgs = append(filterArgs, req.AccountID)

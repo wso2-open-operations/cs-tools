@@ -151,7 +151,7 @@ type Config struct {
 	// the previous system's task SLA records straight into this database's
 	// "sla" table) are kept apart by that tag precisely so the two can
 	// never collide on the same (work_item_id, target) pair -- a
-	// dual-write-mode case can genuinely have both.
+	// case can genuinely have both.
 	//
 	// Known limitation: flipping this to false only stops NEW writes --
 	// any row this engine already registered and left IN_PROGRESS/BREACHED
@@ -780,8 +780,7 @@ type Config struct {
 	EscalationEL2ProductDefaultEmail        string
 	// CaseEscalationNotices is CASE_ESCALATION_NOTICES_ENABLED, the off switch
 	// for publishing case.escalated (the escalation email): unset or "true"
-	// means on wherever Postgres holds the escalation (DATA_SOURCE=postgres and
-	// dual-write); "false" turns it off. See CaseEscalationNoticesOn.
+	// means on; "false" turns it off. See CaseEscalationNoticesOn.
 	CaseEscalationNotices string
 
 	// RedisURL/RedisAddr/RedisPassword configure the optional user cache in
@@ -1137,29 +1136,21 @@ func splitCommaOrDefault(s string, def []string) []string {
 	return def
 }
 
-// HasDatabase reports whether a Postgres connection is configured. It is the
-// gate cmd/api/main.go uses to decide whether to open a pool at all, and
-// routes.go uses to decide whether to register the Postgres-only endpoints
-// (event_publish_failures, sla_clocks).
-//
-// Validate guarantees this is all-or-nothing: either all three of
-// DB_USER/DB_PASSWORD/DB_NAME are set, or none are. So checking DBUser alone
-// would be equivalent — all three are named here to make the contract obvious
-// at the call site rather than relying on that invariant holding elsewhere.
+// HasDatabase reports whether a Postgres connection is configured. Validate
+// requires one, so it is always true in production; tests may build a Config
+// without one, and then cmd/api/main.go opens no pool and routes.go skips the
+// Postgres-only endpoints (event_publish_failures, sla_clocks).
 func (c *Config) HasDatabase() bool {
 	return c.DBUser != "" && c.DBPassword != "" && c.DBName != ""
 }
 
 // Validate checks that the configuration is self-consistent. It returns an
 // error if SERVER_PORT/HEALTH_PORT are unusable or resolve to the same
-// port, if DATA_SOURCE is an unrecognised value, if the DB variables are
-// missing when DATA_SOURCE=postgres (see db.NewPoolIfNeeded) or only
-// partially set in either mode, if
-// SERVICENOW_INTEGRATION_SERVICE_BASE_URL is missing when
-// DATA_SOURCE=servicenow, if EVENT_HUB_BROKER/EVENT_HUB_CONNECTION_STRING/
-// EVENT_HUB_TOPIC are only partially set, if the SALES_ENTITY_* vars are
-// only partially set, or if SERVER_READ_TIMEOUT/SERVER_WRITE_TIMEOUT/
-// REQUEST_TIMEOUT/UPSTREAM_CLIENT_TIMEOUT are unparsable or not positive.
+// port, if DATA_SOURCE is not "postgres", if the DB variables are missing,
+// if EVENT_HUB_BROKER/EVENT_HUB_CONNECTION_STRING/EVENT_HUB_TOPIC are only
+// partially set, if the SALES_ENTITY_* vars are only partially set, or if
+// SERVER_READ_TIMEOUT/SERVER_WRITE_TIMEOUT/REQUEST_TIMEOUT/
+// UPSTREAM_CLIENT_TIMEOUT are unparsable or not positive.
 func (c *Config) Validate() error {
 	if c.loadErr != nil {
 		return c.loadErr

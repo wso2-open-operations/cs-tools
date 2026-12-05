@@ -131,12 +131,9 @@ func resolutionCodeChoices(ctx context.Context, labels []string) []domain.Choice
 //
 // A label with no entry in snCauseKey is skipped and logged at DEBUG (this
 // runs on every metadata request and the gap is expected, so WARN would just
-// flood the logs): migration 0108
-// added case_cause_enum's USER_MISTAKE value with no matching ServiceNow
-// picklist entry, so offering it here would let a caller pick a cause the
-// dual-write mirror's own patchCaseFields then rejects with "cause contains
-// invalid value" -- a choice list must never offer a value the write path
-// can't actually accept.
+// flood the logs): migration 0108 added case_cause_enum's USER_MISTAKE
+// value with no matching ServiceNow picklist entry, and a choice list must
+// never offer a value the write path can't actually accept.
 func causeChoices(ctx context.Context, labels []string) []domain.ChoiceListItem {
 	out := make([]domain.ChoiceListItem, 0, len(labels))
 	for _, l := range labels {
@@ -250,8 +247,7 @@ func (s *projectMetadataService) GetProjectMetadata(ctx context.Context, project
 
 // severityEnumToChoice maps case_severity_enum's own labels (migration
 // 000018) to the {ServiceNow numeric id, display label} pair
-// ProjectFeatures.AcceptedSeverityValues has always carried on the
-// ServiceNow data source (snChoiceOption.id/label) -- the same ids
+// ProjectFeatures.AcceptedSeverityValues has always carried -- the same ids
 // case_repo.go's severityToSNLabel resolves S0..S4 from/to, and the same
 // display labels backend-v2's own caseSeverityDisplayLabels uses.
 // AcceptedSeverityValues carries ServiceNow's own numeric ids, which

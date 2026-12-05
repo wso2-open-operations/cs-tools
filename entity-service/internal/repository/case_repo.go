@@ -524,7 +524,7 @@ type CaseRepository interface {
 	// CreateCaseFeedback records caseID's emoji feedback. Returns a
 	// *apierror.ConflictError if feedback was already submitted for this
 	// case (work_item_feedback.work_item_id is UNIQUE -- one submission per
-	// case, matching the ServiceNow-backed path's own one-shot survey).
+	// case).
 	CreateCaseFeedback(ctx context.Context, caseID string, params CreateCaseFeedbackParams) (CaseFeedbackCreated, error)
 	// SetCaseWatchList replaces the case's watch list (work_item_watcher
 	// rows keyed by the case's own id, which is also its work_item id)
@@ -609,11 +609,8 @@ type CaseRepository interface {
 	// GetCaseEtaSharedOn returns work_item.eta_shared_on for caseID -- nil
 	// (not an error) when the case has no fix ETA shared yet, or the case
 	// id doesn't exist. See domain.CaseView.EtaSharedOn's own doc comment
-	// for why this is a dedicated single-column lookup: the plain-ServiceNow
-	// data source's own GetCaseByID has no Postgres row to read this from
-	// via its usual join (it never runs one), so snCaseService calls this
-	// directly through pgFallback instead, rather than paying for a full
-	// CaseRepository.GetCaseByID just for one column.
+	// for why this is a dedicated single-column lookup, rather than paying for
+	// a full CaseRepository.GetCaseByID just for one column.
 	GetCaseEtaSharedOn(ctx context.Context, caseID string) (*time.Time, error)
 	// GetCaseWorkaroundProvidedOn returns work_item.workaround_provided_on
 	// for caseID -- nil (not an error) when no workaround is marked
@@ -654,7 +651,7 @@ type CaseRepository interface {
 	// acknowledged it yet (work_item.acknowledged_by_user_id IS NULL), or
 	// leaves it untouched if someone already has -- the same idempotent
 	// "claim once" semantics domain.UpdateCaseRequest.Acknowledge's own doc
-	// comment documents for the ServiceNow data source. Returns whether the
+	// comment documents. Returns whether the
 	// case was already acknowledged before this call, a reference to whoever
 	// holds the acknowledgement now (this call's actor if newly claimed, else
 	// whoever claimed it first), the case's number, and updated_on (only
@@ -688,9 +685,8 @@ type CaseRepository interface {
 	// oldValue to newValue, attributed to actorEmail. SearchCaseActivities'
 	// own field_change branch already renders any field_name generically
 	// (see caseActivityFieldChangeLabel) -- this is the missing write half:
-	// nothing wrote to this table on the Postgres data source before this,
-	// even though the ServiceNow data source's own sync process populates
-	// it there, so a Postgres-native mutation's own change never appeared
+	// nothing wrote to this table for a Postgres-native mutation, so its own
+	// change never appeared
 	// in the case's activity feed. Best-effort by every caller (a failure
 	// here must not undo or fail the mutation that already succeeded), so
 	// this itself just returns whatever error occurs, with no special
@@ -764,12 +760,7 @@ func NewCaseRepository(db *Scoped, vis ...CRVisibility) CaseRepository {
 // is deployed to a database, and this must only be deployed once ServiceNow
 // has stopped allocating from the same series, or a number issued here can
 // later be issued by ServiceNow too (CLAUDE.md, "CreateCase and case
-// numbers"). service_request/engagement/security_report_analysis/announcement
-// were previously rejected outright on this data source
-// (caseService.CreateCase's own "supported only for dual-write" check,
-// updated alongside this) purely because this method had nowhere to write
-// them -- now that it does, that restriction only applies to the plain
-// ServiceNow-less gap that no longer exists.
+// numbers").
 func (r *caseRepo) CreateCase(ctx context.Context, req domain.CreateCaseRequest) (domain.Case, error) {
 	return InTxReturning(ctx, r.db, func(tx pgx.Tx) (domain.Case, error) {
 		return createCaseTx(ctx, tx, req)
@@ -814,8 +805,7 @@ func createCaseTx(ctx context.Context, tx pgx.Tx, req domain.CreateCaseRequest) 
 	}
 	// related_case_id lives only on "case", and only this branch writes it.
 	// Nothing is committed yet, so a missing target fails the create rather
-	// than being stored as NULL (the dual-write path cannot do that: ServiceNow
-	// already has the new case by the time its Postgres insert runs).
+	// than being stored as NULL.
 	if (req.Type == "" || req.Type == "case") && req.RelatedCaseID != "" {
 		var ok bool
 		if err := tx.QueryRow(ctx,
@@ -1490,8 +1480,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	cv.EtaSharedOn = etaSharedOn
 	// autoclosure_step is csm-sync-service's copy of u_autoclosure_step
 	// (DEFAULT/FIRST_COMMENT/ON_HOLD/SECOND_COMMENT) and autoclosure_state_on of
-	// u_autoclosure_state_time, passed through as the ServiceNow data source
-	// does. An empty step is no step (NULL), so a case never in the sequence
+	// u_autoclosure_state_time, passed through as is. An empty step is no step
+	// (NULL), so a case never in the sequence
 	// omits both fields.
 	if autoclosureStep != nil && *autoclosureStep != "" {
 		cv.AutoclosureStep = autoclosureStep
@@ -2355,10 +2345,8 @@ func scanCaseRow(row pgx.Row, withResolvedOn bool) (domain.Case, error) {
 	var c domain.Case
 	var internalID *string
 	// deploymentID/deployedProductID: normally NOT NULL by the time a case
-	// is read back here, but CreateCaseFromServiceNow's own existingRefOrNil
-	// can legitimately write NULL for either when the SN-first case's
-	// deployment/deployed product isn't yet mirrored in Postgres (see that
-	// method's own doc comment) -- a *string scan avoids the same
+	// is read back here, but either can be NULL for a case whose deployment/
+	// deployed product has not reached Postgres yet -- a *string scan avoids the same
 	// "cannot scan NULL into *string" panic this file already guards
 	// against for internalID/severity/etc, confirmed live the first time
 	// this path could actually return NULL here.
@@ -4020,10 +4008,8 @@ func (r *caseRepo) AddCaseWatcherByEmailIfAbsent(ctx context.Context, caseID, id
 	// to uuid raises rather than failing the WHERE, which a plain email
 	// would trip on every call) OR an email, case-insensitively: callers of
 	// this method pass whatever work_item.created_by actually holds for
-	// the case's own data source, which in practice is not consistently
-	// one shape or the other (confirmed live: a dual-write create's
-	// createdBy is ServiceNow's own raw actor string; a same-looking column
-	// on another path can already be a resolved id). Either way, an
+	// the case, which in practice is not consistently one shape or the other
+	// (an email on some paths, a resolved id on others). Either way, an
 	// identity matching no user, like a caseID that doesn't exist, simply
 	// inserts zero rows rather than erroring or guessing.
 	_, err := r.db.Exec(ctx, `

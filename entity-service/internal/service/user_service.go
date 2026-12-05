@@ -100,12 +100,9 @@ func validateUUIDs(field string, ids []string) error {
 	return nil
 }
 
-// derefSeverity/derefState dereference domain.CaseView/Case's now-optional
-// Severity/State (nil in practice for most real Postgres cases, but always
-// set on the ServiceNow data source) to their plain zero-valued type, for a
-// caller (map lookup, string conversion, equality check) that predates
-// those fields becoming optional and only ever runs against the
-// ServiceNow-backed path where a nil is not actually expected.
+// derefSeverity/derefState dereference domain.CaseView/Case's optional
+// Severity/State (nil in practice for most real Postgres cases) to their plain
+// zero-valued type, for a caller that predates those fields becoming optional.
 func derefSeverity(s *domain.CaseSeverity) domain.CaseSeverity {
 	if s == nil {
 		return ""

@@ -113,24 +113,16 @@ func normalizePatchPlannedWindow(req domain.PatchChangeRequestRequest) (domain.P
 }
 
 // NormalizeCreatePlannedWindow is the exported entry point of
-// normalizeCreatePlannedWindow, for the service layer: the ServiceNow-first
-// (dual-write) create validates the window with it BEFORE ServiceNow is called,
-// so a refused date can never leave a ServiceNow record behind, and the
-// repository applies it again to what it writes.
+// normalizeCreatePlannedWindow, for the service layer: it validates the window
+// before create, and the repository applies it again to what it writes.
 func NormalizeCreatePlannedWindow(req domain.CreateChangeRequestRequest) (domain.CreateChangeRequestRequest, error) {
 	return normalizeCreatePlannedWindow(req)
 }
 
 // PlannedTimestampForServiceNow re-writes a planned start / end the repository
-// accepted (see parsePlannedTimestamp) in the one layout the previous system's change
-// request API takes, "YYYY-MM-DD HH:MM:SS" in UTC, for the dual-write mirror:
-// the PostgreSQL data source accepts RFC 3339 with a zone as well, which the
-// service in front of that system refuses ("must follow the format"), so an RFC 3339
-// PATCH used to commit in PostgreSQL and then fail every mirror write. A value that
-// does not parse is returned unchanged (the repository has already judged it):
-// that is right for the mirror, whose input was judged, and wrong for a value
-// nobody has judged -- the data source that talks to the previous system directly
-// uses StrictMirrorPlannedTimestamp, which refuses it instead.
+// accepted (see parsePlannedTimestamp) in the layout ServiceNow's change request
+// API takes, "YYYY-MM-DD HH:MM:SS" in UTC. A value that does not parse is
+// returned unchanged.
 func PlannedTimestampForServiceNow(value string) string {
 	t, err := parsePlannedTimestamp("plannedStartOn", value)
 	if err != nil {

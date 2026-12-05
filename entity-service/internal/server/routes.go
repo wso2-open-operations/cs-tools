@@ -57,19 +57,14 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// shared by every repository that reads or writes a change request.
 	crVisibility := CRVisibilityFromConfig(cfg)
 	if db != nil {
-		// Nothing reads the policy without a database (the ServiceNow data source
-		// serves change requests itself), so only say which mode this process is in
-		// when it matters.
+		// Nothing reads the policy without a database (tests may pass a nil pool),
+		// so only say which mode this process is in when it matters.
 		logCRVisibility(cfg)
 	}
 	// accessSvc resolves the caller's AccessScope from the validated identity
 	// auth.Middleware attaches to every request (see AccessService's own doc
 	// comment for the full decision table). Constructed once and shared by
-	// every Postgres-backed service that scopes its reads by it. It only takes
-	// effect on the Postgres data source: in ServiceNow mode the project/case
-	// reads go to ServiceNow itself with the forwarded x-user-id-token, so
-	// scoping there is ServiceNow's own (snProjectService/snCaseService hold a
-	// pgFallback but do not route GetProjectByID/GetCaseByID through it).
+	// every service that scopes its reads by it.
 	//
 	// Constructed before userSvc (moved up from its original spot further
 	// down) specifically so NewUserService can take it directly, gating
@@ -162,10 +157,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		eventPublishFailureHandler = handler.NewEventPublishFailureHandler(eventPublishFailureSvc)
 	}
 
-	// EventPublisherService is optional, like every ServiceNow-only
-	// dependency below — gated on EventHubBroker rather than cfg.DataSource,
-	// since publishing is a distinct concern from which backend serves reads
-	// (see config.Config.EventHubBroker's doc comment). Also gated on
+	// EventPublisherService is optional, gated on EventHubBroker (see
+	// config.Config.EventHubBroker's doc comment). Also gated on
 	// EventPublishingEnabled, a separate safe-by-default kill switch: Event
 	// Hub can be fully configured and this still stays nil until that's
 	// explicitly turned on. nil when unset; every caller (snCaseService,
@@ -1087,8 +1080,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewSkillService(repository.NewSkillRepository(db), accessSvc, cfg.AuthAdminRoles),
 		)
 	}
-	// customer_call (migration 0073) backs call requests on the Postgres
-	// data source, so these routes are registered for both data sources.
+	// customer_call (migration 0073) backs call requests.
 	callRequestRepo := repository.NewCallRequestRepository(repository.NewScoped(db))
 	activeCallRequestSvc := service.NewCallRequestService(callRequestRepo, userRepo)
 	callRequestHandler := handler.NewCallRequestHandler(activeCallRequestSvc)
@@ -1436,25 +1428,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		outageHandler = handler.NewOutageHandler(outageSvc)
 	}
 
-	// cloudStatusHandler is Postgres-only, and unconditionally so even though
-	// the outage endpoints above are ServiceNow-only. It reads the mirrored
-	// `outage` table directly rather than through the integration service:
-	// the sweep is a background decision over every in-scope outage, not a
-	// user-facing read, and routing it through ServiceNow would both reproduce
-	// the flow it is replacing and make the port depend on the system being
-	// decommissioned.
+	// cloudStatusHandler reads the `outage` table directly rather than through
+	// the integration service: the sweep is a background decision over every
+	// in-scope outage, not a user-facing read.
 	// The public status dashboard's reads, consumed by
 	// wso2-enterprise/uptime-dashboard via csm-integration-service. They
-	// replace five ServiceNow Scripted REST APIs and have no
-	// ServiceNow-backed counterpart here.
+	// replace five ServiceNow Scripted REST APIs.
 	//
-	// *** GATED ON db != nil LIKE EVERY OTHER POSTGRES-ONLY HANDLER. *** An
-	// earlier version built these unconditionally. With
-	// DATA_SOURCE=servicenow the pool is nil, so the first request to any
-	// /cloud-status or /internal/cloud-status route dereferenced nil --
-	// Recovery caught the panic and returned a 500, which is a confusing
-	// answer to a route that simply is not available in that mode. Leaving
-	// them unregistered gives an honest 404 instead.
+	// *** GATED ON db != nil LIKE EVERY OTHER POSTGRES-ONLY HANDLER. *** Without
+	// a pool (tests only) these routes stay unregistered and answer 404 instead
+	// of panicking on a nil pool.
 	var cloudStatusDashboardHandler *handler.CloudStatusDashboardHandler
 	var cloudStatusHandler *handler.CloudStatusHandler
 	// availabilityHandler is the PRODUCER for the three dashboard endpoints
@@ -1593,11 +1576,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	// event_publish_failures, sla_clocks, scheduled_task_run and
-	// alert_incident_mapping are not data-source specific, but all four are
-	// Postgres-backed, and the database is optional when
-	// DATA_SOURCE=servicenow — so unlike the role catalogue and team
-	// registry below, these are registered only when a pool exists. With no
-	// database they 404 rather than panicking on a nil pool.
+	// alert_incident_mapping are Postgres-backed and registered only when a pool
+	// exists (production always has one; tests may pass nil). With no database
+	// they 404 rather than panicking on a nil pool.
 	if eventPublishFailureHandler != nil {
 		mux.HandleFunc("POST /event-publish-failures", eventPublishFailureHandler.CreateEventPublishFailure)
 		mux.HandleFunc("POST /event-publish-failures/search", eventPublishFailureHandler.SearchEventPublishFailures)
@@ -2206,7 +2187,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("GET /slas/{id}", internalOnly(accessSvc, taskSlaHandler.GetTaskSla))
 	mux.HandleFunc("POST /slas/search", internalOnly(accessSvc, taskSlaHandler.SearchTaskSlas))
 
-	// Registered unconditionally; the non-ServiceNow data source is served by
+	// Registered unconditionally; tasks are served by
 	// service.NewUnavailableTaskService, which answers 503 (see above).
 	mux.HandleFunc("POST /cases/{id}/tasks/search", taskHandler.SearchCaseTasks)
 	mux.HandleFunc("POST /tasks/search", taskHandler.SearchTasks)
@@ -2225,9 +2206,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("GET /specialist-handoff-teams", internalOnly(accessSvc, incidentHandler.ListSpecialistHandoffTeams))
 
 	// Postgres-backed, and deliberately separate from outageHandler above:
-	// that one is the ServiceNow-backed outage entity API, this is only the
-	// internal-stakeholder notification sweep. They will converge when the
-	// outage entity itself moves to Postgres.
+	// that one is the outage entity API, this is only the internal-stakeholder
+	// notification sweep.
 	if outageNotificationHandler != nil {
 		mux.HandleFunc("POST /outage-notifications/sweep", outageNotificationHandler.SweepOutageNotifications)
 		mux.HandleFunc("GET /outages/{id}/notification-state", outageNotificationHandler.GetOutageNotificationState)

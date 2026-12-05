@@ -40,11 +40,10 @@ import (
 // IncidentView/SearchIncidentView render State/Priority/Category/Subcategory/
 // ContactType/ResolutionCode as plain, unvalidated strings (per those types'
 // own field comments), and the real enum column text is passed through --
-// except where a label differs from the value the API accepts and the
-// ServiceNow data source returns: state 'CANCELED', resolution code
-// 'SOLVED_WORK_AROUND'/'NOT_ACTIONABLE_ALERT' and contact type 'SITE_24_7'
-// are mapped back on read (incidentStateFromEnum and its siblings), so a
-// client sees the same values in both data sources. The SEARCH FILTER path
+// except where a label differs from the value the API accepts: state
+// 'CANCELED', resolution code 'SOLVED_WORK_AROUND'/'NOT_ACTIONABLE_ALERT' and
+// contact type 'SITE_24_7' are mapped back on read (incidentStateFromEnum and
+// its siblings), so a client sees the API's values. The SEARCH FILTER path
 // uses the strict domain enums (SearchIncidentsFilters.Priorities, the
 // generic Filters array's "state"), and three of them have real, easy-to-miss
 // mismatches against their Postgres enum's actual labels:
@@ -60,11 +59,6 @@ import (
 // The specialist handoff writes through ApplySpecialistHandoff, and
 // GetIncidentByID derives IncidentView.SpecialistHandoff from its work notes
 // and runbook task (specialistHandoffSummary).
-//
-// CreateIncidentFromServiceNow (below) is the exception, same as
-// CaseRepository.CreateCaseFromServiceNow: it backs
-// DATA_SOURCE=postgres-servicenow-dual-write's SN-first incident creation,
-// where identity comes from ServiceNow rather than being generated here.
 type IncidentRepository interface {
 	// SupportGroupOfService returns the service's name and support group
 	// (Found false when no service has the id, GroupID "" when it has no
@@ -94,8 +88,7 @@ type IncidentRepository interface {
 	// incident (comments + field changes), newest first.
 	SearchIncidentActivities(ctx context.Context, req domain.SearchIncidentActivitiesRequest) ([]domain.CaseActivity, int, error)
 	// CreateIncidentComment inserts a new comment row for the given incident
-	// -- WorkNotes/AdditionalComments side effect of UpdateIncident's
-	// DATA_SOURCE=postgres-servicenow-dual-write path (see
+	// -- WorkNotes/AdditionalComments side effect of UpdateIncident (see
 	// incidentService.UpdateIncident's own doc comment). Mirrors
 	// CaseRepository.CreateCaseComment's INSERT-with-existence-check shape,
 	// but scoped to the "incident" subtype table specifically rather than
@@ -1268,8 +1261,7 @@ func incidentContactTypeFromEnum(label *string) *string {
 
 // incidentStateFromEnum is incidentStateToEnum's (incident_service.go)
 // inverse, for reads: the enum's 'CANCELED' goes back out as "CANCELLED",
-// the value the API accepts and the ServiceNow data source returns. Every
-// other label is passed through unchanged.
+// the value the API accepts. Every other label is passed through unchanged.
 func incidentStateFromEnum(label *string) *string {
 	if label != nil && *label == "CANCELED" {
 		v := string(domain.IncidentStateCancelled)

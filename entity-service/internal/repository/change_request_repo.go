@@ -122,12 +122,6 @@ import (
 // derived positionally in buildChangeRequestApprovals; see that function's
 // own doc comment for exactly what is and isn't replicated from
 // ChangeRequestUtils.getChangeRequestApprovals.
-//
-// CreateChangeRequestFromServiceNow (below) is the exception, same as
-// CaseRepository.CreateCaseFromServiceNow/IncidentRepository.CreateIncidentFromServiceNow:
-// it backs DATA_SOURCE=postgres-servicenow-dual-write's SN-first change
-// request creation, where identity comes from ServiceNow rather than being
-// generated here.
 type ChangeRequestRepository interface {
 	// SearchChangeRequests returns a filtered, sorted, paginated slice of
 	// change requests together with the total count of matching rows
@@ -335,9 +329,8 @@ func ValidateCreateChangeRequestType(t *domain.ChangeRequestType) error {
 func ptrString(s string) *string { return &s }
 
 // ChangeRequestTypeSupported reports whether t has a change_model label,
-// i.e. whether CreateChangeRequestFromServiceNow can persist it. Exported so
-// the service layer can reject an unsupported type before, not after, the
-// ServiceNow-first create -- see createChangeRequestSNFirst's own comment.
+// i.e. whether CreateChangeRequest can persist it. Exported so the service
+// layer can reject an unsupported type up front.
 func ChangeRequestTypeSupported(t domain.ChangeRequestType) bool {
 	_, ok := changeRequestTypeToChangeModel[t]
 	return ok
@@ -2501,9 +2494,7 @@ const changeRequestApprovalStagesQuery = `
 // column's own comment.
 //
 // u.id is selected alongside asa.id because domain.ChangeRequestApprover.ID
-// must be the approver's own user id, not this junction row's id -- the
-// ServiceNow-backed GetChangeRequestApprovals (sn_change_request_service.go)
-// already returns sysidToUUID(the approver's own sys_id) there, and the CSM
+// must be the approver's own user id, not this junction row's id, and the CSM
 // webapp's isMyPendingApproval compares this field against the signed-in
 // caller's own /users/me id to decide whether to render Approve/Reject at
 // all. A real, reported bug: this query used to select only asa.id, so

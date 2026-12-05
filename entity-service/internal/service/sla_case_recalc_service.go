@@ -48,8 +48,8 @@ type CaseClockPauseRecalcResult struct {
 
 // CaseSLAPauseRecalcReport is RecalculateCasePauseTotals' own return value.
 // HasHistory is false (Clocks always empty) when the case has no state
-// activity history at all to replay -- the common case for a real case
-// handled through the ServiceNow-backed write path today, not a rare edge
+// activity history at all to replay -- the common case for a case only synced
+// from ServiceNow, not a rare edge
 // case (see that method's own doc comment) -- and existing clocks are left
 // exactly as they are rather than guessed at.
 type CaseSLAPauseRecalcReport struct {
@@ -104,9 +104,8 @@ const recalcScheduleWSO2BusinessDays = "WSO2 Business days"
 // condition.
 //
 // Why only Postgres-native cases: work_item_activity (migration 0055) is
-// only ever written by caseService's own write path -- snCaseService (the
-// ServiceNow-backed path this deployment's DATA_SOURCE actually uses for
-// real cases) writes none of it. A case with zero state-activity rows has
+// only ever written by caseService's own write path -- a case only synced
+// from ServiceNow has none of it. A case with zero state-activity rows has
 // no history to replay at all, so HasHistory is false and nothing is
 // touched -- never guessed at from an empty log.
 //
@@ -283,7 +282,7 @@ func conditionReferencesOnlyState(translated string) bool {
 // (AWAITING_INFO) every pause_condition/resume_condition is actually
 // authored against -- into that enum vocabulary. Reuses
 // snCaseLikeStateLabels, the same lowercase-label-to-enum table this
-// package's own ServiceNow-backed callers already rely on for exactly this
+// package's other callers already rely on for exactly this
 // label set. ok is false for a value this table doesn't recognize -- the
 // caller must treat that as "can't replay this", never guess.
 func normalizeActivityState(label string) (string, bool) {

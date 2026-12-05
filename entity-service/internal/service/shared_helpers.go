@@ -255,16 +255,10 @@ func validateProjectSearchFilters(req domain.SearchProjectsRequest) error {
 	return nil
 }
 
-// validateCreateIncidentRequest is the request validation both incident
-// create paths share: the ServiceNow one (before its POST) and the plain
-// Postgres one (before its insert), so the same input is rejected the same
-// way whichever data source is behind the endpoint.
+// validateCreateIncidentRequest is the request validation for incident creation.
 func validateCreateIncidentRequest(req domain.CreateIncidentRequest) error {
-	// Reject before the ServiceNow call, not after: createIncidentSNFirst
-	// creates the ServiceNow incident first and has no compensating delete,
-	// so a value too long for either ServiceNow's u_enviroment (max 40) or
-	// this service's own environment column (VARCHAR(40)) must fail fast
-	// here rather than leave an orphaned ServiceNow incident behind.
+	// Reject before the insert: a value too long for this service's own
+	// environment column (VARCHAR(40)) must fail with a clear message.
 	if req.Environment != nil && len([]rune(*req.Environment)) > 40 {
 		return &apierror.ValidationError{
 			Msg: "environment must not exceed 40 characters",
@@ -862,18 +856,12 @@ func publishWorkaroundProvidedEvent(ctx context.Context, publisher EventPublishe
 }
 
 // publishStatusChangedEvent is publishStatusChanged's actual body, factored
-// out to a package-level function so caseService.UpdateCase
-// (DATA_SOURCE=postgres-servicenow-dual-write, and any future data source
-// that writes state through the same repository) can call it too, the same
-// reasoning publishCaseCreatedEvent's own doc comment gives: event
-// publishing should follow "did Postgres actually record this change",
-// never a DATA_SOURCE check, so a future data-source change doesn't
-// silently stop notifications from firing. newStatus is a display label —
-// ServiceNow's own raw state label for snCaseService's callers (e.g. "Work
-// In Progress"), or caseStateDisplayLabel's lookup for caseService's own
-// domain.CaseState value — never a bare enum/domain string, so
-// csm-notification-service's rendered "Status changed to <newStatus>"
-// reads the same regardless of which data source produced it. before is
+// out to a package-level function so caseService.UpdateCase can call it too:
+// event publishing should follow "did Postgres actually record this change".
+// newStatus is a display label (caseStateDisplayLabel's lookup for
+// caseService's own domain.CaseState value) -- never a bare enum/domain
+// string, so csm-notification-service's rendered "Status changed to
+// <newStatus>" reads the same everywhere. before is
 // the case as fetched immediately before the update was applied — the
 // caller has already used it (or the equivalent pre-update value) to
 // confirm the state is actually transitioning, not a caller re-PATCHing
@@ -1016,17 +1004,8 @@ func publishIncidentStopSignals(ctx context.Context, publisher EventPublisherSer
 }
 
 // publishIncidentCreatedEvent is publishIncidentCreated's actual body,
-// factored out to a package-level function so
-// incidentService.createIncidentSNFirst (DATA_SOURCE=postgres-servicenow-dual-write)
-// can call it too, AFTER its own Postgres insert succeeds, rather than
-// relying on snIncidentService's own automatic publish -- which fires right
-// after the ServiceNow POST returns, before that Postgres insert has even
-// been attempted. A consumer could otherwise receive incident.created for an
-// incident the Postgres-backed read API (the only one live in this mode)
-// cannot yet, or ever, return -- CodeRabbit correctly flagged this on PR
-// #1922. publisher may be nil (e.g. the dual-write mirror instance is
-// constructed with publisher=nil specifically so its own CreateIncident
-// never double-publishes -- see routes.go's incident DataSource wiring).
+// factored out to a package-level function. publisher may be nil, in which
+// case nothing is published.
 func publishIncidentCreatedEvent(ctx context.Context, publisher EventPublisherService, req domain.CreateIncidentRequest, incidentID, number, createdOn string, fetch incidentViewFetcher) {
 	if publisher == nil {
 		return
@@ -1302,16 +1281,8 @@ var caseGithubIssueActionableStates = map[domain.CaseState]struct{}{
 const applyCaseStateSLATimeout = 5 * time.Second
 
 // publishCaseCreatedEvent is publishCaseCreated's actual body, factored out
-// to a package-level function so caseService.createCaseSNFirst
-// (DATA_SOURCE=postgres-servicenow-dual-write) can call it too, AFTER its
-// own Postgres insert succeeds — same reasoning
-// publishIncidentCreatedEvent's own doc comment gives for incident: calling
-// it only after that insert succeeds means a consumer never receives
-// case.created for a case the Postgres-backed read API (the only one live
-// in this mode) cannot yet, or ever, return. getCaseByID is the caller's
-// own GetCaseByID method value (ServiceNow-backed for snCaseService,
-// Postgres-backed for caseService) — this function is data-source-agnostic
-// beyond that.
+// to a package-level function. getCaseByID is the caller's own GetCaseByID
+// method value.
 //
 // It re-fetches the case via getCaseByID rather than building the payload
 // from the create response/req alone: a create response carries only a
@@ -1366,12 +1337,9 @@ const applyCaseStateSLATimeout = 5 * time.Second
 // publishAsync) so no goroutine-draining hook is needed on this service's
 // shutdown path — publishCaseCreatedTimeout bounds the added latency instead.
 // Any failure (enrichment or publish) is logged and does not fail case
-// creation itself: the case already exists (in ServiceNow, and — for the
-// dual-write path — in Postgres too) by this point, and a notification-side
-// hiccup must not be reported to the caller as a failed case creation.
-// publisher may be nil (e.g. the dual-write mirror instance is constructed
-// with publisher=nil specifically so its own CreateCase never
-// double-publishes — see routes.go's case DataSource wiring).
+// creation itself: the case already exists in Postgres by this point, and a
+// notification-side hiccup must not be reported to the caller as a failed case
+// creation. publisher may be nil, in which case nothing is published.
 func publishCaseCreatedEvent(
 	ctx context.Context,
 	publisher EventPublisherService,

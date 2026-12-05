@@ -1029,12 +1029,9 @@ type ChangeRequestService interface {
 }
 
 // TimeCardService defines the operations available on the time-cards entity.
-// The Postgres-backed implementation (timeCardService) resolves the caller's
-// identity from their x-user-id-token the same way caseService does for case
-// comments (see repository.TimeCardRepository), rather than forwarding a
-// token to a downstream service the way the ServiceNow-backed implementation
-// does -- so "SN enforces authorization" below applies to that implementation
-// only; the Postgres-backed one enforces submitter/state checks itself
+// The implementation (timeCardService) resolves the caller's identity from
+// their x-user-id-token the same way caseService does for case comments (see
+// repository.TimeCardRepository), and enforces submitter/state checks itself
 // (e.g. UpdateTimeCardFields' "AND state = 'submitted'" guard).
 type TimeCardService interface {
 	// SearchTimeCards returns a paginated list of time cards filtered by optional
@@ -1043,7 +1040,7 @@ type TimeCardService interface {
 	// CreateTimeCard logs a new time card against a case in the submitted state.
 	CreateTimeCard(ctx context.Context, req domain.CreateTimeCardRequest) (domain.TimeCardMutationResponse, error)
 	// UpdateTimeCard edits an editable (submitted) time card, or transitions its
-	// state (approve/reject) when req.State is set. SN enforces authorization.
+	// state (approve/reject) when req.State is set.
 	UpdateTimeCard(ctx context.Context, req domain.UpdateTimeCardRequest) (domain.TimeCardMutationResponse, error)
 	// SearchCaseTimeCards returns a paginated list of time cards grouped and
 	// rolled up by case, using the same filters as SearchTimeCards.
@@ -1100,9 +1097,9 @@ type ITServiceService interface {
 // The Postgres-backed implementation (commentService) supports referenceType
 // "case", "conversation", "change_request", and "incident" -- every work_item
 // subtype the comment table's work_item_id foreign key can point at (see
-// repository.ReferenceTypeToWorkItemType). "deployment" is ServiceNow-only:
+// repository.ReferenceTypeToWorkItemType). "deployment" is not supported:
 // deployment is its own standalone table (migration 0018), not a work_item
-// subtype, so a Postgres-backed comment can never reference one.
+// subtype, so a comment can never reference one.
 type CommentService interface {
 	// SearchComments returns a paginated list of comments for the given reference entity.
 	SearchComments(ctx context.Context, req domain.SearchCommentsRequest) (domain.SearchCommentsResponse, error)

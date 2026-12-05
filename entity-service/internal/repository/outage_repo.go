@@ -32,10 +32,9 @@ import (
 // OutageRepository is the Postgres backing for the outage entity API.
 //
 // *** THIS MIRRORS THE SERVICENOW CONTRACT, IT DOES NOT REDESIGN IT. ***
-// Every shape it returns is domain.Outage as the ServiceNow-backed service
-// already returns it, because the portal is already built against that shape
-// and the point of this implementation is that the same UI keeps working once
-// DATA_SOURCE stops being "servicenow".
+// Every shape it returns is domain.Outage as the portal already expects it,
+// because the portal is built against that shape and the point is that the
+// same UI keeps working.
 //
 // Three values the ServiceNow side computes upstream are computed here
 // instead, and they are the only places this can silently diverge:
@@ -289,8 +288,7 @@ func formatOutageInterval(d time.Duration) string {
 // read does.
 //
 // The number comes from outage_number_seq, seeded at 10000 so OUT0010000 sits
-// above ServiceNow's current OUT0001887 and cannot collide with numbers
-// ServiceNow keeps allocating while dual-write is on.
+// above the numbers ServiceNow had issued (OUT0001887).
 func (r *outageRepo) Create(ctx context.Context, in OutageWrite) (domain.Outage, error) {
 	// *** ONE TRANSACTION, BECAUSE A PARTIAL CREATE IS WHAT ACTUALLY
 	// HAPPENED. *** On the first live run the insert succeeded and the

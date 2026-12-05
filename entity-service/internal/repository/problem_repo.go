@@ -51,12 +51,6 @@ import (
 // source itself, with no fixed, confirmed transition rule set to reimplement
 // here (see domain.UpdateProblemRequest's own doc comment -- deliberately
 // not a closed enum for exactly this reason).
-//
-// CreateProblemFromServiceNow (below) is the exception, same as
-// CaseRepository.CreateCaseFromServiceNow/IncidentRepository.CreateIncidentFromServiceNow:
-// it backs DATA_SOURCE=postgres-servicenow-dual-write's SN-first problem
-// creation, where id/number come from ServiceNow rather than being generated
-// here.
 type ProblemRepository interface {
 	// SearchProblems returns a filtered, paginated slice of problems
 	// together with the total count of matching rows before pagination.
@@ -114,12 +108,9 @@ type ProblemRepository interface {
 
 	// ApplyProblemTransition moves the problem along t and writes req's plain
 	// fields, in one transaction, with the row locked. With enforceFrom, a
-	// problem not in t.From is a ValidationError naming its current state
-	// (DATA_SOURCE=postgres, where this is the only state machine). Without
-	// it the move is applied whatever Postgres holds: dual-write calls it
-	// only after ServiceNow, the authority there, has accepted the same move,
-	// and Postgres may lag behind ServiceNow. See ProblemTransition for the
-	// side effects.
+	// problem not in t.From is a ValidationError naming its current state.
+	// Without it the move is applied whatever Postgres holds. See
+	// ProblemTransition for the side effects.
 	ApplyProblemTransition(ctx context.Context, req domain.UpdateProblemRequest, t ProblemTransition, enforceFrom bool, actorEmail string) (time.Time, error)
 }
 

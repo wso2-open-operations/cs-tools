@@ -96,9 +96,7 @@ func otherFieldsAlongsideType(req domain.UpdateCaseRequest) []string {
 }
 
 // validateCaseTypeTransfer validates a request that carries a type and returns
-// the canonical target type. It applies the same rules as the ServiceNow data
-// source's own UpdateCase (sn_case_service.go), so both data sources accept the
-// same transfers and reject the same ones with the same words:
+// the canonical target type, rejecting invalid transfers with these words:
 //
 //   - the type is one of the four transferable types (aliases such as
 //     "default_case" resolved first);

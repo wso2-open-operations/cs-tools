@@ -28,18 +28,15 @@ import (
 // task endpoints.
 const taskUnavailableMsg = "tasks are only supported for the ServiceNow data source"
 
-// unavailableTaskService is the Postgres-data-source stand-in for TaskService.
-// Tasks live only in the ServiceNow backing store, so every operation reports
+// unavailableTaskService is the stand-in for TaskService. Tasks are not
+// served by this service, so every operation reports
 // a 503 rather than the route being left unregistered: an unregistered route
 // answers 404, which the OpenAPI spec does not document for these paths and
 // which callers cannot distinguish from a genuinely missing resource.
-//
-// This mirrors caseService's handling of the ServiceNow-only tag operations
-// (AddCaseTag/RemoveCaseTag/SearchTags), which return the same error type.
 type unavailableTaskService struct{}
 
 // NewUnavailableTaskService returns a TaskService that reports every task
-// operation as unavailable for the current data source.
+// operation as unavailable.
 func NewUnavailableTaskService() TaskService { return &unavailableTaskService{} }
 
 // SearchCaseTasks implements TaskService.

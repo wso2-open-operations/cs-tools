@@ -26,8 +26,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// pgProjectUpdateService implements ProjectUpdateService against Postgres,
-// for DATA_SOURCE=postgres.
+// pgProjectUpdateService implements ProjectUpdateService against Postgres.
 //
 // It covers the PATCH /projects/{id} contract (domain.ProjectUpdateRequest)
 // fields that have a real Postgres column to write to:

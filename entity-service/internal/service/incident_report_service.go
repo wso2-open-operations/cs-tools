@@ -115,7 +115,7 @@ func WithSpecialOpsAlertTeamGroups(svc IncidentReportService, groups repository.
 	return svc
 }
 
-// NewIncidentReportService constructs the flow logic for DATA_SOURCE=postgres.
+// NewIncidentReportService constructs the flow logic.
 func NewIncidentReportService() IncidentReportService {
 	return &incidentReportService{}
 }

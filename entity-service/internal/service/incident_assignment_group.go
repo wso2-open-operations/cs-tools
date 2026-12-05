@@ -68,9 +68,6 @@ const errAssignmentGroupNotAllowed = "assignmentGroupId must be an active group 
 //  5. a lookup that fails returns its error: the incident is not created,
 //     rather than created unassigned.
 //
-// In dual-write mode it runs on Postgres before the ServiceNow create, so both
-// stores get the same group and a refused group never reaches ServiceNow.
-//
 // An invalid serviceId is left for request validation to reject.
 func resolveAssignmentGroup(ctx context.Context, req domain.CreateIncidentRequest, defaultServiceID string, l assignmentGroupLookups) (assignmentGroupDecision, error) {
 	if req.AssignmentGroupID != nil {

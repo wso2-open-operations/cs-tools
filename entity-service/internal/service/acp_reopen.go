@@ -85,10 +85,8 @@ type ACPReopen struct {
 	// with the reopen; ProjectReactivationDrainer publishes it. false (no
 	// event publisher configured): the project is still reopened, no email.
 	Notify bool
-	// Mirror copies a reopen to the previous system's project
-	// (DATA_SOURCE=postgres-servicenow-dual-write), as PATCH /projects/{id}
-	// copies ACP's suspension: the same fields, the same dispatcher. nil in
-	// every other mode.
+	// Mirror, when set, copies a reopen to another system's project, as PATCH
+	// /projects/{id} copies ACP's suspension. Nothing sets it now; nil means no copy.
 	Mirror func(ctx context.Context, projectID string, req domain.ProjectUpdateRequest)
 	// InternalDomains are the address domains the notice may go to
 	// (ACP_INTERNAL_EMAIL_DOMAINS; "@wso2.com" when empty): it is an
@@ -649,9 +647,8 @@ func (a *ACPReopen) salesforceOpenBeforeCommit(salesforceProjectID string) func(
 	}
 }
 
-// mirror copies a committed reopen to the previous system's project
-// (dual-write only): the tracks set back to Open and the new
-// suspensionProcessState, as PATCH /projects/{id} copies ACP's suspension.
+// mirror copies a committed reopen through Mirror, if set: the tracks set back to
+// Open and the new suspensionProcessState.
 func (a *ACPReopen) mirror(ctx context.Context, projectID string, w domain.ACPReopenWrite) {
 	if a.Mirror == nil {
 		return

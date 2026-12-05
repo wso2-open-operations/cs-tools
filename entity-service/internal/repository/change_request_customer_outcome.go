@@ -407,9 +407,8 @@ func customerHasRequestedRow(ctx context.Context, q crQuerier, stageID, userID s
 //     project.
 //
 // It runs in repository code only and writes only approval_stage /
-// approval_stage_approver rows through the established provisioning: the pure
-// ServiceNow data source never reaches it, and nothing of csm-sync-service's
-// own rows is changed.
+// approval_stage_approver rows through the established provisioning, and
+// nothing of csm-sync-service's own rows is changed.
 func ensureCustomerStageForLegacy(ctx context.Context, tx pgx.Tx, id, actorEmail string) error {
 	if !IsExternalCaller(ctx) {
 		return nil

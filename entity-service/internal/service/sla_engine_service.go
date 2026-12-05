@@ -28,8 +28,7 @@ import (
 
 // slaClockEligibleCreateTypes are the case-like req.Type values this
 // engine's own clock registration runs for on CREATE -- case_service.go's
-// CreateCase/createCaseSNFirst and sn_case_service.go's CreateCase each
-// check req.Type against this set before calling RegisterCaseClocks/
+// CreateCase checks req.Type against this set before calling RegisterCaseClocks/
 // registerCaseSLAClocksEvent, rather than hardcoding "case" alone the way
 // this used to work. That restriction predates this engine actually having
 // confirmed, non-duplicated policy coverage for any other type: "case" was
@@ -156,24 +155,10 @@ type SLAEngineService interface {
 	//
 	// workaroundProvidedOverride/fixEtaSharedOverride exist for the exact
 	// same reason RegisterCaseClocks' severity/ApplyCaseStateEffects' state
-	// parameters do (see loadCaseFacts' own doc comment): on
-	// snCaseService's dual-write path, the field this call is reacting to
-	// was just written to the previous system, not to this service's own
-	// Postgres mirror -- that mirror is kept current by a separate,
-	// continuously-running sync job on its own schedule, not synchronously
-	// within this request, so a fresh repository.CaseFacts read immediately
-	// after the PATCH can still show the OLD value (a CodeRabbit-caught
-	// gap: this call originally took no override at all, so a case whose
-	// workaround/fix-ETA PATCH landed on ServiceNow could be reevaluated
-	// against stale facts -- a newly-provided workaround not pausing its
-	// clock, a newly-shared fix ETA not stopping it, or a recall leaving a
-	// clock paused). Both are nil on caseService's own plain-Postgres call
-	// site, where the write that just happened IS this service's own
-	// Postgres row, already committed by the time this runs -- a fresh read
-	// is already correct there, no override needed. Only the field this
-	// specific PATCH actually touched is overridden; whichever one didn't
-	// change still gets its value from the fresh read, which is already
-	// correct for it.
+	// parameters do (see loadCaseFacts' own doc comment): a caller may know a
+	// newer value than a fresh read would show. Only the field this specific PATCH
+	// actually touched is overridden; the other one gets its value from the fresh
+	// read. Both may be nil when no override is needed.
 	ApplyCaseFieldEffects(ctx context.Context, caseID string, workaroundProvidedOverride, fixEtaSharedOverride *bool)
 	// ApplyCaseStateEffects evaluates the case's CURRENTLY ACTIVE clocks
 	// (RESPONSE/WORKAROUND/RESOLUTION) against their OWN bound sla_policy's
@@ -208,7 +193,7 @@ type SLAEngineService interface {
 	// called once, from incident creation, over repository.IncidentFacts/
 	// service.incidentConditionFacts instead of CaseFacts/caseConditionFacts.
 	// priority overrides a fresh read the same way RegisterCaseClocks'
-	// severity does, for the same dual-write-mirror-lag reason.
+	// severity does.
 	//
 	// Only one real sla_policy row currently matches anything here --
 	// "Cloud Incident - High Priority" (RESOLUTION, Choreo/Asgardeo,
@@ -259,8 +244,7 @@ func NewSLAEngineService(repo repository.SLAEngineRepository) SLAEngineService {
 // loadCaseFacts reads caseID's current CaseFacts fresh from Postgres and
 // applies the optional overrides callers may already know more
 // authoritatively than a fresh read would: severityOverride (an in-flight
-// severity a dual-write case's own Postgres mirror may not have
-// caught up to yet), stateOverride (ApplyCaseStateEffects is always
+// severity not yet committed), stateOverride (ApplyCaseStateEffects is always
 // handed the case's brand new state directly from the PATCH that triggered
 // it, for the exact same reason), and workaroundProvidedOverride/
 // fixEtaSharedOverride (ApplyCaseFieldEffects' own two overrides -- see

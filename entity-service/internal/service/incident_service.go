@@ -461,8 +461,7 @@ func parseIncidentFieldFiltersPostgres(f domain.SearchIncidentsFilters, now time
 // source applies beyond parseIncidentFieldFiltersPostgres's tuple -- the
 // assignment group (work_item.assignment_group_id), the category and the
 // last-updated window -- into the request's internal fields, where
-// incidentWhereClause reads them. The ServiceNow data source does not take
-// "category" / "updatedOn" (ParseIncidentFieldFilters rejects them there).
+// incidentWhereClause reads them.
 func parseIncidentListFiltersPostgres(f *domain.SearchIncidentsFilters, now time.Time) error {
 	for _, ff := range f.Filters {
 		switch ff.Field {
@@ -595,7 +594,7 @@ func NewIncidentService(repo repository.IncidentRepository, eventPublisher Event
 	return &incidentService{repo: repo, eventPublisher: eventPublisher}
 }
 
-// NewIncidentServiceWithPublisher is NewIncidentService for DATA_SOURCE=postgres when the platform
+// NewIncidentServiceWithPublisher is NewIncidentService when the platform
 // creates incidents itself: CreateIncident publishes incident.created once
 // the Postgres insert commits (the event the call-escalation ladders start from) and keeps the create's
 // notes as comments, and UpdateIncident writes the engineer's claim (state, assignee, resolution) and
@@ -919,7 +918,7 @@ func priorityFromImpactUrgency(impact, urgency string) string {
 	return [...]string{"CRITICAL", "HIGH", "MODERATE", "LOW", "PLANNING"}[rank(impact)+rank(urgency)]
 }
 
-// UpdateIncident supports three field groups, on a DATA_SOURCE=postgres
+// UpdateIncident supports three field groups, on an
 // instance that creates its own incidents (NewIncidentServiceWithPublisher;
 // alert-born SRE incidents need their follow-up alerts as work notes and their
 // engineer's claim). The read-only NewIncidentService answers 503. The three

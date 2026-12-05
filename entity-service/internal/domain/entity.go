@@ -33,10 +33,9 @@ const (
 	UserTypeCustomer UserType = "customer"
 	// UserTypeSystem identifies automated system actors.
 	UserTypeSystem UserType = "system"
-	// UserTypeExternal identifies a customer or partner contact, as reported by the
-	// ServiceNow data source. Note the two sources name this concept differently: the
-	// postgres source emits "customer", ServiceNow emits "external". Callers that
-	// branch on staff-vs-not must treat both as non-staff.
+	// UserTypeExternal identifies a customer or partner contact. Older data used
+	// "external" where Postgres emits "customer", so callers that branch on
+	// staff-vs-not must treat both as non-staff.
 	UserTypeExternal UserType = "external"
 )
 
@@ -98,10 +97,8 @@ type SearchUsersFilters struct {
 	UserNames   []string   `json:"userNames"`
 	Emails      []string   `json:"emails"`
 	// UserIDs restricts the search to specific users. It intersects with the other
-	// filters, and supplying it also lifts the active-only default so a deactivated
-	// user stays retrievable by ID (ServiceNow data source; the Postgres data
-	// source has no such implicit active-only default to lift -- it only
-	// filters by activeness when Active is explicitly set).
+	// filters. There is no implicit active-only default; users are only filtered
+	// by activeness when Active is explicitly set.
 	UserIDs []string `json:"userIds"`
 	// GroupIDs restricts the search to members of these groups -- on
 	// ServiceNow, resolved to a user-ID set before the upstream call, since
@@ -227,7 +224,7 @@ type ReorderSavedFilterViewRequest struct {
 	Position  *int                     `json:"position,omitempty"`
 }
 
-// SNUser is the user view returned by the ServiceNow data source.
+// SNUser is a user view type from the retired ServiceNow data source.
 type SNUser struct {
 	ID       string  `json:"id"`
 	UserName string  `json:"userName"`
@@ -363,7 +360,7 @@ type SearchSNUsersResponse struct {
 	Offset int      `json:"offset"`
 }
 
-// GetUserMeResponse is the response for GET /users/me from the ServiceNow data source.
+// GetUserMeResponse is the response for GET /users/me.
 type GetUserMeResponse struct {
 	ID        string  `json:"id"`
 	Email     string  `json:"email"`
@@ -688,8 +685,7 @@ type AccountView struct {
 	// Account.Primary_Partner_Name2__c, written by the Salesforce Account ingest).
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle is the account's life cycle (account.life_cycle, Salesforce's
-	// account status: "Customer", "Prospect", ...). Nil when unknown, and
-	// always nil on the ServiceNow data source.
+	// account status: "Customer", "Prospect", ...). Nil when unknown.
 	LifeCycle *string `json:"lifeCycle"`
 	// HealthSummary is set only when the search asked for it
 	// (filters.includeHealthSummary); omitted otherwise.
@@ -1519,7 +1515,7 @@ type ProjectAccountRef struct {
 // unaffected.
 type ProjectClosureFields struct {
 	// ClosureState is the project's closure/access state (project.wso2_closure_state,
-	// migration 0014 -- populated on both data sources).
+	// migration 0014).
 	ClosureState *string `json:"closureState"`
 	// EndDateClosureState reflects the closure state driven by the project's end date.
 	EndDateClosureState *string `json:"endDateClosureState"`
@@ -1654,14 +1650,12 @@ type ProjectUpdateRequest struct {
 	// unchanged. When true, the automatic Account Closure Process never
 	// evaluates the project.
 	SuspensionProcessOverridden *bool `json:"suspensionProcessOverridden,omitempty"`
-	// OnboardingStatus sets the project's onboarding status (Postgres data
-	// sources only; rejected on the ServiceNow data source). Accepts the labels
+	// OnboardingStatus sets the project's onboarding status. Accepts the labels
 	// reads return ("Not-Started", "In-Progress", "On-Hold", "Completed",
 	// "Cancelled", "Expired", "Not-Applicable"), ignoring case, hyphens,
 	// underscores and spaces.
 	OnboardingStatus *string `json:"onboardingStatus,omitempty"`
-	// OnboardingOwner sets the project's onboarding owner to this user id
-	// (Postgres data sources only; rejected on the ServiceNow data source).
+	// OnboardingOwner sets the project's onboarding owner to this user id.
 	// Must be an active internal user. Clearing the owner is not supported:
 	// null and omitted both leave it unchanged.
 	OnboardingOwner *string `json:"onboardingOwner,omitempty"`
@@ -1679,8 +1673,7 @@ type ProjectUpdateRequest struct {
 	OnboardingProductionReadinessCompletionDate *string `json:"onboardingProductionReadinessCompletionDate,omitempty"`
 }
 
-// ProjectUpdateResponse is the result of a project update operation
-// (ServiceNow data source only).
+// ProjectUpdateResponse is the result of a project update operation.
 type ProjectUpdateResponse struct {
 	Message string              `json:"message"`
 	Project ProjectUpdateResult `json:"project"`
@@ -1758,16 +1751,13 @@ type SearchProjectsRequest struct {
 	// SortOrder is the sort direction ("asc" or "desc").
 	SortOrder string `json:"sortOrder"`
 	// AccountID filters to projects belonging to this account. Platform
-	// UUID. Supported on both data sources: the ServiceNow path converts it
-	// to that backing data source's internal id before dispatch; the
-	// Postgres path applies it directly against project.account_id
-	// (project_repo.go).
+	// UUID, applied directly against project.account_id (project_repo.go).
 	AccountID string `json:"accountId"`
 	// OnboardingStatus filters to projects whose onboarding status is one of
 	// the given values.
 	OnboardingStatus []string `json:"onboardingStatus"`
 	// ArrTodayGte filters to projects whose linked account's current ARR is
-	// greater than or equal to this value. ServiceNow only; Postgres returns 400.
+	// greater than or equal to this value. Not supported: returns 400.
 	ArrTodayGte string `json:"arrTodayGte"`
 	// SubRegion filters to projects whose linked account is in this sub-region.
 	SubRegion string `json:"subRegion"`
@@ -1795,42 +1785,29 @@ type SearchProjectsRequest struct {
 	// ExcludeClosureStates filters out projects whose closure state (see
 	// ProjectClosureFields.ClosureState — "Open"/"Suspended"/"Restricted") is
 	// any of the given values, e.g. ["Restricted", "Suspended"]. Unlike
-	// ClosureStatus above, there is no upstream ServiceNow filter parameter for
-	// excluding a set of states, so the ServiceNow data source applies this by
-	// paging through every match and filtering in Go, not by passing it through
-	// as a request filter. The Postgres data source applies it as a real SQL
-	// filter instead, against the project.wso2_closure_state column (case-
-	// insensitive — see project_repo.go's SearchProjects).
+	// ClosureStatus above, this is applied as a SQL filter against the
+	// project.wso2_closure_state column (case-insensitive -- see
+	// project_repo.go's SearchProjects).
 	ExcludeClosureStates []string `json:"excludeClosureStates,omitempty"`
 	// ExcludeSubscriptionTypes filters out projects whose subscription type is
 	// any of the given values, e.g. ["cloud_support", "cloud_evaluation_support"].
-	// Same "no upstream filter, applied in Go" caveat as ExcludeClosureStates
-	// for the ServiceNow data source. The Postgres data source applies it as a
-	// real SQL filter against project_type.name (migrations 0031/0032,
-	// joined via project.project_type_id -- the same ServiceNow project
-	// "type" reference field, normalized the same way
-	// snTypeNameToSubscriptionType normalizes it) -- a project with no
-	// project_type_id set is never excluded, same NULL-permissive
-	// semantics as ExcludeClosureStates (see project_repo.go's
-	// SearchProjects).
+	// Applied as a real SQL filter against project_type.name (migrations 0031/0032,
+	// joined via project.project_type_id) -- a project with no project_type_id set is
+	// never excluded, same NULL-permissive semantics as ExcludeClosureStates (see
+	// project_repo.go's SearchProjects).
 	ExcludeSubscriptionTypes []SubscriptionType `json:"excludeSubscriptionTypes,omitempty"`
 	// ExcludeProjectKeys filters out projects whose Key (see ProjectView.Key)
 	// is any of the given values, e.g. ["APEXIA", "VERIDIAN"] — a caller-
 	// supplied denylist by project key, unrelated to closure state or
-	// subscription type. Same "no upstream filter, applied in Go" caveat as
-	// ExcludeClosureStates for the ServiceNow data source; the Postgres data
-	// source applies it as a real SQL filter against project.key instead.
+	// subscription type. Applied as a real SQL filter against project.key.
 	// Matching is exact and case-sensitive (project keys are opaque
 	// identifiers, not display text).
 	ExcludeProjectKeys []string `json:"excludeProjectKeys,omitempty"`
 	// SfIDs restricts results to projects whose Salesforce id (ProjectView.SfID)
 	// is any of the given values — the include-side counterpart of
 	// ExcludeProjectKeys, for callers that hold Salesforce ids rather than
-	// platform UUIDs. Matching is exact and case-sensitive. The Postgres data
-	// source applies it as a real SQL filter against project.sf_id; the
-	// ServiceNow data source has no upstream filter for it, so it is applied
-	// in Go by paging through every match, with the same page-bound caveat as
-	// ExcludeClosureStates.
+	// platform UUIDs. Matching is exact and case-sensitive. Applied as a real SQL
+	// filter against project.sf_id.
 	SfIDs []string `json:"sfIds,omitempty"`
 	// ClosureStates is the include-side counterpart of ExcludeClosureStates:
 	// keeps only projects whose closure state is any of the given values
@@ -1888,8 +1865,7 @@ type AggregateProjectsRequest struct {
 type ProjectSearchAccountRef struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Region/SubRegion/ArrToday are nil when no value is recorded. ArrToday is
-	// ServiceNow data source only.
+	// Region/SubRegion/ArrToday are nil when no value is recorded.
 	Region    *string `json:"region"`
 	SubRegion *string `json:"subRegion"`
 	ArrToday  *string `json:"arrToday"`
@@ -1980,7 +1956,7 @@ type Opportunity struct {
 	// Stage is the opportunity's sales stage (e.g. "50 - Closed Won"), nil when absent.
 	Stage *string `json:"stage"`
 	// SfID is the Salesforce Opportunity Id (sf_opportunity.sf_id), nil when not
-	// linked and always nil on the ServiceNow data source.
+	// linked.
 	SfID *string `json:"sfId"`
 }
 
@@ -2049,7 +2025,7 @@ type ProjectOpportunityLink struct {
 	Project     *EntityRef `json:"project"`
 	Opportunity *EntityRef `json:"opportunity"`
 	// SfID is the Salesforce Linked_Opportunity__c Id (sf_opportunity_link.link_sf_id),
-	// nil when not linked and always nil on the ServiceNow data source.
+	// nil when not linked.
 	SfID *string `json:"sfId"`
 }
 
@@ -2076,7 +2052,7 @@ type SearchProjectOpportunityLinksResponse struct {
 	HasMore bool                     `json:"hasMore"`
 }
 
-// --- project metadata/stats (ServiceNow data source only) ---
+// --- project metadata/stats ---
 
 // ChoiceListItem is one available option for a ServiceNow choice-list field —
 // used in metadata responses that enumerate the valid values for a field
@@ -2330,8 +2306,7 @@ type Product struct {
 // SearchProductsRequest is the input for a product search operation.
 // SearchQuery is matched case-insensitively against name. Class optionally
 // restricts results to a single product class; the set of accepted values
-// and the default applied when it is empty both depend on the active data
-// source — see the Postgres- and ServiceNow-backed search implementations.
+// and the default applied when it is empty are set by the product service.
 type SearchProductsRequest struct {
 	Pagination  Pagination `json:"pagination"`
 	SearchQuery string     `json:"searchQuery"`
@@ -2348,7 +2323,7 @@ type SearchProductsResponse struct {
 	HasMore  bool      `json:"hasMore"`
 }
 
-// SNProduct is the product view returned by the ServiceNow data source.
+// SNProduct is the product view type from the retired ServiceNow data source.
 // SN products do not carry timestamp fields; class is a free-form label from ServiceNow.
 type SNProduct struct {
 	ID    string `json:"id"`
@@ -2375,7 +2350,7 @@ const (
 	SupportStatusDiscontinued SupportStatus = "discontinued"
 )
 
-// SNProductVersion is the ServiceNow-backed product version type.
+// SNProductVersion is the product version type from the retired ServiceNow data source.
 // Date fields are strings (e.g. "2024-01-15") rather than time.Time to avoid
 // parse errors when SN returns empty strings for optional date fields.
 type SNProductVersion struct {
@@ -2531,9 +2506,7 @@ type DeploymentView struct {
 // case-insensitively against name. IDs matches the deployment's own id
 // directly -- added so a caller holding only a deployment id (no project
 // context) can still resolve it, e.g. backend-v2's attachment authorization
-// check for a deployment-referenced attachment. Only applied on the
-// Postgres data source today (deploymentRepo.SearchDeployments); the
-// ServiceNow-backed search (snDeploymentService) does not support it.
+// check for a deployment-referenced attachment.
 type SearchDeploymentsRequest struct {
 	Pagination      Pagination       `json:"pagination"`
 	SearchQuery     string           `json:"searchQuery"`
@@ -2778,10 +2751,8 @@ type SearchDeployedProductsResponse struct {
 // DeploymentIDs filter, which starts from already-known deployments rather
 // than a product/version. Needed for EOL/product-version-targeted
 // announcements: there is no existing query path from "product X, version Y"
-// back to the projects running it. Supported on both data sources: Postgres
-// resolves it directly via deployed_product.project_id (migration 0019's
-// FK straight to project), ServiceNow via a platform-wide deployment scan
-// (see that data source's own implementation).
+// back to the projects running it. Postgres resolves it directly via
+// deployed_product.project_id (migration 0019's FK straight to project).
 //
 // The result is always restricted to projects eligible for an announcement
 // at all (excluding Restricted/Suspended closure states and Cloud Support/
@@ -2823,14 +2794,7 @@ type CreateDeployedProductRequest struct {
 	Description  *string  `json:"description"`
 	// Category is one of the lower-case deployed_product_category_enum codes
 	// ("pdp", "ms", "ps", "cl", "pc" -- same vocabulary as
-	// SearchDeployedProductsRequest.ProductCategories), optional. Postgres-only:
-	// ServiceNow's own deployed-product create/update payloads (see
-	// snCreateDeployedProductPayload/snUpdateDeployedProductPayload,
-	// sn_deployed_product_service.go) have no classification field at all, so
-	// this is never forwarded to the SN mirror under dual-write -- the same
-	// "write it where the data actually has a column, skip the mirror call
-	// entirely rather than send a field it would ignore or reject" precedent
-	// documented on patchCaseFieldsBundle's own four-of-nine mirrored fields.
+	// SearchDeployedProductsRequest.ProductCategories), optional.
 	Category *string `json:"category,omitempty"`
 }
 
@@ -2865,8 +2829,7 @@ type UpdateDeployedProductRequest struct {
 	Updates      []ProductUpdateEntry `json:"updates,omitempty"`
 	Active       *bool                `json:"active"`
 	// Category -- see CreateDeployedProductRequest.Category's own doc comment
-	// for the vocabulary and why it is Postgres-only (never forwarded to the
-	// SN mirror).
+	// for the vocabulary.
 	Category *string `json:"category,omitempty"`
 }
 
@@ -2987,11 +2950,8 @@ const (
 	CaseCauseInfrastructureProxy           CaseCause = "INFRASTRUCTURE_PROXY"
 	CaseCauseInfrastructureOther           CaseCause = "INFRASTRUCTURE_OTHER"
 	CaseCauseUnknown                       CaseCause = "UNKNOWN"
-	// CaseCauseUserMistake (case_cause_enum, migration 0108) has no
-	// ServiceNow numeric choice-value counterpart in snCauseKey -- a
-	// dual-write UpdateCase setting this cause gets a clean ValidationError
-	// from that map's own existence check rather than a wrong/silent write,
-	// so this is safe to allow on the Postgres-generic path without it.
+	// CaseCauseUserMistake (case_cause_enum, migration 0108) has no ServiceNow
+	// numeric choice-value counterpart in snCauseKey (see causeChoices).
 	CaseCauseUserMistake CaseCause = "USER_MISTAKE"
 )
 
@@ -3189,8 +3149,7 @@ type UserReference struct {
 	Name  string  `json:"name"`
 	// IsInternal is true when the person resolved to an INTERNAL-type user
 	// (WSO2 staff). Comment authors, and the creator and watch-list users of a
-	// case read from PostgreSQL, set it; the ServiceNow data source has no
-	// user_type on its case payload and omits it. Absent means "not known to be
+	// case read from PostgreSQL, set it. Absent means "not known to be
 	// internal", never "known external".
 	IsInternal bool `json:"isInternal,omitempty"`
 }
@@ -3304,7 +3263,7 @@ type CaseView struct {
 	AcknowledgedBy *AssignedEngineerRef `json:"acknowledgedBy"`
 	// WorkaroundProvidedOn is when the case's workaround was marked provided, null
 	// until marked (and cleared again on recall). Pauses the case's Workaround SLA
-	// clock in the backing data source while set (ServiceNow data source only).
+	// clock while set.
 	WorkaroundProvidedOn *time.Time `json:"workaroundProvidedOn"`
 	// WorkaroundProvidedBy is the engineer who marked the workaround as provided,
 	// null until marked.
@@ -3349,15 +3308,10 @@ type CaseView struct {
 	WorstCaseFixEta *string `json:"worstCaseFixEta"`
 	// EtaSharedOn is when a fix ETA was last shared with the customer (the
 	// "Share fix ETA with customer" action) -- nil when none has been shared
-	// yet. Postgres-only (work_item.eta_shared_on, migration 0021): there is
-	// no equivalent field on ServiceNow's own GET /cases/{id} response at
-	// all, unlike BestCaseFixEta/MostLikelyFixEta/WorstCaseFixEta above
-	// (which ARE real ServiceNow fields) -- this is sourced from Postgres
-	// for every data source, including the plain ServiceNow one (via
-	// CaseService.GetCaseEtaSharedOn, best-effort through pgFallback when
-	// configured). Used by SLAEngineService.CompleteFixEtaSharedClocks'
-	// own caller to detect a newly-shared ETA and complete the
-	// workaround/resolution clocks -- see that method's own doc comment.
+	// yet (work_item.eta_shared_on, migration 0021). Used by
+	// SLAEngineService.CompleteFixEtaSharedClocks' own caller to detect a
+	// newly-shared ETA and complete the workaround/resolution clocks -- see that
+	// method's own doc comment.
 	EtaSharedOn *time.Time `json:"etaSharedOn,omitempty"`
 	// Tags are the free-text labels attached to the case via ServiceNow's generic
 	// platform label/label_entry mechanism (not a case-specific column). Tags
@@ -3422,10 +3376,9 @@ type SearchCasesFilters struct {
 	// AnyOf expresses cross-field OR: each entry is a branch whose own
 	// Filters array is ANDed together; the branches themselves are OR'd
 	// against each other, and the whole AnyOf result is ANDed with Filters
-	// (if both are present). Only fields with a direct, non-subquery
-	// ServiceNow mapping are supported inside a branch -- see
-	// service.ParseCaseFieldFilterGroups for the exact supported field set.
-	// Requires ServiceNow data source.
+	// Only fields with a direct, non-subquery mapping are supported inside a
+	// branch -- see service.ParseCaseFieldFilterGroups for the exact supported
+	// field set.
 	AnyOf []CaseFilterBranch `json:"anyOf,omitempty"`
 }
 
@@ -3552,11 +3505,7 @@ type ParsedCaseFilters struct {
 	ResolutionNotesEmpty bool
 	// TaskSLAFilter filters cases by Task SLA businessElapsedPercent range (optional).
 	// Populated from the "taskSLABusinessElapsedPercent" filter field's gte/lte bounds.
-	// Implemented on both data sources: an EXISTS over sla_live on Postgres
-	// (case_repo.go), forwarded to ServiceNow's own CaseUtils on that data
-	// source. When config.SLADataSource is servicenow, a plain-Postgres
-	// caseService forwards the whole search to a ServiceNow delegate instead
-	// of running the Postgres query itself -- see WithSLASearchDelegate.
+	// Implemented as an EXISTS over sla_live (case_repo.go).
 	TaskSLAFilter *TaskSLAFilter
 	// EscalationLevels filters cases to one of these escalation level ids ("0"-"5"),
 	// from the "escalationLevel" filter field's in values (optional).
@@ -3575,8 +3524,7 @@ type ParsedCaseFilters struct {
 	// HasActiveAccountEscalation filters cases to those whose parent ACCOUNT
 	// has an active escalation (active_account_escalation.state IN 100,101),
 	// from the "accountEscalationActive" filter field's eq value (optional;
-	// nil means no filter on this field). Wire field on the SN payload:
-	// "accountEscalationActive". Requires ServiceNow data source.
+	// nil means no filter on this field). Wire field: "accountEscalationActive".
 	//
 	// Distinct from HasActiveEscalation above: HasActiveEscalation filters by
 	// whether the CASE ITSELF carries an active escalation; this field
@@ -3655,9 +3603,8 @@ type SearchCasesRequest struct {
 	GroupBy string `json:"groupBy,omitempty"`
 	// SkipTotal asks the search not to count every matching record. The response's
 	// total is then TotalNotComputed (-1) and only the requested page is read.
-	// For callers that never show a total, such as global search. Ignored by the
-	// ServiceNow-backed service, which always reports one, and when GroupBy is
-	// set (the totals are the bucket counts).
+	// For callers that never show a total, such as global search. Ignored when
+	// GroupBy is set (the totals are the bucket counts).
 	SkipTotal bool `json:"skipTotal,omitempty"`
 	// CountOnly is the mirror image of SkipTotal: the search runs only the
 	// COUNT query and skips the page query entirely, returning Cases as an
@@ -3849,8 +3796,7 @@ type SearchCaseView struct {
 	// state on the Postgres data source (work_item.project_id has no NOT
 	// NULL constraint).
 	Project *EntityRef `json:"project"`
-	// ProjectKey is the project's short human-readable key (e.g. "TESTQUERYSUB").
-	// Populated for the ServiceNow data source only; null otherwise.
+	// ProjectKey is the project's short human-readable key (e.g. "TESTQUERYSUB"); null when unknown.
 	ProjectKey      *string    `json:"projectKey"`
 	Deployment      *EntityRef `json:"deployment"`
 	DeployedProduct *EntityRef `json:"deployedProduct"`
@@ -3862,24 +3808,21 @@ type SearchCaseView struct {
 	RelatedCase      *EntityRef     `json:"relatedCase"`
 	Conversation     *EntityRef     `json:"conversation"`
 	// AccountDetails is the case's account reference, including support tier
-	// (Type) and the account's CRE/SRE teams where known. Populated on both
-	// data sources; null when the case has no account.
+	// (Type) and the account's CRE/SRE teams where known; null when the case has
+	// no account.
 	AccountDetails *AccountRef `json:"account"`
 	// BestCaseFixEta is the internal-only best-case fix-commitment date, as a
-	// date-only "YYYY-MM-DD" string. Populated on both data sources -- on
-	// Postgres, read from work_item.best_case_eta the same way GetCaseByID
+	// date-only "YYYY-MM-DD" string, read from work_item.best_case_eta the same way GetCaseByID
 	// already does; null when unset. CSM-engineer-facing only, never shared
 	// with the customer.
 	BestCaseFixEta *string `json:"bestCaseFixEta"`
 	// MostLikelyFixEta is the internal-only most-likely fix-commitment date, as
-	// a date-only "YYYY-MM-DD" string. Populated on both data sources -- on
-	// Postgres, read from work_item.most_likely_eta the same way GetCaseByID
+	// a date-only "YYYY-MM-DD" string, read from work_item.most_likely_eta the same way GetCaseByID
 	// already does; null when unset. CSM-engineer-facing only, never shared
 	// with the customer.
 	MostLikelyFixEta *string `json:"mostLikelyFixEta"`
 	// WorstCaseFixEta is the internal-only worst-case fix-commitment date, as a
-	// date-only "YYYY-MM-DD" string. Populated on both data sources -- on
-	// Postgres, read from work_item.worst_case_eta the same way GetCaseByID
+	// date-only "YYYY-MM-DD" string, read from work_item.worst_case_eta the same way GetCaseByID
 	// already does; null when unset. CSM-engineer-facing only, never shared
 	// with the customer.
 	WorstCaseFixEta *string `json:"worstCaseFixEta"`
@@ -3921,10 +3864,8 @@ type SearchCasesResponse struct {
 // each other and of every other field in this request. RelatedCaseID, AutocloseHoldUntil,
 // Subject, Description, DeploymentID, DeployedProductID, BestCaseFixEta, MostLikelyFixEta, and
 // WorstCaseFixEta may be combined with each other in any subset within a single request.
-// WatchList, AssigneeEmail, ParentID, RelatedCaseID, Subject, Description,
-// DeploymentID, DeployedProductID, BestCaseFixEta, MostLikelyFixEta, and WorstCaseFixEta
-// are only supported for the ServiceNow data source. (AutocloseHoldUntil is supported on every
-// data source, except for announcements, which have no auto-closure sequence.)
+// (AutocloseHoldUntil is supported for every case type except announcements,
+// which have no auto-closure sequence.)
 // An explicitly empty WatchList clears the case's watch list and counts as a provided field.
 // ResolutionCode, Cause, and CloseNotes are optional resolution fields only allowed when
 // State is closed or solution_proposed.
@@ -3986,17 +3927,15 @@ type UpdateCaseRequest struct {
 	// close-gating rule that rejects closing a case with open children.
 	ParentID *string `json:"parentId"`
 	// RelatedCaseID links this case to another case via a looser, non-hierarchical
-	// cross-link, not subject to any close-gating rule. Platform UUID, converted to the
-	// backing data source's internal id before dispatch (ServiceNow data source only).
+	// cross-link, not subject to any close-gating rule. Platform UUID.
 	RelatedCaseID *string `json:"relatedCaseId"`
 	// AutocloseHoldUntil places the case on hold in ServiceNow's staged auto-closure
 	// sequence: internally sets u_autoclosure_step = ON_HOLD and u_autoclosure_state_time
 	// to this date together, mirroring the real UX (an engineer picks a hold-until date).
 	// This is the only supported write against the auto-closure sequence — the raw step
-	// enum is not freely settable. Every data source supports it except for announcements
-	// (a 400: they have no auto-closure sequence). The Postgres ones store it in the extension
-	// table's autoclosure_step/autoclosure_state_on and, under dual-write, mirror it to
-	// ServiceNow, whose own flow does the closing.
+	// enum is not freely settable. Not supported for announcements (a 400: they
+	// have no auto-closure sequence). It is stored in the extension table's
+	// autoclosure_step/autoclosure_state_on.
 	//
 	// The hold is a calendar day, and the day is the UTC date of this instant: send the chosen
 	// day at 00:00 UTC (2026-10-22T00:00:00Z holds until 22 Oct). An instant at the end of the
@@ -4004,16 +3943,13 @@ type UpdateCaseRequest struct {
 	// New York is 03:59 on 23 Oct UTC) and would hold a day late, so a client must not derive
 	// the instant from local end-of-day.
 	AutocloseHoldUntil *time.Time `json:"autocloseHoldUntil"`
-	// Subject updates the case's short description/title (ServiceNow data source only).
+	// Subject updates the case's short description/title.
 	Subject *string `json:"subject"`
-	// Description updates the case's full description (ServiceNow data source only).
+	// Description updates the case's full description.
 	Description *string `json:"description"`
-	// DeploymentID moves the case to a different deployment. Platform UUID, converted to
-	// the backing data source's internal id before dispatch (ServiceNow data source only).
+	// DeploymentID moves the case to a different deployment. Platform UUID.
 	DeploymentID *string `json:"deploymentId"`
-	// DeployedProductID moves the case to a different deployed product. Platform UUID,
-	// converted to the backing data source's internal id before dispatch (ServiceNow data
-	// source only).
+	// DeployedProductID moves the case to a different deployed product. Platform UUID.
 	DeployedProductID *string `json:"deployedProductId"`
 	// BestCaseFixEta sets the internal-only best-case fix-commitment date
 	// (ServiceNow u_best_case_fix_eta), as a date-only "YYYY-MM-DD" string —
@@ -4031,35 +3967,33 @@ type UpdateCaseRequest struct {
 	// set in the same request, posts a customer-visible comment summarizing the fix
 	// ETA (built from Product + PublicTicket + the 3 ETA dates), mirroring ServiceNow's
 	// "Share Fix ETA" CWF action. Ignored (no comment posted) when false or omitted,
-	// but the 3 ETA fields still update either way (ServiceNow data source only).
+	// but the 3 ETA fields still update either way. Currently rejected with a 400.
 	AddPublicComment *bool `json:"addPublicComment"`
 	// Product names the product the fix ETA applies to, echoed into the public comment.
-	// Required by ServiceNow when AddPublicComment is true (ServiceNow data source only).
+	// Currently rejected with a 400 (not supported).
 	Product *string `json:"product"`
 	// PublicTicket is the public-facing ticket/issue reference (e.g. a public GitHub
-	// issue) echoed into the public comment. Optional when AddPublicComment is true:
-	// a missing or blank value is sent as "N/A" (ServiceNow data source only).
+	// issue) echoed into the public comment. Currently rejected with a 400 (not
+	// supported).
 	PublicTicket *string `json:"publicTicket"`
 	// Acknowledge, when true, claims the case for the calling engineer: it records
 	// them as the acknowledger if nobody has acknowledged it yet, and otherwise
 	// succeeds without changing anything (the response then carries
 	// AlreadyAcknowledged). Only true is accepted — there is no unacknowledge — and
 	// it cannot be combined with any other field in the same request. Requires an
-	// elevated support role (ServiceNow data source only).
+	// elevated support role.
 	Acknowledge *bool `json:"acknowledge"`
 	// WorkaroundProvided marks (true) or recalls (false) the case's workaround.
 	// Unlike Acknowledge, both true and false are meaningful and accepted -- this
 	// is a toggle, not a one-way claim. Marking it stamps the calling engineer as
-	// the provider and pauses the case's Workaround SLA clock in the backing data
-	// source; recalling clears both (ServiceNow data source only).
+	// the provider and pauses the case's Workaround SLA clock; recalling clears both.
 	WorkaroundProvided *bool `json:"workaroundProvided"`
 	// MarkFixIssued, when true, records that a fix has been issued for the case:
 	// it stamps work_item.fix_issued_on with the current time if it isn't already set,
 	// and otherwise succeeds without changing anything (first-write-wins, same
 	// shape as Acknowledge -- there is no un-mark). Only true is accepted -- like
 	// Acknowledge, there is no unmark path -- and it cannot be combined with any
-	// other field in the same request (Postgres data source only; the mirrored
-	// ServiceNow write happens asynchronously through the dual-write mechanism).
+	// other field in the same request.
 	MarkFixIssued *bool `json:"markFixIssued"`
 	// ActorEmail is set only by an M2M caller that has no x-user-id-token to
 	// resolve an acting user from (e.g. a third-party consumer calling
@@ -4206,9 +4140,7 @@ type WatchListUser struct {
 	// removed by an add/remove request, only by the account's own
 	// stakeholder reassignment changing who resolves into this slot. A user
 	// who is both a real persisted watcher and one of the five stakeholders
-	// appears once, as the Locked copy. Postgres-data-source only -- this concept has no
-	// ServiceNow-side equivalent, so a ServiceNow-backed watcher is always
-	// Locked: false.
+	// appears once, as the Locked copy.
 	Locked bool `json:"locked"`
 	// User is the canonical user reference for this watcher, a sibling of the
 	// flat id/userName/name/email fields. Its id is always null: a watch-list
@@ -4276,9 +4208,7 @@ type CreateCaseRequest struct {
 	// Optional fields
 	RelatedCaseID string `json:"relatedCaseId"`
 	// ResolvedRelatedCaseID is the related-case id already checked against
-	// Postgres, set by the dual-write create path before ServiceNow is called.
-	// CreateCaseFromServiceNow binds it and does not look RelatedCaseID up
-	// again. Nil binds NULL: the id was empty, or the target is not mirrored yet.
+	// Postgres. Nil binds NULL: the id was empty, or the target is not mirrored yet.
 	ResolvedRelatedCaseID *string `json:"-"`
 	ConversationID        string  `json:"conversationId"`
 	// WatchList is watcher emails (Customer Portal / Ballerina). Platform user
@@ -4637,7 +4567,6 @@ type CaseGithubIssueRepoOverride struct {
 
 // CreateCaseGithubIssueRequest is the input for POST /cases/{id}/github-issues.
 // CaseID is populated from the URL path parameter and is not part of the JSON body.
-// Supported by the ServiceNow data source only.
 type CreateCaseGithubIssueRequest struct {
 	CaseID         string                       `json:"-"`
 	Reason         CaseGithubIssueReason        `json:"reason"`
@@ -5086,8 +5015,7 @@ type SearchChangeRequestsRequest struct {
 	Pagination Pagination                  `json:"pagination"`
 	// SkipTotal asks the search not to count every matching record. The response's
 	// total is then TotalNotComputed (-1) and only the requested page is read.
-	// For callers that never show a total, such as global search. Ignored by the
-	// ServiceNow-backed service, which always reports one.
+	// For callers that never show a total, such as global search.
 	SkipTotal bool `json:"skipTotal,omitempty"`
 }
 
@@ -5846,8 +5774,8 @@ type ChangeRequest struct {
 	// and for any customer who was not asked.
 	//
 	// A pointer so that "not computed" stays distinct from false: absent (nil,
-	// omitted from the JSON) for staff and internal callers, for the
-	// ServiceNow data source, and when the check could not be made. A client
+	// omitted from the JSON) for staff and internal callers, and when the check
+	// could not be made. A client
 	// that finds it absent falls back to what it knew before the field existed.
 	CustomerCanAnswer *bool `json:"customerCanAnswer,omitempty"`
 
@@ -5892,11 +5820,9 @@ type ChangeRequest struct {
 	// as CaseView.Tags, and managed through the same POST /cases/{id}/tags,
 	// DELETE /cases/{id}/tags/{tagId} and POST /tags/search, which take a work
 	// item id and accept a change request's. Tags are internal bookkeeping:
-	// an array (empty when none) for an Unrestricted (staff) caller on the
-	// PostgreSQL data source, and null for every other read -- a customer
-	// (restricted) caller, the ServiceNow data source, or a lookup that failed
-	// (best-effort, like the case read). A tag added to a change request is
-	// never mirrored to the previous system (unlike a case's).
+	// an array (empty when none) for an Unrestricted (staff) caller, and null for
+	// every other read -- a customer (restricted) caller, or a lookup that failed
+	// (best-effort, like the case read).
 	Tags []Tag `json:"tags"`
 
 	// Group C2 -- carried for parity, read-through only; no write path is
@@ -6033,7 +5959,7 @@ type ChangeRequestApproval struct {
 	// (GET /groups/{id}) and list who sits in it. null for the Customer
 	// Approval / Customer Review stages (their approvers are the project's
 	// registered contacts, not a group) and for any stage recorded against no
-	// group, and always null under the ServiceNow data source. ApproverName is
+	// group. ApproverName is
 	// unchanged and still carries the display name.
 	AssignmentGroup *ChangeRequestApprovalGroup `json:"assignmentGroup"`
 	Approvers       []ChangeRequestApprover     `json:"approvers"`
@@ -6967,9 +6893,7 @@ type SearchIncidentsFilters struct {
 	//   - "taskSLABusinessElapsedPercent" (op gte/lte): a non-negative
 	//     integer; restricts to incidents having an SLA record whose
 	//     business-elapsed percentage is within the bound(s) (both bounds
-	//     apply to the same SLA record). Uncapped above. Not supported by the
-	//     ServiceNow-backed incident service: rejected with a 400 there, and
-	//     therefore also when SLA_DATA_SOURCE routes the search to it.
+	//     apply to the same SLA record). Uncapped above.
 	// See service.ParseIncidentFieldFilters.
 	Filters []IncidentFieldFilter `json:"filters,omitempty"`
 	// ParsedTaskSLA is populated by the service layer from the
@@ -7003,8 +6927,7 @@ type SearchIncidentsRequest struct {
 	Pagination Pagination             `json:"pagination"`
 	// SkipTotal asks the search not to count every matching record. The response's
 	// total is then TotalNotComputed (-1) and only the requested page is read.
-	// For callers that never show a total, such as global search. Ignored by the
-	// ServiceNow-backed service, which always reports one.
+	// For callers that never show a total, such as global search.
 	SkipTotal bool `json:"skipTotal,omitempty"`
 }
 
@@ -7514,8 +7437,7 @@ type SearchProblemsRequest struct {
 	Pagination Pagination            `json:"pagination"`
 	// SkipTotal asks the search not to count every matching record. The response's
 	// total is then TotalNotComputed (-1) and only the requested page is read.
-	// For callers that never show a total, such as global search. Ignored by the
-	// ServiceNow-backed service, which always reports one.
+	// For callers that never show a total, such as global search.
 	SkipTotal bool `json:"skipTotal,omitempty"`
 }
 
@@ -7587,10 +7509,7 @@ type ProblemDetail struct {
 // Description, Category, Subcategory, OriginCaseID, and PrimaryIncidentID are optional.
 // OriginCaseID and PrimaryIncidentID are UUIDs from the caller's perspective.
 //
-// Description round-trips on both data sources: the Postgres path persists it on
-// work_item.description, and the ServiceNow path forwards it to the Choreo
-// integration's POST /problems payload (see ProblemService.CreateProblem's
-// ServiceNow implementation, sn_problem_service.go).
+// Description is persisted on work_item.description.
 type CreateProblemRequest struct {
 	Subject           string  `json:"subject"`
 	Description       *string `json:"description,omitempty"`
@@ -7818,9 +7737,7 @@ type SearchConversationsFilters struct {
 	// time, inclusive (optional). A conversation has no resolved-on column, so
 	// "resolved in the last 30 days" is States [resolved] with a
 	// StartUpdatedDate 30 days back, the same definition
-	// ProjectConversationStatsResponse.ResolvedPastThirtyDays counts. Applied by
-	// the Postgres data source only; the ServiceNow-backed search does not
-	// forward them.
+	// ProjectConversationStatsResponse.ResolvedPastThirtyDays counts.
 	StartUpdatedDate *time.Time `json:"startUpdatedDate,omitempty"`
 	EndUpdatedDate   *time.Time `json:"endUpdatedDate,omitempty"`
 }
@@ -7828,9 +7745,9 @@ type SearchConversationsFilters struct {
 // TotalNotComputed is the total a search response reports when the request set
 // SkipTotal and the count was skipped: there is no total to report. It is not a
 // lower bound; callers that asked to skip it must not display it. Not every
-// search honours SkipTotal (the ServiceNow data source, a grouped case search and
-// the announcement registry report a total regardless), so a response only
-// carries it where the Postgres repository skipped the count.
+// search honours SkipTotal (a grouped case search and the announcement
+// registry report a total regardless), so a response only carries it where the
+// repository skipped the count.
 const TotalNotComputed = -1
 
 // SearchConversationsRequest is the input for POST /conversations/search.
@@ -7840,8 +7757,7 @@ type SearchConversationsRequest struct {
 	Pagination Pagination                 `json:"pagination"`
 	// SkipTotal asks the search not to count every matching record. The response's
 	// total is then TotalNotComputed (-1) and only the requested page is read.
-	// For callers that never show a total, such as global search. Ignored by the
-	// ServiceNow-backed service, which always reports one.
+	// For callers that never show a total, such as global search.
 	SkipTotal bool `json:"skipTotal,omitempty"`
 }
 
@@ -8276,7 +8192,7 @@ type UpdateConversationResponse struct {
 	Conversation UpdatedConversation `json:"conversation"`
 }
 
-// --- global metadata and search (ServiceNow data source only) ---
+// --- global metadata and search ---
 
 // FeedbackEmojiChip is a selectable follow-up option shown under a feedback emoji.
 type FeedbackEmojiChip struct {
@@ -8390,7 +8306,7 @@ type VulnerabilityProductOption struct {
 	Versions []string `json:"versions"`
 }
 
-// --- case feedback (ServiceNow data source only) ---
+// --- case feedback ---
 
 // SubmitCaseFeedbackRequest is the request body for POST /cases/{id}/feedback.
 type SubmitCaseFeedbackRequest struct {
@@ -8432,7 +8348,7 @@ type CaseEmojiFeedback struct {
 	AdditionalComment *string              `json:"additionalComment"`
 }
 
-// --- deployed product metrics (ServiceNow data source only) ---
+// --- deployed product metrics ---
 
 // DeployedProductMetricsRequest is the request body for
 // POST /deployed-products/{id}/metrics/search. All fields are required;
@@ -8668,7 +8584,7 @@ type CaseEscalationHistory struct {
 	Deescalators []EscalationNotifiedUser `json:"deescalators"`
 }
 
-// --- case-grouped time cards (ServiceNow data source only) ---
+// --- case-grouped time cards ---
 
 // CaseTimeCardBillingInfo is a billable/non-billable time breakdown.
 type CaseTimeCardBillingInfo struct {
@@ -8712,7 +8628,7 @@ type SearchCaseTimeCardsResponse struct {
 	Limit  int                   `json:"limit"`
 }
 
-// --- instances / metrics (ServiceNow data source only) ---
+// --- instances / metrics ---
 
 // InstanceSearchFilters holds the optional filter criteria for
 // POST /instances/search. ProjectIDs, DeploymentIDs, and DeployedProductIDs
@@ -8960,18 +8876,9 @@ type SearchEventPublishFailuresResponse struct {
 	HasMore  bool                  `json:"hasMore"`
 }
 
-// SNWritebackFailure is the durable record of one failed best-effort
-// ServiceNow mirror write under DATA_SOURCE=postgres-servicenow-dual-write
-// (see config.DataSourcePostgresServiceNowDualWrite and
-// service.SNWritebackDispatcher). Postgres has already committed by the
-// time this is written — this table exists purely so an operator can see,
-// and manually replay, exactly what ServiceNow is missing before treating
-// it as a live rollback target. No retry logic reads this table today; it
-// is triage bookkeeping, the same role EventPublishFailure plays for Event
-// Hub.
-//
-// Like EventPublishFailure, this has no ServiceNow equivalent and is always
-// backed by Postgres regardless of DATA_SOURCE (see internal/db/postgres.go).
+// SNWritebackFailure is the durable record of one failed best-effort ServiceNow
+// mirror write, from when dual-write existed. The table (sn_writeback_failures)
+// is still in the schema, but nothing writes to it now.
 type SNWritebackFailure struct {
 	ID         string          `json:"id"`
 	EntityType string          `json:"entityType"`

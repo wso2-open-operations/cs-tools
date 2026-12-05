@@ -116,7 +116,7 @@ type parsedChangeRequestFilters struct {
 	// Tags / ExcludeTags are tag names from "tag" in / notIn, matched
 	// case-insensitively against the change request's work_item_tag rows (the
 	// case search's own tag filter). Postgres only, staff only: tags are never
-	// shown to a customer, and the ServiceNow data source has no tags.
+	// shown to a customer.
 	Tags        []string
 	ExcludeTags []string
 	// UpdatedStart/UpdatedEnd, PlannedStartFrom/To and PlannedEndFrom/To are

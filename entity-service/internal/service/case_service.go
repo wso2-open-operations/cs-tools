@@ -136,7 +136,7 @@ func WithProductCategoryEnforcement(svc CaseService, referenceDataRepo repositor
 // returns false on that path, so a comment's author can never be confirmed
 // as a support engineer: the response-SLA early-completion signal and
 // events.CommentAddedPayload.IsSupportEngineerResponse both silently stay
-// unset for every plain DATA_SOURCE=postgres deployment. Same post-
+// unset by default. Same post-
 // construction wiring shape as WithProductCategoryEnforcement, for the same
 // reason -- NewCaseService already has 60+ call sites (every test, every
 // other DataSource branch in routes.go), and a signature change would touch
@@ -163,8 +163,7 @@ func WithInlineImageLinker(svc CaseService, l InlineImageLinker) CaseService {
 // slaEngine parameter at all). Without this, s.slaEngine is always nil on this
 // path, so CreateCase never registers a case's SLA clocks and UpdateCase
 // never revises them on a severity change -- a real, reported gap: a case
-// created under plain DATA_SOURCE=postgres got
-// no SLA tracking whatsoever, from creation onward, regardless of its
+// created without it got no SLA tracking whatsoever, from creation onward, regardless of its
 // severity. Same post-construction wiring shape as WithCSEngineerRole, for
 // the same reason -- optional, nil-safe to omit (every slaEngine call site in
 // this file already tolerates s.slaEngine == nil), and every existing
@@ -1470,11 +1469,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "type, engagementType, engagementPaymentType, issueType, catalogId, catalogItemId, variables, addPublicComment, product, and publicTicket are only supported for the ServiceNow data source"}
 	}
 
-	// The exclusive/combinable split below mirrors sn_case_service.go's own
-	// UpdateCase exactly (see that method's identically-named
-	// exclusiveCount/combinableCount) -- the two data sources must accept
-	// the same field combinations, not two different rulebooks for the same
-	// PATCH endpoint. State/Severity/WorkState/WatchList/AssigneeEmail/
+	// The exclusive/combinable split below: State/Severity/WorkState/WatchList/AssigneeEmail/
 	// ParentID/Acknowledge each carry their own side effects (billable-status
 	// detection, watch-list replacement, first-write-wins acknowledgement,
 	// ...) and are mutually exclusive both with each other and with every
@@ -2386,8 +2381,8 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 // acknowledgeCase implements UpdateCase's Acknowledge branch: claiming the
 // case for the calling engineer via CaseRepository.AcknowledgeCase's atomic
 // "first write wins" semantics -- same idempotent contract
-// domain.UpdateCaseRequest.Acknowledge's own doc comment documents for the
-// ServiceNow data source. Like updateCaseAssignee, there is no caller-role
+// domain.UpdateCaseRequest.Acknowledge's own doc comment documents. Like
+// updateCaseAssignee, there is no caller-role
 // check here (no Postgres-side permission model exists yet) -- deliberately
 // unenforced rather than invented.
 func (s *caseService) acknowledgeCase(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
@@ -2907,8 +2902,7 @@ func (s *caseService) SearchCases(ctx context.Context, req domain.SearchCasesReq
 }
 
 // caseGroupByFieldValuesPG lists the buckets a grouped search returns for each
-// groupable field, in display order, so empty buckets are reported as zero
-// exactly as the ServiceNow-backed implementation does.
+// groupable field, in display order, so empty buckets are reported as zero.
 var caseGroupByFieldValuesPG = map[string][]string{
 	"state":          {"open", "work_in_progress", "waiting_on_wso2", "awaiting_info", "reopened", "solution_proposed", "closed"},
 	"severity":       {"catastrophic", "critical", "high", "medium", "low"},

@@ -52,9 +52,8 @@ const autoPublishClaimStaleAfter = 13 * time.Minute
 // for a security announcement, tag attach) AutoPublish runs at once. Mirrors
 // the CSM portal webapp's own ANNOUNCEMENT_CASE_CREATE_CONCURRENCY_LIMIT for
 // the manual Publish path (usePublishAnnouncementRequest.ts) — the same
-// conservative starting point already proven safe there against the same
-// downstream (ServiceNow, via the dual-write path CreateCase/AddCaseTagAs
-// both go through), not a number invented fresh for this path.
+// conservative starting point already proven safe there, not a number
+// invented fresh for this path.
 const autoPublishFanOutConcurrency = 5
 
 // autoPublishSecurityTagLabel must match the webapp's own
@@ -363,9 +362,8 @@ func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, 
 // (usePublishAnnouncementRequest.ts), which limits concurrency for the same
 // reason this now does too: a large announcement's audience (well into the
 // thousands of projects) makes one-at-a-time impractically slow, but
-// unbounded concurrency would throw an unbounded burst of real ServiceNow
-// round trips (CreateCase/AddCaseTagAs both go through the dual-write path)
-// at a shared downstream system all at once.
+// unbounded concurrency would throw an unbounded burst of CreateCase/
+// AddCaseTagAs calls at the database all at once.
 //
 // Every project's outcome is recorded to the delivery ledger the moment
 // it's known, not batched into one call at the end of the whole fan-out —

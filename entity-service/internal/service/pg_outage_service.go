@@ -38,10 +38,9 @@ import (
 // file differs from sn_outage_service.go, that is a bug unless the difference
 // is commented.
 //
-// *** AND IT EXISTS BECAUSE THE PAGE WAS SIMPLY OFF WITHOUT IT. *** routes.go
-// registered the outage endpoints only under DataSourceServiceNow, with no
-// else branch, so a deployment running postgres-servicenow-dual-write served
-// 404 on every outage URL -- which is what staging was doing.
+// *** IT EXISTS BECAUSE THE PAGE WAS SIMPLY OFF WITHOUT IT. *** The outage
+// endpoints were once registered only for the ServiceNow data source, so a
+// Postgres deployment served 404 on every outage URL.
 //
 // It is also what makes the cloud status port testable end to end: a portal
 // create has to land in the Postgres outage table for the sweep to see it.

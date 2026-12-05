@@ -96,14 +96,11 @@ type DeployedProductRepository interface {
 	// and checked against its deployment's project and its version's product.
 	CreateDeployedProduct(ctx context.Context, req domain.CreateDeployedProductRequest, createdBy string) (domain.CreatedDeployedProduct, error)
 
-	// UpdateDeployedProductFields applies a Postgres-side update for the same
+	// UpdateDeployedProductFields applies an update for the same
 	// field group UpdateDeployedProductRequest itself enforces (detail
-	// fields XOR Active=false) -- called on the dual-write data source's
-	// Postgres-first leg; the ServiceNow mirror runs separately and
-	// asynchronously. When req.DeploymentID is set, the update is
-	// additionally scoped to a row whose deployment_id matches it (the same
-	// IDOR guard snDeployedProductService.UpdateDeployedProduct enforces via
-	// a live search) -- a mismatch is indistinguishable from "not found" and
+	// fields XOR Active=false). When req.DeploymentID is set, the update is
+	// additionally scoped to a row whose deployment_id matches it (an IDOR
+	// guard) -- a mismatch is indistinguishable from "not found" and
 	// returns the same NotFoundError.
 	UpdateDeployedProductFields(ctx context.Context, req domain.UpdateDeployedProductRequest, updatedBy string) (domain.UpdatedDeployedProduct, error)
 
