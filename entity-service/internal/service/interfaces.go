@@ -229,22 +229,6 @@ type RunbookService interface {
 	Import(ctx context.Context, req domain.ImportRunbooksRequest) (domain.ImportRunbooksResponse, error)
 }
 
-// SNUserService defines the user operations backed by the ServiceNow data source.
-type SNUserService interface {
-	// SearchUsers returns a paginated list of ServiceNow users that match the
-	// filters in req. A ValidationError is returned for invalid input; any other
-	// error indicates an infrastructure failure.
-	SearchUsers(ctx context.Context, req domain.SearchUsersRequest) (domain.SearchSNUsersResponse, error)
-	// GetMe returns the profile of the currently authenticated user from ServiceNow.
-	GetMe(ctx context.Context) (domain.GetUserMeResponse, error)
-	// PatchMe updates mutable fields on the currently authenticated user in ServiceNow.
-	PatchMe(ctx context.Context, req domain.PatchUserMeRequest) (domain.PatchUserMeResponse, error)
-	// GetUser returns one user's full profile: the user row plus group and team
-	// membership, and for external contacts their per-project access. A NotFoundError
-	// is returned when no user has that id.
-	GetUser(ctx context.Context, id string) (domain.SNUserDetail, error)
-}
-
 // AccountService defines the operations available on the account entity.
 type AccountService interface {
 	// SearchAccounts returns a paginated list of accounts that match the filters
@@ -592,18 +576,6 @@ type AnnouncementRequestService interface {
 	ListDeliveries(ctx context.Context, id string) (domain.SearchAnnouncementRequestDeliveriesResponse, error)
 }
 
-// SNAccountService defines the account operations backed by the ServiceNow data source.
-type SNAccountService interface {
-	// SearchAccounts returns a paginated list of ServiceNow accounts matching the
-	// filters in req.
-	SearchAccounts(ctx context.Context, req domain.SearchAccountsRequest) (domain.SearchAccountsResponse, error)
-	// GetAccountByID returns the full account detail for the given UUID.
-	GetAccountByID(ctx context.Context, id string) (domain.AccountDetail, error)
-	// GetAccountHealthDetail always fails with a ValidationError: the customer-health
-	// detail is computed from Postgres tables only.
-	GetAccountHealthDetail(ctx context.Context, id string) (domain.AccountHealthDetail, error)
-}
-
 // ProjectService defines the operations available on the project entity.
 type ProjectService interface {
 	// SearchProjects returns a paginated list of projects that match the filters
@@ -765,26 +737,12 @@ type ProductService interface {
 	SearchProducts(ctx context.Context, req domain.SearchProductsRequest) (domain.SearchProductsResponse, error)
 }
 
-// SNProductService defines the product operations backed by the ServiceNow data source.
-type SNProductService interface {
-	// SearchProducts returns a paginated list of ServiceNow products matching the
-	// search query.
-	SearchProducts(ctx context.Context, req domain.SearchProductsRequest) (domain.SearchSNProductsResponse, error)
-}
-
 // ProductVersionService defines the operations available on the product version entity.
 type ProductVersionService interface {
 	// SearchProductVersions returns a paginated list of product versions filtered
 	// by product_id and optionally by version string. A ValidationError is returned
 	// for invalid input; any other error indicates an infrastructure failure.
 	SearchProductVersions(ctx context.Context, req domain.SearchProductVersionsRequest) (domain.SearchProductVersionsResponse, error)
-}
-
-// SNProductVersionService is the ServiceNow-backed variant of ProductVersionService.
-// It returns SNProductVersion items with string date fields to avoid time.Parse errors
-// on empty SN date strings.
-type SNProductVersionService interface {
-	SearchProductVersions(ctx context.Context, req domain.SearchProductVersionsRequest) (domain.SearchSNProductVersionsResponse, error)
 }
 
 // DeploymentService defines the operations available on the deployment entity.

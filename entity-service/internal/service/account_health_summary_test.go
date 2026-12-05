@@ -17,15 +17,11 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -68,43 +64,6 @@ func TestAccountRowToView_HealthSummaryOnlyWhenRead(t *testing.T) {
 	}
 	if got.GoLiveStatus.State != "success" || !got.HasRecentCases || !got.HasEolProduct || got.NoSupportCases6mo || got.HealthStatus != "at_risk" {
 		t.Errorf("unexpected summary %+v", got)
-	}
-}
-
-func TestSNAccountService_SearchAccounts_RejectsHealthFilters(t *testing.T) {
-	svc := NewServiceNowAccountService(nil)
-	for name, f := range map[string]domain.SearchAccountsFilters{
-		"risks":        {Risks: []string{"hasEolProduct"}},
-		"subRegion":    {SubRegion: []string{"ASIA"}},
-		"product":      {Product: "Gateway"},
-		"abtTeam":      {AbtTeam: "Team Nova"},
-		"healthStatus": {HealthStatus: "healthy"},
-		"summary":      {IncludeHealthSummary: true},
-	} {
-		_, err := svc.SearchAccounts(context.Background(), domain.SearchAccountsRequest{
-			Pagination: domain.Pagination{Limit: 10},
-			Filters:    f,
-		})
-		var verr *apierror.ValidationError
-		if !errors.As(err, &verr) {
-			t.Errorf("%s: err = %v, want ValidationError", name, err)
-		}
-	}
-}
-
-func TestSNAccountService_SearchAccounts_UnchangedWithoutHealthFilters(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/accounts/search", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"accounts": [], "totalRecords": 0}`))
-	})
-	svc := NewServiceNowAccountService(newTestSNClient(t, mux))
-	resp, err := svc.SearchAccounts(contextWithUserIDToken("token"), domain.SearchAccountsRequest{
-		Pagination: domain.Pagination{Limit: 10},
-		Filters:    domain.SearchAccountsFilters{LifeCycle: "Customer", HasProject: true},
-	})
-	if err != nil || resp.Total != 0 {
-		t.Fatalf("resp=%+v err=%v", resp, err)
 	}
 }
 

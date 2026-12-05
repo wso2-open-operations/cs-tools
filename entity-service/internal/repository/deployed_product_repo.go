@@ -91,14 +91,6 @@ type DeployedProductRepository interface {
 	// SearchProjects/SearchDeployedProducts.
 	SearchProjectsByProductVersion(ctx context.Context, req domain.SearchProjectsByProductVersionRequest, excludeClosureStates []string, excludeSubscriptionTypes []domain.SubscriptionType) ([]domain.EntityRef, int, error)
 
-	// CreateDeployedProductFromServiceNow inserts a deployed_product row
-	// using identity (id/number) ServiceNow has already assigned -- see
-	// deployedProductService.createDeployedProductSNFirst's own doc comment
-	// for why: deployed_product.number is NOT NULL UNIQUE and Postgres has no
-	// generator for it, the same unresolved problem deployment.number had
-	// before CreateDeploymentFromServiceNow.
-	CreateDeployedProductFromServiceNow(ctx context.Context, req domain.CreateDeployedProductRequest, id, number, createdBy string, createdOn time.Time) (domain.CreatedDeployedProduct, error)
-
 	// CreateDeployedProduct inserts a deployed product on the plain PostgreSQL
 	// data source, numbered from the IBITM series (ServiceNow's own format)
 	// and checked against its deployment's project and its version's product.
@@ -828,65 +820,6 @@ var deployedProductCreateFKField = map[string]string{
 	"deployed_product_deployment_id_fkey": "deploymentId",
 	"deployed_product_product_id_fkey":    "productId",
 	"deployed_product_version_id_fkey":    "versionId",
-}
-
-const createDeployedProductFromServiceNowQuery = `
-	INSERT INTO deployed_product (
-		id, created_on, updated_on, created_by, updated_by,
-		number, description, active,
-		core_count, tps_count,
-		project_id, deployment_id, product_id, version_id,
-		product_category
-	)
-	VALUES (
-		$1, $2, $2, $3, $3,
-		$4, $5, TRUE,
-		$6, $7,
-		$8::uuid, $9::uuid, $10::uuid, $11::uuid,
-		$12::text::deployed_product_category_enum
-	)
-	RETURNING id, created_on, created_by`
-
-// CreateDeployedProductFromServiceNow implements DeployedProductRepository.
-// name/life_cycle_stage/life_cycle_stage_status/update_level_info are left
-// NULL -- CreateDeployedProductRequest carries no fields for them (SN's own
-// create payload doesn't send them either, see
-// snCreateDeployedProductPayload), matching parity between the two data
-// sources rather than inventing values ServiceNow itself doesn't set on
-// create. product_category is the one exception: see
-// domain.CreateDeployedProductRequest.Category's own doc comment for why
-// it's written here despite having no SN-side equivalent.
-func (r *deployedProductRepo) CreateDeployedProductFromServiceNow(ctx context.Context, req domain.CreateDeployedProductRequest, id, number, createdBy string, createdOn time.Time) (domain.CreatedDeployedProduct, error) {
-	var category *string
-	if req.Category != nil {
-		c := strings.ToUpper(*req.Category)
-		category = &c
-	}
-
-	var created domain.CreatedDeployedProduct
-	err := r.db.QueryRow(ctx, createDeployedProductFromServiceNowQuery,
-		id, createdOn, createdBy,
-		number, req.Description,
-		req.Cores, req.TPS,
-		req.ProjectID, req.DeploymentID, req.ProductID, req.VersionID,
-		category,
-	).Scan(&created.ID, &created.CreatedOn, &created.CreatedBy)
-	if err != nil {
-		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-			switch pgErr.Code {
-			case "23505": // unique_violation -- number or id already exists
-				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: "a deployed product with this identity already exists"}
-			case "23503": // foreign_key_violation -- one of the referenced ids does not exist
-				field := deployedProductCreateFKField[pgErr.ConstraintName]
-				if field == "" {
-					field = "one or more referenced fields"
-				}
-				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: field + " does not refer to an existing record"}
-			}
-		}
-		return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product from servicenow: %w", err)
-	}
-	return created, nil
 }
 
 // advanceDeployedProductNumberSeqQuery moves ibitm_number_seq (migration

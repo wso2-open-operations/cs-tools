@@ -56,53 +56,6 @@ func (s *stubCatalogMirror) GetCatalogItemVariables(ctx context.Context, catalog
 	return s.getCatalogItemVariablesResp, nil
 }
 
-// TestCatalogService_GetCatalogItemVariables_UsesSNMirrorWhenSet guards
-// against the dual-write regression found live: a catalog item id returned
-// by SearchCatalogs (ServiceNow-sourced under dual-write) was then looked up
-// against Postgres' own catalog_item_category table, which has no row for
-// it, so every item 404'd with "catalog item not found in this catalog" --
-// SR creation's request-type step was unusable under dual-write regardless
-// of which item was picked. GetCatalogItemVariables must follow the same
-// snMirror SearchCatalogs already does, not stay on Postgres unconditionally.
-func TestCatalogService_GetCatalogItemVariables_UsesSNMirrorWhenSet(t *testing.T) {
-	repo := &stubCatalogRepo{}
-	mirror := &stubCatalogMirror{}
-	svc := NewCatalogServiceWithSNFallback(repo, mirror)
-
-	_, err := svc.GetCatalogItemVariables(context.Background(), testUUID, testDeploymentUUID)
-	if err != nil {
-		t.Fatalf("GetCatalogItemVariables: %v", err)
-	}
-	if !mirror.getCatalogItemVariablesCalled {
-		t.Error("expected GetCatalogItemVariables to delegate to the SN mirror, it didn't")
-	}
-	if repo.getCatalogItemVariablesCalled {
-		t.Error("expected GetCatalogItemVariables NOT to touch the Postgres repo when an SN mirror is set")
-	}
-}
-
-// TestCatalogService_SearchCatalogs_UsesSNMirrorWhenSet pins the existing,
-// already-correct behavior alongside the new GetCatalogItemVariables test
-// above, so the two can't silently drift apart again.
-func TestCatalogService_SearchCatalogs_UsesSNMirrorWhenSet(t *testing.T) {
-	repo := &stubCatalogRepo{}
-	mirror := &stubCatalogMirror{}
-	svc := NewCatalogServiceWithSNFallback(repo, mirror)
-
-	_, err := svc.SearchCatalogs(context.Background(), domain.SearchCatalogsRequest{
-		DeployedProductID: testUUID,
-	})
-	if err != nil {
-		t.Fatalf("SearchCatalogs: %v", err)
-	}
-	if !mirror.searchCatalogsCalled {
-		t.Error("expected SearchCatalogs to delegate to the SN mirror, it didn't")
-	}
-	if repo.searchCatalogsCalled {
-		t.Error("expected SearchCatalogs NOT to touch the Postgres repo when an SN mirror is set")
-	}
-}
-
 // TestCatalogService_GetCatalogItemVariables_UsesRepoWhenNoMirror proves the
 // plain `postgres` data source (no snMirror) is unaffected by the fix above
 // -- it keeps reading Postgres directly, same as before.
