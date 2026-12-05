@@ -10574,8 +10574,8 @@ paths:
         csm-notification-service's stop check for the P0 Git issue calls. Built from the deliveries
         on `POST /github/deliveries`: `issues` / `issue_comment` for repositories in
         `sme_git_issue_team`, and the organization webhook's `projects_v2_item` for those issues'
-        project board items. `inProgress` is an item still on its board with a single-select field
-        (Status) set to "In Progress"; `taken` is that plus an assignee. An issue with no recorded
+        project board items. `inProgress` is an item still on its board with its field named "Status"
+        set to "In Progress" (another field's option of that name does not count); `taken` is that plus an assignee. An issue with no recorded
         delivery is `found: false`.
       operationId: getSMEGitIssueStatus
       parameters:
@@ -10599,7 +10599,7 @@ paths:
                 properties:
                   found: { type: boolean }
                   closed: { type: boolean }
-                  inProgress: { type: boolean, description: An item of the issue still on its board has a field set to "In Progress". }
+                  inProgress: { type: boolean, description: An item of the issue still on its board has its Status field set to "In Progress". }
                   taken: { type: boolean, description: Assigned and In Progress. }
                   takenBy: { type: string, description: "The issue's first assignee, when taken." }
                   assignees: { type: array, items: { type: string } }

@@ -751,23 +751,30 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   webhooks feed it, recorded by `WithSMEGitIssueStateRecorder` in front of the
   P0 trigger: each SME repository's `issues` (and `issue_comment`) deliveries
   give the issue's node id, state, author and assignees in
-  `sme_git_issue_state` (replaced only by a delivery whose `updated_at` is not
-  older, so a late one never puts back an old state); the GitHub
+  `sme_git_issue_state` (replaced by a delivery with a newer `updated_at`, so a
+  late one never puts back an old state; GitHub's timestamps are whole
+  seconds, so for an equal one only the assignees both name are kept and the
+  issue is closed only when both say so: a tie never stops the calls); the GitHub
   organization webhook's `projects_v2_item` deliveries (GitHub sends board
   events to no repository webhook) give the issue's items on project boards in
   `sme_git_issue_board_item` (still on the board or not: deleted / archived
-  mark it removed, restored / created / converted put it back) and each
-  single-select field's option name in `sme_git_issue_board_value`. A board
-  item names its issue by node id; only items of an issue already in
-  `sme_git_issue_state` are kept, so the organization's other boards write
-  nothing. Each is ordered by the item's `updated_at`, and an edit never puts
+  mark it removed, restored / created / converted put it back) and the
+  **Status** field's option name in `sme_git_issue_board_value` (the field
+  named "Status", ignoring case and spaces; other fields are not recorded, and
+  an edit with no field name is logged at WARN, ids only). A board
+  item names its issue by node id. An event for an issue not yet in
+  `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and
+  applied, in arrival order, when the issue's first delivery is recorded
+  (GitHub does not deliver in order); the organization's other boards are only
+  held, and a held row older than 3 days (GitHub's redelivery window) is
+  deleted. Each is ordered by the item's `updated_at`, and an edit never puts
   back a removed item. A board edit with no value in `changes.field_value.to`
   is logged at WARN (ids only) and records nothing. A failed write fails the
   delivery before anything else runs, so GitHub shows it failed and a
   redelivery records it. `GET /sme-git-issues/status?repository=&number=`
   (service credential only) answers `{found, closed, inProgress, taken,
   takenBy, assignees, updatedOn}`: `inProgress` = an item still on its board
-  with a field set to "In Progress" (any board, ignoring case and spaces),
+  with its Status field set to "In Progress" (any board, ignoring case and spaces),
   `taken` = that and an assignee, `takenBy` = the first assignee.
   csm-notification-service's stop check reads it. An issue with no delivery
   is `found: false` and the calls go on.
@@ -785,6 +792,10 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
 
 ## Change log
 
+- **0322 SME Git issue board events held.** `sme_git_issue_board_pending` (one
+  row per board event whose issue is not recorded yet; deleted when applied or
+  after 3 days), written only by GitHub's webhooks, so not audited. Additive
+  and re-runnable; see "What stops the calls, from the webhook".
 - **0315 SME Git issue state from the webhook.** `sme_git_issue_state` (one row
   per lower-case repository and issue number, with its node id),
   `sme_git_issue_board_item` (one row per board item of such an issue) and

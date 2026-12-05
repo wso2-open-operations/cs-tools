@@ -19,6 +19,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,20 +71,35 @@ type SMEGitIssueBoardFieldChange struct {
 // the issue; compared ignoring case and surrounding spaces.
 const smeGitIssueInProgress = "in progress"
 
+// smeGitIssueStatusField is the only board field whose option counts: a
+// field of another name set to "In Progress" does not take the issue.
+// Compared ignoring case and surrounding spaces.
+const smeGitIssueStatusField = "status"
+
+// smeGitIssueBoardPendingTTL is how long a board event for an issue not yet
+// recorded is held: GitHub's redelivery window, after which nothing more
+// about the issue can be on its way late.
+const smeGitIssueBoardPendingTTL = "3 days"
+
 // SMEGitIssueStateRepository keeps what GitHub's webhooks told us about the
-// issues in SME teams' repositories and their project board items (migration
-// 0315).
+// issues in SME teams' repositories and their project board items
+// (migrations 0315, 0322).
 type SMEGitIssueStateRepository interface {
 	// Record stores the observation when an SME team owns the repository;
-	// owned is false, and nothing is written, when none does. The issue's
-	// state, author and assignees are replaced only when UpdatedAt is not
-	// older than the stored one.
+	// owned is false, and nothing is written, when none does. A newer
+	// UpdatedAt replaces the issue's state, author and assignees; an equal
+	// one cannot be ordered, so only the assignees both name are kept and
+	// the issue is closed only when both say closed (a tie never stops the
+	// calls). An older one changes nothing. Board events held for the issue
+	// (RecordBoard) are applied, in arrival order, once its node id is known.
 	Record(ctx context.Context, o SMEGitIssueObservation) (owned bool, err error)
 	// RecordBoard stores the observation when its issue is one Record
-	// stored; known is false, and nothing is written, otherwise (the
-	// organization webhook sends every board's events). Removal and each
-	// field's value are replaced only when UpdatedAt is not older than the
-	// stored one.
+	// stored. Otherwise known is false and the observation is only held,
+	// for Record to apply if the issue arrives (GitHub does not deliver in
+	// order; the organization webhook sends every board's events); held
+	// rows older than GitHub's redelivery window are deleted. Removal and
+	// each field's value are replaced only when UpdatedAt is not older than
+	// the stored one.
 	RecordBoard(ctx context.Context, b SMEGitIssueBoardObservation) (known bool, err error)
 	// Status reads one issue; Found is false when the webhook never told us
 	// about it.
@@ -107,6 +123,14 @@ func orderedAt(t time.Time) *time.Time {
 	return &u
 }
 
+// lockIssueNode serializes Record and RecordBoard for one issue node id, so a
+// board event never sees the issue as unknown, holds itself, and commits after
+// Record already applied what was held (it would then be held forever).
+func lockIssueNode(ctx context.Context, tx pgx.Tx, nodeID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0::bigint))`, "sme-git-issue-node:"+nodeID)
+	return err
+}
+
 // Record implements SMEGitIssueStateRepository.
 func (r *smeGitIssueStateRepository) Record(ctx context.Context, o SMEGitIssueObservation) (bool, error) {
 	owned := false
@@ -116,24 +140,37 @@ func (r *smeGitIssueStateRepository) Record(ctx context.Context, o SMEGitIssueOb
 			o.Repository).Scan(&owned); err != nil || !owned {
 			return err
 		}
+		if o.NodeID != "" {
+			if err := lockIssueNode(ctx, tx, o.NodeID); err != nil {
+				return err
+			}
+		}
 		assignees := o.Assignees
 		if assignees == nil {
 			assignees = []string{}
 		}
 		// A delivery with no updated_at still creates the row, but never
-		// replaces one: it cannot be ordered against what is stored.
+		// replaces one: it cannot be ordered against what is stored. GitHub's
+		// updated_at is whole seconds, so two snapshots can share one; then
+		// neither wins outright (see the interface), failing toward the
+		// calls going on until a later delivery settles it.
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO sme_git_issue_state (repository, issue_number, node_id, author_login, state, assignees, issue_updated_at)
+			INSERT INTO sme_git_issue_state AS s (repository, issue_number, node_id, author_login, state, assignees, issue_updated_at)
 			VALUES (lower($1), $2, NULLIF($3, ''), $4, $5, $6, $7)
 			ON CONFLICT (repository, issue_number) DO UPDATE SET
 				author_login     = EXCLUDED.author_login,
-				state            = EXCLUDED.state,
-				assignees        = EXCLUDED.assignees,
+				state            = CASE
+				                     WHEN s.issue_updated_at IS NULL OR EXCLUDED.issue_updated_at > s.issue_updated_at THEN EXCLUDED.state
+				                     WHEN s.state = 'closed' AND EXCLUDED.state = 'closed' THEN 'closed'
+				                     ELSE 'open' END,
+				assignees        = CASE
+				                     WHEN s.issue_updated_at IS NULL OR EXCLUDED.issue_updated_at > s.issue_updated_at THEN EXCLUDED.assignees
+				                     ELSE ARRAY(SELECT a FROM unnest(s.assignees) WITH ORDINALITY AS x(a, n)
+				                                 WHERE a = ANY (EXCLUDED.assignees) ORDER BY n) END,
 				issue_updated_at = EXCLUDED.issue_updated_at,
 				updated_on       = NOW()
 			WHERE EXCLUDED.issue_updated_at IS NOT NULL
-			  AND (sme_git_issue_state.issue_updated_at IS NULL
-			       OR EXCLUDED.issue_updated_at >= sme_git_issue_state.issue_updated_at)`,
+			  AND (s.issue_updated_at IS NULL OR EXCLUDED.issue_updated_at >= s.issue_updated_at)`,
 			o.Repository, o.Number, o.NodeID, o.AuthorLogin, o.State, assignees, orderedAt(o.UpdatedAt)); err != nil {
 			return err
 		}
@@ -142,72 +179,152 @@ func (r *smeGitIssueStateRepository) Record(ctx context.Context, o SMEGitIssueOb
 		if o.NodeID == "" {
 			return nil
 		}
-		_, err := tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE sme_git_issue_state SET node_id = $3, updated_on = NOW()
 			 WHERE repository = lower($1) AND issue_number = $2 AND node_id IS DISTINCT FROM $3`,
-			o.Repository, o.Number, o.NodeID)
-		return err
+			o.Repository, o.Number, o.NodeID); err != nil {
+			return err
+		}
+		return adoptPendingBoard(ctx, tx, o.NodeID)
 	})
 	return owned, err
+}
+
+// adoptPendingBoard applies the board events held for the issue, in the order
+// they arrived, and deletes them.
+func adoptPendingBoard(ctx context.Context, tx pgx.Tx, nodeID string) error {
+	rows, err := tx.Query(ctx, `
+		DELETE FROM sme_git_issue_board_pending WHERE issue_node_id = $1
+		RETURNING id, item_node_id, project_node_id, removed, field_node_id, field_name, value, observed_updated_at`, nodeID)
+	if err != nil {
+		return err
+	}
+	type held struct {
+		id int64
+		b  SMEGitIssueBoardObservation
+	}
+	pending, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (held, error) {
+		var (
+			h       held
+			fieldID *string
+			name    string
+			value   string
+			at      *time.Time
+		)
+		if err := row.Scan(&h.id, &h.b.ItemNodeID, &h.b.ProjectNodeID, &h.b.Removed, &fieldID, &name, &value, &at); err != nil {
+			return h, err
+		}
+		h.b.IssueNodeID = nodeID
+		if fieldID != nil {
+			h.b.Field = &SMEGitIssueBoardFieldChange{FieldNodeID: *fieldID, FieldName: name, Value: value}
+		}
+		if at != nil {
+			h.b.UpdatedAt = *at
+		}
+		return h, nil
+	})
+	if err != nil {
+		return err
+	}
+	// DELETE ... RETURNING has no order.
+	sort.Slice(pending, func(i, j int) bool { return pending[i].id < pending[j].id })
+	for _, h := range pending {
+		if err := applyBoard(ctx, tx, h.b); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RecordBoard implements SMEGitIssueStateRepository.
 func (r *smeGitIssueStateRepository) RecordBoard(ctx context.Context, b SMEGitIssueBoardObservation) (bool, error) {
 	known := false
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+		if err := lockIssueNode(ctx, tx, b.IssueNodeID); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx,
 			`SELECT EXISTS (SELECT 1 FROM sme_git_issue_state WHERE node_id = $1)`,
-			b.IssueNodeID).Scan(&known); err != nil || !known {
+			b.IssueNodeID).Scan(&known); err != nil {
 			return err
 		}
-		at := orderedAt(b.UpdatedAt)
-		if b.Removed != nil {
-			// Ordered among removals and restores only: an edit never puts
-			// back an item a later deletion took off.
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO sme_git_issue_board_item (item_node_id, issue_node_id, project_node_id, removed, removed_updated_at)
-				VALUES ($1, $2, $3, $4, $5)
-				ON CONFLICT (item_node_id) DO UPDATE SET
-					removed            = EXCLUDED.removed,
-					removed_updated_at = EXCLUDED.removed_updated_at,
-					updated_on         = NOW()
-				WHERE EXCLUDED.removed_updated_at IS NOT NULL
-				  AND (sme_git_issue_board_item.removed_updated_at IS NULL
-				       OR EXCLUDED.removed_updated_at >= sme_git_issue_board_item.removed_updated_at)`,
-				b.ItemNodeID, b.IssueNodeID, b.ProjectNodeID, *b.Removed, at); err != nil {
-				return err
-			}
-		} else if _, err := tx.Exec(ctx, `
-			INSERT INTO sme_git_issue_board_item (item_node_id, issue_node_id, project_node_id)
-			VALUES ($1, $2, $3)
-			ON CONFLICT (item_node_id) DO NOTHING`,
-			b.ItemNodeID, b.IssueNodeID, b.ProjectNodeID); err != nil {
-			return err
+		if known {
+			return applyBoard(ctx, tx, b)
 		}
-		f := b.Field
-		if f == nil {
-			return nil
-		}
-		_, err := tx.Exec(ctx, `
-			INSERT INTO sme_git_issue_board_value (item_node_id, field_node_id, field_name, value, value_updated_at)
-			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (item_node_id, field_node_id) DO UPDATE SET
-				field_name       = EXCLUDED.field_name,
-				value            = EXCLUDED.value,
-				value_updated_at = EXCLUDED.value_updated_at,
-				updated_on       = NOW()
-			WHERE EXCLUDED.value_updated_at IS NOT NULL
-			  AND (sme_git_issue_board_value.value_updated_at IS NULL
-			       OR EXCLUDED.value_updated_at >= sme_git_issue_board_value.value_updated_at)`,
-			b.ItemNodeID, f.FieldNodeID, f.FieldName, f.Value, at)
-		return err
+		return holdBoard(ctx, tx, b)
 	})
 	return known, err
 }
 
+// holdBoard keeps a board event whose issue is not recorded yet, and deletes
+// held events past GitHub's redelivery window (mostly other issues of the
+// organization, which never arrive).
+func holdBoard(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) error {
+	var fieldID *string
+	var name, value string
+	if f := b.Field; f != nil {
+		fieldID, name, value = &f.FieldNodeID, f.FieldName, f.Value
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO sme_git_issue_board_pending
+			(issue_node_id, item_node_id, project_node_id, removed, field_node_id, field_name, value, observed_updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		b.IssueNodeID, b.ItemNodeID, b.ProjectNodeID, b.Removed, fieldID, name, value, orderedAt(b.UpdatedAt)); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx,
+		`DELETE FROM sme_git_issue_board_pending WHERE created_on < NOW() - $1::interval`, smeGitIssueBoardPendingTTL)
+	return err
+}
+
+// applyBoard writes a board event for a recorded issue.
+func applyBoard(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) error {
+	at := orderedAt(b.UpdatedAt)
+	if b.Removed != nil {
+		// Ordered among removals and restores only: an edit never puts
+		// back an item a later deletion took off.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sme_git_issue_board_item (item_node_id, issue_node_id, project_node_id, removed, removed_updated_at)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (item_node_id) DO UPDATE SET
+				removed            = EXCLUDED.removed,
+				removed_updated_at = EXCLUDED.removed_updated_at,
+				updated_on         = NOW()
+			WHERE EXCLUDED.removed_updated_at IS NOT NULL
+			  AND (sme_git_issue_board_item.removed_updated_at IS NULL
+			       OR EXCLUDED.removed_updated_at >= sme_git_issue_board_item.removed_updated_at)`,
+			b.ItemNodeID, b.IssueNodeID, b.ProjectNodeID, *b.Removed, at); err != nil {
+			return err
+		}
+	} else if _, err := tx.Exec(ctx, `
+		INSERT INTO sme_git_issue_board_item (item_node_id, issue_node_id, project_node_id)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (item_node_id) DO NOTHING`,
+		b.ItemNodeID, b.IssueNodeID, b.ProjectNodeID); err != nil {
+		return err
+	}
+	f := b.Field
+	if f == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO sme_git_issue_board_value (item_node_id, field_node_id, field_name, value, value_updated_at)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (item_node_id, field_node_id) DO UPDATE SET
+			field_name       = EXCLUDED.field_name,
+			value            = EXCLUDED.value,
+			value_updated_at = EXCLUDED.value_updated_at,
+			updated_on       = NOW()
+		WHERE EXCLUDED.value_updated_at IS NOT NULL
+		  AND (sme_git_issue_board_value.value_updated_at IS NULL
+		       OR EXCLUDED.value_updated_at >= sme_git_issue_board_value.value_updated_at)`,
+		b.ItemNodeID, f.FieldNodeID, f.FieldName, f.Value, at)
+	return err
+}
+
 // Status implements SMEGitIssueStateRepository. The issue is In Progress when
-// an item of it still on its board has a field set to "In Progress", and
-// taken when it is also assigned; TakenBy is its first assignee.
+// an item of it still on its board has its Status field set to "In Progress",
+// and taken when it is also assigned; TakenBy is its first assignee.
 func (r *smeGitIssueStateRepository) Status(ctx context.Context, repository string, number int) (domain.SMEGitIssueStatus, error) {
 	var (
 		st        domain.SMEGitIssueStatus
@@ -219,10 +336,11 @@ func (r *smeGitIssueStateRepository) Status(ctx context.Context, repository stri
 		       EXISTS (SELECT 1 FROM sme_git_issue_board_item i
 		                 JOIN sme_git_issue_board_value v ON v.item_node_id = i.item_node_id
 		                WHERE i.issue_node_id = s.node_id AND NOT i.removed
+		                  AND lower(btrim(v.field_name)) = $4
 		                  AND lower(btrim(v.value)) = $3)
 		  FROM sme_git_issue_state s
 		 WHERE s.repository = lower($1) AND s.issue_number = $2`,
-		repository, number, smeGitIssueInProgress).Scan(&state, &st.Assignees, &updatedOn, &st.InProgress)
+		repository, number, smeGitIssueInProgress, smeGitIssueStatusField).Scan(&state, &st.Assignees, &updatedOn, &st.InProgress)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.SMEGitIssueStatus{Assignees: []string{}}, nil
 	}

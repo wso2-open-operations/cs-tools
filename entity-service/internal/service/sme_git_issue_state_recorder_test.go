@@ -189,9 +189,14 @@ func TestSMEGitIssueStateRecorder_WhichFieldEditsCount(t *testing.T) {
 		value            string
 	}{
 		{"option object", statusToInProgress, true, "In Progress"},
-		{"plain name", `{"field_node_id":"F","field_type":"single_select","to":"In Progress"}`, true, "In Progress"},
-		{"cleared", `{"field_node_id":"F","field_type":"single_select","from":{"name":"In Progress"},"to":null}`, true, ""},
-		{"no field type, option object", `{"field_node_id":"F","to":{"name":"In Progress"}}`, true, "In Progress"},
+		{"plain name", `{"field_node_id":"F","field_type":"single_select","field_name":"Status","to":"In Progress"}`, true, "In Progress"},
+		{"cleared", `{"field_node_id":"F","field_type":"single_select","field_name":"Status","from":{"name":"In Progress"},"to":null}`, true, ""},
+		{"no field type, option object", `{"field_node_id":"F","field_name":"Status","to":{"name":"In Progress"}}`, true, "In Progress"},
+		// Only the Status field takes the issue: "Phase: In Progress" while
+		// Status is still Todo must not stop the calls.
+		{"status, any case and spaces", `{"field_node_id":"F","field_type":"single_select","field_name":" status ","to":{"name":"In Progress"}}`, true, "In Progress"},
+		{"another field", `{"field_node_id":"F","field_type":"single_select","field_name":"Phase","to":{"name":"In Progress"}}`, false, ""},
+		{"no field name", `{"field_node_id":"F","field_type":"single_select","to":{"name":"In Progress"}}`, false, ""},
 		{"a text field", `{"field_node_id":"F","field_type":"text","to":"In Progress"}`, false, ""},
 		{"no field type, plain text", `{"field_node_id":"F","to":"In Progress"}`, false, ""},
 		{"no value sent", `{"field_node_id":"F","field_type":"single_select"}`, false, ""},

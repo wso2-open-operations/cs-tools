@@ -38,6 +38,7 @@ func TestSMEGitIssueState(t *testing.T) {
 	_, pool := newScheduleIntegrationRepo(t)
 	ctx := WithCallerIdentity(context.Background(), SearchScope{Unrestricted: true, ViewerEmail: "fixture@example.com"})
 	cleanup := func() {
+		mustExec(t, pool, `DELETE FROM sme_git_issue_board_pending WHERE issue_node_id LIKE $1 || '%' OR issue_node_id LIKE 'I_not_ours%'`, stateNode)
 		mustExec(t, pool, `DELETE FROM sme_git_issue_board_item WHERE issue_node_id LIKE $1 || '%' OR issue_node_id = 'I_not_ours'`, stateNode)
 		mustExec(t, pool, `DELETE FROM sme_git_issue_state WHERE repository IN ($1, 'example-org/nobody-owns-it')`, stateRepo)
 		mustExec(t, pool, `DELETE FROM sme_git_issue_team WHERE team_id = $1`, stateTeamID)
@@ -206,5 +207,114 @@ func TestSMEGitIssueState(t *testing.T) {
 	record(issue(7, "open", t0.Add(4*time.Minute), "sme-lead"), true)
 	if _, closed, _, _, _ := read(7); closed {
 		t.Fatal("still closed after reopening")
+	}
+
+	// Scenario: only the Status field takes the issue. Another field set to
+	// "In Progress" (here Phase) while Status is Todo does not, whatever the
+	// order; Status moving to In Progress then does. The field name is
+	// matched ignoring case and spaces.
+	field := func(number int, item, fieldID, name, value string, at time.Time) SMEGitIssueBoardObservation {
+		b := status(number, item, value, at)
+		b.Field.FieldNodeID, b.Field.FieldName = fieldID, name
+		return b
+	}
+	record(issue(8, "open", t0, "sme-lead"), true)
+	board(field(8, "PVTI_8", "PVTSSF_phase", "Phase", "In Progress", t0), true)
+	board(status(8, "PVTI_8", "Todo", t0), true)
+	if _, _, ip, taken, _ := read(8); ip || taken {
+		t.Fatalf("another field took the issue: inProgress %v taken %v", ip, taken)
+	}
+	board(field(8, "PVTI_8", "PVTSSF_status", " status ", "In Progress", t0.Add(time.Minute)), true)
+	if _, _, ip, taken, _ := read(8); !ip || !taken {
+		t.Fatalf("status in progress: inProgress %v taken %v", ip, taken)
+	}
+
+	// Scenario: two issue snapshots with the same updated_at (GitHub's
+	// timestamps are whole seconds) cannot be ordered, so neither replaces
+	// the other outright: only the assignees both name are kept, and the
+	// issue is closed only when both say so. In either delivery order an
+	// unassign and an assign in one second leave it unassigned, so the calls
+	// go on until a later delivery says otherwise. A repeated snapshot
+	// changes nothing; a newer one replaces as before.
+	t9 := t0.Add(10 * time.Minute)
+	record(issue(9, "open", t0), true)
+	board(status(9, "PVTI_9", "In Progress", t0), true)
+	record(issue(9, "open", t9), true)
+	record(issue(9, "open", t9, "sme-lead"), true)
+	if _, _, _, taken, _ := read(9); taken {
+		t.Fatal("unassign then a late same-second assign: taken")
+	}
+	record(issue(9, "open", t9.Add(time.Second), "sme-lead", "second"), true)
+	record(issue(9, "open", t9.Add(time.Second)), true)
+	if _, _, _, taken, _ := read(9); taken {
+		t.Fatal("assign then a late same-second unassign: taken")
+	}
+	both := issue(9, "open", t9.Add(2*time.Second), "sme-lead", "second")
+	record(both, true)
+	record(both, true)
+	if _, _, _, taken, by := read(9); !taken || by != "sme-lead" {
+		t.Fatalf("repeated snapshot: taken %v by %q", taken, by)
+	}
+	record(issue(9, "open", t9.Add(2*time.Second), "second", "sme-lead"), true)
+	if _, _, _, taken, by := read(9); !taken || by != "sme-lead" {
+		t.Fatalf("same assignees in another order: taken %v by %q", taken, by)
+	}
+	record(issue(9, "closed", t9.Add(3*time.Second), "sme-lead"), true)
+	record(issue(9, "open", t9.Add(3*time.Second), "sme-lead"), true)
+	if _, closed, _, _, _ := read(9); closed {
+		t.Fatal("closed and open in one second: closed")
+	}
+	record(issue(9, "closed", t9.Add(4*time.Second), "sme-lead"), true)
+	if _, closed, _, _, _ := read(9); !closed {
+		t.Fatal("a newer closed snapshot did not replace")
+	}
+
+	// Scenario: board events that arrive before the issue's first delivery
+	// (GitHub does not deliver in order) are held, not dropped, and applied
+	// in order once the issue is recorded: here an older In Progress arrives
+	// after the newer WOC, so the item ends at WOC; a second item's In
+	// Progress then takes the issue. Nothing reaches the board tables before
+	// the issue is known, and nothing is held once it is.
+	board(status(10, "PVTI_10a", "WOC", t0.Add(2*time.Minute)), false)
+	board(status(10, "PVTI_10a", "In Progress", t0.Add(time.Minute)), false)
+	board(status(10, "PVTI_10b", "In Progress", t0.Add(time.Minute)), false)
+	board(onBoard(10, "PVTI_10b", false, t0), false)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sme_git_issue_board_item WHERE issue_node_id = $1`, node(10)).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("board rows before the issue %d, %v", n, err)
+	}
+	record(issue(10, "open", t0, "sme-lead"), true)
+	if _, _, ip, taken, _ := read(10); !ip || !taken {
+		t.Fatalf("held board events not applied: inProgress %v taken %v", ip, taken)
+	}
+	var value string
+	if err := pool.QueryRow(ctx, `SELECT value FROM sme_git_issue_board_value WHERE item_node_id = 'PVTI_10a'`).Scan(&value); err != nil || value != "WOC" {
+		t.Fatalf("held events applied out of order: %q, %v", value, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sme_git_issue_board_pending WHERE issue_node_id = $1`, node(10)).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("held rows left after the issue was recorded %d, %v", n, err)
+	}
+	board(status(10, "PVTI_10b", "Done", t0.Add(3*time.Minute)), true)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sme_git_issue_board_pending WHERE issue_node_id = $1`, node(10)).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("a known issue's event was held %d, %v", n, err)
+	}
+
+	// Scenario: an issue no SME repository has (the org webhook sends every
+	// board) is only held, never written to the board tables, and what is
+	// held goes once it is older than GitHub's redelivery window.
+	held := status(1, "PVTI_not_ours_2", "In Progress", t0)
+	held.IssueNodeID = "I_not_ours_2"
+	board(held, false)
+	mustExec(t, pool, `UPDATE sme_git_issue_board_pending SET created_on = NOW() - INTERVAL '4 days' WHERE issue_node_id = 'I_not_ours_2'`)
+	fresh := status(1, "PVTI_not_ours_3", "In Progress", t0)
+	fresh.IssueNodeID = "I_not_ours_3"
+	board(fresh, false)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sme_git_issue_board_pending WHERE issue_node_id = 'I_not_ours_2'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("expired held rows kept %d, %v", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sme_git_issue_board_pending WHERE issue_node_id = 'I_not_ours_3'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("a fresh held row was not kept: %d, %v", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sme_git_issue_board_item WHERE issue_node_id LIKE 'I_not_ours%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("another org issue reached the board tables %d, %v", n, err)
 	}
 }

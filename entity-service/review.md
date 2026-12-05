@@ -142,3 +142,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A state kept from webhook deliveries is ordered by the source's own timestamp, and a removal is
       kept as a marked row, not deleted: GitHub does not deliver in order, so a late "unassigned", or a
       board edit after the item's "deleted", would otherwise put back an old state (SME Git issue state, 0315).
+- [ ] Two webhook deliveries with an equal source timestamp are handled on purpose, not by arrival order:
+      GitHub's `updated_at` is whole seconds, so `>=` let a same-second "assigned" overwrite a later
+      "unassigned" and stop the SME calls; a tie must fail toward the safe state (0315).
+- [ ] A webhook event whose parent is not recorded yet is held and applied when the parent arrives, not
+      dropped: a board "In Progress" that came before its issue's first delivery was lost for good (0322).
+- [ ] A rule about one named field filters by that field, not by a value any field can take: "In Progress"
+      on any single-select field (a Phase field, say) would have stopped the SME calls.

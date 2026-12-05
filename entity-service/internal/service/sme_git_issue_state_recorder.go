@@ -110,7 +110,7 @@ var boardItemRemoved = map[string]bool{
 
 // observeSMEGitIssueBoardItem reads a projects_v2_item delivery about an
 // issue's item; ok is false when it has nothing to record: not an issue's
-// item, a reorder, or an edit that is not a single-select value.
+// item, a reorder, or an edit that is not the Status field's value.
 func observeSMEGitIssueBoardItem(ctx context.Context, d Delivery) (repository.SMEGitIssueBoardObservation, bool) {
 	item := d.Payload.ProjectsV2Item
 	if d.Event != "projects_v2_item" || item == nil || item.NodeID == "" || item.ContentNodeID == "" ||
@@ -141,9 +141,26 @@ func observeSMEGitIssueBoardItem(ctx context.Context, d Delivery) (repository.SM
 		}
 		return repository.SMEGitIssueBoardObservation{}, false
 	}
+	// Only the Status field takes the issue, so another field set to an
+	// option called "In Progress" never stops the calls.
+	name := strings.TrimSpace(fv.FieldName)
+	if name == "" {
+		// GitHub has always sent the field's name; without it the stop check
+		// cannot tell Status apart, so say so if it ever stops. Ids only.
+		slog.WarnContext(ctx, "sme git issue: board edit carried no field name",
+			"delivery", d.ID, "item", item.NodeID, "field", fv.FieldNodeID)
+		return repository.SMEGitIssueBoardObservation{}, false
+	}
+	if !strings.EqualFold(name, smeGitIssueStatusFieldName) {
+		return repository.SMEGitIssueBoardObservation{}, false
+	}
 	b.Field = &repository.SMEGitIssueBoardFieldChange{FieldNodeID: fv.FieldNodeID, FieldName: fv.FieldName, Value: value}
 	return b, true
 }
+
+// smeGitIssueStatusFieldName is the project board field whose "In Progress"
+// option takes an issue; matched ignoring case and surrounding spaces.
+const smeGitIssueStatusFieldName = "Status"
 
 // singleSelectValue is the option name a single-select field moved to: an
 // option object's name, a plain name, or "" when the field was cleared (null).
