@@ -436,7 +436,7 @@ func main() {
 	projectHandler = projectHandler.WithAccessGuard(accessGuard)
 	timeCardHandler = timeCardHandler.WithAccessGuard(accessGuard)
 	incidentHandler = incidentHandler.WithAccessGuard(accessGuard).
-		WithRestrictedIncidentCommenterProjectKeys(loadIncidentCommenterRestrictedProjectKeys())
+		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
 	changeRequestHandler = changeRequestHandler.WithAccessGuard(accessGuard)
 	commentHandler = commentHandler.WithAccessGuard(accessGuard)
 	teamHandler = teamHandler.WithAccessGuard(accessGuard)
@@ -1262,7 +1262,7 @@ func loadDirectory() *directory.Directory {
 //	AUTH_SUPPORT_ENGINEER_ROLES, AUTH_ADMIN_ROLES, AUTH_TIMECARD_APPROVER_ROLES,
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES, AUTH_INCIDENT_COMMENTER_ROLES
+//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES, AUTH_PRODUCT_TEAM_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1274,7 +1274,7 @@ func loadDirectory() *directory.Directory {
 //
 // AUTH_SALES_SOLUTIONS_ROLES, AUTH_WORKNOTE_CREATOR_ROLES,
 // AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and AUTH_INCIDENT_COMMENTER_ROLES are
+// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and AUTH_PRODUCT_TEAM_ROLES are
 // unlike the rest: leaving any of them unset
 // does not warn. sales_solutions is a normal, expected unconfigured state (CS
 // Portal alone still works fine) rather than a misconfiguration nobody can
@@ -1287,8 +1287,8 @@ func loadDirectory() *directory.Directory {
 // never a state that locks anyone out. onboarding_lead is the same: admin
 // already holds PermManageOnboarding regardless; product_catalog_manager:
 // admin already holds PermManageProductCatalog regardless; and
-// incident_commenter: cs_engineer/admin already hold PermViewIncidents/
-// PermCreateIncidentComment regardless (see AccessConfig.IncidentCommenter's
+// product_team: cs_engineer/admin already hold PermViewIncidents/
+// PermCreateIncidentComment regardless (see AccessConfig.ProductTeam's
 // own doc comment).
 func loadAccessConfig() handler.AccessConfig {
 	var unset []string
@@ -1332,7 +1332,7 @@ func loadAccessConfig() handler.AccessConfig {
 		CommentUpdater:        splitComma(os.Getenv("AUTH_COMMENT_UPDATER_ROLES")),
 		OnboardingLead:        splitComma(os.Getenv("AUTH_ONBOARDING_LEAD_ROLES")),
 		ProductCatalogManager: splitComma(os.Getenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES")),
-		IncidentCommenter:     splitComma(os.Getenv("AUTH_INCIDENT_COMMENTER_ROLES")),
+		ProductTeam:     splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)
@@ -1370,28 +1370,32 @@ func loadAnnouncementExcludedProjectKeys() []string {
 	return keys
 }
 
-// loadIncidentCommenterRestrictedProjectKeys resolves the incident_commenter
+// loadProductTeamRestrictedProjectTypes resolves the product_team
 // role's opt-in write restriction:
 //
-//	CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS  A comma-separated list of
-//	                                                  project keys, whitespace
-//	                                                  around each entry
-//	                                                  trimmed. An
-//	                                                  incident_commenter-only
-//	                                                  caller (without full
-//	                                                  PermWrite) is refused
-//	                                                  POST /incidents/{id}/comments
-//	                                                  on an incident whose
-//	                                                  project key is in this
-//	                                                  list.
+//	CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES  A comma-separated list of
+//	                                             project subscriptionType
+//	                                             values (entity-service's
+//	                                             IncidentProjectRef.SubscriptionType,
+//	                                             e.g. "managed_cloud_subscription"),
+//	                                             whitespace around each entry
+//	                                             trimmed. A product_team-only
+//	                                             caller (without full
+//	                                             PermWrite) is refused
+//	                                             POST /incidents/{id}/comments
+//	                                             on an incident whose
+//	                                             project's subscription type
+//	                                             is in this list.
 //
 // Same no-committed-default reasoning as loadAnnouncementExcludedProjectKeys
-// above: project keys are organisation-specific data. Unset or empty means
-// nobody is restricted — the opt-in default, not a lockout.
-func loadIncidentCommenterRestrictedProjectKeys() []string {
-	keys := splitComma(os.Getenv("CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS"))
-	slog.Info("resolved incident_commenter restricted-project-key list", "count", len(keys))
-	return keys
+// above: even though subscription types are a fixed, known enum (unlike
+// project keys), which ones are restricted is still a deployment-specific
+// product decision, not something to hardcode. Unset or empty means nobody is
+// restricted — the opt-in default, not a lockout.
+func loadProductTeamRestrictedProjectTypes() []string {
+	types := splitComma(os.Getenv("CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES"))
+	slog.Info("resolved product_team restricted-project-type list", "count", len(types))
+	return types
 }
 
 // customerEntityDataSourcePostgres and customerEntityDataSourceServiceNow

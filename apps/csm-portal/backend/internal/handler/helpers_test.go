@@ -102,21 +102,21 @@ func withWorknoteCreatorUser(r *http.Request) *http.Request {
 	return r.WithContext(middleware.WithUserInfo(r.Context(), testWorknoteCreatorUser))
 }
 
-// testIncidentCommenterUser holds ONLY PermViewIncidents/PermCreateIncidentComment
-// (test-incident-commenter) -- not PermWrite -- for CreateIncidentComment
+// testProductTeamUser holds ONLY PermViewIncidents/PermCreateIncidentComment
+// (test-product-team) -- not PermWrite -- for CreateIncidentComment
 // subtests pinning the restricted-project boundary (see
-// IncidentHandler.restrictedProjectKeys' own doc comment).
-var testIncidentCommenterUser = &middleware.UserInfo{
-	Email:     "incident-commenter@example.com",
+// IncidentHandler.restrictedProjectTypes' own doc comment).
+var testProductTeamUser = &middleware.UserInfo{
+	Email:     "product-team@example.com",
 	UserID:    "f2d9bf5b-7067-43dc-8578-802c8623af60",
-	FirstName: "Incident",
-	LastName:  "Commenter",
-	Roles:     []string{"test-incident-commenter"},
+	FirstName: "Product",
+	LastName:  "Team",
+	Roles:     []string{"test-product-team"},
 }
 
-// withIncidentCommenterUser returns r with testIncidentCommenterUser stored in its context.
-func withIncidentCommenterUser(r *http.Request) *http.Request {
-	return r.WithContext(middleware.WithUserInfo(r.Context(), testIncidentCommenterUser))
+// withProductTeamUser returns r with testProductTeamUser stored in its context.
+func withProductTeamUser(r *http.Request) *http.Request {
+	return r.WithContext(middleware.WithUserInfo(r.Context(), testProductTeamUser))
 }
 
 // ----- assertion helpers -----

@@ -18,46 +18,46 @@ package handler
 
 import "testing"
 
-// TestResolveGrantableRoles_IncludesIncidentCommenterWhenConfigured pins
-// that incident_commenter is a candidate for GET /roles/grantable (and
+// TestResolveGrantableRoles_IncludesProductTeamWhenConfigured pins
+// that product_team is a candidate for GET /roles/grantable (and
 // therefore the existing "Grant role" admin UI) once its real role name
 // resolves to a known Asgardeo role id -- the same shape every other
 // grantable role already follows.
-func TestResolveGrantableRoles_IncludesIncidentCommenterWhenConfigured(t *testing.T) {
+func TestResolveGrantableRoles_IncludesProductTeamWhenConfigured(t *testing.T) {
 	cfg := testAccessConfig()
-	cfg.IncidentCommenter = []string{"test-incident-commenter"}
-	ids := map[string]string{"test-incident-commenter": "role-id-incident-commenter"}
+	cfg.ProductTeam = []string{"test-product-team"}
+	ids := map[string]string{"test-product-team": "role-id-product-team"}
 
 	roles := ResolveGrantableRoles(cfg, ids)
 
 	var found *GrantableRole
 	for i := range roles {
-		if roles[i].Key == "incident_commenter" {
+		if roles[i].Key == "product_team" {
 			found = &roles[i]
 			break
 		}
 	}
 	if found == nil {
-		t.Fatalf("ResolveGrantableRoles = %#v, want an incident_commenter entry", roles)
+		t.Fatalf("ResolveGrantableRoles = %#v, want a product_team entry", roles)
 	}
-	if found.RoleID != "role-id-incident-commenter" {
+	if found.RoleID != "role-id-product-team" {
 		t.Errorf("RoleID = %q, want the configured id", found.RoleID)
 	}
 }
 
-// TestResolveGrantableRoles_IncidentCommenterAbsentWithoutAConfiguredID
+// TestResolveGrantableRoles_ProductTeamAbsentWithoutAConfiguredID
 // pins the "no entry means not wired up here" posture ResolveGrantableRoles
 // already documents for every other role: a real name with no matching id
 // is simply left out, not an error.
-func TestResolveGrantableRoles_IncidentCommenterAbsentWithoutAConfiguredID(t *testing.T) {
+func TestResolveGrantableRoles_ProductTeamAbsentWithoutAConfiguredID(t *testing.T) {
 	cfg := testAccessConfig()
-	cfg.IncidentCommenter = []string{"test-incident-commenter"}
+	cfg.ProductTeam = []string{"test-product-team"}
 
 	roles := ResolveGrantableRoles(cfg, map[string]string{})
 
 	for _, r := range roles {
-		if r.Key == "incident_commenter" {
-			t.Fatalf("ResolveGrantableRoles = %#v, want no incident_commenter entry with no configured id", roles)
+		if r.Key == "product_team" {
+			t.Fatalf("ResolveGrantableRoles = %#v, want no product_team entry with no configured id", roles)
 		}
 	}
 }

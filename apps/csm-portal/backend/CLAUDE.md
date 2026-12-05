@@ -340,11 +340,24 @@ The response is passed through untouched — `userType` rides along inside the s
 `PatchUserMeResponse` shape (`{"id", "updatedBy", "updatedOn", "userType": "internal", ...}`), set
 only when this request's `makeInternal` was true.
 
-## `incident_commenter`: viewing incidents and commenting, except on restricted projects
+## `product_team`: viewing incidents and commenting, except on restricted projects
 
 A role for internal product-team members who need to see Incidents and comment on them, but
 nothing else in the Operations area (change requests, problems, incident tasks, outages,
 alerts) — and who may be blocked from commenting on a configured set of projects.
+
+**Named for the audience, not the capability — a deliberate departure from `worknote_creator`/
+`comment_updater`'s own naming convention.** Those two are named for the one ability they add
+(`PermCreateWorkNote`/`PermUpdateDeleteComment`) because that is genuinely all they ever grant.
+`product_team` is named for *who holds it* instead, the same way `security_team` is: it is meant to
+be a reusable audience bucket for this specific group of internal staff, one that is expected to
+gain further capabilities later (e.g. viewing service requests) without needing a second role or a
+rename — "incident commenter" would have been accurate only for what this role grants *today*, and
+would have stopped describing the role the moment anything else was added to it. If a future
+capability for this audience doesn't fit the existing `PermViewIncidents`/`PermCreateIncidentComment`
+pair, add a new permission and widen this role's own allowed-set in `NewAccessGuard`, the same way
+`security_team` already composes several permissions under one audience name — don't invent a second,
+narrower role for the same people.
 
 - **Two new permissions, same route-floor-widening shape `worknote_creator`/`PermCreateWorkNote`
   already establishes.** `PermViewIncidents` (`access.go`) is registered in place of
@@ -352,41 +365,48 @@ alerts) — and who may be blocked from commenting on a configured set of projec
   `POST /incidents/aggregate`, `GET /incidents/create-defaults`, `GET /incidents/{id}`,
   `POST /incidents/{id}/comments/search`, `POST /incidents/{id}/activities/search` — and is held
   by `cs_engineer`/`admin`/`security_team` (the identical set `PermViewOperations` grants) plus
-  `incident_commenter`. Every other Operations-area route stays on `PermViewOperations`, which is
-  what keeps this role scoped to incidents alone. `PermCreateIncidentComment` is registered on
-  `POST /incidents/{id}/comments` in place of `PermWrite`, held by `incident_commenter` ∪
-  `cs_engineer` ∪ `admin`.
-- **The project restriction is in-handler, not a permission.** `IncidentHandler.CreateIncidentComment`
-  computes `hasFullWrite := h.access.Permits(PermWrite, user.Roles)` (the same shape
-  `CreateCaseComment`'s own worknote-only branch uses) and, only when `!hasFullWrite`, parses the
-  `project.key` out of the `GetIncident` response it already fetched for the existence check and
-  refuses (403) when that key is in `CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS` (comma-separated
-  project keys, loaded by `loadIncidentCommenterRestrictedProjectKeys` in `main.go`, same shape as
+  `product_team`. Every other Operations-area route stays on `PermViewOperations`, which is
+  what keeps this capability pair scoped to incidents alone, today. `PermCreateIncidentComment`
+  is registered on `POST /incidents/{id}/comments` in place of `PermWrite`, held by `product_team`
+  ∪ `cs_engineer` ∪ `admin`.
+- **The project restriction is in-handler, not a permission, and is keyed by project *type*, not
+  project key.** `IncidentHandler.CreateIncidentComment` computes `hasFullWrite :=
+  h.access.Permits(PermWrite, user.Roles)` (the same shape `CreateCaseComment`'s own worknote-only
+  branch uses) and, only when `!hasFullWrite`, parses `project.subscriptionType` out of the
+  `GetIncident` response it already fetched for the existence check and refuses (403) when that
+  value is in `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` (comma-separated `subscriptionType`
+  values -- entity-service's `IncidentProjectRef.SubscriptionType`, itself derived from
+  `project_type.name`; see that repo's own `CLAUDE.md` for the mapping -- loaded by
+  `loadProductTeamRestrictedProjectTypes` in `main.go`, same shape/no-committed-default posture as
   `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS`). A `cs_engineer`/`admin` caller (`hasFullWrite`) is never
   restricted, whatever this list contains. Unset/empty means nobody is restricted — the opt-in
-  default, not a lockout. This is why `IncidentView`/`project.key` had to be added to entity-service's
-  own response first (see that repo's own `CLAUDE.md`).
-- **`AUTH_INCIDENT_COMMENTER_ROLES`** follows the same unconfigured-is-normal posture as
+  default, not a lockout. **The real-world value this is configured with today is
+  `managed_cloud_subscription`** (Managed Cloud Subscription projects) — not hardcoded anywhere in
+  this codebase, purely a deployment's own `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` value, same
+  as every other project named here is config-driven, never code-driven. This is why
+  `IncidentView`/`project.subscriptionType` had to be added to entity-service's own response first
+  (see that repo's own `CLAUDE.md`).
+- **`AUTH_PRODUCT_TEAM_ROLES`** follows the same unconfigured-is-normal posture as
   `worknote_creator`/`comment_updater`: `cs_engineer`/`admin` already hold both permissions
   regardless, so an unset variable is not a lockout and startup does not warn about it.
-- **Grantable via the existing "Grant role" admin feature, no new UI.** `incident_commenter` is a
-  candidate in `ResolveGrantableRoles` (`grantable_roles.go`), so once `AUTH_INCIDENT_COMMENTER_ROLES`
+- **Grantable via the existing "Grant role" admin feature, no new UI.** `product_team` is a
+  candidate in `ResolveGrantableRoles` (`grantable_roles.go`), so once `AUTH_PRODUCT_TEAM_ROLES`
   and its entry in `ASGARDEO_ROLE_IDS` are configured, it appears in `GET /roles/grantable` and the
   webapp's Grant role dialog like any other role — no dedicated route or dialog was added for this.
 - **Known gap: incident tasks are not covered.** `IncidentTaskHandler`'s own routes (`/incident-tasks*`)
   stay on `PermViewOperations`, unchanged — widening them to `PermViewIncidents` too was out of scope for
   this role's first cut, since they're a separate handler/route group from the incident routes themselves.
-  An `incident_commenter` caller may therefore see a 403 on an incident-task read even while the rest of
+  A `product_team` caller may therefore see a 403 on an incident-task read even while the rest of
   an incident's detail page loads fine (see `apps/csm-portal/webapp`'s own `CLAUDE.md` for the webapp-side
   note on this same gap).
 
 ## Provisioning a "user" row on demand (`ensureUserProvisioned`)
 
-A `worknote_creator`-, `escalator`- or `incident_commenter`-only caller reaches
+A `worknote_creator`-, `escalator`- or `product_team`-only caller reaches
 `POST /cases/{id}/comments` (the `!hasFullWrite` branch), `POST /cases/{id}/escalations`
 or `POST /incidents/{id}/comments` (its own `!hasFullWrite` branch) purely on the strength
 of an Asgardeo role grant — unlike the admin-only "Add User" flow above, none of
-`AUTH_WORKNOTE_CREATOR_ROLES`, `AUTH_ESCALATOR_ROLES` or `AUTH_INCIDENT_COMMENTER_ROLES`
+`AUTH_WORKNOTE_CREATOR_ROLES`, `AUTH_ESCALATOR_ROLES` or `AUTH_PRODUCT_TEAM_ROLES`
 provisions a `"user"` row anywhere. Without one, entity-service's own identity resolution for the write
 (`emailFromJWT` → `GetUserByEmail`) fails it outright — a real gap for a caller whose
 only path onto the portal is one of these narrow roles, since none of them is routed

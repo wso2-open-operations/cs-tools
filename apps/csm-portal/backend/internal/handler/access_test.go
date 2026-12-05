@@ -48,7 +48,7 @@ func testAccessConfig() AccessConfig {
 		OnboardingLead:        []string{"test-onboarding-lead"},
 		ProductCatalogManager: []string{"test-product-catalog-manager"},
 		SecurityTeam:          []string{"test-security-team"},
-		IncidentCommenter:     []string{"test-incident-commenter"},
+		ProductTeam:     []string{"test-product-team"},
 	}
 }
 
@@ -95,7 +95,7 @@ func TestAccessGuard_PermissionMatrix(t *testing.T) {
 		{"dashboard designer can view only", []string{"test-dashboard-designer"}, []Permission{PermView}},
 		{"sales solutions role alone grants none of these -- it holds PermViewSharedEntity/PermViewerAccess instead, tested separately", []string{"test-sales-solutions"}, nil},
 		{"security team can view, view operations, and view security center -- but no write/escalate/approve permission of any kind", []string{"test-security-team"}, []Permission{PermView, PermViewOperations, PermViewSecurityCenter, PermViewIncidents}},
-		{"incident commenter can view incidents and comment on them -- nothing else, not even plain PermView or the wider PermViewOperations/PermWrite", []string{"test-incident-commenter"}, []Permission{PermViewIncidents, PermCreateIncidentComment}},
+		{"incident commenter can view incidents and comment on them -- nothing else, not even plain PermView or the wider PermViewOperations/PermWrite", []string{"test-product-team"}, []Permission{PermViewIncidents, PermCreateIncidentComment}},
 		{"roles combine", []string{"test-viewer", "test-escalator", "test-attachment-downloader"}, []Permission{PermView, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermViewCustomerHealth}},
 		{"unrelated roles grant nothing", []string{"wso2-everyone", "admin", "agent", "customer"}, nil},
 		{"no roles", nil, nil},
@@ -894,14 +894,14 @@ func TestAccessGuard_CreateWorkNoteIsForWorknoteCreatorsCsEngineersAndAdmins(t *
 	}
 }
 
-// TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndIncidentCommenter
+// TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndProductTeam
 // pins PermViewIncidents' own doc comment: the identical set PermViewOperations
-// already grants, plus incident_commenter -- a plain viewer/escalator/
+// already grants, plus product_team -- a plain viewer/escalator/
 // attachment_downloader/usage_metrics_viewer/timecard_approver/dashboard_designer
 // holds neither.
-func TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndIncidentCommenter(t *testing.T) {
+func TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndProductTeam(t *testing.T) {
 	g := NewAccessGuard(testAccessConfig())
-	for _, role := range []string{"test-cs-engineer", "test-admin", "test-security-team", "test-incident-commenter"} {
+	for _, role := range []string{"test-cs-engineer", "test-admin", "test-security-team", "test-product-team"} {
 		if status, _ := serveWithRoles(g, PermViewIncidents, []string{role}); status != http.StatusNoContent {
 			t.Errorf("%s: status = %d, want 204", role, status)
 		}
@@ -914,20 +914,20 @@ func TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndIncidentC
 			t.Errorf("%s must not hold PermViewIncidents: status = %d, want 403", role, status)
 		}
 	}
-	// incident_commenter holds ONLY the narrower incident-specific pair --
+	// product_team holds ONLY the narrower incident-specific pair --
 	// not the broader PermViewOperations (change requests, problems,
 	// incident tasks, outages, alerts).
-	if status, _ := serveWithRoles(g, PermViewOperations, []string{"test-incident-commenter"}); status != http.StatusForbidden {
-		t.Errorf("incident_commenter must not hold PermViewOperations: status = %d, want 403", status)
+	if status, _ := serveWithRoles(g, PermViewOperations, []string{"test-product-team"}); status != http.StatusForbidden {
+		t.Errorf("product_team must not hold PermViewOperations: status = %d, want 403", status)
 	}
 }
 
-// TestAccessGuard_CreateIncidentCommentIsForIncidentCommentersCsEngineersAndAdmins
+// TestAccessGuard_CreateIncidentCommentIsForProductTeamCsEngineersAndAdmins
 // pins PermCreateIncidentComment's own doc comment -- the same
 // route-floor-widening shape as PermCreateWorkNote.
-func TestAccessGuard_CreateIncidentCommentIsForIncidentCommentersCsEngineersAndAdmins(t *testing.T) {
+func TestAccessGuard_CreateIncidentCommentIsForProductTeamCsEngineersAndAdmins(t *testing.T) {
 	g := NewAccessGuard(testAccessConfig())
-	for _, role := range []string{"test-incident-commenter", "test-cs-engineer", "test-admin"} {
+	for _, role := range []string{"test-product-team", "test-cs-engineer", "test-admin"} {
 		if status, _ := serveWithRoles(g, PermCreateIncidentComment, []string{role}); status != http.StatusNoContent {
 			t.Errorf("%s: status = %d, want 204", role, status)
 		}
@@ -940,10 +940,10 @@ func TestAccessGuard_CreateIncidentCommentIsForIncidentCommentersCsEngineersAndA
 			t.Errorf("%s must not hold PermCreateIncidentComment: status = %d, want 403", role, status)
 		}
 	}
-	// incident_commenter holds ONLY this -- not the broader PermWrite that
+	// product_team holds ONLY this -- not the broader PermWrite that
 	// would also let it create/edit incidents.
-	if status, _ := serveWithRoles(g, PermWrite, []string{"test-incident-commenter"}); status != http.StatusForbidden {
-		t.Errorf("incident_commenter must not hold PermWrite: status = %d, want 403", status)
+	if status, _ := serveWithRoles(g, PermWrite, []string{"test-product-team"}); status != http.StatusForbidden {
+		t.Errorf("product_team must not hold PermWrite: status = %d, want 403", status)
 	}
 }
 

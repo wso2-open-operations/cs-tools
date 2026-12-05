@@ -342,21 +342,22 @@ const (
 	// POST /incidents/aggregate, GET /incidents/create-defaults, GET /incidents/{id},
 	// POST /incidents/{id}/comments/search and POST /incidents/{id}/activities/search.
 	// Its allowed set is identical to PermViewOperations' own (cs_engineer, admin,
-	// security_team) PLUS incident_commenter -- a strict superset for these six
+	// security_team) PLUS product_team -- a strict superset for these six
 	// routes only. Every other Operations-area route (change requests, problems,
 	// incident tasks, outages, alerts) stays on PermViewOperations alone, which is
-	// what keeps incident_commenter scoped to incidents, not the whole area.
+	// what keeps product_team scoped to incidents, not the whole area.
 	PermViewIncidents
 	// PermCreateIncidentComment is the route-level floor for POST
-	// /incidents/{id}/comments -- IncidentCommenter ∪ CsEngineer ∪ Admin, the
+	// /incidents/{id}/comments -- ProductTeam ∪ CsEngineer ∪ Admin, the
 	// same "specialised role, or a CS Portal role that already dominates it"
-	// shape as PermCreateWorkNote, so an incident_commenter-only caller can
+	// shape as PermCreateWorkNote, so a product_team-only caller can
 	// reach the handler at all. Unlike PermCreateWorkNote there is no further
 	// in-handler type narrowing (an incident comment has no work_note/
 	// customer-reply split): IncidentHandler.CreateIncidentComment instead
-	// refuses an incident_commenter-only caller (one without full PermWrite)
-	// on a project named in CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS --
-	// see IncidentHandler.restrictedProjectKeys' own doc comment.
+	// refuses a product_team-only caller (one without full PermWrite)
+	// on a project whose subscription type is named in
+	// CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES -- see
+	// IncidentHandler.restrictedProjectTypes' own doc comment.
 	PermCreateIncidentComment
 )
 
@@ -434,14 +435,23 @@ type AccessConfig struct {
 	// from cs_engineer/admin (full access) -- this role's whole purpose is
 	// "read-only, Operations and Security Center only."
 	SecurityTeam []string
-	// IncidentCommenter grants PermViewIncidents and PermCreateIncidentComment
+	// ProductTeam grants PermViewIncidents and PermCreateIncidentComment
 	// (see each permission's own doc comment) -- viewing incidents specifically
 	// (not the rest of the Operations area) and commenting on them, except on a
-	// project named in CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS. Like
+	// project whose subscription type is named in
+	// CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES. Like
 	// worknote_creator/comment_updater, an unset variable is a normal,
 	// supported state, not a lockout: this role only ADDS access cs_engineer/
 	// admin already have.
-	IncidentCommenter []string
+	//
+	// Named for the audience (this specific group of internal staff), not the
+	// capability -- unlike worknote_creator/comment_updater, which are each
+	// named for the one ability they add. See this repo's own CLAUDE.md,
+	// "product_team: viewing incidents and commenting, except on restricted
+	// projects", for why: this role is meant to compose further capabilities
+	// for the same audience later, the same way security_team already does,
+	// rather than needing a new, differently-named role each time.
+	ProductTeam []string
 }
 
 // AccessGuard authorises a request from the roles on the caller's validated
@@ -528,7 +538,7 @@ type portalRole struct {
 // PermManageOnboarding and the PermUpdateProject route floor -- no View, no
 // PermWrite -- and admin alone also holds PermManageOnboarding; cs_engineer
 // deliberately does not. product_catalog_manager is the same shape: it implies
-// only PermManageProductCatalog, which admin alone also holds. incident_commenter
+// only PermManageProductCatalog, which admin alone also holds. product_team
 // is narrower again, in a different direction: it implies PermViewIncidents (not
 // the broader PermViewOperations -- see that permission's own doc comment) and
 // PermCreateIncidentComment, same route-floor-widening shape as worknote_creator.
@@ -559,7 +569,7 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "onboarding_lead", names: build(cfg.OnboardingLead)},
 			{key: "product_catalog_manager", names: build(cfg.ProductCatalogManager)},
 			{key: "security_team", names: build(cfg.SecurityTeam)},
-			{key: "incident_commenter", names: build(cfg.IncidentCommenter)},
+			{key: "product_team", names: build(cfg.ProductTeam)},
 		},
 		allowed: map[Permission]map[string]struct{}{
 			PermView: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
@@ -637,12 +647,12 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// deliberately does NOT hold it. See PermManageProductCatalog's
 			// own doc comment.
 			PermManageProductCatalog: build(cfg.ProductCatalogManager, cfg.Admin),
-			// Identical to PermViewOperations' own set, plus incident_commenter --
+			// Identical to PermViewOperations' own set, plus product_team --
 			// see PermViewIncidents' own doc comment.
-			PermViewIncidents: build(cfg.CsEngineer, cfg.Admin, cfg.SecurityTeam, cfg.IncidentCommenter),
+			PermViewIncidents: build(cfg.CsEngineer, cfg.Admin, cfg.SecurityTeam, cfg.ProductTeam),
 			// The route-level floor for POST /incidents/{id}/comments -- see
 			// PermCreateIncidentComment's own doc comment.
-			PermCreateIncidentComment: build(cfg.IncidentCommenter, cfg.CsEngineer, cfg.Admin),
+			PermCreateIncidentComment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
 		},
 	}
 }
