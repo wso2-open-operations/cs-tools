@@ -311,9 +311,10 @@ function SmeSettings({
           What stops the calls<small>Fixed rule</small>
         </div>
         <div>
-          The issue has an assignee <b>and</b> a comment from someone other than the issue&apos;s author (bots never
-          count), or the issue is closed. GitHub is checked every minute. This needs the service&apos;s GitHub check to be set
-          up; without it, every round is called.
+          The issue is assigned <b>and</b> its Status is In Progress on a project board, or the issue is closed. Checked
+          every minute, from what GitHub&apos;s webhooks report: the team repository&apos;s (Issues) and the
+          organization&apos;s (Projects v2 items). Without the organization&apos;s, only closing the issue stops the calls;
+          without the repository&apos;s, every round is called.
         </div>
       </div>
       <div className="sme-row">
