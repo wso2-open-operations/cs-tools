@@ -19,23 +19,17 @@
 import { useId, useState, type ChangeEvent, type JSX } from "react";
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useGetSmeGitIssueAlerts, usePutSmeSettings, type SmeSettingsChange } from "../api/useSmeGitIssueAlerts";
-import { callTimes, type SmeGitIssueChannel, type SmeGitIssueSettings } from "../utils/smeGitIssueAlerts";
+import { levelTimes, type SmeGitIssueChannel, type SmeGitIssueSettings } from "../utils/smeGitIssueAlerts";
 import ScheduleSkeleton from "./ScheduleSkeleton";
-import SmeTeamsView from "./SmeTeamsView";
 
-type View = "chain" | "settings";
-
-/** The five editable settings; the saved row's audit fields are not part of a draft. */
-type SettingsDraft = Pick<
-  SmeGitIssueSettings,
-  "enabled" | "channel" | "initialWaitMinutes" | "intervalMinutes" | "rounds"
->;
+/** The four editable settings; the saved row's audit fields and the fixed `rounds` are not part of a draft. */
+type SettingsDraft = Pick<SmeGitIssueSettings, "enabled" | "channel" | "initialWaitMinutes" | "intervalMinutes">;
 
 /**
  * Unsaved Settings edits. `base` is the saved `updatedOn` the edits started
  * from: the save sends it back so a save made by someone else in between is
- * refused instead of overwritten. Kept in the panel so the edits survive a
- * switch to "Who gets alerts" and back.
+ * refused instead of overwritten. Kept above the family switch so the edits
+ * survive a switch to CRE or SRE and back.
  */
 export interface SettingsEdit {
   values: SettingsDraft;
@@ -47,8 +41,7 @@ function sameDraft(a: SettingsDraft, b: SettingsDraft): boolean {
     a.enabled === b.enabled &&
     a.channel === b.channel &&
     a.initialWaitMinutes === b.initialWaitMinutes &&
-    a.intervalMinutes === b.intervalMinutes &&
-    a.rounds === b.rounds
+    a.intervalMinutes === b.intervalMinutes
   );
 }
 
@@ -93,11 +86,12 @@ export function useSmeSettingsState(enabled = true): SmeSettingsState {
 }
 
 /**
- * The Alert Settings SME tab: who is called when a P0 Git issue is opened in a
- * product team's repository, from a case or directly on GitHub (each team's
- * SME leads), and the settings of
- * those calls. Only P0 calls, and what stops the calls, are fixed rules, not
- * settings. The entity service decides who may change what.
+ * The Alert Settings SME tab: the settings of the calls made when a P0 Git
+ * issue is opened in an SME team's repository, from a case or directly on
+ * GitHub. Who is called comes from each team's SME roster (L1-L3, the Roster
+ * tab) and its leads; the teams and their people are kept on the Rota Access
+ * tab. Only P0 calls, the three levels, and what stops the calls are fixed
+ * rules, not settings. The entity service decides who may change what.
  */
 export default function SmeGitIssueAlertsPanel({
   settingsState,
@@ -105,63 +99,31 @@ export default function SmeGitIssueAlertsPanel({
   /** The draft and save kept above the family switch; kept here when absent. */
   settingsState?: SmeSettingsState;
 }): JSX.Element {
-  const [view, setView] = useState<View>("chain");
   const q = useGetSmeGitIssueAlerts();
   const own = useSmeSettingsState();
   const { put, edit, setEdit, reloading, reload } = settingsState ?? own;
 
+  if (q.isLoading) return <ScheduleSkeleton variant="list" label="Loading the SME alert settings…" rows={3} />;
+  if (!q.data) return <div className="offnone">Could not load the SME alert settings. {q.error?.message}</div>;
   return (
     <>
-      <div className="cp-tabs sme-subtabs">
-        <div className="cp-subtabs" role="tablist" aria-label="Show">
-          {(
-            [
-              ["chain", "Who gets alerts"],
-              ["settings", "Settings"],
-            ] as const
-          ).map(([v, label]) => (
-            <button
-              key={v}
-              type="button"
-              role="tab"
-              aria-selected={view === v}
-              className={view === v ? "on" : undefined}
-              onClick={() => setView(v)}
-            >
-              {label}
-            </button>
-          ))}
+      {q.isError && !q.isFetching ? (
+        <div className="sme-err" role="alert">
+          Could not refresh the SME alert settings; what is shown may be out of date. {q.error?.message}{" "}
+          <button type="button" className="btn ghost sm" onClick={() => void q.refetch()}>
+            Try again
+          </button>
         </div>
-      </div>
-      {q.isLoading ? (
-        <ScheduleSkeleton variant="list" label="Loading the SME alert chain…" rows={3} />
-      ) : !q.data ? (
-        <div className="offnone">Could not load the SME alert chain. {q.error?.message}</div>
-      ) : (
-        <>
-          {q.isError && !q.isFetching ? (
-            <div className="sme-err" role="alert">
-              Could not refresh the SME alert chain; what is shown may be out of date. {q.error?.message}{" "}
-              <button type="button" className="btn ghost sm" onClick={() => void q.refetch()}>
-                Try again
-              </button>
-            </div>
-          ) : null}
-          {view === "chain" ? (
-            <SmeTeamsView teams={q.data.teams} settings={q.data.settings} canEdit={q.data.canEdit} />
-          ) : (
-            <SmeSettings
-              settings={q.data.settings}
-              canEdit={q.data.canEdit}
-              edit={edit}
-              onEdit={setEdit}
-              put={put}
-              reloading={reloading}
-              onReload={reload}
-            />
-          )}
-        </>
-      )}
+      ) : null}
+      <SmeSettings
+        settings={q.data.settings}
+        canEdit={q.data.canEdit}
+        edit={edit}
+        onEdit={setEdit}
+        put={put}
+        reloading={reloading}
+        onReload={reload}
+      />
     </>
   );
 }
@@ -204,9 +166,8 @@ function SmeSettings({
   const invalid =
     !(Number.isInteger(draft.initialWaitMinutes) && draft.initialWaitMinutes >= 0 && draft.initialWaitMinutes <= 60) ? "The first call must be a whole number of minutes, 0 to 60, after the issue is created."
     : !(Number.isInteger(draft.intervalMinutes) && draft.intervalMinutes >= 1 && draft.intervalMinutes <= 30) ? "The gap between calls must be a whole number of minutes, 1 to 30."
-    : !(Number.isInteger(draft.rounds) && draft.rounds >= 1 && draft.rounds <= 10) ? "The number of calls must be 1 to 10."
     : "";
-  const times = invalid ? [] : callTimes(draft);
+  const times = invalid ? [] : levelTimes(draft);
   // The saved row the draft is based on. Edits keep their own, even when the
   // row has since changed (that is what the server's 409 is for).
   const basedOn = edit ? edit.base : settings.updatedOn;
@@ -216,7 +177,7 @@ function SmeSettings({
     if (put.error && !conflict) put.reset();
     onEdit({ values: { ...draft, ...patch }, base: basedOn });
   };
-  const num = (k: "initialWaitMinutes" | "intervalMinutes" | "rounds") => (e: ChangeEvent<HTMLInputElement>) =>
+  const num = (k: "initialWaitMinutes" | "intervalMinutes") => (e: ChangeEvent<HTMLInputElement>) =>
     change({ [k]: e.target.value === "" ? Number.NaN : Number(e.target.value) });
   // The draft and the conflict stay until the refreshed row has arrived.
   const reload = async () => {
@@ -236,7 +197,7 @@ function SmeSettings({
         </div>
         <div>
           <div>
-            <b>P0</b> Immediate → call the SME leads <span className="sme-lock">Fixed</span>
+            <b>P0</b> Immediate → call the team&apos;s SME roster <span className="sme-lock">Fixed</span>
           </div>
           <div className="cp-note">
             Filed from a case, or opened on GitHub with the P0 label (or given it later) in the team&apos;s repository. P1, P2
@@ -264,13 +225,6 @@ function SmeSettings({
               </span>
               <small>1 to 30</small>
             </label>
-            <label htmlFor={`${base}-rounds`}>
-              Number of calls
-              <span>
-                <input id={`${base}-rounds`} type="number" min={1} max={10} disabled={!canEdit || saving} value={Number.isNaN(draft.rounds) ? "" : draft.rounds} onChange={num("rounds")} />
-              </span>
-              <small>1 to 10</small>
-            </label>
           </div>
           {invalid ? (
             <div className="sme-err" role="alert">
@@ -281,12 +235,23 @@ function SmeSettings({
               <li>T=0 · issue created</li>
               {times.map((m, i) => (
                 <li key={i} className="call">
-                  T={m} min · call {i + 1}
+                  T={m} min · L{i + 1}
                 </li>
               ))}
               <li>then it ends</li>
             </ol>
           )}
+        </div>
+      </div>
+      <div className="sme-row">
+        <div className="sme-k">
+          Who is called<small>Fixed rule</small>
+        </div>
+        <div>
+          Whoever holds that level on the team&apos;s SME roster at that moment (Day 09:30-18:30 or Night 18:30-09:30 IST,
+          rostered on the Roster tab). An empty L1 or L2 is skipped. The team&apos;s leads are called when nobody is
+          rostered at all, when nobody holds L3, or when the roster cannot be read. The teams, their members and leads are
+          kept on the Rota Access tab.
         </div>
       </div>
       <div className="sme-row">
@@ -311,17 +276,15 @@ function SmeSettings({
           What stops the calls<small>Fixed rule</small>
         </div>
         <div>
-          The issue is assigned <b>and</b> its Status is In Progress on a project board, or the issue is closed. Checked
-          every minute, from what GitHub&apos;s webhooks report: the team repository&apos;s (Issues) and the
-          organization&apos;s (Projects v2 items). Without the organization&apos;s, only closing the issue stops the calls;
-          without the repository&apos;s, every round is called.
+          The issue is assigned <b>and</b> set to In Progress on a project board, or the issue is closed. Checked every
+          minute from GitHub&apos;s webhooks; without them, every level is called.
         </div>
       </div>
       <div className="sme-row">
         <div className="sme-k">On the case</div>
         <div>
-          A work note when calls are scheduled, and a summary when they end: who was called each time, and who took the
-          issue or that nobody did. Internal only. An issue opened on GitHub with no case is recorded in the service log
+          A work note when calls are scheduled, and a summary when they end: who was called at each level, and who took
+          the issue or that nobody did. Internal only. An issue opened on GitHub with no case is recorded in the service log
           only.
         </div>
       </div>
@@ -372,7 +335,6 @@ function SmeSettings({
                 channel: draft.channel,
                 initialWaitMinutes: draft.initialWaitMinutes,
                 intervalMinutes: draft.intervalMinutes,
-                rounds: draft.rounds,
                 ...(basedOn ? { expectedUpdatedOn: basedOn } : {}),
               })
             }

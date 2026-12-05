@@ -39,17 +39,9 @@ import {
   usePutSmeLead,
 } from "../api/useSmeGitIssueAlerts";
 import {
-  callTimes,
-  consequenceText,
-  productReach,
-  removalConsequences,
-  smeGaps,
-  smeReadiness,
   suggestTeamKey,
   teamFieldProblem,
-  teamGaps,
   type SmeGitIssueLead,
-  type SmeGitIssueSettings,
   type SmeGitIssueTeam,
 } from "../utils/smeGitIssueAlerts";
 import CaseAlertModal from "./CaseAlertModal";
@@ -63,26 +55,20 @@ function useFocusFirst(ref: RefObject<HTMLElement | null>): void {
   }, [ref]);
 }
 
-function timesLabel(times: number[]): string {
-  if (times.length === 0) return "never";
-  if (times.length === 1) return `${times[0]} min`;
-  return `${times.slice(0, -1).join(", ")} and ${times[times.length - 1]} min`;
-}
-
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /**
- * The Alert Settings SME tab's "Who gets alerts" view: the readiness of the
- * P0 Git issue calls, then the teams down the side and the chosen team's
- * repository, who each product calls and its people.
+ * The Rota Access "Product SMEs" group, under Team members beside the Cloud
+ * SMEs (shown under SME only): the teams a P0 Git issue calls, down the side, and the chosen team's repository and people. Members
+ * are who can be rostered L1-L3 on the team's SME roster (the Roster tab);
+ * leads are called in place of the roster when nobody is rostered, or nobody
+ * holds L3. A lead is picked from the team's members.
  */
 export default function SmeTeamsView({
   teams,
-  settings,
   canEdit,
 }: {
   teams: SmeGitIssueTeam[];
-  settings: SmeGitIssueSettings;
   canEdit: boolean;
 }): JSX.Element {
   const [selected, setSelected] = useState<string | null>(null);
@@ -91,8 +77,6 @@ export default function SmeTeamsView({
   const addRef = useRef<HTMLButtonElement>(null);
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const team = teams.find((t) => t.key === selected) ?? teams[0];
-  const gaps = useMemo(() => smeGaps(teams), [teams]);
-  const { total, uncallable } = useMemo(() => smeReadiness(teams), [teams]);
   // A lead write that failed after its Add member form was gone (the editor
   // switched teams): reported here, since this view outlives the form.
   const [leadFailed, setLeadFailed] = useState<{ teamKey: string; userId: string; message: string } | null>(null);
@@ -121,55 +105,21 @@ export default function SmeTeamsView({
 
   const addButton = canEdit ? (
     <button ref={addRef} type="button" className="btn sm sme-add" onClick={() => setAddingTeam(true)}>
-      + Add SME team
+      + Add Product SME team
     </button>
   ) : null;
 
   return (
-    <section className="cp-chain" aria-labelledby="sme-h-p0">
-      <h2 id="sme-h-p0">SME P0 Git issue alert chain</h2>
-      <div className="sme-callout">
-        <p>
-          <b>When it calls:</b> a <b>P0</b> Git issue is filed from a case, or opened on GitHub with the P0 label (or
-          given it later) in a team&apos;s repository. The issue&apos;s repository picks the team; the product of an
-          issue filed from a case picks the lead.
-        </p>
-        <p>
-          <b>Who is called:</b> the leads set for that product; else the team&apos;s “All products” leads; else
-          nobody.
-        </p>
-        <p>
-          <b>When:</b> at {timesLabel(callTimes(settings))} after the issue is filed or labelled P0, then it ends. Calls stop once
-          the issue is assigned and its Status is In Progress on a project board, or the issue is closed. This needs
-          GitHub&apos;s webhooks to be set up; without them, every round is called.
-        </p>
-        {!settings.enabled ? <p className="sme-off">Calls for P0 Git issues are switched off in Settings.</p> : null}
+    <section className="ra-grp" aria-labelledby="ra-smegit-h">
+      <div className="ra-grp-h">
+        <h4 id="ra-smegit-h">Product SMEs</h4>
+        <span className="ra-grp-hint">CRE cases</span>
       </div>
-
-      {team ? (
-        <section className={`cp-ready sme-ready ${gaps.length === 0 ? "ok" : "gap"}`} aria-label="SME P0 alert readiness">
-          <p className="cp-ready-head">
-            <b>SME P0 chain</b> —{" "}
-            {total === 0
-              ? "No products are mapped to the teams' repositories"
-              : uncallable === 0
-                ? "✓ every product reaches someone with a phone"
-                : `⚠ ${uncallable} of ${total} product${total === 1 ? "" : "s"} would call nobody with a phone`}
-          </p>
-          {gaps.length > 0 ? (
-            <ul className="cp-gaps" aria-label="SME P0 gaps">
-              {gaps.map((g) => (
-                <li key={g.id} className={`cp-gap ${g.severity}`}>
-                  <button type="button" className="sme-gapbtn" onClick={() => setSelected(g.teamKey)}>
-                    <span className="cp-sev">{g.severity === "error" ? "Error" : "Warning"}</span>
-                    <span className="cp-msg">{g.message}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
-      ) : null}
+      <p className="cp-note">
+        A P0 Git issue in a team&apos;s repository calls the team&apos;s SME roster: L1 at the first call, then L2, then
+        L3 (rostered on the Roster tab). The team&apos;s leads are called when nobody is rostered, or nobody holds L3. A
+        member can be rostered; a lead is picked from the members.
+      </p>
 
       {leadFailed ? (
         <div className="sme-err" role="alert">
@@ -197,8 +147,8 @@ export default function SmeTeamsView({
               onKeyDown={onTabKeys}
             >
               {teams.map((t) => {
-                const n = teamGaps(t).length;
                 const on = t.key === team.key;
+                const noLead = t.leads.length === 0;
                 return (
                   <button
                     key={t.key}
@@ -216,8 +166,9 @@ export default function SmeTeamsView({
                     onClick={() => setSelected(t.key)}
                   >
                     <span className="ra-mem-tname">{t.name}</span>
-                    <span className={`sme-tmeta${n > 0 ? " bad" : ""}`}>
-                      {n > 0 ? plural(n, "gap", "gaps") : "OK"} · {plural(t.leads.length, "lead", "leads")}
+                    <span className={`sme-tmeta${noLead ? " bad" : ""}`}>
+                      {plural(t.members.length, "member", "members")} ·{" "}
+                      {noLead ? "no lead" : plural(t.leads.length, "lead", "leads")}
                     </span>
                   </button>
                 );
@@ -248,11 +199,6 @@ export default function SmeTeamsView({
           onCreated={(key) => setSelected(key)}
         />
       ) : null}
-
-      <p className="cp-from">
-        Members and leads are set here. A lead is picked from the team&apos;s members; their phone numbers come from
-        their profiles.
-      </p>
     </section>
   );
 }
@@ -265,7 +211,7 @@ interface Person {
   lead: SmeGitIssueLead | undefined;
 }
 
-type Inline = { kind: "make" | "edit" | "remove-lead" | "remove-member"; userId: string };
+type Inline = { kind: "remove-lead" | "remove-member"; userId: string };
 
 type LeadFailedAway = (teamKey: string, userId: string, message: string) => void;
 
@@ -286,6 +232,9 @@ function TeamPanel({
   const addMemberRef = useRef<HTMLButtonElement>(null);
   const editTeamRef = useRef<HTMLButtonElement>(null);
   const headId = useId();
+  const makeLead = usePutSmeLead();
+  // The person "Make lead" was last pressed for: its error is shown on their row.
+  const [makingLead, setMakingLead] = useState<string | null>(null);
 
   const people: Person[] = useMemo(() => {
     const byId = new Map<string, Person>();
@@ -312,9 +261,13 @@ function TeamPanel({
     setInline(null);
     headingRef.current?.focus();
   };
-  const cols = canEdit ? 5 : 4;
-  // Called for an issue whose product is not mapped or not matched.
-  const allLeads = team.leads.filter((l) => l.products.length === 0);
+  const lead = (userId: string): void => {
+    setMakingLead(userId);
+    makeLead.reset();
+    // A lead is called for the whole team: no product scope.
+    makeLead.mutate({ teamKey: team.key, userId, products: [] });
+  };
+  const cols = canEdit ? 4 : 3;
 
   return (
     <>
@@ -322,14 +275,6 @@ function TeamPanel({
         <div className="ra-mem-title">
           <h3>{team.name}</h3>
           <span className="sme-repo">{team.repository}</span>
-          <div className="sme-chips">
-            {team.products.map((p) => (
-              <span key={p} className="sme-chip">
-                {p}
-              </span>
-            ))}
-          </div>
-          <span className="sme-pnote">From the product-to-repository mapping</span>
         </div>
         {canEdit ? (
           <button ref={editTeamRef} type="button" className="btn sm" onClick={() => setEditingTeam(true)}>
@@ -338,51 +283,11 @@ function TeamPanel({
         ) : null}
       </div>
 
-      <section className="sme-card" aria-labelledby={`${headId}-who`}>
-        <h4 id={`${headId}-who`}>Who is called</h4>
-        {team.products.length === 0 ? (
-          <p className="sme-panelempty">
-            No product is mapped to {team.repository}, so a P0 issue there{" "}
-            {allLeads.length > 0
-              ? `calls the team's all-products leads: ${allLeads.map((l) => l.name || l.email).join(", ")}.`
-              : "calls nobody."}
-          </p>
-        ) : (
-          <ul className="sme-wc" aria-label={`Who is called for each ${team.name} product`}>
-            {team.products.map((p) => {
-              const r = productReach(team, p);
-              return (
-                <li key={p} className={r.state === "ok" ? undefined : "bad"}>
-                  <span className="sme-p">{p}</span>
-                  <span aria-hidden="true">→</span>
-                  {r.state === "nobody" ? (
-                    <span className="sme-bad">Nobody is called</span>
-                  ) : (
-                    <>
-                      {r.state === "nophone" ? <span className="sme-bad">Nobody with a phone is called</span> : null}
-                      <span>
-                        {r.leads.map((l, i) => (
-                          <Fragment key={l.userId}>
-                            {i > 0 ? ", " : ""}
-                            <b>{l.name || l.email}</b>
-                            {!l.hasPhone ? (
-                              <>
-                                {" "}
-                                <span className="sme-ph no">No phone</span>
-                              </>
-                            ) : null}
-                          </Fragment>
-                        ))}
-                      </span>
-                      <span className="sme-src">({r.how === "product" ? "product lead" : "all-products lead"})</span>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      {team.leads.length === 0 ? (
+        <p className="sme-err">
+          No lead: when nobody is rostered, or nobody holds L3, a P0 issue in {team.repository} calls nobody.
+        </p>
+      ) : null}
 
       <div className="sme-pbar">
         <h4 id={`${headId}-people`} ref={headingRef} tabIndex={-1} className="sme-people-h">
@@ -424,7 +329,6 @@ function TeamPanel({
               <tr>
                 <th scope="col" className="sme-who">Person</th>
                 <th scope="col">Role</th>
-                <th scope="col">Called for</th>
                 <th scope="col">Phone</th>
                 {canEdit ? <th scope="col">Actions</th> : null}
               </tr>
@@ -434,6 +338,7 @@ function TeamPanel({
                 const who = m.name || m.email;
                 const hintId = `${headId}-hint-${m.userId}`;
                 const here = inline?.userId === m.userId ? inline.kind : null;
+                const leadBusy = makingLead === m.userId && makeLead.isPending;
                 return (
                   <Fragment key={m.userId}>
                     <tr>
@@ -442,21 +347,6 @@ function TeamPanel({
                         {m.name && m.email ? <span className="sme-mail">{m.email}</span> : null}
                       </th>
                       <td>{m.lead ? "Lead" : "Member"}</td>
-                      <td>
-                        {!m.lead ? (
-                          "—"
-                        ) : m.lead.products.length === 0 ? (
-                          <span className="sme-scope all">All products</span>
-                        ) : (
-                          <span className="sme-chips">
-                            {m.lead.products.map((p) => (
-                              <span key={p} className="sme-scope">
-                                {p}
-                              </span>
-                            ))}
-                          </span>
-                        )}
-                      </td>
                       <td>
                         {m.hasPhone ? (
                           <span className="sme-ph ok">
@@ -471,9 +361,6 @@ function TeamPanel({
                           <div className="sme-racts">
                             {m.lead ? (
                               <>
-                                <button type="button" className="btn sm ghost" onClick={(e) => open("edit", m.userId, e)}>
-                                  Edit products<span className="cp-vh"> for {who}</span>
-                                </button>
                                 <button
                                   type="button"
                                   className="btn sm ghost"
@@ -496,8 +383,14 @@ function TeamPanel({
                               </>
                             ) : (
                               <>
-                                <button type="button" className="btn sm ghost" onClick={(e) => open("make", m.userId, e)}>
-                                  Make lead<span className="cp-vh"> {who}</span>
+                                <button
+                                  type="button"
+                                  className="btn sm ghost"
+                                  disabled={leadBusy}
+                                  onClick={() => lead(m.userId)}
+                                >
+                                  {leadBusy ? "Saving…" : "Make lead"}
+                                  <span className="cp-vh"> {who}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -509,22 +402,15 @@ function TeamPanel({
                               </>
                             )}
                           </div>
+                          {makingLead === m.userId && makeLead.error ? (
+                            <p className="sme-err" role="alert">
+                              Could not make {who} a lead. {makeLead.error.message}
+                            </p>
+                          ) : null}
                         </td>
                       ) : null}
                     </tr>
-                    {canEdit && (here === "make" || here === "edit") ? (
-                      <tr className="sme-sub">
-                        <td colSpan={cols}>
-                          <LeadEditor
-                            team={team}
-                            person={m}
-                            onCancel={cancelInline}
-                            onDone={doneInline}
-                          />
-                        </td>
-                      </tr>
-                    ) : null}
-                    {canEdit && (here === "remove-lead" || here === "remove-member") ? (
+                    {canEdit && here ? (
                       <tr className="sme-ask">
                         <td colSpan={cols}>
                           <RemoveConfirm
@@ -552,7 +438,7 @@ function TeamPanel({
   );
 }
 
-/** Confirm, on the row, before a removal; says which products would then call nobody. */
+/** Confirm, on the row, before a removal; says when the team would then have no lead to fall back on. */
 function RemoveConfirm({
   team,
   person,
@@ -573,7 +459,10 @@ function RemoveConfirm({
   const who = person.name || person.email;
   const err = asLead ? delLead.error : delMember.error;
   const pending = asLead ? delLead.isPending : delMember.isPending;
-  const consequence = asLead ? consequenceText(removalConsequences(team, person.userId)) : "";
+  const lastLead = asLead && team.leads.every((l) => l.userId === person.userId);
+  const consequence = lastLead
+    ? ` ${team.name} then has no lead: when nobody is rostered, or nobody holds L3, nobody is called.`
+    : "";
 
   const confirm = (): void => {
     const v = { teamKey: team.key, userId: person.userId };
@@ -590,7 +479,8 @@ function RemoveConfirm({
     <div ref={ref} role="group" aria-label={`Confirm removing ${who}`} onKeyDown={onKeyDown}>
       <p className="sme-q">
         {asLead ? `Remove ${who} as a lead of ${team.name}?` : `Remove ${who} from ${team.name}?`}
-        {consequence ? ` ${consequence}` : ""}
+        {consequence}
+        {asLead ? "" : " Their upcoming turns on the team's roster are removed with them."}
       </p>
       {err ? (
         <p className="sme-err" role="alert">
@@ -602,128 +492,6 @@ function RemoveConfirm({
           Remove
         </button>
         <button type="button" className="btn sm ghost" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Radios for "All products" / "Only these products" and, for the latter, the team's products. */
-function ScopePicker({
-  team,
-  all,
-  setAll,
-  products,
-  setProducts,
-  disabled = false,
-}: {
-  team: SmeGitIssueTeam;
-  all: boolean;
-  setAll: (v: boolean) => void;
-  products: string[];
-  setProducts: (v: string[]) => void;
-  /** Locked while the write that carries these choices is in flight. */
-  disabled?: boolean;
-}): JSX.Element {
-  const base = useId();
-  return (
-    <fieldset className="sme-scopefield">
-      <legend>Called for</legend>
-      <label>
-        <input type="radio" name={`${base}-scope`} disabled={disabled} checked={all} onChange={() => setAll(true)} /> All products
-      </label>
-      <label>
-        <input type="radio" name={`${base}-scope`} disabled={disabled} checked={!all} onChange={() => setAll(false)} /> Only these
-        products
-      </label>
-      <div className="sme-prodpick">
-        {team.products.map((p) => (
-          <label key={p}>
-            <input
-              type="checkbox"
-              disabled={all || disabled}
-              checked={!all && products.includes(p)}
-              onChange={(e) => setProducts(e.target.checked ? [...products, p] : products.filter((x) => x !== p))}
-            />{" "}
-            {p}
-          </label>
-        ))}
-      </div>
-      {!all && products.length === 0 ? <span className="sme-hint">Pick at least one product.</span> : null}
-    </fieldset>
-  );
-}
-
-/** The row editor behind "Make lead" and "Edit products": one PUT of the lead with the chosen products. */
-function LeadEditor({
-  team,
-  person,
-  onCancel,
-  onDone,
-}: {
-  team: SmeGitIssueTeam;
-  person: Person;
-  onCancel: () => void;
-  onDone: () => void;
-}): JSX.Element {
-  const ref = useRef<HTMLDivElement>(null);
-  useFocusFirst(ref);
-  const put = usePutSmeLead();
-  const current = person.lead;
-  const [all, setAll] = useState(!current || current.products.length === 0);
-  const [products, setProducts] = useState<string[]>(() =>
-    current ? team.products.filter((p) => current.products.some((x) => x.toLowerCase() === p.toLowerCase())) : [],
-  );
-  const who = person.name || person.email;
-  const needsProduct = !all && products.length === 0;
-  // An ordinary refusal goes away once the user changes what was sent.
-  const edited = (): void => {
-    if (put.error) put.reset();
-  };
-
-  const save = (): void => {
-    if (needsProduct || put.isPending) return;
-    put.mutate({ teamKey: team.key, userId: person.userId, products: all ? [] : products }, { onSuccess: onDone });
-  };
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
-    if (e.key !== "Escape") return;
-    e.stopPropagation();
-    onCancel();
-  };
-
-  return (
-    <div
-      ref={ref}
-      className="sme-leadopt"
-      role="group"
-      aria-label={current ? `Edit products for ${who}` : `Make ${who} a lead`}
-      onKeyDown={onKeyDown}
-    >
-      <ScopePicker
-        team={team}
-        all={all}
-        setAll={(v) => {
-          edited();
-          setAll(v);
-        }}
-        products={products}
-        setProducts={(v) => {
-          edited();
-          setProducts(v);
-        }}
-        disabled={put.isPending}
-      />
-      {put.error ? (
-        <p className="sme-err" role="alert">
-          {put.error.message}
-        </p>
-      ) : null}
-      <div className="sme-acts">
-        <button type="button" className="btn sm primary" disabled={needsProduct || put.isPending} onClick={save}>
-          {put.isPending ? "Saving…" : "Save"}
-        </button>
-        <button type="button" className="btn sm" onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -808,8 +576,6 @@ function AddMemberForm({
   useFocusFirst(ref);
   const [picked, setPicked] = useState<{ id: string; name: string } | null>(null);
   const [asLead, setAsLead] = useState(false);
-  const [all, setAll] = useState(true);
-  const [products, setProducts] = useState<string[]>([]);
   // While mounted the form shows a failed lead write itself; once it is gone
   // (the editor switched teams) the view above reports it instead.
   const mounted = useRef(true);
@@ -825,7 +591,6 @@ function AddMemberForm({
     },
   });
   const taken = new Set(team.members.map((m) => m.userId));
-  const needsProduct = asLead && !all && products.length === 0;
   const busy = add.isPending;
   // The member is in; only the lead write failed. That message stays through
   // unrelated edits (the member exists now) until the user starts over.
@@ -835,13 +600,9 @@ function AddMemberForm({
   };
 
   const save = (): void => {
-    if (!picked || needsProduct || busy) return;
+    if (!picked || busy) return;
     add.mutate(
-      {
-        teamKey: team.key,
-        userId: picked.id,
-        ...(asLead ? { lead: { products: all ? [] : products } } : {}),
-      },
+      { teamKey: team.key, userId: picked.id, ...(asLead ? { lead: { products: [] } } : {}) },
       { onSuccess: onDone },
     );
   };
@@ -896,29 +657,13 @@ function AddMemberForm({
         />{" "}
         Also make them a lead
       </label>
-      {asLead ? (
-        <ScopePicker
-          team={team}
-          all={all}
-          setAll={(v) => {
-            edited();
-            setAll(v);
-          }}
-          products={products}
-          setProducts={(v) => {
-            edited();
-            setProducts(v);
-          }}
-          disabled={busy}
-        />
-      ) : null}
       {add.error ? (
         <div className="sme-err" role="alert">
           {partial ? `Added as a member, but could not make them a lead. ${add.error.message}` : add.error.message}
         </div>
       ) : null}
       <div className="sme-acts">
-        <button type="button" className="btn sm primary" disabled={!picked || needsProduct || busy} onClick={save}>
+        <button type="button" className="btn sm primary" disabled={!picked || busy} onClick={save}>
           {busy ? "Adding…" : "Add member"}
         </button>
         <button type="button" className="btn sm" onClick={onCancel}>
@@ -970,7 +715,7 @@ function AddTeamDialog({
   return (
     <CaseAlertModal titleId={titleId} returnFocus={returnFocus} onClose={onClose}>
       <form className="cas-edit" noValidate onSubmit={save}>
-        <h3 id={titleId}>Add an SME team</h3>
+        <h3 id={titleId}>Add a Product SME team</h3>
         <label>
           Name
           <input

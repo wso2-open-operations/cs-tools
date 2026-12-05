@@ -668,9 +668,29 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
 
 - **Teams.** Integration, API Management and Identity & Access Management, keys
   `integration`, `api-management`, `iam`, typed `sme-integration`, `sme-apim`,
-  `sme-iam`. They are CRE-flow teams with no rota: the Alert Settings route and
-  room options and the paging readiness check leave out every team in
-  `sme_git_issue_team`, so they never show there or count as readiness gaps.
+  `sme-iam`. They are CRE-flow teams: the Alert Settings route and room options
+  leave out every team in `sme_git_issue_team`.
+- **The SME roster (0321).** Each of these teams has its own SME rota
+  (`SMEG_<hash>`, family SME, one per team type) with two windows worked every
+  day, Day 09:30-18:30 and Night 18:30-09:30 Sri Lanka time, both escalation
+  windows with no fixed tier: a turn holds L1, L2 or L3. The rota makes the
+  team a rostered team, so it shows on the Roster; its people there are its
+  `sme_git_issue_member` rows (a `sme_git_issue_lead` is marked lead), and they
+  count as on the team for the rota checks (`UserInTeam`). The paging readiness
+  check reads the team like any SME rota team (a missing L1 is an error, a
+  missing L2 or L3 a warning). The worklog report leaves out every turn on these
+  teams (rostered, weekend crew and rotation turns), so an SME is never a
+  worklog person through this rota. `team_schedule_ensure_sme_git_issue_rota
+  (team, actor)` adds whatever of a team's rota, zones and windows is missing;
+  0321 runs it for the existing teams and `POST .../teams` for a new one, in the
+  same transaction. Codes are derived from the team id, and one held by another
+  rota's row stops it with an error. The zones are `G<5 hex>_D` / `_N` (8
+  characters at most): the Roster puts any zone ending `_D` / `_N` in its shared
+  Day and Night columns, so another suffix would get a column of its own per
+  team, headed by the code. csm-notification-service calls whoever holds
+  each level at that level's call time (L1 at the first wait, L2 and L3 an
+  interval apart) and falls back to the team's leads when nobody is rostered or
+  nobody holds L3.
 - **Team by repository.** `sme_git_issue_team` maps each team to the one
   repository it owns (`owner/repo`, unique ignoring case); its products are the
   `product_repo_mapping` rows filed in that repository.
@@ -686,7 +706,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   timesheets, approvals, escalations and profiles read. `PUT` / `DELETE
   .../teams/{teamKey}/members/{userId}`: only an active internal user; a repeat
   add changes nothing; a lead is not taken off (409, `sme_member_is_lead`) until
-  removed as a lead. 0313 made every existing lead a member, then made each
+  removed as a lead. A removal also takes the member's upcoming turns on the
+  team's SME roster (`removeUpcomingTurns`, a DELETED activity row each).
+  0313 made every existing lead a member, then made each
   lead row reference its member row, so the rule holds even when the two
   writes race.
 - **Leads.** `sme_git_issue_lead` (team, user, `products`): empty `products` is
@@ -700,14 +722,15 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   it are called, else the all-products leads, else nobody.
 - **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
   `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
-  `interval_minutes` (1-30, default 10), `rounds` (1-10, default 3). Kept out of
+  `interval_minutes` (1-30, default 10), `rounds` (always 3: the roster's L1,
+  L2, L3; a value sent is ignored). Kept out of
   `paging_ladder_value` on purpose: csm-notification-service decodes those
   values strictly, and an unknown key there would make it refuse every saved
   setting. That P0 is the only priority that calls, and what stops the calls,
   are rules, not settings.
 - **API.** `GET /team-schedule/sme-git-issue-alerts` (internal staff: teams,
   leads with `hasPhone`, settings, `canEdit`); `PUT .../settings` (every field
-  required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
+  but `rounds` required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
   for a portal admin (an admin role on the token is enough, as elsewhere), an
   SME rota admin or the CS head, with a user token. A blank `teamKey` is a 400.
   The settings `PUT` may carry `expectedUpdatedOn`, the `updatedOn` the edit was
@@ -803,6 +826,10 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   row per board event whose issue is not recorded yet; deleted when applied or
   after 3 days), written only by GitHub's webhooks, so not audited. Additive
   and re-runnable; see "What stops the calls, from the webhook".
+- **0321 SME Git issue team rotas.** The function
+  `team_schedule_ensure_sme_git_issue_rota` and, for every team in
+  `sme_git_issue_team`, a rota with a Day and a Night window. Additive and
+  re-runnable; see "The SME roster" under "SME leads for CRE case Git issues".
 - **0315 SME Git issue state from the webhook.** `sme_git_issue_state` (one row
   per lower-case repository and issue number, with its node id),
   `sme_git_issue_board_item` (one row per board item of such an issue) and

@@ -58,10 +58,11 @@ type SMEGitIssueAlertRepository interface {
 	// NotFoundError when the team is not mapped or the user is not an active
 	// internal user.
 	UpsertMember(ctx context.Context, actor, teamKey, userID string) error
-	// DeleteMember takes the user off the team. removed is false when they
-	// were not on it; isLead is true, and nothing changes, when they are one
-	// of its leads.
-	DeleteMember(ctx context.Context, teamKey, userID string) (removed, isLead bool, err error)
+	// DeleteMember takes the user off the team, with their upcoming turns on
+	// its SME roster (recorded in the roster's history as actor's). removed is
+	// false when they were not on it; isLead is true, and nothing changes,
+	// when they are one of its leads.
+	DeleteMember(ctx context.Context, actor, teamKey, userID string) (removed, isLead bool, err error)
 	GetSettings(ctx context.Context) (domain.SMEGitIssueSettings, error)
 	// UpdateSettings writes the settings; with expected set, only while the
 	// stored updated_on is still that instant, else it returns the stored row
@@ -311,6 +312,11 @@ func (r *smeGitIssueAlertRepository) CreateTeam(ctx context.Context, actor strin
 		VALUES ($1::uuid, $2, $3, $3)`, teamID, req.Repository, actor); err != nil {
 		return smeUniqueViolation(fmt.Errorf("map SME team repository: %w", err), req.Key, req.Repository)
 	}
+	// The team's SME roster: its rota with a Day and a Night window
+	// (migration 0321), so it shows on the Roster at once.
+	if _, err := tx.Exec(ctx, `SELECT team_schedule_ensure_sme_git_issue_rota($1::uuid, $2::text)`, teamID, actor); err != nil {
+		return fmt.Errorf("create SME team: roster: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return smeUniqueViolation(fmt.Errorf("create SME team: commit: %w", err), req.Key, req.Repository)
 	}
@@ -410,14 +416,20 @@ func (r *smeGitIssueAlertRepository) UpsertMember(ctx context.Context, actor, te
 	return nil
 }
 
-func (r *smeGitIssueAlertRepository) DeleteMember(ctx context.Context, teamKey, userID string) (bool, bool, error) {
+func (r *smeGitIssueAlertRepository) DeleteMember(ctx context.Context, actor, teamKey, userID string) (bool, bool, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return false, false, fmt.Errorf("remove SME team member: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	// The member goes only while they are not a lead. A lead written at the
 	// same moment is held off by its key to the member row (0313): this
 	// delete then fails on that key and answers "is a lead".
 	var removed, isLead bool
-	err := r.db.QueryRow(ctx, `
+	var key string
+	err = tx.QueryRow(ctx, `
 		WITH target AS (
-			SELECT mm.id, mm.team_id FROM sme_git_issue_member mm JOIN team t ON t.id = mm.team_id
+			SELECT mm.id, mm.team_id, t.key FROM sme_git_issue_member mm JOIN team t ON t.id = mm.team_id
 			 WHERE lower(t.key) = lower($1) AND mm.user_id = $2::uuid
 		), lead AS (
 			SELECT 1 FROM sme_git_issue_lead l JOIN target ON l.team_id = target.team_id WHERE l.user_id = $2::uuid
@@ -426,14 +438,27 @@ func (r *smeGitIssueAlertRepository) DeleteMember(ctx context.Context, teamKey, 
 			 WHERE mm.id = target.id AND NOT EXISTS (SELECT 1 FROM lead)
 			RETURNING mm.id
 		)
-		SELECT EXISTS (SELECT 1 FROM gone), EXISTS (SELECT 1 FROM lead)`, teamKey, userID).Scan(&removed, &isLead)
+		SELECT EXISTS (SELECT 1 FROM gone), EXISTS (SELECT 1 FROM lead), COALESCE((SELECT key FROM target), '')`,
+		teamKey, userID).Scan(&removed, &isLead, &key)
 	if isForeignKeyViolation(err) {
 		return false, true, nil
 	}
 	if err != nil {
 		return false, false, fmt.Errorf("remove SME team member: %w", err)
 	}
-	return removed, isLead, nil
+	if !removed {
+		return false, isLead, nil
+	}
+	// Their upcoming turns on the team's SME roster go with them: a turn left
+	// behind would keep them on the P0 calls (csm-notification-service reads
+	// the roster's holders).
+	if _, err := removeUpcomingTurns(ctx, tx, userID, key, actor, "Taken off the SME Git issue team"); err != nil {
+		return false, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, false, fmt.Errorf("remove SME team member: %w", err)
+	}
+	return true, false, nil
 }
 
 func (r *smeGitIssueAlertRepository) DeleteLead(ctx context.Context, teamKey, userID string) (bool, error) {

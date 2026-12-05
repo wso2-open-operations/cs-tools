@@ -14,11 +14,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package smegitissue calls the SME leads of a product team when a CRE
-// engineer opens a P0 Git issue from a case: the rules come from
+// Package smegitissue calls an SME team when a CRE engineer opens a P0 Git
+// issue from a case: L1, L2 and L3 of the team's SME roster, one level a
+// round, with the team's leads as the fallback. The rules come from
 // flows/sme.flow.yaml, the teams, leads and saved settings from entity-service
-// (the Alert Settings SME tab), and the calls stop once the issue is taken on
-// GitHub. Separate from internal/paging, whose ladders are driven by cases and
+// (Rota Access and the Alert Settings SME tab), the roster from the Team
+// Schedule, and the calls stop once the issue is taken on GitHub. Separate from internal/paging, whose ladders are driven by cases and
 // incidents; what it shares is the Twilio client and entity-service's numbers.
 package smegitissue
 
@@ -44,6 +45,9 @@ import (
 // Entity is what this package needs from entity-service.
 type Entity interface {
 	SMEGitIssueAlerts(ctx context.Context) ([]byte, error)
+	// SMETierHolders is who holds L1, L2 and L3 on the team's SME roster at
+	// that instant.
+	SMETierHolders(ctx context.Context, at time.Time, teamKey string) (map[string][]paging.TierHolder, error)
 	DialNumbers(ctx context.Context, emails []string) (map[string]paging.DialNumber, error)
 	AppendCaseWorkNote(ctx context.Context, caseID, note string) error
 }
@@ -155,20 +159,26 @@ type lead struct {
 
 // ladder is one issue's schedule, kept in Redis.
 type ladder struct {
-	ID          string        `json:"id"`
-	CaseID      string        `json:"caseId"`
-	CaseNumber  string        `json:"caseNumber"`
-	Repository  string        `json:"repository"`
-	IssueNumber int           `json:"issueNumber"`
-	IssueURL    string        `json:"issueUrl"`
-	Team        string        `json:"team"`
-	Leads       []lead        `json:"leads"`
-	Channel     string        `json:"channel"`
-	OpenedOn    time.Time     `json:"openedOn"`
-	Times       []int64       `json:"times"` // seconds after OpenedOn
-	Round       int           `json:"round"` // the next round to call
-	Log         []string      `json:"log"`
-	CheckEvery  time.Duration `json:"checkEvery"`
+	ID          string `json:"id"`
+	CaseID      string `json:"caseId"`
+	CaseNumber  string `json:"caseNumber"`
+	Repository  string `json:"repository"`
+	IssueNumber int    `json:"issueNumber"`
+	IssueURL    string `json:"issueUrl"`
+	Team        string `json:"team"`
+	// TeamKey is the team's key, whose SME roster each round reads: round
+	// n calls whoever holds Ln. Empty on a schedule stored before the
+	// roster, which calls its Leads every round as it did then.
+	TeamKey string `json:"teamKey,omitempty"`
+	// Leads are the team's leads for the issue's product: the fallback when
+	// nobody is rostered, or nobody holds L3.
+	Leads      []lead        `json:"leads"`
+	Channel    string        `json:"channel"`
+	OpenedOn   time.Time     `json:"openedOn"`
+	Times      []int64       `json:"times"` // seconds after OpenedOn
+	Round      int           `json:"round"` // the next round to call
+	Log        []string      `json:"log"`
+	CheckEvery time.Duration `json:"checkEvery"`
 }
 
 // The saved Alert Settings, as entity-service returns them.
@@ -238,7 +248,6 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	sched, channel, ignored := p.flow.Effective(flows.Schedule{
 		InitialWait: flows.Duration(time.Duration(saved.Settings.InitialWaitMinutes) * time.Minute),
 		Interval:    flows.Duration(time.Duration(saved.Settings.IntervalMinutes) * time.Minute),
-		Rounds:      saved.Settings.Rounds,
 	}, saved.Settings.Channel)
 	if len(ignored) > 0 {
 		slog.WarnContext(ctx, "sme git issue: saved settings outside the flow file's limits; the file's are used", append(logAttrs, "ignored", ignored)...)
@@ -260,7 +269,7 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		if !strings.EqualFold(t.Repository, ev.Repository) {
 			continue
 		}
-		found, l.Team = true, t.Name
+		found, l.Team, l.TeamKey = true, t.Name, strings.ToLower(strings.TrimSpace(t.Key))
 		var all []lead
 		var prods [][]string
 		for _, x := range t.Leads {
@@ -269,10 +278,10 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		}
 		l.Leads = leadsFor(ev.ProductName, all, prods)
 	}
-	if !found || len(l.Leads) == 0 {
+	if !found {
 		// Calls already scheduled for this issue (from its GitHub event) go
-		// on with their own leads: the case is adopted, not told nobody is
-		// called.
+		// on: the case is adopted, not told nobody is called. A team with no
+		// lead is still scheduled: its roster may have someone on.
 		if ev.CaseID != "" {
 			n, err := p.rdb.Exists(ctx, statePrefix+id).Result()
 			if err != nil {
@@ -291,13 +300,8 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 			slog.InfoContext(ctx, "sme git issue: already handled this issue; ignoring the repeat", logAttrs...)
 			return nil
 		}
-		if !found {
-			slog.InfoContext(ctx, "sme git issue: no SME team owns the repository; nobody called", logAttrs...)
-			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
-		} else {
-			slog.InfoContext(ctx, "sme git issue: the team has no SME lead for the product; nobody called", append(logAttrs, "team", l.Team)...)
-			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: %s has no SME lead for %s, so nobody is called for P0 Git issue %s.", l.Team, productOr(ev.ProductName), ev.IssueURL))
-		}
+		slog.InfoContext(ctx, "sme git issue: no SME team owns the repository; nobody called", logAttrs...)
+		p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
 		return nil
 	}
 	state, err := json.Marshal(l)
@@ -317,17 +321,34 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		}
 		return nil
 	}
-	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for P0 Git issue %s: %s lead(s) %s, at %s after it was opened (%s). They stop when the issue has an assignee and a comment from someone other than its author, or is closed.",
-		ev.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), channel))
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for P0 Git issue %s: %s, after it was opened (%s). %s",
+		ev.IssueURL, whoAndWhen(l), channel, stopRuleText))
 	slog.InfoContext(ctx, "sme git issue: calls scheduled", append(logAttrs, "team", l.Team, "leads", len(l.Leads), "rounds", len(l.Times))...)
 	return nil
 }
 
-func productOr(p string) string {
-	if strings.TrimSpace(p) == "" {
-		return "this product"
+// stopRuleText is what ends the calls, as the case notes say it.
+const stopRuleText = "They stop when the issue is assigned and In Progress on its project board, or is closed."
+
+// whoAndWhen says who each round calls and when: for a roster schedule, the
+// level holders and the leads as the fallback; for an older one, its leads.
+func whoAndWhen(l ladder) string {
+	if l.TeamKey == "" {
+		return fmt.Sprintf("%s lead(s) %s, at %s", l.Team, names(l.Leads), minutesList(l.Times))
 	}
-	return p
+	levels := make([]string, 0, len(l.Times))
+	for i, t := range l.Times {
+		levels = append(levels, fmt.Sprintf("L%d at %d min", i+1, t/60))
+	}
+	when := strings.Join(levels, ", ")
+	if i := strings.LastIndex(when, ", "); i >= 0 {
+		when = when[:i] + " and " + when[i+2:]
+	}
+	fallback := "lead(s) " + names(l.Leads) + " when nobody is rostered or nobody holds L3"
+	if len(l.Leads) == 0 {
+		fallback = "no SME lead to fall back on when nobody is rostered or nobody holds L3"
+	}
+	return fmt.Sprintf("the %s SME roster, whoever holds the level then, %s; %s", l.Team, when, fallback)
 }
 
 func names(ls []lead) string {
@@ -414,8 +435,8 @@ func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIs
 		// Already adopted, or the schedule ended meanwhile: nothing to promise.
 		return nil
 	}
-	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for P0 Git issue %s, seen on GitHub: %s lead(s) %s, at %s after it was seen (%s). The summary will be written here when they end.",
-		l.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), l.Channel))
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for P0 Git issue %s, seen on GitHub: %s, after it was seen (%s). The summary will be written here when they end.",
+		l.IssueURL, whoAndWhen(l), l.Channel))
 	slog.InfoContext(ctx, "sme git issue: schedule adopted the case", "ladder", id, "caseId", ev.CaseID)
 	return nil
 }
@@ -587,15 +608,19 @@ func (p *Pager) step(ctx context.Context, id string) {
 	}
 }
 
-// callRound rings the leads for the round after l.Round and returns its log line.
+// callRound rings the round after l.Round and returns its log line.
 func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	round := l.Round + 1
-	l.Leads = p.stillLeads(ctx, l)
-	if len(l.Leads) == 0 {
-		return fmt.Sprintf("round %d: none of the leads is a lead any more; nobody called", round)
+	label, who, skip := p.roundTargets(ctx, l)
+	head := fmt.Sprintf("round %d (%s) at %s", round, label, p.now().UTC().Format("15:04 UTC"))
+	if l.TeamKey == "" {
+		head = fmt.Sprintf("round %d at %s", round, p.now().UTC().Format("15:04 UTC"))
 	}
-	emails := make([]string, 0, len(l.Leads))
-	for _, x := range l.Leads {
+	if skip != "" {
+		return head + ": " + skip
+	}
+	emails := make([]string, 0, len(who))
+	for _, x := range who {
 		emails = append(emails, x.Email)
 	}
 	numbers, err := p.entity.DialNumbers(ctx, emails)
@@ -607,10 +632,10 @@ func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	if l.CaseNumber == "" {
 		from = fmt.Sprintf("on GitHub, issue number %d", l.IssueNumber)
 	}
-	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team %s. Please assign the issue to yourself and comment on it to stop these calls.",
+	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team %s. Please assign the issue to yourself and set it to In Progress to stop these calls.",
 		notifications.CompanyName(), l.Team, from)
 	called, missing, failed := 0, 0, 0
-	for _, x := range l.Leads {
+	for _, x := range who {
 		n, ok := numbers[x.Email]
 		switch {
 		case !ok || n.Number == "":
@@ -632,8 +657,59 @@ func (p *Pager) callRound(ctx context.Context, l ladder) string {
 		verb = "logged (no call placed)"
 	}
 	slog.InfoContext(ctx, "sme git issue: round placed", "ladder", l.ID, "round", round, "called", called, "noNumber", missing, "failed", failed, "channel", l.Channel)
-	return fmt.Sprintf("round %d at %s: %d %s, %d with no number, %d failed",
-		round, p.now().UTC().Format("15:04 UTC"), called, verb, missing, failed)
+	return fmt.Sprintf("%s: %d %s, %d with no number, %d failed", head, called, verb, missing, failed)
+}
+
+// roundTargets is who the round after l.Round calls, and how the log names
+// them. Round n is level Ln of the team's SME roster, read now: everyone
+// holding it is called. The leads are called instead when nobody holds any
+// level, when nobody holds the last level (L3), or when the roster can't be
+// read (a failed read must not silence a P0 level); an empty L1 or L2 while
+// someone else is rostered is skipped. skip, when set, is why nobody is
+// called. A schedule from before the roster (no TeamKey) calls its leads.
+func (p *Pager) roundTargets(ctx context.Context, l ladder) (label string, who []lead, skip string) {
+	round := l.Round + 1
+	level := fmt.Sprintf("L%d", round)
+	leads := func(why string, nobodyRostered bool) (string, []lead, string) {
+		kept := p.stillLeads(ctx, l)
+		switch {
+		case len(kept) > 0:
+			return why, kept, ""
+		case len(l.Leads) == 0 && nobodyRostered:
+			return level, nil, "nobody is rostered and the team has no SME lead; nobody called"
+		case len(l.Leads) == 0:
+			return why, nil, "the team has no SME lead; nobody called"
+		default:
+			return why, nil, "none of the leads is a lead any more; nobody called"
+		}
+	}
+	if l.TeamKey == "" {
+		return leads("leads", false)
+	}
+	holders, err := p.entity.SMETierHolders(ctx, p.now(), l.TeamKey)
+	if err != nil {
+		slog.WarnContext(ctx, "sme git issue: could not read the SME roster; calling the leads", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
+		return leads(level+", the roster could not be read: the leads", false)
+	}
+	if on := holders[level]; len(on) > 0 {
+		out := make([]lead, 0, len(on))
+		for _, h := range on {
+			out = append(out, lead{Name: h.Name, Email: strings.ToLower(strings.TrimSpace(h.Email))})
+		}
+		return level, out, ""
+	}
+	rostered := false
+	for _, on := range holders {
+		rostered = rostered || len(on) > 0
+	}
+	switch {
+	case !rostered:
+		return leads(level+", nobody is rostered: the leads", true)
+	case round >= len(l.Times):
+		return leads(level+", nobody holds "+level+": the leads", false)
+	default:
+		return level, nil, "nobody holds " + level + "; skipped"
+	}
 }
 
 // stillLeads keeps the schedule's leads who are leads of the team now: one

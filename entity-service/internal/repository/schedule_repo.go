@@ -326,14 +326,29 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 		cat.Teams[i].Leads = []domain.ScheduleTeamMember{}
 		byKey[cat.Teams[i].Key] = i
 	}
+	//
+	// An SME Git issue team keeps its people in sme_git_issue_member, not
+	// team_member (worklogs, CR approvals and profiles read team_member and
+	// must not see them), so they are read from there: a lead in
+	// sme_git_issue_lead is a lead here.
 	memberRows, err := r.db.Query(ctx, `
-		SELECT t.key, u.id::text, `+engineerName+`, COALESCE(u.email, ''), tm.role, COALESCE(u.is_active, TRUE)
+		SELECT t.key, u.id::text, `+engineerName+` AS name, COALESCE(u.email, ''), tm.role, COALESCE(u.is_active, TRUE)
 		  FROM team_member tm
 		  JOIN team t ON t.id = tm.team_id
 		  JOIN "user" u ON u.id = tm.user_id
 		 WHERE t.key IS NOT NULL
 		   AND `+fmt.Sprintf(notManagement, "tm.user_id")+`
-		 ORDER BY t.key, 3`)
+		UNION ALL
+		SELECT t.key, u.id::text, `+engineerName+`, COALESCE(u.email, ''),
+		       CASE WHEN EXISTS (SELECT 1 FROM sme_git_issue_lead gl
+		                          WHERE gl.team_id = gm.team_id AND gl.user_id = gm.user_id)
+		            THEN 'lead' ELSE 'engineer' END,
+		       COALESCE(u.is_active, TRUE)
+		  FROM sme_git_issue_member gm
+		  JOIN team t ON t.id = gm.team_id
+		  JOIN "user" u ON u.id = gm.user_id
+		 WHERE t.key IS NOT NULL
+		 ORDER BY 1, 3`)
 	if err != nil {
 		return cat, fmt.Errorf("query schedule team members: %w", err)
 	}
@@ -780,7 +795,8 @@ func (r *scheduleRepository) LeadsTeam(ctx context.Context, userEmail, teamKey s
 	return ok, nil
 }
 
-// UserInTeam implements ScheduleRepository.
+// UserInTeam implements ScheduleRepository. An SME Git issue team's people
+// are in sme_git_issue_member, so membership there counts too.
 func (r *scheduleRepository) UserInTeam(ctx context.Context, userID, teamKey string) (bool, error) {
 	var ok bool
 	err := r.db.QueryRow(ctx, `
@@ -789,6 +805,12 @@ func (r *scheduleRepository) UserInTeam(ctx context.Context, userID, teamKey str
 			  FROM team_member tm
 			  JOIN team t ON t.id = tm.team_id
 			 WHERE tm.user_id = $1::uuid
+			   AND t.key = lower($2))
+		    OR EXISTS (
+			SELECT 1
+			  FROM sme_git_issue_member gm
+			  JOIN team t ON t.id = gm.team_id
+			 WHERE gm.user_id = $1::uuid
 			   AND t.key = lower($2))`, userID, teamKey).Scan(&ok)
 	if err != nil {
 		return false, fmt.Errorf("check team membership: %w", err)

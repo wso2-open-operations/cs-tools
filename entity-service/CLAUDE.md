@@ -129,11 +129,15 @@ Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE cas
 Two choices to keep:
 
 - **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
-  to the CRE case flow, not the SRE -> SME incident page. The two reads that list SME teams by
-  `type LIKE 'sme%'` without needing a rota (`routeGroupWhere`: Alert Settings route and room
-  options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
-  never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
-  A new reader of SME teams by type must leave them out the same way.
+  to the CRE case flow, not the SRE -> SME incident page. `routeGroupWhere` (Alert Settings route
+  and room options) leaves out every team in `sme_git_issue_team`; a new reader of SME teams for
+  the incident flow must leave them out the same way. Since 0321 each has an SME roster (its own
+  rota, Day and Night windows, L1-L3 turns), so the Roster, the catalogue and the paging
+  readiness SME teams include them. The catalogue reads their members from `sme_git_issue_member`
+  (lead from `sme_git_issue_lead`), `UserInTeam` accepts a member there, removing a member also removes
+  their upcoming turns on the team (`DeleteMember`, one transaction), and the worklog report's
+  rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
+  transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
 - **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
   by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
   one of these teams must not appear in any of them. A lead must be a member, and the database holds
