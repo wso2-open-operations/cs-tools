@@ -7314,9 +7314,14 @@ type IncidentWatchListItem struct {
 // projectTypeNameToSubscriptionType). CaseView.ProjectDetails (a plain
 // EntityRef) carries only id/name because nothing downstream of it needs
 // either; this one does -- see IncidentView.Project's own doc comment.
+//
+// Name is a pointer because project.name is nullable in the schema (unlike
+// project.key, which is NOT NULL UNIQUE): a linked project with no name
+// serialises as `"name": null` rather than an empty string that looks like
+// a real, blank name.
 type IncidentProjectRef struct {
 	ID               string           `json:"id"`
-	Name             string           `json:"name"`
+	Name             *string          `json:"name"`
 	Key              string           `json:"key"`
 	SubscriptionType SubscriptionType `json:"subscriptionType"`
 }

@@ -238,7 +238,10 @@ func TestIncidentDetailIntegration_RoundTripsProjectReference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	// t.Cleanup, not defer: the fixture cleanup registered below also runs
+	// via t.Cleanup, and t.Cleanup functions run LIFO after the test body
+	// returns -- a deferred Close would already have closed the pool by then.
+	t.Cleanup(pool.Close)
 
 	const (
 		projectID        = "48888888-0000-0000-0000-000000000010"
@@ -281,8 +284,11 @@ func TestIncidentDetailIntegration_RoundTripsProjectReference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetIncidentByID: %v", err)
 	}
-	if v.Project == nil || v.Project.ID != projectID || v.Project.Key != "PROJ-EXAMPLE" || v.Project.Name != "Example Project" {
-		t.Fatalf("Project = %#v, want id=%s key=PROJ-EXAMPLE name=\"Example Project\"", v.Project, projectID)
+	if v.Project == nil || v.Project.ID != projectID || v.Project.Key != "PROJ-EXAMPLE" {
+		t.Fatalf("Project = %#v, want id=%s key=PROJ-EXAMPLE", v.Project, projectID)
+	}
+	if v.Project.Name == nil || *v.Project.Name != "Example Project" {
+		t.Errorf("Project.Name = %v, want \"Example Project\"", v.Project.Name)
 	}
 	if v.Project.SubscriptionType != domain.SubscriptionTypeManagedCloudSubscription {
 		t.Errorf("Project.SubscriptionType = %q, want %q", v.Project.SubscriptionType, domain.SubscriptionTypeManagedCloudSubscription)

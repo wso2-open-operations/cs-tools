@@ -36798,6 +36798,8 @@ components:
               type: string
             name:
               type: string
+              nullable: true
+              description: Null when the project has no name recorded (project.name is nullable).
             key:
               type: string
             subscriptionType:

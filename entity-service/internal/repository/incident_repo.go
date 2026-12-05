@@ -861,7 +861,7 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 		v.ServiceOffering = &domain.EntityRef{ID: *soID, Name: stringOrEmpty(soName)}
 	}
 	if projID != nil {
-		v.Project = &domain.IncidentProjectRef{ID: *projID, Name: stringOrEmpty(projName), Key: stringOrEmpty(projKey)}
+		v.Project = &domain.IncidentProjectRef{ID: *projID, Name: projName, Key: stringOrEmpty(projKey)}
 		if projTypeName != nil {
 			v.Project.SubscriptionType = projectTypeNameToSubscriptionType(*projTypeName)
 		}
