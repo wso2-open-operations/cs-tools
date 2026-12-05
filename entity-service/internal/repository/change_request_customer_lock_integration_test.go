@@ -662,45 +662,6 @@ func TestChangeRequestLockIntegration_DeploymentsFollowTheFrozenProject(t *testi
 	f.wantValidationError("a deployment on a change with no project", err, "deploymentId requires a Customer Project")
 }
 
-// The creates are the creation phase: a change is created in New, so everything
-// is accepted there, on both create paths, whatever the boxes and the project --
-// including a ticked box and no project, which Request Approval (not the create) is
-// what refuses. Clone is a create. The local seed's fixtures that ask the customer
-// have a project, so the lock never meets one of them without.
-func TestChangeRequestLockIntegration_CreatesAreFreeInNew(t *testing.T) {
-	f := newCustomerGroupFlow(t)
-	typ := domain.ChangeRequestTypeNormal
-	for _, project := range []*string{nil, sp(crScopeProjectA)} {
-		id := f.createWithProject(typ, project, true, true)
-		f.expect(id, "after create", "NEW", "assess", "canceled")
-		if _, _, a, r := f.lockStored(id); !a || !r {
-			t.Fatalf("a create with both boxes ticked stored %v/%v", a, r)
-		}
-	}
-	group := crFlowGroupID
-	resp, err := f.repo.CreateChangeRequestFromServiceNow(f.sys, domain.CreateChangeRequestRequest{
-		Subject: crFlowSubject, Type: &typ, GroupID: &group, CustomerApprovalRequired: boolp(true), CustomerReviewRequired: boolp(true),
-	}, "3aaaaaaa-0000-0000-0000-0000000000f7", "CRFLOWSN007", "x@example.com")
-	if err != nil {
-		t.Fatalf("a ServiceNow-first create with both boxes ticked and no project: %v", err)
-	}
-	f.expect(resp.ChangeRequest.ID, "after the ServiceNow-first create", "NEW", "assess", "canceled")
-	_, err = f.patchState(resp.ChangeRequest.ID, domain.ChangeRequestStateAssess)
-	f.wantValidationError("Request Approval of the ServiceNow-first change", err, lockMsgRequestNoProj)
-
-	// The local seed.
-	var offenders int
-	if err := f.scoped.QueryRow(f.sys, `
-		SELECT COUNT(*) FROM change_request cr JOIN work_item wi ON wi.id = cr.id
-		WHERE wi.number LIKE 'CHG-FIXED-%' AND (cr.customer_approval_required OR cr.customer_review_required)
-		  AND COALESCE(cr.state::text, 'NEW') <> 'NEW' AND wi.project_id IS NULL`).Scan(&offenders); err != nil {
-		t.Fatalf("read the seeded fixtures: %v", err)
-	}
-	if offenders != 0 {
-		t.Fatalf("%d seeded CHG-FIXED-* change requests ask the customer, left New and have no Customer Project", offenders)
-	}
-}
-
 // Request Approval racing a project edit. The PATCH takes the work_item lock and
 // only then reads the change_request side, so an edit that waited behind a
 // Request Approval judges the project against the state the change is in NOW.

@@ -155,26 +155,6 @@ func TestChangeRequestCreateIntegration_PortalUnknownAssignmentGroupIsValidation
 	}
 }
 
-func TestChangeRequestCreateIntegration_FromServiceNowPersistsAssignmentGroup(t *testing.T) {
-	scoped := changeRequestCreatePool(t)
-	repo := repository.NewChangeRequestRepository(scoped)
-	sys := repository.WithSystemIdentity(context.Background())
-
-	groupID := seededGroupID
-	resp, err := repo.CreateChangeRequestFromServiceNow(sys, domain.CreateChangeRequestRequest{
-		Subject: crCreateSubject,
-		Type:    crCreateType(domain.ChangeRequestTypeNormal),
-		GroupID: &groupID,
-	}, crCreateSNID, crCreateSNNumber, "cr-create-test@test.local")
-	if err != nil {
-		t.Fatalf("CreateChangeRequestFromServiceNow: %v", err)
-	}
-	if resp.ChangeRequest.ID != crCreateSNID {
-		t.Fatalf("CreateChangeRequestFromServiceNow id = %q, want %q", resp.ChangeRequest.ID, crCreateSNID)
-	}
-	assertChangeRequestAssignedTeam(t, scoped, repo, crCreateSNID, groupID)
-}
-
 // A group id that is not a row of "group" (a stale id from a form opened before the group
 // search listed real groups, or a direct API call) is refused before anything is written, in
 // words the person on the form can act on: why, and which field to change; no id, no

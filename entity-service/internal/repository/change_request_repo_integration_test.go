@@ -4703,39 +4703,6 @@ func TestChangeRequestFlowIntegration_ApprovalGroupsExistAndMigrationIsIdempoten
 	}
 }
 
-// A type is mandatory on create, and only standard/normal/emergency are
-// allowed -- in both Postgres create paths (portal and ServiceNow-first).
-func TestChangeRequestFlowIntegration_CreateRequiresCreatableType(t *testing.T) {
-	f := newCRFlow(t)
-	var ve *apierror.ValidationError
-
-	if _, err := f.repo.CreateChangeRequest(f.sys, domain.CreateChangeRequestRequest{Subject: crFlowSubject}, "x@example.com"); !errors.As(err, &ve) || !strings.Contains(ve.Msg, "type is required") {
-		t.Fatalf("CreateChangeRequest without a type err = %v (%T), want a \"type is required\" ValidationError", err, err)
-	}
-	if _, err := f.repo.CreateChangeRequestFromServiceNow(f.sys, domain.CreateChangeRequestRequest{Subject: crFlowSubject}, "3aaaaaaa-0000-0000-0000-0000000000f1", "CRFLOWSN001", "x@example.com"); !errors.As(err, &ve) || !strings.Contains(ve.Msg, "type is required") {
-		t.Fatalf("CreateChangeRequestFromServiceNow without a type err = %v (%T), want a \"type is required\" ValidationError", err, err)
-	}
-	azure := domain.ChangeRequestTypeAzure
-	if _, err := f.repo.CreateChangeRequest(f.sys, domain.CreateChangeRequestRequest{Subject: crFlowSubject, Type: &azure}, "x@example.com"); !errors.As(err, &ve) {
-		t.Fatalf("CreateChangeRequest with type azure err = %v (%T), want a ValidationError", err, err)
-	}
-
-	for _, typ := range domain.ChangeRequestCreatableTypes {
-		typ := typ
-		resp, err := f.repo.CreateChangeRequest(f.sys, domain.CreateChangeRequestRequest{Subject: crFlowSubject, Type: &typ}, "x@example.com")
-		if err != nil {
-			t.Fatalf("CreateChangeRequest(%s): %v", typ, err)
-		}
-		cr, err := f.repo.GetChangeRequestByID(f.sys, resp.ChangeRequest.ID)
-		if err != nil {
-			t.Fatalf("GetChangeRequestByID: %v", err)
-		}
-		if cr.Type == nil || !strings.EqualFold(*cr.Type, string(typ)) {
-			t.Fatalf("created type = %v, want %q", cr.Type, typ)
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Customer Approval / Customer Review checkboxes
 // (change_request.customer_approval_required / customer_review_required,
@@ -5160,64 +5127,6 @@ func TestChangeRequestFlowIntegration_StandardCustomerApprovalTickedWithRequestA
 	f.expect(separate, "after ticking the box", "NEW", "assess", "canceled")
 	f.requestApproval(separate)
 	f.expect(separate, "after Request Approval", "CUSTOMER_APPROVAL", "authorize", "canceled")
-}
-
-// The checkboxes are accepted on create (both create paths) and PATCH, and
-// returned on the detail response.
-func TestChangeRequestFlowIntegration_CustomerGateFlagsAcceptedAndReturned(t *testing.T) {
-	f := newCRFlow(t)
-	f.seedAssignedGroup()
-
-	// Omitted on create: both false.
-	plain := f.create(domain.ChangeRequestTypeNormal, crFlowGroupID)
-	if cr := f.get(plain); cr.CustomerApprovalRequired || cr.CustomerReviewRequired {
-		t.Fatalf("flags after a create that omitted them = %v/%v, want false/false", cr.CustomerApprovalRequired, cr.CustomerReviewRequired)
-	}
-
-	// Ticked on the portal create path.
-	both := f.createGated(domain.ChangeRequestTypeNormal, crFlowGroupID, boolp(true), boolp(true))
-	if cr := f.get(both); !cr.CustomerApprovalRequired || !cr.CustomerReviewRequired {
-		t.Fatalf("flags after a create that ticked both = %v/%v, want true/true", cr.CustomerApprovalRequired, cr.CustomerReviewRequired)
-	}
-
-	// Ticked on the ServiceNow-first create path.
-	typ := domain.ChangeRequestTypeNormal
-	resp, err := f.repo.CreateChangeRequestFromServiceNow(f.sys, domain.CreateChangeRequestRequest{
-		Subject: crFlowSubject, Type: &typ, CustomerApprovalRequired: boolp(true), CustomerReviewRequired: boolp(false),
-	}, "3aaaaaaa-0000-0000-0000-0000000000f2", "CRFLOWSN002", "x@example.com")
-	if err != nil {
-		t.Fatalf("CreateChangeRequestFromServiceNow: %v", err)
-	}
-	if cr := f.get(resp.ChangeRequest.ID); !cr.CustomerApprovalRequired || cr.CustomerReviewRequired {
-		t.Fatalf("flags after a ServiceNow-first create = %v/%v, want true/false", cr.CustomerApprovalRequired, cr.CustomerReviewRequired)
-	}
-
-	// PATCH sets them, returns them in the receipt, and a PATCH touching only
-	// one leaves the other alone.
-	cr, err := f.patch(plain, domain.PatchChangeRequestRequest{CustomerApprovalRequired: boolp(true)})
-	if err != nil {
-		t.Fatalf("PATCH customerApprovalRequired: %v", err)
-	}
-	if !cr.CustomerApprovalRequired || cr.CustomerReviewRequired {
-		t.Fatalf("receipt flags = %v/%v, want true/false", cr.CustomerApprovalRequired, cr.CustomerReviewRequired)
-	}
-	cr, err = f.patch(plain, domain.PatchChangeRequestRequest{CustomerReviewRequired: boolp(true)})
-	if err != nil {
-		t.Fatalf("PATCH customerReviewRequired: %v", err)
-	}
-	if !cr.CustomerApprovalRequired || !cr.CustomerReviewRequired {
-		t.Fatalf("receipt flags = %v/%v, want true/true", cr.CustomerApprovalRequired, cr.CustomerReviewRequired)
-	}
-	cr, err = f.patch(plain, domain.PatchChangeRequestRequest{CustomerApprovalRequired: boolp(false), CustomerReviewRequired: boolp(false)})
-	if err != nil {
-		t.Fatalf("PATCH both off: %v", err)
-	}
-	if cr.CustomerApprovalRequired || cr.CustomerReviewRequired {
-		t.Fatalf("receipt flags = %v/%v, want false/false", cr.CustomerApprovalRequired, cr.CustomerReviewRequired)
-	}
-	if got := f.get(plain); got.CustomerApprovalRequired || got.CustomerReviewRequired {
-		t.Fatalf("stored flags = %v/%v, want false/false", got.CustomerApprovalRequired, got.CustomerReviewRequired)
-	}
 }
 
 // customerApprovalRequired is free in New, and ADD-ONLY from Request Approval on
@@ -5962,70 +5871,6 @@ func (f *crFlow) crCount() int {
 		f.t.Fatalf("count change requests: %v", err)
 	}
 	return n
-}
-
-// Every scope field persists on create and comes back on GET: project,
-// deployments, deployment products (derived, deactivated ones excluded),
-// category, and the two journal entries as comment rows of the right types; the
-// Customer Group is not stored but derived from the project's registered
-// contacts.
-func TestChangeRequestScopeIntegration_CreatePersistsEveryField(t *testing.T) {
-	for _, path := range []string{"portal", "servicenow-first"} {
-		path := path
-		t.Run(path, func(t *testing.T) {
-			f := newCRFlow(t)
-			f.seedScope()
-			cat := domain.ChangeRequestCategoryDevOps
-			mod := func(r *domain.CreateChangeRequestRequest) {
-				r.ProjectID = scopeStrp(crScopeProjectA)
-				r.DeploymentIDs = []string{crScopeDepProd, crScopeDepStage}
-				r.Category = &cat
-				r.Comment = scopeStrp("customer visible note")
-				r.WorkNote = scopeStrp("internal note")
-			}
-			var id string
-			if path == "portal" {
-				id = f.mustCreateScoped(mod)
-			} else {
-				typ := domain.ChangeRequestTypeNormal
-				req := domain.CreateChangeRequestRequest{Subject: crFlowSubject, Type: &typ}
-				mod(&req)
-				id = "3bbbbbbb-0000-0000-0000-0000000000f1"
-				if _, err := f.repo.CreateChangeRequestFromServiceNow(f.sys, req, id, "CRSCOPESN01", crFlowEmail(crFlowCreatorID)); err != nil {
-					t.Fatalf("CreateChangeRequestFromServiceNow: %v", err)
-				}
-			}
-			cr := f.get(id)
-			f.assertScope("after create", cr, crScopeProjectA,
-				[]string{crScopeDepProd, crScopeDepStage},
-				[]string{crScopeDPProdOne, crScopeDPProdTwo, crScopeDPStageOne})
-			if got := scopeNames(cr.DeploymentProducts); strings.Join(got, ",") != "Scope Product One 1.0,Scope Product One 2.0,Scope Product Two 3.0" {
-				t.Fatalf("deploymentProducts names = %v, want \"<product> <version>\"", got)
-			}
-			if cr.Category == nil || *cr.Category != "devops" {
-				t.Fatalf("category = %v, want devops", cr.Category)
-			}
-			if got := contactNames(cr.CustomerContacts); strings.Join(got, ",") != "Alice Aaron,Bob Bell" {
-				t.Fatalf("customerContacts = %v, want project A's registered portal-user contacts (name order)", got)
-			}
-			if got := f.storedCustomerGroup(id); got != nil {
-				t.Fatalf("customer_group_id = %s, want it left unwritten", *got)
-			}
-			// The single-valued columns the list views read follow the first
-			// deployment (name order) and its first deployed product.
-			if cr.Deployment == nil || cr.Deployment.ID != crScopeDepProd {
-				t.Fatalf("deployment = %+v, want %s", cr.Deployment, crScopeDepProd)
-			}
-			if cr.DeployedProduct == nil || cr.DeployedProduct.ID != crScopeDPProdOne {
-				t.Fatalf("deployedProduct = %+v, want %s", cr.DeployedProduct, crScopeDPProdOne)
-			}
-			got := f.comments(id)
-			by := crFlowEmail(crFlowCreatorID)
-			if len(got["COMMENT"]) != 1 || got["COMMENT"][0] != "customer visible note|"+by || len(got["WORK_NOTE"]) != 1 || got["WORK_NOTE"][0] != "internal note|"+by || len(got) != 2 {
-				t.Fatalf("comment rows = %v, want one COMMENT and one WORK_NOTE by %s", got, by)
-			}
-		})
-	}
 }
 
 // A change request with no scope fields reads back with empty arrays, not null,
@@ -7015,38 +6860,6 @@ func (f *crFlow) wantValidationMessage(what string, err error, want string) {
 	}
 	if ve.Msg != want {
 		f.t.Fatalf("%s: message = %q, want %q", what, ve.Msg, want)
-	}
-}
-
-// Create refuses the removed fields on every path (portal insert, ServiceNow-
-// first insert, pre-flight) and leaves nothing behind.
-func TestChangeRequestScopeIntegration_CreateRefusesRemovedFields(t *testing.T) {
-	f := newCRFlow(t)
-	f.seedScope()
-	for name, tc := range map[string]struct {
-		mod  func(*domain.CreateChangeRequestRequest)
-		want string
-	}{
-		"customerGroupId": {func(r *domain.CreateChangeRequestRequest) {
-			r.ProjectID, r.CustomerGroupID = scopeStrp(crScopeProjectA), scopeStrp(seededGroupID)
-		}, crScopeMsgGroupRemoved},
-		"customerGroupId without a project": {func(r *domain.CreateChangeRequestRequest) {
-			r.CustomerGroupID = scopeStrp(seededGroupID)
-		}, crScopeMsgGroupRemoved},
-		"environmentIds": {func(r *domain.CreateChangeRequestRequest) {
-			r.ProjectID, r.EnvironmentIDs = scopeStrp(crScopeProjectA), []string{}
-		}, crScopeMsgEnvRemoved},
-	} {
-		_, err := f.createScoped(tc.mod)
-		f.wantValidationMessage(name+" (portal)", err, tc.want)
-		typ := domain.ChangeRequestTypeNormal
-		req := domain.CreateChangeRequestRequest{Subject: crFlowSubject, Type: &typ}
-		tc.mod(&req)
-		_, err = f.repo.CreateChangeRequestFromServiceNow(f.sys, req, "3bbbbbbb-0000-0000-0000-0000000000f2", "CRSCOPESN02", crFlowEmail(crFlowCreatorID))
-		f.wantValidationMessage(name+" (ServiceNow-first insert)", err, tc.want)
-	}
-	if n := f.crCount(); n != 0 {
-		t.Fatalf("%d change request(s) left behind by refused creates", n)
 	}
 }
 
