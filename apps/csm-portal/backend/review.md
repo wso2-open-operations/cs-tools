@@ -59,6 +59,11 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A check deciding "may this caller act on a resource they didn't create" is a real author/role
       comparison in this backend, not assumed to already be enforced by a downstream service that
       in fact performs no such check of its own.
+- [ ] A field this backend injects into a forwarded body from the URL (`referenceId`, `asAdmin`, …)
+      first deletes every caller spelling of that key under `strings.EqualFold`, not just the exact
+      one — Go marshals map keys sorted and the upstream decoder lets the last case-insensitive
+      match win, so a caller-sent `referenceid` sorted after the injected value and overrode it
+      (caught in review on the incident-comment route).
 
 ## Upstream passthrough
 

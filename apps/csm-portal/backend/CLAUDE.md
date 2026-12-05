@@ -385,7 +385,15 @@ narrower role for the same people.
   this codebase, purely a deployment's own `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` value, same
   as every other project named here is config-driven, never code-driven. This is why
   `IncidentView`/`project.subscriptionType` had to be added to entity-service's own response first
-  (see that repo's own `CLAUDE.md`).
+  (see that repo's own `CLAUDE.md`). An incident with no linked project, or one whose project
+  carries no `subscriptionType`, has no type to match and is deliberately **not** restricted.
+- **The restriction is only as good as the id the forwarded body carries, so `injectReferenceFields`
+  (`cases.go`) drops every caller spelling of `referenceId`/`referenceType` before injecting the
+  URL's own.** Go marshals a map's keys sorted and entity-service's decoder lets the last
+  case-insensitive match win, so a body with `"referenceid": "<other incident>"` used to sort after
+  the injected `referenceId` and override it upstream — a `product_team` caller could pass the
+  check against an unrestricted incident's URL while the comment landed on a restricted one. Caught
+  in review; `inject_reference_fields_test.go` pins it for every caller of the helper.
 - **`AUTH_PRODUCT_TEAM_ROLES`** follows the same unconfigured-is-normal posture as
   `worknote_creator`/`comment_updater`: `cs_engineer`/`admin` already hold both permissions
   regardless, so an unset variable is not a lockout and startup does not warn about it.

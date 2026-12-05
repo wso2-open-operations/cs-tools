@@ -30109,8 +30109,16 @@ components:
               type: string
             name:
               type: string
+              nullable: true
+              description: Null when the project has no name recorded.
             key:
               type: string
+            subscriptionType:
+              type: string
+              description: >-
+                The project's type, derived from its project_type name
+                (e.g. managed_cloud_subscription). The value
+                CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES is matched against.
         contactType:
           description: >-
             How the incident was reported. Shown as "Channel" in the CSM portal
