@@ -138,6 +138,10 @@ Two choices to keep:
   their upcoming turns on the team (`DeleteMember`, one transaction), and the worklog report's
   rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
   transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
+  Settings `priorities` (0323, `TEXT[]`, default `{P0}`, a check keeps it within P0-P3 and with
+  P0) is which Git issue priorities call: P0 always, P1-P3 when switched on. A save without it keeps
+  the stored set (`COALESCE`), so an older page cannot reset it; `canonicalSMEPriorities` adds P0
+  and orders the rest, and refuses anything else with a 400.
 - **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
   by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
   one of these teams must not appear in any of them. A lead must be a member, and the database holds
@@ -158,9 +162,12 @@ Two choices to keep:
   `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
   the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
   own `entity_type`, so a new type there needs its own drainer and nothing else.
-- **A P0 issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
-  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
-  label, or adds one, in a repository in `sme_git_issue_team` queues the same event
+- **An issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a
+  priority label (P0-P3, the highest when there are several), or adds one, in a repository in
+  `sme_git_issue_team` queues the same event with that priority. Every priority is queued:
+  csm-notification-service calls only those switched on (P0 always), and keeps nothing for one that
+  is off, so a P2 seen while P2 is off does not stop the issue calling once it is raised to P0
   (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
   because the sync skips unmapped repositories and our own account's issues. If the event cannot be
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be

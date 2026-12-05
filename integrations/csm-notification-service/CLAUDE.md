@@ -163,7 +163,10 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 
 - **Rules from a flow file.** `flows/sme.flow.yaml` (package `flows`, embedded, decoded with unknown keys
   refused, documented by `flows/alert-flow.schema.json`, which `flows_test.go` keeps in step with the
-  decoder) holds the trigger (only P0 calls: a rule, not a setting), the default schedule (first call at
+  decoder) holds the trigger (P0 to P3 can call; P0 always does, P1-P3 only when the saved settings'
+  `priorities` list them, `priorityOn`, else the event is recorded only and nothing is stored, so the
+  same issue raised to a priority that is on is scheduled then; a schedule already running for the
+  issue keeps going, nothing restarts), the default schedule (first call at
   10 min, then every 10 min), the stop rule and the limits the saved settings must keep within. There are
   always 3 rounds, one per roster level (`calls.who: smeRoster`, `resolve: [rosterTier, productLeads,
   teamLeads]`): a saved `rounds` is ignored, and the Alert Settings SME tab no longer offers it.

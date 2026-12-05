@@ -30,8 +30,15 @@ func TestLoadCaseGitIssues_TheShippedFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCaseGitIssues: %v", err)
 	}
-	if !c.Matches("P0") || !c.Matches(" p0 ") || c.Matches("P1") || c.Matches("") {
-		t.Fatal("only P0 must start the flow")
+	// P0 to P3 can start it; which of P1-P3 actually call is the saved
+	// settings' choice (smegitissue.priorityOn), P0 always.
+	for _, p := range []string{"P0", " p0 ", "P1", "P2", "P3"} {
+		if !c.Matches(p) {
+			t.Fatalf("%q must be able to start the flow", p)
+		}
+	}
+	if c.Matches("") || c.Matches("P4") {
+		t.Fatal("only P0 to P3 may start the flow")
 	}
 	want := []time.Duration{10 * time.Minute, 20 * time.Minute, 30 * time.Minute}
 	if got := c.Schedule.CallTimes(); !slices.Equal(got, want) {
@@ -46,8 +53,8 @@ func TestLoadCaseGitIssues_RefusesUnknownKeysAndBadRules(t *testing.T) {
 	good := string(smeFlowYAML)
 	for name, raw := range map[string]string{
 		"unknown key":                  strings.Replace(good, "  caseGitIssues:\n", "  caseGitIssues:\n    surprise: true\n", 1),
-		"a priority that is not P0-P3": strings.Replace(good, "priority: [P0]", "priority: [P9]", 1),
-		"no priority":                  strings.Replace(good, "priority: [P0]", "priority: []", 1),
+		"a priority that is not P0-P3": strings.Replace(good, "priority: [P0, P1, P2, P3]", "priority: [P0, P9]", 1),
+		"no priority":                  strings.Replace(good, "priority: [P0, P1, P2, P3]", "priority: []", 1),
 		"schedule off limits":          strings.Replace(good, "interval: 10m\n", "interval: 90m\n", 1),
 		"not three levels":             strings.Replace(good, "rounds: 3\n", "rounds: 2\n", 1),
 		"channel not allowed":          strings.Replace(good, "channel: log\n", "channel: sms\n", 1),

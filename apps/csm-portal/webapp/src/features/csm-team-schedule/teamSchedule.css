@@ -3742,6 +3742,9 @@
 .csm-ts .sme-timeline li.call { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .csm-ts .sme-radios { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .csm-ts .sme-radios label { display: flex; align-items: center; gap: 5px; }
+/* P1-P3 switches beside the fixed P0 (Alert Settings SME, Which Git issues call). */
+.csm-ts .sme-prios { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 6px 0 4px; }
+.csm-ts .sme-prios label { display: flex; align-items: center; gap: 5px; }
 .csm-ts .sme-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; }
 .csm-ts .sme-submit p { margin: 0; flex: 1 1 240px; font-size: 13px; color: var(--ink-2); }
 @media (max-width: 640px) { .csm-ts .sme-row { grid-template-columns: minmax(0, 1fr); } }

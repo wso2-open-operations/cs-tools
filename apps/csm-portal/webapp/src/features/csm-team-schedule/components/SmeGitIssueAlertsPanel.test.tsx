@@ -261,8 +261,8 @@ describe("SmeGitIssueAlertsPanel Settings", () => {
 
   it("saves the timing without rounds and refuses one out of range", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.getByText(/Filed from a case, or opened on GitHub with the P0 label/)).toBeInTheDocument();
-    expect(screen.getByText(/P1, P2\s+and P3 call nobody/)).toBeInTheDocument();
+    expect(screen.getByText(/Filed from a case, or opened on GitHub with its priority label/)).toBeInTheDocument();
+    expect(screen.getByText(/P1, P2 and P3 call nobody/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "45" } });
     expect(screen.getByRole("alert")).toHaveTextContent("The gap between calls must be a whole number of minutes, 1 to 30.");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -274,7 +274,55 @@ describe("SmeGitIssueAlertsPanel Settings", () => {
       channel: "both",
       initialWaitMinutes: 10,
       intervalMinutes: 15,
+      priorities: ["P0"],
     });
+  });
+});
+
+// P0 always calls; P1, P2 and P3 call only when switched on here, with the
+// same timing, roster and stop rule (csm-notification-service's priorityOn).
+describe("SmeGitIssueAlertsPanel: which priorities call", () => {
+  const prio = (p: string) => screen.getByRole("checkbox", { name: new RegExp(`^${p}`) });
+
+  it("keeps P0 fixed and offers P1, P2 and P3 off by default", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.getByText(/call the team's SME roster/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /^P0/ })).not.toBeInTheDocument();
+    for (const p of ["P1", "P2", "P3"]) expect(prio(p)).not.toBeChecked();
+    expect(screen.getByText(/P1, P2 and P3 call nobody/)).toBeInTheDocument();
+  });
+
+  it("switches P2 on: an unsaved change, saved with the priorities, and only P1 and P3 call nobody", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(prio("P2"));
+    expect(prio("P2")).toBeChecked();
+    expect(screen.getByText("You have changes that are not saved yet.")).toBeInTheDocument();
+    expect(screen.getByText(/P1 and P3 call nobody/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenCalledWith(expect.objectContaining({ priorities: ["P0", "P2"] }));
+  });
+
+  it("shows the saved priorities, and switching one off saves without it", () => {
+    data!.settings = saved({ priorities: ["P0", "P3"] });
+    render(<SmeGitIssueAlertsPanel />);
+    expect(prio("P3")).toBeChecked();
+    expect(screen.getByText(/P1 and P2 call nobody/)).toBeInTheDocument();
+    fireEvent.click(prio("P3"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenCalledWith(expect.objectContaining({ priorities: ["P0"] }));
+  });
+
+  it("says nothing calls nobody when every priority is on", () => {
+    data!.settings = saved({ priorities: ["P0", "P1", "P2", "P3"] });
+    render(<SmeGitIssueAlertsPanel />);
+    expect(screen.queryByText(/P[123][^.]* calls? nobody/)).not.toBeInTheDocument();
+    expect(screen.getByText(/An issue filed from a case is always recorded on the case\./)).toBeInTheDocument();
+  });
+
+  it("offers a reader the switches disabled", () => {
+    data = { ...data!, canEdit: false };
+    render(<SmeGitIssueAlertsPanel />);
+    for (const p of ["P1", "P2", "P3"]) expect(prio(p)).toBeDisabled();
   });
 });
 
@@ -289,8 +337,8 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
   it("calls the team's SME roster, for an issue filed from a case or opened on GitHub", () => {
     render(<SmeGitIssueAlertsPanel />);
     expect(screen.getByText(/call the team's SME roster/)).toBeInTheDocument();
-    expect(screen.getByText(/Filed from a case, or opened on GitHub with the P0 label/)).toBeInTheDocument();
-    expect(screen.getByText("Calls for P0 Git issues")).toBeInTheDocument();
+    expect(screen.getByText(/Filed from a case, or opened on GitHub with its priority label/)).toBeInTheDocument();
+    expect(screen.getByText("Calls for Git issues")).toBeInTheDocument();
     expect(screen.queryByText(/case Git issues/)).not.toBeInTheDocument();
   });
 
@@ -376,6 +424,7 @@ describe("SmeGitIssueAlertsPanel Settings draft", () => {
       channel: "both",
       initialWaitMinutes: 10,
       intervalMinutes: 15,
+      priorities: ["P0"],
       expectedUpdatedOn: SAVED,
     });
     unmount();

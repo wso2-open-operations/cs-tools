@@ -23,9 +23,12 @@ flows:
       event: case.github_issue_opened
       topic: sre-events
       when:
-        # Only P0 issues call. Not a setting: P1-P3 issues are recorded on
-        # the case and call nobody.
-        priority: [P0]
+        # The priorities that can call. P0 always does; P1, P2 and P3 call
+        # only when switched on in the Alert Settings SME tab (the saved
+        # settings' priorities), with the same timing, roster and stop rule.
+        # An issue whose priority is off is recorded on the case and calls
+        # nobody.
+        priority: [P0, P1, P2, P3]
       dedupBy: issue
 
     # The defaults; the Alert Settings SME tab overrides the timing within

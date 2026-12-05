@@ -147,6 +147,30 @@ if s and tonumber(s) <= tonumber(ARGV[2]) then
 end
 return 0`)
 
+// issuePriority is the event's priority, upper case; empty (an older
+// publisher, or a schedule stored before P1-P3 could call) is P0.
+func issuePriority(p string) string {
+	if p = strings.ToUpper(strings.TrimSpace(p)); p == "" {
+		return "P0"
+	}
+	return p
+}
+
+// priorityOn reports whether an issue of this priority calls: P0 always,
+// P1-P3 only when switched on in the saved settings.
+func priorityOn(on []string, p string) bool {
+	p = issuePriority(p)
+	if p == "P0" {
+		return true
+	}
+	for _, x := range on {
+		if strings.EqualFold(strings.TrimSpace(x), p) {
+			return true
+		}
+	}
+	return false
+}
+
 func ladderID(repository string, number int) string {
 	return fmt.Sprintf("%s#%d", strings.ToLower(repository), number)
 }
@@ -165,7 +189,10 @@ type ladder struct {
 	Repository  string `json:"repository"`
 	IssueNumber int    `json:"issueNumber"`
 	IssueURL    string `json:"issueUrl"`
-	Team        string `json:"team"`
+	// Priority is the issue's priority when scheduled, for the notes. Empty
+	// on a schedule stored before P1-P3 could call: it was a P0.
+	Priority string `json:"priority,omitempty"`
+	Team     string `json:"team"`
 	// TeamKey is the team's key, whose SME roster each round reads: round
 	// n calls whoever holds Ln. Empty on a schedule stored before the
 	// roster, which calls its Leads every round as it did then.
@@ -200,6 +227,9 @@ type savedAlerts struct {
 		InitialWaitMinutes int    `json:"initialWaitMinutes"`
 		IntervalMinutes    int    `json:"intervalMinutes"`
 		Rounds             int    `json:"rounds"`
+		// Priorities are those switched on: P0 always calls, P1-P3 only when
+		// listed here. Absent (an older entity-service) means P0 only.
+		Priorities []string `json:"priorities"`
 	} `json:"settings"`
 }
 
@@ -245,6 +275,12 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		slog.InfoContext(ctx, "sme git issue: calls for case Git issues are switched off", logAttrs...)
 		return nil
 	}
+	// Nothing is stored for a priority that is off, so the same issue raised
+	// to a priority that is on is scheduled then.
+	if !priorityOn(saved.Settings.Priorities, ev.Priority) {
+		slog.InfoContext(ctx, "sme git issue: calls for this priority are switched off; recorded only", append(logAttrs, "priority", issuePriority(ev.Priority))...)
+		return nil
+	}
 	sched, channel, ignored := p.flow.Effective(flows.Schedule{
 		InitialWait: flows.Duration(time.Duration(saved.Settings.InitialWaitMinutes) * time.Minute),
 		Interval:    flows.Duration(time.Duration(saved.Settings.IntervalMinutes) * time.Minute),
@@ -259,7 +295,7 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 
 	id := ladderID(ev.Repository, ev.IssueNumber)
 	l := ladder{ID: id, CaseID: ev.CaseID, CaseNumber: ev.CaseNumber, Repository: ev.Repository,
-		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Channel: channel, OpenedOn: opened,
+		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Priority: issuePriority(ev.Priority), Channel: channel, OpenedOn: opened,
 		CheckEvery: p.flow.Observe.CheckEvery.D()}
 	for _, t := range sched.CallTimes() {
 		l.Times = append(l.Times, int64(t/time.Second))
@@ -301,7 +337,7 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 			return nil
 		}
 		slog.InfoContext(ctx, "sme git issue: no SME team owns the repository; nobody called", logAttrs...)
-		p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
+		p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for %s Git issue %s (NO_SME_TEAM).", ev.Repository, issuePriority(ev.Priority), ev.IssueURL))
 		return nil
 	}
 	state, err := json.Marshal(l)
@@ -321,8 +357,8 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		}
 		return nil
 	}
-	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for P0 Git issue %s: %s, after it was opened (%s). %s",
-		ev.IssueURL, whoAndWhen(l), channel, stopRuleText))
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for %s Git issue %s: %s, after it was opened (%s). %s",
+		l.Priority, ev.IssueURL, whoAndWhen(l), channel, stopRuleText))
 	slog.InfoContext(ctx, "sme git issue: calls scheduled", append(logAttrs, "team", l.Team, "leads", len(l.Leads), "rounds", len(l.Times))...)
 	return nil
 }
@@ -435,8 +471,8 @@ func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIs
 		// Already adopted, or the schedule ended meanwhile: nothing to promise.
 		return nil
 	}
-	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for P0 Git issue %s, seen on GitHub: %s, after it was seen (%s). The summary will be written here when they end.",
-		l.IssueURL, whoAndWhen(l), l.Channel))
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for %s Git issue %s, seen on GitHub: %s, after it was seen (%s). The summary will be written here when they end.",
+		issuePriority(l.Priority), l.IssueURL, whoAndWhen(l), l.Channel))
 	slog.InfoContext(ctx, "sme git issue: schedule adopted the case", "ladder", id, "caseId", ev.CaseID)
 	return nil
 }
@@ -799,6 +835,6 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 	if len(l.Log) > 0 {
 		summary = strings.Join(l.Log, "; ")
 	}
-	p.note(ctx, l.CaseID, fmt.Sprintf("SME call alerts ended for P0 Git issue %s: %s. %s.", l.IssueURL, why, summary))
+	p.note(ctx, l.CaseID, fmt.Sprintf("SME call alerts ended for %s Git issue %s: %s. %s.", issuePriority(l.Priority), l.IssueURL, why, summary))
 	slog.InfoContext(ctx, "sme git issue: calls ended", "ladder", l.ID, "rounds", l.Round, "reason", why)
 }

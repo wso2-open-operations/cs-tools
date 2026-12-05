@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,6 +158,30 @@ func (s *smeGitIssueAlertService) SetLead(ctx context.Context, teamKey, userID s
 	return s.repo.GetTeam(ctx, team.Key)
 }
 
+// smeGitIssuePriorities are the Git issue priorities that can call, in order.
+var smeGitIssuePriorities = []string{"P0", "P1", "P2", "P3"}
+
+// canonicalSMEPriorities returns P0 plus each requested priority once, in
+// order (P0 always calls); anything that is not P0 to P3 (ignoring case and
+// surrounding spaces) is refused.
+func canonicalSMEPriorities(requested []string) ([]string, error) {
+	on := map[string]bool{"P0": true}
+	for _, p := range requested {
+		k := strings.ToUpper(strings.TrimSpace(p))
+		if !slices.Contains(smeGitIssuePriorities, k) {
+			return nil, &apierror.ValidationError{Msg: fmt.Sprintf("%q is not a priority: send P0, P1, P2 or P3", strings.TrimSpace(p))}
+		}
+		on[k] = true
+	}
+	out := []string{}
+	for _, p := range smeGitIssuePriorities {
+		if on[p] {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 // smeTeamKey trims the team key and refuses an empty one: the repository reads
 // an empty key as "every team", so " " would otherwise pick the first team.
 func smeTeamKey(teamKey string) (string, error) {
@@ -242,6 +267,15 @@ func (s *smeGitIssueAlertService) UpdateSettings(ctx context.Context, req domain
 	case *req.IntervalMinutes < 1 || *req.IntervalMinutes > 30:
 		return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "the gap between calls must be 1 to 30 minutes"}
 	}
+	// nil keeps the stored priorities (an older page sends none).
+	var priorities []string
+	if req.Priorities != nil {
+		p, err := canonicalSMEPriorities(*req.Priorities)
+		if err != nil {
+			return domain.SMEGitIssueSettings{}, err
+		}
+		priorities = p
+	}
 	var expected *time.Time
 	if req.ExpectedUpdatedOn != nil && strings.TrimSpace(*req.ExpectedUpdatedOn) != "" {
 		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*req.ExpectedUpdatedOn))
@@ -253,6 +287,7 @@ func (s *smeGitIssueAlertService) UpdateSettings(ctx context.Context, req domain
 	saved, stale, err := s.repo.UpdateSettings(ctx, actor, domain.SMEGitIssueSettings{
 		Enabled: *req.Enabled, Channel: ch,
 		InitialWaitMinutes: *req.InitialWaitMinutes, IntervalMinutes: *req.IntervalMinutes, Rounds: smeGitIssueLevels,
+		Priorities: priorities,
 	}, expected)
 	if err != nil {
 		return domain.SMEGitIssueSettings{}, err
