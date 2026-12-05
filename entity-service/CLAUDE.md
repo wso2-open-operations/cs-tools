@@ -4,6 +4,16 @@ Go HTTP server (`net/http`, standard library only) that owns all core CS-platfor
 
 ## Architecture
 
+> **ServiceNow is no longer a data source.** PostgreSQL is the only one: the `servicenow` and
+> `postgres-servicenow-dual-write` modes, the `internal/servicenow-integration-service` client, the
+> `sn*Service` implementations, `SNWritebackDispatcher` and the `SLA_DATA_SOURCE=servicenow` /
+> `PRODUCT_CONSUMPTION_DATA_READ_MODE=legacy` routing were removed (`DATA_SOURCE` and
+> `SLA_DATA_SOURCE` are still read, but only `postgres` is accepted). The sections below were written
+> while those modes existed: where one describes the "ServiceNow data source", dual-write, a mirror,
+> `sn_writeback_failures` or a ServiceNow-first create, that part is history, not behaviour, and
+> should be trimmed the next time the section is touched. The `sn_writeback_failures` table and the
+> `sn_*` id columns are still in the schema (migrations are forward-only).
+
 > **`cmd/` holds exactly one directory: `cmd/api`.** Never add a second
 > `package main` there — Choreo's build picks this service's main package from
 > `cmd/`, and a second directory fails the pipeline. It also drags dev-only
@@ -59,7 +69,6 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `EVENT_HUB_CONNECTION_STRING` | no* | — | Event Hub namespace Shared Access Policy connection string. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_HUB_TOPIC` | no* | — | Event Hub (Kafka topic) name. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_PUBLISHING_ENABLED` | no | `false` | Must be `"true"` for `EventPublisherService` to actually get constructed, even with `EVENT_HUB_BROKER` fully configured — a separate safe-by-default kill switch |
-| `CUSTOMER_ROLES` | no | — | Comma-separated ServiceNow role names whose presence on a case comment's resolved author marks a customer reply, `DATA_SOURCE=servicenow` only; the Postgres data sources decide this from the caller's identity instead — see "Customer-reply state transition" below |
 | `SALES_ENTITY_BASE_URL` | no* | — | REST `sales/sales-entity-service` base URL (not GraphQL `sales/entity-graphql-service`). *Required once any `SALES_ENTITY_*` var is set |
 | `SALES_ENTITY_TOKEN_URL` | no* | — | OAuth2 token endpoint (client_credentials grant) |
 | `SALES_ENTITY_CLIENT_ID` | no* | — | Choreo connection client id |
@@ -107,16 +116,12 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `HOLIDAY_CALENDAR_BASE_URL` / `HOLIDAY_CALENDAR_TOKEN_URL` / `HOLIDAY_CALENDAR_CLIENT_ID` / `HOLIDAY_CALENDAR_CLIENT_SECRET` | no* | — | Choreo connection to the calendar-events service the leave app reads holidays from (`GET /holidays`). All four or none (`Validate`). Unset: no holidays are fetched; the roster shows what is stored. See "Team Schedule public holidays" |
 | `HR_ENTITY_BASE_URL` / `HR_ENTITY_TOKEN_URL` / `HR_ENTITY_CLIENT_ID` / `HR_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection to the HR entity GraphQL service (the GraphQL endpoint URL), for each member's location. All four or none. Unset: every member falls back to their team's country |
 
-\* `DB_USER`/`DB_PASSWORD`/`DB_NAME` are required when `DATA_SOURCE=postgres`
-and **optional** when `DATA_SOURCE=servicenow`, where entity reads and writes
-go to the SN integration service instead. They are all-or-nothing in both
-modes — `Config.Validate` rejects a partial set, so a typo can't silently
-disable the Postgres-only endpoints. With `DATA_SOURCE=servicenow` and no
-database, `Config.HasDatabase` is false, `cmd/api/main.go` opens no pool, and
-`NewRouter` skips registering the two Postgres-only feature sets
-(`/event-publish-failures*`, `/sla-status`), which then 404.
-A failed Event Hub publish is logged instead of recorded — see
-`EventPublisherService.Publish`'s nil-`failures` branch.
+\* `DB_USER`/`DB_PASSWORD`/`DB_NAME` are all required: `Config.Validate` fails
+startup without them. PostgreSQL is the only data source. `DATA_SOURCE` and
+`SLA_DATA_SOURCE` are still read but only `postgres` is accepted, so a
+deployment still set to the removed `servicenow` / `postgres-servicenow-dual-write`
+modes fails fast rather than running on Postgres unnoticed. (`NewRouter` still
+tolerates a nil pool, which tests rely on.)
 
 `CSM_TEAM_REGISTRY` and `CSM_USER_ROLES` are **not read here**. The team registry
 and the assignable-role allow-list are organisation vocabulary and live in the CSM
