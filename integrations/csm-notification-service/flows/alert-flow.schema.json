@@ -56,9 +56,9 @@
           "additionalProperties": false,
           "required": ["who", "channel"],
           "properties": {
-            "who": {"enum": ["smeLeads"]},
+            "who": {"enum": ["smeLeads", "smeRoster"]},
             "team": {"enum": ["byRepository"]},
-            "resolve": {"type": "array", "items": {"enum": ["productLeads", "teamLeads"]}},
+            "resolve": {"type": "array", "items": {"enum": ["rosterTier", "productLeads", "teamLeads"]}},
             "ifNone": {"enum": ["noCall"]},
             "together": {"type": "boolean"},
             "channel": {"enum": ["call", "both", "log"]}
@@ -79,7 +79,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["allOf"],
-                    "properties": {"allOf": {"type": "array", "items": {"enum": ["issueAssigned", "humanComment"]}}}
+                    "properties": {"allOf": {"type": "array", "items": {"enum": ["issueAssigned", "issueInProgress"]}}}
                   }
                 ]
               }

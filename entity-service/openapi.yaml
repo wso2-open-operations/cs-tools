@@ -10567,6 +10567,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /sme-git-issues/status:
+    get:
+      summary: What GitHub's webhooks last said about an issue in an SME team's repository (service credential only).
+      description: >
+        csm-notification-service's stop check for the P0 Git issue calls. Built from the deliveries
+        on `POST /github/deliveries`: `issues` / `issue_comment` for repositories in
+        `sme_git_issue_team`, and the organization webhook's `projects_v2_item` for those issues'
+        project board items. `inProgress` is an item still on its board with its field named "Status"
+        set to "In Progress" (another field's option of that name does not count); `taken` is that plus an assignee. An issue with no recorded
+        delivery is `found: false`.
+      operationId: getSMEGitIssueStatus
+      parameters:
+        - name: repository
+          in: query
+          required: true
+          description: '"owner/name", any letter case.'
+          schema: { type: string, maxLength: 255 }
+        - name: number
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The issue's recorded state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [found, closed, inProgress, taken, assignees]
+                properties:
+                  found: { type: boolean }
+                  closed: { type: boolean }
+                  inProgress: { type: boolean, description: An item of the issue still on its board has its Status field set to "In Progress". }
+                  taken: { type: boolean, description: Assigned and In Progress. }
+                  takenBy: { type: string, description: "The issue's first assignee, when taken." }
+                  assignees: { type: array, items: { type: string } }
+                  updatedOn: { type: string, format: date-time, description: When the stored state last changed. }
+        "400":
+          description: The repository is not owner/name, or the number is not a positive integer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not a service credential (a user token, internal or not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/public-holidays/refresh:
     post:
       summary: Start a public holiday refresh now (service credential only).
@@ -13281,7 +13336,8 @@ paths:
         `{userId, name, email, hasPhone}`: the people who may be made a lead;
         every lead is one), the one row of
         `settings` (`enabled`, `channel` call|both|log, `initialWaitMinutes`,
-        `intervalMinutes`, `rounds`, `updatedOn`, `updatedBy`) and `canEdit`
+        `intervalMinutes`, `rounds`, always 3: the roster's L1, L2, L3,
+        `updatedOn`, `updatedBy`) and `canEdit`
         (a portal admin, an SME rota admin or the CS head, with a user token).
         Internal callers only; PostgreSQL data source only.
       operationId: getSMEGitIssueAlerts
@@ -13309,8 +13365,10 @@ paths:
     put:
       summary: Change the SME Git issue alert settings.
       description: >
-        Every field is required. A portal admin, an SME rota admin or the CS
-        head, with a user token.
+        Every field but `rounds` and `priorities` is required. `rounds` is
+        accepted and ignored: the calls are the SME roster's L1, L2 and L3, so
+        3 is stored. `priorities` absent keeps the stored ones. A portal
+        admin, an SME rota admin or the CS head, with a user token.
       operationId: putSMEGitIssueSettings
       requestBody:
         required: true
@@ -13318,13 +13376,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [enabled, channel, initialWaitMinutes, intervalMinutes, rounds]
+              required: [enabled, channel, initialWaitMinutes, intervalMinutes]
               properties:
                 enabled: {type: boolean}
                 channel: {type: string, enum: [call, both, log]}
                 initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
                 intervalMinutes: {type: integer, minimum: 1, maximum: 30}
-                rounds: {type: integer, minimum: 1, maximum: 10}
+                rounds: {type: integer, description: "Ignored; 3 is stored."}
+                priorities:
+                  type: array
+                  items: {type: string, enum: [P0, P1, P2, P3]}
+                  description: >
+                    The Git issue priorities that call the SME roster (migration
+                    0323). P0 always calls and is added when left out; P1-P3 call
+                    only when listed. Absent keeps the stored ones; the default is
+                    P0 only. Anything but P0 to P3 is a 400.
                 expectedUpdatedOn:
                   type: string
                   format: date-time
@@ -13340,7 +13406,7 @@ paths:
                 type: object
                 additionalProperties: true
         "400":
-          description: A missing field or a value out of range.
+          description: A missing field, a value out of range, or a priority that is not P0 to P3.
           content:
             application/json:
               schema:

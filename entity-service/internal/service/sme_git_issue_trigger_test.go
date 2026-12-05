@@ -146,9 +146,37 @@ func TestSMEGitIssueTrigger_P0LabelAddedLater(t *testing.T) {
 	}
 }
 
+// Scenario: an issue opened or labelled with any priority (P0 to P3) is
+// queued with that priority: csm-notification-service calls only the
+// priorities switched on in Settings (P0 always), so a P2 seen while P2 is
+// off leaves nothing behind that stops a later P0. Opened with several
+// priority labels, the highest one counts; a label added carries its own.
+func TestSMEGitIssueTrigger_AnyPriorityLabelCarriesItsPriority(t *testing.T) {
+	for name, tc := range map[string]struct {
+		d    Delivery
+		want string
+	}{
+		"opened P2":                 {issueDelivery("opened", []string{"Type/Incident", "Priority/Medium(P2)"}, ""), "P2"},
+		"opened P1 and P3":          {issueDelivery("opened", []string{"Priority/Low(P3)", "Priority/High(P1)"}, ""), "P1"},
+		"opened P2 and P0":          {issueDelivery("opened", []string{"Priority/Medium(P2)", "Priority/Immediate(P0)"}, ""), "P0"},
+		"P3 added later":            {issueDelivery("labeled", []string{"Priority/Low(P3)"}, "Priority/Low(P3)"), "P3"},
+		"P0 added to a P3 issue":    {issueDelivery("labeled", []string{"Priority/Low(P3)", "Priority/Immediate(P0)"}, "Priority/Immediate(P0)"), "P0"},
+		"bare P1 label, lower case": {issueDelivery("opened", []string{"p1"}, ""), "P1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newTriggerRig()
+			r.handle(t, tc.d)
+			got := r.published(t)
+			if len(got) != 1 || got[0].Priority != tc.want {
+				t.Fatalf("published %+v, want one event with priority %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // Scenario: nothing starts for: another label added to an issue that already
-// has P0, an issue opened without P0 (P1 included), a closed issue, a
-// comment, or a repository no SME team owns. The issue sync gets every one.
+// has a priority, an issue opened without a priority label, a closed issue,
+// a comment, or a repository no SME team owns. The issue sync gets every one.
 func TestSMEGitIssueTrigger_NothingStarts(t *testing.T) {
 	closed := issueDelivery("labeled", []string{"Priority/Immediate(P0)"}, "Priority/Immediate(P0)")
 	closed.Payload.Issue.State = "closed"
@@ -158,8 +186,9 @@ func TestSMEGitIssueTrigger_NothingStarts(t *testing.T) {
 	other.Payload.Repository.Name = "unowned-repo"
 	for name, d := range map[string]Delivery{
 		"another label on a P0 issue": issueDelivery("labeled", []string{"Priority/Immediate(P0)", "Product/mi"}, "Product/mi"),
-		"opened without P0":           issueDelivery("opened", []string{"Type/Incident"}, ""),
-		"opened P1":                   issueDelivery("opened", []string{"Priority/High(P1)"}, ""),
+		"another label on a P2 issue": issueDelivery("labeled", []string{"Priority/Medium(P2)", "Product/mi"}, "Product/mi"),
+		"opened without a priority":   issueDelivery("opened", []string{"Type/Incident"}, ""),
+		"opened P4 (not a priority)":  issueDelivery("opened", []string{"Priority/P4"}, ""),
 		"closed issue":                closed,
 		"comment":                     comment,
 		"repository no team owns":     other,

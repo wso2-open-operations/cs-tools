@@ -2588,6 +2588,11 @@
 .csm-ts .ra-sec h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .csm-ts .ra-sech { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .csm-ts .ra-sech h3 { margin: 0; }
+/* SME's two kinds of team (Cloud SMEs, Product SMEs), each under its name and hint. */
+.csm-ts .ra-grp + .ra-grp { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line-2); }
+.csm-ts .ra-grp-h { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 8px; }
+.csm-ts .ra-grp-h h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.csm-ts .ra-grp-hint { font-size: 11.5px; font-weight: 500; color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; }
 .csm-ts .ra-fams { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .csm-ts .ra-fam { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface-2); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .csm-ts .ra-famh { font-size: 12px; font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
@@ -2611,6 +2616,11 @@
 .csm-ts .ra-tbl thead th { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .csm-ts .ra-tbl .ra-team { font-weight: 600; white-space: nowrap; }
 .csm-ts .ra-tbl .ra-leads { color: var(--ink-2); font-size: 12.5px; }
+/* SME's Cloud and Product tables sit one above the other: same columns, so they line up. */
+.csm-ts .ra-grp .ra-tbl { table-layout: fixed; }
+.csm-ts .ra-grp .ra-tbl thead th:nth-child(1) { width: 30%; }
+.csm-ts .ra-grp .ra-tbl thead th:nth-child(2) { width: 40%; }
+.csm-ts .ra-grp .ra-tbl .ra-team { white-space: normal; }
 .csm-ts .ra-cell { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
 .csm-ts .ra-cell .ra-list { min-width: 180px; }
 /* Team members: the group's teams down the side, the chosen one's members
@@ -3709,24 +3719,13 @@
 /* Alert Settings SME tab: the leads called for a P0 Git issue opened from a
    CRE case (SmeGitIssueAlertsPanel). Reuses the CRE matrix and readiness
    strip; these add the lead scope chips, the add-lead form and the settings. */
-.csm-ts .sme-subtabs { padding-top: 0; }
-.csm-ts .sme-callout { background: var(--accent-soft-2); border: 1px solid var(--accent-soft); border-radius: 10px; padding: 10px 14px; margin: 6px 0 12px; font-size: 13px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }
-.csm-ts .sme-callout p { margin: 0; }
-.csm-ts .sme-callout .sme-off { color: var(--warn); font-weight: 600; }
-.csm-ts .sme-toolbar { display: flex; align-items: center; gap: 10px; margin: 12px 0 8px; font-size: 12.5px; color: var(--muted); }
 .csm-ts .sme-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.csm-ts .sme-scope, .csm-ts .sme-chip { font-size: 11.5px; border: 1px solid var(--line-2); border-radius: 999px; padding: 0 7px; color: var(--ink-2); white-space: nowrap; }
-.csm-ts .sme-scope.all { background: var(--accent-soft-2); border-color: var(--accent-soft); color: var(--accent-ink); }
-.csm-ts .sme-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .csm-ts .sme-repo { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; color: var(--muted); }
 .csm-ts .sme-add { margin-top: 8px; }
 .csm-ts .sme-addform { margin-top: 8px; border: 1px dashed var(--line-2); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
 .csm-ts .sme-addform input[type="search"] { height: 30px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); padding: 0 8px; }
 .csm-ts .sme-result { display: flex; flex-direction: column; align-items: flex-start; width: 100%; border: 0; background: transparent; text-align: left; padding: 4px 6px; border-radius: 6px; }
 .csm-ts .sme-result:hover { background: var(--accent-soft-2); }
-.csm-ts .sme-scopefield { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.csm-ts .sme-scopefield legend { font-weight: 600; padding: 0; margin-bottom: 2px; }
-.csm-ts .sme-prodpick { display: flex; flex-direction: column; gap: 2px; padding-left: 20px; }
 .csm-ts .sme-acts { display: flex; gap: 6px; }
 .csm-ts .sme-err { color: var(--crit); font-size: 12.5px; }
 .csm-ts .sme-settings { display: flex; flex-direction: column; gap: 16px; }
@@ -3743,15 +3742,14 @@
 .csm-ts .sme-timeline li.call { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .csm-ts .sme-radios { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .csm-ts .sme-radios label { display: flex; align-items: center; gap: 5px; }
+/* P1-P3 switches beside the fixed P0 (Alert Settings SME, Which Git issues call). */
+.csm-ts .sme-prios { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 6px 0 4px; }
+.csm-ts .sme-prios label { display: flex; align-items: center; gap: 5px; }
 .csm-ts .sme-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; }
 .csm-ts .sme-submit p { margin: 0; flex: 1 1 240px; font-size: 13px; color: var(--ink-2); }
 @media (max-width: 640px) { .csm-ts .sme-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* SME teams: readiness strip, team list + detail panel */
-.csm-ts .sme-ready { margin: 0 0 12px; }
-.csm-ts .sme-gapbtn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; text-align: left; font: inherit; font-size: 12.5px; color: var(--ink); cursor: pointer; }
-.csm-ts .sme-gapbtn:hover, .csm-ts .sme-gapbtn:focus-visible { background: var(--surface-3); }
-.csm-ts .sme-gapbtn .cp-msg { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 2px; }
 .csm-ts .sme-tab { flex-direction: column; align-items: flex-start !important; gap: 1px !important; }
 .csm-ts .sme-tab .ra-mem-tname { flex: none; max-width: 100%; }
 .csm-ts .sme-tmeta { font-size: 11.5px; color: var(--muted); }
@@ -3761,17 +3759,9 @@
 .csm-ts .sme-phead { display: flex; align-items: flex-start; gap: 8px 12px; flex-wrap: wrap; }
 .csm-ts .sme-phead .ra-mem-title { flex: 1; }
 .csm-ts .sme-phead h3 { margin: 0; font-size: 15px; font-weight: 600; }
-.csm-ts .sme-pnote { font-size: 11.5px; color: var(--muted); }
-.csm-ts .sme-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
-.csm-ts .sme-card h4, .csm-ts .sme-people-h { margin: 0; font-size: 13px; font-weight: 600; }
+.csm-ts .sme-people-h { margin: 0; font-size: 13px; font-weight: 600; }
 .csm-ts .sme-people-h:focus { outline: none; }
 .csm-ts .sme-people-h:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.csm-ts .sme-wc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
-.csm-ts .sme-wc li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 4px 8px; border-radius: 6px; border-left: 3px solid var(--ok); background: var(--surface-2); }
-.csm-ts .sme-wc li.bad { border-left-color: var(--crit); background: color-mix(in srgb, var(--crit) 6%, var(--surface)); }
-.csm-ts .sme-wc .sme-p { font-weight: 600; }
-.csm-ts .sme-wc .sme-bad { color: var(--crit); font-weight: 600; }
-.csm-ts .sme-src { font-size: 11.5px; color: var(--muted); }
 .csm-ts .sme-ph { font-size: 11.5px; white-space: nowrap; }
 .csm-ts .sme-ph.no { color: var(--crit); font-weight: 600; border: 1px solid color-mix(in srgb, var(--crit) 40%, var(--line-2)); border-radius: 4px; padding: 0 4px; }
 .csm-ts .sme-ph.ok { color: var(--ok); }
@@ -3782,13 +3772,11 @@
 .csm-ts .sme-ptbl thead th { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .csm-ts .sme-ptbl .sme-who { width: 260px; max-width: 260px; overflow-wrap: anywhere; }
 .csm-ts .sme-ptbl .sme-mail { display: block; font-size: 11.5px; color: var(--muted); }
-.csm-ts .sme-ptbl tr.sme-sub td { background: var(--surface-2); }
 .csm-ts .sme-ptbl tr.sme-ask td { background: color-mix(in srgb, var(--crit) 6%, var(--surface)); }
 .csm-ts .sme-racts { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .csm-ts .sme-racts button[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 .csm-ts .sme-hint { font-size: 11.5px; color: var(--muted); }
 .csm-ts .sme-q { margin: 0 0 6px; font-size: 12.5px; color: var(--ink); }
-.csm-ts .sme-leadopt { display: flex; flex-direction: column; gap: 6px; }
 .csm-ts .sme-dlgreason { font-size: 12px; color: var(--muted); margin: 0; }
 .csm-ts .sme-panelempty { font-size: 12.5px; color: var(--muted); padding: 10px 0; }
 @media (max-width: 760px) { .csm-ts .sme-phead .ra-mem-title { flex-basis: 100%; } }

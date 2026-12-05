@@ -58,14 +58,15 @@ type SMEGitIssueAlertRepository interface {
 	// NotFoundError when the team is not mapped or the user is not an active
 	// internal user.
 	UpsertMember(ctx context.Context, actor, teamKey, userID string) error
-	// DeleteMember takes the user off the team. removed is false when they
-	// were not on it; isLead is true, and nothing changes, when they are one
-	// of its leads.
-	DeleteMember(ctx context.Context, teamKey, userID string) (removed, isLead bool, err error)
+	// DeleteMember takes the user off the team, with their upcoming turns on
+	// its SME roster (recorded in the roster's history as actor's). removed is
+	// false when they were not on it; isLead is true, and nothing changes,
+	// when they are one of its leads.
+	DeleteMember(ctx context.Context, actor, teamKey, userID string) (removed, isLead bool, err error)
 	GetSettings(ctx context.Context) (domain.SMEGitIssueSettings, error)
 	// UpdateSettings writes the settings; with expected set, only while the
 	// stored updated_on is still that instant, else it returns the stored row
-	// and stale true.
+	// and stale true. A nil s.Priorities keeps the stored priorities.
 	UpdateSettings(ctx context.Context, actor string, s domain.SMEGitIssueSettings, expected *time.Time) (domain.SMEGitIssueSettings, bool, error)
 }
 
@@ -311,6 +312,11 @@ func (r *smeGitIssueAlertRepository) CreateTeam(ctx context.Context, actor strin
 		VALUES ($1::uuid, $2, $3, $3)`, teamID, req.Repository, actor); err != nil {
 		return smeUniqueViolation(fmt.Errorf("map SME team repository: %w", err), req.Key, req.Repository)
 	}
+	// The team's SME roster: its rota with a Day and a Night window
+	// (migration 0321), so it shows on the Roster at once.
+	if _, err := tx.Exec(ctx, `SELECT team_schedule_ensure_sme_git_issue_rota($1::uuid, $2::text)`, teamID, actor); err != nil {
+		return fmt.Errorf("create SME team: roster: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return smeUniqueViolation(fmt.Errorf("create SME team: commit: %w", err), req.Key, req.Repository)
 	}
@@ -410,14 +416,20 @@ func (r *smeGitIssueAlertRepository) UpsertMember(ctx context.Context, actor, te
 	return nil
 }
 
-func (r *smeGitIssueAlertRepository) DeleteMember(ctx context.Context, teamKey, userID string) (bool, bool, error) {
+func (r *smeGitIssueAlertRepository) DeleteMember(ctx context.Context, actor, teamKey, userID string) (bool, bool, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return false, false, fmt.Errorf("remove SME team member: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	// The member goes only while they are not a lead. A lead written at the
 	// same moment is held off by its key to the member row (0313): this
 	// delete then fails on that key and answers "is a lead".
 	var removed, isLead bool
-	err := r.db.QueryRow(ctx, `
+	var key string
+	err = tx.QueryRow(ctx, `
 		WITH target AS (
-			SELECT mm.id, mm.team_id FROM sme_git_issue_member mm JOIN team t ON t.id = mm.team_id
+			SELECT mm.id, mm.team_id, t.key FROM sme_git_issue_member mm JOIN team t ON t.id = mm.team_id
 			 WHERE lower(t.key) = lower($1) AND mm.user_id = $2::uuid
 		), lead AS (
 			SELECT 1 FROM sme_git_issue_lead l JOIN target ON l.team_id = target.team_id WHERE l.user_id = $2::uuid
@@ -426,14 +438,27 @@ func (r *smeGitIssueAlertRepository) DeleteMember(ctx context.Context, teamKey, 
 			 WHERE mm.id = target.id AND NOT EXISTS (SELECT 1 FROM lead)
 			RETURNING mm.id
 		)
-		SELECT EXISTS (SELECT 1 FROM gone), EXISTS (SELECT 1 FROM lead)`, teamKey, userID).Scan(&removed, &isLead)
+		SELECT EXISTS (SELECT 1 FROM gone), EXISTS (SELECT 1 FROM lead), COALESCE((SELECT key FROM target), '')`,
+		teamKey, userID).Scan(&removed, &isLead, &key)
 	if isForeignKeyViolation(err) {
 		return false, true, nil
 	}
 	if err != nil {
 		return false, false, fmt.Errorf("remove SME team member: %w", err)
 	}
-	return removed, isLead, nil
+	if !removed {
+		return false, isLead, nil
+	}
+	// Their upcoming turns on the team's SME roster go with them: a turn left
+	// behind would keep them on the P0 calls (csm-notification-service reads
+	// the roster's holders).
+	if _, err := removeUpcomingTurns(ctx, tx, userID, key, actor, "Taken off the SME Git issue team"); err != nil {
+		return false, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, false, fmt.Errorf("remove SME team member: %w", err)
+	}
+	return true, false, nil
 }
 
 func (r *smeGitIssueAlertRepository) DeleteLead(ctx context.Context, teamKey, userID string) (bool, error) {
@@ -447,12 +472,12 @@ func (r *smeGitIssueAlertRepository) DeleteLead(ctx context.Context, teamKey, us
 	return tag.RowsAffected() > 0, nil
 }
 
-const smeSettingsColumns = `enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_on, updated_by`
+const smeSettingsColumns = `enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_on, updated_by, priorities`
 
 func scanSMESettings(row pgx.Row) (domain.SMEGitIssueSettings, error) {
 	var s domain.SMEGitIssueSettings
 	var on time.Time
-	if err := row.Scan(&s.Enabled, &s.Channel, &s.InitialWaitMinutes, &s.IntervalMinutes, &s.Rounds, &on, &s.UpdatedBy); err != nil {
+	if err := row.Scan(&s.Enabled, &s.Channel, &s.InitialWaitMinutes, &s.IntervalMinutes, &s.Rounds, &on, &s.UpdatedBy, &s.Priorities); err != nil {
 		return s, err
 	}
 	// Full precision: a client sends it back as expectedUpdatedOn, and the
@@ -466,7 +491,7 @@ func (r *smeGitIssueAlertRepository) GetSettings(ctx context.Context) (domain.SM
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The migration inserts the row; a database without it reads the
 		// defaults the row would have had.
-		return domain.SMEGitIssueSettings{Channel: "log", InitialWaitMinutes: 10, IntervalMinutes: 10, Rounds: 3}, nil
+		return domain.SMEGitIssueSettings{Channel: "log", InitialWaitMinutes: 10, IntervalMinutes: 10, Rounds: 3, Priorities: []string{"P0"}}, nil
 	}
 	if err != nil {
 		return s, fmt.Errorf("read SME Git issue settings: %w", err)
@@ -479,14 +504,16 @@ func (r *smeGitIssueAlertRepository) GetSettings(ctx context.Context) (domain.SM
 // saves cannot both pass); otherwise it returns the stored row and stale true.
 func (r *smeGitIssueAlertRepository) UpdateSettings(ctx context.Context, actor string, in domain.SMEGitIssueSettings, expected *time.Time) (domain.SMEGitIssueSettings, bool, error) {
 	s, err := scanSMESettings(r.db.QueryRow(ctx, `
-		INSERT INTO sme_git_issue_setting (id, enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_by)
-		VALUES (1, $1, $2, $3, $4, $5, $6)
+		INSERT INTO sme_git_issue_setting (id, enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_by, priorities)
+		VALUES (1, $1, $2, $3, $4, $5, $6, COALESCE($8::text[], '{P0}'))
 		ON CONFLICT (id) DO UPDATE SET enabled = EXCLUDED.enabled, channel = EXCLUDED.channel,
 		       initial_wait_minutes = EXCLUDED.initial_wait_minutes, interval_minutes = EXCLUDED.interval_minutes,
-		       rounds = EXCLUDED.rounds, updated_by = EXCLUDED.updated_by, updated_on = NOW()
+		       rounds = EXCLUDED.rounds, updated_by = EXCLUDED.updated_by, updated_on = NOW(),
+		       -- No priorities sent (nil) keeps the stored ones.
+		       priorities = COALESCE($8::text[], sme_git_issue_setting.priorities)
 		 WHERE $7::timestamptz IS NULL OR sme_git_issue_setting.updated_on = $7::timestamptz
 		RETURNING `+smeSettingsColumns,
-		in.Enabled, in.Channel, in.InitialWaitMinutes, in.IntervalMinutes, in.Rounds, actor, expected))
+		in.Enabled, in.Channel, in.InitialWaitMinutes, in.IntervalMinutes, in.Rounds, actor, expected, in.Priorities))
 	if errors.Is(err, pgx.ErrNoRows) && expected != nil {
 		current, gerr := r.GetSettings(ctx)
 		if gerr != nil {

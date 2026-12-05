@@ -52,6 +52,16 @@ vi.mock("../api/useTeamSchedule", () => ({
 vi.mock("./RotaReminderSettings", () => ({ default: () => <div>reminder settings card</div> }));
 // The holiday editor has its own tests and reads its own canEdit.
 vi.mock("./PublicHolidaysEditor", () => ({ default: () => null }));
+// The SME Git issue teams section has its own tests; here only whether it is shown.
+const smeGit: { data?: { teams: { key: string; name: string }[]; canEdit: boolean } } = {};
+vi.mock("../api/useSmeGitIssueAlerts", () => ({ useGetSmeGitIssueAlerts: () => ({ data: smeGit.data }) }));
+vi.mock("./SmeTeamsView", () => ({
+  default: ({ teams, canEdit }: { teams: { name: string }[]; canEdit: boolean }) => (
+    <div>
+      SME Git issue teams: {teams.map((t) => t.name).join(", ")} {canEdit ? "(editable)" : "(read only)"}
+    </div>
+  ),
+}));
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const ANA = "22222222-2222-4222-8222-222222222222";
@@ -95,6 +105,7 @@ beforeEach(() => {
   turnsRead.isLoading = false;
   turnsRead.isError = false;
   found.data = [];
+  smeGit.data = undefined;
   access.data = {
     canManage: { rotaAdmins: true, markerFamilies: ["CRE", "SRE", "SME"], memberFamilies: ["CRE", "SRE", "SME"] },
     rotaAdmins: [{ family: "SRE", userId: BEN, name: "Ben", email: "ben@example.test", ...granted }],
@@ -435,5 +446,81 @@ describe("RotaAccessTab", () => {
       expect(screen.queryByRole("heading", { name: "Team members" })).toBeNull();
       expect(screen.queryByRole("searchbox", { name: /Add a member/ })).toBeNull();
     });
+  });
+});
+
+describe("RotaAccessTab: the SME Git issue teams", () => {
+  const gitTeam: ScheduleTeam = { key: "sme-integration", name: "Integration", family: "SME", sortOrder: 4, members: [member(ANA, "Ana")] };
+  const smeTeam: ScheduleTeam = { key: "sme-heads", name: "SME heads", family: "SME", sortOrder: 5, members: [member(BEN, "Ben")] };
+
+  it("shows the section to whoever may change the teams, under SME only", () => {
+    smeGit.data = { teams: [{ key: "sme-integration", name: "Integration" }], canEdit: true };
+    render(<RotaAccessTab teams={TEAMS} />);
+    // CRE is chosen first: the Product SMEs are SME teams, so not here.
+    expect(screen.queryByText(/SME Git issue teams/)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    expect(screen.getByText("SME Git issue teams: Integration (editable)")).toBeInTheDocument();
+  });
+
+  it("shows it read only to a reader of the SME group, and not to anyone else", () => {
+    smeGit.data = { teams: [{ key: "sme-integration", name: "Integration" }], canEdit: false };
+    access.data = { ...access.data!, canManage: { rotaAdmins: false, markerFamilies: ["SME"] } };
+    const { unmount } = render(<RotaAccessTab teams={TEAMS} />);
+    expect(screen.getByText("SME Git issue teams: Integration (read only)")).toBeInTheDocument();
+    unmount();
+    access.data = { ...access.data!, canManage: { rotaAdmins: false, markerFamilies: ["SRE"] } };
+    render(<RotaAccessTab teams={TEAMS} />);
+    expect(screen.queryByText(/SME Git issue teams/)).toBeNull();
+  });
+
+  it("shows nothing while the teams have not loaded", () => {
+    render(<RotaAccessTab teams={TEAMS} />);
+    expect(screen.queryByText(/SME Git issue teams/)).toBeNull();
+  });
+
+  it("leaves the Git issue teams out of the Team members list: their members live in the SME section", () => {
+    smeGit.data = { teams: [{ key: "SME-Integration", name: "Integration" }], canEdit: true };
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    expect(screen.getByRole("list", { name: /SME heads members/i })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /^Integration/ })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Integration members" })).toBeNull();
+  });
+
+  it("splits the SME Team members into Cloud SMEs and Product SMEs, each named with what calls it", () => {
+    smeGit.data = { teams: [{ key: "sme-integration", name: "Integration" }], canEdit: true };
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    const members = screen.getByRole("region", { name: "Team members" });
+    const cloud = within(members).getByRole("group", { name: "Cloud SMEs" });
+    expect(cloud).toHaveTextContent("SRE incidents");
+    expect(within(cloud).getByRole("list", { name: /SME heads members/i })).toBeInTheDocument();
+    expect(within(cloud).queryByText(/SME Git issue teams/)).toBeNull();
+    // The Product SMEs (the Git issue teams) follow, in the same section.
+    expect(within(members).getByText("SME Git issue teams: Integration (editable)")).toBeInTheDocument();
+  });
+
+  it("splits the SME Rota Managers into a Cloud SMEs and a Product SMEs table", () => {
+    smeGit.data = { teams: [{ key: "sme-integration", name: "Integration" }], canEdit: true };
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    const cloud = screen.getByRole("table", { name: "Cloud SMEs" });
+    const product = screen.getByRole("table", { name: "Product SMEs" });
+    expect(within(cloud).getByRole("rowheader", { name: /SME heads/i })).toBeInTheDocument();
+    expect(within(cloud).queryByRole("rowheader", { name: "Integration" })).toBeNull();
+    expect(within(product).getByRole("rowheader", { name: "Integration" })).toBeInTheDocument();
+    expect(within(product).queryByRole("rowheader", { name: /SME heads/i })).toBeNull();
+    const markers = screen.getByRole("region", { name: "Rota Managers" });
+    expect(within(markers).getByText("SRE incidents")).toBeInTheDocument();
+    expect(within(markers).getByText("CRE cases")).toBeInTheDocument();
+  });
+
+  it("keeps one Rota Managers table for CRE and SRE, with no SME groups", () => {
+    smeGit.data = { teams: [{ key: "sme-integration", name: "Integration" }], canEdit: true };
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SRE" }));
+    expect(screen.queryByRole("table", { name: "Cloud SMEs" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Cloud SMEs" })).toBeNull();
+    expect(screen.getByRole("rowheader", { name: "Apollo" })).toBeInTheDocument();
   });
 });

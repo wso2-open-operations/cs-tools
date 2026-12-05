@@ -129,11 +129,19 @@ Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE cas
 Two choices to keep:
 
 - **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
-  to the CRE case flow, not the SRE -> SME incident page. The two reads that list SME teams by
-  `type LIKE 'sme%'` without needing a rota (`routeGroupWhere`: Alert Settings route and room
-  options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
-  never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
-  A new reader of SME teams by type must leave them out the same way.
+  to the CRE case flow, not the SRE -> SME incident page. `routeGroupWhere` (Alert Settings route
+  and room options) leaves out every team in `sme_git_issue_team`; a new reader of SME teams for
+  the incident flow must leave them out the same way. Since 0321 each has an SME roster (its own
+  rota, Day and Night windows, L1-L3 turns), so the Roster, the catalogue and the paging
+  readiness SME teams include them. The catalogue reads their members from `sme_git_issue_member`
+  (lead from `sme_git_issue_lead`), `UserInTeam` accepts a member there, removing a member also removes
+  their upcoming turns on the team (`DeleteMember`, one transaction), and the worklog report's
+  rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
+  transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
+  Settings `priorities` (0323, `TEXT[]`, default `{P0}`, a check keeps it within P0-P3 and with
+  P0) is which Git issue priorities call: P0 always, P1-P3 when switched on. A save without it keeps
+  the stored set (`COALESCE`), so an older page cannot reset it; `canonicalSMEPriorities` adds P0
+  and orders the rest, and refuses anything else with a 400.
 - **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
   by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
   one of these teams must not appear in any of them. A lead must be a member, and the database holds
@@ -154,20 +162,45 @@ Two choices to keep:
   `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
   the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
   own `entity_type`, so a new type there needs its own drainer and nothing else.
-- **A P0 issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
-  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
-  label, or adds one, in a repository in `sme_git_issue_team` queues the same event
+- **An issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a
+  priority label (P0-P3, the highest when there are several), or adds one, in a repository in
+  `sme_git_issue_team` queues the same event with that priority. Every priority is queued:
+  csm-notification-service calls only those switched on (P0 always), and keeps nothing for one that
+  is off, so a P2 seen while P2 is off does not stop the issue calling once it is raised to P0
   (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
   because the sync skips unmapped repositories and our own account's issues. If the event cannot be
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
   redelivered (the sync answers the redelivery as already applied); a failed publish is the
   drainer's to retry and fails nothing.
+- **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
+  `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
+  only). The calls stop when the issue is assigned and "In Progress" on a project
+  board, or closed. The recorder wraps the P0 trigger on the delivery handler and
+  records every `issues` / `issue_comment` delivery for an SME repository (state,
+  assignees, node id) and every `projects_v2_item` delivery for one of those issues'
+  board items, with or without an event publisher. Board events come only from an
+  **organization** webhook (GitHub sends them to no repository webhook), which sends
+  every board in the organization: an event whose issue's node id is not yet in
+  `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and applied
+  when the issue is first recorded (GitHub does not deliver in order; dropping it
+  lost an "In Progress" set in that window), and held rows go after 3 days. Record
+  and RecordBoard take an advisory lock on the issue node id, so a held event can't
+  commit after its issue already took the held ones. A failed write fails the delivery before the
+  trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
+  `updated_at`; it is whole seconds, so an issue snapshot with an equal one keeps
+  only the assignees both name and is closed only when both are (a tie never stops
+  the calls). A deleted or archived item is kept, marked removed, and an edit never
+  brings it back. Only the board field named "Status" counts (recorder and `Status()`,
+  ignoring case and spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
+  the issue, and another field with an "In Progress" option does not.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
   stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
-  integration on (the route) and each SME repository's webhook sending Issues events to
-  `operations/csm-webhooks/github`.
+  integration on (the route), each SME repository's webhook sending Issues events, and the
+  organization webhook sending Projects v2 items, both to `operations/csm-webhooks/github`
+  with its one secret.
 
 ## Team Schedule public holidays
 

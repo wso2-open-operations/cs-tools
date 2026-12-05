@@ -16,7 +16,7 @@
  * under the License.
  */
 
-/** An SME lead; `products` empty means all of the team's products. */
+/** An SME lead; `products` empty means all of the team's products (the Rota Access tab only makes those). */
 export interface SmeGitIssueLead {
   userId: string;
   name: string;
@@ -45,12 +45,43 @@ export interface SmeGitIssueTeam {
 
 export type SmeGitIssueChannel = "call" | "both" | "log";
 
+/** A Git issue priority that can call the SME roster. */
+export type SmeGitIssuePriority = "P0" | "P1" | "P2" | "P3";
+
+/** The priorities P0 can be joined by, with their GitHub label names. */
+export const OPTIONAL_SME_PRIORITIES: { value: SmeGitIssuePriority; label: string }[] = [
+  { value: "P1", label: "High" },
+  { value: "P2", label: "Medium" },
+  { value: "P3", label: "Low" },
+];
+
+/** The priorities that call, in order and each once, P0 always among them. */
+export function smePriorities(on: readonly string[] | undefined): SmeGitIssuePriority[] {
+  const set = new Set((on ?? []).map((p) => p.trim().toUpperCase()));
+  return (["P0", "P1", "P2", "P3"] as const).filter((p) => p === "P0" || set.has(p));
+}
+
+/** "P1, P2 and P3 call nobody", "P3 calls nobody", or "" when every priority calls. */
+export function offPrioritiesText(on: readonly string[] | undefined): string {
+  const calling = new Set(smePriorities(on));
+  const off = OPTIONAL_SME_PRIORITIES.map((o) => o.value).filter((p) => !calling.has(p));
+  if (off.length === 0) return "";
+  const names = off.length === 1 ? off[0] : `${off.slice(0, -1).join(", ")} and ${off[off.length - 1]}`;
+  return `${names} ${off.length === 1 ? "calls" : "call"} nobody`;
+}
+
 export interface SmeGitIssueSettings {
   enabled: boolean;
   channel: SmeGitIssueChannel;
   initialWaitMinutes: number;
   intervalMinutes: number;
+  /** Always 3 (L1-L3); the entity service ignores a sent value. */
   rounds: number;
+  /**
+   * The Git issue priorities that call: P0 always, P1-P3 when switched on.
+   * Absent from an older entity service, which calls P0 only.
+   */
+  priorities?: SmeGitIssuePriority[];
   updatedOn?: string;
   updatedBy?: string;
 }
@@ -61,142 +92,12 @@ export interface SmeGitIssueAlerts {
   canEdit: boolean;
 }
 
-/**
- * Who a P0 Git issue for `product` calls: the leads set for that product,
- * else the team's all-products leads, else nobody.
- */
-export function leadsFor(team: SmeGitIssueTeam, product: string): {
-  leads: SmeGitIssueLead[];
-  how: "product" | "all" | "none";
-} {
-  const p = product.toLowerCase();
-  const own = team.leads.filter((l) => l.products.some((x) => x.toLowerCase() === p));
-  if (own.length > 0) return { leads: own, how: "product" };
-  const all = team.leads.filter((l) => l.products.length === 0);
-  if (all.length > 0) return { leads: all, how: "all" };
-  return { leads: [], how: "none" };
-}
+/** The levels a P0 Git issue call goes through: L1, L2, L3 (the SME roster's tiers). */
+export const SME_LEVELS = 3;
 
-/** How a product's P0 call would go: who is called, and whether any of them has a phone. */
-export interface ProductReach {
-  product: string;
-  how: "product" | "all" | "none";
-  /** Everyone who would be called, with or without a phone. */
-  leads: SmeGitIssueLead[];
-  /** "ok": someone with a phone; "nophone": leads, none with a phone; "nobody": no lead. */
-  state: "ok" | "nophone" | "nobody";
-}
-
-export function productReach(team: SmeGitIssueTeam, product: string): ProductReach {
-  const { leads, how } = leadsFor(team, product);
-  const state = leads.length === 0 ? "nobody" : leads.some((l) => l.hasPhone) ? "ok" : "nophone";
-  return { product, how, leads, state };
-}
-
-export interface SmeGap {
-  /** Stable and unique across the teams' gaps: team, kind, and the product or lead. */
-  id: string;
-  severity: "error" | "warning";
-  message: string;
-  teamKey: string;
-}
-
-/** What is wrong with one team's P0 chain. */
-export function teamGaps(t: SmeGitIssueTeam): SmeGap[] {
-  const out: SmeGap[] = [];
-  if (t.products.length === 0) {
-    out.push({
-      id: `${t.key}|unmapped`,
-      severity: "warning",
-      message: `${t.name}: no product is mapped to ${t.repository}.`,
-      teamKey: t.key,
-    });
-  }
-  for (const p of t.products) {
-    const r = productReach(t, p);
-    if (r.state === "nobody") {
-      out.push({ id: `${t.key}|nobody|${p}`, severity: "error", message: `${t.name}: ${p} calls nobody`, teamKey: t.key });
-    } else if (r.state === "nophone") {
-      out.push({
-        id: `${t.key}|nophone|${p}`,
-        severity: "error",
-        message: `${t.name}: ${p} has leads, but none with a phone`,
-        teamKey: t.key,
-      });
-    }
-  }
-  for (const l of t.leads.filter((x) => !x.hasPhone)) {
-    out.push({
-      id: `${t.key}|leadphone|${l.userId}`,
-      severity: "warning",
-      message: `${t.name} lead ${l.name || l.email} has no phone number`,
-      teamKey: t.key,
-    });
-  }
-  return out;
-}
-
-export function smeGaps(teams: SmeGitIssueTeam[]): SmeGap[] {
-  return teams.flatMap(teamGaps);
-}
-
-/** How many products across the teams, and how many would not reach anyone with a phone. */
-export function smeReadiness(teams: SmeGitIssueTeam[]): { total: number; uncallable: number } {
-  let total = 0;
-  let uncallable = 0;
-  for (const t of teams) {
-    for (const p of t.products) {
-      total++;
-      if (productReach(t, p).state !== "ok") uncallable++;
-    }
-  }
-  return { total, uncallable };
-}
-
-/** How the team's all-products leads would go: the calls for a repository with no mapped product. */
-function fallbackState(team: SmeGitIssueTeam): ProductReach["state"] {
-  const all = team.leads.filter((l) => l.products.length === 0);
-  return all.length === 0 ? "nobody" : all.some((l) => l.hasPhone) ? "ok" : "nophone";
-}
-
-/**
- * The products that would get worse if `userId` stopped being a lead of the
- * team: nobody to call, or nobody with a phone. Products that were already
- * that bad are not listed. A team whose repository has no mapped product
- * calls its all-products leads; if that gets worse, the repository is listed.
- */
-export function removalConsequences(
-  team: SmeGitIssueTeam,
-  userId: string,
-): { nobody: string[]; noPhone: string[] } {
-  const after: SmeGitIssueTeam = { ...team, leads: team.leads.filter((l) => l.userId !== userId) };
-  const out = { nobody: [] as string[], noPhone: [] as string[] };
-  const worse = (name: string, was: ProductReach["state"], now: ProductReach["state"]): void => {
-    if (now === was || now === "ok") return;
-    (now === "nobody" ? out.nobody : out.noPhone).push(name);
-  };
-  for (const p of team.products) worse(p, productReach(team, p).state, productReach(after, p).state);
-  if (team.products.length === 0) worse(team.repository, fallbackState(team), fallbackState(after));
-  return out;
-}
-
-function joinNames(xs: string[]): string {
-  return xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
-}
-
-/** "After this, A and B call nobody." or "" when nothing gets worse. */
-export function consequenceText(c: { nobody: string[]; noPhone: string[] }): string {
-  const parts: string[] = [];
-  if (c.nobody.length) parts.push(`${joinNames(c.nobody)} ${c.nobody.length === 1 ? "calls" : "call"} nobody`);
-  if (c.noPhone.length) {
-    parts.push(`${joinNames(c.noPhone)} ${c.noPhone.length === 1 ? "calls" : "call"} nobody with a phone`);
-  }
-  return parts.length ? `After this, ${parts.join("; ")}.` : "";
-}
-
-/** The times, in minutes after the issue is created, each call round goes out. */
-export function callTimes(s: Pick<SmeGitIssueSettings, "initialWaitMinutes" | "intervalMinutes" | "rounds">): number[] {
-  return Array.from({ length: Math.max(0, s.rounds) }, (_, i) => s.initialWaitMinutes + i * s.intervalMinutes);
+/** The times, in minutes after the issue is created, L1, L2 and L3 are called. */
+export function levelTimes(s: Pick<SmeGitIssueSettings, "initialWaitMinutes" | "intervalMinutes">): number[] {
+  return Array.from({ length: SME_LEVELS }, (_, i) => s.initialWaitMinutes + i * s.intervalMinutes);
 }
 
 export const TEAM_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;

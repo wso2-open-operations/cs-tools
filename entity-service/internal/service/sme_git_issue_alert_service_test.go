@@ -79,7 +79,7 @@ func (f *fakeSMERepo) UpsertMember(_ context.Context, _, key, userID string) err
 	f.team.Members = append(f.team.Members, domain.SMEGitIssueMember{UserID: userID})
 	return nil
 }
-func (f *fakeSMERepo) DeleteMember(_ context.Context, key, userID string) (bool, bool, error) {
+func (f *fakeSMERepo) DeleteMember(_ context.Context, _, key, userID string) (bool, bool, error) {
 	if !strings.EqualFold(key, f.team.Key) {
 		return false, false, nil
 	}
@@ -124,6 +124,13 @@ func (f *fakeSMERepo) UpdateSettings(_ context.Context, actor string, s domain.S
 		}
 	}
 	s.UpdatedBy = actor
+	// As the repository's COALESCE: no priorities sent keeps the stored ones.
+	if s.Priorities == nil {
+		s.Priorities = f.settings.Priorities
+		if s.Priorities == nil {
+			s.Priorities = []string{"P0"}
+		}
+	}
 	f.settings = s
 	return s, false, nil
 }
@@ -256,16 +263,28 @@ func TestSMEGitIssueAlerts_Settings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
-	want := domain.SMEGitIssueSettings{Enabled: true, Channel: "both", InitialWaitMinutes: 10, IntervalMinutes: 10, Rounds: 3, UpdatedBy: "smeadmin@example.com"}
-	if got != want {
+	want := domain.SMEGitIssueSettings{Enabled: true, Channel: "both", InitialWaitMinutes: 10, IntervalMinutes: 10, Rounds: 3,
+		Priorities: []string{"P0"}, UpdatedBy: "smeadmin@example.com"}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
+	// The calls are the roster's three levels, L1 to L3, so rounds is not a
+	// setting: left out, or sent by an older page with any value, 3 is stored.
+	for name, rounds := range map[string]*int{"left out": nil, "two": intp(2), "eleven": intp(11)} {
+		t.Run("rounds "+name, func(t *testing.T) {
+			req := ok
+			req.Rounds = rounds
+			got, err := newSMEService(&fakeSMERepo{team: integrationTeam()}).UpdateSettings(pagingCaller("smeadmin@example.com"), req)
+			if err != nil || got.Rounds != 3 {
+				t.Fatalf("rounds %v: got %+v, %v; want 3 stored", rounds, got, err)
+			}
+		})
+	}
 	for name, mutate := range map[string]func(*domain.UpdateSMEGitIssueSettingsRequest){
-		"missing field":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Rounds = nil },
+		"missing field":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = nil },
 		"chat-only":        func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Channel = s("chat") },
 		"wait over 60":     func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.InitialWaitMinutes = intp(61) },
 		"interval zero":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = intp(0) },
-		"eleven rounds":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Rounds = intp(11) },
 		"negative wait":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.InitialWaitMinutes = intp(-1) },
 		"interval over 30": func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = intp(31) },
 	} {
@@ -274,6 +293,53 @@ func TestSMEGitIssueAlerts_Settings(t *testing.T) {
 			mutate(&req)
 			var invalid *apierror.ValidationError
 			if _, err := newSMEService(&fakeSMERepo{}).UpdateSettings(pagingCaller("smeadmin@example.com"), req); !errors.As(err, &invalid) {
+				t.Fatalf("err = %v, want ValidationError", err)
+			}
+		})
+	}
+}
+
+// The priorities that call: P0 always, P1 to P3 as switched on in Settings.
+// A save that leaves them out (an older page) keeps what is stored; one that
+// sends them stores P0 plus each valid one once, in order; anything that is
+// not P0 to P3 is refused.
+func TestSMEGitIssueAlerts_SettingsPriorities(t *testing.T) {
+	b := func(v bool) *bool { return &v }
+	s := func(v string) *string { return &v }
+	req := func(p *[]string) domain.UpdateSMEGitIssueSettingsRequest {
+		return domain.UpdateSMEGitIssueSettingsRequest{Enabled: b(true), Channel: s("call"), InitialWaitMinutes: intp(10),
+			IntervalMinutes: intp(10), Priorities: p}
+	}
+	list := func(v ...string) *[]string { return &v }
+	for name, tc := range map[string]struct {
+		stored []string
+		sent   *[]string
+		want   []string
+	}{
+		"left out, nothing stored":   {nil, nil, []string{"P0"}},
+		"left out keeps the stored":  {[]string{"P0", "P2"}, nil, []string{"P0", "P2"}},
+		"P0 is always kept":          {[]string{"P0", "P2"}, list(), []string{"P0"}},
+		"sorted, trimmed, once each": {nil, list(" p2", "P1", "P2", "P0"), []string{"P0", "P1", "P2"}},
+		"P0 added when not sent":     {nil, list("P3"), []string{"P0", "P3"}},
+		"all four":                   {nil, list("P3", "P2", "P1", "P0"), []string{"P0", "P1", "P2", "P3"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakeSMERepo{team: integrationTeam(), settings: domain.SMEGitIssueSettings{Priorities: tc.stored}}
+			got, err := newSMEService(repo).UpdateSettings(pagingCaller("smeadmin@example.com"), req(tc.sent))
+			if err != nil || !reflect.DeepEqual(got.Priorities, tc.want) {
+				t.Fatalf("got %v, %v; want %v", got.Priorities, err, tc.want)
+			}
+		})
+	}
+	for name, bad := range map[string][]string{
+		"P4":      {"P4"},
+		"a label": {"Priority/High(P1)"},
+		"blank":   {""},
+		"word":    {"high"},
+	} {
+		t.Run("refused "+name, func(t *testing.T) {
+			var invalid *apierror.ValidationError
+			if _, err := newSMEService(&fakeSMERepo{}).UpdateSettings(pagingCaller("smeadmin@example.com"), req(&bad)); !errors.As(err, &invalid) {
 				t.Fatalf("err = %v, want ValidationError", err)
 			}
 		})
@@ -337,7 +403,7 @@ func TestSMEGitIssueAlerts_StaleSettingsSave(t *testing.T) {
 	if !errors.As(err, &conflict) || conflict.Code != "sme_settings_changed" || !strings.Contains(conflict.Msg, "other.admin@example.com") {
 		t.Fatalf("stale save: err = %v, want ConflictError sme_settings_changed naming the other admin", err)
 	}
-	if repo.settings != stored {
+	if !reflect.DeepEqual(repo.settings, stored) {
 		t.Fatalf("a stale save changed the settings: %+v", repo.settings)
 	}
 

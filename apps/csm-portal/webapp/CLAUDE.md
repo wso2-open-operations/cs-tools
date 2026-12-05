@@ -410,6 +410,28 @@ Every attachment (case, incident, change request, deployment, comment image) is 
 - **Inline image limits (comments and descriptions)**: at most 5 images (`MAX_COMMENT_IMAGES`) and `inlineImageMaxBytes()` in total (`CSM_PORTAL_INLINE_IMAGE_MAX_MB`, default 1; also the largest single image). `components/rich-text-editor/inlineImageLimits.ts` totals the sizes of the images already in the draft (`rememberInlineImageSize` is called when the editor hands a file to its uploader) plus the new one and refuses the one that goes over, on both paste and the toolbar button, before anything is uploaded; the refusal reasons are `size`, `type`, `count`, `total` and `disabled`. An editor with no `onImageUpload` shows no image button and refuses a pasted image (`disabled`); **nothing is ever embedded as base64 any more**. Without an `onPasteError` handler the editor says why in a line under itself.
 - **Create forms upload description images before the record exists**: images stay local `blob:` previews while the person writes (`queueInlineImage`); on submit `usePreCreateInlineImages(projectId)` (`uploadImagesBeforeCreate` in `inlineImageUploads.ts`) first uploads them all in parallel as draft images of the project (`uploadEntityAttachment` with `projectId` in place of `parentId`, `type: "comment"`), rewrites each src to `/<attachment id>`, and only then is the single create request sent, followed by the separate attachments (`uploadAttachmentsToCase`). Entity-service links the referenced images to the new record and answers 400 with a message for a bad reference. If an image upload fails nothing is created, the message is shown and the form is kept; a retry re-sends only the images that failed (stored ones are remembered per blob URL and project). The hook returns `onImageUpload: undefined` until a project is chosen, which switches image insertion off. Wired on the case, security report and engagement create pages. Every other rich-text field (problem and change request forms, service request catalog variables, announcements, KB articles, time cards, edit dialogs such as `EditCaseDetailsDialog`, comment editing) has no project to scope to or no description-link support, so it passes no uploader and has image insertion disabled; turn one on by passing `usePreCreateInlineImages(projectId).onImageUpload` and calling `uploadImages` before the create call.
 
+## SME Git issue teams live in Rota Access, their call settings in Alert Settings
+
+The SME Git issue teams (the teams a P0 Git issue in their repository calls: `sme_git_issue_team`) have
+an SME roster (L1-L3, Day and Night windows), rostered on the Roster tab like any team. Their people
+are kept apart from team members everywhere else, so:
+
+- **On screen they are "Product SMEs" (hint "CRE cases")**; SME's other teams, the product cloud
+  teams SRE escalates incidents to, are "Cloud SMEs" (hint "SRE incidents"). Under SME, Rota Access
+  shows the two apart in both lists (`SME_KINDS`, `SmeKindGroup`): Rota Managers as two tables, Team
+  members as a Cloud SMEs group (`MemberTable`, these teams left out) then the Product SMEs
+  (`SmeTeamsView`: members, leads, a new team, a team's repository). The Product SMEs show under SME
+  only, for whoever may change them (`canEdit` from `GET /team-schedule/sme-git-issue-alerts`) and for
+  a reader of the SME group.
+- A lead is called for the whole team: "Make lead" and "Also make them a lead" send `products: []`.
+  There is no per-product scope in the UI any more; the endpoint still takes one.
+- **Alert Settings > SME** (`SmeGitIssueAlertsPanel.tsx`) holds only the settings: on/off, channel,
+  first wait and interval, and which priorities call. There are always three levels, so `rounds` is
+  neither shown nor sent. P0 always calls (shown fixed); P1, P2 and P3 are switches, off by default,
+  saved as `priorities` (always with P0, `smePriorities`), and called like P0. The note names the
+  priorities still off (`offPrioritiesText`). An entity service that sends no `priorities` reads as
+  P0 only.
+
 ## Data fetching
 
 TanStack React Query is the only data-fetching layer — no other state-management library. Custom hook naming is verb-prefixed and consistent:

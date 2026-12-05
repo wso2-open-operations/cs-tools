@@ -16,7 +16,9 @@
 
 // The product SME teams of the CRE case Git issue calls (sme_git_issue_team,
 // typed sme-*) against a live PostgreSQL: they share the SME type prefix with
-// the SRE -> SME rota teams but must not be listed where those are. Skipped
+// the SRE -> SME rota teams but must not be listed among the Alert Settings
+// route groups. The paging readiness does list them, since their SME roster
+// (migration 0321) is checked like any SME rota. Skipped
 // unless ENTITY_TEST_DATABASE_URL is set. It touches only its own fixture
 // teams, removed before and after.
 
@@ -78,8 +80,8 @@ func TestSMEGitIssueTeams_LeftOutOfSRESMELists(t *testing.T) {
 		git = git || tm.Key == smeScopeGitTeamKey
 		rota = rota || tm.Key == smeScopeRotaKey
 	}
-	if git {
-		t.Errorf("paging readiness counts the product SME team %q as an SME rota team", smeScopeGitTeamKey)
+	if !git {
+		t.Errorf("paging readiness leaves out the product SME team %q, so its roster is never checked", smeScopeGitTeamKey)
 	}
 	if !rota {
 		t.Errorf("paging readiness lost the ordinary SME team %q", smeScopeRotaKey)

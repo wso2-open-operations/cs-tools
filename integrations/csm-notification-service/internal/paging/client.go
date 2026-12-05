@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -171,6 +172,22 @@ func (c *EntityClient) AppendCaseWorkNote(ctx context.Context, caseID, note stri
 // the error into its retry logs, and a body is not for logs.
 func (c *EntityClient) SMEGitIssueAlerts(ctx context.Context) ([]byte, error) {
 	raw, err := c.do(ctx, http.MethodGet, "/team-schedule/sme-git-issue-alerts", nil)
+	var ae *apierror.Error
+	if errors.As(err, &ae) {
+		return nil, &apierror.Error{StatusCode: ae.StatusCode}
+	}
+	return raw, err
+}
+
+// SMEGitIssueStatus returns GET /sme-git-issues/status for one issue: what
+// GitHub's webhook last told entity-service about it, for the SME calls'
+// stop check. The body is returned as sent; a failure keeps only its status,
+// like SMEGitIssueAlerts.
+func (c *EntityClient) SMEGitIssueStatus(ctx context.Context, repository string, number int) ([]byte, error) {
+	q := url.Values{}
+	q.Set("repository", repository)
+	q.Set("number", strconv.Itoa(number))
+	raw, err := c.do(ctx, http.MethodGet, "/sme-git-issues/status?"+q.Encode(), nil)
 	var ae *apierror.Error
 	if errors.As(err, &ae) {
 		return nil, &apierror.Error{StatusCode: ae.StatusCode}
