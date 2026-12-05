@@ -48,6 +48,7 @@ func testAccessConfig() AccessConfig {
 		OnboardingLead:        []string{"test-onboarding-lead"},
 		ProductCatalogManager: []string{"test-product-catalog-manager"},
 		SecurityTeam:          []string{"test-security-team"},
+		IncidentCommenter:     []string{"test-incident-commenter"},
 	}
 }
 
@@ -75,7 +76,7 @@ func TestAccessGuard_PermissionMatrix(t *testing.T) {
 	// PermAdmin and PermApproveTimeCard are deliberately excluded and tested
 	// separately below -- approving a time card is a dedicated responsibility
 	// cs_engineer does not share, the same way PermAdmin isn't.
-	csEngineerPerms := []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermViewSecurityCenter, PermUsePlg, PermViewCustomerHealth, PermViewTimeCardTotals}
+	csEngineerPerms := []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermViewSecurityCenter, PermUsePlg, PermViewCustomerHealth, PermViewTimeCardTotals, PermViewIncidents, PermCreateIncidentComment}
 	all := append(append([]Permission{}, csEngineerPerms...), PermAdmin, PermApproveTimeCard, PermManagePlaybooks, PermCreateAnnouncement)
 	tests := []struct {
 		name  string
@@ -93,7 +94,8 @@ func TestAccessGuard_PermissionMatrix(t *testing.T) {
 		{"timecard approver can view, use time cards and updates, and approve", []string{"test-timecard-approver"}, []Permission{PermView, PermTimeCardsAndUpdates, PermViewUpdates, PermApproveTimeCard}},
 		{"dashboard designer can view only", []string{"test-dashboard-designer"}, []Permission{PermView}},
 		{"sales solutions role alone grants none of these -- it holds PermViewSharedEntity/PermViewerAccess instead, tested separately", []string{"test-sales-solutions"}, nil},
-		{"security team can view, view operations, and view security center -- but no write/escalate/approve permission of any kind", []string{"test-security-team"}, []Permission{PermView, PermViewOperations, PermViewSecurityCenter}},
+		{"security team can view, view operations, and view security center -- but no write/escalate/approve permission of any kind", []string{"test-security-team"}, []Permission{PermView, PermViewOperations, PermViewSecurityCenter, PermViewIncidents}},
+		{"incident commenter can view incidents and comment on them -- nothing else, not even plain PermView or the wider PermViewOperations/PermWrite", []string{"test-incident-commenter"}, []Permission{PermViewIncidents, PermCreateIncidentComment}},
 		{"roles combine", []string{"test-viewer", "test-escalator", "test-attachment-downloader"}, []Permission{PermView, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermViewCustomerHealth}},
 		{"unrelated roles grant nothing", []string{"wso2-everyone", "admin", "agent", "customer"}, nil},
 		{"no roles", nil, nil},
@@ -889,6 +891,59 @@ func TestAccessGuard_CreateWorkNoteIsForWorknoteCreatorsCsEngineersAndAdmins(t *
 	// customer-visible reply (or any other write) needs.
 	if status, _ := serveWithRoles(g, PermWrite, []string{"test-worknote-creator"}); status != http.StatusForbidden {
 		t.Errorf("worknote_creator must not hold PermWrite: status = %d, want 403", status)
+	}
+}
+
+// TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndIncidentCommenter
+// pins PermViewIncidents' own doc comment: the identical set PermViewOperations
+// already grants, plus incident_commenter -- a plain viewer/escalator/
+// attachment_downloader/usage_metrics_viewer/timecard_approver/dashboard_designer
+// holds neither.
+func TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndIncidentCommenter(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	for _, role := range []string{"test-cs-engineer", "test-admin", "test-security-team", "test-incident-commenter"} {
+		if status, _ := serveWithRoles(g, PermViewIncidents, []string{role}); status != http.StatusNoContent {
+			t.Errorf("%s: status = %d, want 204", role, status)
+		}
+	}
+	for _, role := range []string{
+		"test-viewer", "test-escalator", "test-attachment-downloader",
+		"test-usage-metrics-viewer", "test-timecard-approver", "test-dashboard-designer",
+	} {
+		if status, _ := serveWithRoles(g, PermViewIncidents, []string{role}); status != http.StatusForbidden {
+			t.Errorf("%s must not hold PermViewIncidents: status = %d, want 403", role, status)
+		}
+	}
+	// incident_commenter holds ONLY the narrower incident-specific pair --
+	// not the broader PermViewOperations (change requests, problems,
+	// incident tasks, outages, alerts).
+	if status, _ := serveWithRoles(g, PermViewOperations, []string{"test-incident-commenter"}); status != http.StatusForbidden {
+		t.Errorf("incident_commenter must not hold PermViewOperations: status = %d, want 403", status)
+	}
+}
+
+// TestAccessGuard_CreateIncidentCommentIsForIncidentCommentersCsEngineersAndAdmins
+// pins PermCreateIncidentComment's own doc comment -- the same
+// route-floor-widening shape as PermCreateWorkNote.
+func TestAccessGuard_CreateIncidentCommentIsForIncidentCommentersCsEngineersAndAdmins(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	for _, role := range []string{"test-incident-commenter", "test-cs-engineer", "test-admin"} {
+		if status, _ := serveWithRoles(g, PermCreateIncidentComment, []string{role}); status != http.StatusNoContent {
+			t.Errorf("%s: status = %d, want 204", role, status)
+		}
+	}
+	for _, role := range []string{
+		"test-viewer", "test-escalator", "test-attachment-downloader",
+		"test-usage-metrics-viewer", "test-timecard-approver", "test-dashboard-designer", "test-security-team",
+	} {
+		if status, _ := serveWithRoles(g, PermCreateIncidentComment, []string{role}); status != http.StatusForbidden {
+			t.Errorf("%s must not hold PermCreateIncidentComment: status = %d, want 403", role, status)
+		}
+	}
+	// incident_commenter holds ONLY this -- not the broader PermWrite that
+	// would also let it create/edit incidents.
+	if status, _ := serveWithRoles(g, PermWrite, []string{"test-incident-commenter"}); status != http.StatusForbidden {
+		t.Errorf("incident_commenter must not hold PermWrite: status = %d, want 403", status)
 	}
 }
 

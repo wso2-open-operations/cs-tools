@@ -435,7 +435,8 @@ func main() {
 	caseHandler = caseHandler.WithAccessGuard(accessGuard)
 	projectHandler = projectHandler.WithAccessGuard(accessGuard)
 	timeCardHandler = timeCardHandler.WithAccessGuard(accessGuard)
-	incidentHandler = incidentHandler.WithAccessGuard(accessGuard)
+	incidentHandler = incidentHandler.WithAccessGuard(accessGuard).
+		WithRestrictedIncidentCommenterProjectKeys(loadIncidentCommenterRestrictedProjectKeys())
 	changeRequestHandler = changeRequestHandler.WithAccessGuard(accessGuard)
 	commentHandler = commentHandler.WithAccessGuard(accessGuard)
 	teamHandler = teamHandler.WithAccessGuard(accessGuard)
@@ -932,15 +933,15 @@ func main() {
 	route("GET /tasks/{id}", handler.PermView, taskHandler.GetTask)
 	route("POST /cases/{caseId}/tasks", handler.PermWrite, taskHandler.CreateCaseTask)
 	route("PATCH /tasks/{id}", handler.PermWrite, taskHandler.UpdateTask)
-	route("POST /incidents/search", handler.PermViewOperations, incidentHandler.SearchIncidents)
-	route("POST /incidents/aggregate", handler.PermViewOperations, incidentHandler.AggregateIncidents)
+	route("POST /incidents/search", handler.PermViewIncidents, incidentHandler.SearchIncidents)
+	route("POST /incidents/aggregate", handler.PermViewIncidents, incidentHandler.AggregateIncidents)
 	route("POST /incidents", handler.PermWrite, incidentHandler.CreateIncident)
-	route("GET /incidents/create-defaults", handler.PermViewOperations, incidentHandler.GetIncidentCreateDefaults)
-	route("GET /incidents/{id}", handler.PermViewOperations, incidentHandler.GetIncident)
+	route("GET /incidents/create-defaults", handler.PermViewIncidents, incidentHandler.GetIncidentCreateDefaults)
+	route("GET /incidents/{id}", handler.PermViewIncidents, incidentHandler.GetIncident)
 	route("PATCH /incidents/{id}", handler.PermWrite, incidentHandler.PatchIncident)
-	route("POST /incidents/{id}/comments", handler.PermWrite, incidentHandler.CreateIncidentComment)
-	route("POST /incidents/{id}/comments/search", handler.PermViewOperations, incidentHandler.SearchIncidentComments)
-	route("POST /incidents/{id}/activities/search", handler.PermViewOperations, incidentHandler.SearchIncidentActivities)
+	route("POST /incidents/{id}/comments", handler.PermCreateIncidentComment, incidentHandler.CreateIncidentComment)
+	route("POST /incidents/{id}/comments/search", handler.PermViewIncidents, incidentHandler.SearchIncidentComments)
+	route("POST /incidents/{id}/activities/search", handler.PermViewIncidents, incidentHandler.SearchIncidentActivities)
 	route("POST /incidents/{id}/specialist-handoffs", handler.PermWrite, incidentHandler.HandOffIncidentToSpecialist)
 	route("GET /specialist-handoff-teams", handler.PermViewOperations, incidentHandler.ListSpecialistHandoffTeams)
 	route("GET /alerts/{id}", handler.PermViewOperations, alertHandler.GetAlert)
@@ -1261,7 +1262,7 @@ func loadDirectory() *directory.Directory {
 //	AUTH_SUPPORT_ENGINEER_ROLES, AUTH_ADMIN_ROLES, AUTH_TIMECARD_APPROVER_ROLES,
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES
+//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES, AUTH_INCIDENT_COMMENTER_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1272,9 +1273,9 @@ func loadDirectory() *directory.Directory {
 // nobody can use the portal.
 //
 // AUTH_SALES_SOLUTIONS_ROLES, AUTH_WORKNOTE_CREATOR_ROLES,
-// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES and
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES are unlike the rest:
-// leaving any of them unset
+// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
+// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and AUTH_INCIDENT_COMMENTER_ROLES are
+// unlike the rest: leaving any of them unset
 // does not warn. sales_solutions is a normal, expected unconfigured state (CS
 // Portal alone still works fine) rather than a misconfiguration nobody can
 // use the portal at all without — see AccessConfig.SalesSolutions's own doc
@@ -1284,8 +1285,11 @@ func loadDirectory() *directory.Directory {
 // AccessConfig.WorknoteCreator's/CommentUpdater's own doc comments), so
 // leaving either empty is purely "this extra role isn't provisioned yet,"
 // never a state that locks anyone out. onboarding_lead is the same: admin
-// already holds PermManageOnboarding regardless; and product_catalog_manager:
-// admin already holds PermManageProductCatalog regardless.
+// already holds PermManageOnboarding regardless; product_catalog_manager:
+// admin already holds PermManageProductCatalog regardless; and
+// incident_commenter: cs_engineer/admin already hold PermViewIncidents/
+// PermCreateIncidentComment regardless (see AccessConfig.IncidentCommenter's
+// own doc comment).
 func loadAccessConfig() handler.AccessConfig {
 	var unset []string
 	roles := func(name string) []string {
@@ -1328,6 +1332,7 @@ func loadAccessConfig() handler.AccessConfig {
 		CommentUpdater:        splitComma(os.Getenv("AUTH_COMMENT_UPDATER_ROLES")),
 		OnboardingLead:        splitComma(os.Getenv("AUTH_ONBOARDING_LEAD_ROLES")),
 		ProductCatalogManager: splitComma(os.Getenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES")),
+		IncidentCommenter:     splitComma(os.Getenv("AUTH_INCIDENT_COMMENTER_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)
@@ -1362,6 +1367,30 @@ func loadAccessConfig() handler.AccessConfig {
 func loadAnnouncementExcludedProjectKeys() []string {
 	keys := splitComma(os.Getenv("CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS"))
 	slog.Info("resolved announcement excluded-project-key list", "count", len(keys))
+	return keys
+}
+
+// loadIncidentCommenterRestrictedProjectKeys resolves the incident_commenter
+// role's opt-in write restriction:
+//
+//	CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS  A comma-separated list of
+//	                                                  project keys, whitespace
+//	                                                  around each entry
+//	                                                  trimmed. An
+//	                                                  incident_commenter-only
+//	                                                  caller (without full
+//	                                                  PermWrite) is refused
+//	                                                  POST /incidents/{id}/comments
+//	                                                  on an incident whose
+//	                                                  project key is in this
+//	                                                  list.
+//
+// Same no-committed-default reasoning as loadAnnouncementExcludedProjectKeys
+// above: project keys are organisation-specific data. Unset or empty means
+// nobody is restricted — the opt-in default, not a lockout.
+func loadIncidentCommenterRestrictedProjectKeys() []string {
+	keys := splitComma(os.Getenv("CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS"))
+	slog.Info("resolved incident_commenter restricted-project-key list", "count", len(keys))
 	return keys
 }
 

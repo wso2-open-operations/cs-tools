@@ -340,30 +340,72 @@ The response is passed through untouched — `userType` rides along inside the s
 `PatchUserMeResponse` shape (`{"id", "updatedBy", "updatedOn", "userType": "internal", ...}`), set
 only when this request's `makeInternal` was true.
 
+## `incident_commenter`: viewing incidents and commenting, except on restricted projects
+
+A role for internal product-team members who need to see Incidents and comment on them, but
+nothing else in the Operations area (change requests, problems, incident tasks, outages,
+alerts) — and who may be blocked from commenting on a configured set of projects.
+
+- **Two new permissions, same route-floor-widening shape `worknote_creator`/`PermCreateWorkNote`
+  already establishes.** `PermViewIncidents` (`access.go`) is registered in place of
+  `PermViewOperations` on exactly the incident-specific read routes — `POST /incidents/search`,
+  `POST /incidents/aggregate`, `GET /incidents/create-defaults`, `GET /incidents/{id}`,
+  `POST /incidents/{id}/comments/search`, `POST /incidents/{id}/activities/search` — and is held
+  by `cs_engineer`/`admin`/`security_team` (the identical set `PermViewOperations` grants) plus
+  `incident_commenter`. Every other Operations-area route stays on `PermViewOperations`, which is
+  what keeps this role scoped to incidents alone. `PermCreateIncidentComment` is registered on
+  `POST /incidents/{id}/comments` in place of `PermWrite`, held by `incident_commenter` ∪
+  `cs_engineer` ∪ `admin`.
+- **The project restriction is in-handler, not a permission.** `IncidentHandler.CreateIncidentComment`
+  computes `hasFullWrite := h.access.Permits(PermWrite, user.Roles)` (the same shape
+  `CreateCaseComment`'s own worknote-only branch uses) and, only when `!hasFullWrite`, parses the
+  `project.key` out of the `GetIncident` response it already fetched for the existence check and
+  refuses (403) when that key is in `CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS` (comma-separated
+  project keys, loaded by `loadIncidentCommenterRestrictedProjectKeys` in `main.go`, same shape as
+  `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS`). A `cs_engineer`/`admin` caller (`hasFullWrite`) is never
+  restricted, whatever this list contains. Unset/empty means nobody is restricted — the opt-in
+  default, not a lockout. This is why `IncidentView`/`project.key` had to be added to entity-service's
+  own response first (see that repo's own `CLAUDE.md`).
+- **`AUTH_INCIDENT_COMMENTER_ROLES`** follows the same unconfigured-is-normal posture as
+  `worknote_creator`/`comment_updater`: `cs_engineer`/`admin` already hold both permissions
+  regardless, so an unset variable is not a lockout and startup does not warn about it.
+- **Grantable via the existing "Grant role" admin feature, no new UI.** `incident_commenter` is a
+  candidate in `ResolveGrantableRoles` (`grantable_roles.go`), so once `AUTH_INCIDENT_COMMENTER_ROLES`
+  and its entry in `ASGARDEO_ROLE_IDS` are configured, it appears in `GET /roles/grantable` and the
+  webapp's Grant role dialog like any other role — no dedicated route or dialog was added for this.
+- **Known gap: incident tasks are not covered.** `IncidentTaskHandler`'s own routes (`/incident-tasks*`)
+  stay on `PermViewOperations`, unchanged — widening them to `PermViewIncidents` too was out of scope for
+  this role's first cut, since they're a separate handler/route group from the incident routes themselves.
+  An `incident_commenter` caller may therefore see a 403 on an incident-task read even while the rest of
+  an incident's detail page loads fine (see `apps/csm-portal/webapp`'s own `CLAUDE.md` for the webapp-side
+  note on this same gap).
+
 ## Provisioning a "user" row on demand (`ensureUserProvisioned`)
 
-A `worknote_creator`- or `escalator`-only caller reaches `POST /cases/{id}/comments`
-(the `!hasFullWrite` branch) or `POST /cases/{id}/escalations` purely on the strength
-of an Asgardeo role grant — unlike the admin-only "Add User" flow above, neither
-`AUTH_WORKNOTE_CREATOR_ROLES` nor `AUTH_ESCALATOR_ROLES` provisions a `"user"` row
-anywhere. Without one, entity-service's own identity resolution for the write
+A `worknote_creator`-, `escalator`- or `incident_commenter`-only caller reaches
+`POST /cases/{id}/comments` (the `!hasFullWrite` branch), `POST /cases/{id}/escalations`
+or `POST /incidents/{id}/comments` (its own `!hasFullWrite` branch) purely on the strength
+of an Asgardeo role grant — unlike the admin-only "Add User" flow above, none of
+`AUTH_WORKNOTE_CREATOR_ROLES`, `AUTH_ESCALATOR_ROLES` or `AUTH_INCIDENT_COMMENTER_ROLES`
+provisions a `"user"` row anywhere. Without one, entity-service's own identity resolution for the write
 (`emailFromJWT` → `GetUserByEmail`) fails it outright — a real gap for a caller whose
-only path onto the portal is one of these two narrow roles, since neither is routed
+only path onto the portal is one of these narrow roles, since none of them is routed
 through the entity-service-backed Salesforce membership ingest or the admin `POST
 /users` flow.
 
 `ensureUserProvisioned` (`internal/handler/ensure_user.go`) closes this: called
-immediately before the entity-service write in both `CreateCaseComment`'s
-worknote-only branch and `CreateCaseEscalation`, it calls `GetUserMe` first and, only
+immediately before the entity-service write in `CreateCaseComment`'s worknote-only
+branch, `CreateCaseEscalation` and `CreateIncidentComment`'s own `!hasFullWrite`
+branch, it calls `GetUserMe` first and, only
 on a `404` (no row at all — any other failure is logged and treated as best-effort,
 same posture as `caseIsClosed`'s own fail-open guard elsewhere in `cases.go`), creates
 one via `POST /users` using `FirstName`/`LastName`/`Email` straight off the caller's
 own validated token (`middleware.UserInfo`, which now also decodes `given_name`/
-`family_name` — see that struct's own doc comment) and `roles: ["internal"]`. Both
-work-note creation and escalation are internal-staff-only actions by construction
-(their own `AUTH_<ROLE>_ROLES` grants are organisation-internal role names), so
-`"internal"` is never a guess the way `CreateUser`'s admin-facing "User type" selector
-has to make.
+`family_name` — see that struct's own doc comment) and `roles: ["internal"]`. Work-note
+creation, escalation and incident commenting are all internal-staff-only actions by
+construction (their own `AUTH_<ROLE>_ROLES` grants are organisation-internal role
+names), so `"internal"` is never a guess the way `CreateUser`'s admin-facing "User type"
+selector has to make.
 
 **The create body also sends `systemProvisioned: true`.** Before this, the request
 forwarded the caller's own `x-user-id-token` as-is (the same one `Auth` attached for

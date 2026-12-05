@@ -11,14 +11,16 @@ info:
     |---|---|---|
     | (any authenticated caller) | `GET`/`PATCH /users/me` | none needed |
     | `view` | every other `GET`, `*/search` and `*/aggregate` | any role below |
-    | `view_operations` | the same reads under `/incidents`, `/change-requests`, `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` | cs-engineer, admin |
+    | `view_operations` | the same reads under `/change-requests`, `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` (`/incidents` reads are `view_incidents` instead, see below) | cs-engineer, admin |
+    | `view_incidents` | `POST /incidents/search`, `POST /incidents/aggregate`, `GET /incidents/create-defaults`, `GET /incidents/{id}`, `POST /incidents/{id}/comments/search`, `POST /incidents/{id}/activities/search` — the identical set `view_operations` grants, plus incident-commenter | cs-engineer, admin, security-team, incident-commenter |
     | `time_cards_and_updates` | every `/time-cards` route and `GET /updates/product-update-levels`, `POST /updates/levels/search` | cs-engineer, time-card-approver, admin |
     | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state` (approve/reject) | time-card-approver, admin |
     | `escalate` | `POST /cases/{id}/escalations` | cs_engineer, escalator, admin (de-escalating also requires being one of the case's ABT team leads) |
     | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content` | attachment-downloader, cs-engineer, admin |
     | `create_work_note` | `POST /cases/{id}/comments` with `type=work_note` (internal note) — and nothing else | worknote-creator, cs-engineer, admin |
+    | `create_incident_comment` | `POST /incidents/{id}/comments` — an incident-commenter-only caller is refused on a project named in `CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS` | incident-commenter, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
-    | `write` | every other `POST`/`PATCH`/`DELETE`, including incident and change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
+    | `write` | every other `POST`/`PATCH`/`DELETE`, including change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
     | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
     | `security_center` | `POST /products/vulnerabilities/search`, `GET /products/vulnerabilities/{id}`, `GET /products/vulnerabilities/meta`, and a `POST /cases/search`/`GET /cases/{id}` naming case type security_report_analysis | cs-engineer, admin |
 security:
@@ -30096,6 +30098,19 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/EntityRef'
+        project:
+          description: >-
+            The incident's linked project, resolved via work_item.project_id.
+            Null when the incident has no project linked.
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            key:
+              type: string
         contactType:
           description: >-
             How the incident was reported. Shown as "Channel" in the CSM portal

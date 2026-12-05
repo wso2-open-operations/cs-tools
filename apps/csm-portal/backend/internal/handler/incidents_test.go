@@ -787,6 +787,124 @@ func TestCreateIncidentComment(t *testing.T) {
 			})
 		}
 	})
+
+	// ----- incident_commenter's restricted-project boundary -----
+	// (see IncidentHandler.restrictedProjectKeys' own doc comment)
+
+	t.Run("incident_commenter-only caller is forbidden from commenting on a restricted project", func(t *testing.T) {
+		called := false
+		client := &mockEntityIncidentClient{
+			getIncidentFn: func(_ context.Context, _ string) ([]byte, error) {
+				return []byte(`{"id":"` + incidentID + `","project":{"id":"p-1","name":"Restricted","key":"PROJ-RESTRICTED"}}`), nil
+			},
+			createCommentFn: func(_ context.Context, _ []byte) ([]byte, error) {
+				called = true
+				return []byte(`{}`), nil
+			},
+		}
+		h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard).
+			WithRestrictedIncidentCommenterProjectKeys([]string{"PROJ-RESTRICTED"})
+		r := withIncidentCommenterUser(httptest.NewRequest(http.MethodPost, "/incidents/"+incidentID+"/comments", strings.NewReader(`{"type":"comment","content":"hi"}`)))
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.CreateIncidentComment(w, r)
+		assertStatus(t, w, http.StatusForbidden)
+		if called {
+			t.Error("entity CreateComment must not be called for a restricted project")
+		}
+	})
+
+	t.Run("incident_commenter-only caller can comment on a non-restricted project", func(t *testing.T) {
+		called := false
+		client := &mockEntityIncidentClient{
+			getIncidentFn: func(_ context.Context, _ string) ([]byte, error) {
+				return []byte(`{"id":"` + incidentID + `","project":{"id":"p-2","name":"Open","key":"PROJ-OPEN"}}`), nil
+			},
+			createCommentFn: func(_ context.Context, _ []byte) ([]byte, error) {
+				called = true
+				return []byte(`{}`), nil
+			},
+		}
+		h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard).
+			WithRestrictedIncidentCommenterProjectKeys([]string{"PROJ-RESTRICTED"})
+		r := withIncidentCommenterUser(httptest.NewRequest(http.MethodPost, "/incidents/"+incidentID+"/comments", strings.NewReader(`{"type":"comment","content":"hi"}`)))
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.CreateIncidentComment(w, r)
+		assertStatus(t, w, http.StatusCreated)
+		if !called {
+			t.Error("entity CreateComment was not called for a non-restricted project")
+		}
+	})
+
+	t.Run("cs_engineer/admin caller is never restricted, even on a restricted project", func(t *testing.T) {
+		for _, user := range []*middleware.UserInfo{testCsEngineerUser} {
+			called := false
+			client := &mockEntityIncidentClient{
+				getIncidentFn: func(_ context.Context, _ string) ([]byte, error) {
+					return []byte(`{"id":"` + incidentID + `","project":{"id":"p-1","name":"Restricted","key":"PROJ-RESTRICTED"}}`), nil
+				},
+				createCommentFn: func(_ context.Context, _ []byte) ([]byte, error) {
+					called = true
+					return []byte(`{}`), nil
+				},
+			}
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard).
+				WithRestrictedIncidentCommenterProjectKeys([]string{"PROJ-RESTRICTED"})
+			r := httptest.NewRequest(http.MethodPost, "/incidents/"+incidentID+"/comments", strings.NewReader(`{"type":"comment","content":"hi"}`))
+			r = r.WithContext(middleware.WithUserInfo(r.Context(), user))
+			r.SetPathValue("id", incidentID)
+			w := httptest.NewRecorder()
+			h.CreateIncidentComment(w, r)
+			assertStatus(t, w, http.StatusCreated)
+			if !called {
+				t.Errorf("%s: entity CreateComment was not called for a full-write caller", user.Email)
+			}
+		}
+	})
+
+	t.Run("incident_commenter-only caller with no user row yet is provisioned before the comment is posted", func(t *testing.T) {
+		var createUserCalled, createCommentCalled bool
+		client := &mockEntityIncidentClient{
+			getIncidentFn: func(_ context.Context, _ string) ([]byte, error) {
+				return []byte(`{"id":"` + incidentID + `","project":{"id":"p-2","name":"Open","key":"PROJ-OPEN"}}`), nil
+			},
+			getUserMeFn: func(_ context.Context) ([]byte, error) {
+				return nil, &apierror.Error{StatusCode: http.StatusNotFound, Body: "not found"}
+			},
+			createUserFn: func(_ context.Context, body []byte) ([]byte, error) {
+				createUserCalled = true
+				var req struct {
+					Email string   `json:"email"`
+					Roles []string `json:"roles"`
+				}
+				if err := json.Unmarshal(body, &req); err != nil {
+					t.Fatalf("decode CreateUser body: %v", err)
+				}
+				if req.Email != testIncidentCommenterUser.Email || len(req.Roles) != 1 || req.Roles[0] != "internal" {
+					t.Errorf("CreateUser body = %+v, want the caller's own email and [\"internal\"]", req)
+				}
+				return []byte(`{"id":"new-id"}`), nil
+			},
+			createCommentFn: func(_ context.Context, _ []byte) ([]byte, error) {
+				createCommentCalled = true
+				return []byte(`{}`), nil
+			},
+		}
+		h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard).
+			WithRestrictedIncidentCommenterProjectKeys([]string{"PROJ-RESTRICTED"})
+		r := withIncidentCommenterUser(httptest.NewRequest(http.MethodPost, "/incidents/"+incidentID+"/comments", strings.NewReader(`{"type":"comment","content":"hi"}`)))
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.CreateIncidentComment(w, r)
+		assertStatus(t, w, http.StatusCreated)
+		if !createUserCalled {
+			t.Error("entity CreateUser was not called for an incident_commenter-only caller with no user row")
+		}
+		if !createCommentCalled {
+			t.Error("entity CreateComment was not called")
+		}
+	})
 }
 
 func TestSearchIncidentComments(t *testing.T) {

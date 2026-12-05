@@ -432,8 +432,13 @@ unset one (except the three marked optional).
 | `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. This is the only check: entity-service accepts catalogue writes only from this backend's client id, as for banners |
 | `AUTH_ONBOARDING_LEAD_ROLES` | No (optional) | Setting a project's onboarding status, owner and dates (`PATCH /projects/{id}`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_SALES_SOLUTIONS_ROLES` | No (optional) | Only `view_shared_entity` (the shared case, account, project and team-member reads); also reported by `GET /users/me` so the webapp can pick a navigation |
+| `AUTH_INCIDENT_COMMENTER_ROLES` | No (optional) | `view_incidents` (incidents only, not the rest of Operations) and `create_incident_comment` only; no other read or write. `admin`/`cs_engineer` always can. Unset means nobody holds it (not a lockout) |
 
 Example: `AUTH_ESCALATOR_ROLES=example-escalators-role,example-leads-role`.
+
+| Variable | Required | Description |
+|---|---|---|
+| `CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS` | No | Comma-separated project keys. An `incident_commenter`-only caller (no full `write`) is refused `POST /incidents/{id}/comments` on an incident whose project key is in this list; `cs_engineer`/`admin` are never affected. Unset/empty means nobody is restricted |
 
 Permissions and the routes they guard (`internal/handler/access.go` is the source of truth):
 
@@ -442,7 +447,9 @@ Permissions and the routes they guard (`internal/handler/access.go` is the sourc
 | authenticated | `/users/me` and its saved-filter-views sub-routes: any valid token, so a caller with no portal role can still load their profile and see a "no access" screen |
 | `view` | Reads, `*/search` and `*/aggregate` routes not listed below |
 | `view_shared_entity` | The subset of reads shared with the sales audience (`GET /cases/{id}`, `POST /cases/search`, accounts, projects, team members): everyone with `view` plus the sales-solutions role |
-| `view_operations` | Operations reads: incidents, change requests, problems, incident tasks, outages, alerts. `cs_engineer`, `admin`, `security_team` |
+| `view_operations` | Operations reads: change requests, problems, incident tasks, outages, alerts (incidents are `view_incidents`, below). `cs_engineer`, `admin`, `security_team` |
+| `view_incidents` | Incident reads only: `POST /incidents/search`/`aggregate`, `GET /incidents/create-defaults`/`{id}`, `POST /incidents/{id}/comments`/`activities` search. The identical set `view_operations` grants, plus `incident_commenter` |
+| `create_incident_comment` | `POST /incidents/{id}/comments`; an `incident_commenter`-only caller is refused on a project named in `CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS` (see above). `incident_commenter`, `cs_engineer`, `admin` |
 | `time_cards_and_updates` | Time-card routes and update-level lookups. `cs_engineer`, `admin`, time-card approver |
 | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state`; checked inside the handler. Time-card approver and `admin` |
 | `escalate` | `POST /cases/{id}/escalations`; de-escalating also requires being one of the case's team leads |

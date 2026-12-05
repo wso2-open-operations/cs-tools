@@ -45,6 +45,12 @@ type entityIncidentClient interface {
 	// the close-ownership guard in PatchIncident; see resolveCurrentUserID
 	// (cases.go), shared with CaseHandler's own identical use.
 	GetUserMe(ctx context.Context) ([]byte, error)
+	// CreateUser calls POST /users on the entity service — used alongside
+	// GetUserMe by ensureUserProvisioned (see that function's own doc
+	// comment) to provision an incident_commenter-only caller who has no
+	// "user" row yet, the same gap CreateCaseComment's worknote-only branch
+	// already closes for cases.
+	CreateUser(ctx context.Context, body []byte) ([]byte, error)
 }
 
 // searchIncidentsRequest mirrors the enum/format-constrained fields of the documented
@@ -370,8 +376,18 @@ type IncidentHandler struct {
 	entity entityIncidentClient
 	// access backs the inline-image redaction in every read response — see
 	// WithAccessGuard and CaseHandler's own field of the same name/reasoning.
-	// nil fails that check closed (redacts), never open.
+	// nil fails that check closed (redacts), never open. Also backs the
+	// incident_commenter project restriction in CreateIncidentComment (see
+	// restrictedProjectKeys below).
 	access *AccessGuard
+	// restrictedProjectKeys is the configured CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS
+	// set (project.key values, see entity-service's own CLAUDE.md for that
+	// column) — an incident_commenter-only caller (one without full
+	// PermWrite) is refused POST /incidents/{id}/comments on an incident
+	// whose project key is in this set. Empty/nil means nobody is
+	// restricted, the default, opt-in state. A cs_engineer/admin caller is
+	// never affected, regardless of this set.
+	restrictedProjectKeys map[string]struct{}
 }
 
 // NewIncidentHandler creates an IncidentHandler backed by the given entity client.
@@ -386,6 +402,22 @@ func NewIncidentHandler(entity entityIncidentClient) *IncidentHandler {
 // site.
 func (h *IncidentHandler) WithAccessGuard(g *AccessGuard) *IncidentHandler {
 	h.access = g
+	return h
+}
+
+// WithRestrictedIncidentCommenterProjectKeys wires the
+// CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS allow-list into this
+// handler — see restrictedProjectKeys' own doc comment. Returns h for
+// chaining at the construction site.
+func (h *IncidentHandler) WithRestrictedIncidentCommenterProjectKeys(keys []string) *IncidentHandler {
+	if len(keys) == 0 {
+		return h
+	}
+	set := make(map[string]struct{}, len(keys))
+	for _, k := range keys {
+		set[k] = struct{}{}
+	}
+	h.restrictedProjectKeys = set
 	return h
 }
 
@@ -661,6 +693,24 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 // CreateIncidentComment handles POST /incidents/{id}/comments.
 // Injects referenceId and referenceType into the payload and forwards to the entity
 // service's reference-generic POST /comments.
+// incidentTargetsRestrictedProject reports whether the raw GetIncident
+// response names a project whose key is in restrictedKeys. A malformed body
+// or an incident with no project linked is never restricted (a nil access
+// guard elsewhere in this codebase fails closed; here there is nothing to
+// restrict against, so the narrower, non-blocking read is correct).
+func incidentTargetsRestrictedProject(incidentBody []byte, restrictedKeys map[string]struct{}) bool {
+	var parsed struct {
+		Project *struct {
+			Key string `json:"key"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(incidentBody, &parsed); err != nil || parsed.Project == nil {
+		return false
+	}
+	_, restricted := restrictedKeys[parsed.Project.Key]
+	return restricted
+}
+
 func (h *IncidentHandler) CreateIncidentComment(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -691,10 +741,23 @@ func (h *IncidentHandler) CreateIncidentComment(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if _, err := h.entity.GetIncident(r.Context(), id); err != nil {
+	incidentBody, err := h.entity.GetIncident(r.Context(), id)
+	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetIncident failed during comment guard", "userID", user.UserID, "incidentID", id, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to create incident comment.")
 		return
+	}
+
+	// An incident_commenter-only caller (no full PermWrite) is refused on a
+	// restricted project; a cs_engineer/admin is never restricted. See
+	// restrictedProjectKeys' own doc comment.
+	hasFullWrite := h.access != nil && h.access.Permits(PermWrite, user.Roles)
+	if !hasFullWrite {
+		if len(h.restrictedProjectKeys) > 0 && incidentTargetsRestrictedProject(incidentBody, h.restrictedProjectKeys) {
+			writeError(w, http.StatusForbidden, "incident comments on this project are restricted")
+			return
+		}
+		ensureUserProvisioned(r.Context(), h.entity, user)
 	}
 
 	newBody, err := injectReferenceFields(body, id, "incident")

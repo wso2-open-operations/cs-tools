@@ -102,6 +102,23 @@ func withWorknoteCreatorUser(r *http.Request) *http.Request {
 	return r.WithContext(middleware.WithUserInfo(r.Context(), testWorknoteCreatorUser))
 }
 
+// testIncidentCommenterUser holds ONLY PermViewIncidents/PermCreateIncidentComment
+// (test-incident-commenter) -- not PermWrite -- for CreateIncidentComment
+// subtests pinning the restricted-project boundary (see
+// IncidentHandler.restrictedProjectKeys' own doc comment).
+var testIncidentCommenterUser = &middleware.UserInfo{
+	Email:     "incident-commenter@example.com",
+	UserID:    "f2d9bf5b-7067-43dc-8578-802c8623af60",
+	FirstName: "Incident",
+	LastName:  "Commenter",
+	Roles:     []string{"test-incident-commenter"},
+}
+
+// withIncidentCommenterUser returns r with testIncidentCommenterUser stored in its context.
+func withIncidentCommenterUser(r *http.Request) *http.Request {
+	return r.WithContext(middleware.WithUserInfo(r.Context(), testIncidentCommenterUser))
+}
+
 // ----- assertion helpers -----
 
 // assertStatus fails if the recorded status code differs from want.
@@ -739,6 +756,14 @@ type mockEntityIncidentClient struct {
 	searchIncidentActivitiesFn   func(ctx context.Context, id string, body []byte) ([]byte, error)
 	handOffIncidentFn            func(ctx context.Context, id string, body []byte) ([]byte, error)
 	getUserMeFn                  func(ctx context.Context) ([]byte, error)
+	createUserFn                 func(ctx context.Context, body []byte) ([]byte, error)
+}
+
+func (m *mockEntityIncidentClient) CreateUser(ctx context.Context, body []byte) ([]byte, error) {
+	if m.createUserFn != nil {
+		return m.createUserFn(ctx, body)
+	}
+	return []byte(`{}`), nil
 }
 
 // GetUserMe defaults to the platform user record for testUser/testCsEngineerUser
