@@ -224,43 +224,6 @@ type ReorderSavedFilterViewRequest struct {
 	Position  *int                     `json:"position,omitempty"`
 }
 
-// SNUser is a user view type from the retired ServiceNow data source.
-type SNUser struct {
-	ID       string  `json:"id"`
-	UserName string  `json:"userName"`
-	Name     string  `json:"name"`
-	Email    string  `json:"email"`
-	TimeZone *string `json:"timeZone"`
-	// MobilePhone is the number the on-call escalation flow dials -- the only phone
-	// field the platform surfaces. Nil when the backing record has none.
-	MobilePhone *string `json:"mobilePhone,omitempty"`
-	// UserType distinguishes staff from customer/partner contacts. Derived by the
-	// backing data source from role membership, not stored as a column.
-	UserType UserType `json:"userType,omitempty"`
-	Active   bool     `json:"active"`
-	// LockedOut reports whether the backing data source has locked the account out,
-	// independent of Active: a user can be active but locked out after too many failed
-	// login attempts.
-	LockedOut bool     `json:"lockedOut"`
-	CreatedOn string   `json:"createdOn"`
-	UpdatedOn string   `json:"updatedOn"`
-	Roles     []string `json:"roles"`
-}
-
-// SNUserDetail is a single user's full profile: the user row plus the memberships and
-// project access a caller would otherwise have to assemble from several searches.
-//
-// The enrichment blocks are best-effort. Each is empty rather than absent when its
-// upstream lookup fails, so a partial profile still renders instead of erroring.
-type SNUserDetail struct {
-	SNUser
-	// Groups is every group the user belongs to. Which of them are teams is the
-	// caller's determination, since the team registry is the caller's configuration.
-	Groups []UserGroupRef `json:"groups"`
-	// ProjectAccess is populated for external contacts only; it is nil for staff.
-	ProjectAccess []UserProjectAccess `json:"projectAccess,omitempty"`
-}
-
 // UserGroupRef is a group the user is a member of.
 type UserGroupRef struct {
 	ID   string `json:"id"`
@@ -350,14 +313,6 @@ type UserContactAccess struct {
 	// GrantsCaseAccess is the rule this service actually enforces when it scopes a
 	// customer's projects and cases: the contact is REGISTERED.
 	GrantsCaseAccess bool `json:"grantsCaseAccess"`
-}
-
-// SearchSNUsersResponse is the paginated result of a ServiceNow user search.
-type SearchSNUsersResponse struct {
-	Users  []SNUser `json:"users"`
-	Total  int      `json:"total"`
-	Limit  int      `json:"limit"`
-	Offset int      `json:"offset"`
 }
 
 // GetUserMeResponse is the response for GET /users/me.
@@ -702,8 +657,8 @@ type SearchAccountsResponse struct {
 	HasMore  bool          `json:"hasMore"`
 }
 
-// SNSupportTierRef is a compact reference to a support tier carrying its label.
-type SNSupportTierRef struct {
+// SupportTierRef is a compact reference to a support tier carrying its label.
+type SupportTierRef struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 }
@@ -712,22 +667,22 @@ type SNSupportTierRef struct {
 // sources for GET /accounts/{id}. SupportTier is returned as an {id, label}
 // object. Fields not available from a given data source are left nil.
 type AccountDetail struct {
-	ID                     string            `json:"id"`
-	Name                   string            `json:"name"`
-	Number                 string            `json:"number"`
-	Classification         string            `json:"classification"`
-	Pod                    *string           `json:"pod"`
-	SfID                   *string           `json:"sfId"`
-	Region                 *string           `json:"region"`
-	Country                *string           `json:"country"`
-	City                   *string           `json:"city"`
-	DriveLocation          *string           `json:"driveLocation"`
-	SupportTier            *SNSupportTierRef `json:"supportTier"`
-	ArrToday               *string           `json:"arrToday"`
-	TechnicalOwner         *PersonRef        `json:"technicalOwner"`
-	AccountManager         *PersonRef        `json:"accountManager"`
-	RenewalAccountManager  *PersonRef        `json:"renewalAccountManager"`
-	CustomerSuccessManager *PersonRef        `json:"customerSuccessManager"`
+	ID                     string          `json:"id"`
+	Name                   string          `json:"name"`
+	Number                 string          `json:"number"`
+	Classification         string          `json:"classification"`
+	Pod                    *string         `json:"pod"`
+	SfID                   *string         `json:"sfId"`
+	Region                 *string         `json:"region"`
+	Country                *string         `json:"country"`
+	City                   *string         `json:"city"`
+	DriveLocation          *string         `json:"driveLocation"`
+	SupportTier            *SupportTierRef `json:"supportTier"`
+	ArrToday               *string         `json:"arrToday"`
+	TechnicalOwner         *PersonRef      `json:"technicalOwner"`
+	AccountManager         *PersonRef      `json:"accountManager"`
+	RenewalAccountManager  *PersonRef      `json:"renewalAccountManager"`
+	CustomerSuccessManager *PersonRef      `json:"customerSuccessManager"`
 	// CreTeam is the account's CRE (customer relationship engineering) team,
 	// resolved to a named group reference -- account.cre_team_id (migration
 	// 000074) on the Postgres data source. Mirrors AccountRef.CreTeam.
@@ -2323,23 +2278,6 @@ type SearchProductsResponse struct {
 	HasMore  bool      `json:"hasMore"`
 }
 
-// SNProduct is the product view type from the retired ServiceNow data source.
-// SN products do not carry timestamp fields; class is a free-form label from ServiceNow.
-type SNProduct struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Class string `json:"class"`
-}
-
-// SearchSNProductsResponse is the paginated result of a ServiceNow product search.
-type SearchSNProductsResponse struct {
-	Products []SNProduct `json:"products"`
-	Total    int         `json:"total"`
-	Limit    int         `json:"limit"`
-	Offset   int         `json:"offset"`
-	HasMore  bool        `json:"hasMore"`
-}
-
 // SupportStatus represents the lifecycle state of a product version.
 type SupportStatus string
 
@@ -2349,28 +2287,6 @@ const (
 	SupportStatusDeprecated   SupportStatus = "deprecated"
 	SupportStatusDiscontinued SupportStatus = "discontinued"
 )
-
-// SNProductVersion is the product version type from the retired ServiceNow data source.
-// Date fields are strings (e.g. "2024-01-15") rather than time.Time to avoid
-// parse errors when SN returns empty strings for optional date fields.
-type SNProductVersion struct {
-	ID                             string  `json:"id"`
-	ProductID                      string  `json:"productId"`
-	Version                        string  `json:"version"`
-	CurrentSupportStatus           string  `json:"currentSupportStatus"`
-	ReleaseDate                    string  `json:"releaseDate"`
-	SupportEOLDate                 *string `json:"supportEolDate"`
-	EarliestPossibleSupportEOLDate *string `json:"earliestPossibleSupportEolDate"`
-}
-
-// SearchSNProductVersionsResponse is the paginated SN product version search result.
-type SearchSNProductVersionsResponse struct {
-	ProductVersions []SNProductVersion `json:"productVersions"`
-	Total           int                `json:"total"`
-	Limit           int                `json:"limit"`
-	Offset          int                `json:"offset"`
-	HasMore         bool               `json:"hasMore"`
-}
 
 // ProductVersion represents a versioned release of a software product.
 // SupportEOLDate and EarliestPossibleSupportEOLDate are optional.
@@ -3952,16 +3868,13 @@ type UpdateCaseRequest struct {
 	// DeployedProductID moves the case to a different deployed product. Platform UUID.
 	DeployedProductID *string `json:"deployedProductId"`
 	// BestCaseFixEta sets the internal-only best-case fix-commitment date
-	// (ServiceNow u_best_case_fix_eta), as a date-only "YYYY-MM-DD" string —
-	// see snUpdateCasePayload.BestCaseFixEta in sn_case_service.go.
+	// (ServiceNow u_best_case_fix_eta), as a date-only "YYYY-MM-DD" string.
 	BestCaseFixEta *string `json:"bestCaseFixEta"`
 	// MostLikelyFixEta sets the internal-only most-likely fix-commitment date
-	// (ServiceNow u_most_likely_fix_eta), as a date-only "YYYY-MM-DD" string —
-	// see snUpdateCasePayload.MostLikelyFixEta in sn_case_service.go.
+	// (ServiceNow u_most_likely_fix_eta), as a date-only "YYYY-MM-DD" string.
 	MostLikelyFixEta *string `json:"mostLikelyFixEta"`
 	// WorstCaseFixEta sets the internal-only worst-case fix-commitment date
-	// (ServiceNow u_worst_case_fix_eta), as a date-only "YYYY-MM-DD" string —
-	// see snUpdateCasePayload.WorstCaseFixEta in sn_case_service.go.
+	// (ServiceNow u_worst_case_fix_eta), as a date-only "YYYY-MM-DD" string.
 	WorstCaseFixEta *string `json:"worstCaseFixEta"`
 	// AddPublicComment, when true and at least one of the 3 fix-ETA fields above is
 	// set in the same request, posts a customer-visible comment summarizing the fix

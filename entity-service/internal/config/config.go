@@ -480,15 +480,13 @@ type Config struct {
 	// CSEngineerRole is the role name (e.g. an org-specific "sn_*" role)
 	// whose presence on a case comment's resolved author marks that comment
 	// as a qualifying CS-engineer/support-engineer response — see
-	// sn_case_service.go's applyResponseSLAOnComment and
-	// case_service.go's completeResponseSLAOnComment, both of which the
+	// case_service.go's completeResponseSLAOnComment, which the
 	// CSM-native SLA engine (internal/service/sla_engine_service.go) uses
 	// to complete a case's "response" SLA clock. Deliberately no committed
 	// default: this is organisation-specific vocabulary, same reasoning
-	// CustomerRoles' own doc comment gives. Left unset, those functions
+	// CustomerRoles' own doc comment gives. Left unset, that function
 	// simply can't confirm engineer-authorship and skip (logged) — not
-	// fatal, not required by Validate. Shared by both `snCaseService` (checked
-	// via `SNUserService`'s own role lookup) and `caseService` (checked
+	// fatal, not required by Validate. Checked by `caseService`
 	// against `repository.UserRepository.GetUserRoles`' own user_role
 	// vocabulary) — the same role name is meaningful in both, since
 	// "CS engineer" and "support engineer" are the same real-world role,
@@ -1217,10 +1215,10 @@ func (c *Config) Validate() error {
 	// ServiceNow is no longer a data source: refuse a deployment still pointed
 	// at it rather than quietly serving from Postgres.
 	if c.DataSource != dataSourcePostgres {
-		return fmt.Errorf("invalid DATA_SOURCE %q: only %q is supported (the ServiceNow and dual-write modes were removed)", c.DataSource, dataSourcePostgres)
+		return fmt.Errorf("invalid DATA_SOURCE %q: unset it or set it to %q", c.DataSource, dataSourcePostgres)
 	}
 	if c.SLADataSource != dataSourcePostgres {
-		return fmt.Errorf("invalid SLA_DATA_SOURCE %q: only %q is supported (SLA reads from ServiceNow were removed)", c.SLADataSource, dataSourcePostgres)
+		return fmt.Errorf("invalid SLA_DATA_SOURCE %q: unset it or set it to %q", c.SLADataSource, dataSourcePostgres)
 	}
 	// Postgres holds every entity, so the credentials are mandatory.
 	dbComplete := c.DBUser != "" && c.DBPassword != "" && c.DBName != ""
