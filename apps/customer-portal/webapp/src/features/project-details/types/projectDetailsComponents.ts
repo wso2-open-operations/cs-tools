@@ -160,6 +160,8 @@ export type DeploymentCardLicenseFooterProps = {
 export type DeploymentHeaderProps = {
   count?: number;
   onAddClick?: () => void;
+  /** False hides the Add Deployment button (read-only user). Defaults to true. */
+  canAdd?: boolean;
   isLoading?: boolean;
 };
 

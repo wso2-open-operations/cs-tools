@@ -24,6 +24,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { FileText, Sparkles } from "@wso2/oxygen-ui-icons-react";
 import { type JSX } from "react";
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 
 const NOVERA_PROSE =
   "Thank you for describing the issue. To provide more targeted assistance:\n\n1. What WSO2 product and version are you using?\n2. Is this in a production or non-production environment?\n3. Can you provide more details about when this issue occurs?";
@@ -42,7 +43,8 @@ export default function EscalationBanner({
   isLoading = false,
   isCreateCaseDisabled = false,
 }: EscalationBannerProps): JSX.Element | null {
-  if (!visible) return null;
+  const { canCreateCase } = useCustomerPermissions();
+  if (!visible || !canCreateCase) return null;
 
   return (
     <Paper

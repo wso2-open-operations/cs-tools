@@ -19,6 +19,14 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import OperationsPage from "@features/operations/pages/OperationsPage";
 
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => true,
+    canCreateCase: true,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
   return {

@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 import { Box, Button, Paper, Typography } from "@wso2/oxygen-ui";
 import { Plus } from "@wso2/oxygen-ui-icons-react";
 import {
@@ -82,6 +83,7 @@ type SecurityReportAnalysisProps = {
  */
 const SecurityReportAnalysis = ({ fixedStatusIds, fixedClosedDateRange }: SecurityReportAnalysisProps): JSX.Element => {
   const navigate = useModifierAwareNavigate();
+  const { can } = useCustomerPermissions();
   const { projectId } = useParams<{ projectId: string }>();
   const { data: projectDetails, isLoading: isProjectLoading } =
     useGetProjectDetails(projectId || "");
@@ -97,6 +99,7 @@ const SecurityReportAnalysis = ({ fixedStatusIds, fixedClosedDateRange }: Securi
   const canCreateSecurityReport =
     areFeaturePermissionsReady &&
     (permissions?.hasSraWriteAccess ?? false) &&
+    can("cases", "create") &&
     !isProjectRestricted(projectDetails?.closureState);
 
   const [viewMode, setViewMode] = useState<SecurityReportViewMode>(

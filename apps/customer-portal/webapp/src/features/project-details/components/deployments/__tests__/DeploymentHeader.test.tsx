@@ -66,4 +66,10 @@ describe("DeploymentHeader", () => {
       screen.getByTestId("deployment-header-skeleton"),
     ).toBeInTheDocument();
   });
+
+  it("should hide the Add Deployment button when canAdd is false", () => {
+    render(<DeploymentHeader count={2} canAdd={false} />);
+
+    expect(screen.queryByText("Add Deployment")).toBeNull();
+  });
 });

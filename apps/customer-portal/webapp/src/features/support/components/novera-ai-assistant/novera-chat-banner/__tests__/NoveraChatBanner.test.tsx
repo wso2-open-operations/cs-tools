@@ -15,12 +15,22 @@
 // under the License.
 
 import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import NoveraChatBanner from "@features/support/components/novera-ai-assistant/novera-chat-banner/NoveraChatBanner";
 
 const mockNavigate = vi.fn();
 
 // Mock react-router
+const permissionsMock = vi.hoisted(() => ({ canCreateCase: true }));
+
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => permissionsMock.canCreateCase,
+    canCreateCase: permissionsMock.canCreateCase,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("react-router", () => ({
   useNavigate: () => mockNavigate,
 }));
@@ -49,6 +59,10 @@ vi.mock("@wso2/oxygen-ui-icons-react", async (importOriginal) => {
 });
 
 describe("NoveraChatBanner", () => {
+  beforeEach(() => {
+    permissionsMock.canCreateCase = true;
+  });
+
   it("should render correctly with title and description", () => {
     render(<NoveraChatBanner />);
 
@@ -68,5 +82,12 @@ describe("NoveraChatBanner", () => {
     fireEvent.click(button);
 
     expect(mockNavigate).toHaveBeenCalledWith("chat/describe-issue");
+  });
+
+  it("should render nothing for a read-only user", () => {
+    permissionsMock.canCreateCase = false;
+    render(<NoveraChatBanner />);
+
+    expect(screen.queryByRole("button", { name: /Start New Chat/i })).toBeNull();
   });
 });

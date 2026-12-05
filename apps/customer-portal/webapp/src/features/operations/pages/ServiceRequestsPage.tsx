@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 import {
   useParams,
   useSearchParams,
@@ -86,6 +87,7 @@ import { CaseStatus } from "@features/support/constants/supportConstants";
  */
 export default function ServiceRequestsPage(): JSX.Element {
   const navigate = useModifierAwareNavigate();
+  const { can } = useCustomerPermissions();
   const location = useLocation();
   const { projectId } = useParams<{ projectId: string }>();
   const [searchParams] = useSearchParams();
@@ -408,7 +410,7 @@ export default function ServiceRequestsPage(): JSX.Element {
         }
         backLabel={OPERATIONS_LIST_BACK_LABEL}
         onBack={() => (returnTo ? navigate(returnTo) : navigate(".."))}
-        actions={newRequestButton}
+        actions={can("cases", "create") ? newRequestButton : undefined}
       />
 
       {hideSearchPanel ? (
