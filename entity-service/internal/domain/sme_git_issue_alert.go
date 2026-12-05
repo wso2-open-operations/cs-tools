@@ -85,8 +85,11 @@ type SMEGitIssueSettings struct {
 	InitialWaitMinutes int    `json:"initialWaitMinutes"`
 	IntervalMinutes    int    `json:"intervalMinutes"`
 	Rounds             int    `json:"rounds"`
-	UpdatedOn          string `json:"updatedOn,omitempty"`
-	UpdatedBy          string `json:"updatedBy,omitempty"`
+	// Priorities are the Git issue priorities that call (migration 0323): P0
+	// always, P1-P3 when switched on. Sorted, each once.
+	Priorities []string `json:"priorities"`
+	UpdatedOn  string   `json:"updatedOn,omitempty"`
+	UpdatedBy  string   `json:"updatedBy,omitempty"`
 }
 
 // SetSMEGitIssueLeadRequest is PUT .../teams/{teamKey}/leads/{userId}.
@@ -105,6 +108,9 @@ type UpdateSMEGitIssueSettingsRequest struct {
 	// Rounds is accepted and ignored: the calls are the roster's L1, L2 and
 	// L3, so 3 is always stored. Optional.
 	Rounds *int `json:"rounds,omitempty"`
+	// Priorities are the priorities that call, P0 to P3; P0 is always kept.
+	// Absent (an older page) keeps the stored ones. Optional.
+	Priorities *[]string `json:"priorities,omitempty"`
 	// ExpectedUpdatedOn is the updatedOn the edit was based on. When it is set
 	// and the stored settings changed since, the save is refused with 409
 	// instead of overwriting someone else's change. Empty saves unconditionally.

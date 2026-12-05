@@ -66,7 +66,7 @@ type SMEGitIssueAlertRepository interface {
 	GetSettings(ctx context.Context) (domain.SMEGitIssueSettings, error)
 	// UpdateSettings writes the settings; with expected set, only while the
 	// stored updated_on is still that instant, else it returns the stored row
-	// and stale true.
+	// and stale true. A nil s.Priorities keeps the stored priorities.
 	UpdateSettings(ctx context.Context, actor string, s domain.SMEGitIssueSettings, expected *time.Time) (domain.SMEGitIssueSettings, bool, error)
 }
 
@@ -472,12 +472,12 @@ func (r *smeGitIssueAlertRepository) DeleteLead(ctx context.Context, teamKey, us
 	return tag.RowsAffected() > 0, nil
 }
 
-const smeSettingsColumns = `enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_on, updated_by`
+const smeSettingsColumns = `enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_on, updated_by, priorities`
 
 func scanSMESettings(row pgx.Row) (domain.SMEGitIssueSettings, error) {
 	var s domain.SMEGitIssueSettings
 	var on time.Time
-	if err := row.Scan(&s.Enabled, &s.Channel, &s.InitialWaitMinutes, &s.IntervalMinutes, &s.Rounds, &on, &s.UpdatedBy); err != nil {
+	if err := row.Scan(&s.Enabled, &s.Channel, &s.InitialWaitMinutes, &s.IntervalMinutes, &s.Rounds, &on, &s.UpdatedBy, &s.Priorities); err != nil {
 		return s, err
 	}
 	// Full precision: a client sends it back as expectedUpdatedOn, and the
@@ -491,7 +491,7 @@ func (r *smeGitIssueAlertRepository) GetSettings(ctx context.Context) (domain.SM
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The migration inserts the row; a database without it reads the
 		// defaults the row would have had.
-		return domain.SMEGitIssueSettings{Channel: "log", InitialWaitMinutes: 10, IntervalMinutes: 10, Rounds: 3}, nil
+		return domain.SMEGitIssueSettings{Channel: "log", InitialWaitMinutes: 10, IntervalMinutes: 10, Rounds: 3, Priorities: []string{"P0"}}, nil
 	}
 	if err != nil {
 		return s, fmt.Errorf("read SME Git issue settings: %w", err)
@@ -504,14 +504,16 @@ func (r *smeGitIssueAlertRepository) GetSettings(ctx context.Context) (domain.SM
 // saves cannot both pass); otherwise it returns the stored row and stale true.
 func (r *smeGitIssueAlertRepository) UpdateSettings(ctx context.Context, actor string, in domain.SMEGitIssueSettings, expected *time.Time) (domain.SMEGitIssueSettings, bool, error) {
 	s, err := scanSMESettings(r.db.QueryRow(ctx, `
-		INSERT INTO sme_git_issue_setting (id, enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_by)
-		VALUES (1, $1, $2, $3, $4, $5, $6)
+		INSERT INTO sme_git_issue_setting (id, enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_by, priorities)
+		VALUES (1, $1, $2, $3, $4, $5, $6, COALESCE($8::text[], '{P0}'))
 		ON CONFLICT (id) DO UPDATE SET enabled = EXCLUDED.enabled, channel = EXCLUDED.channel,
 		       initial_wait_minutes = EXCLUDED.initial_wait_minutes, interval_minutes = EXCLUDED.interval_minutes,
-		       rounds = EXCLUDED.rounds, updated_by = EXCLUDED.updated_by, updated_on = NOW()
+		       rounds = EXCLUDED.rounds, updated_by = EXCLUDED.updated_by, updated_on = NOW(),
+		       -- No priorities sent (nil) keeps the stored ones.
+		       priorities = COALESCE($8::text[], sme_git_issue_setting.priorities)
 		 WHERE $7::timestamptz IS NULL OR sme_git_issue_setting.updated_on = $7::timestamptz
 		RETURNING `+smeSettingsColumns,
-		in.Enabled, in.Channel, in.InitialWaitMinutes, in.IntervalMinutes, in.Rounds, actor, expected))
+		in.Enabled, in.Channel, in.InitialWaitMinutes, in.IntervalMinutes, in.Rounds, actor, expected, in.Priorities))
 	if errors.Is(err, pgx.ErrNoRows) && expected != nil {
 		current, gerr := r.GetSettings(ctx)
 		if gerr != nil {

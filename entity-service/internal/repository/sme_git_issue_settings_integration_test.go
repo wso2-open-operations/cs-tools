@@ -23,6 +23,7 @@ package repository
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func TestSMEGitIssueSettings_StaleSaveRefused(t *testing.T) {
 	// Kept to put the row back exactly, updated_on included.
 	var saved []any
 	if had {
-		rows, err := pool.Query(ctx, `SELECT enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_by, updated_on FROM sme_git_issue_setting WHERE id = 1`)
+		rows, err := pool.Query(ctx, `SELECT enabled, channel, initial_wait_minutes, interval_minutes, rounds, updated_by, updated_on, priorities FROM sme_git_issue_setting WHERE id = 1`)
 		if err != nil {
 			t.Fatalf("save settings: %v", err)
 		}
@@ -56,11 +57,32 @@ func TestSMEGitIssueSettings_StaleSaveRefused(t *testing.T) {
 			return
 		}
 		mustExec(t, pool, `UPDATE sme_git_issue_setting SET enabled = $1, channel = $2, initial_wait_minutes = $3,
-			interval_minutes = $4, rounds = $5, updated_by = $6, updated_on = $7 WHERE id = 1`, saved...)
+			interval_minutes = $4, rounds = $5, updated_by = $6, updated_on = $7, priorities = $8 WHERE id = 1`, saved...)
 	})
 
 	repo := NewSMEGitIssueAlertRepository(pool)
 	in := domain.SMEGitIssueSettings{Enabled: false, Channel: "log", InitialWaitMinutes: 11, IntervalMinutes: 12, Rounds: 2}
+
+	// Scenario (priorities, migration 0323): a save that sends them stores
+	// them; one that leaves them out (nil) keeps what is stored; the column
+	// itself refuses a list without P0 or with anything but P0 to P3.
+	in.Priorities = []string{"P0", "P2"}
+	withP2, _, err := repo.UpdateSettings(ctx, "fixture@example.com", in, nil)
+	if err != nil || !reflect.DeepEqual(withP2.Priorities, []string{"P0", "P2"}) {
+		t.Fatalf("save with priorities = %+v, %v", withP2.Priorities, err)
+	}
+	in.Priorities = nil
+	kept, _, err := repo.UpdateSettings(ctx, "fixture@example.com", in, nil)
+	if err != nil || !reflect.DeepEqual(kept.Priorities, []string{"P0", "P2"}) {
+		t.Fatalf("save without priorities = %+v, %v; want the stored P0, P2 kept", kept.Priorities, err)
+	}
+	for _, bad := range [][]string{{"P2"}, {"P0", "P4"}} {
+		in.Priorities = bad
+		if _, _, err := repo.UpdateSettings(ctx, "fixture@example.com", in, nil); err == nil {
+			t.Fatalf("priorities %v were stored; the column must refuse them", bad)
+		}
+	}
+	in.Priorities = nil
 
 	// Scenario: a save with no expected time always writes (the first save).
 	first, stale, err := repo.UpdateSettings(ctx, "fixture@example.com", in, nil)

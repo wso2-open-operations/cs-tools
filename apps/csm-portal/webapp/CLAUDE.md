@@ -469,7 +469,11 @@ are kept apart from team members everywhere else, so:
 - A lead is called for the whole team: "Make lead" and "Also make them a lead" send `products: []`.
   There is no per-product scope in the UI any more; the endpoint still takes one.
 - **Alert Settings > SME** (`SmeGitIssueAlertsPanel.tsx`) holds only the settings: on/off, channel,
-  first wait and interval. There are always three levels, so `rounds` is neither shown nor sent.
+  first wait and interval, and which priorities call. There are always three levels, so `rounds` is
+  neither shown nor sent. P0 always calls (shown fixed); P1, P2 and P3 are switches, off by default,
+  saved as `priorities` (always with P0, `smePriorities`), and called like P0. The note names the
+  priorities still off (`offPrioritiesText`). An entity service that sends no `priorities` reads as
+  P0 only.
 
 ## Data fetching
 

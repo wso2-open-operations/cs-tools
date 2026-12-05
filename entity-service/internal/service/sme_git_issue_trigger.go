@@ -65,57 +65,66 @@ func (t *smeGitIssueTrigger) HandleWebhook(ctx context.Context, d Delivery) (Out
 	queueErr := t.trigger(ctx, d)
 	out, err := t.GithubSyncService.HandleWebhook(ctx, d)
 	if queueErr != nil {
-		// The issue sync has run; the P0 issue's calls were not queued. The
+		// The issue sync has run; the issue's calls were not queued. The
 		// delivery fails, so it shows as failed on GitHub and can be
 		// redelivered: a redelivery queues the calls again, and the sync
 		// answers it as already applied.
-		return Outcome{}, fmt.Errorf("sme git issue: the P0 issue's calls were not queued: %w", queueErr)
+		return Outcome{}, fmt.Errorf("sme git issue: the issue's calls were not queued: %w", queueErr)
 	}
 	return out, err
 }
 
-// isP0Label is a label that names priority P0 ("Priority/Immediate(P0)").
-func isP0Label(name string) bool {
+// labelPriority is the priority a label names ("Priority/Immediate(P0)",
+// "p2"), P0 to P3; ok is false for any other label.
+func labelPriority(name string) (string, bool) {
 	p, ok := normalizeGitIssuePriority(name)
-	return ok && p == "P0"
+	return p, ok && p != ""
 }
 
-// startsCalls: an issues delivery that opens an open issue carrying a P0
-// label, or adds a P0 label to one. Any other label added to an issue that
-// already has P0 starts nothing.
-func startsCalls(d Delivery) bool {
+// startsCalls returns the priority of an issues delivery that opens an open
+// issue carrying a priority label (the highest when there are several), or
+// adds one to it; ok is false for every other delivery, including any other
+// label added to an issue that already has a priority. Every priority P0 to
+// P3 is queued: csm-notification-service calls only those switched on in
+// Settings (P0 always), so a P2 seen while P2 is off stops nothing later.
+func startsCalls(d Delivery) (string, bool) {
 	p := d.Payload
 	if d.Event != "issues" || strings.EqualFold(p.Issue.State, "closed") || p.Issue.Number <= 0 {
-		return false
+		return "", false
 	}
 	switch p.Action {
 	case "opened":
+		best := ""
 		for _, l := range p.Issue.Labels {
-			if isP0Label(l.Name) {
-				return true
+			if prio, ok := labelPriority(l.Name); ok && (best == "" || prio < best) {
+				best = prio // "P0" < "P1" < "P2" < "P3": the highest priority
 			}
 		}
+		return best, best != ""
 	case "labeled":
-		return p.Label != nil && isP0Label(p.Label.Name)
+		if p.Label != nil {
+			return labelPriority(p.Label.Name)
+		}
 	}
-	return false
+	return "", false
 }
 
 // trigger queues and publishes the event. A failure to queue is returned, and
 // HandleWebhook fails the delivery once the issue sync has run; a failure to
 // publish is not (the queued event is retried by the drainer).
 func (t *smeGitIssueTrigger) trigger(ctx context.Context, d Delivery) error {
-	if !startsCalls(d) {
+	priority, ok := startsCalls(d)
+	if !ok {
 		return nil
 	}
 	p := d.Payload
 	repo := p.Repository.Owner.Login + "/" + p.Repository.Name
-	attrs := []any{"delivery", d.ID, "repository", repo, "issue", p.Issue.Number}
+	attrs := []any{"delivery", d.ID, "repository", repo, "issue", p.Issue.Number, "priority", priority}
 	openedOn := t.now().UTC().Format(time.RFC3339)
 	id, owned, err := t.repo.QueueObservedGitIssue(ctx, repository.ObservedGitIssue{Repository: repo, Number: p.Issue.Number},
 		func(l repository.LinkedGitIssue) (json.RawMessage, error) {
 			ev := events.CaseGitHubIssueOpenedPayload{
-				Repository: repo, IssueNumber: p.Issue.Number, IssueURL: p.Issue.HTMLURL, Priority: "P0",
+				Repository: repo, IssueNumber: p.Issue.Number, IssueURL: p.Issue.HTMLURL, Priority: priority,
 				OpenedBy: "github:" + p.Issue.User.Login, OpenedOn: openedOn,
 			}
 			if g := l.Record; g != nil {
@@ -126,12 +135,12 @@ func (t *smeGitIssueTrigger) trigger(ctx context.Context, d Delivery) error {
 		})
 	switch {
 	case err != nil:
-		slog.ErrorContext(ctx, "sme git issue: could not queue the P0 issue's calls", append(attrs, "err", err)...)
+		slog.ErrorContext(ctx, "sme git issue: could not queue the issue's calls", append(attrs, "err", err)...)
 		return err
 	case !owned:
-		// A P0 issue in a repository no SME team owns: nobody to call.
+		// An issue in a repository no SME team owns: nobody to call.
 	default:
-		slog.InfoContext(ctx, "sme git issue: P0 issue seen on GitHub; calls queued", attrs...)
+		slog.InfoContext(ctx, "sme git issue: priority issue seen on GitHub; calls queued", attrs...)
 		publishGitIssueEvent(ctx, t.outbox, t.publisher, id, attrs...)
 	}
 	return nil

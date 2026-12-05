@@ -45,6 +45,31 @@ export interface SmeGitIssueTeam {
 
 export type SmeGitIssueChannel = "call" | "both" | "log";
 
+/** A Git issue priority that can call the SME roster. */
+export type SmeGitIssuePriority = "P0" | "P1" | "P2" | "P3";
+
+/** The priorities P0 can be joined by, with their GitHub label names. */
+export const OPTIONAL_SME_PRIORITIES: { value: SmeGitIssuePriority; label: string }[] = [
+  { value: "P1", label: "High" },
+  { value: "P2", label: "Medium" },
+  { value: "P3", label: "Low" },
+];
+
+/** The priorities that call, in order and each once, P0 always among them. */
+export function smePriorities(on: readonly string[] | undefined): SmeGitIssuePriority[] {
+  const set = new Set((on ?? []).map((p) => p.trim().toUpperCase()));
+  return (["P0", "P1", "P2", "P3"] as const).filter((p) => p === "P0" || set.has(p));
+}
+
+/** "P1, P2 and P3 call nobody", "P3 calls nobody", or "" when every priority calls. */
+export function offPrioritiesText(on: readonly string[] | undefined): string {
+  const calling = new Set(smePriorities(on));
+  const off = OPTIONAL_SME_PRIORITIES.map((o) => o.value).filter((p) => !calling.has(p));
+  if (off.length === 0) return "";
+  const names = off.length === 1 ? off[0] : `${off.slice(0, -1).join(", ")} and ${off[off.length - 1]}`;
+  return `${names} ${off.length === 1 ? "calls" : "call"} nobody`;
+}
+
 export interface SmeGitIssueSettings {
   enabled: boolean;
   channel: SmeGitIssueChannel;
@@ -52,6 +77,11 @@ export interface SmeGitIssueSettings {
   intervalMinutes: number;
   /** Always 3 (L1-L3); the entity service ignores a sent value. */
   rounds: number;
+  /**
+   * The Git issue priorities that call: P0 always, P1-P3 when switched on.
+   * Absent from an older entity service, which calls P0 only.
+   */
+  priorities?: SmeGitIssuePriority[];
   updatedOn?: string;
   updatedBy?: string;
 }

@@ -19,11 +19,19 @@
 import { useId, useState, type ChangeEvent, type JSX } from "react";
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useGetSmeGitIssueAlerts, usePutSmeSettings, type SmeSettingsChange } from "../api/useSmeGitIssueAlerts";
-import { levelTimes, type SmeGitIssueChannel, type SmeGitIssueSettings } from "../utils/smeGitIssueAlerts";
+import {
+  levelTimes,
+  offPrioritiesText,
+  OPTIONAL_SME_PRIORITIES,
+  smePriorities,
+  type SmeGitIssueChannel,
+  type SmeGitIssuePriority,
+  type SmeGitIssueSettings,
+} from "../utils/smeGitIssueAlerts";
 import ScheduleSkeleton from "./ScheduleSkeleton";
 
-/** The four editable settings; the saved row's audit fields and the fixed `rounds` are not part of a draft. */
-type SettingsDraft = Pick<SmeGitIssueSettings, "enabled" | "channel" | "initialWaitMinutes" | "intervalMinutes">;
+/** The editable settings; the saved row's audit fields and the fixed `rounds` are not part of a draft. */
+type SettingsDraft = Pick<SmeGitIssueSettings, "enabled" | "channel" | "initialWaitMinutes" | "intervalMinutes" | "priorities">;
 
 /**
  * Unsaved Settings edits. `base` is the saved `updatedOn` the edits started
@@ -41,7 +49,8 @@ function sameDraft(a: SettingsDraft, b: SettingsDraft): boolean {
     a.enabled === b.enabled &&
     a.channel === b.channel &&
     a.initialWaitMinutes === b.initialWaitMinutes &&
-    a.intervalMinutes === b.intervalMinutes
+    a.intervalMinutes === b.intervalMinutes &&
+    smePriorities(a.priorities).join() === smePriorities(b.priorities).join()
   );
 }
 
@@ -90,8 +99,8 @@ export function useSmeSettingsState(enabled = true): SmeSettingsState {
  * issue is opened in an SME team's repository, from a case or directly on
  * GitHub. Who is called comes from each team's SME roster (L1-L3, the Roster
  * tab) and its leads; the teams and their people are kept on the Rota Access
- * tab. Only P0 calls, the three levels, and what stops the calls are fixed
- * rules, not settings. The entity service decides who may change what.
+ * tab. P0 always calls and P1-P3 only when switched on here; the three
+ * levels and what stops the calls are fixed rules, not settings. The entity service decides who may change what.
  */
 export default function SmeGitIssueAlertsPanel({
   settingsState,
@@ -177,6 +186,10 @@ function SmeSettings({
     if (put.error && !conflict) put.reset();
     onEdit({ values: { ...draft, ...patch }, base: basedOn });
   };
+  const priorities = smePriorities(draft.priorities);
+  const offText = offPrioritiesText(priorities);
+  const togglePriority = (p: SmeGitIssuePriority, on: boolean) =>
+    change({ priorities: smePriorities(on ? [...priorities, p] : priorities.filter((x) => x !== p)) });
   const num = (k: "initialWaitMinutes" | "intervalMinutes") => (e: ChangeEvent<HTMLInputElement>) =>
     change({ [k]: e.target.value === "" ? Number.NaN : Number(e.target.value) });
   // The draft and the conflict stay until the refreshed row has arrived.
@@ -193,15 +206,30 @@ function SmeSettings({
       ) : null}
       <div className="sme-row">
         <div className="sme-k">
-          Which Git issues call<small>Fixed rule</small>
+          Which Git issues call<small>P0 always; the others when switched on</small>
         </div>
         <div>
           <div>
             <b>P0</b> Immediate → call the team&apos;s SME roster <span className="sme-lock">Fixed</span>
           </div>
+          <div className="sme-prios" role="group" aria-label="Also call for">
+            Also call for:
+            {OPTIONAL_SME_PRIORITIES.map((o) => (
+              <label key={o.value}>
+                <input
+                  type="checkbox"
+                  disabled={!canEdit || saving}
+                  checked={priorities.includes(o.value)}
+                  onChange={(e) => togglePriority(o.value, e.target.checked)}
+                />{" "}
+                {o.value} {o.label}
+              </label>
+            ))}
+          </div>
           <div className="cp-note">
-            Filed from a case, or opened on GitHub with the P0 label (or given it later) in the team&apos;s repository. P1, P2
-            and P3 call nobody; an issue filed from a case is still recorded on the case.
+            Filed from a case, or opened on GitHub with its priority label (or given it later) in the team&apos;s repository.
+            A priority switched on is called like P0: same timing, roster and stop rule.{" "}
+            {offText ? `${offText}; an issue filed from a case is still recorded on the case.` : "An issue filed from a case is always recorded on the case."}
           </div>
         </div>
       </div>
@@ -289,7 +317,7 @@ function SmeSettings({
         </div>
       </div>
       <div className="sme-row">
-        <div className="sme-k">Calls for P0 Git issues</div>
+        <div className="sme-k">Calls for Git issues</div>
         <div className="sme-radios">
           <label>
             <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On
@@ -335,6 +363,7 @@ function SmeSettings({
                 channel: draft.channel,
                 initialWaitMinutes: draft.initialWaitMinutes,
                 intervalMinutes: draft.intervalMinutes,
+                priorities,
                 ...(basedOn ? { expectedUpdatedOn: basedOn } : {}),
               })
             }

@@ -723,7 +723,10 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
 - **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
   `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
   `interval_minutes` (1-30, default 10), `rounds` (always 3: the roster's L1,
-  L2, L3; a value sent is ignored). Kept out of
+  L2, L3; a value sent is ignored), `priorities` (0323, default `{P0}`: the Git
+  issue priorities that call; P0 always, P1-P3 when switched on on the Alert
+  Settings SME tab, with the same timing, roster and stop rule; a save without
+  it keeps the stored set). Kept out of
   `paging_ladder_value` on purpose: csm-notification-service decodes those
   values strictly, and an unknown key there would make it refuse every saved
   setting. That P0 is the only priority that calls, and what stops the calls,
@@ -752,12 +755,13 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   tries it at once, until it is published or parked after 10 tries (about two
   hours, past which the call would come too late). Without the operations topic
   nothing is queued. The consumer drops a repeat, so publishing twice is safe.
-  csm-notification-service reads the GET above and calls the leads for a
-  P0 (its `flows/sme.flow.yaml`).
-- **P0 issues seen on GitHub.** A P0 issue also calls when it was not filed
+  csm-notification-service reads the GET above and calls for a P0, or for a
+  P1-P3 switched on in the settings (its `flows/sme.flow.yaml` and `priorityOn`).
+- **Issues seen on GitHub.** An issue also calls when it was not filed
   from a case: the GitHub webhook (`operations/csm-webhooks/github` ->
-  `POST /github/deliveries`) shows an issue opened with a P0 label
-  (`Priority/Immediate(P0)`), or given one later, in a repository an SME team
+  `POST /github/deliveries`) shows an issue opened with a priority label
+  (`Priority/Immediate(P0)` to `Priority/Low(P3)`; the highest of several), or
+  given one later, in a repository an SME team
   owns, and the same event is queued, carrying the case if the portal recorded
   the issue and none otherwise (`caseId` empty, `openedBy` `github:<login>`,
   keyed by `md5("github-issue:<repo>#<n>")`). The calls are timed from when the

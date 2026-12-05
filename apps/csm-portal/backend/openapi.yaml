@@ -16329,6 +16329,12 @@ paths:
                 initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
                 intervalMinutes: {type: integer, minimum: 1, maximum: 30}
                 rounds: {type: integer, minimum: 1, maximum: 10}
+                priorities:
+                  type: array
+                  items: {type: string, enum: [P0, P1, P2, P3]}
+                  description: >
+                    The Git issue priorities that call the SME roster: P0 always, P1-P3 when listed.
+                    Absent keeps the stored ones. Passed through to the entity service.
                 expectedUpdatedOn:
                   type: string
                   format: date-time
