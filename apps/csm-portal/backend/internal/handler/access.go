@@ -356,7 +356,7 @@ const (
 	// customer-reply split): IncidentHandler.CreateIncidentComment instead
 	// refuses a product_team-only caller (one without full PermWrite)
 	// on a project whose subscription type is named in
-	// CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES -- see
+	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES -- see
 	// IncidentHandler.restrictedProjectTypes' own doc comment.
 	PermCreateIncidentComment
 )
@@ -439,7 +439,7 @@ type AccessConfig struct {
 	// (see each permission's own doc comment) -- viewing incidents specifically
 	// (not the rest of the Operations area) and commenting on them, except on a
 	// project whose subscription type is named in
-	// CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES. Like
+	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES. Like
 	// worknote_creator/comment_updater, an unset variable is a normal,
 	// supported state, not a lockout: this role only ADDS access cs_engineer/
 	// admin already have.

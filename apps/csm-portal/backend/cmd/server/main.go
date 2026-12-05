@@ -1373,7 +1373,7 @@ func loadAnnouncementExcludedProjectKeys() []string {
 // loadProductTeamRestrictedProjectTypes resolves the product_team
 // role's opt-in write restriction:
 //
-//	CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES  A comma-separated list of
+//	PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES  A comma-separated list of
 //	                                             project subscriptionType
 //	                                             values (entity-service's
 //	                                             IncidentProjectRef.SubscriptionType,
@@ -1393,7 +1393,7 @@ func loadAnnouncementExcludedProjectKeys() []string {
 // product decision, not something to hardcode. Unset or empty means nobody is
 // restricted — the opt-in default, not a lockout.
 func loadProductTeamRestrictedProjectTypes() []string {
-	types := splitComma(os.Getenv("CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES"))
+	types := splitComma(os.Getenv("PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES"))
 	slog.Info("resolved product_team restricted-project-type list", "count", len(types))
 	return types
 }

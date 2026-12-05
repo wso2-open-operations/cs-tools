@@ -18,7 +18,7 @@ info:
     | `escalate` | `POST /cases/{id}/escalations` | cs_engineer, escalator, admin (de-escalating also requires being one of the case's ABT team leads) |
     | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content` | attachment-downloader, cs-engineer, admin |
     | `create_work_note` | `POST /cases/{id}/comments` with `type=work_note` (internal note) — and nothing else | worknote-creator, cs-engineer, admin |
-    | `create_incident_comment` | `POST /incidents/{id}/comments` — a product-team-only caller is refused on a project whose subscription type is named in `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` | product-team, cs-engineer, admin |
+    | `create_incident_comment` | `POST /incidents/{id}/comments` — a product-team-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | product-team, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
     | `write` | every other `POST`/`PATCH`/`DELETE`, including change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
     | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
@@ -30121,7 +30121,7 @@ components:
                 project type name; known values include
                 managed_cloud_subscription, and an unrecognized type passes
                 through as its derived string. Null when the project has no
-                type. The value CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES is
+                type. The value PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES is
                 matched against; null is never restricted.
         contactType:
           description: >-

@@ -374,7 +374,7 @@ narrower role for the same people.
   h.access.Permits(PermWrite, user.Roles)` (the same shape `CreateCaseComment`'s own worknote-only
   branch uses) and, only when `!hasFullWrite`, parses `project.subscriptionType` out of the
   `GetIncident` response it already fetched for the existence check and refuses (403) when that
-  value is in `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` (comma-separated `subscriptionType`
+  value is in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` (comma-separated `subscriptionType`
   values -- entity-service's `IncidentProjectRef.SubscriptionType`, itself derived from
   `project_type.name`; see that repo's own `CLAUDE.md` for the mapping -- loaded by
   `loadProductTeamRestrictedProjectTypes` in `main.go`, same shape/no-committed-default posture as
@@ -382,7 +382,7 @@ narrower role for the same people.
   restricted, whatever this list contains. Unset/empty means nobody is restricted — the opt-in
   default, not a lockout. **The real-world value this is configured with today is
   `managed_cloud_subscription`** (Managed Cloud Subscription projects) — not hardcoded anywhere in
-  this codebase, purely a deployment's own `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` value, same
+  this codebase, purely a deployment's own `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` value, same
   as every other project named here is config-driven, never code-driven. This is why
   `IncidentView`/`project.subscriptionType` had to be added to entity-service's own response first
   (see that repo's own `CLAUDE.md`). An incident with no linked project, or one whose project
