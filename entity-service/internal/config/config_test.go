@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"log/slog"
 	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,9 +30,8 @@ import (
 // test only needs to override the field(s) under test.
 func baseValidConfig() Config {
 	return Config{
-		DataSource:    DataSourcePostgres,
-		SLADataSource: SLADataSourcePostgres,
-		UsageReadMode: UsageReadModePostgres,
+		DataSource:    dataSourcePostgres,
+		SLADataSource: dataSourcePostgres,
 		DBUser:        "user",
 		DBPassword:    "password",
 		DBName:        "db",
@@ -160,84 +158,6 @@ func TestConfig_SalesEntityConfigured(t *testing.T) {
 	}
 }
 
-func TestConfig_Validate_InvalidDataSource(t *testing.T) {
-	c := baseValidConfig()
-	c.DataSource = DataSource("not-a-real-source")
-	if err := c.Validate(); err == nil {
-		t.Error("Validate() = nil, want an error for an invalid DATA_SOURCE")
-	}
-}
-
-// baseValidPostgresServiceNowDualWriteConfig returns a minimally valid Config
-// for DATA_SOURCE=postgres-servicenow-dual-write: both a full database (reads
-// and writes are always Postgres-authoritative in this mode) AND full
-// ServiceNow integration service credentials (the best-effort mirror write
-// goes there) are required.
-func baseValidPostgresServiceNowDualWriteConfig() Config {
-	c := baseValidConfig()
-	c.DataSource = DataSourcePostgresServiceNowDualWrite
-	c.ServiceNowIntegrationServiceBaseURL = "https://example.com"
-	c.ServiceNowIntegrationServiceTokenURL = "https://example.com/token"
-	c.ServiceNowIntegrationServiceClientID = "client-id"
-	c.ServiceNowIntegrationServiceClientSecret = "client-secret"
-	return c
-}
-
-func TestConfig_Validate_PostgresServiceNowDualWriteIsValid(t *testing.T) {
-	c := baseValidPostgresServiceNowDualWriteConfig()
-	if err := c.Validate(); err != nil {
-		t.Fatalf("unexpected error for a fully configured postgres-servicenow-dual-write source: %v", err)
-	}
-}
-
-// TestConfig_Validate_PostgresServiceNowDualWriteRequiresDBFields guards the
-// "Postgres is authoritative" half of the new mode: unlike plain
-// DATA_SOURCE=servicenow, the DB cannot be dropped here.
-func TestConfig_Validate_PostgresServiceNowDualWriteRequiresDBFields(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(c *Config)
-	}{
-		{"missing DBUser", func(c *Config) { c.DBUser = "" }},
-		{"missing DBPassword", func(c *Config) { c.DBPassword = "" }},
-		{"missing DBName", func(c *Config) { c.DBName = "" }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := baseValidPostgresServiceNowDualWriteConfig()
-			tt.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Errorf("Validate() = nil, want an error when %s", tt.name)
-			}
-		})
-	}
-}
-
-// TestConfig_Validate_PostgresServiceNowDualWriteRequiresIntegrationServiceFields
-// guards the "ServiceNow mirror write" half: unlike plain
-// DATA_SOURCE=postgres, the SN integration service credentials cannot be
-// dropped here — Dispatch has nowhere to send the mirror write without them.
-func TestConfig_Validate_PostgresServiceNowDualWriteRequiresIntegrationServiceFields(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(c *Config)
-	}{
-		{"missing base URL", func(c *Config) { c.ServiceNowIntegrationServiceBaseURL = "" }},
-		{"missing token URL", func(c *Config) { c.ServiceNowIntegrationServiceTokenURL = "" }},
-		{"missing client ID", func(c *Config) { c.ServiceNowIntegrationServiceClientID = "" }},
-		{"missing client secret", func(c *Config) { c.ServiceNowIntegrationServiceClientSecret = "" }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := baseValidPostgresServiceNowDualWriteConfig()
-			tt.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Errorf("Validate() = nil, want an error when %s", tt.name)
-			}
-		})
-	}
-}
-
 func TestConfig_Validate_RequiresDBFields(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -256,110 +176,6 @@ func TestConfig_Validate_RequiresDBFields(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestConfig_Validate_ServiceNowDoesNotRequireDBFields(t *testing.T) {
-	c := baseValidServiceNowConfig()
-	if err := c.Validate(); err != nil {
-		t.Fatalf("Validate() = %v, want nil when DATA_SOURCE=servicenow has no DB credentials", err)
-	}
-}
-
-func TestConfig_Validate_ServiceNowRequiresIntegrationServiceFields(t *testing.T) {
-	base := func() Config {
-		c := baseValidConfig()
-		c.DataSource = DataSourceServiceNow
-		c.ServiceNowIntegrationServiceBaseURL = "https://example.com"
-		c.ServiceNowIntegrationServiceTokenURL = "https://example.com/token"
-		c.ServiceNowIntegrationServiceClientID = "client-id"
-		c.ServiceNowIntegrationServiceClientSecret = "client-secret"
-		return c
-	}
-
-	valid := base()
-	if err := valid.Validate(); err != nil {
-		t.Fatalf("unexpected error for a fully configured servicenow source: %v", err)
-	}
-
-	tests := []struct {
-		name   string
-		mutate func(c *Config)
-	}{
-		{"missing base URL", func(c *Config) { c.ServiceNowIntegrationServiceBaseURL = "" }},
-		{"missing token URL", func(c *Config) { c.ServiceNowIntegrationServiceTokenURL = "" }},
-		{"missing client ID", func(c *Config) { c.ServiceNowIntegrationServiceClientID = "" }},
-		{"missing client secret", func(c *Config) { c.ServiceNowIntegrationServiceClientSecret = "" }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := base()
-			tt.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Errorf("Validate() = nil, want an error when %s", tt.name)
-			}
-		})
-	}
-}
-
-func TestConfig_Validate_SLADataSource(t *testing.T) {
-	t.Run("invalid value is rejected", func(t *testing.T) {
-		c := baseValidConfig()
-		c.SLADataSource = SLADataSource("bogus")
-		if err := c.Validate(); err == nil {
-			t.Error("Validate() = nil, want an error for an invalid SLA_DATA_SOURCE")
-		}
-	})
-
-	// SLADataSource is independent of DataSource: a plain DATA_SOURCE=postgres
-	// deployment must still be able to require servicenow for SLA reads
-	// specifically, and must then require the same ServiceNow integration
-	// service credentials DATA_SOURCE=servicenow itself requires.
-	t.Run("servicenow requires integration service credentials even under DATA_SOURCE=postgres", func(t *testing.T) {
-		base := func() Config {
-			c := baseValidConfig()
-			c.SLADataSource = SLADataSourceServiceNow
-			c.ServiceNowIntegrationServiceBaseURL = "https://example.com"
-			c.ServiceNowIntegrationServiceTokenURL = "https://example.com/token"
-			c.ServiceNowIntegrationServiceClientID = "client-id"
-			c.ServiceNowIntegrationServiceClientSecret = "client-secret"
-			return c
-		}
-
-		valid := base()
-		if err := valid.Validate(); err != nil {
-			t.Fatalf("unexpected error for DATA_SOURCE=postgres + SLA_DATA_SOURCE=servicenow, fully configured: %v", err)
-		}
-		if valid.DataSource != DataSourcePostgres {
-			t.Fatalf("test setup error: expected DataSource to stay postgres, got %q", valid.DataSource)
-		}
-
-		tests := []struct {
-			name   string
-			mutate func(c *Config)
-		}{
-			{"missing base URL", func(c *Config) { c.ServiceNowIntegrationServiceBaseURL = "" }},
-			{"missing token URL", func(c *Config) { c.ServiceNowIntegrationServiceTokenURL = "" }},
-			{"missing client ID", func(c *Config) { c.ServiceNowIntegrationServiceClientID = "" }},
-			{"missing client secret", func(c *Config) { c.ServiceNowIntegrationServiceClientSecret = "" }},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				c := base()
-				tt.mutate(&c)
-				if err := c.Validate(); err == nil {
-					t.Errorf("Validate() = nil, want an error when %s", tt.name)
-				}
-			})
-		}
-	})
-
-	t.Run("postgres needs no ServiceNow credentials", func(t *testing.T) {
-		c := baseValidConfig()
-		c.SLADataSource = SLADataSourcePostgres
-		if err := c.Validate(); err != nil {
-			t.Errorf("unexpected error for SLA_DATA_SOURCE=postgres with no ServiceNow credentials: %v", err)
-		}
-	})
 }
 
 func TestConfig_Validate_RejectsPortsThatResolveToTheSameNumber(t *testing.T) {
@@ -388,102 +204,6 @@ func TestConfig_Validate_RejectsUnbindablePort(t *testing.T) {
 	}
 }
 
-// baseValidServiceNowConfig returns a minimally valid servicenow-backed
-// Config with NO database configured — the DB-less deployment shape this
-// service must keep supporting.
-func baseValidServiceNowConfig() Config {
-	return Config{
-		DataSource:                               DataSourceServiceNow,
-		SLADataSource:                            SLADataSourcePostgres,
-		UsageReadMode:                            UsageReadModePostgres,
-		ServiceNowIntegrationServiceBaseURL:      "https://example.com",
-		ServiceNowIntegrationServiceTokenURL:     "https://example.com/token",
-		ServiceNowIntegrationServiceClientID:     "client-id",
-		ServiceNowIntegrationServiceClientSecret: "client-secret",
-		// Both ports carry their real defaults, same reasoning as
-		// baseValidConfig above — Validate rejects the two being equal,
-		// which a zero-value Config would be.
-		ServerPort: "8080",
-		HealthPort: "8081",
-		// Token validation is always on regardless of DataSource — see
-		// baseValidConfig's own comment.
-		AuthIssuer:             "https://api.asgardeo.io/t/x/oauth2/token",
-		AuthJWKSURL:            "https://api.asgardeo.io/t/x/oauth2/jwks",
-		AuthUserTokenAudiences: []string{"spa"},
-		ServerReadTimeout:      DefaultServerReadTimeout,
-		ServerWriteTimeout:     DefaultServerWriteTimeout,
-		RequestTimeout:         DefaultRequestTimeout,
-		UpstreamClientTimeout:  DefaultUpstreamClientTimeout,
-	}
-}
-
-// TestConfig_Validate_ServiceNowDatabaseIsOptional is the regression guard for
-// the crash-loop this branch exists to prevent: requiring DB_USER/DB_PASSWORD/
-// DB_NAME in every mode would fail startup for existing DB-less
-// DATA_SOURCE=servicenow deployments, which serve every entity endpoint from
-// the SN integration service and never touch Postgres.
-func TestConfig_Validate_ServiceNowDatabaseIsOptional(t *testing.T) {
-	c := baseValidServiceNowConfig()
-	if err := c.Validate(); err != nil {
-		t.Fatalf("Validate() = %v, want nil for servicenow with no database configured", err)
-	}
-	if c.HasDatabase() {
-		t.Error("HasDatabase() = true, want false when no DB variables are set")
-	}
-}
-
-// TestConfig_Validate_ServiceNowAcceptsAFullDatabase covers the other valid
-// servicenow shape — a database IS configured, so event_publish_failures and
-// sla-status stay available.
-func TestConfig_Validate_ServiceNowAcceptsAFullDatabase(t *testing.T) {
-	c := baseValidServiceNowConfig()
-	c.DBUser, c.DBPassword, c.DBName = "user", "password", "db"
-	if err := c.Validate(); err != nil {
-		t.Fatalf("Validate() = %v, want nil for servicenow with a full database config", err)
-	}
-	if !c.HasDatabase() {
-		t.Error("HasDatabase() = false, want true when all three DB variables are set")
-	}
-}
-
-// TestConfig_Validate_DatabaseAllOrNothing verifies a partial DB set is
-// rejected in BOTH modes. Without this, a typo in one variable would silently
-// disable the Postgres-only endpoints on a servicenow deployment rather than
-// failing loudly — the same reasoning as the Event Hub group.
-func TestConfig_Validate_DatabaseAllOrNothing(t *testing.T) {
-	tests := []struct {
-		name     string
-		user     string
-		password string
-		dbName   string
-		wantErr  bool
-	}{
-		{name: "none set", wantErr: false},
-		{name: "all three set", user: "u", password: "p", dbName: "d", wantErr: false},
-		{name: "only user", user: "u", wantErr: true},
-		{name: "only password", password: "p", wantErr: true},
-		{name: "only name", dbName: "d", wantErr: true},
-		{name: "user and password, missing name", user: "u", password: "p", wantErr: true},
-		{name: "user and name, missing password", user: "u", dbName: "d", wantErr: true},
-		{name: "password and name, missing user", password: "p", dbName: "d", wantErr: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := baseValidServiceNowConfig()
-			c.DBUser, c.DBPassword, c.DBName = tt.user, tt.password, tt.dbName
-
-			err := c.Validate()
-			if tt.wantErr && err == nil {
-				t.Error("Validate() = nil, want an error for a partial database configuration")
-			}
-			if !tt.wantErr && err != nil {
-				t.Errorf("Validate() = %v, want nil", err)
-			}
-		})
-	}
-}
-
 func TestConfig_Validate_RejectsHealthPortCollidingWithServerPort(t *testing.T) {
 	// The health listener is a separate server precisely so only its own
 	// routes are reachable at public visibility. Sharing a port would mean
@@ -495,16 +215,6 @@ func TestConfig_Validate_RejectsHealthPortCollidingWithServerPort(t *testing.T) 
 	c.HealthPort = c.ServerPort
 	if err := c.Validate(); err == nil {
 		t.Error("Validate() = nil, want an error when HEALTH_PORT equals SERVER_PORT")
-	}
-}
-
-// TestConfig_Validate_PostgresStillRequiresDatabase guards the other side:
-// making the DB optional for servicenow must not make it optional for
-// postgres, where every entity read and write depends on the pool.
-func TestConfig_Validate_PostgresStillRequiresDatabase(t *testing.T) {
-	c := Config{DataSource: DataSourcePostgres}
-	if err := c.Validate(); err == nil {
-		t.Error("Validate() = nil, want an error for postgres with no database configured")
 	}
 }
 
@@ -658,7 +368,6 @@ func TestLoad_CSMMigrationMembershipRegistrationEnabled(t *testing.T) {
 func TestConfig_HasPortalMembershipWrites(t *testing.T) {
 	complete := func() Config {
 		c := baseValidConfig()
-		c.DataSource = DataSourcePostgres
 		c.SalesEntityBaseURL = "https://example.invalid"
 		c.SalesEntityTokenURL = "https://example.invalid/oauth2/token"
 		c.SalesEntityClientID = "id"
@@ -669,16 +378,8 @@ func TestConfig_HasPortalMembershipWrites(t *testing.T) {
 	if c := complete(); !c.HasPortalMembershipWrites() {
 		t.Error("a complete configuration with the flag on must enable the writes")
 	}
-	// Dual-write serves memberships from Postgres too; ServiceNow gets them
-	// from Salesforce directly, so the writes run there as well.
-	dualWrite := complete()
-	dualWrite.DataSource = DataSourcePostgresServiceNowDualWrite
-	if !dualWrite.HasPortalMembershipWrites() {
-		t.Error("dual-write with the flag on must enable the writes")
-	}
 	for name, mod := range map[string]func(*Config){
 		"flag off":               func(c *Config) { c.CSMMigrationPortalWritesEnabled = false },
-		"servicenow data source": func(c *Config) { c.DataSource = DataSourceServiceNow },
 		"no sales entity base":   func(c *Config) { c.SalesEntityBaseURL = "" },
 		"no sales entity secret": func(c *Config) { c.SalesEntityClientSecret = "" },
 		"no sales entity at all": func(c *Config) {
@@ -750,22 +451,6 @@ func TestConfig_Validate_EscalationRecipientsMustBeEmailsIfSet(t *testing.T) {
 	}
 }
 
-// TestConfig_PostgresAuthoritative: the onboarding features run wherever
-// PostgreSQL is the system of record, and nowhere else.
-func TestConfig_PostgresAuthoritative(t *testing.T) {
-	for ds, want := range map[DataSource]bool{
-		DataSourcePostgres:                    true,
-		DataSourcePostgresServiceNowDualWrite: true,
-		DataSourceServiceNow:                  false,
-		"":                                    false,
-	} {
-		c := Config{DataSource: ds}
-		if got := c.PostgresAuthoritative(); got != want {
-			t.Errorf("DataSource %q: PostgresAuthoritative() = %v, want %v", ds, got, want)
-		}
-	}
-}
-
 // TestLoad_SalesforceIngestRetryInterval pins the one interval that can be
 // switched off: unset is the 5m default, an explicit zero disables the retry
 // job, and a typo or a negative value costs the override, not the default.
@@ -798,10 +483,6 @@ func TestConfig_Validate_CustomerEngagementFirefightingTypeID(t *testing.T) {
 	}
 	if !c.HasCustomerEngagementIngest() {
 		t.Error("HasCustomerEngagementIngest() = false on a Postgres config")
-	}
-	c.DataSource = DataSourceServiceNow
-	if c.HasCustomerEngagementIngest() {
-		t.Error("HasCustomerEngagementIngest() = true on a ServiceNow config")
 	}
 }
 
@@ -1191,25 +872,19 @@ func TestConfig_IncidentDefaultServiceID(t *testing.T) {
 	}
 }
 
-// TestConfig_CaseEscalationNoticesOn: on for postgres and dual-write alike
-// unless switched off; the ServiceNow data source never publishes.
+// TestConfig_CaseEscalationNoticesOn: on unless switched off.
 func TestConfig_CaseEscalationNoticesOn(t *testing.T) {
 	for _, tc := range []struct {
-		ds      DataSource
 		setting string
 		want    bool
 	}{
-		{DataSourcePostgres, "", true},
-		{DataSourcePostgresServiceNowDualWrite, "", true},
-		{DataSourcePostgresServiceNowDualWrite, "true", true},
-		{DataSourcePostgres, "false", false},
-		{DataSourcePostgresServiceNowDualWrite, "false", false},
-		{DataSourceServiceNow, "", false},
-		{DataSourceServiceNow, "true", false},
+		{"", true},
+		{"true", true},
+		{"false", false},
 	} {
-		c := Config{DataSource: tc.ds, CaseEscalationNotices: tc.setting}
+		c := Config{CaseEscalationNotices: tc.setting}
 		if got := c.CaseEscalationNoticesOn(); got != tc.want {
-			t.Errorf("DATA_SOURCE=%s CASE_ESCALATION_NOTICES_ENABLED=%q: got %v, want %v", tc.ds, tc.setting, got, tc.want)
+			t.Errorf("CASE_ESCALATION_NOTICES_ENABLED=%q: got %v, want %v", tc.setting, got, tc.want)
 		}
 	}
 }
@@ -1269,90 +944,6 @@ func TestConfig_Validate_GithubRepoTokens(t *testing.T) {
 		c.GithubRepoTokens = v
 		if err := c.Validate(); err == nil {
 			t.Errorf("%q: want a startup error", v)
-		}
-	}
-}
-
-func TestConfig_GithubServiceNowFirst(t *testing.T) {
-	c := baseValidConfig()
-	c.GithubSRServiceNowFirst = true
-	c.DataSource = DataSourcePostgres
-	if c.GithubServiceNowFirst() {
-		t.Error("on plain postgres: there is no ServiceNow to create in")
-	}
-	c.DataSource = DataSourcePostgresServiceNowDualWrite
-	if !c.GithubServiceNowFirst() {
-		t.Error("off under dual-write with GITHUB_SR_SERVICENOW_FIRST=true")
-	}
-	c.GithubSRServiceNowFirst = false
-	if c.GithubServiceNowFirst() {
-		t.Error("on without GITHUB_SR_SERVICENOW_FIRST")
-	}
-}
-
-func TestConfig_Validate_UsageReadMode(t *testing.T) {
-	for _, m := range []UsageReadMode{UsageReadModePostgres, UsageReadModeLegacy} {
-		c := baseValidConfig()
-		c.UsageReadMode = m
-		if err := c.Validate(); err != nil {
-			t.Errorf("Validate() with PRODUCT_CONSUMPTION_DATA_READ_MODE=%q: %v", m, err)
-		}
-	}
-	for _, bad := range []UsageReadMode{"bogus", "Legacy", ""} {
-		c := baseValidConfig()
-		c.UsageReadMode = bad
-		err := c.Validate()
-		if err == nil || !strings.Contains(err.Error(), "PRODUCT_CONSUMPTION_DATA_READ_MODE") {
-			t.Errorf("Validate() with PRODUCT_CONSUMPTION_DATA_READ_MODE=%q = %v, want a PRODUCT_CONSUMPTION_DATA_READ_MODE error", bad, err)
-		}
-	}
-}
-
-func TestLoad_UsageReadMode(t *testing.T) {
-	cases := []struct {
-		name  string
-		set   bool
-		value string
-		want  UsageReadMode
-	}{
-		{"unset defaults to postgres", false, "", UsageReadModePostgres},
-		{"empty defaults to postgres", true, "", UsageReadModePostgres},
-		{"postgres", true, "postgres", UsageReadModePostgres},
-		{"legacy", true, "legacy", UsageReadModeLegacy},
-		{"invalid is carried through for Validate to reject", true, "bogus", UsageReadMode("bogus")},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("PRODUCT_CONSUMPTION_DATA_READ_MODE", "")
-			if tc.set {
-				t.Setenv("PRODUCT_CONSUMPTION_DATA_READ_MODE", tc.value)
-			} else {
-				os.Unsetenv("PRODUCT_CONSUMPTION_DATA_READ_MODE")
-			}
-			if got := Load().UsageReadMode; got != tc.want {
-				t.Errorf("UsageReadMode = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestConfig_UsageReadRoute(t *testing.T) {
-	cases := []struct {
-		ds   DataSource
-		mode UsageReadMode
-		want UsageReadRoute
-	}{
-		{DataSourcePostgres, UsageReadModePostgres, UsageReadRoutePostgres},
-		{DataSourcePostgres, UsageReadModeLegacy, UsageReadRoutePostgres},
-		{DataSourceServiceNow, UsageReadModePostgres, UsageReadRouteServiceNowOnly},
-		{DataSourceServiceNow, UsageReadModeLegacy, UsageReadRouteServiceNowOnly},
-		{DataSourcePostgresServiceNowDualWrite, UsageReadModePostgres, UsageReadRoutePostgres},
-		{DataSourcePostgresServiceNowDualWrite, UsageReadModeLegacy, UsageReadRoutePreviousPathFallback},
-	}
-	for _, tc := range cases {
-		c := Config{DataSource: tc.ds, UsageReadMode: tc.mode}
-		if got := c.UsageReadRoute(); got != tc.want {
-			t.Errorf("DataSource=%s mode=%s: route = %d, want %d", tc.ds, tc.mode, got, tc.want)
 		}
 	}
 }
@@ -1698,5 +1289,32 @@ func TestLoad_AuditLogEnabled(t *testing.T) {
 		if got := Load().AuditLogEnabled; got != want {
 			t.Errorf("CSM_AUDIT_LOG_ENABLED=%q -> %v, want %v", value, got, want)
 		}
+	}
+}
+
+// DATA_SOURCE and SLA_DATA_SOURCE accept only "postgres": a deployment still
+// configured for a ServiceNow mode must fail to start rather than run on
+// Postgres unnoticed.
+func TestConfig_Validate_OnlyPostgresDataSources(t *testing.T) {
+	for _, v := range []string{"servicenow", "postgres-servicenow-dual-write", "bogus", ""} {
+		c := baseValidConfig()
+		c.DataSource = v
+		if err := c.Validate(); err == nil {
+			t.Errorf("DATA_SOURCE=%q: Validate() = nil, want an error", v)
+		}
+		c = baseValidConfig()
+		c.SLADataSource = v
+		if err := c.Validate(); err == nil {
+			t.Errorf("SLA_DATA_SOURCE=%q: Validate() = nil, want an error", v)
+		}
+	}
+}
+
+func TestLoad_DataSourcesDefaultToPostgres(t *testing.T) {
+	t.Setenv("DATA_SOURCE", "")
+	t.Setenv("SLA_DATA_SOURCE", "")
+	c := Load()
+	if c.DataSource != dataSourcePostgres || c.SLADataSource != dataSourcePostgres {
+		t.Errorf("DataSource=%q SLADataSource=%q, want both %q", c.DataSource, c.SLADataSource, dataSourcePostgres)
 	}
 }

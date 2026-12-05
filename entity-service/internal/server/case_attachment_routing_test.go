@@ -29,33 +29,25 @@ import (
 // routes are no longer served by any data source. Files are held by the portal
 // backends in Azure Blob Storage; entity-service only keeps their metadata.
 func TestLegacyAttachmentRoutes_AreGone(t *testing.T) {
-	for _, ds := range []config.DataSource{config.DataSourcePostgres, config.DataSourcePostgresServiceNowDualWrite} {
-		cfg := &config.Config{DataSource: ds}
-		if ds == config.DataSourcePostgresServiceNowDualWrite {
-			cfg.ServiceNowIntegrationServiceBaseURL = "https://sn.invalid"
-			cfg.ServiceNowIntegrationServiceTokenURL = "https://sn.invalid/oauth2/token"
-			cfg.ServiceNowIntegrationServiceClientID = "test-client"
-			cfg.ServiceNowIntegrationServiceClientSecret = "test-secret"
-		}
-		withTestAuth(t, cfg)
-		router, _ := NewRouter(nil, cfg)
+	cfg := &config.Config{DataSource: "postgres"}
+	withTestAuth(t, cfg)
+	router, _ := NewRouter(nil, cfg)
 
-		const id = "11111111-1111-1111-1111-111111111111"
-		for _, c := range []struct{ method, path string }{
-			{http.MethodPost, "/attachments"},
-			{http.MethodPost, "/attachments/" + id + "/confirm"},
-			{http.MethodGet, "/attachments/" + id},
-			{http.MethodGet, "/attachments/" + id + "/content"},
-			{http.MethodGet, "/attachments/" + id + "/case"},
-			{http.MethodPatch, "/attachments/" + id},
-			{http.MethodDelete, "/attachments/" + id},
-		} {
-			req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
-			if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
-				t.Errorf("%s %s under %s = %d, want 404 or 405 (route removed)", c.method, c.path, ds, rec.Code)
-			}
+	const id = "11111111-1111-1111-1111-111111111111"
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/attachments"},
+		{http.MethodPost, "/attachments/" + id + "/confirm"},
+		{http.MethodGet, "/attachments/" + id},
+		{http.MethodGet, "/attachments/" + id + "/content"},
+		{http.MethodGet, "/attachments/" + id + "/case"},
+		{http.MethodPatch, "/attachments/" + id},
+		{http.MethodDelete, "/attachments/" + id},
+	} {
+		req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s = %d, want 404 or 405 (route removed)", c.method, c.path, rec.Code)
 		}
 	}
 }
@@ -63,7 +55,7 @@ func TestLegacyAttachmentRoutes_AreGone(t *testing.T) {
 // TestAttachmentSearchRoute_IsStillServed pins that listing attachment metadata
 // from PostgreSQL stays registered.
 func TestAttachmentSearchRoute_IsStillServed(t *testing.T) {
-	cfg := &config.Config{DataSource: config.DataSourcePostgres}
+	cfg := &config.Config{DataSource: "postgres"}
 	withTestAuth(t, cfg)
 	router, _ := NewRouter(nil, cfg)
 

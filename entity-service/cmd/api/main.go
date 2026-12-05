@@ -46,21 +46,12 @@ func main() {
 		log.Fatalf("invalid configuration: %v", err)
 	}
 
-	// A database is mandatory for DATA_SOURCE=postgres and skipped entirely
-	// for servicenow, where entity traffic goes to the SN integration
-	// service instead. With no pool the Postgres-only feature sets
-	// (event_publish_failures, sla_clocks, scheduled_task_run) are left
-	// unregistered rather than failing startup — see db.NewPoolIfNeeded and
-	// server.NewRouter.
-	pool, err := db.NewPoolIfNeeded(cfg)
+	// The database is mandatory: Config.Validate rejects a missing DB_* set.
+	pool, err := db.NewPoolFromConfig(cfg)
 	if err != nil {
 		log.Fatalf("connect to database: %v", err)
 	}
-	if pool != nil {
-		defer pool.Close()
-	} else {
-		log.Printf("no database pool (DATA_SOURCE=%s): event-publish-failures, sla-clocks, and scheduled-task-run endpoints are disabled", cfg.DataSource)
-	}
+	defer pool.Close()
 
 	addr := ":" + cfg.ServerPort
 	srv, closePublishers := server.New(addr, pool, cfg)
@@ -155,7 +146,7 @@ func main() {
 	// No switch of its own: an email whose recipient list is empty is never
 	// swept (see OutageNoticeDrainer), so OUTAGE_NOTIFICATION_RECIPIENTS and
 	// OUTAGE_COMMUNICATION_RECIPIENTS are what turn each one on.
-	if pool != nil && cfg.DataSource != config.DataSourceServiceNow {
+	if pool != nil {
 		switch {
 		case len(cfg.OutageNotificationRecipients) == 0 && len(cfg.OutageCommunicationRecipients) == 0:
 			log.Printf("outage emails off: OUTAGE_NOTIFICATION_RECIPIENTS and OUTAGE_COMMUNICATION_RECIPIENTS are both empty")
@@ -208,8 +199,7 @@ func main() {
 	// still running. Clearing CLOUD_STATUS_SERVICE_IDS would stop the
 	// drainer but take the sweep endpoint and the dashboard reads with it,
 	// so the write needs a switch that does not.
-	if cfg.CloudStatusDrainerEnabled && cfg.DataSource != config.DataSourceServiceNow &&
-		len(cfg.CloudStatusServiceIDs) > 0 {
+	if cfg.CloudStatusDrainerEnabled && len(cfg.CloudStatusServiceIDs) > 0 {
 		cloudStatusCtx, stopCloudStatus := context.WithCancel(context.Background())
 		defer stopCloudStatus()
 		cloudStatusRepo := repository.NewCloudStatusRepository(pool)
@@ -225,24 +215,17 @@ func main() {
 
 	// Incident report flows: the record-triggered port of ServiceNow's
 	// "Create Incident Report Task" and "Incident Report Generator". Always
-	// on wherever there is a database -- like the ServiceNow flows, there is
-	// no switch. Running even with DATA_SOURCE=servicenow is deliberate: the
-	// 0181 trigger records incident changes whenever the table is written,
-	// and a drainer that is off lets them pile up, to be replayed as stale
-	// tasks the day it comes on. Writes Postgres only, never ServiceNow, so it
-	// needs no caller token and no publisher.
+	// on wherever there is a database, with no switch: the 0181 trigger
+	// records incident changes whenever the table is written, and a drainer
+	// that is off lets them pile up, to be replayed as stale tasks the day it
+	// comes on. Needs no caller token and no publisher.
 	// WithSystemIdentity: a background process with no viewer, and
 	// work_item's RLS insert policy (0147) admits it only as internal.
 	incidentReportCtx, stopIncidentReport := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	defer stopIncidentReport()
 	var specialOpsPublisher service.EventPublisherService
 	if pool != nil {
-		// Dual-write creates the workaround problem in the resolve request,
-		// in ServiceNow and Postgres (workaround_problem.go), not here.
 		incidentReportFlows := service.NewIncidentReportService()
-		if cfg.DataSource == config.DataSourcePostgresServiceNowDualWrite {
-			incidentReportFlows = service.NewDualWriteIncidentReportService()
-		}
 		// incident.special_ops_alert: an incident's assignment group changing
 		// to a Special Ops team's group (migration 0207 records it) is
 		// published on the operations topic for csm-notification-service.
