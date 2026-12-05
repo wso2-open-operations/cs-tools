@@ -48,8 +48,8 @@ const (
 // lives in another system and fails open if it is ever wrong. Nothing but the
 // routes below is reachable on this port, whatever happens to that config.
 //
-// Pass a nil pool for a deployment with no database (DATA_SOURCE=servicenow);
-// the database probe then reports it as not configured instead of down.
+// Pass a nil pool only in tests (production always has a database); the
+// database probe then reports it as not configured instead of down.
 func NewHealthServer(addr string, db *pgxpool.Pool) *http.Server {
 	// Converted explicitly rather than passed straight through: a nil
 	// *pgxpool.Pool assigned to the handler.DBPinger interface would make

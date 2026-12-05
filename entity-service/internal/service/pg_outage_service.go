@@ -34,14 +34,12 @@ import (
 // *** IT MIMICS THE SERVICENOW SERVICE, DELIBERATELY AND LITERALLY. ***
 // Same validation, same error messages, same response shapes -- the portal is
 // already built against them, and the whole point is that the Outages page
-// keeps working unchanged once DATA_SOURCE leaves "servicenow". Where this
-// file differs from sn_outage_service.go, that is a bug unless the difference
-// is commented.
+// keeps working unchanged once DATA_SOURCE leaves "servicenow". Any difference from the
+// original behavior is a bug unless commented.
 //
-// *** AND IT EXISTS BECAUSE THE PAGE WAS SIMPLY OFF WITHOUT IT. *** routes.go
-// registered the outage endpoints only under DataSourceServiceNow, with no
-// else branch, so a deployment running postgres-servicenow-dual-write served
-// 404 on every outage URL -- which is what staging was doing.
+// *** IT EXISTS BECAUSE THE PAGE WAS SIMPLY OFF WITHOUT IT. *** The outage
+// endpoints were once registered only for the ServiceNow data source, so a
+// Postgres deployment served 404 on every outage URL.
 //
 // It is also what makes the cloud status port testable end to end: a portal
 // create has to land in the Postgres outage table for the sweep to see it.
@@ -94,8 +92,8 @@ func (s *pgOutageService) requirePublicationAck(ctx context.Context, offeringID 
 
 // CreateOutage implements OutageService for the Postgres data source.
 func (s *pgOutageService) CreateOutage(ctx context.Context, req domain.CreateOutageRequest) (domain.CreateOutageResponse, error) {
-	// Validation is copied from sn_outage_service.go verbatim, messages
-	// included: a caller must not be able to tell the data sources apart.
+	// Validation messages are part of the wire contract the portal is built
+	// against.
 	if req.Type == "" {
 		return domain.CreateOutageResponse{}, &apierror.ValidationError{Msg: "type is required"}
 	}

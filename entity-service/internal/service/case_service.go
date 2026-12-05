@@ -48,44 +48,18 @@ type caseService struct {
 	// projectContactRepo backs updateCaseWatchList's project-membership
 	// validation (see that method's own doc comment) — never nil for a
 	// Postgres-backed caseService (routes.go always constructs and passes
-	// one), unlike publisher/snWriteback/snMirror below, which genuinely
-	// are optional.
+	// one), unlike publisher below, which genuinely is optional.
 	projectContactRepo repository.ProjectContactRepository
-	// publisher is nil when Event Hub is not configured — see
-	// snCaseService.publisher's own doc comment for the same convention.
+	// publisher is nil when Event Hub is not configured.
 	publisher EventPublisherService
 	access    AccessService
-	// snWriteback/snMirror back CreateCase, UpdateCase, and CreateCaseComment's
-	// ServiceNow-facing paths under DATA_SOURCE=postgres-servicenow-dual-write —
-	// both nil in every other mode. Set only via NewCaseServiceWithSNWriteback
-	// (see that constructor's own doc comment for why not here). snMirror
-	// serves three distinct purposes, all documented at their own call sites:
-	//   - UpdateCase dispatches a best-effort, asynchronous State/Severity/
-	//     WorkState mirror write onto it via snWriteback, through the
-	//     snFieldPatcher interface below (patchCaseFields, a bare PATCH with
-	//     none of UpdateCase's own read/no-op-detection/event-publish side
-	//     effects).
-	//   - CreateCaseComment dispatches a best-effort, asynchronous comment
-	//     mirror write onto it via snWriteback, through the snCommentMirror
-	//     interface below (CreateBareCaseComment, a bare POST with none of
-	//     CreateCaseComment's own state-transition/event side effects).
-	//   - CreateCase calls it directly, synchronously, BEFORE writing to
-	//     Postgres at all — see CreateCase's own doc comment for why create
-	//     is SN-first while update/comment are Postgres-first.
-	snWriteback *SNWritebackDispatcher
-	snMirror    CaseService
-	// slaEngine registers CSM-native SLA clocks for createCaseSNFirst's own
-	// dual-write path — see registerCaseSLAClocksEvent's own doc comment for
-	// why this must run here (after this service's own Postgres insert)
-	// rather than inside snMirror's automatic registration. nil in every
-	// other mode (plain caseService never creates a case of its own that
-	// needs this — see NewCaseService).
+	// slaEngine registers CSM-native SLA clocks for newly created cases and
+	// revises them on a severity change -- see registerCaseSLAClocksEvent's own
+	// doc comment. nil unless wired via WithSLAEngine.
 	slaEngine SLAEngineService
 	// csEngineerRole is config.Config.CSEngineerRole (CS_ENGINEER_ROLE) --
-	// the same role name snCaseService's own csEngineerRole field uses,
-	// shared rather than duplicated: "CS engineer" and "support engineer"
-	// are the same real-world role, just checked here via a different
-	// lookup (see completeResponseSLAOnComment's own doc comment). ""
+	// the role name that marks a comment author as a support engineer (see
+	// completeResponseSLAOnComment's own doc comment). ""
 	// (unconfigured) means this can never be confirmed, so that hook skips
 	// entirely rather than guessing.
 	csEngineerRole string
@@ -93,10 +67,7 @@ type caseService struct {
 	// product-category allow-list enforcement
 	// (validateDeployedProductCategoryForType) -- both nil unless wired via
 	// WithProductCategoryEnforcement, same optional-dependency posture as
-	// publisher/snMirror above. Wired only for the plain-Postgres and
-	// dual-write data sources (routes.go); DATA_SOURCE=servicenow has no
-	// route to either, by explicit product decision -- see
-	// WithProductCategoryEnforcement's own doc comment.
+	// publisher above.
 	referenceDataRepo   repository.ReferenceDataRepository
 	deployedProductRepo repository.DeployedProductRepository
 	// srNotices runs the service-request automation and publishes the sr.*
@@ -110,19 +81,6 @@ type caseService struct {
 	// unless wired via WithCaseTypeTransfer, in which case a request carrying a
 	// type is refused as it was before the transfer existed.
 	typeTransfer repository.CaseTypeTransferRepository
-	// slaSearchDelegate, when set, is a ServiceNow-backed CaseService
-	// SearchCases forwards an entire search to -- instead of running its own
-	// Postgres sla_live-backed query -- whenever the request carries an
-	// SLA-shaped filter (taskSLABusinessElapsedPercent/slaBreached) and the
-	// caller is internal. Wired via WithSLASearchDelegate only when
-	// config.SLADataSource is servicenow; unset otherwise, in which case
-	// SearchCases behaves exactly as before this field existed. Deliberately
-	// a separate field from snMirror above, not a reuse of it: snMirror
-	// carries dual-write's write-mirroring semantics (nil publisher/slaEngine
-	// to avoid side effects, asynchronous PATCH/comment mirroring) that must
-	// not apply here, and this is wanted under plain DATA_SOURCE=postgres too,
-	// where snMirror is never set at all.
-	slaSearchDelegate slaDelegate[CaseService]
 	// volumeTrendCache backs CaseVolumeTrend's per-day caching (see that
 	// method's own doc comment) -- wired via WithCaseVolumeTrendCache,
 	// which routes.go always calls with either a Redis-backed or an
@@ -154,23 +112,11 @@ func WithSRNotices(svc CaseService, n *SRNoticeService) CaseService {
 	return svc
 }
 
-// setSLADelegate implements slaDelegateAcceptor[CaseService]; see
-// WithSLASearchDelegate (sla_filters.go) and slaSearchDelegate above for the
-// routing contract. There is no narrower ServiceNow endpoint that answers
-// "which case ids match this SLA condition alone" (only the full case-search
-// endpoint already forwards taskSLAFilter/slaBreached to ServiceNow's own
-// CaseUtils), so the whole search is delegated wholesale rather than merging
-// partial result sets; the delegate's own SearchCases already converts every
-// id back to the same UUID shape the Postgres path returns.
-func (s *caseService) setSLADelegate(delegate CaseService) {
-	s.slaSearchDelegate = slaDelegate[CaseService]{backend: delegate, set: delegate != nil}
-}
-
 // WithProductCategoryEnforcement attaches the optional project-type
 // category-allow-list check CreateCase applies at creation time (see
 // validateDeployedProductCategoryForType) to an already-constructed
 // CaseService. A separate wiring step rather than extending
-// NewCaseService/NewCaseServiceWithSNWriteback's own signatures -- those
+// NewCaseService's own signature -- those
 // constructors' doc comments already establish the precedent this follows:
 // every existing call site (every test, every other DataSource branch in
 // routes.go) keeps working completely unchanged, since this capability is
@@ -185,13 +131,12 @@ func WithProductCategoryEnforcement(svc CaseService, referenceDataRepo repositor
 }
 
 // WithCSEngineerRole attaches CS_ENGINEER_ROLE to an already-constructed
-// CaseService built via the plain NewCaseService (which has no
-// csEngineerRole parameter at all -- unlike NewCaseServiceWithSNWriteback,
-// which already takes one). Without this, isSupportEngineerAuthor always
+// CaseService built via NewCaseService (which has no csEngineerRole
+// parameter at all). Without this, isSupportEngineerAuthor always
 // returns false on that path, so a comment's author can never be confirmed
 // as a support engineer: the response-SLA early-completion signal and
 // events.CommentAddedPayload.IsSupportEngineerResponse both silently stay
-// unset for every plain DATA_SOURCE=postgres deployment. Same post-
+// unset by default. Same post-
 // construction wiring shape as WithProductCategoryEnforcement, for the same
 // reason -- NewCaseService already has 60+ call sites (every test, every
 // other DataSource branch in routes.go), and a signature change would touch
@@ -214,13 +159,11 @@ func WithInlineImageLinker(svc CaseService, l InlineImageLinker) CaseService {
 }
 
 // WithSLAEngine attaches the CSM-native SLA clock engine to an
-// already-constructed CaseService built via the plain NewCaseService (which
-// has no slaEngine parameter at all -- unlike NewCaseServiceWithSNWriteback,
-// which already takes one). Without this, s.slaEngine is always nil on this
+// already-constructed CaseService built via NewCaseService (which has no
+// slaEngine parameter at all). Without this, s.slaEngine is always nil on this
 // path, so CreateCase never registers a case's SLA clocks and UpdateCase
 // never revises them on a severity change -- a real, reported gap: a case
-// created under plain DATA_SOURCE=postgres (no ServiceNow mirror at all) got
-// no SLA tracking whatsoever, from creation onward, regardless of its
+// created without it got no SLA tracking whatsoever, from creation onward, regardless of its
 // severity. Same post-construction wiring shape as WithCSEngineerRole, for
 // the same reason -- optional, nil-safe to omit (every slaEngine call site in
 // this file already tolerates s.slaEngine == nil), and every existing
@@ -258,7 +201,7 @@ func WithSLAEngine(svc CaseService, slaEngine SLAEngineService) CaseService {
 // CaseVolumeTrend reads through to an already-constructed CaseService. Same
 // post-construction wiring shape as WithProductCategoryEnforcement/
 // WithCSEngineerRole, for the same reason -- optional, nil-safe to omit, and
-// every existing NewCaseService/NewCaseServiceWithSNWriteback call site keeps
+// every existing NewCaseService call site keeps
 // working unchanged. A no-op if svc is not a *caseService or cache is nil.
 func WithCaseVolumeTrendCache(svc CaseService, cache CaseVolumeTrendCache) CaseService {
 	if cs, ok := svc.(*caseService); ok && cache != nil {
@@ -267,121 +210,12 @@ func WithCaseVolumeTrendCache(svc CaseService, cache CaseVolumeTrendCache) CaseS
 	return svc
 }
 
-// caseResolutionFields carries the resolution data that accompanies a
-// closed/solution_proposed transition to the ServiceNow mirror.
-type caseResolutionFields struct {
-	Code       *domain.CaseResolutionCode
-	Cause      *domain.CaseCause
-	CloseNotes *string
-}
-
-// snFieldPatcher is implemented by *snCaseService (see patchCaseFields's own
-// doc comment). A narrow interface — rather than adding patchCaseFields to
-// the full CaseService interface, which every implementer (including the
-// plain, Postgres-backed caseService itself) would then have to satisfy —
-// named exactly for what UpdateCase's mirror needs: a bare PATCH with none of
-// snCaseService.UpdateCase's own read-before-write behavior.
-//
-// asSystemUser, when true, tells patchCaseFields to issue the mirror PATCH
-// without forwarding the triggering request's x-user-id-token -- the same
-// "no user token" shape SNGithubCases already uses so the ServiceNow
-// integration service authenticates as its own M2M ServiceNow user instead
-// of impersonating any particular caller (see SNGithubCases's own doc
-// comment). UpdateCase sets this when it has just defaulted
-// resolutionCode/cause/closeNotes for an EXTERNAL caller closing a case:
-// ServiceNow's scripted API has been observed to reject those three fields
-// outright when they arrive under a customer's own identity ("resolutionCode,
-// cause, and closeNotes cannot be provided by this user"), even though the
-// values themselves are the system-generated defaults, not anything the
-// customer supplied. Forwarding the customer's identity was never load-bearing
-// here -- the values aren't the customer's own input -- so the fix is to stop
-// asserting that identity for this specific mirror write, not to stop sending
-// the fields (which ServiceNow's own close workflow still requires).
-type snFieldPatcher interface {
-	patchCaseFields(ctx context.Context, caseID string, state *domain.CaseState, severity *domain.CaseSeverity, workState *domain.CaseWorkState, markFixIssued *bool, resolution *caseResolutionFields, asSystemUser bool) (domain.UpdatedCase, error)
-}
-
-// snCommentMirror is implemented by *snCaseService (see
-// CreateBareCaseComment's own doc comment). A narrow interface for the same
-// reason snFieldPatcher is one: CreateCaseComment's mirror needs a bare
-// POST, not the full CommentService/CaseService surface.
-type snCommentMirror interface {
-	CreateBareCaseComment(ctx context.Context, caseID string, commentType domain.CommentType, content string) (domain.CaseCommentDetail, error)
-}
-
-// snWatchListPatcher is implemented by *snCaseService (see
-// patchCaseWatchList's own doc comment). A narrow interface for the same
-// reason snFieldPatcher is one: updateCaseWatchList's mirror needs a bare
-// watch-list-only PATCH, not the full CaseService surface.
-type snWatchListPatcher interface {
-	patchCaseWatchList(ctx context.Context, caseID string, userIDs []string) (domain.UpdatedCase, error)
-}
-
-// snAssigneePatcher is implemented by *snCaseService (see patchCaseAssignee's
-// own doc comment). A narrow interface for the same reason snFieldPatcher is
-// one: updateCaseAssignee's mirror needs a bare assignee-only PATCH, not the
-// full CaseService surface. assigneeEmail is nil to clear the assignee and
-// non-nil to set it -- an empty string can't carry that distinction.
-type snAssigneePatcher interface {
-	patchCaseAssignee(ctx context.Context, caseID string, assigneeEmail *string) error
-}
-
-// snAcknowledgePatcher is implemented by *snCaseService (see
-// patchCaseAcknowledge's own doc comment). A narrow interface for the same
-// reason snFieldPatcher is one: acknowledgeCase's mirror needs a bare
-// acknowledge-only PATCH, not the full CaseService surface.
-type snAcknowledgePatcher interface {
-	patchCaseAcknowledge(ctx context.Context, caseID string) error
-}
-
-// snParentPatcher is implemented by *snCaseService (see patchCaseParent's own
-// doc comment). A narrow interface for the same reason snFieldPatcher is
-// one: updateCaseParent's mirror needs a bare parentId-only PATCH, not the
-// full CaseService surface.
-type snParentPatcher interface {
-	patchCaseParent(ctx context.Context, caseID, parentID string) error
-}
-
-// snFieldsBundlePatcher is implemented by *snCaseService (see
-// patchCaseFieldsBundle's own doc comment). A narrow interface for the same
-// reason snFieldPatcher is one: updateCaseFields' mirror needs a bare PATCH
-// covering the combinable "plain field" bundle, not the full CaseService
-// surface.
-type snFieldsBundlePatcher interface {
-	patchCaseFieldsBundle(ctx context.Context, caseID string, req domain.UpdateCaseRequest) error
-}
-
 // NewCaseService constructs a CaseService backed by the given repositories.
 // publisher may be nil (see caseService.publisher's own doc comment). access
 // scopes GetCaseByID/SearchCases's reads (see AccessService).
 // projectContactRepo backs updateCaseWatchList's project-membership check.
 func NewCaseService(repo repository.CaseRepository, userRepo repository.UserRepository, publisher EventPublisherService, access AccessService, projectContactRepo repository.ProjectContactRepository) CaseService {
 	return &caseService{repo: repo, userRepo: userRepo, publisher: publisher, access: access, projectContactRepo: projectContactRepo}
-}
-
-// NewCaseServiceWithSNWriteback is NewCaseService plus the wiring
-// DATA_SOURCE=postgres-servicenow-dual-write needs for its case pilot (see
-// config.DataSourcePostgresServiceNowDualWrite): UpdateCase's best-effort,
-// asynchronous ServiceNow mirror write (WorkState only — see UpdateCase's
-// own doc comment for why), and CreateCase's synchronous, SN-first creation
-// (see CreateCase's own doc comment). A separate constructor rather than
-// extending NewCaseService's own signature: every other call site (every
-// existing test, plus every other DataSource branch in routes.go) keeps
-// working completely unchanged.
-//
-// mirror is the ServiceNow-backed CaseService (from NewServiceNowCaseService)
-// whose CreateCase/UpdateCase perform the real ServiceNow POST/PATCH. It is
-// never made the active CaseService here — reads always stay on Postgres in
-// this mode.
-func NewCaseServiceWithSNWriteback(repo repository.CaseRepository, userRepo repository.UserRepository, publisher EventPublisherService, access AccessService, projectContactRepo repository.ProjectContactRepository, dispatcher *SNWritebackDispatcher, mirror CaseService, slaEngine SLAEngineService, csEngineerRole string) CaseService {
-	return &caseService{
-		repo: repo, userRepo: userRepo, publisher: publisher, access: access,
-		projectContactRepo: projectContactRepo,
-		snWriteback:        dispatcher,
-		snMirror:           mirror,
-		slaEngine:          slaEngine,
-		csEngineerRole:     csEngineerRole,
-	}
 }
 
 var validCaseSortField = map[domain.CaseSortField]bool{
@@ -408,9 +242,8 @@ var validCaseType = map[string]bool{
 // "case" enum existed — see migrations/000008_create_cases.up.sql's
 // case_type_enum) and must keep working indefinitely, not just during a
 // migration window. Applying this alias is the FIRST thing that happens to
-// any caller-supplied case type value, before validCaseType or any
-// data-source-specific mapping (snCaseTypeMap, the Postgres repo's enum
-// cast) ever sees it, so every downstream consumer only ever has to know
+// any caller-supplied case type value, before validCaseType or the
+// Postgres repo's enum cast ever sees it, so every downstream consumer only ever has to know
 // about the canonical value "case".
 var caseTypeAliases = map[string]string{
 	"default_case": "case",
@@ -529,11 +362,9 @@ var validCaseWorkState = map[domain.CaseWorkState]bool{
 // validateCreateCaseRequest validates fields common to all CreateCase data
 // sources. Normalizes req.Type via normalizeCaseType FIRST (req is a
 // pointer specifically so this mutation is visible to the caller's own
-// switch on req.Type and its SN/repo payload-building afterwards) — every
+// switch on req.Type and its repo payload-building afterwards) — every
 // other check in this function, and everything downstream, only ever sees
 // the canonical value.
-// UUID format of ID fields is not checked here — postgres IDs are UUIDs but
-// ServiceNow IDs are opaque hex strings; callers add format checks as needed.
 func validateCreateCaseRequest(req *domain.CreateCaseRequest) error {
 	req.Type = normalizeCaseType(req.Type)
 	if req.Type == "" {
@@ -545,10 +376,8 @@ func validateCreateCaseRequest(req *domain.CreateCaseRequest) error {
 	if req.ProjectID == "" {
 		return &apierror.ValidationError{Msg: "projectId is required"}
 	}
-	// Optional on every type; validated here (not just snCaseService's own
-	// CreateCase, which already did this for its ServiceNow payload) so a
-	// malformed value is a clean 400 on the Postgres path too, rather than
-	// a raw "invalid input syntax for type uuid" surfacing from the INSERT.
+	// Optional on every type; validated here so a malformed value is a clean
+	// 400, rather than a raw "invalid input syntax for type uuid" surfacing from the INSERT.
 	if req.ConversationID != "" {
 		if err := validateUUIDs("conversationId", []string{req.ConversationID}); err != nil {
 			return err
@@ -564,7 +393,7 @@ func validateCreateCaseRequest(req *domain.CreateCaseRequest) error {
 		}
 	}
 	// Announcements have no deployment/deployed-product concept: these fields
-	// are deliberately omitted at the ServiceNow layer, not just optional.
+	// are deliberately omitted, not just optional.
 	if req.Type != "announcement" {
 		if req.DeploymentID == "" {
 			return &apierror.ValidationError{Msg: "deploymentId is required"}
@@ -662,9 +491,7 @@ func validateCreateCaseRequest(req *domain.CreateCaseRequest) error {
 // Nil-safe: a caseService with neither referenceDataRepo nor
 // deployedProductRepo wired (see WithProductCategoryEnforcement) skips this
 // entirely, the same posture as every other optional dependency on this
-// struct (publisher, snMirror, ...) -- including on
-// DATA_SOURCE=servicenow, which has no route to either Postgres-only
-// repository at all.
+// struct (publisher, ...).
 func (s *caseService) validateDeployedProductCategoryForType(ctx context.Context, req domain.CreateCaseRequest) error {
 	if s.referenceDataRepo == nil || s.deployedProductRepo == nil {
 		return nil
@@ -710,23 +537,15 @@ func (s *caseService) validateDeployedProductCategoryForType(ctx context.Context
 }
 
 // CreateCase implements CaseService.
-//
-// Under DATA_SOURCE=postgres-servicenow-dual-write (snMirror != nil), this
-// delegates to createCaseSNFirst instead of writing to Postgres directly —
-// see that method's own doc comment for why CREATE is ServiceNow-first and
-// synchronous, unlike UpdateCase's Postgres-first/async WorkState mirror.
 func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
 	if err := validateCreateCaseRequest(&req); err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
-	// announcement/service_request/engagement/security_report_analysis used to
-	// exist only on the SN-first path (s.snMirror != nil): case_repo's direct
-	// Postgres insert only knew how to write a "CASE" work_item row. CaseRepository.CreateCase
-	// now has a dedicated query per type (case_repo.go's createCaseTx dispatch), so all five
-	// are supported on both the plain-Postgres and dual-write paths alike.
+	// CaseRepository.CreateCase has a dedicated query per type (case_repo.go's
+	// createCaseTx dispatch), so all five are supported.
 	switch req.Type {
 	case "case", "announcement", "service_request", "engagement", "security_report_analysis":
-		// supported unconditionally, on every data source
+		// supported
 	default:
 		return domain.CreateCaseResponse{}, &apierror.ValidationError{Msg: "only type \"case\", \"announcement\", \"service_request\", \"engagement\", or \"security_report_analysis\" is supported for the Postgres data source"}
 	}
@@ -751,8 +570,7 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		return domain.CreateCaseResponse{}, err
 	}
 	// Before both create paths: derive subject and description for a service
-	// request if not already provided, and forward both onto ServiceNow and
-	// Postgres.
+	// request if not already provided.
 	s.fillServiceRequestText(ctx, &req)
 
 	// The description's inline images were uploaded as drafts before this record
@@ -778,21 +596,6 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		return domain.CreateCaseResponse{}, err
 	}
 
-	if s.snMirror != nil {
-		resp, err := s.createCaseSNFirst(ctx, req)
-		if err == nil {
-			linkDescriptionImages(ctx, s.imageLinker, resp.Case.ID, req.ProjectID, descImageEmail, req.Description)
-			linkReportDrafts(ctx, linker, resp.Case.ID, req, reportEmail)
-		}
-		return resp, err
-	}
-
-	// The pure-Postgres path below (no ServiceNow mirror at all) now writes
-	// every one of the five case-like types -- CaseRepository.CreateCase
-	// dispatches on req.Type to its own query per type (case_repo.go), so
-	// there is no longer a narrower type restriction here than the one
-	// already enforced above.
-
 	if req.CreatedBy == "" {
 		token := middleware.UserIDTokenFromContext(ctx)
 		if token == "" {
@@ -808,9 +611,9 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		}
 		req.CreatedBy = user.ID
 	}
-	// Same watcher eligibility check as createCaseSNFirst, before anything is
-	// written. (It re-reads the caller via resolveActor; that is one extra
-	// lookup, and only when a watch list was actually submitted.)
+	// Watcher eligibility check, before anything is written. (It re-reads the
+	// caller via resolveActor; that is one extra lookup, and only when a watch
+	// list was actually submitted.)
 	watcherIDs, err := s.validateCreateWatchList(ctx, &req)
 	if err != nil {
 		return domain.CreateCaseResponse{}, err
@@ -825,23 +628,14 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	}
 	linkDescriptionImages(ctx, s.imageLinker, c.ID, req.ProjectID, descImageEmail, req.Description)
 	s.addDescriptionAsFirstComment(ctx, c, req)
-	// SLA-clock registration is scoped to slaClockEligibleCreateTypes -- the
-	// same restriction snCaseService.CreateCase applies (see its own
-	// comment and that var's own doc comment for which types are covered
-	// and why). Best-effort and nil-safe: s.slaEngine is nil
+	// SLA-clock registration is scoped to slaClockEligibleCreateTypes (see that
+	// var's own doc comment for which types are covered and why). Best-effort and nil-safe: s.slaEngine is nil
 	// when WithSLAEngine was never wired in (e.g. CSM_SLA_ENGINE_ENABLED=
 	// false, or no database configured at all), and a missing/failed clock
 	// registration must never fail case creation, which has already
 	// succeeded by this point. req.Severity/req.ProjectID are used directly
-	// rather than a GetCaseByID re-fetch (unlike snCaseService's own
-	// registerCaseSLAClocksEvent, which needs one because ServiceNow's
-	// create response doesn't echo these back) -- this is a native Postgres
-	// insert, so the request just written already carries both. A real,
-	// reported gap this closes: a case created under plain
-	// DATA_SOURCE=postgres (no ServiceNow mirror at all) got no SLA
-	// tracking whatsoever from creation onward, regardless of severity,
-	// until/unless its severity happened to change later (which calls
-	// ReviseCaseClocks, registering clocks as a side effect).
+	// rather than a GetCaseByID re-fetch -- the request just written already
+	// carries both.
 	if s.slaEngine != nil && slaClockEligibleCreateTypes[req.Type] {
 		s.slaEngine.RegisterCaseClocks(ctx, c.ID, &req.Severity, req.ProjectID)
 	}
@@ -852,16 +646,10 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		s.addRequestedWatchers(ctx, c.ID, callerEmail, watcherIDs)
 	}
 	s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
-	// Publish case.created here too -- previously only createCaseSNFirst
-	// (the SN-mirror path, reached when s.snMirror != nil) did this, so a
-	// deployment with no ServiceNow mirror at all never published
-	// case.created, regardless of how Event Hub was configured. Watchers are
-	// persisted first (immediately above) for the same reason
-	// createCaseSNFirst orders it this way: publishCaseCreatedEvent's own
-	// GetCaseByID re-fetch needs them already written to resolve Recipients.
+	// Watchers are persisted first (immediately above) because
+	// publishCaseCreatedEvent's own GetCaseByID re-fetch needs them already
+	// written to resolve Recipients.
 	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.ProjectContactEmailsByRole, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, c.ID)
-	// Plain Postgres only: under dual-write the SR is created in ServiceNow
-	// first, where its own flow still assigns, acknowledges and announces it.
 	if req.Type == "service_request" && s.srNotices != nil {
 		s.srNotices.OnCreated(ctx, c.ID)
 	}
@@ -882,200 +670,15 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	}, nil
 }
 
-// createCaseSNFirst implements CreateCase's DATA_SOURCE=postgres-servicenow-dual-write
-// path: ServiceNow-FIRST and SYNCHRONOUS — the opposite order from
-// UpdateCase's WorkState mirror (Postgres-first, ServiceNow best-effort and
-// async afterward). That asymmetry is deliberate, not an inconsistency: an
-// async-after-commit CREATE can leave a Postgres row with no ServiceNow
-// counterpart if the background ServiceNow write then fails — a PERMANENT
-// orphan, since every later comment/attachment/state-change on that case has
-// no ServiceNow parent to attach to (ServiceNow is still the real backing
-// store this platform proxies most writes onto). Calling ServiceNow first,
-// and only writing to Postgres once that succeeds, makes that orphan
-// impossible: either both systems end up with the case, or neither does. An
-// UPDATE has no equivalent failure mode — the case already exists in both
-// systems either way, so a failed async mirror write just leaves one field
-// stale until retried, not orphaned.
+// addDescriptionAsFirstComment gives a newly created case its first comment:
+// the description itself, as a COMMENT by the creator at the case's creation
+// time, so the case's activity does not start without its description.
 //
-// This call is made exactly once, with no internal retry: retrying here
-// risked a worse failure than the one it absorbed. If ServiceNow's create
-// actually succeeds server-side but the HTTP response back to
-// entity-service is lost (timeout/network blip), a retry sends a second
-// CREATE, producing a duplicate case in ServiceNow with Postgres only ever
-// learning about whichever attempt's response happened to come back — an
-// orphan duplicate in ServiceNow. Retry policy belongs to the caller, which
-// knows whether its own request was already reattempted upstream.
-//
-// On success, id/number/wso2ID/createdBy come from ServiceNow's own
-// response and are used AS-IS for the Postgres insert
-// (CaseRepository.CreateCaseFromServiceNow) rather than generated — see
-// that method's own doc comment. This is also what finally makes case
-// creation possible on Postgres at all in this mode:
-// CaseRepository.CreateCase's own doc comment explains why Postgres can't
-// generate work_item.number/wso2_id itself (no sequence was ever added, and
-// the intended format was never decided); ServiceNow being the identity
-// source here sidesteps that unresolved question rather than answering it,
-// which is exactly why this pilot could not have unblocked CreateCase any
-// other way.
-func (s *caseService) createCaseSNFirst(ctx context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-	// Validated before the first upstream call, so a rejected watch list
-	// creates nothing anywhere. On success req.WatchList is rewritten to the
-	// watchers' emails (the shape the upstream create declares, which keeps it
-	// from resolving ids with the caller's own token) and watcherIDs holds
-	// their user ids for the watcher rows below.
-	watcherIDs, err := s.validateCreateWatchList(ctx, &req)
-	if err != nil {
-		return domain.CreateCaseResponse{}, err
-	}
-	// Resolve the related case before ServiceNow accepts the new case. A
-	// lookup failure here creates nothing. A target that is not mirrored yet
-	// is nil, and the Postgres insert binds NULL rather than failing after
-	// ServiceNow already has the case. ServiceNow still receives RelatedCaseID.
-	if req.Type == "" || req.Type == "case" {
-		req.ResolvedRelatedCaseID, err = s.repo.ResolveRelatedCaseID(ctx, req.RelatedCaseID)
-		if err != nil {
-			return domain.CreateCaseResponse{}, err
-		}
-	}
-
-	snResp, err := s.snMirror.CreateCase(ctx, req)
-	if err != nil {
-		// ServiceNow never accepted the case — nothing is written to
-		// Postgres at all, by construction (s.repo.CreateCaseFromServiceNow
-		// is simply never called on this path). No orphan gets created.
-		return domain.CreateCaseResponse{}, err
-	}
-
-	// state resolves ServiceNow's raw create-response state label
-	// (snResp.Case.State, e.g. "Open") to the target extension table's own
-	// state enum literal, for every type on this path other than "case" --
-	// see snAnnouncementStateToEnum/snServiceRequestStateToEnum/
-	// snEngagementStateToEnum/snSecurityReportAnalysisStateToEnum's own doc
-	// comments for why this can't just hardcode 'OPEN' the way the "case"
-	// insert does. Left "" for req.Type == "case", where the repository
-	// ignores it entirely (hardcodes OPEN itself, same as before this change).
-	var state string
-	switch req.Type {
-	case "announcement":
-		state, err = snAnnouncementStateToEnum(snResp.Case.State)
-	case "service_request":
-		state, err = snServiceRequestStateToEnum(snResp.Case.State)
-	case "engagement":
-		state, err = snEngagementStateToEnum(snResp.Case.State)
-	case "security_report_analysis":
-		state, err = snSecurityReportAnalysisStateToEnum(snResp.Case.State)
-	}
-	if err != nil {
-		// ServiceNow already has the record at this point (same drift
-		// concern CreateCaseFromServiceNow's own error path below
-		// documents) -- logged loudly since nothing else records it.
-		slog.ErrorContext(ctx, "sn create case: record created but its ServiceNow state could not be mapped",
-			"caseId", snResp.Case.ID, "snNumber", snResp.Case.Number, "type", req.Type, "snState", snResp.Case.State, "error", err)
-		return domain.CreateCaseResponse{}, err
-	}
-
-	c, err := s.repo.CreateCaseFromServiceNow(ctx, req, snResp.Case.ID, snResp.Case.Number, snResp.Case.InternalID, snResp.Case.CreatedBy, state)
-	if err != nil {
-		// ServiceNow already has the case at this point — this is now real
-		// drift (ServiceNow has it, Postgres doesn't) needing operator
-		// attention, not a safely-rejected request. Logged loudly rather
-		// than only returned, since nothing else records this particular
-		// failure shape (it is not a writeback failure — SNWritebackDispatcher
-		// is for the opposite direction, a Postgres row with no ServiceNow
-		// counterpart — so it has no sn_writeback_failures row either).
-		// Still returned as an error either way: the caller never gets a
-		// usable response from this request regardless.
-		slog.ErrorContext(ctx, "sn create case: ServiceNow case created but the Postgres insert failed",
-			"caseId", snResp.Case.ID, "snNumber", snResp.Case.Number, "error", err)
-		return domain.CreateCaseResponse{}, err
-	}
-
-	// ServiceNow's own case-creation business rules already generate the
-	// case's first comment (a journal entry mirroring Title/Description --
-	// for a service_request, the catalog item's variables too -- plus, for
-	// some catalog items, a system-authored comment like a triggered Change
-	// Request) before this method ever asked for one. SearchCaseComments on
-	// this data source reads Postgres's own "comment" table exclusively, so
-	// without this mirror step that ServiceNow-generated entry would be
-	// permanently invisible here -- a real, reported gap: "the first comment
-	// should be the title and description" worked wherever comments are read
-	// live from ServiceNow (plain DATA_SOURCE=servicenow), but not under
-	// dual-write, where nothing ever copied it into Postgres.
-	s.mirrorInitialSNComments(ctx, c.ID, req.Type, req.Description)
-
-	// Persists whatever the caller's own req.WatchList already asked for --
-	// the account's named stakeholders are deliberately NOT persisted
-	// here (see addRequestedWatchers' own doc comment): they're resolved
-	// fresh, straight from the account row, every time a case.* event is
-	// about to be emailed instead (publishCaseCreatedEvent and friends,
-	// via resolveCaseDefaultWatcherEmails), so a later stakeholder
-	// reassignment is reflected on the very next notification rather than
-	// staying stuck on whoever held the role at creation time.
-	s.addRequestedWatchers(ctx, c.ID, c.CreatedBy, watcherIDs)
-	s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
-
-	// SLA-clock registration runs BEFORE the publish below, not after --
-	// this order is load-bearing (see CreateCase's own doc comment on the
-	// snCaseService.CreateCase equivalent for the full race this avoids:
-	// csm-notification-service reacts to case.created by reading this
-	// clock straight back from entity-service, with only a short, bounded
-	// retry for "not found yet"). It still can't run any earlier than this
-	// point in THIS function, though: registerCaseSLAClocksEvent inserts
-	// into "sla", whose work_item_id has a hard foreign key against
-	// work_item(id) (migration 0048) -- calling it before the Postgres
-	// insert above succeeds (e.g. via snCaseMirrorSvc's own automatic
-	// registration right after the ServiceNow POST, which routes.go now
-	// disables by passing it a nil slaEngine) fails with a foreign-key
-	// violation every time, since this mode's own Postgres work_item row
-	// doesn't exist until that insert succeeds. A real, live-observed bug
-	// this fixed: every dual-write case creation failed clock registration
-	// with SQLSTATE 23503, silently (best-effort, logged only). Postgres
-	// has already committed by the time this runs, so the only remaining
-	// ordering constraint is "before the publish," which this now also
-	// satisfies -- see registerCaseSLAClocksEvent's own doc comment.
-	if slaClockEligibleCreateTypes[req.Type] {
-		registerCaseSLAClocksEvent(ctx, s.slaEngine, s.GetCaseByID, c.ID)
-	}
-
-	// Only now — Postgres has confirmed the row this mode's reads actually
-	// depend on, and the clocks above are already registered — is it safe
-	// to publish. See publishCaseCreatedEvent's doc comment for why this
-	// can't just be snCaseService's own automatic publish (that fires right
-	// after the ServiceNow POST, before this Postgres insert was even
-	// attempted) — same reasoning incidentService.createIncidentSNFirst
-	// already established.
-	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.ProjectContactEmailsByRole, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, c.ID)
-
-	responseState := ""
-	if c.State != nil {
-		responseState = string(*c.State)
-	}
-	return domain.CreateCaseResponse{
-		Message: "Case created successfully.",
-		Case: domain.CreateCaseDetails{
-			ID:         c.ID,
-			InternalID: c.InternalID,
-			Number:     c.Number,
-			CreatedBy:  c.CreatedBy,
-			CreatedOn:  c.CreatedOn,
-			State:      responseState,
-		},
-	}, nil
-}
-
-// addDescriptionAsFirstComment gives a case created on the plain PostgreSQL
-// data source the first comment ServiceNow's case-creation rules write: the
-// description itself, as a COMMENT by the creator at the case's creation time.
-// Under dual-write that comment comes from ServiceNow (mirrorInitialSNComments);
-// with no ServiceNow behind the create nothing wrote it, so the case's activity
-// started without its description.
-//
-// Written straight to the repository, like the mirror: it is the case's own
-// history, not a new reply, so it publishes no case.comment_added, counts as
-// no support engineer response, subscribes no watcher and, carrying the
-// case's own created_on, leaves updated_on alone. An announcement is skipped
-// (its description is already shown, and the mirror drops ServiceNow's
-// repeat of it), as is a blank description. Best effort: the case already
+// Written straight to the repository: it is the case's own history, not a new
+// reply, so it publishes no case.comment_added, counts as no support engineer
+// response, subscribes no watcher and, carrying the case's own created_on,
+// leaves updated_on alone. An announcement is skipped (its description is
+// already shown), as is a blank description. Best effort: the case already
 // exists, so a failure is logged and the create still succeeds. The write
 // gets its own deadline (descriptionCommentTimeout) so a slow insert cannot
 // use up the request's and leave the steps after it (SLA clocks, case.created)
@@ -1117,88 +720,6 @@ func dbFailureReason(err error) string {
 		return "canceled"
 	default:
 		return "database error"
-	}
-}
-
-// mirrorInitialSNComments copies the comments ServiceNow's own case-creation
-// business rules already generated for the just-created case (the journal
-// entry mirroring Title/Description -- plus a catalog item's variables for a
-// service_request, and sometimes a system-authored comment like a triggered
-// Change Request) into Postgres's own comment table. See createCaseSNFirst's
-// call site for why this is needed: SearchCaseComments reads Postgres
-// exclusively on this data source, so without this step ServiceNow's own
-// auto-generated entries would never appear here at all.
-//
-// One entry is deliberately not copied: for an announcement, ServiceNow's
-// origin comment that is only a repeat of the description
-// (isAnnouncementOriginComment), the earliest such comment. The announcement's description is already
-// stored on the work item and every reader shows it, so the repeat made the
-// same body appear twice (once as the oldest comment, once as the
-// description). Anything else ServiceNow wrote, and every other case type, is
-// copied exactly as before.
-//
-// Best-effort: a failure here must not fail the case creation response,
-// since ServiceNow and Postgres both already have the case row by this
-// point -- same "log, don't return" posture as every other post-create side
-// effect in createCaseSNFirst (addRequestedWatchers, publishCaseCreatedEvent).
-func (s *caseService) mirrorInitialSNComments(ctx context.Context, caseID, caseType, description string) {
-	resp, err := s.snMirror.SearchCaseComments(ctx, domain.SearchCaseCommentsRequest{
-		CaseID:     caseID,
-		Pagination: domain.Pagination{Limit: 20, Offset: 0},
-	})
-	if err != nil {
-		slog.ErrorContext(ctx, "sn create case: fetch ServiceNow's initial comments for mirroring failed", "caseId", caseID, "error", err)
-		return
-	}
-	// For an announcement, the one comment to leave out: the EARLIEST public
-	// comment that only repeats the description. Only that one is the origin
-	// comment; a later comment with the same text is a real post (nothing stops
-	// someone repeating a body) and is copied like any other. ServiceNow's
-	// search order is not relied on, so this is chosen by CreatedOn.
-	originIdx := -1
-	if caseType == "announcement" {
-		for i, c := range resp.Comments {
-			if c.Type == domain.CommentTypeComment && isAnnouncementOriginComment(description, c.Content) &&
-				(originIdx == -1 || c.CreatedOn.Before(resp.Comments[originIdx].CreatedOn)) {
-				originIdx = i
-			}
-		}
-	}
-	for i, c := range resp.Comments {
-		// "activity" (APPROVAL_HISTORY) is ServiceNow's own audit trail and
-		// is never writable through CreateCaseComment -- see that method's
-		// identical restriction. Skipped, not an error.
-		if c.Type == domain.CommentTypeActivity {
-			continue
-		}
-		if i == originIdx {
-			continue
-		}
-		createdBy := "system"
-		if c.CreatedBy != nil && c.CreatedBy.Email != "" {
-			createdBy = c.CreatedBy.Email
-		}
-		// The explicit &c.CreatedOn (every other call site passes nil, see
-		// CreateCaseComment's own doc comment) preserves ServiceNow's own
-		// timestamp for this comment, not when this mirror step happens to
-		// run. SearchCaseComments orders by created_on DESC, so stamping
-		// NOW() here instead would misorder mirrored comments relative to
-		// their real ServiceNow chronology (caught in review on PR #2204).
-		//
-		// Written as the system (CreateCaseCommentAsSystem): ServiceNow's
-		// initial comments can include WORK_NOTE rows, which an external
-		// caller may not write (migration 0191), and the customer who just
-		// created this case is the caller here. The case was created under that
-		// caller's identity, so only this mirror of ServiceNow's own rows is
-		// elevated.
-		if _, err := s.repo.CreateCaseCommentAsSystem(ctx, domain.CreateCaseCommentRequest{
-			CaseID:    caseID,
-			Type:      c.Type,
-			Content:   c.Content,
-			CreatedBy: createdBy,
-		}, &c.CreatedOn); err != nil {
-			slog.ErrorContext(ctx, "sn create case: mirror initial ServiceNow comment failed", "caseId", caseID, "commentId", c.ID, "error", err)
-		}
 	}
 }
 
@@ -1245,9 +766,8 @@ func mergeUnique(a, b []string) []string {
 // rows) -- they were never really "watching" this one case specifically,
 // just standing in for "whoever holds this account role right now".
 //
-// Best-effort: ServiceNow already has the case by the time this runs (see
-// createCaseSNFirst's own "no orphan gets created" vs. "real drift"
-// distinction), so a failure here must not fail the create -- logged rather
+// Best-effort: the case already exists by the time this runs, so a failure
+// here must not fail the create -- logged rather
 // than returned, the same posture publishCaseCreatedEvent's own doc comment
 // documents for the sibling publish step right after this one. A bad id in
 // requestedWatcherIDs surfaces the same way: SetCaseWatchList's own
@@ -1270,18 +790,15 @@ func (s *caseService) addRequestedWatchers(ctx context.Context, caseID, callerEm
 // belongs on the watch list.
 //
 // creatorIdentity is c.CreatedBy, whatever shape it actually has -- NOT
-// reliably a resolved platform user id. The plain-Postgres path's is one
+// reliably a resolved platform user id. It is one
 // only when req.CreatedBy arrived empty and was resolved from the caller's
 // own token; in practice (confirmed live on a real deployment) it can
-// already be an email by the time CreateCase runs, and the ServiceNow-mirror
-// path's is always ServiceNow's own raw actor string (also, in practice, an
-// email) -- see CreateCaseFromServiceNow's own doc comment. Binding either
+// already be an email by the time CreateCase runs. Binding it
 // straight into work_item_watcher's real UUID user_id column the way
 // AddCaseWatcherIfAbsent (the commenter-subscribe path, which always does
 // have a resolved id from its own userRepo.GetUserByEmail call) does would
-// fail silently and leave the creator unsubscribed -- caught on review once
-// for the ServiceNow-mirror path specifically, then found live for the
-// plain-Postgres path too. AddCaseWatcherByEmailIfAbsent resolves either
+// fail silently and leave the creator unsubscribed -- found live.
+// AddCaseWatcherByEmailIfAbsent resolves either
 // shape itself, in the same insert statement, and skips -- never guesses --
 // when it matches no real user row.
 //
@@ -1632,20 +1149,15 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 	}
 
 	// Best-effort, in-process only -- deliberately not gated on s.publisher
-	// (never touches Event Hub), same reasoning
-	// snCaseService.applyResponseSLAOnComment's own doc comment gives for
-	// its own, separate ServiceNow-mode hook: a deployment without Event
-	// Hub configured must not lose SLA tracking as a side effect either.
+	// (never touches Event Hub): a deployment without Event Hub configured
+	// must not lose SLA tracking as a side effect either.
 	if req.Type == domain.CommentTypeComment {
 		s.completeResponseSLAOnComment(ctx, req.CaseID, isSupportEngineerResponse)
 	}
 
 	// Event publishing follows the write, not DATA_SOURCE -- see
 	// publishCaseCreatedEvent's own doc comment for why. authorName reuses
-	// the actor already resolved above -- unlike snCaseService's own
-	// version, this data source never needs publishCommentAdded's
-	// SearchCaseComments re-fetch trick, since the create response never
-	// loses the author's identity here in the first place.
+	// the actor already resolved above.
 	if s.publisher != nil {
 		if cv, err := s.GetCaseByID(ctx, req.CaseID); err != nil {
 			slog.ErrorContext(ctx, "create comment: enrich case for case.comment_added publish failed", "caseId", req.CaseID)
@@ -1662,45 +1174,9 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 		s.srNotices.OnComment(ctx, req.CaseID, c.ID, req.Type, req.Content, actorEmail, authorName, c.CreatedOn)
 	}
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise — see
-	// NewCaseServiceWithSNWriteback's own doc comment). Postgres has already
-	// committed by this point and is fully authoritative for the comment —
-	// this mirror's ONLY job is making sure ServiceNow's copy of the comment
-	// text exists too. It deliberately does NOT replicate
-	// snCaseService.CreateCaseComment's auto state-transition-on-reply
-	// (applyCustomerReplyStateTransition) — Postgres owns the real outcome:
-	// this service's own applyCustomerReplyStateTransition (below) decides
-	// the move here, and the UpdateCase it goes through mirrors that one
-	// state write to the previous system on its own. Uses CreateBareCaseComment
-	// specifically (not the full CreateCaseComment) so neither side effect
-	// ever fires twice, or fires against ServiceNow for an outcome only
-	// Postgres actually decided. Fires identically for both the token-
-	// resolved and M2M actorEmail paths -- the mirror doesn't care how the
-	// author was resolved.
-	// "activity" comments have no ServiceNow counterpart at all
-	// (CreateBareCaseComment rejects the type outright -- see its own doc
-	// comment) -- this is a permanent, 100%-guaranteed incompatibility, not
-	// a transient failure worth recording for backfill, so skip dispatch
-	// entirely rather than filling sn_writeback_failures with noise nobody
-	// can ever act on.
-	if s.snWriteback != nil && req.Type != domain.CommentTypeActivity {
-		if m, ok := s.snMirror.(snCommentMirror); ok {
-			mirrorCaseID, mirrorType, mirrorContent := req.CaseID, req.Type, req.Content
-			s.snWriteback.Dispatch(ctx, "case_comment", req.CaseID, "create",
-				map[string]any{"caseId": mirrorCaseID, "type": mirrorType, "content": mirrorContent},
-				func(writeCtx context.Context) error {
-					_, err := m.CreateBareCaseComment(writeCtx, mirrorCaseID, mirrorType, mirrorContent)
-					return err
-				},
-			)
-		}
-	}
-
-	// Last, after every other side effect of the comment itself, in the same
-	// position snCaseService.CreateCaseComment calls its own
-	// applyCustomerReplyStateTransition: the case.comment_added publish above
-	// precedes the case.status_changed publish this may cause.
+	// Last, after every other side effect of the comment itself: the
+	// case.comment_added publish above precedes the case.status_changed publish
+	// this may cause.
 	s.applyCustomerReplyStateTransition(ctx, req, actorEmail)
 
 	return domain.CreateCaseCommentResponse{
@@ -1717,15 +1193,11 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 // "response" SLA clock complete (SLAEngineService.CompleteResponseClock,
 // idempotent -- see repository.SLAEngineRepository.CompleteClock's own doc
 // comment) when isSupportEngineerResponse is true (see
-// isSupportEngineerAuthor below for how that's decided). This is
-// caseService's own equivalent of snCaseService.applyResponseSLAOnComment,
-// which caseService never reached before now -- a real, live-observed gap: a
+// isSupportEngineerAuthor below for how that's decided). This
+// closes a real, live-observed gap: a
 // support engineer's reply never stopped the response clock on this path,
 // so it kept running to breach regardless of how quickly the case was
-// actually answered. Shares the one CS_ENGINEER_ROLE config with that hook --
-// "CS engineer" and "support engineer" are the same real-world role, just
-// checked here via a different lookup (GetUserRoles) than snCaseService's
-// own.
+// actually answered. Uses the CS_ENGINEER_ROLE config, checked via GetUserRoles.
 //
 // Skips entirely, rather than guessing, when s.slaEngine is unset (no
 // database) or isSupportEngineerResponse is false -- the latter already
@@ -1797,16 +1269,14 @@ func (s *caseService) isSupportEngineerAuthor(ctx context.Context, caseID, actor
 // applyCustomerReplyStateTransition moves a case-like record back to
 // Waiting on WSO2 when a customer replies while it is Awaiting Info or
 // Solution Proposed -- WSO2 was waiting on the customer, and a reply means it
-// is WSO2's turn to act again. This is caseService's own port of
-// snCaseService.applyCustomerReplyStateTransition, the previous system's
-// rule, with the same semantics: only a customer-visible comment
+// is WSO2's turn to act again. Only a customer-visible comment
 // (req.Type == comment, never a work note), only from exactly those two
 // states (not Open/Work In Progress/Reopened, never Closed), only when the
 // author is a customer (see isCustomerCommentAuthor), and the move is made by
 // calling this service's own UpdateCase with State: WaitingOnWSO2 in-process,
 // after the comment has been written -- so the status-changed event, the
 // SLA state effects, the activity-feed entry stamped with the customer as the
-// actor and the dual-write mirror all happen exactly as for a manual move,
+// actor all happen exactly as for a manual move,
 // with no duplicated logic. One rule for every record UpdateCase handles: it
 // never looks at the record's type -- a case and a service request go through
 // this identical path, and the repository's own UpdateCase lands the write on
@@ -1871,7 +1341,7 @@ func (s *caseService) moveAwaitingInfoToWaitingOnWSO2(ctx context.Context, caseI
 // surely as one who comments, so the same rule applies (the shared
 // moveToWaitingOnWSO2OnCustomerActivity). Called only once an attachment is
 // truly stored and complete (CreateCaseAttachment with status complete,
-// ConfirmCaseAttachment for the two-step upload, and the dual-write create),
+// and ConfirmCaseAttachment for the two-step upload),
 // never for a pending placeholder. Only an attachment on the case itself
 // counts. The uploader is the calling identity in every one of those flows,
 // so the same scope-based customer check as for comments applies.
@@ -1915,9 +1385,7 @@ func (s *caseService) moveToWaitingOnWSO2OnCustomerActivity(ctx context.Context,
 }
 
 // isCustomerCommentAuthor answers "is this comment's author a customer" for
-// applyCustomerReplyStateTransition. snCaseService has no identity layer of
-// its own and answers it by looking the author up and checking CUSTOMER_ROLES;
-// this data source knows the caller: an external caller (the resolved scope
+// applyCustomerReplyStateTransition. The caller is known: an external caller (the resolved scope
 // is neither Unrestricted nor HasInternalAccess -- the same predicate as
 // repository.IsExternalCaller, and the exact complement of the "internal
 // caller" UpdateCase's resolution-fields requirement uses) is a registered
@@ -1969,37 +1437,21 @@ func (s *caseService) SearchCaseComments(ctx context.Context, req domain.SearchC
 	}, nil
 }
 
-// stateChangeCommitted reports whether the UpdateCase call that just wrote
-// newState committed a real state change, which is the condition for
-// dispatching the mirror PATCH. committedPrev is the state the repository read
-// under the row lock immediately before its own write, so it is exact even when
-// a concurrent UpdateCase on the same case wrote first. The pre-write view
-// (before) is only a fallback for a repository that reported no previous state,
-// and an unknown previous state counts as a change (the pre-existing posture:
-// better a redundant mirror write than a lost one).
-func stateChangeCommitted(committedPrev *domain.CaseState, before *domain.CaseView, newState domain.CaseState) bool {
-	if committedPrev != nil {
-		return *committedPrev != newState
-	}
-	return before == nil || before.State == nil || *before.State != newState
-}
-
 // UpdateCase implements CaseService.
 func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
 	if err := validateUUIDs("id", []string{req.ID}); err != nil {
 		return domain.UpdateCaseResponse{}, err
 	}
 	// A type transfer has its own path: it moves the case between extension
-	// tables (and, under dual-write, asks ServiceNow first inside the same
-	// transaction) -- see transferCaseType. Without the wiring it falls through
+	// tables -- see transferCaseType. Without the wiring it falls through
 	// to the refusal below, exactly as before.
 	if req.Type != nil && s.typeTransfer != nil {
 		return s.transferCaseType(ctx, req)
 	}
 	// Fields with no Postgres implementation at all: a full type transfer
-	// (unless wired, above), and everything sn_case_service.go's own UpdateCase only ever accepts
+	// (unless wired, above), and everything that is only ever accepted
 	// as PART of one -- engagementType/engagementPaymentType/issueType/
-	// catalogId/catalogItemId/variables are rejected there too whenever
+	// catalogId/catalogItemId/variables are rejected whenever
 	// req.Type is nil ("... are only allowed when type is also provided").
 	// addPublicComment/product/publicTicket (the "Share Fix ETA" comment
 	// side effect) have no Postgres equivalent either. autocloseHoldUntil
@@ -2010,14 +1462,10 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	if req.Type != nil || req.EngagementType != nil || req.EngagementPaymentType != nil || req.IssueType != nil ||
 		req.CatalogID != nil || req.CatalogItemID != nil || len(req.Variables) > 0 ||
 		req.AddPublicComment != nil || req.Product != nil || req.PublicTicket != nil {
-		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "type, engagementType, engagementPaymentType, issueType, catalogId, catalogItemId, variables, addPublicComment, product, and publicTicket are only supported for the ServiceNow data source"}
+		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "type, engagementType, engagementPaymentType, issueType, catalogId, catalogItemId, variables, addPublicComment, product, and publicTicket are not supported"}
 	}
 
-	// The exclusive/combinable split below mirrors sn_case_service.go's own
-	// UpdateCase exactly (see that method's identically-named
-	// exclusiveCount/combinableCount) -- the two data sources must accept
-	// the same field combinations, not two different rulebooks for the same
-	// PATCH endpoint. State/Severity/WorkState/WatchList/AssigneeEmail/
+	// The exclusive/combinable split below: State/Severity/WorkState/WatchList/AssigneeEmail/
 	// ParentID/Acknowledge each carry their own side effects (billable-status
 	// detection, watch-list replacement, first-write-wins acknowledgement,
 	// ...) and are mutually exclusive both with each other and with every
@@ -2085,8 +1533,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "state, severity, workState, watchList, addWatchers/removeWatchers, assigneeEmail, parentId, acknowledge, and markFixIssued cannot be combined with each other or with any other field in the same request"}
 	}
 	// resolutionCode/cause/closeNotes ride along with a state change only --
-	// same restriction sn_case_service.go's own UpdateCase enforces
-	// (snResolutionStates: closed or solution_proposed only). They have no
+	// closed or solution_proposed only. They have no
 	// meaning attached to a severity or workState change, and no meaning at
 	// all without a state change in the same request. This must run before
 	// the branch dispatch below: neither exclusiveCount nor combinableCount
@@ -2170,8 +1617,8 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// before is the case's full view immediately prior to this update — used
 	// to detect a genuine state/workState change (a caller re-PATCHing the
 	// case's current state must not send every watcher a false "status
-	// changed" notification, nor gain a spurious activity-feed entry, the
-	// same guard snCaseService.UpdateCase already applies) and, on a genuine
+	// changed" notification, nor gain a spurious activity-feed entry)
+	// and, on a genuine
 	// state change, to build case.status_changed's payload
 	// (Recipients/ProjectID/etc. — see publishStatusChangedEvent). Fetched
 	// whenever either field is set, regardless of s.publisher: previously
@@ -2230,9 +1677,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// rule ServiceNow's real instance already applies natively via its own
 	// workflow (the legacy ALLOWED_STATE_TRANSITIONS/SUPERUSER_STATE_TRANSITIONS
 	// scoped-app tables this file's caseStateTransitionsExternal/Internal
-	// port) -- sn_case_service.go needs no equivalent check of its own, since
-	// ServiceNow's own business rules already reject an illegal transition
-	// server-side. A before fetch failure (before == nil, or a case with no
+	// port). A before fetch failure (before == nil, or a case with no
 	// State of its own type) can't confirm the current state, so this fails
 	// closed rather than silently allowing an unverified transition. A real
 	// GetCaseByID error (a missing case, a transient read failure) is
@@ -2302,141 +1747,6 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 	}
 
-	// Dual-write only: closing (or proposing a solution for) a plain "case"
-	// requires all three resolution fields -- but only for an INTERNAL
-	// caller (WSO2 staff). The mirrored ServiceNow write enforces this too;
-	// enforcing it here keeps the stores from diverging (a Postgres-only
-	// close with no resolution data can never be mirrored). Plain Postgres
-	// mode keeps its current, looser behaviour.
-	//
-	// Scoped to type == "case" specifically -- found live as a real bug:
-	// closing an engagement/service_request/security_report_analysis/
-	// announcement (the other four case-like work_item types, see
-	// "Case-like work_item types" elsewhere in this codebase) hit this same
-	// requirement even though the webapp's own close flow for those types
-	// never collects these fields. They may still send them -- every type
-	// but announcement has resolution_code since migration 0184 -- they are
-	// just not required, as ServiceNow leaves them empty on most closed
-	// records of those types. A fetch
-	// failure above (before == nil) can't confirm the type, so this still
-	// conservatively requires the fields rather than silently exempting a
-	// case whose type just couldn't be read.
-	//
-	// Also scoped to an internal caller -- found live as a second, related
-	// bug: resolutionCode/cause are WSO2's own case-resolution taxonomy
-	// (e.g. "Product Bug", "Infrastructure Network"), support-engineer
-	// vocabulary a customer closing their own case was never meant to
-	// classify their issue with. The Customer Portal's own close dialog
-	// should never ask an external caller for this -- only an internal
-	// (WSO2 staff) caller closing a case should be required to supply it.
-	//
-	// "Internal" is scope.Unrestricted OR scope.HasInternalAccess, not just
-	// Unrestricted alone -- a caller whose email also carries an active
-	// EXTERNAL "user" row (a mixed identity) resolves to a non-Unrestricted,
-	// project-scoped AccessScope under accessService.scopeForUser's own
-	// "external wins" rule for data-VISIBILITY scoping, but is still
-	// genuinely WSO2 staff and must still be required to classify the
-	// case -- see AccessScope.HasInternalAccess's own doc comment (a
-	// CodeRabbit-caught gap in an earlier version of this fix, which used
-	// Unrestricted alone and let such a caller bypass the requirement). A
-	// ResolveScope failure here can't confirm the caller is external, so it
-	// conservatively keeps requiring the fields, same posture as the type
-	// check just above.
-	//
-	// An external caller is not simply exempted, either -- a second
-	// CodeRabbit-caught gap: the comment above this block already asserts
-	// "the mirrored data source enforces this too", i.e. ServiceNow's own
-	// case-closure workflow genuinely requires these fields (confirmed via
-	// snResolutionCodeKey/snCauseKey, which both exist and both already
-	// cover the two defaults used below). Leaving them nil for an external
-	// caller would make the best-effort, asynchronous ServiceNow mirror
-	// write fail outright, leaving the mirrored case open/unresolved while
-	// Postgres shows it closed -- the exact divergence this requirement
-	// exists to prevent. So a missing field is defaulted instead of
-	// skipped: "solved by customer" / "unknown cause" / a generic note are
-	// real, valid values on both sides, not nulls -- sparing the customer
-	// an internal-classification question they can't answer while still
-	// keeping both stores in sync.
-	//
-	// REVERSED 2026-10-13: the three lines above were the whole rationale
-	// for defaulting instead of leaving the fields nil, and that rationale
-	// is being deliberately overridden, not found wrong. Product decision:
-	// CSM must stop fabricating resolutionCode/cause/closeNotes values on a
-	// customer's own close -- "solved by customer"/"unknown"/a canned note
-	// are not things the customer said, and per a human operator's direct
-	// recollection of the prior Ballerina-entity + Ballerina-customer-portal-
-	// backend era, ServiceNow apparently never required these fields from a
-	// customer-initiated close at all, so this restores that looser
-	// behaviour rather than inventing new product behaviour. An external
-	// close with none of the three fields supplied now proceeds with all
-	// three nil, both in Postgres and in whatever reaches the async
-	// ServiceNow mirror (see the dispatch below, which already omits
-	// resolutionCode/cause/closeNotes from the mirror payload entirely
-	// whenever all three are nil -- this was already a valid prior state,
-	// e.g. an internal caller patching workState with no state change).
-	//
-	// This explicitly REVERSES the CodeRabbit-caught gap recorded just
-	// above, including the identity-based fix that followed it in
-	// production (case CS0378899: ServiceNow's scripted API rejected these
-	// exact default values outright under the external caller's own
-	// identity, "resolutionCode, cause, and closeNotes cannot be provided
-	// by this user" -- fixed by mirroring as the integration's own M2M
-	// identity whenever this block had just defaulted the fields,
-	// snFieldPatcher's asSystemUser).
-	//
-	// CodeRabbit-caught gap in THIS revision, fixed before merge: removing
-	// the defaulting did not, by itself, stop an external caller from
-	// supplying resolutionCode/cause/closeNotes EXPLICITLY -- and combined
-	// with asSystemUser, an explicitly-supplied value would now be written
-	// to Postgres and mirrored to ServiceNow under the integration's own
-	// system identity, successfully bypassing the very "this is WSO2's
-	// internal classification, not a customer's to set" rule
-	// CS0378899's own error message enforces. Before this fix, the
-	// pre-existing code path had the opposite, accidental protection: an
-	// external caller's own explicit value was previously mirrored under
-	// THEIR OWN identity (asSystemUser didn't exist yet) and ServiceNow
-	// itself would refuse it -- a protection that would have silently
-	// disappeared the moment asSystemUser started covering this case too.
-	// External callers are therefore refused outright, below, the moment
-	// they supply any of the three fields for a close/solution_proposed --
-	// never silently dropped, never defaulted, never accepted and
-	// mirrored under a system identity. This refusal runs BEFORE
-	// s.repo.UpdateCase, so a rejected request writes nothing to Postgres
-	// either -- values ServiceNow would never have accepted must not get a
-	// chance to exist in Postgres first and be "mirror pending" for ever.
-	//
-	// Whether ServiceNow's scripted API genuinely still requires these
-	// three fields at all for a customer-identity close has NOT been
-	// independently re-verified against a live ServiceNow tenant as part of
-	// this change -- that verification is a known, explicit follow-up being
-	// done separately. If SN does still hard-require them, the async mirror
-	// write for an external close with no resolution fields will fail (same
-	// failure mode the original comment warned about), surfacing as a
-	// growing sn_writeback_failures backlog rather than a loud error here,
-	// since this path is best-effort/async by design (see the "Best-effort
-	// ServiceNow mirror write" comment on the dispatch block below).
-	if s.snWriteback != nil && req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
-		if before == nil || before.Type == nil || *before.Type == "case" {
-			if isInternalCaller {
-				if req.ResolutionCode == nil || req.Cause == nil || req.CloseNotes == nil || strings.TrimSpace(*req.CloseNotes) == "" {
-					return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are required when state is closed or solution_proposed"}
-				}
-			} else if req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil {
-				// External (customer) caller supplying any of the three
-				// explicitly: refused, not accepted. See this block's own
-				// doc comment above for why -- this is WSO2's internal
-				// resolution taxonomy, never the customer's to set,
-				// regardless of what identity a mirror write would later
-				// run as.
-				return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are not allowed for external callers"}
-			}
-			// External (customer) caller supplying none of the three: no
-			// requirement and no defaulting. See this block's own doc
-			// comment above (2026-10-13) for why the prior auto-defaulting
-			// was removed.
-		}
-	}
-
 	// actorEmail/actorID are resolved best-effort, not required, since this
 	// branch has never required an authenticated caller before now (no
 	// permission model exists for Postgres-side case mutations yet -- see
@@ -2475,22 +1785,19 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// same row lock as the write that triggers it -- see
 	// recomputeTimeCardsBillable's own doc comment for why. Nothing to call
 	// from here anymore.
-	c, oldSeverity, committedPrevState, err := s.repo.UpdateCase(ctx, req, actorID)
+	c, oldSeverity, _, err := s.repo.UpdateCase(ctx, req, actorID)
 	if err != nil {
 		return domain.UpdateCaseResponse{}, err
 	}
 
 	// Deliberately independent of s.publisher (never touches Event Hub) --
-	// same reasoning snCaseService's own applyCaseStateSLAEffects call site
-	// gives (SLAEngineService.ApplyCaseStateEffects' own doc comment): a
+	// see SLAEngineService.ApplyCaseStateEffects' own doc comment: a
 	// deployment without Event Hub configured must not lose SLA
 	// pause/resume/completion as a side effect. req.State != nil alone is
 	// enough, not a genuine-change check -- every effect
 	// ApplyCaseStateEffects applies is idempotent, so a caller re-PATCHing
 	// the case's own current state just redundantly re-applies the same
-	// effect harmlessly. This is a real, live-observed gap this fixes: the
-	// Postgres/dual-write path never paused/resumed/completed workaround or
-	// resolution clocks on any state transition at all before now.
+	// effect harmlessly.
 	//
 	// !adminReopen: a closed case has no open clocks left to pause/resume --
 	// they were all force-completed when it closed -- so there is nothing
@@ -2536,19 +1843,12 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 			slog.ErrorContext(ctx, "update case: enrich case for case.severity_changed publish failed", "caseId", req.ID)
 		} else {
 			// Clocks are revised BEFORE the publish below, not after -- same
-			// race this package's own createCasePostgres/createCaseSNFirst
-			// ordering avoids for case.created: csm-notification-service
+			// race CreateCase's ordering avoids for case.created: csm-notification-service
 			// reacts to case.severity_changed by re-registering its own
 			// clocks from entity-service's current state, and a publish that
 			// goes out before ReviseCaseClocks commits can read the OLD
-			// clocks back. Deliberately independent of s.publisher -- see
-			// reviseCaseSLAClocks' own doc comment (sn_case_service.go) for
-			// why revising SLA clocks must not depend on Event Hub being
-			// configured. A real, live-observed gap this fixes: the
-			// Postgres/dual-write path never cancelled a case's old-severity
-			// clocks and registered fresh ones on a severity change at all
-			// before now, so they kept running against durations that no
-			// longer applied to the case's real severity.
+			// clocks back. Deliberately independent of s.publisher -- revising
+			// SLA clocks must not depend on Event Hub being configured.
 			if s.slaEngine != nil {
 				projectID := ""
 				if cv.ProjectDetails != nil {
@@ -2573,133 +1873,6 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 			}
 			cv.WatchList = s.filterActiveWatchListUsers(ctx, cv, cv.WatchList)
 			publishSeverityChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req.ID, string(derefSeverity(oldSeverity)), string(*c.Severity), cv)
-		}
-	}
-
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise — see
-	// NewCaseServiceWithSNWriteback's own doc comment). Postgres has already
-	// committed by this point; this fires after, asynchronously, and never
-	// affects this response. UPDATE stays Postgres-first/async — unlike
-	// CreateCase (see that method's own doc comment for why create is
-	// SN-first/synchronous instead): a failed async mirror write here just
-	// means ServiceNow's copy of an EXISTING, already-created case is stale
-	// on one field until retried by hand, not a permanent orphan the way a
-	// failed async case CREATE would be.
-	//
-	// Covers State/Severity/WorkState — fieldCount above guarantees at most
-	// one of the three is set on req, so exactly one of these three branches
-	// ever fires per call. State/Severity joined this mirror later than
-	// WorkState did: snCaseService.UpdateCase (the ServiceNow-mode method
-	// WorkState originally mirrored through) performs a live GetCaseByID
-	// read against ServiceNow before its PATCH whenever State or Severity is
-	// set, which this mode must never do. patchCaseFields (sn_case_service.go)
-	// is the fix — a bare PATCH with none of UpdateCase's read/no-op-detection/
-	// event-publish behavior — reached here through the snFieldPatcher
-	// interface rather than the full snMirror.UpdateCase this method used to
-	// call for WorkState. Each branch builds its own single-field mirror
-	// request/payload rather than forwarding req itself, so this can never
-	// accidentally carry a second field into the mirror call.
-	if s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snFieldPatcher); ok {
-			switch {
-			// Same no-op exemption as the state-transition guard above: a
-			// caller resending the state the case is already in (a
-			// documented read-then-write race, or a retry/double-click)
-			// isn't a transition, so there is nothing for the mirror to
-			// apply either. Without this guard the mirror PATCHed the
-			// downstream data source with the unchanged state every time,
-			// which its own workflow has no "transition to self" entry for
-			// and rejects identically on every attempt -- a steady stream
-			// of permanently unretried sn_writeback_failures rows for a
-			// state that never actually changed.
-			case req.State != nil && stateChangeCommitted(committedPrevState, before, *req.State):
-				state := *req.State
-				// Only mirror a genuine state change, matching the
-				// activity-log/publish guards just above (before != nil &&
-				// derefState(before.State) != *req.State) -- before is
-				// guaranteed non-nil here whenever req.State != nil (the
-				// state-transition guard earlier in this function already
-				// returns before this point otherwise). Without this, a
-				// no-op re-PATCH (the case already in the requested state)
-				// still dispatched a PATCH that asked the downstream data
-				// source to move the case to the state it's already in --
-				// a self-transition most of that system's own workflows
-				// don't list as a legal move from that state (observed
-				// live: "Invalid transition from 'Waiting On WSO2' to
-				// stateKey 1003. Allowed transitions: Closed.", stateKey
-				// 1003 being Waiting On WSO2 itself), recorded as a
-				// dual-write failure for a change that was never a real
-				// transition in the first place. This also closes the
-				// specific race applyCustomerReplyStateTransition's own
-				// KNOWN GAP describes: two near-simultaneous customer
-				// replies can both read the case as Awaiting Info/Solution
-				// Proposed and both call UpdateCase with the same target
-				// state before either write commits. The pre-write
-				// `before` read above cannot close that race (both calls
-				// see the old state); stateChangeCommitted therefore
-				// prefers the previous state the repository read under the
-				// row lock, so only the call whose write actually changed
-				// the state dispatches the mirror.
-				{
-					// closed/solution_proposed must carry resolutionCode,
-					// cause and closeNotes to the mirror: the downstream
-					// data source rejects the transition without all
-					// three. Postgres has already stored them above.
-					var resolution *caseResolutionFields
-					payload := map[string]any{"id": req.ID, "state": state}
-					if req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil {
-						resolution = &caseResolutionFields{Code: req.ResolutionCode, Cause: req.Cause, CloseNotes: req.CloseNotes}
-						payload["resolutionCode"], payload["cause"], payload["closeNotes"] = req.ResolutionCode, req.Cause, req.CloseNotes
-					}
-					// asSystemUser's condition is kept exactly as it was when
-					// introduced (case CS0378899) -- !isInternalCaller &&
-					// resolution != nil -- but the validation block above now
-					// refuses any external caller who supplies a non-nil
-					// resolutionCode/cause/closeNotes outright, before this
-					// code ever runs. So in practice, by the time control
-					// reaches here, an external caller's resolution is always
-					// nil (nothing to mirror, asSystemUser evaluates false) and
-					// an internal caller's is handled by the isInternalCaller
-					// branch (asSystemUser also false: they mirror under their
-					// own identity, as always). This condition is deliberately
-					// NOT simplified to `false` or removed: it is the one
-					// remaining guard against resolution ever reaching this
-					// dispatch as non-nil for a non-internal caller through
-					// some future code path that bypasses the validation
-					// block above -- keeping it is cheap insurance against
-					// silently reintroducing the exact bypass CodeRabbit
-					// caught (mirroring a customer-supplied resolution value
-					// under a system identity that lets it slip past
-					// ServiceNow's own rejection of it).
-					asSystemUser := !isInternalCaller && resolution != nil
-					s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-						payload,
-						func(writeCtx context.Context) error {
-							_, err := patcher.patchCaseFields(writeCtx, req.ID, &state, nil, nil, nil, resolution, asSystemUser)
-							return err
-						},
-					)
-				}
-			case req.Severity != nil:
-				severity := *req.Severity
-				s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-					map[string]any{"id": req.ID, "severity": severity},
-					func(writeCtx context.Context) error {
-						_, err := patcher.patchCaseFields(writeCtx, req.ID, nil, &severity, nil, nil, nil, false)
-						return err
-					},
-				)
-			case req.WorkState != nil:
-				workState := *req.WorkState
-				s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-					map[string]any{"id": req.ID, "workState": workState},
-					func(writeCtx context.Context) error {
-						_, err := patcher.patchCaseFields(writeCtx, req.ID, nil, nil, &workState, nil, nil, false)
-						return err
-					},
-				)
-			}
 		}
 	}
 
@@ -2926,30 +2099,6 @@ func (s *caseService) updateCaseWatchList(ctx context.Context, req domain.Update
 		return domain.UpdateCaseResponse{}, err
 	}
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise -- see
-	// NewCaseServiceWithSNWriteback's own doc comment). Postgres has already
-	// committed by this point; this fires after, asynchronously, and never
-	// affects this response. Safe to mirror by id -- case CREATE is
-	// ServiceNow-first under this data source (createCaseSNFirst), so req.ID
-	// IS the real ServiceNow sys_id round-tripped through sysidToUUID.
-	// patchCaseWatchList (sn_case_service.go) is a bare PATCH with none of
-	// snCaseService.UpdateCase's own read-before-write/event-publish
-	// behavior, reached through the snWatchListPatcher interface, same
-	// pattern as the State/Severity/WorkState mirror above.
-	if s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snWatchListPatcher); ok {
-			mirrorUserIDs := append([]string(nil), userIDs...)
-			s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-				map[string]any{"id": req.ID, "watchList": mirrorUserIDs},
-				func(writeCtx context.Context) error {
-					_, err := patcher.patchCaseWatchList(writeCtx, req.ID, mirrorUserIDs)
-					return err
-				},
-			)
-		}
-	}
-
 	return domain.UpdateCaseResponse{
 		Message: "Case updated successfully",
 		Case: domain.UpdatedCase{
@@ -3000,32 +2149,6 @@ func (s *caseService) updateCaseWatchDelta(ctx context.Context, req domain.Updat
 	watchers, updatedOn, err := s.repo.ChangeCaseWatchers(ctx, req.ID, req.AddWatchers, req.RemoveWatchers, actor.Email)
 	if err != nil {
 		return domain.UpdateCaseResponse{}, err
-	}
-
-	// Best-effort ServiceNow mirror (dual-write only), same as the replace
-	// branch. The mirror is a whole-list PATCH, so the list is read from the
-	// stored watchers when the write runs, not taken from this request: two
-	// changes to one case can commit in one order and be dispatched in
-	// another, and a list captured here would let the earlier commit's list
-	// overwrite the later one. It is the stored rows, not the response list,
-	// because the response hides stored watchers the portal does not show (an
-	// external user who is no longer a project contact), which a replace would
-	// then drop in ServiceNow. The account's default stakeholders are resolved,
-	// never stored, so they are not in it.
-	if s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snWatchListPatcher); ok {
-			s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-				map[string]any{"id": req.ID, "addWatchers": req.AddWatchers, "removeWatchers": req.RemoveWatchers},
-				func(writeCtx context.Context) error {
-					storedIDs, err := s.repo.CaseWatcherUserIDs(writeCtx, req.ID)
-					if err != nil {
-						return err
-					}
-					_, err = patcher.patchCaseWatchList(writeCtx, req.ID, storedIDs)
-					return err
-				},
-			)
-		}
 	}
 
 	return domain.UpdateCaseResponse{
@@ -3099,7 +2222,7 @@ func (s *caseService) updateCaseAssignee(ctx context.Context, req domain.UpdateC
 	// concurrent requests assigning the same case to the same engineer
 	// can't both observe "unchanged" (or both "changed") this way, unlike a
 	// check-then-act GetCaseByID comparison, which could let both calls see
-	// a stale "not yet assigned" state and both publish/mirror the same
+	// a stale "not yet assigned" state and both publish the same
 	// no-op, sending watchers a duplicate "case assigned" notification
 	// (CodeRabbit finding on PR #1989).
 	var userID *string
@@ -3135,27 +2258,6 @@ func (s *caseService) updateCaseAssignee(ctx context.Context, req domain.UpdateC
 		s.recordFieldChangeActivity(ctx, req.ID, "assigned_to_id", previousAssigneeName, assigneeName, actor.Email)
 	}
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only -- same Postgres-first/async posture as updateCaseWatchList's own
-	// mirror above. On a clear, patcher.patchCaseAssignee receives a nil
-	// pointer rather than an empty string, since an empty string is
-	// ambiguous with a genuinely empty value.
-	if s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snAssigneePatcher); ok {
-			var mirrorEmail *string
-			if !isClear {
-				e := assignee.Email
-				mirrorEmail = &e
-			}
-			s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-				map[string]any{"id": req.ID, "assigneeEmail": mirrorEmail},
-				func(writeCtx context.Context) error {
-					return patcher.patchCaseAssignee(writeCtx, req.ID, mirrorEmail)
-				},
-			)
-		}
-	}
-
 	resp := domain.UpdateCaseResponse{
 		Message: "Case updated successfully",
 		Case: domain.UpdatedCase{
@@ -3173,12 +2275,7 @@ func (s *caseService) updateCaseAssignee(ctx context.Context, req domain.UpdateC
 // updateCaseMarkFixIssued implements UpdateCase's MarkFixIssued branch:
 // stamping work_item.fix_issued_on via CaseRepository.MarkCaseFixIssued
 // (first-write-wins -- a case whose fix is already marked issued succeeds as
-// a no-op, echoing the existing timestamp rather than erroring). The
-// ServiceNow mirror write is dispatched only when this call is the one that
-// actually set fix_issued for the first time (alreadySet false) -- a repeat
-// call on an already-marked case changed nothing in Postgres, so there is
-// nothing new to mirror and dispatching again would just be redundant noise
-// in sn_writeback_failures on every retry.
+// a no-op, echoing the existing timestamp rather than erroring).
 func (s *caseService) updateCaseMarkFixIssued(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
 	if !*req.MarkFixIssued {
 		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "markFixIssued must be true; unmarking a case's fix as issued is not supported"}
@@ -3206,19 +2303,6 @@ func (s *caseService) updateCaseMarkFixIssued(ctx context.Context, req domain.Up
 		s.recordFieldChangeActivity(ctx, req.ID, "fix_issued_on", "", fixIssued.UTC().Format(time.RFC3339), actorEmail)
 	}
 
-	if !alreadySet && s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snFieldPatcher); ok {
-			markFixIssued := true
-			s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-				map[string]any{"id": req.ID, "markFixIssued": true},
-				func(writeCtx context.Context) error {
-					_, err := patcher.patchCaseFields(writeCtx, req.ID, nil, nil, nil, &markFixIssued, nil, false)
-					return err
-				},
-			)
-		}
-	}
-
 	return domain.UpdateCaseResponse{
 		Message: "Case updated successfully",
 		Case: domain.UpdatedCase{
@@ -3229,10 +2313,9 @@ func (s *caseService) updateCaseMarkFixIssued(ctx context.Context, req domain.Up
 	}, nil
 }
 
-// publishCaseAssigned mirrors snCaseService.publishCaseAssigned -- see that
-// function's own doc comment for the full design rationale (Recipients is
+// publishCaseAssigned publishes case.assigned (Recipients is
 // the case's watch list only, bounded by publishCaseAssignedTimeout).
-// Unlike the ServiceNow version, this re-fetches the case AFTER the write:
+// This re-fetches the case AFTER the write:
 // updateCaseAssignee's own pre-write GetCaseByID (above) exists only to
 // detect the no-op case, not to reuse as a payload source, since
 // cv.ProjectDetails/cv.WatchList don't change based on the assignment
@@ -3290,8 +2373,8 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 // acknowledgeCase implements UpdateCase's Acknowledge branch: claiming the
 // case for the calling engineer via CaseRepository.AcknowledgeCase's atomic
 // "first write wins" semantics -- same idempotent contract
-// domain.UpdateCaseRequest.Acknowledge's own doc comment documents for the
-// ServiceNow data source. Like updateCaseAssignee, there is no caller-role
+// domain.UpdateCaseRequest.Acknowledge's own doc comment documents. Like
+// updateCaseAssignee, there is no caller-role
 // check here (no Postgres-side permission model exists yet) -- deliberately
 // unenforced rather than invented.
 func (s *caseService) acknowledgeCase(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
@@ -3305,28 +2388,12 @@ func (s *caseService) acknowledgeCase(ctx context.Context, req domain.UpdateCase
 		return domain.UpdateCaseResponse{}, err
 	}
 
-	// Only publish/mirror when this call is the one that actually claimed
-	// it -- a repeat Acknowledge:true against an already-acknowledged case
-	// changed nothing in Postgres, so there's nothing new to react to. See
-	// snCaseService.publishCaseAcknowledged's own doc comment for the same
-	// AlreadyAcknowledged distinction on the ServiceNow data source.
+	// Only publish when this call is the one that actually claimed it -- a
+	// repeat Acknowledge:true against an already-acknowledged case changed
+	// nothing in Postgres, so there's nothing new to react to.
 	if !alreadyAcknowledged {
 		s.publishCaseAcknowledged(ctx, req.ID, ackBy.Name)
 		s.recordFieldChangeActivity(ctx, req.ID, "acknowledged_by_user_id", "", ackBy.Name, actor.Email)
-	}
-
-	// Only mirror to ServiceNow when this call is the one that actually
-	// claimed it -- a repeat Acknowledge:true against an already-acknowledged
-	// case changed nothing in Postgres, so there's nothing new to mirror.
-	if !alreadyAcknowledged && s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snAcknowledgePatcher); ok {
-			s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-				map[string]any{"id": req.ID, "acknowledge": true},
-				func(writeCtx context.Context) error {
-					return patcher.patchCaseAcknowledge(writeCtx, req.ID)
-				},
-			)
-		}
 	}
 
 	return domain.UpdateCaseResponse{
@@ -3341,12 +2408,11 @@ func (s *caseService) acknowledgeCase(ctx context.Context, req domain.UpdateCase
 	}, nil
 }
 
-// publishCaseAcknowledged mirrors snCaseService.publishCaseAcknowledged --
-// see that function's own doc comment for the full design rationale
+// publishCaseAcknowledged publishes case.acknowledged
 // (Chat-only, no Recipients/email reaction; bounded by
 // publishCaseAcknowledgedTimeout). acknowledgerName comes straight from
 // CaseRepository.AcknowledgeCase's own return value (ackBy.Name) rather
-// than a second lookup -- unlike ServiceNow, this data source computed that
+// than a second lookup -- this data source computed that
 // identity itself in the same round trip that performed the claim.
 func (s *caseService) publishCaseAcknowledged(ctx context.Context, caseID, acknowledgerName string) {
 	if s.publisher == nil {
@@ -3384,8 +2450,8 @@ func (s *caseService) publishCaseAcknowledged(ctx context.Context, caseID, ackno
 
 // updateCaseParent implements UpdateCase's ParentID branch: writing
 // work_item.parent_id via CaseRepository.UpdateCaseParent. Its own dedicated
-// branch, not the field bundle below, because sn_case_service.go's own
-// UpdateCase keeps parentId fully exclusive of every other field -- see this
+// branch, not the field bundle below, because UpdateCase
+// keeps parentId fully exclusive of every other field -- see this
 // file's exclusiveCount/combinableCount split in UpdateCase itself.
 func (s *caseService) updateCaseParent(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
 	if err := validateUUIDs("parentId", []string{*req.ParentID}); err != nil {
@@ -3415,20 +2481,6 @@ func (s *caseService) updateCaseParent(ctx context.Context, req domain.UpdateCas
 	}
 	s.recordFieldChangeActivity(ctx, req.ID, "parent_id", oldParentNumber, newParentNumber, actor.Email)
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only -- same Postgres-first/async posture as every sibling branch above.
-	if s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snParentPatcher); ok {
-			parentID := *req.ParentID
-			s.snWriteback.Dispatch(ctx, "case", req.ID, "update",
-				map[string]any{"id": req.ID, "parentId": parentID},
-				func(writeCtx context.Context) error {
-					return patcher.patchCaseParent(writeCtx, req.ID, parentID)
-				},
-			)
-		}
-	}
-
 	return domain.UpdateCaseResponse{
 		Message: "Case updated successfully",
 		Case:    domain.UpdatedCase{ID: req.ID, UpdatedOn: updatedOn},
@@ -3438,7 +2490,7 @@ func (s *caseService) updateCaseParent(ctx context.Context, req domain.UpdateCas
 // updateCaseFields implements UpdateCase's combinable "plain field" bundle --
 // any subset of Subject/Description/DeploymentID/DeployedProductID/
 // BestCaseFixEta/MostLikelyFixEta/WorstCaseFixEta/RelatedCaseID/
-// WorkaroundProvided, mirroring sn_case_service.go's own UpdateCase
+// WorkaroundProvided, matching UpdateCase's
 // combinableCount group exactly (see UpdateCase's own doc comment for why
 // resolutionCode/cause/closeNotes/issueType are deliberately NOT among
 // them). Validates the fields this data source can express before writing
@@ -3538,8 +2590,7 @@ func (s *caseService) updateCaseFields(ctx context.Context, req domain.UpdateCas
 	// comment for the two hardcoded CompleteClock hooks this replaced. No
 	// override needed on this data source -- s.repo.UpdateCaseFields just
 	// above already committed to this service's own Postgres row, so the
-	// fresh read ApplyCaseFieldEffects makes is already correct (contrast
-	// snCaseService.UpdateCase's own call site, which does need one).
+	// fresh read ApplyCaseFieldEffects makes is already correct .
 	if s.slaEngine != nil && (req.WorkaroundProvided != nil || req.BestCaseFixEta != nil || req.MostLikelyFixEta != nil || req.WorstCaseFixEta != nil) {
 		s.slaEngine.ApplyCaseFieldEffects(ctx, req.ID, nil, nil)
 	}
@@ -3551,51 +2602,6 @@ func (s *caseService) updateCaseFields(ctx context.Context, req domain.UpdateCas
 	// published this before.
 	if req.WorkaroundProvided != nil && *req.WorkaroundProvided {
 		publishWorkaroundProvidedEvent(ctx, s.publisher, req.ID)
-	}
-
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only -- same Postgres-first/async posture as every sibling branch
-	// above. The recorded payload carries the actual values patchCaseFieldsBundle
-	// forwards to ServiceNow (every field that backing service actually
-	// supports except Description -- see that method's own doc comment for
-	// why), not a fixed field-name placeholder, so a manual replay off
-	// sn_writeback_failures has something to replay.
-	if s.snWriteback != nil {
-		if patcher, ok := s.snMirror.(snFieldsBundlePatcher); ok {
-			writebackPayload := map[string]any{"id": req.ID}
-			if req.Subject != nil {
-				writebackPayload["subject"] = *req.Subject
-			}
-			if req.DeploymentID != nil {
-				writebackPayload["deploymentId"] = *req.DeploymentID
-			}
-			if req.DeployedProductID != nil {
-				writebackPayload["deployedProductId"] = *req.DeployedProductID
-			}
-			if req.RelatedCaseID != nil {
-				writebackPayload["relatedCaseId"] = *req.RelatedCaseID
-			}
-			if req.AutocloseHoldUntil != nil {
-				writebackPayload["autocloseHoldUntil"] = formatSNDateOnly(req.AutocloseHoldUntil)
-			}
-			if req.BestCaseFixEta != nil {
-				writebackPayload["bestCaseFixEta"] = *req.BestCaseFixEta
-			}
-			if req.MostLikelyFixEta != nil {
-				writebackPayload["mostLikelyFixEta"] = *req.MostLikelyFixEta
-			}
-			if req.WorstCaseFixEta != nil {
-				writebackPayload["worstCaseFixEta"] = *req.WorstCaseFixEta
-			}
-			if req.WorkaroundProvided != nil {
-				writebackPayload["workaroundProvided"] = *req.WorkaroundProvided
-			}
-			s.snWriteback.Dispatch(ctx, "case", req.ID, "update", writebackPayload,
-				func(writeCtx context.Context) error {
-					return patcher.patchCaseFieldsBundle(writeCtx, req.ID, req)
-				},
-			)
-		}
 	}
 
 	resp := domain.UpdatedCase{ID: req.ID, UpdatedOn: updatedOn}
@@ -3797,13 +2803,10 @@ func prepareCaseSearchFilters(ctx context.Context, req domain.SearchCasesRequest
 		return domain.SearchCasesRequest{}, &apierror.ValidationError{Msg: `field "resolutionNotes" is not supported by this data source`}
 	}
 
-	// The account-escalation predicate is implemented only in the ServiceNow
-	// case service (snCaseService.SearchCases); the relational schema has no
-	// account-level escalation state. ParseCaseFieldFilters accepts it because
-	// it is shared by both data sources, so without this guard a Postgres
-	// deployment would drop the predicate and answer 200 with a wider result
-	// set than the caller asked for. It stays ServiceNow-only by design: reject
-	// loudly rather than implement it here.
+	// The relational schema has no account-level escalation state.
+	// ParseCaseFieldFilters accepts the predicate, so without this guard the
+	// predicate would be dropped and a 200 returned with a wider result set
+	// than the caller asked for: reject loudly rather than implement it here.
 	if parsed.HasActiveAccountEscalation != nil {
 		return domain.SearchCasesRequest{}, &apierror.ValidationError{Msg: `field "accountEscalationActive" is not supported by this data source`}
 	}
@@ -3862,17 +2865,6 @@ func (s *caseService) SearchCases(ctx context.Context, req domain.SearchCasesReq
 		return domain.SearchCasesResponse{}, err
 	}
 
-	// SLA_DATA_SOURCE=servicenow (slaSearchDelegate wired in routes.go): an
-	// SLA-shaped filter is answered by ServiceNow's own live case search
-	// instead of this data source's own sla_live-backed query -- internal
-	// callers only, so a customer-portal-scoped caller keeps this data
-	// source's own row-level security regardless of the SLA toggle. See
-	// WithSLASearchDelegate's own doc comment.
-	if delegate, ok := s.slaSearchDelegate.route(scope.Unrestricted,
-		req.Parsed.TaskSLAFilter != nil || req.Parsed.HasBreachedSLA != nil); ok {
-		return delegate.SearchCases(ctx, req)
-	}
-
 	cases, total, err := s.repo.SearchCases(ctx, req, scope)
 	if err != nil {
 		return domain.SearchCasesResponse{}, err
@@ -3900,8 +2892,7 @@ func (s *caseService) SearchCases(ctx context.Context, req domain.SearchCasesReq
 }
 
 // caseGroupByFieldValuesPG lists the buckets a grouped search returns for each
-// groupable field, in display order, so empty buckets are reported as zero
-// exactly as the ServiceNow-backed implementation does.
+// groupable field, in display order, so empty buckets are reported as zero.
 var caseGroupByFieldValuesPG = map[string][]string{
 	"state":          {"open", "work_in_progress", "waiting_on_wso2", "awaiting_info", "reopened", "solution_proposed", "closed"},
 	"severity":       {"catastrophic", "critical", "high", "medium", "low"},
@@ -4527,78 +3518,10 @@ func (s *caseService) addCaseTagAs(ctx context.Context, caseID, label, actorEmai
 		return domain.Tag{}, err
 	}
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise -- see
-	// NewCaseServiceWithSNWriteback's own doc comment). Postgres has already
-	// committed by this point; this fires after, asynchronously, and never
-	// affects this response. Mirrors by label, not by the Postgres tag id
-	// (which has no ServiceNow counterpart -- SN's own tag/label-entry id is
-	// generated independently on its own POST) -- snMirror.AddCaseTagAs
-	// (sn_case_service.go) is already a bare, idempotent-by-label POST with
-	// no GET-before-write or notification side effects, so it's called
-	// directly here through the full CaseService interface rather than a
-	// narrower one, same as snMirror.CreateCase above.
-	//
-	// On success, the ServiceNow-side label_entry sys_id this mirror creates
-	// is persisted back onto this specific (caseID, tag.ID) attachment
-	// (migration 0135's work_item_tag.sn_sys_id) -- itself a second
-	// best-effort, asynchronous write: if it fails, the attachment simply has
-	// no ServiceNow mapping yet, the same "not yet mirrorable" state
-	// RemoveCaseTag's mirror already tolerates (see that method's own doc
-	// comment).
-	//
-	// Gated on the work item's type (tagMirrorApplies): this endpoint takes
-	// any work item id, and a change request's tags are Postgres-only.
-	if s.snWriteback != nil && s.tagMirrorApplies(ctx, caseID) {
-		mirrorCaseID, mirrorTagID, mirrorLabel, mirrorActorEmail := caseID, tag.ID, label, actorEmail
-		s.snWriteback.Dispatch(ctx, "case_tag", caseID, "add",
-			map[string]any{"caseId": mirrorCaseID, "label": mirrorLabel},
-			func(writeCtx context.Context) error {
-				snTag, err := s.snMirror.AddCaseTagAs(writeCtx, mirrorCaseID, mirrorLabel, mirrorActorEmail)
-				if err != nil {
-					return err
-				}
-				snSysID := uuidToSysid(snTag.ID)
-				if setErr := s.repo.SetCaseTagSNSysID(writeCtx, mirrorCaseID, mirrorTagID, snSysID); setErr != nil {
-					// If the (caseID, tagID) attachment no longer exists,
-					// RemoveCaseTag already ran in the gap between the
-					// mirror create above and this persist -- and, having
-					// found no sn_sys_id stored yet, skipped its own REMOVE
-					// mirror. The ServiceNow tag this callback just created
-					// would otherwise be permanently orphaned, so clean it
-					// up here instead.
-					var notFound *apierror.NotFoundError
-					if errors.As(setErr, &notFound) {
-						return s.snMirror.RemoveCaseTag(writeCtx, mirrorCaseID, snTag.ID)
-					}
-					slog.WarnContext(writeCtx, "sn writeback: case tag added in ServiceNow but persisting its sys_id back onto Postgres failed -- a REMOVE mirror for this attachment will keep skipping until this is fixed",
-						"caseId", mirrorCaseID, "tagId", mirrorTagID, "error", setErr)
-				}
-				return nil
-			},
-		)
-	}
-
 	return tag, nil
 }
 
 // RemoveCaseTag implements CaseService.
-//
-// Now mirrored to ServiceNow under DATA_SOURCE=postgres-servicenow-dual-write
-// (unlike its own prior state -- tagID here is the Postgres "tag" table's own
-// primary key, which has no relationship to ServiceNow's own label_entry
-// sys_id; migration 0135's work_item_tag.sn_sys_id closes that gap:
-// AddCaseTag's mirror success path now persists it per (caseID, tagID)
-// attachment -- see that method's own doc comment). ServiceNow's own
-// DELETE /cases/{id}/tags/{tagId} (snCaseService.RemoveCaseTag) genuinely
-// needs that sys_id, not the label: unlike AddCaseTag, it cannot be mirrored
-// by label alone. The sys_id lookup happens synchronously, BEFORE the
-// Postgres delete below: RemoveCaseTag deletes the work_item_tag row
-// entirely, taking sn_sys_id with it, so this is the last point it can be
-// read. Postgres deletion is authoritative regardless of whether a
-// ServiceNow mapping was ever stored: a genuinely successful lookup that
-// found no mapping is skipped silently, but a real lookup error is recorded
-// as a failed writeback (sn_writeback_failures) instead of being discarded.
 func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) error {
 	if err := validateUUIDs("caseId", []string{caseID}); err != nil {
 		return err
@@ -4611,70 +3534,7 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 		return err
 	}
 
-	// Whether this attachment is mirrored at all: dual-write mode, and a
-	// case-like work item (a change request's tags are Postgres-only -- see
-	// tagMirrorApplies). Decided before the delete, since the sys_id lookup it
-	// gates has to read the row while it still exists.
-	mirrored := s.snWriteback != nil && s.tagMirrorApplies(ctx, caseID)
-
-	var snSysID *string
-	var snLookupErr error
-	if mirrored {
-		snSysID, snLookupErr = s.repo.GetCaseTagSNSysID(ctx, caseID, tagID)
-	}
-
-	if err := s.repo.RemoveCaseTag(ctx, caseID, tagID, actor.Email); err != nil {
-		return err
-	}
-
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only. Postgres has already committed (the attachment is gone) by this
-	// point; skip silently (not an error) if no ServiceNow mapping was ever
-	// stored for it (snLookupErr == nil, snSysID == nil -- a genuinely
-	// successful lookup that found no mapping). A real lookup error, though,
-	// is recorded as a failed writeback rather than silently discarded: it
-	// means we could not tell whether a ServiceNow mirror needs removing, so
-	// it lands in sn_writeback_failures for manual backfill instead of
-	// vanishing.
-	if mirrored && snLookupErr != nil {
-		lookupErr := snLookupErr
-		s.snWriteback.Dispatch(ctx, "case_tag", caseID, "remove",
-			map[string]any{"caseId": caseID, "tagId": tagID},
-			func(context.Context) error {
-				return lookupErr
-			},
-		)
-	} else if mirrored && snSysID != nil && *snSysID != "" {
-		mirrorCaseID, mirrorTagID := caseID, sysidToUUID(*snSysID)
-		s.snWriteback.Dispatch(ctx, "case_tag", caseID, "remove",
-			map[string]any{"caseId": mirrorCaseID, "tagId": tagID},
-			func(writeCtx context.Context) error {
-				return s.snMirror.RemoveCaseTag(writeCtx, mirrorCaseID, mirrorTagID)
-			},
-		)
-	}
-
-	return nil
-}
-
-// tagMirrorApplies reports whether a tag change on the work item workItemID
-// is mirrored to the previous system (DATA_SOURCE=postgres-servicenow-dual-write
-// only; the caller has already checked snWriteback). POST /cases/{id}/tags
-// and DELETE /cases/{id}/tags/{tagId} take any work item id -- a change
-// request's too (the CSM portal tags change requests through them) -- but the
-// mirror POSTs to the previous system's case tag endpoint, which only a
-// case-like work item (CaseRepository.IsCaseLikeWorkItem) has a record
-// behind. A change request's tags are therefore Postgres-only: nothing is
-// dispatched, nothing lands in sn_writeback_failures. Fails closed: when the
-// type cannot be read, nothing is mirrored (logged at WARN) rather than a
-// mirror against a record that may not be a case.
-func (s *caseService) tagMirrorApplies(ctx context.Context, workItemID string) bool {
-	caseLike, err := s.repo.IsCaseLikeWorkItem(ctx, workItemID)
-	if err != nil {
-		slog.WarnContext(ctx, "case tag: work item type lookup failed; not mirroring the tag change to the previous system", "caseId", workItemID, "error", err)
-		return false
-	}
-	return caseLike
+	return s.repo.RemoveCaseTag(ctx, caseID, tagID, actor.Email)
 }
 
 // SearchTags implements CaseService.
@@ -4728,9 +3588,8 @@ func (s *caseService) GetCaseFeedback(ctx context.Context, id string) (domain.Ca
 		return domain.CaseEmojiFeedback{}, &apierror.NotFoundError{Msg: "no feedback has been submitted for this case"}
 	}
 
-	// AssessmentID is left at its zero value: this data source has no
-	// assessment-instance concept to populate it from, unlike the
-	// ServiceNow-backed path's own sys_id.
+	// AssessmentID is left at its zero value: there is no
+	// assessment-instance concept to populate it from.
 	return domain.CaseEmojiFeedback{
 		ID: row.ID,
 		Emoji: domain.CaseFeedbackEmojiRef{

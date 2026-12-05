@@ -54,7 +54,7 @@ func newPortalWriteRouter(t *testing.T, flagOn bool) http.Handler {
 	t.Cleanup(pool.Close)
 
 	cfg := &config.Config{
-		DataSource:                      config.DataSourcePostgres,
+		DataSource:                      "postgres",
 		DBUser:                          "unused",
 		DBPassword:                      "unused",
 		DBName:                          "unused",
@@ -122,7 +122,7 @@ func TestPortalMembershipWriteRoutesArePresentWhenTheFlagIsOn(t *testing.T) {
 // goes to Salesforce.
 func TestPortalMembershipWriteRoutesNeedSalesEntity(t *testing.T) {
 	cfg := &config.Config{
-		DataSource:                      config.DataSourcePostgres,
+		DataSource:                      "postgres",
 		CSMMigrationPortalWritesEnabled: true,
 	}
 	if cfg.HasPortalMembershipWrites() {
@@ -134,9 +134,5 @@ func TestPortalMembershipWriteRoutesNeedSalesEntity(t *testing.T) {
 	cfg.SalesEntityClientSecret = "secret"
 	if !cfg.HasPortalMembershipWrites() {
 		t.Error("a complete configuration with the flag on must enable the writes")
-	}
-	cfg.DataSource = config.DataSourceServiceNow
-	if cfg.HasPortalMembershipWrites() {
-		t.Error("the writes are a Postgres transaction; they must not be enabled on the ServiceNow data source")
 	}
 }

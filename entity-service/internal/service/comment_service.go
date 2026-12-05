@@ -30,7 +30,7 @@ import (
 // represent to comment_type_enum's labels (migration 0040: APPROVAL_HISTORY,
 // COMMENT, WORK_NOTE). CommentTypeActivity maps to APPROVAL_HISTORY for
 // filtering/read-back, but CreateComment refuses to write one: APPROVAL_HISTORY
-// only ever arises from ServiceNow's own audit trail, never from a
+// only ever arises from the imported audit trail, never from a
 // caller-authored comment.
 var commentTypeToEnum = map[domain.CommentType]string{
 	domain.CommentTypeComment:  "COMMENT",
@@ -44,7 +44,7 @@ var commentTypeToEnum = map[domain.CommentType]string{
 const commentCreatedByAgent = "agent"
 
 // commentAgentDisplayName is the author name a comment written by
-// commentCreatedByAgent reads back with. ServiceNow resolved the agent to its
+// commentCreatedByAgent reads back with. The agent was historically resolved to a
 // "Novera" user, and the customer portal relies on that: it marks a chat
 // message as the assistant's only when the author's name is "Novera". There
 // is no "user" row for "agent" on this data source, so without this the
@@ -81,18 +81,6 @@ var commentEnumToType = map[string]domain.CommentType{
 type commentService struct {
 	repo     repository.CommentRepository
 	userRepo repository.UserRepository
-	// snWriteback/snMirror back CreateComment's best-effort, asynchronous
-	// ServiceNow mirror write under DATA_SOURCE=postgres-servicenow-dual-write
-	// -- both nil in every other mode. Set only via
-	// NewCommentServiceWithSNWriteback. snMirror is the ServiceNow-backed
-	// CommentService (from NewServiceNowCommentService); its CreateComment is
-	// already a bare POST with no GET-before-write or notification side
-	// effects (unlike case's own comment mirror, which needed a dedicated
-	// CreateBareCaseComment for exactly that reason -- see that method's own
-	// doc comment), so it is called directly here rather than through a
-	// narrower interface.
-	snWriteback *SNWritebackDispatcher
-	snMirror    CommentService
 	// imageLinker attaches the comment images a saved comment shows (nil: none).
 	imageLinker InlineImageLinker
 }
@@ -110,17 +98,6 @@ func WithCommentInlineImageLinker(svc CommentService, l InlineImageLinker) Comme
 // NewCommentService constructs a CommentService backed by Postgres.
 func NewCommentService(repo repository.CommentRepository, userRepo repository.UserRepository) CommentService {
 	return &commentService{repo: repo, userRepo: userRepo}
-}
-
-// NewCommentServiceWithSNWriteback is NewCommentService plus the wiring
-// DATA_SOURCE=postgres-servicenow-dual-write needs: CreateComment dispatches
-// a best-effort, asynchronous ServiceNow mirror write onto mirror after the
-// Postgres write commits -- see CreateComment's own doc comment. A separate
-// constructor rather than extending NewCommentService's own signature, same
-// reasoning as NewCaseServiceWithSNWriteback's own doc comment: every other
-// call site keeps working completely unchanged.
-func NewCommentServiceWithSNWriteback(repo repository.CommentRepository, userRepo repository.UserRepository, dispatcher *SNWritebackDispatcher, mirror CommentService) CommentService {
-	return &commentService{repo: repo, userRepo: userRepo, snWriteback: dispatcher, snMirror: mirror}
 }
 
 func commentRowToDomain(row repository.CommentRow) domain.Comment {
@@ -341,27 +318,6 @@ func (s *commentService) CreateComment(ctx context.Context, req domain.CreateCom
 		s.imageLinker.LinkFromContent(ctx, row.ID, row.WorkItemID, createdBy, req.Content)
 	}
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise -- see
-	// NewCommentServiceWithSNWriteback's own doc comment). Postgres has
-	// already committed by this point and is fully authoritative for the
-	// comment -- this mirror's only job is making sure ServiceNow's copy of
-	// the comment text exists too. req.Type == CommentTypeActivity can never
-	// reach here (rejected above), so unlike case's comment mirror there is
-	// no type to skip dispatch for.
-	if s.snWriteback != nil {
-		// req.CreatedBy is "" or "agent" here; ServiceNow resolves the author from the token otherwise.
-		mirrorReq := req
-		mirrorReq.Content = req.Content
-		s.snWriteback.Dispatch(ctx, "comment", req.ReferenceID, "create",
-			map[string]any{"referenceId": req.ReferenceID, "referenceType": req.ReferenceType, "type": req.Type, "content": req.Content},
-			func(writeCtx context.Context) error {
-				_, err := s.snMirror.CreateComment(writeCtx, mirrorReq)
-				return err
-			},
-		)
-	}
-
 	return domain.CreateCommentResponse{
 		Message: "Comment created successfully",
 		Comment: domain.CaseCommentDetail{
@@ -429,20 +385,7 @@ func (s *commentService) GetComment(ctx context.Context, id string) (domain.Comm
 	return commentRowToDomain(row), nil
 }
 
-// UpdateComment implements CommentService. Deliberately NOT mirrored to
-// ServiceNow under DATA_SOURCE=postgres-servicenow-dual-write, unlike
-// CreateComment: ServiceNow's sys_journal_field is append-only, and
-// snCommentSearchService.UpdateComment (the would-be mirror target) already
-// unconditionally returns a ServiceUnavailableError documented as a
-// permanent platform limitation, not a gap -- "stock ServiceNow does not let
-// an agent edit or delete a journal entry either" (see
-// commentEditDeleteUnsupportedOnSNMsg's own doc comment). Dispatching a
-// mirror here would only ever record a guaranteed sn_writeback_failures row
-// on every single edit, forever, which is not useful signal -- there is
-// nothing an operator could ever fix on the ServiceNow side to make it
-// succeed. This is the comment analogue of Part A's conversation finding:
-// no real path exists, so no dead-end plumbing was built for it. Postgres
-// remains fully authoritative for comment edits regardless.
+// UpdateComment implements CommentService.
 func (s *commentService) UpdateComment(ctx context.Context, req domain.UpdateCommentRequest) (domain.UpdateCommentResponse, error) {
 	if err := validateUUIDs("id", []string{req.ID}); err != nil {
 		return domain.UpdateCommentResponse{}, err
@@ -482,9 +425,7 @@ func (s *commentService) UpdateComment(ctx context.Context, req domain.UpdateCom
 	}, nil
 }
 
-// DeleteComment implements CommentService. Deliberately NOT mirrored to
-// ServiceNow under DATA_SOURCE=postgres-servicenow-dual-write -- same
-// reasoning as UpdateComment's own doc comment above.
+// DeleteComment implements CommentService.
 func (s *commentService) DeleteComment(ctx context.Context, id string) error {
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return err

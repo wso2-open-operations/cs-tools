@@ -24,7 +24,7 @@ import "testing"
 // production data, the same way sla_policy_resolver_test.go/
 // sla_engine_service_test.go pin against real case-policy condition text.
 // The two business_service sys_ids are derived from snChoreoServiceID/
-// snAsgardeoServiceID (sn_incident_service.go, already the codebase's one
+// snAsgardeoServiceID (the codebase's one
 // source of truth for these two ids) via uuidToSysid, rather than a second,
 // separately hardcoded copy of the same real ids.
 var (

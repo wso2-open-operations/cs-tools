@@ -43,8 +43,7 @@ const (
 // SOLUTION_PROPOSED appears here AND is counted as active/outstanding below:
 // that overlap is the ServiceNow implementation's
 // (CASE_RESOLVED_STATE_VALUES and CASE_ACTIVE_STATE_VALUES both contain it),
-// and is reproduced rather than corrected so both data sources report the
-// same numbers during the migration.
+// and is reproduced rather than corrected so the reported numbers stay the same.
 var caseStatsResolvedStates = []string{caseStateClosed, caseStateSolutionProposed}
 
 // caseStatsActionRequiredStates are the case states waiting on the customer:
@@ -77,36 +76,6 @@ type projectCaseStatsService struct {
 	repo    repository.ProjectCaseStatsRepository
 	refRepo repository.ReferenceDataRepository
 	access  AccessService
-	// avgResponse, when non-nil, supplies averageResponseTime for internal
-	// callers instead of the local SLA table. See AverageResponseSource.
-	avgResponse AverageResponseSource
-}
-
-// AverageResponseSource supplies a project's average response time, in hours,
-// from somewhere other than this data source's own SLA table. It is wired when
-// SLA_DATA_SOURCE points SLA reads at the external backing system while the
-// rest of the entities stay on Postgres: a deployment whose SLA rows are not
-// synced locally (or are in a state the local query does not count) would
-// otherwise report 0.
-//
-// The figure must match what the local query would have produced, i.e. it
-// ignores the caseTypes and createdBy filters. An error is propagated to the
-// caller as is: a failing source fails the request rather than silently
-// reporting 0, which would read as "no SLA data" on the dashboard.
-type AverageResponseSource interface {
-	AverageResponseTime(ctx context.Context, projectID string) (hours float64, err error)
-}
-
-// ProjectCaseStatsOption customises NewProjectCaseStatsService.
-type ProjectCaseStatsOption func(*projectCaseStatsService)
-
-// WithAverageResponseSource makes averageResponseTime come from src instead of
-// the local SLA table, and skips the local AverageResponseSeconds query.
-// Applies only to internal (unrestricted) callers, the same carve-out as the
-// SLA case-search delegate: a customer-scoped caller keeps this data source's
-// own row-level security and numbers. A nil src is a no-op.
-func WithAverageResponseSource(src AverageResponseSource) ProjectCaseStatsOption {
-	return func(s *projectCaseStatsService) { s.avgResponse = src }
 }
 
 // NewProjectCaseStatsService constructs a Postgres-backed ProjectCaseStatsService.
@@ -114,12 +83,8 @@ func NewProjectCaseStatsService(
 	repo repository.ProjectCaseStatsRepository,
 	refRepo repository.ReferenceDataRepository,
 	access AccessService,
-	opts ...ProjectCaseStatsOption,
 ) ProjectCaseStatsService {
 	s := &projectCaseStatsService{repo: repo, refRepo: refRepo, access: access}
-	for _, opt := range opts {
-		opt(s)
-	}
 	return s
 }
 
@@ -133,9 +98,7 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 		return domain.ProjectCaseStatsResponse{}, err
 	}
 
-	// Normalize and validate exactly as the ServiceNow implementation does
-	// (snProjectStatsService.GetProjectCaseStats), so the same caseTypes
-	// value is accepted or rejected identically in both modes.
+	// Normalize and validate caseTypes before querying.
 	types := make([]string, len(req.CaseTypes))
 	for i, t := range req.CaseTypes {
 		types[i] = normalizeCaseType(t)
@@ -146,11 +109,9 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 
 	// Scope before existence: the id is caller-controlled, so a project the
 	// caller may not see must be indistinguishable from one that is not there.
-	scope, err := authorizeProject(ctx, s.access, projectID)
-	if err != nil {
+	if _, err := authorizeProject(ctx, s.access, projectID); err != nil {
 		return domain.ProjectCaseStatsResponse{}, err
 	}
-	useExternalAvg := s.avgResponse != nil && scope.Unrestricted
 
 	found, _, err := s.refRepo.GetProjectByID(ctx, projectID)
 	if err != nil {
@@ -187,7 +148,6 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 		previous        int
 		avgSeconds      float64
 		slaCount        int
-		avgHours        float64
 		caseTypeCounts  map[string]int
 	)
 
@@ -225,10 +185,6 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 	})
 	g.Go(func() error {
 		var err error
-		if useExternalAvg {
-			avgHours, err = s.avgResponse.AverageResponseTime(gctx, projectID)
-			return err
-		}
 		avgSeconds, slaCount, err = s.repo.AverageResponseSeconds(gctx, projectID)
 		return err
 	})
@@ -295,10 +251,7 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 
 	resp.ChangeRate.ResolvedEngagements = percentChange(current, previous)
 
-	if useExternalAvg {
-		// Already in hours and already rounded by the source.
-		resp.AverageResponseTime = avgHours
-	} else if slaCount > 0 {
+	if slaCount > 0 {
 		// ServiceNow floors the per-SLA mean to whole seconds before
 		// converting, so the same input yields the same hours figure here.
 		resp.AverageResponseTime = roundToTwoDecimals(math.Floor(avgSeconds) / 3600)
@@ -318,10 +271,8 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 }
 
 // createdBySelf is the only value the createdBy filter accepts. It is not an
-// email: ServiceNow's scripted APIs reject anything else with a 400 and then
-// substitute the authenticated caller's own address, and the ServiceNow-backed
-// service here forwards the caller's value to them untouched -- so "me" is
-// the whole vocabulary of this parameter on both data sources.
+// email: the filter always meant the caller's own address, so "me" is the
+// whole vocabulary of this parameter.
 const createdBySelf = "me"
 
 // resolveCreatedByFilter turns the createdBy query value into the email the

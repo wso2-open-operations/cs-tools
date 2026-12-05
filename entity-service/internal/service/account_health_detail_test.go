@@ -107,11 +107,3 @@ func TestGetAccountHealthDetail_NoProjectsIsAnEmptyArray(t *testing.T) {
 		t.Errorf("customerProjects must be an empty array, got %s", b)
 	}
 }
-
-func TestSNAccountService_GetAccountHealthDetail_IsRejected(t *testing.T) {
-	_, err := NewServiceNowAccountService(nil).GetAccountHealthDetail(context.Background(), healthDetailAccountID)
-	var verr *apierror.ValidationError
-	if !errors.As(err, &verr) || !strings.Contains(verr.Msg, "DATA_SOURCE=servicenow") {
-		t.Fatalf("err = %v, want a ValidationError naming the data source", err)
-	}
-}

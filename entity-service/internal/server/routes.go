@@ -38,7 +38,6 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/salesentity"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
-	integrationservice "github.com/wso2-open-operations/cs-tools/entity-service/internal/servicenow-integration-service"
 )
 
 // NewRouter builds the dependency graph (repository → service → handler),
@@ -58,19 +57,14 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// shared by every repository that reads or writes a change request.
 	crVisibility := CRVisibilityFromConfig(cfg)
 	if db != nil {
-		// Nothing reads the policy without a database (the ServiceNow data source
-		// serves change requests itself), so only say which mode this process is in
-		// when it matters.
+		// Nothing reads the policy without a database (tests may pass a nil pool),
+		// so only say which mode this process is in when it matters.
 		logCRVisibility(cfg)
 	}
 	// accessSvc resolves the caller's AccessScope from the validated identity
 	// auth.Middleware attaches to every request (see AccessService's own doc
 	// comment for the full decision table). Constructed once and shared by
-	// every Postgres-backed service that scopes its reads by it. It only takes
-	// effect on the Postgres data source: in ServiceNow mode the project/case
-	// reads go to ServiceNow itself with the forwarded x-user-id-token, so
-	// scoping there is ServiceNow's own (snProjectService/snCaseService hold a
-	// pgFallback but do not route GetProjectByID/GetCaseByID through it).
+	// every service that scopes its reads by it.
 	//
 	// Constructed before userSvc (moved up from its original spot further
 	// down) specifically so NewUserService can take it directly, gating
@@ -96,8 +90,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var volumeTrendCache service.CaseVolumeTrendCache = cache.NewInMemoryCaseVolumeTrendCache()
 
 	// The user cache in front of GET /users/{id} and GET /users/me, on when
-	// REDIS_URL or REDIS_ADDR is set (see internal/cache). Postgres-only:
-	// those routes are served by the ServiceNow handlers in servicenow mode.
+	// REDIS_URL or REDIS_ADDR is set (see internal/cache).
 	// userCacheInvalidator stays a nil interface without it -- never a nil
 	// *cache.UserCache inside a non-nil one -- so the writers below can test
 	// it against nil.
@@ -151,13 +144,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	// event_publish_failures, sla_clocks, scheduled_task_run, and
-	// alert_incident_mapping have no ServiceNow equivalent. They are
-	// Postgres-backed and registered only when a pool is available
-	// (db.NewPoolIfNeeded returns nil for DATA_SOURCE=servicenow so local
-	// SN-mode startups are not blocked). Gate the whole chain on db != nil:
-	// nil handler means the routes below are never registered, and nil
-	// service means EventPublisherService records nothing rather than
-	// dereferencing a nil pool.
+	// alert_incident_mapping are Postgres-backed and registered only when a
+	// pool is available (main always passes one; tests may not). Gate the
+	// whole chain on db != nil: nil handler means the routes below are never
+	// registered, and nil service means EventPublisherService records nothing
+	// rather than dereferencing a nil pool.
 	var eventPublishFailureSvc service.EventPublishFailureService
 	var eventPublishFailureHandler *handler.EventPublishFailureHandler
 	if db != nil {
@@ -165,14 +156,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		eventPublishFailureHandler = handler.NewEventPublishFailureHandler(eventPublishFailureSvc)
 	}
 
-	// EventPublisherService is optional, like every ServiceNow-only
-	// dependency below — gated on EventHubBroker rather than cfg.DataSource,
-	// since publishing is a distinct concern from which backend serves reads
-	// (see config.Config.EventHubBroker's doc comment). Also gated on
+	// EventPublisherService is optional, gated on EventHubBroker (see
+	// config.Config.EventHubBroker's doc comment). Also gated on
 	// EventPublishingEnabled, a separate safe-by-default kill switch: Event
 	// Hub can be fully configured and this still stays nil until that's
-	// explicitly turned on. nil when unset; every caller (snCaseService,
-	// snIncidentService) already handles that. eventPublishFailureSvc is
+	// explicitly turned on. nil when unset; every caller already handles that. eventPublishFailureSvc is
 	// nil without a pool; Publish then skips durable recording.
 	var eventPublisher service.EventPublisherService
 	if cfg.EventHubBroker != "" && cfg.EventPublishingEnabled {
@@ -406,12 +394,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	accountRepo := repository.NewAccountRepository(repository.NewScoped(db))
 	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo))
 
-	// teamHandler has no ServiceNow-backed counterpart to switch on — see
-	// TeamService's own doc comment for why this is a new capability, not a
-	// migrated one. Still gated on db != nil like every other Postgres-only
-	// handler above: NewPoolIfNeeded returns a nil pool for
-	// DATA_SOURCE=servicenow, and TeamRepository's queries would nil-pointer
-	// on the first request rather than being unregistered like the rest.
+	// teamHandler: see TeamService's own doc comment for why this is a new
+	// capability, not a migrated one. Gated on db != nil like every other
+	// Postgres-only handler above.
 	var teamHandler *handler.TeamHandler
 	if db != nil {
 		teamRepo := repository.NewTeamRepository(db)
@@ -432,26 +417,6 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewCustomerHealthService(repository.NewCustomerHealthRepository(db), userRepo))
 	}
 
-	// Constructed before the Salesforce ingest below, which needs it for the
-	// dual-write project-id lookup.
-	// Also constructed for DataSourcePostgresServiceNowDualWrite: that mode's
-	// active services stay Postgres-backed (see the case wiring below), but
-	// its best-effort ServiceNow mirror writes still need this client. Also
-	// constructed when SLADataSource is servicenow, independent of
-	// DataSource: a plain DataSourcePostgres deployment that points SLA
-	// reads at ServiceNow still needs this client for the task-SLA and
-	// case-search-SLA-filter wiring below. config.Validate requires the same
-	// four credentials in every one of these cases.
-	var serviceNowIntegrationServiceClient *integrationservice.Client
-	if cfg.DataSource == config.DataSourceServiceNow || cfg.DataSource == config.DataSourcePostgresServiceNowDualWrite || cfg.SLADataSource == config.SLADataSourceServiceNow {
-		serviceNowIntegrationServiceClient = integrationservice.New(cfg.ServiceNowIntegrationServiceBaseURL, integrationservice.ClientCredentialsConfig{
-			TokenURL:     cfg.ServiceNowIntegrationServiceTokenURL,
-			ClientID:     cfg.ServiceNowIntegrationServiceClientID,
-			ClientSecret: cfg.ServiceNowIntegrationServiceClientSecret,
-			Scopes:       cfg.ServiceNowIntegrationServiceScopes,
-		}, cfg.UpstreamClientTimeout)
-	}
-
 	var salesforceEventHandler *handler.SalesforceEventHandler
 	// salesforcePartnerHandler is set when the partner refresh is on.
 	var salesforcePartnerHandler *handler.SalesforcePartnerHandler
@@ -469,26 +434,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	ingestRetryCtx, stopIngestRetry := context.WithCancel(context.Background())
 	var ingestRetryWG sync.WaitGroup
 
-	// snWritebackDispatcher is the single shared SNWritebackDispatcher for
-	// every DATA_SOURCE=postgres-servicenow-dual-write best-effort mirror
-	// write (see SNWritebackDispatcher's own doc comment) -- one dispatcher,
-	// one small worker pool, reused by every entity's mirror rather than each
-	// constructing its own: the ACP reopen and project (immediately below),
-	// and case, call_request, time_card, comment, change_request, and case
-	// tags/watch list (all further below, riding on the case dispatch). nil
-	// in every other mode. Built here, ahead of the Salesforce event wiring,
-	// because the ACP reopen mirrors through it too.
-	var snWritebackDispatcher *service.SNWritebackDispatcher
-	if db != nil && cfg.DataSource == config.DataSourcePostgresServiceNowDualWrite {
-		snWritebackDispatcher = service.NewSNWritebackDispatcher(repository.NewSNWritebackFailureRepository(db))
-	}
 	// acpReopenCheckHandler serves the daily ACP reopen check; set when the
 	// reopen check is on.
 	var acpReopenCheckHandler *handler.ACPReopenCheckHandler
-	// PostgresAuthoritative, not DATA_SOURCE=postgres alone: the dual-write
-	// mode serves memberships from PostgreSQL too, and memberships reach
-	// ServiceNow from Salesforce directly, so nothing here needs its mirror.
-	if db != nil && cfg.PostgresAuthoritative() && cfg.SalesEntityConfigured() {
+	if db != nil && cfg.SalesEntityConfigured() {
 		salesEntityClient = salesentity.New(cfg.SalesEntityBaseURL, salesentity.ClientCredentialsConfig{
 			TokenURL:     cfg.SalesEntityTokenURL,
 			ClientID:     cfg.SalesEntityClientID,
@@ -543,23 +492,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			if !cfg.CSMMigrationSalesforceProjectIngestEnabled {
 				return svc
 			}
-			// Under dual-write the backing system keeps its own copy of every
-			// project, so a project the ingest inserts takes the id that
-			// system already uses. The datasource is the only switch; plain
-			// postgres leaves the resolver nil (random id, no call). A nil
-			// client here would silently insert random ids, so it is fatal.
-			var projectIDResolver service.ProjectIDResolver
-			if cfg.DataSource == config.DataSourcePostgresServiceNowDualWrite {
-				if serviceNowIntegrationServiceClient == nil {
-					panic("salesforce: dual-write project ingest needs the ServiceNow integration client")
-				}
-				projectIDResolver = service.NewServiceNowProjectIDResolver(serviceNowIntegrationServiceClient)
-			}
 			return service.WithProjectIngest(svc, service.ProjectIngest{
 				Projects:      projectIngestRepo,
 				SalesEntity:   salesEntityClient,
 				InsertEnabled: cfg.CSMMigrationSalesforceProjectInsertEnabled,
-				IDResolver:    projectIDResolver,
 			})
 		}
 		// The Opportunity branch (sf_opportunity + derived line items) and
@@ -620,7 +556,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			}
 			slog.Info("acp reopen check enabled",
 				"dryRun", cfg.ACPReopenDryRun, "testProjectOnly", cfg.ACPReopenTestProjectSfID != "",
-				"publishes", projectEventPublisher != nil, "mirrors", snWritebackDispatcher != nil)
+				"publishes", projectEventPublisher != nil)
 			if !cfg.ACPReopenDryRun {
 				// This service cannot see the other half of the pair: say it
 				// at every start, where the deployment is checked.
@@ -634,17 +570,6 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 				DryRun:          cfg.ACPReopenDryRun,
 				TestProjectSfID: cfg.ACPReopenTestProjectSfID,
 				InternalDomains: cfg.ACPInternalEmailDomains,
-			}
-			// Dual-write: copy each reopen to the previous system, as PATCH
-			// /projects/{id} copies ACP's suspension.
-			if snWritebackDispatcher != nil && serviceNowIntegrationServiceClient != nil {
-				mirror := service.NewServiceNowProjectUpdateService(serviceNowIntegrationServiceClient)
-				reopen.Mirror = func(ctx context.Context, projectID string, req domain.ProjectUpdateRequest) {
-					snWritebackDispatcher.Dispatch(ctx, "project", projectID, "update", req, func(writeCtx context.Context) error {
-						_, err := mirror.UpdateProject(writeCtx, projectID, req)
-						return err
-					})
-				}
 			}
 			acpReopenCheckHandler = handler.NewACPReopenCheckHandler(&reopen)
 			// The queued "Back to Open state" notices are published from
@@ -785,8 +710,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	// The portal-driven membership writes. Gated on a pool AND
-	// cfg.HasPortalMembershipWrites() -- the flag, a Postgres-authoritative data source
-	// and a complete sales-entity-service connection -- because every one of
+	// cfg.HasPortalMembershipWrites() -- the flag and a complete
+	// sales-entity-service connection -- because every one of
 	// these writes is half a Postgres transaction and half a Salesforce
 	// call. Off by default: nil handler means the routes below are
 	// never registered, so a portal built against them fails loudly with a
@@ -858,90 +783,30 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			cfg.M2MClientIDs)
 	}
 
-	// Under dual-write, a new SR raised from a GitHub issue is created in
-	// ServiceNow first, through the integration service's /github-cases, and
-	// takes ServiceNow's CS number and WSO2 Case ID, as a portal-created one does.
-	if githubSync != nil && serviceNowIntegrationServiceClient != nil {
-		if cfg.GithubServiceNowFirst() {
-			service.WithServiceNowGithubCases(githubSync, service.NewSNGithubCases(serviceNowIntegrationServiceClient))
-			slog.Info("github: service requests from issues are created in ServiceNow first (dual-write)")
-		} else if cfg.DataSource == config.DataSourcePostgresServiceNowDualWrite {
-			slog.Info("github: service requests from issues are written to Postgres only and numbered natively, SR-GH-<n> only when the repository has no project (GITHUB_SR_SERVICENOW_FIRST is off)")
-		}
-	}
-
-	var snAccountHandler *handler.SNAccountHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		snAccountHandler = handler.NewSNAccountHandler(service.NewServiceNowAccountService(serviceNowIntegrationServiceClient))
-	}
-
 	accountContactRepo := repository.NewAccountContactRepository(db)
-	var activeAccountContactSvc service.AccountContactService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeAccountContactSvc = service.NewServiceNowAccountContactService(serviceNowIntegrationServiceClient)
-	} else {
-		activeAccountContactSvc = service.NewAccountContactService(accountContactRepo, accessSvc)
-	}
-	accountContactHandler := handler.NewAccountContactHandler(activeAccountContactSvc)
+	accountContactHandler := handler.NewAccountContactHandler(service.NewAccountContactService(accountContactRepo, accessSvc))
 
-	// Postgres modes read the Salesforce-ingested sf_* tables in the same shapes.
-	var opportunityHandler *handler.OpportunityHandler
-	var invoiceHandler *handler.InvoiceHandler
-	var projectOpportunityLinkHandler *handler.ProjectOpportunityLinkHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		opportunityHandler = handler.NewOpportunityHandler(service.NewServiceNowOpportunityService(serviceNowIntegrationServiceClient))
-		invoiceHandler = handler.NewInvoiceHandler(service.NewServiceNowInvoiceService(serviceNowIntegrationServiceClient))
-		projectOpportunityLinkHandler = handler.NewProjectOpportunityLinkHandler(service.NewServiceNowProjectOpportunityLinkService(serviceNowIntegrationServiceClient))
-	} else {
-		sfReadRepo := repository.NewSalesforceReadRepository(db)
-		opportunityHandler = handler.NewOpportunityHandler(service.NewOpportunityService(sfReadRepo, accessSvc))
-		invoiceHandler = handler.NewInvoiceHandler(service.NewInvoiceService(sfReadRepo, accessSvc))
-		projectOpportunityLinkHandler = handler.NewProjectOpportunityLinkHandler(service.NewProjectOpportunityLinkService(sfReadRepo, accessSvc))
-	}
+	// The Salesforce-ingested sf_* tables.
+	sfReadRepo := repository.NewSalesforceReadRepository(db)
+	opportunityHandler := handler.NewOpportunityHandler(service.NewOpportunityService(sfReadRepo, accessSvc))
+	invoiceHandler := handler.NewInvoiceHandler(service.NewInvoiceService(sfReadRepo, accessSvc))
+	projectOpportunityLinkHandler := handler.NewProjectOpportunityLinkHandler(service.NewProjectOpportunityLinkService(sfReadRepo, accessSvc))
 
 	projectRepo := repository.NewProjectRepository(repository.NewScoped(db))
-	pgProjectSvc := service.NewProjectService(projectRepo, accessSvc)
-	var activeProjectSvc service.ProjectService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeProjectSvc = service.NewServiceNowProjectService(serviceNowIntegrationServiceClient, pgProjectSvc)
-	} else {
-		activeProjectSvc = pgProjectSvc
-	}
+	activeProjectSvc := service.NewProjectService(projectRepo, accessSvc)
 	projectHandler := handler.NewProjectHandler(activeProjectSvc)
 	projectConsumptionHandler := handler.NewProjectConsumptionHandler(activeProjectSvc)
 
 	projectContactRepo := repository.NewProjectContactRepository(db)
-	var activeProjectContactSvc service.ProjectContactService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeProjectContactSvc = service.NewServiceNowProjectContactService(serviceNowIntegrationServiceClient)
-	} else {
-		activeProjectContactSvc = service.WithProjectContactSalesforceSync(
-			service.NewProjectContactService(projectContactRepo, accessSvc), salesforceWriteRequestRepo)
-	}
+	activeProjectContactSvc := service.WithProjectContactSalesforceSync(
+		service.NewProjectContactService(projectContactRepo, accessSvc), salesforceWriteRequestRepo)
 	projectContactHandler := handler.NewProjectContactHandler(activeProjectContactSvc)
 
-	// activeProjectUpdateSvc backs PATCH /projects/{id} on every data source
-	// -- see pgProjectUpdateService's own doc comment for exactly which
-	// fields the Postgres data sources accept (a subset of the ServiceNow
-	// contract, now including VerificationEnabled; unsupported fields are
-	// rejected with a ValidationError, not silently dropped).
-	// DATA_SOURCE=postgres-servicenow-dual-write also mirrors a successful
-	// write to ServiceNow, asynchronously, via snWritebackDispatcher --
-	// plain DATA_SOURCE=postgres never touches ServiceNow at all
-	// (snWritebackDispatcher is nil in that mode, so the nil-check inside
-	// NewProjectUpdateServiceWithSNWriteback's caller here never fires for
-	// it). projectRepo/pgProjectSvc were already constructed above for
-	// GetProject/SearchProjects.
-	var activeProjectUpdateSvc service.ProjectUpdateService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeProjectUpdateSvc = service.NewServiceNowProjectUpdateService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		snProjectMirrorSvc := service.NewServiceNowProjectUpdateService(serviceNowIntegrationServiceClient)
-		activeProjectUpdateSvc = service.NewProjectUpdateServiceWithSNWriteback(projectRepo, userRepo, accessSvc, snWritebackDispatcher, snProjectMirrorSvc)
-	default:
-		activeProjectUpdateSvc = service.NewProjectUpdateService(projectRepo, userRepo, accessSvc)
-	}
+	// activeProjectUpdateSvc backs PATCH /projects/{id} -- see
+	// pgProjectUpdateService's own doc comment for exactly which fields it
+	// accepts (unsupported fields are rejected with a ValidationError, not
+	// silently dropped).
+	activeProjectUpdateSvc := service.NewProjectUpdateService(projectRepo, userRepo, accessSvc)
 	projectUpdateHandler := handler.NewProjectUpdateHandler(activeProjectUpdateSvc)
 
 	// referenceDataRepo backs GET /projects/{id}/metadata and GET /metadata's
@@ -964,44 +829,23 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewSLADurationPolicyService(repository.NewSLAEngineRepository(repository.NewScoped(db), cfg.CSEngineerRole), accessSvc))
 	}
 
-	// Every project-stats route is available on both data sources. In
-	// ServiceNow mode one client-backed value satisfies all three interfaces
-	// structurally, so it is built once and shared; in Postgres mode the
-	// narrower metadata and case-stats services are built first and composed
-	// into the full ProjectStatsService, which delegates those two methods to
-	// them rather than reimplementing either.
+	// The narrower metadata and case-stats services are built first and
+	// composed into the full ProjectStatsService, which delegates those two
+	// methods to them rather than reimplementing either.
 	//
 	// ProjectMetadataService and ProjectCaseStatsService remain separate
 	// interfaces, and keep their own handlers, because each was portable to
 	// Postgres before the rest of the bundle was.
-	var (
-		projectMetadataSvc  service.ProjectMetadataService
-		projectCaseStatsSvc service.ProjectCaseStatsService
-		projectStatsSvc     service.ProjectStatsService
-	)
-	if cfg.DataSource == config.DataSourceServiceNow {
-		snProjectStatsSvc := service.NewServiceNowProjectStatsService(serviceNowIntegrationServiceClient)
-		projectMetadataSvc, projectCaseStatsSvc, projectStatsSvc = snProjectStatsSvc, snProjectStatsSvc, snProjectStatsSvc
-	} else {
-		projectMetadataSvc = service.NewProjectMetadataService(referenceDataRepo)
-		// accessSvc is passed in so a by-id stats read is scoped to what the
-		// caller may see. Unlike the scoped list endpoints, which fold the
-		// scope into their WHERE clause, the project id here comes from the
-		// path and needs an explicit check.
-		// SLA_DATA_SOURCE=servicenow: averageResponseTime alone is read from
-		// the integration service (the local SLA table may be unsynced);
-		// every other figure stays on Postgres.
-		var caseStatsOpts []service.ProjectCaseStatsOption
-		if cfg.SLADataSource == config.SLADataSourceServiceNow {
-			caseStatsOpts = append(caseStatsOpts,
-				service.WithAverageResponseSource(service.NewServiceNowAverageResponseSource(serviceNowIntegrationServiceClient)))
-		}
-		projectCaseStatsSvc = service.NewProjectCaseStatsService(
-			repository.NewProjectCaseStatsRepository(repository.NewScoped(db)), referenceDataRepo, accessSvc, caseStatsOpts...)
-		projectStatsSvc = service.NewProjectStatsService(
-			repository.NewProjectStatsRepository(repository.NewScoped(db), crVisibility), referenceDataRepo, accessSvc,
-			projectMetadataSvc, projectCaseStatsSvc)
-	}
+	projectMetadataSvc := service.NewProjectMetadataService(referenceDataRepo)
+	// accessSvc is passed in so a by-id stats read is scoped to what the caller
+	// may see. Unlike the scoped list endpoints, which fold the scope into
+	// their WHERE clause, the project id here comes from the path and needs an
+	// explicit check.
+	projectCaseStatsSvc := service.NewProjectCaseStatsService(
+		repository.NewProjectCaseStatsRepository(repository.NewScoped(db)), referenceDataRepo, accessSvc)
+	projectStatsSvc := service.NewProjectStatsService(
+		repository.NewProjectStatsRepository(repository.NewScoped(db), crVisibility), referenceDataRepo, accessSvc,
+		projectMetadataSvc, projectCaseStatsSvc)
 	projectMetadataHandler := handler.NewProjectMetadataHandler(projectMetadataSvc)
 	projectCaseStatsHandler := handler.NewProjectCaseStatsHandler(projectCaseStatsSvc)
 	projectStatsHandler := handler.NewProjectStatsHandler(projectStatsSvc)
@@ -1010,44 +854,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	productSvc := service.NewProductService(productRepo)
 	productHandler := handler.NewProductHandler(productSvc)
 
-	var snProductHandler *handler.SNProductHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		snProductHandler = handler.NewSNProductHandler(service.NewServiceNowProductService(serviceNowIntegrationServiceClient))
-	}
-
-	var productVersionHandler *handler.ProductVersionHandler
-	var snProductVersionHandler *handler.SNProductVersionHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		snProductVersionHandler = handler.NewSNProductVersionHandler(service.NewServiceNowProductVersionService(serviceNowIntegrationServiceClient))
-	} else {
-		productVersionRepo := repository.NewProductVersionRepository(db)
-		productVersionSvc := service.NewProductVersionService(productVersionRepo)
-		productVersionHandler = handler.NewProductVersionHandler(productVersionSvc)
-	}
+	productVersionRepo := repository.NewProductVersionRepository(db)
+	productVersionSvc := service.NewProductVersionService(productVersionRepo)
+	productVersionHandler := handler.NewProductVersionHandler(productVersionSvc)
 
 	deploymentRepo := repository.NewDeploymentRepository(repository.NewScoped(db))
-	var activeDeploymentSvc service.DeploymentService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeDeploymentSvc = service.NewServiceNowDeploymentService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// CreateDeployment is ServiceNow-first and synchronous; UpdateDeployment
-		// is Postgres-first with an asynchronous ServiceNow mirror -- see
-		// deploymentService.createDeploymentSNFirst/UpdateDeployment's own doc
-		// comments for the full reasoning (the same CREATE-vs-UPDATE asymmetry
-		// as caseService).
-		snDeploymentMirrorSvc := service.NewServiceNowDeploymentService(serviceNowIntegrationServiceClient)
-		activeDeploymentSvc = service.NewDeploymentServiceWithSNWriteback(deploymentRepo, snWritebackDispatcher, snDeploymentMirrorSvc)
-	default:
-		activeDeploymentSvc = service.NewDeploymentService(deploymentRepo)
-	}
+	activeDeploymentSvc := service.NewDeploymentService(deploymentRepo)
 	deploymentHandler := handler.NewDeploymentHandler(activeDeploymentSvc)
 
 	// KB features are Postgres-only, like event_publish_failures above --
-	// db may be nil under DATA_SOURCE=servicenow, and a nil pool panics on
-	// first query rather than at construction (CodeRabbit finding). Gate
-	// the whole chain on it: nil handlers mean the KB routes below are
-	// never registered when there's no database to serve them.
+	// a nil pool panics on first query rather than at construction. Gate the
+	// whole chain on it: nil handlers mean the KB routes below are never
+	// registered when there's no database to serve them.
 	var kbArticleHandler *handler.KBArticleHandler
 	var kbManagerUserHandler *handler.KBManagerUserHandler
 	var kbManagerGroupHandler *handler.KBManagerGroupHandler
@@ -1069,54 +887,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	deployedProductRepo := repository.NewDeployedProductRepository(repository.NewScoped(db))
-	var activeDeployedProductSvc service.DeployedProductService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeDeployedProductSvc = service.NewServiceNowDeployedProductService(serviceNowIntegrationServiceClient, activeDeploymentSvc, activeProjectSvc)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// CreateDeployedProduct is ServiceNow-first and synchronous;
-		// UpdateDeployedProduct is Postgres-first with an asynchronous
-		// ServiceNow mirror -- see
-		// deployedProductService.createDeployedProductSNFirst/UpdateDeployedProduct's
-		// own doc comments for the full reasoning (the same CREATE-vs-UPDATE
-		// asymmetry as deploymentService/caseService).
-		snDeployedProductMirrorSvc := service.NewServiceNowDeployedProductService(serviceNowIntegrationServiceClient, activeDeploymentSvc, activeProjectSvc)
-		activeDeployedProductSvc = service.NewDeployedProductServiceWithSNWriteback(deployedProductRepo, snWritebackDispatcher, snDeployedProductMirrorSvc)
-		if cfg.UsageReadRoute() == config.UsageReadRoutePreviousPathFallback {
-			activeDeployedProductSvc = service.WithLegacyUsageReads(activeDeployedProductSvc)
-		}
-	default:
-		activeDeployedProductSvc = service.NewDeployedProductService(deployedProductRepo)
-	}
+	activeDeployedProductSvc := service.NewDeployedProductService(deployedProductRepo)
 	deployedProductHandler := handler.NewDeployedProductHandler(activeDeployedProductSvc)
-
-	// Constructed here (rather than down near snUserHandler below) so
-	// NewServiceNowCaseService can also take it — see that constructor's
-	// own doc comment for what it uses it for (a direct, in-process role
-	// lookup backing applyResponseSLAOnComment, not routed through HTTP).
-	// Also constructed for DataSourcePostgresServiceNowDualWrite, for the same
-	// reason serviceNowIntegrationServiceClient above is: the case pilot's
-	// SN-mirror snCaseService instance below needs it too. Also constructed
-	// when SLADataSource is servicenow, for the same reason: the SLA
-	// search-delegate snCaseService instance (see below) is itself a
-	// NewServiceNowCaseService and needs one too.
-	var snUserService service.SNUserService
-	if cfg.DataSource == config.DataSourceServiceNow || cfg.DataSource == config.DataSourcePostgresServiceNowDualWrite || cfg.SLADataSource == config.SLADataSourceServiceNow {
-		snUserService = service.NewServiceNowUserService(serviceNowIntegrationServiceClient)
-	}
-
-	// snSLASearchDelegate, when non-nil, is passed to WithSLASearchDelegate
-	// below for whichever DataSource branch builds a Postgres-backed
-	// activeCaseSvc (default and DataSourcePostgresServiceNowDualWrite) --
-	// not DataSourceServiceNow, where the whole case service is already
-	// ServiceNow and there is nothing to delegate SLA-filtered searches to.
-	// Built once, shared by both branches, the same nil-publisher/
-	// nil-pgFallback/nil-slaEngine shape already used for snCaseMirrorSvc
-	// below: a read-only search delegate needs none of those.
-	var snSLASearchDelegate service.CaseService
-	if cfg.SLADataSource == config.SLADataSourceServiceNow {
-		snSLASearchDelegate = service.NewServiceNowCaseService(serviceNowIntegrationServiceClient, nil, nil, snUserService, cfg.CustomerRoles, cfg.CSEngineerRole, nil)
-	}
 
 	// This service's own in-process SLA engine (internal/service/sla_engine_service.go)
 	// writes source='CSM' rows into the "sla" table (migration 0134's own
@@ -1129,8 +901,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// configured) AND on cfg.CSMSLAEngineEnabled -- an explicit, named
 	// toggle (default true) replacing what used to be an implicit "runs
 	// wherever a database happens to be configured" posture. Every caller of
-	// slaEngineSvc below (NewServiceNowCaseService, NewCaseServiceWithSNWriteback,
-	// and the plain NewCaseService via WithSLAEngine) already tolerates a nil
+	// slaEngineSvc below (NewCaseService via WithSLAEngine) already tolerates a nil
 	// SLAEngineService, so turning this off is as simple as never
 	// constructing one -- no other code path needs to know why.
 	var slaEngineSvc service.SLAEngineService
@@ -1148,124 +919,30 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	caseRepo := repository.NewCaseRepository(repository.NewScoped(db), crVisibility)
-	var activeCaseSvc service.CaseService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		pgCaseFallbackSvc := service.NewCaseService(caseRepo, userRepo, eventPublisher, accessSvc, projectContactRepo)
-		pgCaseFallbackSvc = service.WithDeletedAttachmentsForCSMPortal(pgCaseFallbackSvc, cfg.CSMPortalBackendClientID)
-		pgCaseFallbackSvc = service.WithInlineImageLinker(pgCaseFallbackSvc, inlineImageLinker)
-		activeCaseSvc = service.NewServiceNowCaseService(serviceNowIntegrationServiceClient, pgCaseFallbackSvc, eventPublisher, snUserService, cfg.CustomerRoles, cfg.CSEngineerRole, slaEngineSvc)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// Pilot: case CREATE, and UPDATE's WorkState field only.
-		//
-		// CREATE is ServiceNow-first and synchronous — see
-		// caseService.createCaseSNFirst's own doc comment for the full
-		// reasoning (a Postgres-first async create could leave a permanent
-		// orphan: a Postgres row with no ServiceNow counterpart). This is
-		// also what finally makes case creation work on Postgres in this
-		// mode at all: CaseRepository.CreateCase's own doc comment explains
-		// why Postgres can't generate work_item.number/wso2_id itself (no
-		// sequence was ever added); CreateCaseFromServiceNow sidesteps that
-		// by using the identity ServiceNow already generated, rather than
-		// answering the still-unresolved question of what a Postgres-native
-		// case number would even look like. The plain (non-fallback)
-		// CreateCase path above (DataSourceServiceNow's pgCaseFallbackSvc,
-		// and DataSourcePostgres/default below) is UNCHANGED and still
-		// deliberately non-functional — this only unblocks the fallback
-		// mode's own path.
-		//
-		// UPDATE mirrors State/Severity/WorkState, asynchronously, after
-		// Postgres — see caseService.UpdateCase's own doc comment for
-		// exactly what this mirrors and why. State/Severity joined the
-		// mirror later than WorkState did, once patchCaseFields
-		// (sn_case_service.go) existed: a bare PATCH with none of
-		// snCaseService.UpdateCase's own read-before-write behavior (that
-		// method still does a live GetCaseByID before PATCHing State/
-		// Severity, which this mode must never do — patchCaseFields is a
-		// separate, additional method precisely so UpdateCase itself stays
-		// unchanged for live DataSource=servicenow traffic).
-		//
-		// CreateCaseComment mirrors the comment's content, asynchronously,
-		// after Postgres — see that method's own doc comment. It uses
-		// CreateBareCaseComment (sn_case_service.go), not the full
-		// CreateCaseComment, for the same reason patchCaseFields exists:
-		// Postgres already decided the real outcome, so ServiceNow's own
-		// state-transition/event side effects must not re-run.
-		//
-		// snCaseMirrorSvc is a full snCaseService, exactly as constructed
-		// for DataSourceServiceNow above, but it is never made the active
-		// CaseService — reads always stay on Postgres in this mode. It
-		// serves three purposes: CreateCase calls its CreateCase directly and
-		// synchronously; UpdateCase dispatches to its patchCaseFields (via
-		// the snFieldPatcher interface) through snWritebackDispatcher, asynchronously;
-		// and CreateCaseComment dispatches to its CreateBareCaseComment (via the
-		// snCommentMirror interface) through snWritebackDispatcher, asynchronously.
-		// snCaseMirrorSvc's own slaEngine is deliberately nil here, mirroring
-		// its nil publisher just above: SLA clock registration must not run
-		// as a side effect of this synchronous, SN-first CreateCase call —
-		// its own Postgres work_item row doesn't exist yet at this point
-		// (created in caseService.createCaseSNFirst right after this call
-		// returns), and "sla".work_item_id has a hard foreign key against
-		// it. caseService itself registers the clocks, via its own
-		// slaEngine below, once that insert has actually succeeded — see
-		// registerCaseSLAClocksEvent's own doc comment for the bug this
-		// fixed (every dual-write case creation silently failed clock
-		// registration with a foreign-key violation).
-		snCaseMirrorSvc := service.NewServiceNowCaseService(serviceNowIntegrationServiceClient, nil, nil, snUserService, cfg.CustomerRoles, cfg.CSEngineerRole, nil)
-		activeCaseSvc = service.NewCaseServiceWithSNWriteback(caseRepo, userRepo, eventPublisher, accessSvc, projectContactRepo, snWritebackDispatcher, snCaseMirrorSvc, slaEngineSvc, cfg.CSEngineerRole)
-		activeCaseSvc = service.WithDeletedAttachmentsForCSMPortal(activeCaseSvc, cfg.CSMPortalBackendClientID)
-		activeCaseSvc = service.WithInlineImageLinker(activeCaseSvc, inlineImageLinker)
-		// CreateCase rejects a case/SR whose deployed product's category
-		// doesn't satisfy its project type's own Default Case/SR Creation
-		// Product Category allow-list — see
-		// caseService.validateDeployedProductCategoryForType's own doc
-		// comment. Wired here (and in the plain-Postgres default branch
-		// below), not for DataSourceServiceNow: that mode's CreateCase never
-		// reaches this service's Postgres data at all.
-		activeCaseSvc = service.WithProductCategoryEnforcement(activeCaseSvc, referenceDataRepo, deployedProductRepo)
-		// POST /cases/volume-trend's per-day cache -- Redis-backed or
-		// in-memory, see volumeTrendCache's own construction above.
-		activeCaseSvc = service.WithCaseVolumeTrendCache(activeCaseSvc, volumeTrendCache)
-		if snSLASearchDelegate != nil {
-			activeCaseSvc = service.WithSLASearchDelegate(activeCaseSvc, snSLASearchDelegate)
-		}
-		// PATCH /cases/{id} with a "type" (the CSM portal's "Change case type"):
-		// moves the case between extension tables, asking ServiceNow first from
-		// inside the same Postgres transaction -- see caseService.transferCaseType.
-		// Without this the request is refused ("only supported for the ServiceNow
-		// data source"), which is how a type change failed for every case here.
-		activeCaseSvc = service.WithCaseTypeTransfer(activeCaseSvc, caseRepo)
-	default:
-		activeCaseSvc = service.NewCaseService(caseRepo, userRepo, eventPublisher, accessSvc, projectContactRepo)
-		activeCaseSvc = service.WithDeletedAttachmentsForCSMPortal(activeCaseSvc, cfg.CSMPortalBackendClientID)
-		activeCaseSvc = service.WithInlineImageLinker(activeCaseSvc, inlineImageLinker)
-		// See the matching comment in the DataSourcePostgresServiceNowDualWrite
-		// case above.
-		activeCaseSvc = service.WithProductCategoryEnforcement(activeCaseSvc, referenceDataRepo, deployedProductRepo)
-		activeCaseSvc = service.WithCaseVolumeTrendCache(activeCaseSvc, volumeTrendCache)
-		if snSLASearchDelegate != nil {
-			activeCaseSvc = service.WithSLASearchDelegate(activeCaseSvc, snSLASearchDelegate)
-		}
-		// Same transfer as in the dual-write branch above, with no ServiceNow step.
-		activeCaseSvc = service.WithCaseTypeTransfer(activeCaseSvc, caseRepo)
-		// Without this, isSupportEngineerAuthor always returns false on this
-		// data source -- the SLA response-clock completion signal and
-		// events.CommentAddedPayload.IsSupportEngineerResponse never fire for
-		// a plain DATA_SOURCE=postgres deployment. NewCaseServiceWithSNWriteback
-		// (above) already takes csEngineerRole as a constructor parameter;
-		// NewCaseService has no such parameter, hence this separate step.
-		activeCaseSvc = service.WithCSEngineerRole(activeCaseSvc, cfg.CSEngineerRole)
-		// Without this, s.slaEngine is always nil on this path, so CreateCase
-		// never registers SLA clocks and UpdateCase never revises them on a
-		// severity change -- a plain DATA_SOURCE=postgres deployment got no
-		// SLA tracking at all before this. NewCaseServiceWithSNWriteback
-		// (above) already takes slaEngine as a constructor parameter;
-		// NewCaseService has no such parameter, hence this separate step --
-		// same shape as WithCSEngineerRole just above. slaEngineSvc is nil
-		// when CSM_SLA_ENGINE_ENABLED=false or no database is configured,
-		// which WithSLAEngine (and every slaEngine call site) tolerates.
-		activeCaseSvc = service.WithSLAEngine(activeCaseSvc, slaEngineSvc)
-	}
+	activeCaseSvc := service.NewCaseService(caseRepo, userRepo, eventPublisher, accessSvc, projectContactRepo)
+	activeCaseSvc = service.WithDeletedAttachmentsForCSMPortal(activeCaseSvc, cfg.CSMPortalBackendClientID)
+	activeCaseSvc = service.WithInlineImageLinker(activeCaseSvc, inlineImageLinker)
+	// CreateCase rejects a case/SR whose deployed product's category doesn't
+	// satisfy its project type's own Default Case/SR Creation Product Category
+	// allow-list -- see caseService.validateDeployedProductCategoryForType's
+	// own doc comment.
+	activeCaseSvc = service.WithProductCategoryEnforcement(activeCaseSvc, referenceDataRepo, deployedProductRepo)
+	// POST /cases/volume-trend's per-day cache -- Redis-backed or in-memory,
+	// see volumeTrendCache's own construction above.
+	activeCaseSvc = service.WithCaseVolumeTrendCache(activeCaseSvc, volumeTrendCache)
+	// PATCH /cases/{id} with a "type" (the CSM portal's "Change case type")
+	// moves the case between extension tables in one Postgres transaction --
+	// see caseService.transferCaseType.
+	activeCaseSvc = service.WithCaseTypeTransfer(activeCaseSvc, caseRepo)
+	// Without this, isSupportEngineerAuthor always returns false -- the SLA
+	// response-clock completion signal and
+	// events.CommentAddedPayload.IsSupportEngineerResponse never fire.
+	activeCaseSvc = service.WithCSEngineerRole(activeCaseSvc, cfg.CSEngineerRole)
+	// Without this, s.slaEngine is always nil, so CreateCase never registers
+	// SLA clocks and UpdateCase never revises them on a severity change.
+	// slaEngineSvc is nil when CSM_SLA_ENGINE_ENABLED=false or no database is
+	// configured, which WithSLAEngine (and every slaEngine call site) tolerates.
+	activeCaseSvc = service.WithSLAEngine(activeCaseSvc, slaEngineSvc)
 	// Service requests: ServiceNow's "SR New Request - Acknowledge & Chat
 	// Alert" flow and the sr.* events, on the operations topic (sre-events)
 	// with the change-request and outage notices. Postgres-backed case
@@ -1401,37 +1078,19 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewSkillService(repository.NewSkillRepository(db), accessSvc, cfg.AuthAdminRoles),
 		)
 	}
-	// customer_call (migration 0073) backs call requests on the Postgres
-	// data source, so these routes are registered for both data sources.
+	// customer_call (migration 0073) backs call requests.
 	callRequestRepo := repository.NewCallRequestRepository(repository.NewScoped(db))
-	var activeCallRequestSvc service.CallRequestService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeCallRequestSvc = service.NewServiceNowCallRequestService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// CreateCallRequest mirrors to ServiceNow, asynchronously, after
-		// Postgres -- see callRequestService's own doc comment for why
-		// UpdateCallRequest does not (Postgres-first CREATE means
-		// customer_call.id has no ServiceNow counterpart to target).
-		snCallRequestMirrorSvc := service.NewServiceNowCallRequestService(serviceNowIntegrationServiceClient)
-		activeCallRequestSvc = service.NewCallRequestServiceWithSNWriteback(callRequestRepo, userRepo, snWritebackDispatcher, snCallRequestMirrorSvc)
-	default:
-		activeCallRequestSvc = service.NewCallRequestService(callRequestRepo, userRepo)
-	}
+	activeCallRequestSvc := service.NewCallRequestService(callRequestRepo, userRepo)
 	callRequestHandler := handler.NewCallRequestHandler(activeCallRequestSvc)
 
-	// The native implementation when the GitHub integration is enabled,
-	// otherwise the ServiceNow proxy. Both are kept: cutover is per account,
-	// and an account still on ServiceNow must keep filing issues the old way.
+	// Set only when the GitHub integration is enabled; otherwise the route is
+	// not registered.
 	var caseGithubIssueHandler *handler.CaseGithubIssueHandler
-	switch {
-	case githubClient != nil:
-		// Native: files the issue against GitHub and writes the issue number
-		// onto the case, which is what opens the outbound gate for it.
+	if githubClient != nil {
+		// Files the issue against GitHub and writes the issue number onto the
+		// case, which is what opens the outbound gate for it.
 		caseGithubIssueHandler = handler.NewCaseGithubIssueHandler(
 			service.NewCaseGithubIssueService(githubClient, githubSyncRepo, activeCaseSvc, githubLabelSet))
-	case cfg.DataSource == config.DataSourceServiceNow:
-		caseGithubIssueHandler = handler.NewCaseGithubIssueHandler(service.NewServiceNowCaseGithubIssueService(serviceNowIntegrationServiceClient, activeCaseSvc))
 	}
 
 	// case_escalation/case_escalation_notification_list (migration 0054)
@@ -1448,25 +1107,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		EL2ProductDefaultEmail:        cfg.EscalationEL2ProductDefaultEmail,
 	}
 	escalationRepo := repository.NewEscalationRepository(repository.NewScoped(db), escalationNotifyCfg)
-	var activeEscalationSvc service.EscalationService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeEscalationSvc = service.NewServiceNowEscalationService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// CreateEscalation mirrors to ServiceNow asynchronously, best-effort,
-		// via the shared snWritebackDispatcher -- see
-		// escalationService.CreateEscalation's own doc comment.
-		snEscalationMirrorSvc := service.NewServiceNowEscalationService(serviceNowIntegrationServiceClient)
-		activeEscalationSvc = service.NewEscalationServiceWithSNWriteback(escalationRepo, userRepo, caseRepo, accessSvc, snWritebackDispatcher, snEscalationMirrorSvc)
-	default:
-		activeEscalationSvc = service.NewEscalationService(escalationRepo, userRepo, caseRepo, accessSvc)
-	}
-	// case.escalated is what emails an escalation's notification list -- on
-	// for DATA_SOURCE=postgres and dual-write alike, off with
-	// CASE_ESCALATION_NOTICES_ENABLED=false. Under dual-write ServiceNow's
-	// "Internal Escalation notification" flow (record create on
-	// sn_customerservice_case_escalation, discovery scripts 79/80) would mail
-	// the mirrored row too; it is switched off where SN delivers mail. See
+	activeEscalationSvc := service.NewEscalationService(escalationRepo, userRepo, caseRepo, accessSvc)
+	// case.escalated is what emails an escalation's notification list. On
+	// unless CASE_ESCALATION_NOTICES_ENABLED=false. See
 	// Config.CaseEscalationNoticesOn.
 	if cfg.CaseEscalationNoticesOn() {
 		activeEscalationSvc = service.WithEscalationNotices(activeEscalationSvc, eventPublisher)
@@ -1487,46 +1130,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	caseEscalationHandler := handler.NewCaseEscalationHandler(caseEscalationSvc)
 
 	changeRequestRepo := repository.NewChangeRequestRepository(repository.NewScoped(db), crVisibility)
-	var activeChangeRequestSvc service.ChangeRequestService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeChangeRequestSvc = service.NewServiceNowChangeRequestService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// Pilot extension: change request CREATE (ServiceNow-first,
-		// synchronous -- see changeRequestService.createChangeRequestSNFirst's
-		// own doc comment), PatchChangeRequest's best-effort asynchronous
-		// ServiceNow mirror write, and DecideChangeRequestApproval's
-		// best-effort asynchronous mirror write (see those methods' own doc
-		// comments). Reads (GetChangeRequest, GetChangeRequestApprovals)
-		// stay on Postgres in this mode; snChangeRequestMirrorSvc's
-		// CreateChangeRequest/PatchChangeRequest/DecideChangeRequestApproval
-		// are the only methods of it this mode ever calls.
-		snChangeRequestMirrorSvc := service.NewServiceNowChangeRequestService(serviceNowIntegrationServiceClient)
-		activeChangeRequestSvc = service.NewChangeRequestServiceWithSNWriteback(changeRequestRepo, userRepo, snChangeRequestMirrorSvc, snWritebackDispatcher)
-		// Create checks the assignee and requester against ServiceNow first, which
-		// refuses a user it has never heard of with a bare 404.
-		activeChangeRequestSvc = service.WithChangeRequestSNUserLookup(activeChangeRequestSvc, snUserService)
-	default:
-		activeChangeRequestSvc = service.NewChangeRequestService(changeRequestRepo, userRepo)
-	}
+	activeChangeRequestSvc := service.NewChangeRequestService(changeRequestRepo, userRepo)
 	activeChangeRequestSvc = service.WithChangeRequestInlineImageLinker(activeChangeRequestSvc, inlineImageLinker)
 	changeRequestHandler := handler.NewChangeRequestHandler(activeChangeRequestSvc)
 
 	timeCardRepo := repository.NewTimeCardRepository(repository.NewScoped(db))
-	var activeTimeCardSvc service.TimeCardService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeTimeCardSvc = service.NewServiceNowTimeCardService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// CreateTimeCard mirrors to ServiceNow, asynchronously, after
-		// Postgres -- see timeCardService's own doc comment for why
-		// Update/DeleteTimeCard do not (Postgres-first CREATE means
-		// time_card.id has no ServiceNow counterpart to target).
-		snTimeCardMirrorSvc := service.NewServiceNowTimeCardService(serviceNowIntegrationServiceClient)
-		activeTimeCardSvc = service.NewTimeCardServiceWithSNWriteback(timeCardRepo, userRepo, snWritebackDispatcher, snTimeCardMirrorSvc)
-	default:
-		activeTimeCardSvc = service.NewTimeCardService(timeCardRepo, userRepo)
-	}
+	activeTimeCardSvc := service.NewTimeCardService(timeCardRepo, userRepo)
 	if queryHourSvc != nil {
 		activeTimeCardSvc = service.WithTimeCardProjectHours(activeTimeCardSvc, queryHourSvc)
 	}
@@ -1534,27 +1143,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 
 	// sr_category/catalog_item/catalog_item_category/catalog_variable/
 	// sr_category_routing_rule (migrations 000067-000071) back the service
-	// request catalog on the Postgres data source, so these routes are
-	// registered for both data sources. Under dual-write, SearchCatalogs
-	// still reads from ServiceNow -- see catalogService.snMirror's own doc
-	// comment for why (deployed_product/routing-rule data was never
-	// backfilled from ServiceNow, same gap as deployments/deployed-products/
-	// instances). GetCatalogItemVariables is the exception: catalog_variable's
-	// extra fields and its catalog_variable_choice table (migration 0125) are
-	// kept current by a separate sync service, so that one read goes to
-	// Postgres under dual-write too -- see catalogService.GetCatalogItemVariables'
-	// own doc comment.
+	// request catalog.
 	catalogRepo := repository.NewCatalogRepository(repository.NewScoped(db))
-	var activeCatalogSvc service.CatalogService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeCatalogSvc = service.NewServiceNowCatalogService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		snCatalogMirrorSvc := service.NewServiceNowCatalogService(serviceNowIntegrationServiceClient)
-		activeCatalogSvc = service.NewCatalogServiceWithSNFallback(catalogRepo, snCatalogMirrorSvc)
-	default:
-		activeCatalogSvc = service.NewCatalogService(catalogRepo)
-	}
+	activeCatalogSvc := service.NewCatalogService(catalogRepo)
 	catalogHandler := handler.NewCatalogHandler(activeCatalogSvc)
 	// After the switch above: a service request raised from the catalog form
 	// takes its subject and description from its answers. activeCaseSvc is the
@@ -1568,68 +1159,28 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// operations/csm-scheduled-tasks, which is what switches it on.
 	//
 	// It acts through activeCaseSvc, so its comments, state changes and the close
-	// follow the deployment's data source like every other case write: Postgres
-	// only on DATA_SOURCE=postgres, and Postgres first with an asynchronous,
-	// best-effort ServiceNow mirror on postgres-servicenow-dual-write (a failed
-	// mirror is recorded in sn_writeback_failures and never fails or repeats a
-	// stage). The workflow's own position (step, clock) and audit rows are
-	// Postgres-only: ServiceNow has no field that API accepts for them.
-	//
-	// The routes are always registered. Where the feature cannot run
-	// (DATA_SOURCE=servicenow, which has no Postgres case tables to work from) they answer an explicit 503 naming the reason, so an enabled scheduler
-	// fails with that sentence in its alert instead of a bare 404.
-	var autoclosureSvc service.AutoclosureService
-	switch {
-	case db == nil || cfg.DataSource == config.DataSourceServiceNow:
-		autoclosureSvc = service.NewUnavailableAutoclosureService("case auto-closure needs the Postgres case tables: DATA_SOURCE must be postgres or postgres-servicenow-dual-write")
-	default:
-		autoclosureSvc = service.NewAutoclosureService(
-			repository.NewAutoclosureRepository(repository.NewScoped(db)),
-			activeCaseSvc, accessSvc, cfg.AutoclosureSystemUserEmail)
-		// A case closed for inactivity is queued for the customer's own
-		// verification (the Pending Verification feature) where the project
-		// has that turned on.
-		service.WithPendingVerificationQueue(autoclosureSvc, repository.NewPendingVerificationRepository(repository.NewScoped(db)))
-	}
+	// go through the same path as every other case write.
+	autoclosureSvc := service.NewAutoclosureService(
+		repository.NewAutoclosureRepository(repository.NewScoped(db)),
+		activeCaseSvc, accessSvc, cfg.AutoclosureSystemUserEmail)
+	// A case closed for inactivity is queued for the customer's own
+	// verification (the Pending Verification feature) where the project
+	// has that turned on.
+	service.WithPendingVerificationQueue(autoclosureSvc, repository.NewPendingVerificationRepository(repository.NewScoped(db)))
 	autoclosureHandler := handler.NewAutoclosureHandler(autoclosureSvc)
 
-	// Case feedback (CSAT submissions): the ServiceNow data source reads it
-	// from the backing system; both Postgres data sources read
-	// work_item_feedback (migration 0102). Dual write deliberately does NOT
-	// read from the backing system -- like every other read in that mode it
-	// stays on Postgres -- and the CSM side never writes feedback, so there is
-	// no writeback wrapper here. Routes are registered for every data source;
-	// NewUnavailableFeedbackService remains only as the documented-503
-	// fallback for a source with no feedback store.
-	var activeFeedbackSvc service.FeedbackService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeFeedbackSvc = service.NewServiceNowFeedbackService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgres, config.DataSourcePostgresServiceNowDualWrite:
-		activeFeedbackSvc = service.NewPostgresFeedbackService(repository.NewFeedbackRepository(repository.NewScoped(db)))
-	default:
-		activeFeedbackSvc = service.NewUnavailableFeedbackService()
-	}
+	// Case feedback (CSAT submissions) is read from work_item_feedback
+	// (migration 0102).
+	activeFeedbackSvc := service.NewPostgresFeedbackService(repository.NewFeedbackRepository(repository.NewScoped(db)))
 	feedbackHandler := handler.NewFeedbackHandler(activeFeedbackSvc)
 
-	// Product vulnerabilities: the service follows cfg.DataSource (selection
-	// and the defensive no-database fallback live in
-	// newProductVulnerabilityService). In dual-write mode reads
-	// (SearchProductVulnerabilities, GetProductVulnerability,
-	// GetVulnerabilityMeta) are served from Postgres, avoiding the downstream
-	// ServiceNow integration dependency and user-level ACL issues on static
-	// metadata; SyncProductVulnerabilities writes to Postgres too.
-	// The ServiceNow client may exist for SLA/attachment reads alone, so its
-	// presence says nothing about this service's data source.
-	var productVulnerabilityRepo repository.ProductVulnerabilityRepository
-	if db != nil {
-		productVulnerabilityRepo = repository.NewProductVulnerabilityRepository(db)
+	// Product vulnerabilities are served from Postgres, sync included; the
+	// options cache (Redis, when configured) drops its entries after a
+	// successful sync.
+	activeProductVulnerabilitySvc := service.NewProductVulnerabilityService(repository.NewProductVulnerabilityRepository(db))
+	if productVulnerabilityOptionsCache != nil {
+		activeProductVulnerabilitySvc = service.NewCachedProductVulnerabilityService(activeProductVulnerabilitySvc, productVulnerabilityOptionsCache)
 	}
-	var snProductVulnerabilitySvc service.ProductVulnerabilityService
-	if serviceNowIntegrationServiceClient != nil {
-		snProductVulnerabilitySvc = service.NewServiceNowProductVulnerabilityService(serviceNowIntegrationServiceClient)
-	}
-	activeProductVulnerabilitySvc := newProductVulnerabilityService(cfg.DataSource, productVulnerabilityRepo, snProductVulnerabilitySvc, productVulnerabilityOptionsCache)
 	productVulnerabilityHandler := handler.NewProductVulnerabilityHandler(activeProductVulnerabilitySvc, cfg.M2MClientIDs)
 
 	// incident/problem/incident_task/conversation (migrations 000057-000060,
@@ -1637,65 +1188,20 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// what's implemented (reads) vs. still ServiceUnavailableError (writes
 	// needing work_item.number generation or undiscoverable business rules).
 	incidentRepo := repository.NewIncidentRepository(repository.NewScoped(db), cfg.IncidentExtraAssignmentGroupIDs...)
-	var activeIncidentSvc service.IncidentService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeIncidentSvc = service.NewServiceNowIncidentService(serviceNowIntegrationServiceClient, incidentEventPublisher)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// Pilot extension: incident CREATE only, same ServiceNow-first,
-		// synchronous shape as the case pilot above -- see
-		// incidentService.createIncidentSNFirst's own doc comment. Reads
-		// stay on Postgres in this mode; snIncidentMirrorSvc's CreateIncident
-		// is the only method of it this mode ever calls.
-		//
-		// eventPublisher is passed through here (unlike snCaseMirrorSvc's nil
-		// publisher/access args above, which are inert for case because
-		// caseService's own CreateCase response building doesn't need them).
-		// The mirror is built with publisher=nil deliberately (unlike a
-		// plain DataSourceServiceNow instance) -- its own automatic publish
-		// fires right after the ServiceNow POST returns, before the
-		// Postgres insert this mode's reads depend on has even been
-		// attempted, which is exactly the premature-event bug CodeRabbit
-		// flagged on PR #1922. incident.created is instead published by
-		// createIncidentSNFirst itself, after that Postgres insert
-		// succeeds -- see NewIncidentServiceWithSNMirror's own doc comment
-		// and publishIncidentCreatedEvent's.
-		//
-		// snWritebackDispatcher (the single shared instance constructed once
-		// above) is reused as-is for incident UPDATE's async ServiceNow
-		// mirror -- a *SNWritebackDispatcher is just a fixed background
-		// worker pool plus one sn_writeback_failures repository, nothing
-		// case-specific about it, so a second instance would only mean a
-		// second, redundant worker pool.
-		snIncidentMirrorSvc := service.NewServiceNowIncidentMirrorService(serviceNowIntegrationServiceClient)
-		activeIncidentSvc = service.NewIncidentServiceWithSNMirror(incidentRepo, userRepo, snIncidentMirrorSvc, incidentEventPublisher, snWritebackDispatcher)
-	default:
-		// DATA_SOURCE=postgres: the platform creates incidents itself, so it publishes incident.created
-		// (what the call-escalation ladders start from) and takes work notes, with no ServiceNow behind it.
-		activeIncidentSvc = service.NewIncidentServiceWithPublisher(incidentRepo, userRepo, incidentEventPublisher)
-	}
+	// The platform creates incidents itself, so it publishes incident.created
+	// (what the call-escalation ladders start from) and takes work notes.
+	activeIncidentSvc := service.NewIncidentServiceWithPublisher(incidentRepo, userRepo, incidentEventPublisher)
 	// This engine's own in-process SLA clock registration/revision/state
 	// effects, now also wired into incidents (previously case-only) -- see
 	// SLAEngineService.RegisterIncidentClocks' own doc comment. Same
 	// slaEngineSvc instance constructed above for cases (nil when
 	// CSM_SLA_ENGINE_ENABLED=false or no database, which
-	// WithIncidentSLAEngine tolerates); reaches every branch above
-	// (DataSourceServiceNow's *snIncidentService, the dual-write mirror's
-	// own *incidentService, and the plain-Postgres default's
-	// *incidentService) through this one decorator call, mirroring
+	// WithIncidentSLAEngine tolerates), mirroring
 	// activeCaseSvc's identical WithSLAEngine wiring. Only one real
 	// sla_policy row currently matches anything for incidents -- see that
 	// doc comment for which one and why everything else is a safe no-op for
 	// now.
 	activeIncidentSvc = service.WithIncidentSLAEngine(activeIncidentSvc, slaEngineSvc)
-	// SLA_DATA_SOURCE=servicenow: SLA-filtered incident search/aggregate is
-	// answered by a read-only ServiceNow-backed incident service instead of the
-	// Postgres sla_live query, the same routing the case service gets via
-	// snSLASearchDelegate. Not DataSourceServiceNow, where the whole incident
-	// service is already ServiceNow-backed.
-	if cfg.SLADataSource == config.SLADataSourceServiceNow && cfg.DataSource != config.DataSourceServiceNow {
-		activeIncidentSvc = service.WithSLASearchDelegate(activeIncidentSvc, service.NewServiceNowIncidentMirrorService(serviceNowIntegrationServiceClient))
-	}
 	// Which Special Ops team a handoff goes to, and which GitHub repository
 	// its internal issue goes to, is configuration. A value that does not
 	// parse would silently offer no handoff anywhere; refuse to start instead.
@@ -1778,37 +1284,28 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// Monthly deprecated product usage report: customers running a
 		// product version whose support status is Deprecated in Primary
 		// Production, for the scheduled task that mails it to account
-		// managers and CS leadership. It reads deployed products from
-		// Postgres, so it is offered only when they are read from Postgres
-		// (UsageReadRoute): in any other mode the route is absent and the
-		// task fails loudly instead of mailing an incomplete report.
-		if cfg.UsageReadRoute() == config.UsageReadRoutePostgres {
-			deprecatedProductUsageReportHandler = handler.NewDeprecatedProductUsageReportHandler(
-				service.NewDeprecatedProductUsageReportService(
-					repository.NewDeprecatedProductUsageReportRepository(repository.NewScoped(db))))
-		}
+		// managers and CS leadership.
+		deprecatedProductUsageReportHandler = handler.NewDeprecatedProductUsageReportHandler(
+			service.NewDeprecatedProductUsageReportService(
+				repository.NewDeprecatedProductUsageReportRepository(repository.NewScoped(db))))
 		// Long-open cases report: the cases still being worked on after a
 		// given age, in two tables by their project's onboarding status. It
-		// reads the Postgres case tables only, so it is not offered when cases
-		// are served from the other data source: a database pool can exist
-		// there too, and the report would be incomplete without saying so.
-		if cfg.DataSource != config.DataSourceServiceNow {
-			longOpenCaseReportHandler = handler.NewLongOpenCaseReportHandler(
-				service.NewLongOpenCaseReportService(
-					repository.NewLongOpenCaseReportRepository(repository.NewScoped(db)),
-					service.LongOpenCaseReportConfig{
-						ProjectTypes: cfg.LongOpenCasesReportProjectTypes,
-						ExcludedTags: cfg.LongOpenCasesReportExcludedTags,
-					}))
-			// MTTR report: average time from a case's creation to its last
-			// entry into Solution Proposed, by severity band (S1-S4, S1-S3,
-			// S1, S2, S3, S4) and trailing window (1/3/6/12 months), read
-			// from the Postgres case/work_item_activity tables only -- same
-			// reason as the long-open-cases report above.
-			mttrReportHandler = handler.NewMTTRReportHandler(
-				service.NewMTTRReportService(
-					repository.NewMTTRReportRepository(repository.NewScoped(db))))
-		}
+		// reads the Postgres case tables.
+		longOpenCaseReportHandler = handler.NewLongOpenCaseReportHandler(
+			service.NewLongOpenCaseReportService(
+				repository.NewLongOpenCaseReportRepository(repository.NewScoped(db)),
+				service.LongOpenCaseReportConfig{
+					ProjectTypes: cfg.LongOpenCasesReportProjectTypes,
+					ExcludedTags: cfg.LongOpenCasesReportExcludedTags,
+				}))
+		// MTTR report: average time from a case's creation to its last
+		// entry into Solution Proposed, by severity band (S1-S4, S1-S3,
+		// S1, S2, S3, S4) and trailing window (1/3/6/12 months), read
+		// from the Postgres case/work_item_activity tables only -- same
+		// reason as the long-open-cases report above.
+		mttrReportHandler = handler.NewMTTRReportHandler(
+			service.NewMTTRReportService(
+				repository.NewMTTRReportRepository(repository.NewScoped(db))))
 		// Runbooks: the alert-name to runbook catalog, matched against every new incident's subject.
 		runbookRepo = repository.NewRunbookRepository(db)
 		runbookHandler = handler.NewRunbookHandler(service.NewRunbookService(runbookRepo))
@@ -1818,15 +1315,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// Product catalogue routes of the products API. Writes are accepted
 		// only from csm-portal-backend (CSM_PORTAL_BACKEND_CLIENT_ID), whose
 		// catalogue-manager role check is the one check, as for banners.
-		// Postgres data source only: in ServiceNow mode the product searches
-		// read ServiceNow.
-		if cfg.DataSource != config.DataSourceServiceNow {
-			productCatalogHandler = handler.NewProductCatalogHandler(
-				service.NewProductCatalogService(repository.NewProductCatalogRepository(db),
-					repository.NewProductRepository(db), repository.NewProductVersionRepository(db), accessSvc,
-					cfg.CSMPortalBackendClientID),
-			)
-		}
+		productCatalogHandler = handler.NewProductCatalogHandler(
+			service.NewProductCatalogService(repository.NewProductCatalogRepository(db),
+				repository.NewProductRepository(db), repository.NewProductVersionRepository(db), accessSvc,
+				cfg.CSMPortalBackendClientID),
+		)
 		// Monthly product regression reports: one business unit's regression
 		// cases whose fix ETA was shared last month, for the scheduled task
 		// that mails one report per unit.
@@ -1839,11 +1332,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// task that mails it to account managers and CS leadership. Offered
 		// only when deployed products are read from Postgres, for the same
 		// reason as the deprecated product usage report above.
-		if cfg.UsageReadRoute() == config.UsageReadRoutePostgres {
-			eolProductUsageReportHandler = handler.NewEolProductUsageReportHandler(
-				service.NewEolProductUsageReportService(
-					repository.NewEolProductUsageReportRepository(repository.NewScoped(db))))
-		}
+		eolProductUsageReportHandler = handler.NewEolProductUsageReportHandler(
+			service.NewEolProductUsageReportService(
+				repository.NewEolProductUsageReportRepository(repository.NewScoped(db))))
 		// Weekly SLA breach reports: the clocks that breached last week, under
 		// each report's own stage and onboarding-status filters, for the
 		// scheduled tasks that mail them.
@@ -1883,77 +1374,21 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// groupless default is logged, never fatal -- the create still works, it
 	// just leaves such incidents unassigned.
 	activeIncidentSvc = service.WithIncidentDefaultService(activeIncidentSvc, cfg.IncidentDefaultServiceID)
-	activeIncidentSvc = service.WithIncidentExtraAssignmentGroups(activeIncidentSvc, cfg.IncidentExtraAssignmentGroupIDs)
-	if cfg.IncidentDefaultServiceID != "" && (db != nil || cfg.DataSource == config.DataSourceServiceNow) {
+	if cfg.IncidentDefaultServiceID != "" && db != nil {
 		go service.CheckIncidentDefaultService(context.Background(), activeIncidentSvc, cfg.IncidentDefaultServiceID)
 	}
 	incidentHandler := handler.NewIncidentHandler(activeIncidentSvc)
 
 	problemRepo := repository.NewProblemRepository(repository.NewScoped(db))
-	var activeProblemSvc service.ProblemService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeProblemSvc = service.NewServiceNowProblemService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// Pilot extension: problem CREATE (ServiceNow-first, synchronous,
-		// same shape as the case/incident/change-request pilots above -- see
-		// problemService.createProblemSNFirst's own doc comment) plus problem
-		// UPDATE (Postgres-first, best-effort async ServiceNow mirror -- see
-		// problemService.UpdateProblem's own doc comment). Reads stay on
-		// Postgres in this mode; snProblemMirrorSvc's CreateProblem/
-		// UpdateProblem are the only methods of it this mode ever calls.
-		//
-		// snWritebackDispatcher (the single shared instance constructed once
-		// above) is reused as-is for problem UPDATE's async ServiceNow
-		// mirror, same as incident's own dual-write branch above.
-		snProblemMirrorSvc := service.NewServiceNowProblemService(serviceNowIntegrationServiceClient)
-		activeProblemSvc = service.NewProblemServiceWithSNMirror(problemRepo, snProblemMirrorSvc, snWritebackDispatcher)
-		// Resolving an incident as Solved (Workaround) creates its problem in
-		// both stores, in the resolve request (workaround_problem.go); the
-		// background post-resolution flow skips it in this mode (main.go).
-		// Set in place, so incidentHandler above already has it.
-		if creator, ok := activeProblemSvc.(service.WorkaroundProblemCreator); ok {
-			activeIncidentSvc = service.WithWorkaroundProblemCreator(activeIncidentSvc, creator)
-		}
-	default:
-		activeProblemSvc = service.NewProblemService(problemRepo)
-	}
+	activeProblemSvc := service.NewProblemService(problemRepo)
 	problemHandler := handler.NewProblemHandler(activeProblemSvc)
 
-	var alertHandler *handler.AlertHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		alertHandler = handler.NewAlertHandler(service.NewServiceNowAlertService(serviceNowIntegrationServiceClient))
-	}
-
-	var smartAlertHandler *handler.SmartAlertHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		smartAlertHandler = handler.NewSmartAlertHandler(service.NewServiceNowSmartAlertService(serviceNowIntegrationServiceClient))
-	}
-
 	incidentTaskRepo := repository.NewIncidentTaskRepository(repository.NewScoped(db))
-	var activeIncidentTaskSvc service.IncidentTaskService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeIncidentTaskSvc = service.NewServiceNowIncidentTaskService(serviceNowIntegrationServiceClient)
-	} else {
-		activeIncidentTaskSvc = service.NewIncidentTaskService(incidentTaskRepo)
-	}
+	activeIncidentTaskSvc := service.NewIncidentTaskService(incidentTaskRepo)
 	incidentTaskHandler := handler.NewIncidentTaskHandler(activeIncidentTaskSvc)
 
 	conversationRepo := repository.NewConversationRepository(repository.NewScoped(db))
-	var activeConversationSvc service.ConversationService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		activeConversationSvc = service.NewServiceNowConversationService(serviceNowIntegrationServiceClient)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// CreateConversation is ServiceNow-first and synchronous;
-		// UpdateConversation mirrors to ServiceNow asynchronously,
-		// best-effort, via the shared snWritebackDispatcher -- see
-		// conversationService's snMirror doc comment.
-		snConversationMirrorSvc := service.NewServiceNowConversationService(serviceNowIntegrationServiceClient)
-		activeConversationSvc = service.NewConversationServiceWithSNWriteback(conversationRepo, snWritebackDispatcher, snConversationMirrorSvc)
-	default:
-		activeConversationSvc = service.NewConversationService(conversationRepo)
-	}
+	activeConversationSvc := service.NewConversationService(conversationRepo)
 	conversationHandler := handler.NewConversationHandler(activeConversationSvc)
 
 	var outageNotificationHandler *handler.OutageNotificationHandler
@@ -1967,20 +1402,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 				repository.NewOutageCommunicationRepository(db), accessSvc))
 	}
 
-	// *** THE else BRANCH IS THE WHOLE FIX. *** Before it, these endpoints
-	// existed ONLY under DataSourceServiceNow, so a deployment running
-	// postgres or postgres-servicenow-dual-write registered no outage routes
-	// at all and the portal's Outages page got 404 page not found from the
-	// mux -- which is exactly what staging was serving.
-	//
-	// It also matters for the cloud status port: its sweep reads the Postgres
-	// outage table, so a portal-created outage has to land there to be seen.
-	// Creating it in ServiceNow instead leaves the sweep reading nothing and
-	// looks like a defect in the webhook port rather than a routing choice.
+	// The cloud status port's sweep reads the Postgres outage table, so a
+	// portal-created outage has to land there to be seen.
 	var outageHandler *handler.OutageHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		outageHandler = handler.NewOutageHandler(service.NewServiceNowOutageService(serviceNowIntegrationServiceClient))
-	} else if cfg.HasDatabase() {
+	if cfg.HasDatabase() {
 		outageSvc := service.NewOutageService(repository.NewOutageRepository(repository.NewScoped(db)))
 		// The status page hears about a declared or ended outage from the
 		// write itself: outage.status_page_due on sre-events, posted by
@@ -1996,25 +1421,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		outageHandler = handler.NewOutageHandler(outageSvc)
 	}
 
-	// cloudStatusHandler is Postgres-only, and unconditionally so even though
-	// the outage endpoints above are ServiceNow-only. It reads the mirrored
-	// `outage` table directly rather than through the integration service:
-	// the sweep is a background decision over every in-scope outage, not a
-	// user-facing read, and routing it through ServiceNow would both reproduce
-	// the flow it is replacing and make the port depend on the system being
-	// decommissioned.
+	// cloudStatusHandler reads the `outage` table directly rather than through
+	// the integration service: the sweep is a background decision over every
+	// in-scope outage, not a user-facing read.
 	// The public status dashboard's reads, consumed by
 	// wso2-enterprise/uptime-dashboard via csm-integration-service. They
-	// replace five ServiceNow Scripted REST APIs and have no
-	// ServiceNow-backed counterpart here.
+	// replace five ServiceNow Scripted REST APIs.
 	//
-	// *** GATED ON db != nil LIKE EVERY OTHER POSTGRES-ONLY HANDLER. *** An
-	// earlier version built these unconditionally. With
-	// DATA_SOURCE=servicenow the pool is nil, so the first request to any
-	// /cloud-status or /internal/cloud-status route dereferenced nil --
-	// Recovery caught the panic and returned a 500, which is a confusing
-	// answer to a route that simply is not available in that mode. Leaving
-	// them unregistered gives an honest 404 instead.
+	// *** GATED ON db != nil LIKE EVERY OTHER POSTGRES-ONLY HANDLER. *** Without
+	// a pool (tests only) these routes stay unregistered and answer 404 instead
+	// of panicking on a nil pool.
 	var cloudStatusDashboardHandler *handler.CloudStatusDashboardHandler
 	var cloudStatusHandler *handler.CloudStatusHandler
 	// availabilityHandler is the PRODUCER for the three dashboard endpoints
@@ -2038,44 +1454,20 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		}
 		availabilityHandler = handler.NewAvailabilityHandler(availabilitySvc)
 	}
-	// globalHandler is wired for both data sources now: GetSystemMetadata has
-	// a Postgres-backed implementation (globalService, reusing
-	// referenceDataRepo above); GlobalSearch does not yet, and returns a
-	// clear error in Postgres mode rather than 404 -- see globalService's own
-	// doc comment.
-	var globalHandler *handler.GlobalHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		globalHandler = handler.NewGlobalHandler(service.NewServiceNowGlobalService(serviceNowIntegrationServiceClient))
-	} else {
-		globalHandler = handler.NewGlobalHandler(service.NewGlobalService(
-			referenceDataRepo,
-			repository.NewGlobalSearchRepository(repository.NewScoped(db), crVisibility),
-			accessSvc,
-		))
-	}
+	// GetSystemMetadata reuses referenceDataRepo above; see globalService's own
+	// doc comment for how GlobalSearch answers.
+	globalHandler := handler.NewGlobalHandler(service.NewGlobalService(
+		referenceDataRepo,
+		repository.NewGlobalSearchRepository(repository.NewScoped(db), crVisibility),
+		accessSvc,
+	))
 
 	// instance/usage tracking tables (migration 0054) -- see
 	// instance_repo.go's own doc comment for the caveats around resolving an
 	// instance's project/deployment/deployed-product references on this data
 	// source.
 	instanceRepo := repository.NewInstanceRepository(repository.NewScoped(db))
-	var activeInstanceSvc service.InstanceService
-	// Read source comes from cfg.UsageReadRoute (DATA_SOURCE x
-	// PRODUCT_CONSUMPTION_DATA_READ_MODE); see config.UsageReadMode.
-	switch cfg.UsageReadRoute() {
-	case config.UsageReadRouteServiceNowOnly:
-		activeInstanceSvc = service.NewServiceNowInstanceService(serviceNowIntegrationServiceClient)
-	case config.UsageReadRoutePreviousPathFallback:
-		// PRODUCT_CONSUMPTION_DATA_READ_MODE=legacy under dual-write: the previous read path
-		// (see service.NewInstanceServiceWithSNFallback's own doc comment
-		// for the backfill gap it existed to paper over).
-		snInstanceMirrorSvc := service.NewServiceNowInstanceService(serviceNowIntegrationServiceClient)
-		activeInstanceSvc = service.NewInstanceServiceWithSNFallback(instanceRepo, snInstanceMirrorSvc)
-	default:
-		// Postgres directly, by explicit product decision (PRODUCT_CONSUMPTION_DATA_READ_MODE
-		// default). No fallback is wired up here.
-		activeInstanceSvc = service.NewInstanceService(instanceRepo)
-	}
+	activeInstanceSvc := service.NewInstanceService(instanceRepo)
 	instanceHandler := handler.NewInstanceHandler(activeInstanceSvc)
 
 	// Postgres-only: ServiceNow has no air-gapped field to read or mirror.
@@ -2094,98 +1486,38 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	itServiceRepo := repository.NewITServiceRepository(db)
-	var activeITServiceSvc service.ITServiceService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeITServiceSvc = service.NewServiceNowITServiceService(serviceNowIntegrationServiceClient)
-	} else {
-		activeITServiceSvc = service.NewITServiceService(itServiceRepo)
-	}
+	activeITServiceSvc := service.NewITServiceService(itServiceRepo)
 	itServiceHandler := handler.NewITServiceHandler(activeITServiceSvc)
 
 	serviceOfferingRepo := repository.NewServiceOfferingRepository(db)
-	var activeServiceOfferingSvc service.ServiceOfferingService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeServiceOfferingSvc = service.NewServiceNowServiceOfferingService(serviceNowIntegrationServiceClient)
-	} else {
-		activeServiceOfferingSvc = service.NewServiceOfferingService(serviceOfferingRepo)
-	}
+	activeServiceOfferingSvc := service.NewServiceOfferingService(serviceOfferingRepo)
 	serviceOfferingHandler := handler.NewServiceOfferingHandler(activeServiceOfferingSvc)
 
 	groupRepo := repository.NewGroupRepository(db, cfg.IncidentExtraAssignmentGroupIDs...)
-	var activeGroupSvc service.GroupService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeGroupSvc = service.NewServiceNowGroupService(serviceNowIntegrationServiceClient)
-	} else {
-		activeGroupSvc = service.NewGroupService(groupRepo)
-	}
+	activeGroupSvc := service.NewGroupService(groupRepo)
 	groupHandler := handler.NewGroupHandler(activeGroupSvc)
 
 	// Same gap as the outage handler above, and the outage form depends on
 	// it: its configuration-item picker is this search, so a nil handler here
 	// makes the create page unusable even once the outage routes exist.
 	var configurationItemHandler *handler.ConfigurationItemHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		configurationItemHandler = handler.NewConfigurationItemHandler(service.NewServiceNowConfigurationItemService(serviceNowIntegrationServiceClient))
-	} else if cfg.HasDatabase() {
+	if cfg.HasDatabase() {
 		configurationItemHandler = handler.NewConfigurationItemHandler(service.NewConfigurationItemService(db))
 	}
 
 	commentRepo := repository.NewCommentRepository(repository.NewScoped(db), crVisibility)
-	var activeCommentSvc service.CommentService
-	switch cfg.DataSource {
-	case config.DataSourceServiceNow:
-		// Its only event is incident.comment_added, so it takes the incident
-		// publisher.
-		activeCommentSvc = service.NewServiceNowCommentService(serviceNowIntegrationServiceClient, incidentEventPublisher)
-	case config.DataSourcePostgresServiceNowDualWrite:
-		// CreateComment mirrors to ServiceNow, asynchronously, after
-		// Postgres -- see commentService's own doc comment. This is separate
-		// from case's own comment mirror (CreateCaseComment/CreateBareCaseComment),
-		// which backs the case-scoped comment routes, not these generic ones.
-		//
-		// The mirror carries eventPublisher rather than nil: it is the only
-		// thing on this path that publishes at all (the Postgres comment
-		// service publishes nothing), so without it an incident comment in
-		// dual-write mode would emit no incident.comment_added, and an
-		// elevation-triggered escalation ladder would lose its only stop
-		// signal. There is no double-publish risk for the same reason.
-		snCommentMirrorSvc := service.NewServiceNowCommentService(serviceNowIntegrationServiceClient, incidentEventPublisher)
-		activeCommentSvc = service.NewCommentServiceWithSNWriteback(commentRepo, userRepo, snWritebackDispatcher, snCommentMirrorSvc)
-	default:
-		activeCommentSvc = service.NewCommentService(commentRepo, userRepo)
-	}
+	activeCommentSvc := service.NewCommentService(commentRepo, userRepo)
 	activeCommentSvc = service.WithCommentInlineImageLinker(activeCommentSvc, inlineImageLinker)
 	commentHandler := handler.NewCommentHandler(activeCommentSvc)
 
 	taskSlaRepo := repository.NewTaskSlaRepository(repository.NewScoped(db))
-	var activeTaskSlaSvc service.TaskSlaService
-	// Selected by SLADataSource, not DataSource -- this is what backs a
-	// case's SLA display (GET /slas/{id}, POST /slas/search), and can be
-	// switched to ServiceNow independent of which data source every other
-	// entity reads from. See config.SLADataSource's own doc comment.
-	if cfg.SLADataSource == config.SLADataSourceServiceNow {
-		activeTaskSlaSvc = service.NewServiceNowTaskSlaService(serviceNowIntegrationServiceClient)
-	} else {
-		activeTaskSlaSvc = service.NewTaskSlaService(taskSlaRepo)
-	}
+	activeTaskSlaSvc := service.NewTaskSlaService(taskSlaRepo)
 	taskSlaHandler := handler.NewTaskSlaHandler(activeTaskSlaSvc)
 
-	var snUserHandler *handler.SNUserHandler
-	if cfg.DataSource == config.DataSourceServiceNow {
-		snUserHandler = handler.NewSNUserHandler(snUserService)
-	}
-
-	// Tasks are a ServiceNow-only entity, but the routes are registered for both
-	// data sources: with no handler the mux answers 404, while the OpenAPI spec
-	// documents a 503 ErrorResponse for these paths. The Postgres stand-in
-	// supplies that 503 -- same shape as caseService's ServiceNow-only tag
-	// operations.
-	var activeTaskSvc service.TaskService
-	if cfg.DataSource == config.DataSourceServiceNow {
-		activeTaskSvc = service.NewServiceNowTaskService(serviceNowIntegrationServiceClient)
-	} else {
-		activeTaskSvc = service.NewUnavailableTaskService()
-	}
+	// Tasks have no Postgres store. The routes stay registered: with no handler
+	// the mux answers 404, while the OpenAPI spec documents a 503 ErrorResponse
+	// for these paths, which this stand-in supplies.
+	activeTaskSvc := service.NewUnavailableTaskService()
 	taskHandler := handler.NewTaskHandler(activeTaskSvc)
 
 	mux := http.NewServeMux()
@@ -2237,11 +1569,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	// event_publish_failures, sla_clocks, scheduled_task_run and
-	// alert_incident_mapping are not data-source specific, but all four are
-	// Postgres-backed, and the database is optional when
-	// DATA_SOURCE=servicenow — so unlike the role catalogue and team
-	// registry below, these are registered only when a pool exists. With no
-	// database they 404 rather than panicking on a nil pool.
+	// alert_incident_mapping are Postgres-backed and registered only when a pool
+	// exists (production always has one; tests may pass nil). With no database
+	// they 404 rather than panicking on a nil pool.
 	if eventPublishFailureHandler != nil {
 		mux.HandleFunc("POST /event-publish-failures", eventPublishFailureHandler.CreateEventPublishFailure)
 		mux.HandleFunc("POST /event-publish-failures/search", eventPublishFailureHandler.SearchEventPublishFailures)
@@ -2607,30 +1937,17 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /users/me/memberships/register", membershipRegistrationHandler.RegisterInvitedMemberships)
 	}
 
-	if snUserHandler != nil {
-		mux.HandleFunc("GET /users/{id}", snUserHandler.GetUser)
-		mux.HandleFunc("GET /users/me", snUserHandler.GetMe)
-		mux.HandleFunc("PATCH /users/me", snUserHandler.PatchMe)
-		mux.HandleFunc("POST /users/search", snUserHandler.SearchUsers)
-	} else {
-		mux.HandleFunc("GET /users/{id}", userHandler.GetUser)
-		mux.HandleFunc("GET /users/me", userHandler.GetMe)
-		mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
-		mux.HandleFunc("POST /users/search", userHandler.SearchUsers)
-		mux.HandleFunc("POST /users/by-ids", userHandler.GetUsersByIDs)
-		mux.HandleFunc("POST /users", userHandler.CreateUser)
-		mux.HandleFunc("PATCH /users/{id}", userHandler.UpdateUser)
-	}
-	if snAccountHandler != nil {
-		mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, snAccountHandler.GetAccount))
-		mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, snAccountHandler.SearchAccounts))
-		mux.HandleFunc("GET /accounts/{id}/health-detail", internalOnly(accessSvc, snAccountHandler.GetAccountHealthDetail))
-	} else {
-		mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, accountHandler.GetAccount))
-		mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, accountHandler.SearchAccounts))
-		mux.HandleFunc("PATCH /accounts/{id}", internalOnly(accessSvc, accountHandler.PatchAccountTeams))
-		mux.HandleFunc("GET /accounts/{id}/health-detail", internalOnly(accessSvc, accountHandler.GetAccountHealthDetail))
-	}
+	mux.HandleFunc("GET /users/{id}", userHandler.GetUser)
+	mux.HandleFunc("GET /users/me", userHandler.GetMe)
+	mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
+	mux.HandleFunc("POST /users/search", userHandler.SearchUsers)
+	mux.HandleFunc("POST /users/by-ids", userHandler.GetUsersByIDs)
+	mux.HandleFunc("POST /users", userHandler.CreateUser)
+	mux.HandleFunc("PATCH /users/{id}", userHandler.UpdateUser)
+	mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, accountHandler.GetAccount))
+	mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, accountHandler.SearchAccounts))
+	mux.HandleFunc("PATCH /accounts/{id}", internalOnly(accessSvc, accountHandler.PatchAccountTeams))
+	mux.HandleFunc("GET /accounts/{id}/health-detail", internalOnly(accessSvc, accountHandler.GetAccountHealthDetail))
 	if teamHandler != nil {
 		mux.HandleFunc("GET /teams/{id}/members", teamHandler.GetTeamMembers)
 		mux.HandleFunc("POST /teams/search", teamHandler.SearchTeams)
@@ -2641,22 +1958,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /teams/{id}/lead", teamHandler.AssignLead)
 	}
 	mux.HandleFunc("POST /accounts/{id}/contacts/search", internalOnly(accessSvc, accountContactHandler.SearchAccountContacts))
-	if opportunityHandler != nil {
-		mux.HandleFunc("POST /opportunities/search", opportunityHandler.SearchOpportunities)
-		mux.HandleFunc("GET /opportunities/{id}", opportunityHandler.GetOpportunity)
-	}
-	if invoiceHandler != nil {
-		mux.HandleFunc("POST /invoices/search", invoiceHandler.SearchInvoices)
-		mux.HandleFunc("GET /invoices/{id}", invoiceHandler.GetInvoice)
-	}
-	if projectOpportunityLinkHandler != nil {
-		mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
-	}
+	mux.HandleFunc("POST /opportunities/search", opportunityHandler.SearchOpportunities)
+	mux.HandleFunc("GET /opportunities/{id}", opportunityHandler.GetOpportunity)
+	mux.HandleFunc("POST /invoices/search", invoiceHandler.SearchInvoices)
+	mux.HandleFunc("GET /invoices/{id}", invoiceHandler.GetInvoice)
+	mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
 	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
 	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
-	// Counts per onboarding owner / status / region for dashboard widgets; the
-	// project table is Postgres, so the legacy data source has no aggregate.
-	if cfg.DataSource != config.DataSourceServiceNow && db != nil {
+	// Counts per onboarding owner / status / region for dashboard widgets.
+	if db != nil {
 		projectAggregateHandler := handler.NewProjectAggregateHandler(service.NewProjectAggregateService(repository.NewProjectAggregateRepository(repository.NewScoped(db)), accessSvc))
 		mux.HandleFunc("POST /projects/aggregate", projectAggregateHandler.AggregateProjects)
 	}
@@ -2691,18 +2001,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("GET /projects/{id}/time-cards/stats", projectStatsHandler.GetProjectTimeCardStats)
 	mux.HandleFunc("GET /projects/{id}/time-cards/report", projectStatsHandler.GetProjectTimeCardReport)
 	mux.HandleFunc("GET /projects/{id}/change-requests/stats", projectStatsHandler.GetProjectChangeRequestStats)
-	if snProductHandler != nil {
-		mux.HandleFunc("POST /products/search", snProductHandler.SearchProducts)
-	} else {
-		mux.HandleFunc("POST /products/search", productHandler.SearchProducts)
-	}
-	if snProductVersionHandler != nil {
-		mux.HandleFunc("POST /products/{id}/versions/search", snProductVersionHandler.SearchProductVersions)
-	} else if productVersionHandler != nil {
-		mux.HandleFunc("POST /products/{id}/versions/search", productVersionHandler.SearchProductVersions)
-	}
-	// Always Postgres, including when products themselves are read from
-	// ServiceNow. The literal path does not collide with /products/{id}.
+	mux.HandleFunc("POST /products/search", productHandler.SearchProducts)
+	mux.HandleFunc("POST /products/{id}/versions/search", productVersionHandler.SearchProductVersions)
+	// The literal path does not collide with /products/{id}.
 	if db != nil {
 		productRepoMappingHandler := handler.NewProductRepoMappingHandler(
 			service.NewProductRepoMappingService(repository.NewProductRepoMappingRepository(db)))
@@ -2731,15 +2032,13 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// /cases/search was ~100 slow queries). Postgres-backed case data only;
 	// where this route is absent the registry falls back to paging
 	// /cases/search. Internal callers only.
-	if cfg.DataSource != config.DataSourceServiceNow {
-		announcementRegistryHandler := handler.NewAnnouncementRegistryHandler(
-			service.NewAnnouncementRegistryService(repository.NewAnnouncementRegistryRepository(repository.NewScoped(db)), accessSvc))
-		mux.HandleFunc("POST /announcements/registry/cases", internalOnly(accessSvc, announcementRegistryHandler.SearchRegistryCases))
-		// The registry list itself: the same announcements grouped into
-		// batches, ordered and paged in SQL, so no row cap applies. Replaces
-		// the one-shot read above for the registry list. Internal callers only.
-		mux.HandleFunc("POST /announcements/registry/rows", internalOnly(accessSvc, announcementRegistryHandler.SearchRegistryRows))
-	}
+	announcementRegistryHandler := handler.NewAnnouncementRegistryHandler(
+		service.NewAnnouncementRegistryService(repository.NewAnnouncementRegistryRepository(repository.NewScoped(db)), accessSvc))
+	mux.HandleFunc("POST /announcements/registry/cases", internalOnly(accessSvc, announcementRegistryHandler.SearchRegistryCases))
+	// The registry list itself: the same announcements grouped into
+	// batches, ordered and paged in SQL, so no row cap applies. Replaces
+	// the one-shot read above for the registry list. Internal callers only.
+	mux.HandleFunc("POST /announcements/registry/rows", internalOnly(accessSvc, announcementRegistryHandler.SearchRegistryRows))
 	mux.HandleFunc("POST /cases/aggregate", caseHandler.AggregateCases)
 	mux.HandleFunc("POST /cases/volume-trend", caseHandler.CaseVolumeTrend)
 	mux.HandleFunc("POST /cases/feedback/search", feedbackHandler.SearchFeedback)
@@ -2881,7 +2180,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("GET /slas/{id}", internalOnly(accessSvc, taskSlaHandler.GetTaskSla))
 	mux.HandleFunc("POST /slas/search", internalOnly(accessSvc, taskSlaHandler.SearchTaskSlas))
 
-	// Registered unconditionally; the non-ServiceNow data source is served by
+	// Registered unconditionally; tasks are served by
 	// service.NewUnavailableTaskService, which answers 503 (see above).
 	mux.HandleFunc("POST /cases/{id}/tasks/search", taskHandler.SearchCaseTasks)
 	mux.HandleFunc("POST /tasks/search", taskHandler.SearchTasks)
@@ -2900,9 +2199,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("GET /specialist-handoff-teams", internalOnly(accessSvc, incidentHandler.ListSpecialistHandoffTeams))
 
 	// Postgres-backed, and deliberately separate from outageHandler above:
-	// that one is the ServiceNow-backed outage entity API, this is only the
-	// internal-stakeholder notification sweep. They will converge when the
-	// outage entity itself moves to Postgres.
+	// that one is the outage entity API, this is only the internal-stakeholder
+	// notification sweep.
 	if outageNotificationHandler != nil {
 		mux.HandleFunc("POST /outage-notifications/sweep", outageNotificationHandler.SweepOutageNotifications)
 		mux.HandleFunc("GET /outages/{id}/notification-state", outageNotificationHandler.GetOutageNotificationState)
@@ -2964,14 +2262,6 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /incident-tasks/aggregate", internalOnly(accessSvc, incidentTaskHandler.AggregateIncidentTasks))
 	mux.HandleFunc("GET /incident-tasks/{id}", internalOnly(accessSvc, incidentTaskHandler.GetIncidentTask))
 	mux.HandleFunc("PATCH /incident-tasks/{id}", internalOnly(accessSvc, incidentTaskHandler.PatchIncidentTask))
-
-	if alertHandler != nil {
-		mux.HandleFunc("GET /alerts/{id}", alertHandler.GetAlert)
-	}
-
-	if smartAlertHandler != nil {
-		mux.HandleFunc("GET /smart-alerts/{id}", smartAlertHandler.GetSmartAlert)
-	}
 
 	mux.HandleFunc("POST /conversations/search", conversationHandler.SearchConversations)
 	mux.HandleFunc("GET /conversations/{id}", conversationHandler.GetConversation)
@@ -3067,12 +2357,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// it needs is in plg_routes.go — this is the only part of entity-service's
 	// own wiring the merge touches.
 	//
-	// Gated on db != nil like every other Postgres-backed route above:
-	// NewPoolIfNeeded returns a nil pool for DATA_SOURCE=servicenow, and PLG is
-	// Postgres-only by construction — its tables do not exist in that mode.
-	// Registering anyway would start cleanly and then nil-pointer on the first
-	// query of every PLG request. Not registering means those paths 404, which
-	// is the truthful answer where PLG has no data to serve.
+	// Gated on db != nil like every other Postgres-backed route above.
 	if db != nil {
 		registerPLGRoutes(mux, db, accessSvc)
 	}

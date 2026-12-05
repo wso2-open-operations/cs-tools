@@ -23,15 +23,13 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// These three tests are the plain-Postgres-path counterparts of
-// TestSNCaseService_CreateCase_RegistersSLAClocks/
-// _NonCaseTypeSkipsSLARegistration/_NilSLAEngineIsNoOp
-// (sn_case_service_sla_test.go) — a real, reported gap this closes: before
+// These three tests cover the plain-Postgres path's SLA clock registration
+// — a real, reported gap this closes: before
 // WithSLAEngine existed, caseService.CreateCase (the NewCaseService path,
 // used for plain DATA_SOURCE=postgres with no ServiceNow mirror at all)
 // never called RegisterCaseClocks at all, so such a case got no SLA
 // tracking whatsoever from creation onward, regardless of severity.
-// fakeSLAEngineService is shared from sn_case_service_sla_test.go (same
+// fakeSLAEngineService is shared across these tests (same
 // package).
 
 func validCaseServiceCreateCaseRequest() domain.CreateCaseRequest {

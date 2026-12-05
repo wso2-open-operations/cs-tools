@@ -89,11 +89,11 @@ func (s *eventPublisherService) Publish(ctx context.Context, eventType events.Ty
 		return nil
 	}
 
-	// failures is nil when no database is configured, which is legal when
-	// DATA_SOURCE=servicenow (see config.Config.HasDatabase). There is nowhere
-	// durable to record the failure in that case, so log loudly and return the
-	// original publish error — the alternative, dereferencing a nil service,
-	// would turn a recoverable publish failure into a panic.
+	// failures is nil when no database is configured, which only happens in
+	// tests (production always has one). There is nowhere durable to record the
+	// failure then, so log loudly and return the original publish error -- the
+	// alternative, dereferencing a nil service, would turn a recoverable publish
+	// failure into a panic.
 	if skip, _ := ctx.Value(skipFailureRecordKey{}).(bool); skip {
 		return fmt.Errorf("eventpublisher: publish %s for entity %s: %w", eventType, entityID, pubErr)
 	}

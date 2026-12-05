@@ -51,12 +51,6 @@ import (
 // source itself, with no fixed, confirmed transition rule set to reimplement
 // here (see domain.UpdateProblemRequest's own doc comment -- deliberately
 // not a closed enum for exactly this reason).
-//
-// CreateProblemFromServiceNow (below) is the exception, same as
-// CaseRepository.CreateCaseFromServiceNow/IncidentRepository.CreateIncidentFromServiceNow:
-// it backs DATA_SOURCE=postgres-servicenow-dual-write's SN-first problem
-// creation, where id/number come from ServiceNow rather than being generated
-// here.
 type ProblemRepository interface {
 	// SearchProblems returns a filtered, paginated slice of problems
 	// together with the total count of matching rows before pagination.
@@ -78,51 +72,6 @@ type ProblemRepository interface {
 	// so only that one is mirrored. Returns ErrIncidentNotFound if incidentID
 	// is not an incident.
 	LinkWorkaroundProblem(ctx context.Context, problemID, incidentID string, groupID *string, actorEmail string) (*string, error)
-	// CreateProblemFromServiceNow inserts a new problem row (both work_item
-	// and "problem"), for DATA_SOURCE=postgres-servicenow-dual-write's
-	// SN-first problem creation (see
-	// problemService.createProblemSNFirst's own doc comment). Unlike
-	// CaseRepository.CreateCaseFromServiceNow, no wso2ID parameter exists
-	// here: work_item.wso2_id is only required (by the
-	// work_item_wso2_id_required_by_type CHECK constraint, migration 0021)
-	// for CASE/SERVICE_REQUEST/ANNOUNCEMENT/ENGAGEMENT/
-	// SECURITY_REPORT_ANALYSIS -- PROBLEM is deliberately excluded from that
-	// list, and ServiceNow's own problem-create response
-	// (snCreateProblemResponse/snProblemDetailResponse) has no equivalent
-	// field to supply one from anyway.
-	//
-	// Unlike CreateCaseFromServiceNow/CreateIncidentFromServiceNow, createdBy
-	// is NOT taken from ServiceNow's response -- snProblemDetailResponse
-	// (the shape ServiceNow's problem create endpoint actually returns) has
-	// no createdBy/createdOn field at all, unlike case/incident/change
-	// request. The caller (problemService.createProblemSNFirst) instead
-	// resolves createdBy from the requesting user's own JWT email claim
-	// (same middleware.UserIDTokenFromContext + emailFromJWT chain
-	// caseService.CreateCase already uses when req.CreatedBy is empty) --
-	// the calling user's identity is the only real signal for who actually
-	// created the problem, since ServiceNow's own response gives none.
-	//
-	// state is the raw, already-confirmed ServiceNow state label
-	// (snProblemDetailResponse.State) if ServiceNow returned one -- unlike
-	// change_request's create response, problem's DOES return a state that
-	// matches problem_state_enum's own labels by identity (see this file's
-	// own package doc comment), so it is safe to cast straight through
-	// rather than leaving the column NULL the way
-	// CreateChangeRequestFromServiceNow does.
-	//
-	// id must be a canonical UUID (sysidToUUID(sn sys_id)). Returns a
-	// ValidationError if id is not a valid UUID or state is not a valid
-	// problem_state_enum label, or a ConflictError if a row already exists
-	// for id/number (unique violation) -- the latter should not happen in
-	// practice since ServiceNow only just generated these, but is reported
-	// precisely rather than as an opaque infrastructure error if it ever
-	// does.
-	//
-	// req.Category is normalized to uppercase and written to
-	// problem.category. req.Subcategory is matched case-insensitively against
-	// problem_subcategory.value within that category; unmatched values remain
-	// NULL.
-	CreateProblemFromServiceNow(ctx context.Context, req domain.CreateProblemRequest, id, number, createdBy string, state *string, priority string) (domain.ProblemDetail, error)
 	// CreateProblem inserts a new problem row (both work_item and "problem")
 	// for the plain-Postgres data source (no ServiceNow at all) --
 	// createProblemPortalQuery's own doc comment has the full field-by-field
@@ -159,12 +108,9 @@ type ProblemRepository interface {
 
 	// ApplyProblemTransition moves the problem along t and writes req's plain
 	// fields, in one transaction, with the row locked. With enforceFrom, a
-	// problem not in t.From is a ValidationError naming its current state
-	// (DATA_SOURCE=postgres, where this is the only state machine). Without
-	// it the move is applied whatever Postgres holds: dual-write calls it
-	// only after ServiceNow, the authority there, has accepted the same move,
-	// and Postgres may lag behind ServiceNow. See ProblemTransition for the
-	// side effects.
+	// problem not in t.From is a ValidationError naming its current state.
+	// Without it the move is applied whatever Postgres holds. See
+	// ProblemTransition for the side effects.
 	ApplyProblemTransition(ctx context.Context, req domain.UpdateProblemRequest, t ProblemTransition, enforceFrom bool, actorEmail string) (time.Time, error)
 }
 
@@ -608,104 +554,6 @@ func (r *problemRepo) CreateProblem(ctx context.Context, req domain.CreateProble
 		Subject:     &outSubject,
 		Description: outDescription,
 		State:       &state,
-	}, nil
-}
-
-// createProblemFromServiceNowQuery inserts both halves of a problem row
-// (work_item + problem, the same shared-primary-key pattern
-// createIncidentFromServiceNowQuery documents) in one round trip via a CTE,
-// using caller-supplied identity (id/number/createdBy) rather than
-// generating any of it -- see CreateProblemFromServiceNow's own doc comment
-// for why, and for which req fields are deliberately left unwritten. type is
-// hardcoded to 'PROBLEM'::work_item_type_enum. state is cast from
-// ServiceNow's own confirmed response value when present (unlike
-// change_request, whose create response carries no state at all -- see
-// CreateChangeRequestFromServiceNow's own doc comment for that contrast);
-// when ServiceNow returns no state, the column is left NULL rather than
-// guessed.
-//
-// Column/output order matches the trailing SELECT exactly.
-const createProblemFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, subject, description, type, parent_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, $8, 'PROBLEM'::work_item_type_enum, $5::uuid
-		)
-		RETURNING id, number, subject, description, created_on, updated_on, created_by
-	),
-	inserted_problem AS (
-		INSERT INTO problem (
-			id, state, incident_id, opened_on, category, subcategory_id, priority, impact, urgency
-		)
-		VALUES (
-			$1, $6::problem_state_enum, $7::uuid, NOW(), $9::problem_category_enum,
-			-- subcategory is matched on problem_subcategory.value (lower-case
-			-- free text) within the chosen category; an unmatched value stays NULL.
-			(SELECT id FROM problem_subcategory WHERE category = $9::problem_category_enum AND value = LOWER($10::text)),
-			-- The priority ServiceNow gave it; impact and urgency are its
-			-- defaults (3 - Low), since the CSM API never sets them.
-			$11::problem_priority_enum, 'LOW'::problem_impact_enum, 'LOW'::problem_urgency_enum
-		)
-		RETURNING id
-	)
-	SELECT iwi.id, iwi.number, iwi.subject, iwi.description, iwi.created_on, iwi.updated_on, iwi.created_by
-	FROM inserted_work_item iwi
-	JOIN inserted_problem ip ON ip.id = iwi.id`
-
-// CreateProblemFromServiceNow implements ProblemRepository.
-func (r *problemRepo) CreateProblemFromServiceNow(ctx context.Context, req domain.CreateProblemRequest, id, number, createdBy string, state *string, priority string) (domain.ProblemDetail, error) {
-	// WithSystemIdentity: this insert never sets a project_id on the new
-	// work_item row at all (problems have no project concept, same as
-	// incidents -- see this file's own package doc comment), so work_item's
-	// INSERT policy (migration 0147) can only be satisfied by is_internal.
-	// Same reasoning as IncidentRepository.CreateIncidentFromServiceNow's
-	// own identical stamp.
-	ctx = WithSystemIdentity(ctx)
-	var category *string
-	if req.Category != nil && strings.TrimSpace(*req.Category) != "" {
-		v := strings.ToUpper(strings.TrimSpace(*req.Category))
-		category = &v
-	}
-	var (
-		outID, outNumber, outSubject, outCreatedBy string
-		outDescription                             *string
-		outCreatedOn, outUpdatedOn                 time.Time
-	)
-	err := r.db.QueryRow(ctx, createProblemFromServiceNowQuery,
-		id, createdBy,
-		number, req.Subject, req.OriginCaseID,
-		state, req.PrimaryIncidentID, req.Description,
-		category, req.Subcategory, priority,
-	).Scan(&outID, &outNumber, &outSubject, &outDescription, &outCreatedOn, &outUpdatedOn, &outCreatedBy)
-	if err != nil {
-		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-			switch pgErr.Code {
-			case "23505": // unique_violation on id/number -- see this method's own doc comment for why this "shouldn't" happen
-				return domain.ProblemDetail{}, &apierror.ConflictError{Msg: "a problem already exists for this ServiceNow id/number: " + pgErr.Detail}
-			case "22P02": // invalid_text_representation -- id (or state) was not a valid UUID/enum label
-				return domain.ProblemDetail{}, &apierror.ValidationError{Msg: "id is not a valid UUID, or state is not a valid problem state: " + id}
-			case "22001": // string_data_right_truncation -- e.g. subject over work_item.subject's VARCHAR(512)
-				return domain.ProblemDetail{}, &apierror.ValidationError{Msg: "a field value is too long: " + pgErr.Message}
-			case "23503": // foreign_key_violation -- one of the referenced IDs does not exist
-				return domain.ProblemDetail{}, &apierror.ValidationError{Msg: "one or more referenced IDs do not exist: " + pgErr.Detail}
-			case "P0001": // raise_exception from integrity triggers
-				return domain.ProblemDetail{}, &apierror.ValidationError{Msg: pgErr.Message}
-			}
-		}
-		return domain.ProblemDetail{}, fmt.Errorf("create problem from servicenow: %w", err)
-	}
-
-	return domain.ProblemDetail{
-		ID:          &outID,
-		Number:      &outNumber,
-		Subject:     &outSubject,
-		Description: outDescription,
-		State:       state,
-		Priority:    &priority,
 	}, nil
 }
 

@@ -24,7 +24,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
@@ -94,27 +93,6 @@ func (s *stubTimeCardRepo) GetTimeCardSNSysID(ctx context.Context, id string) (*
 	return nil, nil
 }
 
-// stubMirrorTimeCardService embeds TimeCardService (nil) and overrides only
-// CreateTimeCard -- same convention as stubMirrorCallRequestService.
-type stubMirrorTimeCardService struct {
-	TimeCardService
-	createTimeCard func(ctx context.Context, req domain.CreateTimeCardRequest) (domain.TimeCardMutationResponse, error)
-	updateTimeCard func(ctx context.Context, req domain.UpdateTimeCardRequest) (domain.TimeCardMutationResponse, error)
-	deleteTimeCard func(ctx context.Context, req domain.DeleteTimeCardRequest) (domain.DeleteTimeCardResponse, error)
-}
-
-func (s *stubMirrorTimeCardService) CreateTimeCard(ctx context.Context, req domain.CreateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-	return s.createTimeCard(ctx, req)
-}
-
-func (s *stubMirrorTimeCardService) UpdateTimeCard(ctx context.Context, req domain.UpdateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-	return s.updateTimeCard(ctx, req)
-}
-
-func (s *stubMirrorTimeCardService) DeleteTimeCard(ctx context.Context, req domain.DeleteTimeCardRequest) (domain.DeleteTimeCardResponse, error) {
-	return s.deleteTimeCard(ctx, req)
-}
-
 // testApproverUUID is a distinct id from testUUID (the submitting caller's
 // own resolved user id in these tests) specifically so ApproverIDs never
 // accidentally names the submitter as their own approver -- validateApproverIDsExcludeSubmitter
@@ -125,372 +103,6 @@ func validCreateTimeCardRequest() domain.CreateTimeCardRequest {
 	return domain.CreateTimeCardRequest{
 		CaseID: testUUID, ProjectID: testUUID, Date: "2026-09-01",
 		ApproverIDs: []string{testApproverUUID}, TimeAnalyzing: 10,
-	}
-}
-
-// TestTimeCardService_CreateTimeCard_MirrorsToServiceNow covers the
-// writeback wiring: on a successful Postgres create, the mirror's
-// CreateTimeCard is dispatched asynchronously and does not block or affect
-// the response.
-func TestTimeCardService_CreateTimeCard_MirrorsToServiceNow(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := validCreateTimeCardRequest()
-
-	called := make(chan domain.CreateTimeCardRequest, 1)
-	mirror := &stubMirrorTimeCardService{
-		createTimeCard: func(_ context.Context, mirrorReq domain.CreateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-			called <- mirrorReq
-			return domain.TimeCardMutationResponse{}, nil
-		},
-	}
-	repo := &stubTimeCardRepo{
-		createTimeCard: func(context.Context, domain.CreateTimeCardRequest, string) (domain.TimeCardView, error) {
-			return domain.TimeCardView{ID: testUUID}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.CreateTimeCard(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if got.CaseID != req.CaseID || got.Date != req.Date {
-			t.Errorf("mirror got %+v, want caseId/date to match %+v", got, req)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.CreateTimeCard was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestTimeCardService_CreateTimeCard_MirrorFailureRecordsWritebackFailure
-// covers the failure half: Postgres already succeeded, so the call must
-// still report success, but the mirror error lands in sn_writeback_failures
-// for manual backfill.
-func TestTimeCardService_CreateTimeCard_MirrorFailureRecordsWritebackFailure(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := validCreateTimeCardRequest()
-
-	mirror := &stubMirrorTimeCardService{
-		createTimeCard: func(context.Context, domain.CreateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-			return domain.TimeCardMutationResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubTimeCardRepo{
-		createTimeCard: func(context.Context, domain.CreateTimeCardRequest, string) (domain.TimeCardView, error) {
-			return domain.TimeCardView{ID: testUUID}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.CreateTimeCard(ctx, req); err != nil {
-		t.Fatalf("expected the Postgres-side success to be reported despite the mirror failure, got %v", err)
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
-}
-
-// TestTimeCardService_CreateTimeCard_MirrorSuccessPersistsSNSysID covers the
-// id-mapping half of the CREATE mirror: on success, the ServiceNow-returned
-// time card id (converted to its raw sys_id form) is persisted back onto the
-// Postgres row via SetTimeCardSNSysID.
-func TestTimeCardService_CreateTimeCard_MirrorSuccessPersistsSNSysID(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := validCreateTimeCardRequest()
-
-	mirror := &stubMirrorTimeCardService{
-		createTimeCard: func(context.Context, domain.CreateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-			return domain.TimeCardMutationResponse{TimeCard: &domain.TimeCardView{ID: testSNSysID2}}, nil
-		},
-	}
-	type setCall struct{ id, snSysID string }
-	setCalls := make(chan setCall, 1)
-	repo := &stubTimeCardRepo{
-		createTimeCard: func(context.Context, domain.CreateTimeCardRequest, string) (domain.TimeCardView, error) {
-			return domain.TimeCardView{ID: testUUID}, nil
-		},
-		setTimeCardSNSysID: func(_ context.Context, id, snSysID string) error {
-			setCalls <- setCall{id: id, snSysID: snSysID}
-			return nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.CreateTimeCard(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-setCalls:
-		if got.id != testUUID {
-			t.Errorf("SetTimeCardSNSysID id = %q, want %q (the Postgres row id)", got.id, testUUID)
-		}
-		wantSysID := uuidToSysid(testSNSysID2)
-		if got.snSysID != wantSysID {
-			t.Errorf("SetTimeCardSNSysID snSysID = %q, want %q", got.snSysID, wantSysID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("SetTimeCardSNSysID was never called")
-	}
-}
-
-// TestTimeCardService_UpdateTimeCard_MirrorsWithStoredSNSysID covers the
-// UPDATE mirror's happy path (field-edit branch): when a ServiceNow sys_id
-// is already stored, the mirror fires against it.
-func TestTimeCardService_UpdateTimeCard_MirrorsWithStoredSNSysID(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.UpdateTimeCardRequest{ID: testUUID, WorkLogComment: strPtrTC("updated")}
-
-	storedSysID := uuidToSysid(testSNSysID2)
-	repo := &stubTimeCardRepo{
-		updateTimeCardFields: func(context.Context, domain.UpdateTimeCardRequest, string) (domain.TimeCardView, error) {
-			return domain.TimeCardView{ID: testUUID}, nil
-		},
-		getTimeCardSNSysID: func(context.Context, string) (*string, error) {
-			return &storedSysID, nil
-		},
-	}
-	called := make(chan domain.UpdateTimeCardRequest, 1)
-	mirror := &stubMirrorTimeCardService{
-		updateTimeCard: func(_ context.Context, mirrorReq domain.UpdateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-			called <- mirrorReq
-			return domain.TimeCardMutationResponse{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.UpdateTimeCard(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if got.ID != testSNSysID2 {
-			t.Errorf("mirror UpdateTimeCard ID = %q, want %q (sysidToUUID of the stored sys_id)", got.ID, testSNSysID2)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateTimeCard was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestTimeCardService_UpdateTimeCard_SkipsMirrorWhenNoSNSysIDStored covers
-// the pre-migration-row case: a NULL sn_sys_id must make the UPDATE mirror
-// skip silently.
-func TestTimeCardService_UpdateTimeCard_SkipsMirrorWhenNoSNSysIDStored(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.UpdateTimeCardRequest{ID: testUUID, WorkLogComment: strPtrTC("updated")}
-
-	repo := &stubTimeCardRepo{
-		updateTimeCardFields: func(context.Context, domain.UpdateTimeCardRequest, string) (domain.TimeCardView, error) {
-			return domain.TimeCardView{ID: testUUID}, nil
-		},
-		getTimeCardSNSysID: func(context.Context, string) (*string, error) {
-			return nil, nil
-		},
-	}
-	mirrorCalled := make(chan struct{}, 1)
-	mirror := &stubMirrorTimeCardService{
-		updateTimeCard: func(context.Context, domain.UpdateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-			mirrorCalled <- struct{}{}
-			return domain.TimeCardMutationResponse{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.UpdateTimeCard(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case <-mirrorCalled:
-		t.Fatal("mirror.UpdateTimeCard was called despite no ServiceNow mapping being stored")
-	case <-time.After(300 * time.Millisecond):
-		// expected: no mirror call
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a deliberate skip, got %d", got)
-	}
-}
-
-// TestTimeCardService_DeleteTimeCard_MirrorsWithStoredSNSysID covers the
-// DELETE mirror's happy path: the sys_id lookup happens BEFORE the Postgres
-// delete (the row disappears afterward), and the mirror fires with it.
-func TestTimeCardService_DeleteTimeCard_MirrorsWithStoredSNSysID(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.DeleteTimeCardRequest{ID: testUUID}
-
-	storedSysID := uuidToSysid(testSNSysID2)
-	repo := &stubTimeCardRepo{
-		deleteTimeCard: func(context.Context, string, string) error { return nil },
-		getTimeCardSNSysID: func(context.Context, string) (*string, error) {
-			return &storedSysID, nil
-		},
-	}
-	called := make(chan domain.DeleteTimeCardRequest, 1)
-	mirror := &stubMirrorTimeCardService{
-		deleteTimeCard: func(_ context.Context, mirrorReq domain.DeleteTimeCardRequest) (domain.DeleteTimeCardResponse, error) {
-			called <- mirrorReq
-			return domain.DeleteTimeCardResponse{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.DeleteTimeCard(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if got.ID != testSNSysID2 {
-			t.Errorf("mirror DeleteTimeCard ID = %q, want %q (sysidToUUID of the stored sys_id)", got.ID, testSNSysID2)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.DeleteTimeCard was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestTimeCardService_DeleteTimeCard_SkipsMirrorWhenNoSNSysIDStored covers
-// the pre-migration-row case for DELETE: a NULL sn_sys_id must make the
-// mirror skip silently, and the Postgres delete must still succeed.
-func TestTimeCardService_DeleteTimeCard_SkipsMirrorWhenNoSNSysIDStored(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.DeleteTimeCardRequest{ID: testUUID}
-
-	repo := &stubTimeCardRepo{
-		deleteTimeCard: func(context.Context, string, string) error { return nil },
-		getTimeCardSNSysID: func(context.Context, string) (*string, error) {
-			return nil, nil
-		},
-	}
-	mirrorCalled := make(chan struct{}, 1)
-	mirror := &stubMirrorTimeCardService{
-		deleteTimeCard: func(context.Context, domain.DeleteTimeCardRequest) (domain.DeleteTimeCardResponse, error) {
-			mirrorCalled <- struct{}{}
-			return domain.DeleteTimeCardResponse{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.DeleteTimeCard(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case <-mirrorCalled:
-		t.Fatal("mirror.DeleteTimeCard was called despite no ServiceNow mapping being stored")
-	case <-time.After(300 * time.Millisecond):
-		// expected: no mirror call
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a deliberate skip, got %d", got)
-	}
-}
-
-// TestTimeCardService_DeleteTimeCard_RecordsSNWritebackFailureOnLookupError
-// covers the real-error half of the same lookup: unlike a genuinely
-// successful lookup that finds no mapping (nil, nil -- see
-// TestTimeCardService_DeleteTimeCard_SkipsMirrorWhenNoSNSysIDStored), a
-// lookup that fails outright must not be silently discarded. The Postgres
-// delete still succeeds and is still authoritative, but the lookup failure
-// is recorded to sn_writeback_failures for manual backfill instead of
-// vanishing.
-func TestTimeCardService_DeleteTimeCard_RecordsSNWritebackFailureOnLookupError(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.DeleteTimeCardRequest{ID: testUUID}
-
-	lookupErr := errors.New("sn sys id lookup: connection reset")
-	repo := &stubTimeCardRepo{
-		deleteTimeCard: func(context.Context, string, string) error { return nil },
-		getTimeCardSNSysID: func(context.Context, string) (*string, error) {
-			return nil, lookupErr
-		},
-	}
-	mirrorCalled := make(chan struct{}, 1)
-	mirror := &stubMirrorTimeCardService{
-		deleteTimeCard: func(context.Context, domain.DeleteTimeCardRequest) (domain.DeleteTimeCardResponse, error) {
-			mirrorCalled <- struct{}{}
-			return domain.DeleteTimeCardResponse{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewTimeCardServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.DeleteTimeCard(ctx, req); err != nil {
-		t.Fatalf("Postgres delete must still be reported as a success despite the lookup error, got: %v", err)
-	}
-
-	select {
-	case <-mirrorCalled:
-		t.Fatal("mirror.DeleteTimeCard was called despite the sys_id lookup having failed")
-	case <-time.After(300 * time.Millisecond):
-		// expected: no mirror call, the lookup error means we don't know
-		// what to delete
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
-	failReq := failures.calls[0]
-	if failReq.EntityType != "time_card" || failReq.EntityID != testUUID || failReq.Operation != "delete" {
-		t.Errorf("unexpected failure record: %+v", failReq)
-	}
-	if failReq.Error != lookupErr.Error() {
-		t.Errorf("failure record Error = %q, want %q", failReq.Error, lookupErr.Error())
 	}
 }
 
@@ -726,7 +338,7 @@ func (r *recordingProjectHours) calls() []string {
 
 const testHoursProjectUUID = "99999999-0000-4000-8000-000000000009"
 
-func projectHoursTestService(t *testing.T, hours ProjectHoursRecomputer, mirror TimeCardService, dispatcher *SNWritebackDispatcher) (TimeCardService, *stubTimeCardRepo) {
+func projectHoursTestService(t *testing.T, hours ProjectHoursRecomputer) (TimeCardService, *stubTimeCardRepo) {
 	t.Helper()
 	repo := &stubTimeCardRepo{
 		transitionTimeCardState: func(_ context.Context, id string, _ domain.TimeCardState, _ *string, _ string) (domain.TimeCardView, error) {
@@ -741,12 +353,7 @@ func projectHoursTestService(t *testing.T, hours ProjectHoursRecomputer, mirror 
 			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
 		},
 	}
-	var svc TimeCardService
-	if dispatcher != nil {
-		svc = NewTimeCardServiceWithSNWriteback(repo, users, dispatcher, mirror)
-	} else {
-		svc = NewTimeCardService(repo, users)
-	}
+	svc := NewTimeCardService(repo, users)
 	return WithTimeCardProjectHours(svc, hours), repo
 }
 
@@ -767,7 +374,7 @@ func TestTimeCardService_UpdateTimeCard_RefreshesProjectHoursOnStateChange(t *te
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hours := &recordingProjectHours{}
-			svc, _ := projectHoursTestService(t, hours, nil, nil)
+			svc, _ := projectHoursTestService(t, hours)
 			if _, err := svc.UpdateTimeCard(ctx, tc.req); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -778,23 +385,13 @@ func TestTimeCardService_UpdateTimeCard_RefreshesProjectHoursOnStateChange(t *te
 	}
 }
 
-// The hook is best-effort: its failure neither fails the approval nor keeps
-// the mirror from being dispatched.
-func TestTimeCardService_UpdateTimeCard_ProjectHoursFailureKeepsApprovalAndMirror(t *testing.T) {
+// The hook is best-effort: its failure does not fail the approval.
+func TestTimeCardService_UpdateTimeCard_ProjectHoursFailureKeepsApproval(t *testing.T) {
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	approved := domain.TimeCardStateApproved
 
-	storedSysID := uuidToSysid(testSNSysID2)
-	called := make(chan domain.UpdateTimeCardRequest, 1)
-	mirror := &stubMirrorTimeCardService{
-		updateTimeCard: func(_ context.Context, mirrorReq domain.UpdateTimeCardRequest) (domain.TimeCardMutationResponse, error) {
-			called <- mirrorReq
-			return domain.TimeCardMutationResponse{}, nil
-		},
-	}
 	hours := &recordingProjectHours{err: errors.New("database unavailable")}
-	svc, repo := projectHoursTestService(t, hours, mirror, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}))
-	repo.getTimeCardSNSysID = func(context.Context, string) (*string, error) { return &storedSysID, nil }
+	svc, _ := projectHoursTestService(t, hours)
 
 	resp, err := svc.UpdateTimeCard(ctx, domain.UpdateTimeCardRequest{ID: testUUID, State: &approved})
 	if err != nil {
@@ -805,11 +402,6 @@ func TestTimeCardService_UpdateTimeCard_ProjectHoursFailureKeepsApprovalAndMirro
 	}
 	if got := hours.calls(); len(got) != 1 {
 		t.Errorf("recompute calls = %v, want exactly one", got)
-	}
-	select {
-	case <-called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateTimeCard was never dispatched")
 	}
 }
 
@@ -824,7 +416,7 @@ func TestTimeCardService_UpdateTimeCard_RefreshesSiblingProjects(t *testing.T) {
 		siblings: []string{"sib-b", testHoursProjectUUID, "sib-a", "sib-b", ""},
 		failFor:  map[string]bool{"sib-b": true},
 	}
-	svc, _ := projectHoursTestService(t, hours, nil, nil)
+	svc, _ := projectHoursTestService(t, hours)
 	if _, err := svc.UpdateTimeCard(ctx, domain.UpdateTimeCardRequest{ID: testUUID, State: &approved}); err != nil {
 		t.Fatalf("approval must succeed: %v", err)
 	}
@@ -839,7 +431,7 @@ func TestTimeCardService_UpdateTimeCard_SiblingLookupFailureStillRefreshesOwnPro
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	approved := domain.TimeCardStateApproved
 	hours := &recordingProjectHours{sibErr: errors.New("lookup failed")}
-	svc, _ := projectHoursTestService(t, hours, nil, nil)
+	svc, _ := projectHoursTestService(t, hours)
 	if _, err := svc.UpdateTimeCard(ctx, domain.UpdateTimeCardRequest{ID: testUUID, State: &approved}); err != nil {
 		t.Fatalf("approval must succeed: %v", err)
 	}
@@ -852,7 +444,7 @@ func TestTimeCardService_UpdateTimeCard_SiblingLookupFailureStillRefreshesOwnPro
 func TestTimeCardService_UpdateTimeCard_NoProjectHoursRecomputer(t *testing.T) {
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	approved := domain.TimeCardStateApproved
-	svc, _ := projectHoursTestService(t, nil, nil, nil)
+	svc, _ := projectHoursTestService(t, nil)
 	if _, err := svc.UpdateTimeCard(ctx, domain.UpdateTimeCardRequest{ID: testUUID, State: &approved}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

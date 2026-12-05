@@ -452,11 +452,9 @@ type SLAEngineRepository interface {
 	// Every field is read fresh from Postgres at call time -- there is no
 	// in-flight override here. A caller that already knows a more
 	// authoritative value than what a fresh read would see right now (e.g.
-	// ApplyCaseStateEffects is handed the case's brand new state as a
-	// parameter, from a PATCH that may not have committed its own mirror
-	// write yet on the previous system's dual-write path) is expected to override
-	// that one field on the returned CaseFacts itself -- see
-	// slaEngineService's own call sites.
+	// ApplyCaseStateEffects is handed the case's new state as a parameter) is
+	// expected to override that one field on the returned CaseFacts itself --
+	// see slaEngineService's own call sites.
 	GetCaseFacts(ctx context.Context, workItemID string) (CaseFacts, error)
 
 	// GetIncidentFacts is GetCaseFacts' incident counterpart -- same
@@ -600,10 +598,9 @@ type SLAEngineRepository interface {
 	// and so the only way to replay what a clock's pause/resume condition
 	// would have evaluated to at a past instant. See
 	// SLAEngineService.RecalculateCasePauseTotals' own doc comment: this is
-	// empty for any case that only ever went through the ServiceNow-backed
-	// write path (snCaseService never writes this table at all), which a
-	// caller must treat as "no history to replay", never as "nothing ever
-	// changed".
+	// empty for a case whose changes were never recorded here (e.g. one only
+	// synced from ServiceNow), which a caller must treat as "no history to
+	// replay", never as "nothing ever changed".
 	ListCaseActivityEvents(ctx context.Context, workItemID string, fieldNames []string) ([]CaseActivityEvent, error)
 
 	// ListActiveClocksForRecalc returns every currently-active (is_active)

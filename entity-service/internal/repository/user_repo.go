@@ -46,8 +46,7 @@ type UserRepository interface {
 	// GetUserByEmail returns the user with the given email address, or a
 	// NotFoundError if no matching user exists.
 	GetUserByEmail(ctx context.Context, email string) (domain.User, error)
-	// GetUsersByIDs returns every user matching the given ids. Unlike
-	// SearchUsers, this is not gated to the ServiceNow data source.
+	// GetUsersByIDs returns every user matching the given ids.
 	GetUsersByIDs(ctx context.Context, ids []string) ([]domain.User, error)
 	// GetUserRoles returns the role names assigned to userID via user_role
 	// (migration 0010), empty if none.

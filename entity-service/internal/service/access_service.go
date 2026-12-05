@@ -168,8 +168,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 // isCSMPortalUserDomain reports whether email ends in
 // "@"+AccessClientConfig.CSMPortalUserDomain, case-insensitively -- matching
 // the suffix on "@domain" rather than bare "domain" so e.g. "evilwso2.com"
-// cannot pass a "wso2.com" check (mirrors sn_case_service.go's wso2EmailDomain
-// pattern).
+// cannot pass a "wso2.com" check.
 func (s *accessService) isCSMPortalUserDomain(email string) bool {
 	if s.client.CSMPortalUserDomain == "" {
 		return false

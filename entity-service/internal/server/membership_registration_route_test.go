@@ -42,7 +42,7 @@ func newMembershipRegistrationRouter(t *testing.T, membershipRegistrationEnabled
 	t.Cleanup(pool.Close)
 
 	cfg := &config.Config{
-		DataSource:              config.DataSourcePostgres,
+		DataSource:              "postgres",
 		SalesEntityBaseURL:      "https://example.invalid",
 		SalesEntityTokenURL:     "https://example.invalid/oauth2/token",
 		SalesEntityClientID:     "test-client",

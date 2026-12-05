@@ -230,370 +230,6 @@ func (s *stubIncidentRepo) ApplySpecialistHandoff(ctx context.Context, id, actor
 	panic("ApplySpecialistHandoff called unexpectedly")
 }
 
-// stubMirrorIncidentService embeds IncidentService (nil) and overrides only
-// CreateIncident/UpdateIncident -- same convention as stubMirrorCaseService
-// (case_service_test.go). Any other method being called would panic on the
-// nil embedded interface, which is the point: this pilot's incident mode
-// only ever calls the mirror's CreateIncident (synchronously) and
-// UpdateIncident (via the async writeback dispatch).
-type stubMirrorIncidentService struct {
-	IncidentService
-	createIncident func(ctx context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error)
-	updateIncident func(ctx context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error)
-}
-
-func (s *stubMirrorIncidentService) CreateIncident(ctx context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-	return s.createIncident(ctx, req)
-}
-
-func (s *stubMirrorIncidentService) UpdateIncident(ctx context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-	return s.updateIncident(ctx, req)
-}
-
-// validCreateIncidentRequest (sn_incident_service_test.go) already returns a
-// minimally valid CreateIncidentRequest -- reused here as-is.
-
-// TestIncidentService_CreateIncident_SNFailureLeavesPostgresUntouched is the
-// pilot's core regression guard for incident CREATE, mirroring
-// TestCaseService_CreateCase_SNFailureLeavesPostgresUntouched exactly: a
-// single ServiceNow failure must return an error immediately -- no internal
-// retry -- and the Postgres repository must never be called at all -- no
-// row, no orphan.
-func TestIncidentService_CreateIncident_SNFailureLeavesPostgresUntouched(t *testing.T) {
-	var mu sync.Mutex
-	attempts := 0
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(context.Context, domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			mu.Lock()
-			attempts++
-			mu.Unlock()
-			return domain.CreateIncidentResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	// No createIncidentFromServiceNow override -- stubIncidentRepo panics if
-	// it's ever called, which is exactly the assertion: Postgres must stay
-	// untouched.
-	repo := &stubIncidentRepo{}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, nil, nil)
-
-	_, err := svc.CreateIncident(context.Background(), validCreateIncidentRequest())
-	if err == nil {
-		t.Fatal("expected an error when ServiceNow never accepts the incident")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if attempts != 1 {
-		t.Errorf("expected exactly 1 SN attempt (no internal retry), got %d", attempts)
-	}
-}
-
-// TestIncidentService_CreateIncident_SNSuccessCreatesPostgresRowWithMatchingIdentity
-// covers the other half, mirroring
-// TestCaseService_CreateCase_SNSuccessCreatesPostgresRowWithMatchingIdentity:
-// on ServiceNow success, the Postgres insert must use EXACTLY the
-// id/number/createdBy ServiceNow returned -- not anything generated locally
-// -- so both systems agree on identity from the moment the Postgres row
-// exists.
-func TestIncidentService_CreateIncident_SNSuccessCreatesPostgresRowWithMatchingIdentity(t *testing.T) {
-	const (
-		snID        = "44444444-4444-4444-4444-444444444444"
-		snNumber    = "INC0023001"
-		snCreatedBy = "jane.doe@example.com"
-	)
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(_ context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = snID
-			resp.Incident.Number = snNumber
-			resp.Incident.CreatedBy = snCreatedBy
-			resp.Incident.CreatedOn = "2026-09-21T12:00:00Z"
-			return resp, nil
-		},
-	}
-
-	var mu sync.Mutex
-	var gotID, gotNumber, gotCreatedBy string
-	repo := &stubIncidentRepo{
-		createIncidentFromServiceNow: func(_ context.Context, req domain.CreateIncidentRequest, id, number, createdBy string) (domain.CreateIncidentResponse, error) {
-			mu.Lock()
-			gotID, gotNumber, gotCreatedBy = id, number, createdBy
-			mu.Unlock()
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = id
-			resp.Incident.Number = number
-			resp.Incident.CreatedBy = createdBy
-			resp.Incident.CreatedOn = "2026-09-21T12:00:00Z"
-			return resp, nil
-		},
-	}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, nil, nil)
-
-	resp, err := svc.CreateIncident(context.Background(), validCreateIncidentRequest())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotID != snID || gotNumber != snNumber || gotCreatedBy != snCreatedBy {
-		t.Errorf("CreateIncidentFromServiceNow got (%q, %q, %q), want (%q, %q, %q)",
-			gotID, gotNumber, gotCreatedBy, snID, snNumber, snCreatedBy)
-	}
-	if resp.Incident.ID != snID || resp.Incident.Number != snNumber || resp.Incident.CreatedBy != snCreatedBy {
-		t.Errorf("CreateIncident response = %+v, want identity matching ServiceNow's (%q, %q, %q)", resp.Incident, snID, snNumber, snCreatedBy)
-	}
-	// ServiceNow returns no priority, so the dual-write insert must store the impact x urgency one itself.
-	req := validCreateIncidentRequest()
-	if want := incidentPriorityFor(req.Impact, req.Urgency); repo.fromServiceNowPriority != want {
-		t.Errorf("stored priority = %q, want %q", repo.fromServiceNowPriority, want)
-	}
-}
-
-// TestIncidentService_CreateIncident_DoesNotRetryValidationError guards
-// against wasted latency on a deterministic client error, mirroring
-// TestCaseService_CreateCase_DoesNotRetryValidationError: there is no
-// internal retry at all now, so a validation error (like any other SN
-// error) must surface after exactly one attempt.
-func TestIncidentService_CreateIncident_DoesNotRetryValidationError(t *testing.T) {
-	var mu sync.Mutex
-	attempts := 0
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(context.Context, domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			mu.Lock()
-			attempts++
-			mu.Unlock()
-			return domain.CreateIncidentResponse{}, &apierror.ValidationError{Msg: "category contains invalid value"}
-		},
-	}
-	repo := &stubIncidentRepo{}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, nil, nil)
-
-	_, err := svc.CreateIncident(context.Background(), validCreateIncidentRequest())
-	var ve *apierror.ValidationError
-	if !asValidationError(err, &ve) {
-		t.Fatalf("expected *apierror.ValidationError, got %T: %v", err, err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if attempts != 1 {
-		t.Errorf("expected exactly 1 SN attempt (validation errors are not retried), got %d", attempts)
-	}
-}
-
-// TestIncidentService_CreateIncident_ChecksPostgresBeforeServiceNow: the CSM
-// database is the record of truth, so what its insert would refuse is refused
-// before ServiceNow creates anything -- never an incident in ServiceNow with no
-// CSM row. The check sees the same subcategory and priority the insert gets.
-func TestIncidentService_CreateIncident_ChecksPostgresBeforeServiceNow(t *testing.T) {
-	refusal := &apierror.ValidationError{Msg: "watchList entry 1 is not a known user"}
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(context.Context, domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			t.Fatal("ServiceNow must never be called when Postgres would refuse the incident")
-			return domain.CreateIncidentResponse{}, nil
-		},
-	}
-	var gotSubcategory *string
-	var gotPriority string
-	repo := &stubIncidentRepo{
-		checkIncidentFromServiceNow: func(_ context.Context, _ domain.CreateIncidentRequest, subcategoryValue *string, priority, _ string) error {
-			gotSubcategory, gotPriority = subcategoryValue, priority
-			return refusal
-		},
-	}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, nil, nil)
-
-	req := validCreateIncidentRequest()
-	sub := domain.IncidentSubcategoryPartialOutage
-	req.Category, req.Subcategory = domain.IncidentCategoryServiceInterruption, &sub
-	_, err := svc.CreateIncident(context.Background(), req)
-	if !errors.Is(err, refusal) {
-		t.Fatalf("CreateIncident error = %v, want the check's refusal", err)
-	}
-	if gotSubcategory == nil || *gotSubcategory != "Partial Outage" {
-		t.Errorf("check got subcategory %v, want incident_subcategory.value %q", gotSubcategory, "Partial Outage")
-	}
-	if want := incidentPriorityFor(req.Impact, req.Urgency); gotPriority != want {
-		t.Errorf("check got priority %q, want %q", gotPriority, want)
-	}
-}
-
-// TestIncidentService_CreateIncident_StoresEveryFieldInPostgres: the
-// configuration item is no longer refused on this path, and the insert gets
-// the subcategory and the whole request (assigned engineer, watch list) after
-// the check and ServiceNow, in that order.
-func TestIncidentService_CreateIncident_StoresEveryFieldInPostgres(t *testing.T) {
-	var snGotCI *string
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(_ context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			snGotCI = req.ConfigurationItemID
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = "66666666-6666-6666-6666-666666666666"
-			resp.Incident.Number = "INC0023004"
-			resp.Incident.CreatedBy = "jane.doe@example.com"
-			return resp, nil
-		},
-	}
-	var stored domain.CreateIncidentRequest
-	repo := &stubIncidentRepo{
-		createIncidentFromServiceNow: func(_ context.Context, req domain.CreateIncidentRequest, id, number, createdBy string) (domain.CreateIncidentResponse, error) {
-			stored = req
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID, resp.Incident.Number, resp.Incident.CreatedBy = id, number, createdBy
-			return resp, nil
-		},
-	}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, nil, nil)
-
-	ci := "77777777-7777-7777-7777-777777777777"
-	engineer := "88888888-8888-8888-8888-888888888888"
-	sub := domain.IncidentSubcategoryPartialOutage
-	req := validCreateIncidentRequest()
-	req.Category, req.Subcategory = domain.IncidentCategoryServiceInterruption, &sub
-	req.ConfigurationItemID, req.AssignedEngineerID = &ci, &engineer
-	req.WatchList = []string{"watcher@example.com"}
-	if _, err := svc.CreateIncident(context.Background(), req); err != nil {
-		t.Fatalf("CreateIncident: %v", err)
-	}
-	if snGotCI == nil || *snGotCI != ci {
-		t.Errorf("ServiceNow got configurationItemId %v, want %q", snGotCI, ci)
-	}
-	if stored.ConfigurationItemID == nil || *stored.ConfigurationItemID != ci ||
-		stored.AssignedEngineerID == nil || *stored.AssignedEngineerID != engineer ||
-		len(stored.WatchList) != 1 || stored.WatchList[0] != "watcher@example.com" {
-		t.Errorf("Postgres insert got %+v, want the configuration item, assigned engineer and watch list", stored)
-	}
-	if repo.fromServiceNowSubcategory == nil || *repo.fromServiceNowSubcategory != "Partial Outage" {
-		t.Errorf("Postgres insert got subcategory %v, want %q", repo.fromServiceNowSubcategory, "Partial Outage")
-	}
-	if strings.Join(repo.calls, ",") != "check,create" {
-		t.Errorf("repository calls = %v, want the check, then the insert", repo.calls)
-	}
-}
-
-// TestIncidentService_CreateIncident_PersistsAssignmentGroupID guards the
-// fix for work_item.assignment_group_id (migration 0075): this field has a
-// backing column, so the group
-// (the service's support group) must be forwarded through to
-// CreateIncidentFromServiceNow rather than dropped.
-func TestIncidentService_CreateIncident_PersistsAssignmentGroupID(t *testing.T) {
-	assignmentGroupID := "88888888-8888-8888-8888-888888888888"
-
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(context.Context, domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = "55555555-5555-5555-5555-555555555555"
-			resp.Incident.Number = "INC0023003"
-			resp.Incident.CreatedBy = "jane.doe@example.com"
-			return resp, nil
-		},
-	}
-	var gotAssignmentGroupID *string
-	req := validCreateIncidentRequest()
-	repo := &stubIncidentRepo{
-		supportGroups: map[string]string{req.ServiceID: assignmentGroupID},
-		createIncidentFromServiceNow: func(_ context.Context, req domain.CreateIncidentRequest, id, number, createdBy string) (domain.CreateIncidentResponse, error) {
-			gotAssignmentGroupID = req.AssignmentGroupID
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = id
-			resp.Incident.Number = number
-			resp.Incident.CreatedBy = createdBy
-			return resp, nil
-		},
-	}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, nil, nil)
-
-	if _, err := svc.CreateIncident(context.Background(), req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if gotAssignmentGroupID == nil || *gotAssignmentGroupID != assignmentGroupID {
-		t.Errorf("expected assignmentGroupId %q to be forwarded to CreateIncidentFromServiceNow, got %v", assignmentGroupID, gotAssignmentGroupID)
-	}
-}
-
-// TestIncidentService_CreateIncident_PublishesOnlyAfterPostgresSucceeds is
-// the regression guard for CodeRabbit's finding on PR #1922: the mirror's
-// own automatic publish must be suppressed (constructed with publisher=nil
-// in routes.go) so incident.created only ever fires from here, after
-// CreateIncidentFromServiceNow has actually confirmed the Postgres row --
-// never right after the ServiceNow POST, which a consumer could observe
-// before the Postgres-backed read API (the only one live in this mode) can
-// return anything for it.
-func TestIncidentService_CreateIncident_PublishesOnlyAfterPostgresSucceeds(t *testing.T) {
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(context.Context, domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = "55555555-5555-5555-5555-555555555555"
-			resp.Incident.Number = "INC0023002"
-			resp.Incident.CreatedBy = "jane.doe@example.com"
-			return resp, nil
-		},
-	}
-	repo := &stubIncidentRepo{
-		createIncidentFromServiceNow: func(_ context.Context, _ domain.CreateIncidentRequest, id, number, createdBy string) (domain.CreateIncidentResponse, error) {
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = id
-			resp.Incident.Number = number
-			resp.Incident.CreatedBy = createdBy
-			return resp, nil
-		},
-		// Publishing enriches the event with the escalation fields, which
-		// means reading the incident back -- the same read the ServiceNow
-		// path already makes, now reached from this caller too. An empty view
-		// is enough: every escalation field is optional and this test is
-		// about WHEN the publish happens, not what it carries.
-		getIncidentByID: func(context.Context, string) (domain.IncidentView, error) {
-			return domain.IncidentView{}, nil
-		},
-	}
-	publisher := &mockEventPublisher{}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, publisher, nil)
-
-	if _, err := svc.CreateIncident(context.Background(), validCreateIncidentRequest()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(publisher.calls) != 1 {
-		t.Fatalf("expected exactly 1 publish call after Postgres success, got %d", len(publisher.calls))
-	}
-	if publisher.calls[0].eventType != events.TypeIncidentCreated || publisher.calls[0].entityID != "55555555-5555-5555-5555-555555555555" {
-		t.Errorf("unexpected publish call: %+v", publisher.calls[0])
-	}
-}
-
-// TestIncidentService_CreateIncident_DoesNotPublishWhenPostgresFails proves
-// the other half: if ServiceNow already has the incident but the Postgres
-// insert fails (real drift, logged separately), no event fires -- a
-// consumer must never see incident.created for an incident the
-// Postgres-backed read API cannot return.
-func TestIncidentService_CreateIncident_DoesNotPublishWhenPostgresFails(t *testing.T) {
-	mirror := &stubMirrorIncidentService{
-		createIncident: func(context.Context, domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-			resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-			resp.Incident.ID = "66666666-6666-6666-6666-666666666666"
-			resp.Incident.Number = "INC0023003"
-			resp.Incident.CreatedBy = "jane.doe@example.com"
-			return resp, nil
-		},
-	}
-	repo := &stubIncidentRepo{
-		createIncidentFromServiceNow: func(context.Context, domain.CreateIncidentRequest, string, string, string) (domain.CreateIncidentResponse, error) {
-			return domain.CreateIncidentResponse{}, errors.New("postgres insert failed")
-		},
-	}
-	publisher := &mockEventPublisher{}
-	svc := NewIncidentServiceWithSNMirror(repo, nil, mirror, publisher, nil)
-
-	if _, err := svc.CreateIncident(context.Background(), validCreateIncidentRequest()); err == nil {
-		t.Fatal("expected an error when the Postgres insert fails")
-	}
-
-	if len(publisher.calls) != 0 {
-		t.Errorf("expected 0 publish calls when Postgres fails after a ServiceNow success, got %d: %+v", len(publisher.calls), publisher.calls)
-	}
-}
-
 // stubUpdateIncidentUserRepo resolves any email to a fixed actor -- only
 // GetUserByEmail is ever exercised by UpdateIncident's resolveActor call.
 type stubUpdateIncidentUserRepo struct {
@@ -616,7 +252,7 @@ func newTestIncidentView(id string) domain.IncidentView {
 }
 
 // TestIncidentService_UpdateIncident_UnsupportedOnPlainDataSource guards the
-// plain-PostgreSQL-only path: with no snWriteback (as NewIncidentService
+// plain-PostgreSQL-only path: with no writeback (as NewIncidentService
 // constructs), UpdateIncident must still 503, exactly as the original stub
 // always did.
 func TestIncidentService_UpdateIncident_UnsupportedOnPlainDataSource(t *testing.T) {
@@ -630,8 +266,7 @@ func TestIncidentService_UpdateIncident_UnsupportedOnPlainDataSource(t *testing.
 }
 
 // TestIncidentService_UpdateIncident_WorkNotesOnly covers the WorkNotes-only
-// path: exactly one WORK_NOTE comment row is written, and the async mirror
-// dispatch carries only ID+WorkNotes (AdditionalComments left nil).
+// path: exactly one WORK_NOTE comment row is written.
 func TestIncidentService_UpdateIncident_WorkNotesOnly(t *testing.T) {
 	var mu sync.Mutex
 	var gotCalls []struct {
@@ -657,16 +292,8 @@ func TestIncidentService_UpdateIncident_WorkNotesOnly(t *testing.T) {
 		},
 	}
 
-	mirrorCalled := make(chan domain.UpdateIncidentRequest, 1)
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			mirrorCalled <- req
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
 	userRepo := stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}
-	svc := NewIncidentServiceWithSNMirror(repo, userRepo, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, userRepo, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	workNotes := "investigating the repeat alert"
@@ -690,20 +317,6 @@ func TestIncidentService_UpdateIncident_WorkNotesOnly(t *testing.T) {
 		t.Errorf("unexpected CreateIncidentComment call: %+v", call)
 	}
 
-	select {
-	case mirrorReq := <-mirrorCalled:
-		if mirrorReq.ID != testDeploymentUUID {
-			t.Errorf("mirror got ID %q, want %q", mirrorReq.ID, testDeploymentUUID)
-		}
-		if mirrorReq.WorkNotes == nil || *mirrorReq.WorkNotes != workNotes {
-			t.Errorf("mirror got WorkNotes %v, want %q", mirrorReq.WorkNotes, workNotes)
-		}
-		if mirrorReq.AdditionalComments != nil {
-			t.Errorf("mirror got AdditionalComments %v, want nil", mirrorReq.AdditionalComments)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateIncident was never called")
-	}
 }
 
 // TestIncidentService_UpdateIncident_NoForwardedTokenFallsBackToSystemActor
@@ -724,17 +337,9 @@ func TestIncidentService_UpdateIncident_NoForwardedTokenFallsBackToSystemActor(t
 			return newTestIncidentView(id), nil
 		},
 	}
-	mirrorCalled := make(chan domain.UpdateIncidentRequest, 1)
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			mirrorCalled <- req
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
 	// GetUserByEmail must never be called on this path -- fail the test if it is.
 	userRepo := stubUpdateIncidentUserRepo{email: ""}
-	svc := NewIncidentServiceWithSNMirror(repo, userRepo, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, userRepo, nil)
 
 	workNotes := "auto-attached repeat alert"
 	resp, err := svc.UpdateIncident(context.Background(), domain.UpdateIncidentRequest{ID: testDeploymentUUID, WorkNotes: &workNotes})
@@ -748,16 +353,11 @@ func TestIncidentService_UpdateIncident_NoForwardedTokenFallsBackToSystemActor(t
 		t.Errorf("createdBy = %q, want the system actor fallback %q", gotCreatedBy, incidentSystemActorEmail)
 	}
 
-	select {
-	case <-mirrorCalled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateIncident was never called")
-	}
 }
 
 // TestIncidentService_UpdateIncident_AdditionalCommentsOnly is
-// WorkNotesOnly's mirror image: exactly one COMMENT row, mirror dispatch
-// carries only AdditionalComments.
+// WorkNotesOnly's counterpart: AdditionalComments alone writes exactly one
+// COMMENT row.
 func TestIncidentService_UpdateIncident_AdditionalCommentsOnly(t *testing.T) {
 	var mu sync.Mutex
 	var gotType domain.CommentType
@@ -774,16 +374,8 @@ func TestIncidentService_UpdateIncident_AdditionalCommentsOnly(t *testing.T) {
 			return newTestIncidentView(id), nil
 		},
 	}
-	mirrorCalled := make(chan domain.UpdateIncidentRequest, 1)
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			mirrorCalled <- req
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
 	userRepo := stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}
-	svc := NewIncidentServiceWithSNMirror(repo, userRepo, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, userRepo, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	comments := "customer notified"
@@ -798,17 +390,6 @@ func TestIncidentService_UpdateIncident_AdditionalCommentsOnly(t *testing.T) {
 	}
 	mu.Unlock()
 
-	select {
-	case mirrorReq := <-mirrorCalled:
-		if mirrorReq.AdditionalComments == nil || *mirrorReq.AdditionalComments != comments {
-			t.Errorf("mirror got AdditionalComments %v, want %q", mirrorReq.AdditionalComments, comments)
-		}
-		if mirrorReq.WorkNotes != nil {
-			t.Errorf("mirror got WorkNotes %v, want nil", mirrorReq.WorkNotes)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateIncident was never called")
-	}
 }
 
 // TestIncidentService_UpdateIncident_BothFieldsWriteTwoComments covers both
@@ -828,14 +409,8 @@ func TestIncidentService_UpdateIncident_BothFieldsWriteTwoComments(t *testing.T)
 			return newTestIncidentView(id), nil
 		},
 	}
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
 	userRepo := stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}
-	svc := NewIncidentServiceWithSNMirror(repo, userRepo, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, userRepo, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	workNotes := "internal note"
@@ -863,13 +438,12 @@ func TestIncidentService_UpdateIncident_BothFieldsWriteTwoComments(t *testing.T)
 	}
 }
 
-// TestIncidentService_UpdateIncident_RecordFieldsWrittenAndMirrored is the
-// edit dialog's save under dual-write: the record's own fields used to be
-// rejected (or, for impact/urgency/environment, answered with "at least one
-// of state, ... must be provided"). They must reach the repository in their
-// Postgres form, with ServiceNow's priority lookup attached, and be mirrored
-// to ServiceNow as sent.
-func TestIncidentService_UpdateIncident_RecordFieldsWrittenAndMirrored(t *testing.T) {
+// TestIncidentService_UpdateIncident_RecordFieldsWritten is the
+// edit dialog's save: the record's own fields used to be rejected (or, for
+// impact/urgency/environment, answered with "at least one of state, ... must
+// be provided"). They must reach the repository in their Postgres form, with
+// ServiceNow's priority lookup attached.
+func TestIncidentService_UpdateIncident_RecordFieldsWritten(t *testing.T) {
 	var got repository.IncidentLifecycleUpdate
 	called := false
 	repo := &stubIncidentRepo{
@@ -881,15 +455,7 @@ func TestIncidentService_UpdateIncident_RecordFieldsWrittenAndMirrored(t *testin
 			return newTestIncidentView(id), nil
 		},
 	}
-	mirrorCalled := make(chan domain.UpdateIncidentRequest, 1)
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			mirrorCalled <- req
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, nil)
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 
 	subject := "Gateway 502s in us-east"
@@ -944,19 +510,6 @@ func TestIncidentService_UpdateIncident_RecordFieldsWrittenAndMirrored(t *testin
 		t.Error("PriorityFor must be ServiceNow's impact x urgency lookup (HIGH x LOW = MODERATE)")
 	}
 
-	select {
-	case m := <-mirrorCalled:
-		if m.Impact == nil || *m.Impact != impact || m.Urgency == nil || *m.Urgency != urgency ||
-			m.Subject == nil || *m.Subject != subject || m.AssignmentGroupID == nil || *m.AssignmentGroupID != group ||
-			m.Environment == nil || *m.Environment == nil || **m.Environment != "production" {
-			t.Errorf("mirror did not get the fields as sent: %+v", m)
-		}
-		if m.Priority != nil {
-			t.Errorf("mirror got priority %v; ServiceNow computes its own from impact x urgency", *m.Priority)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateIncident was never called")
-	}
 }
 
 // TestIncidentService_UpdateIncident_EnvironmentClear: an explicit null for
@@ -983,21 +536,15 @@ func TestIncidentService_UpdateIncident_EnvironmentClear(t *testing.T) {
 	}
 }
 
-// TestIncidentService_UpdateIncident_RecordFieldValidation: the ServiceNow
-// path's checks apply here too, before anything is written or mirrored.
+// TestIncidentService_UpdateIncident_RecordFieldValidation: invalid fields are
+// refused before anything is written.
 func TestIncidentService_UpdateIncident_RecordFieldValidation(t *testing.T) {
 	repo := &stubIncidentRepo{
 		updateIncidentLifecycle: func(context.Context, string, repository.IncidentLifecycleUpdate, string) error {
 			panic("UpdateIncidentLifecycle must not be called for an invalid field")
 		},
 	}
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(context.Context, domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			panic("mirror.UpdateIncident must not be called for an invalid field")
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, nil)
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 
 	badImpact := domain.IncidentImpact("SEVERE")
@@ -1032,9 +579,8 @@ func TestIncidentService_UpdateIncident_RequiresAtLeastOneField(t *testing.T) {
 			panic("CreateIncidentComment must not be called when neither field is set")
 		},
 	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
 	userRepo := stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}
-	svc := NewIncidentServiceWithSNMirror(repo, userRepo, &stubMirrorIncidentService{}, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, userRepo, nil)
 
 	_, err := svc.UpdateIncident(context.Background(), domain.UpdateIncidentRequest{ID: testDeploymentUUID})
 	var ve *apierror.ValidationError
@@ -1065,13 +611,13 @@ func TestIncidentResolutionCodeToEnum(t *testing.T) {
 	}
 }
 
-// TestIncidentService_UpdateIncident_StartProgressClaimsAndMirrors is the
+// TestIncidentService_UpdateIncident_StartProgressClaims is the
 // exact PATCH the portal's "In Progress" action sends for an unassigned
 // incident: {state: IN_PROGRESS, assignedEngineerId: <me>}. It used to be
 // rejected with a ValidationError (the "Invalid request payload." users saw);
 // it must reach the repository mapped to Postgres labels, need nothing else
-// (no assignment group), and be mirrored to ServiceNow with both fields.
-func TestIncidentService_UpdateIncident_StartProgressClaimsAndMirrors(t *testing.T) {
+// (no assignment group).
+func TestIncidentService_UpdateIncident_StartProgressClaims(t *testing.T) {
 	engineer := "88888888-8888-8888-8888-888888888888"
 	var gotID, gotActor string
 	var got repository.IncidentLifecycleUpdate
@@ -1084,15 +630,7 @@ func TestIncidentService_UpdateIncident_StartProgressClaimsAndMirrors(t *testing
 			return newTestIncidentView(id), nil
 		},
 	}
-	mirrorCalled := make(chan domain.UpdateIncidentRequest, 1)
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			mirrorCalled <- req
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	state := domain.IncidentStateInProgress
@@ -1108,19 +646,11 @@ func TestIncidentService_UpdateIncident_StartProgressClaimsAndMirrors(t *testing
 	if got.AssignedEngineerID == nil || *got.AssignedEngineerID != engineer {
 		t.Errorf("repo got assignedEngineerId %v, want %q", got.AssignedEngineerID, engineer)
 	}
-	select {
-	case m := <-mirrorCalled:
-		if m.State == nil || *m.State != domain.IncidentStateInProgress || m.AssignedEngineerID == nil || *m.AssignedEngineerID != engineer {
-			t.Errorf("mirror got state=%v assignedEngineerId=%v", m.State, m.AssignedEngineerID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateIncident was never called")
-	}
 }
 
 // TestIncidentService_UpdateIncident_PlainPostgresClaimAndNote is the alert-born SRE incident on
 // DATA_SOURCE=postgres: the engineer's claim (In Progress + assignee) and a work note in one PATCH
-// are both written, and with no ServiceNow behind this instance nothing is mirrored.
+// are both written.
 func TestIncidentService_UpdateIncident_PlainPostgresClaimAndNote(t *testing.T) {
 	engineer := "88888888-8888-8888-8888-888888888888"
 	var got repository.IncidentLifecycleUpdate
@@ -1177,13 +707,7 @@ func TestIncidentService_UpdateIncident_LifecycleFieldMapping(t *testing.T) {
 			return newTestIncidentView(id), nil
 		},
 	}
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(context.Context, domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com", id: "99999999-9999-9999-9999-999999999999"}, mirror, nil, dispatcher)
+	svc := NewIncidentServiceWithPublisher(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com", id: "99999999-9999-9999-9999-999999999999"}, nil)
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 
 	cancelled := domain.IncidentStateCancelled
@@ -1243,13 +767,7 @@ func stopSignalFixture(t *testing.T, publisher EventPublisherService, before, af
 			return after, nil
 		},
 	}
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(context.Context, domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	return NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, mirror, publisher, dispatcher)
+	return NewIncidentServiceWithPublisher(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, publisher)
 }
 
 func incidentViewWith(state string, assignee *domain.EntityRef) domain.IncidentView {

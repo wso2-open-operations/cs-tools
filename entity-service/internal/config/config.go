@@ -41,80 +41,11 @@ const (
 	DefaultUpstreamClientTimeout = 60 * time.Second
 )
 
-// DataSource identifies which backend the service reads from.
-type DataSource string
-
-const (
-	// DataSourcePostgres uses the local PostgreSQL database.
-	DataSourcePostgres DataSource = "postgres"
-	// DataSourceServiceNow uses the Choreo ServiceNow API.
-	DataSourceServiceNow DataSource = "servicenow"
-	// DataSourcePostgresServiceNowDualWrite serves every read and write from
-	// PostgreSQL (authoritative, same as DataSourcePostgres) and additionally
-	// best-effort mirrors writes to ServiceNow afterward, so that ServiceNow
-	// stays a genuine rollback target rather than going silently stale ahead
-	// of the Postgres cutover. One-way (Postgres -> ServiceNow) and
-	// asynchronous: ServiceNow is never read from in this mode, never
-	// authoritative, and a failed mirror write is recorded (see
-	// SNWritebackFailureRepository) rather than retried or surfaced to the
-	// caller. Piloted on the account entity only — see routes.go.
-	DataSourcePostgresServiceNowDualWrite DataSource = "postgres-servicenow-dual-write"
-)
-
-// UsageReadMode selects how the instance and usage/metrics reads are routed
-// under DATA_SOURCE=postgres-servicenow-dual-write. The covered reads are
-// InstanceService's five methods and DeployedProductService's
-// SearchDeployedProductMetrics/SearchDeployedProductUsageCounts.
-// UsageReadRoute is the single place that turns DataSource + UsageReadMode
-// into a routing decision. Other DATA_SOURCE values are not affected by it.
-type UsageReadMode string
-
-const (
-	// UsageReadModePostgres always reads these from Postgres (except
-	// instances under DATA_SOURCE=servicenow, which has no pool). The default.
-	UsageReadModePostgres UsageReadMode = "postgres"
-	// UsageReadModeLegacy restores the previous read routing: under
-	// DATA_SOURCE=postgres-servicenow-dual-write these reads go to the
-	// backing system the dual-write mode mirrors to, not to Postgres.
-	UsageReadModeLegacy UsageReadMode = "legacy"
-)
-
-// UsageReadRoute is the read source UsageReadRoute picks for the instance and
-// usage/metrics reads.
-type UsageReadRoute int
-
-const (
-	// UsageReadRoutePostgres reads this service's own Postgres tables.
-	UsageReadRoutePostgres UsageReadRoute = iota
-	// UsageReadRouteServiceNowOnly is DATA_SOURCE=servicenow: the whole
-	// service is backed by the integration service, there is no Postgres.
-	UsageReadRouteServiceNowOnly
-	// UsageReadRoutePreviousPathFallback is the legacy dual-write routing:
-	// Postgres-backed service whose usage/metrics reads are delegated to the
-	// mirror service.
-	UsageReadRoutePreviousPathFallback
-)
-
-// SLADataSource identifies which backend SLA-related reads use -- task SLAs
-// (GET /slas/{id}, POST /slas/search, what backs a case's SLA display) and
-// the slaBreached/taskSLABusinessElapsedPercent case-search filters, and the
-// averageResponseTime figure of GET /projects/{id}/cases/stats (internal
-// callers only; the rest of that response stays on DataSource).
-// Independent of DataSource: a deployment can run DataSource=postgres for
-// every other entity while still pointing SLA reads specifically at
-// ServiceNow, or vice versa. GET /sla-status and GET /sla-status/clock-state
-// are NOT affected by this setting -- they have no ServiceNow equivalent at
-// all (see that handler's own doc comment) and always read Postgres.
-type SLADataSource string
-
-const (
-	// SLADataSourcePostgres reads SLA data from this service's own Postgres
-	// tables (sla_live). The default.
-	SLADataSourcePostgres SLADataSource = "postgres"
-	// SLADataSourceServiceNow reads SLA data live from the ServiceNow
-	// integration service instead.
-	SLADataSourceServiceNow SLADataSource = "servicenow"
-)
+// dataSourcePostgres is the only data source this service supports. DATA_SOURCE
+// and SLA_DATA_SOURCE are still read, but only so that a deployment still
+// configured for the retired ServiceNow modes fails to start instead of
+// silently running on Postgres -- see Validate.
+const dataSourcePostgres = "postgres"
 
 // Config holds all environment-driven settings for the service.
 type Config struct {
@@ -186,16 +117,12 @@ type Config struct {
 	// the handful of routes registered on the health mux — no basePath or
 	// gateway rule stands between a misconfiguration and the whole API.
 	HealthPort string
-	// DataSource controls which backend is used. Defaults to "postgres".
-	DataSource DataSource
-	// SLADataSource controls which backend SLA-related reads use,
-	// independent of DataSource. Defaults to "postgres" -- see
-	// SLADataSource's own doc comment.
-	SLADataSource SLADataSource
-	// UsageReadMode selects the read routing of the instance and
-	// usage/metrics reads under DATA_SOURCE=postgres-servicenow-dual-write.
-	// Defaults to "postgres" -- see UsageReadMode's own doc comment.
-	UsageReadMode UsageReadMode
+	// DataSource is DATA_SOURCE. Defaults to "postgres", the only value Validate
+	// accepts.
+	DataSource string
+	// SLADataSource is SLA_DATA_SOURCE. Defaults to "postgres", the only value
+	// Validate accepts.
+	SLADataSource string
 	// CSMSLAEngineEnabled gates this service's own in-process SLA clock
 	// engine (internal/service/sla_engine_service.go, source='CSM' "sla"
 	// rows -- see repository.SLAEngineRepository's own doc comment for why
@@ -224,7 +151,7 @@ type Config struct {
 	// the previous system's task SLA records straight into this database's
 	// "sla" table) are kept apart by that tag precisely so the two can
 	// never collide on the same (work_item_id, target) pair -- a
-	// dual-write-mode case can genuinely have both.
+	// case can genuinely have both.
 	//
 	// Known limitation: flipping this to false only stops NEW writes --
 	// any row this engine already registered and left IN_PROGRESS/BREACHED
@@ -240,16 +167,6 @@ type Config struct {
 	// registered going stale, or has a separate plan (e.g. a one-off
 	// migration) for them.
 	CSMSLAEngineEnabled bool
-	// ServiceNowIntegrationServiceBaseURL is the base URL for the ServiceNow integration service API.
-	// Required when DataSource is "servicenow" (or SLADataSource is "servicenow" -- see Validate).
-	ServiceNowIntegrationServiceBaseURL string
-	// OAuth2 client credentials for the ServiceNow integration service.
-	// All four fields are required when DataSource is "servicenow" (or
-	// SLADataSource is "servicenow" -- see Validate).
-	ServiceNowIntegrationServiceTokenURL     string
-	ServiceNowIntegrationServiceClientID     string
-	ServiceNowIntegrationServiceClientSecret string
-	ServiceNowIntegrationServiceScopes       string
 	// EventHubBroker/EventHubConnectionString/EventHubTopic configure this
 	// service's EventPublisherService (internal/service/
 	// event_publisher_service.go). Optional — gated on EventHubBroker being
@@ -404,15 +321,6 @@ type Config struct {
 	// ServiceNow's integration reads. A repository without it falls back to
 	// account_github_repo.
 	GithubRepoConfigPath string
-	// GithubSRServiceNowFirst is GITHUB_SR_SERVICENOW_FIRST. "true" under
-	// DATA_SOURCE=postgres-servicenow-dual-write creates a service request
-	// raised from an issue in ServiceNow first, through the ServiceNow
-	// integration service's /github-cases, so it takes ServiceNow's CS number
-	// and WSO2 Case ID as a portal-created one does. Off by default: turn it on
-	// once the integration service serving /github-cases is deployed, or every
-	// new issue fails to create. Off, an issue's SR is written to Postgres only
-	// and numbered as a portal SR is (CS number, <KEY>-<n> id) when its repository maps to a project, SR-GH-<n> when not. See GithubServiceNowFirst.
-	GithubSRServiceNowFirst bool
 	// GithubOutboundInterval is how often to drain the outbound queue when the
 	// last pass came back short. A backlog drains at full speed regardless.
 	GithubOutboundInterval time.Duration
@@ -569,36 +477,16 @@ type Config struct {
 	// excluded tags would list cases the team has set aside.
 	LongOpenCasesReportProjectTypes []string
 	LongOpenCasesReportExcludedTags []string
-	// CustomerRoles is a comma-separated list of ServiceNow role names
-	// (organisation-specific vocabulary, the same reasoning
-	// apps/csm-portal/backend's own CSM_TEAM_REGISTRY uses for not shipping
-	// a committed default) whose presence on a case comment's
-	// resolved author marks that comment as a customer reply — see
-	// sn_case_service.go's applyCustomerReplyStateTransition, which moves
-	// the case back to Waiting on WSO2 when a customer replies while it's
-	// Awaiting Info/Solution Proposed. Left unset (or empty), that function
-	// can't confirm customer-authorship and skips (logged) — not fatal, not
-	// required by Validate. DATA_SOURCE=servicenow only: case_service.go's
-	// port of the same rule decides customer-authorship from the caller's
-	// resolved identity and never reads this (see its
-	// isCustomerCommentAuthor). Coincidentally shares its name with an
-	// unrelated CUSTOMER_ROLES env var in
-	// integrations/csm-notification-service (notification-link routing,
-	// nothing to do with case state) — the two are read by separate
-	// processes/environments and don't interact.
-	CustomerRoles []string
 	// CSEngineerRole is the role name (e.g. an org-specific "sn_*" role)
 	// whose presence on a case comment's resolved author marks that comment
 	// as a qualifying CS-engineer/support-engineer response — see
-	// sn_case_service.go's applyResponseSLAOnComment and
-	// case_service.go's completeResponseSLAOnComment, both of which the
+	// case_service.go's completeResponseSLAOnComment, which the
 	// CSM-native SLA engine (internal/service/sla_engine_service.go) uses
 	// to complete a case's "response" SLA clock. Deliberately no committed
 	// default: this is organisation-specific vocabulary, same reasoning
-	// CustomerRoles' own doc comment gives. Left unset, those functions
+	// CustomerRoles' own doc comment gives. Left unset, that function
 	// simply can't confirm engineer-authorship and skip (logged) — not
-	// fatal, not required by Validate. Shared by both `snCaseService` (checked
-	// via `SNUserService`'s own role lookup) and `caseService` (checked
+	// fatal, not required by Validate. Checked by `caseService`
 	// against `repository.UserRepository.GetUserRoles`' own user_role
 	// vocabulary) — the same role name is meaningful in both, since
 	// "CS engineer" and "support engineer" are the same real-world role,
@@ -890,8 +778,7 @@ type Config struct {
 	EscalationEL2ProductDefaultEmail        string
 	// CaseEscalationNotices is CASE_ESCALATION_NOTICES_ENABLED, the off switch
 	// for publishing case.escalated (the escalation email): unset or "true"
-	// means on wherever Postgres holds the escalation (DATA_SOURCE=postgres and
-	// dual-write); "false" turns it off. See CaseEscalationNoticesOn.
+	// means on; "false" turns it off. See CaseEscalationNoticesOn.
 	CaseEscalationNotices string
 
 	// RedisURL/RedisAddr/RedisPassword configure the optional user cache in
@@ -963,52 +850,45 @@ func Load() *Config {
 		AvailabilityTimezone: os.Getenv("AVAILABILITY_TIMEZONE"),
 		WorklogReportTeamTypes: splitCommaOrDefault(
 			os.Getenv("WORKLOG_REPORT_TEAM_TYPES"), []string{"cre-abt", "cre"}),
-		WorklogReportExcludedTeamKeys:                 splitComma(os.Getenv("WORKLOG_REPORT_EXCLUDED_TEAM_KEYS")),
-		QueryHourInternalEmailDomain:                  strings.TrimSpace(os.Getenv("QUERY_HOUR_INTERNAL_EMAIL_DOMAIN")),
-		DBUser:                                        os.Getenv("DB_USER"),
-		DBPassword:                                    os.Getenv("DB_PASSWORD"),
-		DBName:                                        os.Getenv("DB_NAME"),
-		DBSSLMode:                                     os.Getenv("DB_SSLMODE"),
-		DBSchema:                                      os.Getenv("DB_SCHEMA"),
-		DBPoolMaxConns:                                intVal("DB_POOL_MAX_CONNS", 20, false),
-		DBPoolMinConns:                                intVal("DB_POOL_MIN_CONNS", 2, true),
-		DBPoolMaxConnLifetime:                         duration("DB_POOL_MAX_CONN_LIFETIME", 30*time.Minute),
-		DBPoolMaxConnIdleTime:                         duration("DB_POOL_MAX_CONN_IDLE_TIME", 5*time.Minute),
-		ServerPort:                                    getEnvOrDefault("SERVER_PORT", "8080"),
-		HealthPort:                                    getEnvOrDefault("HEALTH_PORT", "8081"),
-		DataSource:                                    DataSource(getEnvOrDefault("DATA_SOURCE", string(DataSourcePostgres))),
-		SLADataSource:                                 SLADataSource(getEnvOrDefault("SLA_DATA_SOURCE", string(SLADataSourcePostgres))),
-		UsageReadMode:                                 UsageReadMode(getEnvOrDefault("PRODUCT_CONSUMPTION_DATA_READ_MODE", string(UsageReadModePostgres))),
-		CSMSLAEngineEnabled:                           envFlagOn("CSM_SLA_ENGINE_ENABLED"),
-		ServiceNowIntegrationServiceBaseURL:           os.Getenv("SERVICENOW_INTEGRATION_SERVICE_BASE_URL"),
-		ServiceNowIntegrationServiceTokenURL:          os.Getenv("SERVICENOW_INTEGRATION_SERVICE_TOKEN_URL"),
-		ServiceNowIntegrationServiceClientID:          os.Getenv("SERVICENOW_INTEGRATION_SERVICE_CLIENT_ID"),
-		ServiceNowIntegrationServiceClientSecret:      os.Getenv("SERVICENOW_INTEGRATION_SERVICE_CLIENT_SECRET"),
-		ServiceNowIntegrationServiceScopes:            os.Getenv("SERVICENOW_INTEGRATION_SERVICE_SCOPES"),
-		EventHubBroker:                                os.Getenv("EVENT_HUB_BROKER"),
-		EventHubConnectionString:                      os.Getenv("EVENT_HUB_CONNECTION_STRING"),
-		EventHubTopic:                                 os.Getenv("EVENT_HUB_TOPIC"),
-		EventPublishingEnabled:                        os.Getenv("EVENT_PUBLISHING_ENABLED") == "true",
-		UsageRollupEnabled:                            os.Getenv("USAGE_ROLLUP_ENABLED") == "true",
-		GithubIntegrationEnabled:                      os.Getenv("GITHUB_INTEGRATION_ENABLED") == "true",
-		GithubBaseURL:                                 getEnvOrDefault("GITHUB_API_BASE_URL", "https://api.github.com"),
-		GithubToken:                                   os.Getenv("GITHUB_TOKEN"),
-		GithubRepoTokens:                              os.Getenv("GITHUB_REPO_TOKENS"),
-		GithubIntegrationLogin:                        os.Getenv("GITHUB_INTEGRATION_LOGIN"),
-		GithubRepoConfigPath:                          strings.TrimSpace(os.Getenv("GITHUB_REPO_CONFIG_PATH")),
-		GithubSRServiceNowFirst:                       strings.EqualFold(strings.TrimSpace(os.Getenv("GITHUB_SR_SERVICENOW_FIRST")), "true"),
-		GithubOutboundInterval:                        envDuration("GITHUB_OUTBOUND_INTERVAL", 15*time.Second),
-		CSMPortalBaseURL:                              os.Getenv("CSM_PORTAL_BASE_URL"),
-		SpecialistHandoffConfig:                       os.Getenv("SPECIALIST_HANDOFF_CONFIG"),
-		SpecialistHandoffGithubTokens:                 os.Getenv("SPECIALIST_HANDOFF_GITHUB_TOKENS"),
-		IncidentDefaultServiceID:                      strings.TrimSpace(os.Getenv("INCIDENT_DEFAULT_SERVICE_ID")),
-		IncidentExtraAssignmentGroupIDs:               splitComma(os.Getenv("INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS")),
-		GithubLabelTypeIncident:                       os.Getenv("GITHUB_LABEL_TYPE_INCIDENT"),
-		GithubLabelTypeServiceRequest:                 os.Getenv("GITHUB_LABEL_TYPE_SERVICE_REQUEST"),
-		GithubLabelsClass:                             os.Getenv("GITHUB_LABELS_CLASS"),
-		GithubLabelStatusAssigned:                     os.Getenv("GITHUB_LABEL_STATUS_ASSIGNED"),
-		CRNoticesEnabled:                              os.Getenv("CR_NOTICES_ENABLED") == "true",
-		CRStrictVisibilityFromRaw:                     strings.TrimSpace(os.Getenv("CR_STRICT_VISIBILITY_FROM")),
+		WorklogReportExcludedTeamKeys:   splitComma(os.Getenv("WORKLOG_REPORT_EXCLUDED_TEAM_KEYS")),
+		QueryHourInternalEmailDomain:    strings.TrimSpace(os.Getenv("QUERY_HOUR_INTERNAL_EMAIL_DOMAIN")),
+		DBUser:                          os.Getenv("DB_USER"),
+		DBPassword:                      os.Getenv("DB_PASSWORD"),
+		DBName:                          os.Getenv("DB_NAME"),
+		DBSSLMode:                       os.Getenv("DB_SSLMODE"),
+		DBSchema:                        os.Getenv("DB_SCHEMA"),
+		DBPoolMaxConns:                  intVal("DB_POOL_MAX_CONNS", 20, false),
+		DBPoolMinConns:                  intVal("DB_POOL_MIN_CONNS", 2, true),
+		DBPoolMaxConnLifetime:           duration("DB_POOL_MAX_CONN_LIFETIME", 30*time.Minute),
+		DBPoolMaxConnIdleTime:           duration("DB_POOL_MAX_CONN_IDLE_TIME", 5*time.Minute),
+		ServerPort:                      getEnvOrDefault("SERVER_PORT", "8080"),
+		HealthPort:                      getEnvOrDefault("HEALTH_PORT", "8081"),
+		DataSource:                      getEnvOrDefault("DATA_SOURCE", dataSourcePostgres),
+		SLADataSource:                   getEnvOrDefault("SLA_DATA_SOURCE", dataSourcePostgres),
+		CSMSLAEngineEnabled:             envFlagOn("CSM_SLA_ENGINE_ENABLED"),
+		EventHubBroker:                  os.Getenv("EVENT_HUB_BROKER"),
+		EventHubConnectionString:        os.Getenv("EVENT_HUB_CONNECTION_STRING"),
+		EventHubTopic:                   os.Getenv("EVENT_HUB_TOPIC"),
+		EventPublishingEnabled:          os.Getenv("EVENT_PUBLISHING_ENABLED") == "true",
+		UsageRollupEnabled:              os.Getenv("USAGE_ROLLUP_ENABLED") == "true",
+		GithubIntegrationEnabled:        os.Getenv("GITHUB_INTEGRATION_ENABLED") == "true",
+		GithubBaseURL:                   getEnvOrDefault("GITHUB_API_BASE_URL", "https://api.github.com"),
+		GithubToken:                     os.Getenv("GITHUB_TOKEN"),
+		GithubRepoTokens:                os.Getenv("GITHUB_REPO_TOKENS"),
+		GithubIntegrationLogin:          os.Getenv("GITHUB_INTEGRATION_LOGIN"),
+		GithubRepoConfigPath:            strings.TrimSpace(os.Getenv("GITHUB_REPO_CONFIG_PATH")),
+		GithubOutboundInterval:          envDuration("GITHUB_OUTBOUND_INTERVAL", 15*time.Second),
+		CSMPortalBaseURL:                os.Getenv("CSM_PORTAL_BASE_URL"),
+		SpecialistHandoffConfig:         os.Getenv("SPECIALIST_HANDOFF_CONFIG"),
+		SpecialistHandoffGithubTokens:   os.Getenv("SPECIALIST_HANDOFF_GITHUB_TOKENS"),
+		IncidentDefaultServiceID:        strings.TrimSpace(os.Getenv("INCIDENT_DEFAULT_SERVICE_ID")),
+		IncidentExtraAssignmentGroupIDs: splitComma(os.Getenv("INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS")),
+		GithubLabelTypeIncident:         os.Getenv("GITHUB_LABEL_TYPE_INCIDENT"),
+		GithubLabelTypeServiceRequest:   os.Getenv("GITHUB_LABEL_TYPE_SERVICE_REQUEST"),
+		GithubLabelsClass:               os.Getenv("GITHUB_LABELS_CLASS"),
+		GithubLabelStatusAssigned:       os.Getenv("GITHUB_LABEL_STATUS_ASSIGNED"),
+		CRNoticesEnabled:                os.Getenv("CR_NOTICES_ENABLED") == "true",
+		CRStrictVisibilityFromRaw:       strings.TrimSpace(os.Getenv("CR_STRICT_VISIBILITY_FROM")),
 		CSMMigrationSalesforceMembershipIngestEnabled: envFlagOn("CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED"),
 		CSMMigrationSalesforceAccountIngestEnabled:    envFlagOn("CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED"),
 		CSMMigrationPortalWritesEnabled:               envFlagOn("CSM_MIGRATION_PORTAL_WRITES_ENABLED"),
@@ -1042,7 +922,6 @@ func Load() *Config {
 		CSMPortalBackendClientID:                      os.Getenv("CSM_PORTAL_BACKEND_CLIENT_ID"),
 		CSMPortalUserDomain:                           strings.TrimPrefix(os.Getenv("CSM_PORTAL_USER_DOMAIN"), "@"),
 		CustomerPortalBackendClientID:                 os.Getenv("CUSTOMER_PORTAL_BACKEND_CLIENT_ID"),
-		CustomerRoles:                                 splitComma(os.Getenv("CUSTOMER_ROLES")),
 		CSEngineerRole:                                os.Getenv("CS_ENGINEER_ROLE"),
 		CloudStatusServiceIDs:                         splitComma(os.Getenv("CLOUD_STATUS_SERVICE_IDS")),
 		CloudStatusDrainerEnabled:                     os.Getenv("CLOUD_STATUS_DRAINER_ENABLED") == "true",
@@ -1255,29 +1134,19 @@ func splitCommaOrDefault(s string, def []string) []string {
 	return def
 }
 
-// HasDatabase reports whether a Postgres connection is configured. It is the
-// gate cmd/api/main.go uses to decide whether to open a pool at all, and
-// routes.go uses to decide whether to register the Postgres-only endpoints
-// (event_publish_failures, sla_clocks).
-//
-// Validate guarantees this is all-or-nothing: either all three of
-// DB_USER/DB_PASSWORD/DB_NAME are set, or none are. So checking DBUser alone
-// would be equivalent — all three are named here to make the contract obvious
-// at the call site rather than relying on that invariant holding elsewhere.
+// HasDatabase reports whether the DB_* settings are all set. Only tests can
+// leave them unset.
 func (c *Config) HasDatabase() bool {
 	return c.DBUser != "" && c.DBPassword != "" && c.DBName != ""
 }
 
 // Validate checks that the configuration is self-consistent. It returns an
 // error if SERVER_PORT/HEALTH_PORT are unusable or resolve to the same
-// port, if DATA_SOURCE is an unrecognised value, if the DB variables are
-// missing when DATA_SOURCE=postgres (see db.NewPoolIfNeeded) or only
-// partially set in either mode, if
-// SERVICENOW_INTEGRATION_SERVICE_BASE_URL is missing when
-// DATA_SOURCE=servicenow, if EVENT_HUB_BROKER/EVENT_HUB_CONNECTION_STRING/
-// EVENT_HUB_TOPIC are only partially set, if the SALES_ENTITY_* vars are
-// only partially set, or if SERVER_READ_TIMEOUT/SERVER_WRITE_TIMEOUT/
-// REQUEST_TIMEOUT/UPSTREAM_CLIENT_TIMEOUT are unparsable or not positive.
+// port, if DATA_SOURCE is not "postgres", if the DB variables are missing,
+// if EVENT_HUB_BROKER/EVENT_HUB_CONNECTION_STRING/EVENT_HUB_TOPIC are only
+// partially set, if the SALES_ENTITY_* vars are only partially set, or if
+// SERVER_READ_TIMEOUT/SERVER_WRITE_TIMEOUT/REQUEST_TIMEOUT/
+// UPSTREAM_CLIENT_TIMEOUT are unparsable or not positive.
 func (c *Config) Validate() error {
 	if c.loadErr != nil {
 		return c.loadErr
@@ -1343,82 +1212,24 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("HEALTH_PORT (%s) must differ from SERVER_PORT (%s)", c.HealthPort, c.ServerPort)
 	}
 
-	switch c.DataSource {
-	case DataSourcePostgres, DataSourceServiceNow, DataSourcePostgresServiceNowDualWrite:
-		// valid
-	default:
-		return fmt.Errorf("invalid DATA_SOURCE %q: must be %q, %q, or %q", c.DataSource, DataSourcePostgres, DataSourceServiceNow, DataSourcePostgresServiceNowDualWrite)
+	// ServiceNow is no longer a data source: refuse a deployment still pointed
+	// at it rather than quietly serving from Postgres.
+	if c.DataSource != dataSourcePostgres {
+		return fmt.Errorf("invalid DATA_SOURCE %q: unset it or set it to %q", c.DataSource, dataSourcePostgres)
 	}
-	switch c.SLADataSource {
-	case SLADataSourcePostgres, SLADataSourceServiceNow:
-		// valid
-	default:
-		return fmt.Errorf("invalid SLA_DATA_SOURCE %q: must be %q or %q", c.SLADataSource, SLADataSourcePostgres, SLADataSourceServiceNow)
+	if c.SLADataSource != dataSourcePostgres {
+		return fmt.Errorf("invalid SLA_DATA_SOURCE %q: unset it or set it to %q", c.SLADataSource, dataSourcePostgres)
 	}
-	switch c.UsageReadMode {
-	case UsageReadModePostgres, UsageReadModeLegacy:
-		// valid
-	default:
-		return fmt.Errorf("invalid PRODUCT_CONSUMPTION_DATA_READ_MODE %q: must be %q or %q", c.UsageReadMode, UsageReadModePostgres, UsageReadModeLegacy)
-	}
-	// Postgres credentials are required for DATA_SOURCE=postgres and
-	// DATA_SOURCE=postgres-servicenow-dual-write — both serve every entity read
-	// and write from the pool (the fallback mode's ServiceNow leg is a
-	// best-effort mirror on top, never a read source). servicenow mode skips
-	// the pool (db.NewPoolIfNeeded) so a local customer-portal can start
-	// without a reachable database. Side tables that have no ServiceNow
-	// equivalent are registered only when a pool is available — see
-	// routes.go.
-	//
-	// When DATA_SOURCE=servicenow they are OPTIONAL. Entity traffic goes to
-	// the SN integration service instead, and the two Postgres-only features
-	// (event_publish_failures, sla_clocks) degrade to not being registered at
-	// all rather than blocking startup — see HasDatabase's call sites in
-	// cmd/api/main.go and internal/server/routes.go. Requiring them in every
-	// mode would crash-loop existing DB-less servicenow deployments at boot
-	// with "DB_USER is required", which is what this branch exists to prevent.
-	dbSet := c.DBUser != "" || c.DBPassword != "" || c.DBName != ""
+	// Postgres holds every entity, so the credentials are mandatory.
 	dbComplete := c.DBUser != "" && c.DBPassword != "" && c.DBName != ""
-	dbRequired := c.DataSource == DataSourcePostgres || c.DataSource == DataSourcePostgresServiceNowDualWrite
-
-	if dbRequired && !dbComplete {
+	if !dbComplete {
 		if c.DBUser == "" {
-			return fmt.Errorf("DB_USER is required when DATA_SOURCE=%s", c.DataSource)
+			return fmt.Errorf("DB_USER is required")
 		}
 		if c.DBPassword == "" {
-			return fmt.Errorf("DB_PASSWORD is required when DATA_SOURCE=%s", c.DataSource)
+			return fmt.Errorf("DB_PASSWORD is required")
 		}
-		return fmt.Errorf("DB_NAME is required when DATA_SOURCE=%s", c.DataSource)
-	}
-
-	// A partial set is always a misconfiguration, in either mode — the same
-	// all-or-nothing reasoning as the Event Hub group below. Silently running
-	// without a database because one of the three was left unset would
-	// disable event_publish_failures and sla_clocks without anyone noticing.
-	if dbSet && !dbComplete {
-		return fmt.Errorf("DB_USER, DB_PASSWORD, and DB_NAME must be set together or not at all")
-	}
-	// ServiceNow integration service credentials are required for
-	// DATA_SOURCE=servicenow (reads go there), for
-	// DATA_SOURCE=postgres-servicenow-dual-write (the best-effort mirror write
-	// goes there, via the same client — see SNWritebackDispatcher), for
-	// SLA_DATA_SOURCE=servicenow (SLA reads go there instead) -- independent of
-	// DATA_SOURCE: a plain DATA_SOURCE=postgres deployment that points SLA reads at
-	// ServiceNow still needs real credentials for that client.
-	snRequired := c.DataSource == DataSourceServiceNow || c.DataSource == DataSourcePostgresServiceNowDualWrite || c.SLADataSource == SLADataSourceServiceNow
-	if snRequired {
-		if c.ServiceNowIntegrationServiceBaseURL == "" {
-			return fmt.Errorf("SERVICENOW_INTEGRATION_SERVICE_BASE_URL is required when DATA_SOURCE=%s or SLA_DATA_SOURCE=%s", c.DataSource, c.SLADataSource)
-		}
-		if c.ServiceNowIntegrationServiceTokenURL == "" {
-			return fmt.Errorf("SERVICENOW_INTEGRATION_SERVICE_TOKEN_URL is required when DATA_SOURCE=%s or SLA_DATA_SOURCE=%s", c.DataSource, c.SLADataSource)
-		}
-		if c.ServiceNowIntegrationServiceClientID == "" {
-			return fmt.Errorf("SERVICENOW_INTEGRATION_SERVICE_CLIENT_ID is required when DATA_SOURCE=%s or SLA_DATA_SOURCE=%s", c.DataSource, c.SLADataSource)
-		}
-		if c.ServiceNowIntegrationServiceClientSecret == "" {
-			return fmt.Errorf("SERVICENOW_INTEGRATION_SERVICE_CLIENT_SECRET is required when DATA_SOURCE=%s or SLA_DATA_SOURCE=%s", c.DataSource, c.SLADataSource)
-		}
+		return fmt.Errorf("DB_NAME is required")
 	}
 	// EVENT_HUB_BROKER/EVENT_HUB_CONNECTION_STRING/EVENT_HUB_TOPIC are
 	// all-or-nothing (see EventHubBroker's own doc comment and routes.go's
@@ -1550,64 +1361,19 @@ func isSysID(v string) bool {
 	return true
 }
 
-// PostgresAuthoritative reports whether PostgreSQL is the system of record:
-// DATA_SOURCE=postgres, or postgres-servicenow-dual-write, which serves every
-// read and write from PostgreSQL too and only mirrors some writes to
-// ServiceNow afterwards.
-//
-// The customer onboarding features (the Salesforce membership ingest, the
-// portal membership writes, first-access registration) need exactly this and
-// nothing more. Memberships never go through the ServiceNow mirror: ServiceNow
-// gets them from Salesforce, through its own Service Bus subscription, so it
-// stays current in either mode.
 // CaseEscalationNoticesOn reports whether escalations publish case.escalated
-// (the escalation email): on wherever Postgres holds the escalation --
-// DATA_SOURCE=postgres and dual-write alike -- unless
-// CASE_ESCALATION_NOTICES_ENABLED=false. Never on the ServiceNow data source,
-// which has no Postgres escalation to publish from.
-//
-// Under dual-write the escalation is also mirrored into ServiceNow, whose
-// "Internal Escalation notification" flow mails it too wherever that instance
-// delivers mail. Switch the flow off when this goes live there, or each
-// escalation is emailed twice.
+// (the escalation email): on unless CASE_ESCALATION_NOTICES_ENABLED=false.
 func (c *Config) CaseEscalationNoticesOn() bool {
-	return c.PostgresAuthoritative() && c.CaseEscalationNotices != "false"
-}
-
-// UsageReadRoute decides where the instance and usage/metrics reads are
-// served from, from DataSource and UsageReadMode. It is the only place that
-// decision is made; routes.go wires services from its result.
-//
-//	DATA_SOURCE=servicenow                                -> ServiceNowOnly (either mode)
-//	DATA_SOURCE=postgres                                  -> Postgres (either mode)
-//	DATA_SOURCE=postgres-servicenow-dual-write, postgres  -> Postgres
-//	DATA_SOURCE=postgres-servicenow-dual-write, legacy    -> PreviousPathFallback
-func (c *Config) UsageReadRoute() UsageReadRoute {
-	switch {
-	case c.DataSource == DataSourceServiceNow:
-		return UsageReadRouteServiceNowOnly
-	case c.DataSource == DataSourcePostgresServiceNowDualWrite && c.UsageReadMode == UsageReadModeLegacy:
-		return UsageReadRoutePreviousPathFallback
-	default:
-		return UsageReadRoutePostgres
-	}
-}
-
-func (c *Config) PostgresAuthoritative() bool {
-	return c.DataSource == DataSourcePostgres || c.DataSource == DataSourcePostgresServiceNowDualWrite
+	return c.CaseEscalationNotices != "false"
 }
 
 // HasPortalMembershipWrites reports whether the portal-driven membership
-// write endpoints may be registered: the flag is on, PostgreSQL is
-// authoritative (the write is a Postgres transaction — there is no ServiceNow
-// equivalent), and the REST sales/sales-entity-service connection is
-// complete, since half of every one of those writes goes to Salesforce.
+// write endpoints may be registered: the flag is on and the REST
+// sales/sales-entity-service connection is complete, since half of every one of those writes goes to Salesforce.
 // routes.go ANDs this with db != nil, the same way every other
 // Postgres-only feature set is gated.
 func (c *Config) HasPortalMembershipWrites() bool {
-	return c.CSMMigrationPortalWritesEnabled &&
-		c.PostgresAuthoritative() &&
-		c.SalesEntityConfigured()
+	return c.CSMMigrationPortalWritesEnabled && c.SalesEntityConfigured()
 }
 
 // HasSalesforceDeferredWrites reports whether the deferred Salesforce
@@ -1623,9 +1389,9 @@ func (c *Config) HasSalesforceDeferredWrites() bool {
 }
 
 // HasCustomerEngagementIngest reports whether POST /customer-engagements/allocation-events
-// may be registered: the flag is on and PostgreSQL is authoritative.
+// may be registered: the flag is on.
 func (c *Config) HasCustomerEngagementIngest() bool {
-	return c.CSMMigrationCustomerEngagementIngestEnabled && c.PostgresAuthoritative()
+	return c.CSMMigrationCustomerEngagementIngestEnabled
 }
 
 // SalesEntityConfigured reports whether every REST sales/sales-entity-service env var is set.
@@ -1722,13 +1488,6 @@ func (c *Config) HasGithubIntegration() bool {
 	return c.GithubIntegrationEnabled &&
 		(c.GithubToken != "" || c.hasRepoTokens()) &&
 		c.GithubIntegrationLogin != ""
-}
-
-// GithubServiceNowFirst reports whether a service request raised from an
-// issue is created in ServiceNow first: under dual-write, with
-// GITHUB_SR_SERVICENOW_FIRST=true.
-func (c *Config) GithubServiceNowFirst() bool {
-	return c.DataSource == DataSourcePostgresServiceNowDualWrite && c.GithubSRServiceNowFirst
 }
 
 // hasRepoTokens reports whether GITHUB_REPO_TOKENS names at least one token.

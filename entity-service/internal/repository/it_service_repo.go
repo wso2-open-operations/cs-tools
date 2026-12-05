@@ -64,7 +64,7 @@ var itServiceBusinessCriticalityFromEnum = map[string]domain.BusinessCriticality
 // for product.category -> domain.Product.Class, for the same reason: no
 // column named "class" exists, and category is the closest real analogue.
 // ServiceClassification (business_service/technology_management_service/
-// application_service on the ServiceNow data source) has no corresponding
+// application_service in ServiceNow) has no corresponding
 // column anywhere on service -- category/subcategory are free text, not
 // drawn from that three-value set -- so it is always left nil rather than
 // guessed at from category's contents.

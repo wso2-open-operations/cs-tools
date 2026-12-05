@@ -18,11 +18,9 @@ package service
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/middleware"
 )
 
 // reportRequiredMessage is what a security report creator sees without a file.
@@ -50,22 +48,4 @@ func validateReportDrafts(ctx context.Context, linker any, req domain.CreateCase
 		return email, &apierror.ValidationError{Msg: "attachments cannot be added when creating a record on this deployment"}
 	}
 	return email, l.ValidateReportDrafts(ctx, req.ProjectID, email, req.AttachmentIDs)
-}
-
-// linkReportDrafts links the validated files to the record just created. The record
-// exists by now, so a failure cannot undo it: it is logged at ERROR with the ids, for
-// someone to link by hand before the draft cleanup removes the files.
-func linkReportDrafts(ctx context.Context, linker any, workItemID string, req domain.CreateCaseRequest, email string) {
-	if len(req.AttachmentIDs) == 0 || workItemID == "" {
-		return
-	}
-	l, ok := linker.(ReportDraftLinker)
-	if !ok {
-		return
-	}
-	if err := l.LinkReportDrafts(ctx, workItemID, req.ProjectID, email, req.AttachmentIDs); err != nil {
-		slog.ErrorContext(ctx, "could not link the report files to the new record",
-			"workItemId", workItemID, "attachmentIds", req.AttachmentIDs,
-			"correlationId", middleware.CorrelationIDFromContext(ctx), "error", err)
-	}
 }

@@ -25,11 +25,8 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
 
-// ProjectCaseStatsHandler handles GET /projects/{id}/cases/stats -- one of
-// the two ProjectStatsService methods with a Postgres-backed implementation
-// as well as the ServiceNow one, so it is wired and registered independently
-// of ProjectStatsHandler (whose remaining stats routes stay ServiceNow-only),
-// exactly as ProjectMetadataHandler is.
+// ProjectCaseStatsHandler handles GET /projects/{id}/cases/stats. It is
+// registered separately from ProjectStatsHandler, like ProjectMetadataHandler.
 type ProjectCaseStatsHandler struct {
 	svc service.ProjectCaseStatsService
 }

@@ -22,8 +22,8 @@ import (
 
 func TestConsumptionStatusEnumMapping(t *testing.T) {
 	cases := []struct {
-		status  int
-		want    *string
+		status int
+		want   *string
 	}{
 		{status: 0, want: nil},
 		{status: 1, want: stringPtr("PENDING")},

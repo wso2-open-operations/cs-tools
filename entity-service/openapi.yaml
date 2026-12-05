@@ -4423,7 +4423,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Not available on the ServiceNow data source.
+          description: Not available.
           content:
             application/json:
               schema:
@@ -6752,7 +6752,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
-          description: Missing or invalid x-user-id-token header (ServiceNow data source only).
+          description: Missing or invalid x-user-id-token header.
           content:
             application/json:
               schema:
@@ -8879,7 +8879,7 @@ paths:
 
   /cases/{id}/github-issues:
     post:
-      summary: File a GitHub issue against a product's internal repo from a support case (ServiceNow data source only).
+      summary: File a GitHub issue against a product's internal repo from a support case.
       operationId: createCaseGithubIssue
       parameters:
         - name: id
@@ -10134,7 +10134,7 @@ paths:
 
   /configuration-items/search:
     post:
-      summary: Search CMDB configuration items (ServiceNow data source only).
+      summary: Search CMDB configuration items.
       operationId: searchConfigurationItems
       requestBody:
         required: true
@@ -15802,7 +15802,7 @@ paths:
 
   /service-offerings/search:
     post:
-      summary: Search service offerings (ServiceNow data source only).
+      summary: Search service offerings.
       operationId: searchServiceOfferings
       requestBody:
         required: true
@@ -15876,7 +15876,7 @@ paths:
 
   /products/vulnerabilities/search:
     post:
-      summary: Search product vulnerabilities (ServiceNow data source only).
+      summary: Search product vulnerabilities.
       operationId: searchProductVulnerabilities
       requestBody:
         required: true
@@ -15913,7 +15913,7 @@ paths:
 
   /products/vulnerabilities/{id}:
     get:
-      summary: Get a product vulnerability by ID (ServiceNow data source only).
+      summary: Get a product vulnerability by ID.
       operationId: getProductVulnerability
       parameters:
         - name: id
@@ -16000,94 +16000,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
           description: The caller is not a configured machine client.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "500":
-          description: Internal server error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /alerts/{id}:
-    get:
-      summary: Get an alert by ID.
-      operationId: getAlert
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Alert UUID.
-      responses:
-        "200":
-          description: The alert with the given ID.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AlertView'
-        "400":
-          description: Bad request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "401":
-          description: Unauthorized.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: Alert not found.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "500":
-          description: Internal server error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /smart-alerts/{id}:
-    get:
-      summary: Get a smart alert by ID.
-      operationId: getSmartAlert
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Smart alert UUID.
-      responses:
-        "200":
-          description: The smart alert with the given ID.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SmartAlertView'
-        "400":
-          description: Bad request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "401":
-          description: Unauthorized.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: Smart alert not found.
           content:
             application/json:
               schema:
@@ -16216,8 +16128,7 @@ paths:
   /change-requests/aggregate:
     post:
       summary: >-
-        Server-side aggregation of change requests by a single field
-        (ServiceNow data source only).
+        Server-side aggregation of change requests by a single field.
       operationId: aggregateChangeRequests
       requestBody:
         required: true
@@ -16247,7 +16158,7 @@ paths:
 
   /time-cards/search:
     post:
-      summary: Search time cards (ServiceNow data source only).
+      summary: Search time cards.
       operationId: searchTimeCards
       requestBody:
         required: true
@@ -16283,7 +16194,7 @@ paths:
 
   /time-cards:
     post:
-      summary: Create a time card in the submitted state (ServiceNow data source only).
+      summary: Create a time card in the submitted state.
       operationId: createTimeCard
       requestBody:
         required: true
@@ -16319,7 +16230,7 @@ paths:
 
   /time-cards/{id}:
     patch:
-      summary: Update an editable (submitted) time card (ServiceNow data source only).
+      summary: Update an editable (submitted) time card.
       operationId: updateTimeCard
       parameters:
         - name: id
@@ -16366,7 +16277,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     delete:
-      summary: Delete a time card (ServiceNow data source only).
+      summary: Delete a time card.
       description: >
         Only validates that id is a well-formed UUID; ServiceNow enforces
         that the caller is the card's own submitter and that it's still in
@@ -16415,7 +16326,7 @@ paths:
 
   /slas/{id}:
     get:
-      summary: Get a task SLA record by ID (ServiceNow data source only).
+      summary: Get a task SLA record by ID.
       operationId: getTaskSla
       parameters:
         - name: id
@@ -16458,7 +16369,7 @@ paths:
 
   /slas/search:
     post:
-      summary: Search task SLA records (ServiceNow data source only).
+      summary: Search task SLA records.
       operationId: searchTaskSlas
       requestBody:
         required: true
@@ -16494,7 +16405,7 @@ paths:
 
   /cases/{id}/tasks/search:
     post:
-      summary: List tasks for a case (ServiceNow data source only).
+      summary: List tasks for a case.
       operationId: searchCaseTasks
       parameters:
         - name: id
@@ -16541,7 +16452,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Tasks are only supported for the ServiceNow data source.
+          description: Tasks are not supported.
           content:
             application/json:
               schema:
@@ -16549,7 +16460,7 @@ paths:
 
   /cases/{id}/tasks:
     post:
-      summary: Create a task on a case (ServiceNow data source only).
+      summary: Create a task on a case.
       operationId: createCaseTask
       parameters:
         - name: id
@@ -16606,7 +16517,7 @@ paths:
     post:
       summary: Search tasks with optional filters, sort, and pagination.
       description: >
-        Returns a paginated list of tasks (ServiceNow data source only). Each task carries
+        Returns a paginated list of tasks. Each task carries
         its state, due date, and assigned user. Tasks are inherently case-related; this
         endpoint provides independent search and filtering capabilities.
       operationId: searchTasks
@@ -16636,7 +16547,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Tasks are only supported for the ServiceNow data source.
+          description: Tasks are not supported.
           content:
             application/json:
               schema:
@@ -16644,7 +16555,7 @@ paths:
 
   /tasks/{id}:
     get:
-      summary: Get a task by ID (ServiceNow data source only).
+      summary: Get a task by ID.
       operationId: getTask
       parameters:
         - name: id
@@ -16685,13 +16596,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Tasks are only supported for the ServiceNow data source.
+          description: Tasks are not supported.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
-      summary: Update a task (ServiceNow data source only).
+      summary: Update a task.
       description: >
         Updates exactly one of state, assignedToEmail, or dueDate.
       operationId: updateTask
@@ -16748,7 +16659,7 @@ paths:
 
   /comments/search:
     post:
-      summary: Search comments by reference entity (ServiceNow data source only).
+      summary: Search comments by reference entity.
       operationId: searchComments
       requestBody:
         required: true
@@ -16784,7 +16695,7 @@ paths:
 
   /incidents/{id}:
     get:
-      summary: Get an incident by ID (ServiceNow data source only).
+      summary: Get an incident by ID.
       operationId: getIncident
       parameters:
         - name: id
@@ -17116,7 +17027,7 @@ paths:
 
   /incidents/search:
     post:
-      summary: Search incidents (ServiceNow data source only).
+      summary: Search incidents.
       operationId: searchIncidents
       requestBody:
         required: false
@@ -17184,7 +17095,7 @@ paths:
 
   /outages:
     post:
-      summary: Create a new outage (ServiceNow data source only).
+      summary: Create a new outage.
       operationId: createOutage
       requestBody:
         required: true
@@ -17232,7 +17143,7 @@ paths:
 
   /outages/search:
     post:
-      summary: Search outages (ServiceNow data source only).
+      summary: Search outages.
       operationId: searchOutages
       requestBody:
         required: false
@@ -17270,8 +17181,7 @@ paths:
     get:
       summary: >-
         Live choice lists (types, statuses, communication channels, and
-        monitored status-page clouds) for rendering an outage create/edit form
-        (ServiceNow data source only).
+        monitored status-page clouds) for rendering an outage create/edit form.
       operationId: getOutageMetadata
       responses:
         "200":
@@ -17295,7 +17205,7 @@ paths:
 
   /outages/{id}:
     get:
-      summary: Get the full detail of a single outage by id (ServiceNow data source only).
+      summary: Get the full detail of a single outage by id.
       operationId: getOutage
       parameters:
         - name: id
@@ -17331,7 +17241,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
       summary: >-
-        Partially update an outage (ServiceNow data source only). Closing an
+        Partially update an outage. Closing an
         outage is done by setting `end`; there is no separate state field or
         close verb. Passing `end: null` reopens the outage.
       operationId: patchOutage
@@ -17694,7 +17604,7 @@ paths:
 
   /outages/{id}/communications/search:
     post:
-      summary: Search an outage's communication journal entries (ServiceNow data source only).
+      summary: Search an outage's communication journal entries.
       operationId: searchOutageCommunications
       parameters:
         - name: id
@@ -17785,7 +17695,7 @@ paths:
 
   /problems/search:
     post:
-      summary: Search problems (ServiceNow data source only).
+      summary: Search problems.
       operationId: searchProblems
       requestBody:
         required: false
@@ -17853,7 +17763,7 @@ paths:
 
   /problems/{id}:
     get:
-      summary: Get a single problem by ID (ServiceNow data source only).
+      summary: Get a single problem by ID.
       operationId: getProblem
       parameters:
         - name: id
@@ -17951,7 +17861,7 @@ paths:
 
   /incident-tasks/search:
     post:
-      summary: Search incident tasks (ServiceNow data source only). Search and get only -- no create/update.
+      summary: Search incident tasks. Search and get only -- no create/update.
       operationId: searchIncidentTasks
       requestBody:
         required: false
@@ -17988,8 +17898,7 @@ paths:
   /incident-tasks/aggregate:
     post:
       summary: >-
-        Server-side aggregation of incident tasks by a single field
-        (ServiceNow data source only).
+        Server-side aggregation of incident tasks by a single field.
       operationId: aggregateIncidentTasks
       requestBody:
         required: true
@@ -18017,7 +17926,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Incident tasks are only supported for the ServiceNow data source.
+          description: Incident tasks are not supported.
           content:
             application/json:
               schema:
@@ -18025,7 +17934,7 @@ paths:
 
   /incident-tasks/{id}:
     get:
-      summary: Get a single incident task by ID (ServiceNow data source only).
+      summary: Get a single incident task by ID.
       operationId: getIncidentTask
       parameters:
         - name: id
@@ -18114,7 +18023,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Not available on the ServiceNow data source.
+          description: Not available.
           content:
             application/json:
               schema:
@@ -18122,7 +18031,7 @@ paths:
 
   /conversations/search:
     post:
-      summary: Search conversations (ServiceNow data source only).
+      summary: Search conversations.
       operationId: searchConversations
       requestBody:
         required: false
@@ -18263,7 +18172,7 @@ paths:
 
   /products/vulnerabilities/meta:
     get:
-      summary: Get reference metadata for product vulnerabilities (ServiceNow data source only).
+      summary: Get reference metadata for product vulnerabilities.
       description: >
         Distinct from GET /products/vulnerabilities/{id} — "meta" is a literal path segment
         here, not a vulnerability ID. Returns the severity choices plus the distinct product
@@ -18297,7 +18206,7 @@ paths:
 
   /conversations/{id}:
     get:
-      summary: Get a single conversation by ID (ServiceNow data source only).
+      summary: Get a single conversation by ID.
       operationId: getConversation
       parameters:
         - name: id
@@ -18339,13 +18248,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Conversations are only supported for the ServiceNow data source.
+          description: Conversations are not supported.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
-      summary: Update a conversation's state (ServiceNow data source only).
+      summary: Update a conversation's state.
       operationId: updateConversation
       parameters:
         - name: id
@@ -18375,7 +18284,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
-          description: Missing or invalid x-user-id-token header (ServiceNow data source only).
+          description: Missing or invalid x-user-id-token header.
           content:
             application/json:
               schema:
@@ -18393,7 +18302,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Conversations are only supported for the ServiceNow data source.
+          description: Conversations are not supported.
           content:
             application/json:
               schema:
@@ -19554,7 +19463,7 @@ paths:
 
   /cases/time-cards/search:
     post:
-      summary: Search time cards rolled up by case (ServiceNow data source only).
+      summary: Search time cards rolled up by case.
       description: >
         Same request shape as POST /time-cards/search, but results are grouped by case
         with per-case billable/non-billable totals instead of returned as flat rows.
@@ -19591,7 +19500,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Case time cards are only supported for the ServiceNow data source.
+          description: Case time cards are not supported.
           content:
             application/json:
               schema:
@@ -20324,7 +20233,7 @@ paths:
 
   /instances/search:
     post:
-      summary: Search instances (ServiceNow data source only).
+      summary: Search instances.
       description: >
         projectIds, deploymentIds, and deployedProductIds in filters are mutually exclusive —
         at most one may be non-empty.
@@ -20361,7 +20270,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Instances are only supported for the ServiceNow data source.
+          description: Instances are not supported.
           content:
             application/json:
               schema:
@@ -20369,7 +20278,7 @@ paths:
 
   /instances/metrics/search:
     post:
-      summary: Fetch per-instance metric time series over a date range (ServiceNow data source only).
+      summary: Fetch per-instance metric time series over a date range.
       description: >
         filters.startDate/endDate are required. projectIds, deploymentIds, and
         deployedProductIds are mutually exclusive — at most one may be non-empty.
@@ -20406,7 +20315,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Instances are only supported for the ServiceNow data source.
+          description: Instances are not supported.
           content:
             application/json:
               schema:
@@ -20414,7 +20323,7 @@ paths:
 
   /instances/usages/search:
     post:
-      summary: Fetch per-instance usage time series over a date range (ServiceNow data source only).
+      summary: Fetch per-instance usage time series over a date range.
       description: >
         Same filter rules as POST /instances/metrics/search.
       operationId: searchInstanceUsage
@@ -20450,7 +20359,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Instances are only supported for the ServiceNow data source.
+          description: Instances are not supported.
           content:
             application/json:
               schema:
@@ -20458,7 +20367,7 @@ paths:
 
   /instances/metrics/stats/search:
     post:
-      summary: Fetch aggregated instance metric statistics over a date range (ServiceNow data source only).
+      summary: Fetch aggregated instance metric statistics over a date range.
       description: >
         Same filter rules as POST /instances/metrics/search, plus an optional dataSource filter
         (1 = API Call, 2 = File Upload).
@@ -20495,7 +20404,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Instances are only supported for the ServiceNow data source.
+          description: Instances are not supported.
           content:
             application/json:
               schema:
@@ -20503,7 +20412,7 @@ paths:
 
   /instances/usages/stats/search:
     post:
-      summary: Fetch aggregated instance usage statistics over a date range (ServiceNow data source only).
+      summary: Fetch aggregated instance usage statistics over a date range.
       description: >
         Same filter rules as POST /instances/metrics/stats/search.
       operationId: searchInstanceUsageStats
@@ -20539,7 +20448,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: Instances are only supported for the ServiceNow data source.
+          description: Instances are not supported.
           content:
             application/json:
               schema:
@@ -36628,110 +36537,6 @@ components:
             priority:
               type: string
               description: Derived from impact x urgency (CRITICAL, HIGH, MODERATE, LOW, PLANNING).
-
-    AlertView:
-      type: object
-      properties:
-        id:
-          type: string
-          nullable: true
-        number:
-          type: string
-          nullable: true
-        environment:
-          type: string
-          nullable: true
-        metricName:
-          type: string
-          nullable: true
-        source:
-          type: string
-          nullable: true
-        category:
-          type: string
-          nullable: true
-        severity:
-          type: string
-          nullable: true
-        description:
-          type: string
-          nullable: true
-          description: Opaque, free-form text.
-        incidentId:
-          type: string
-          nullable: true
-          description: ID of the linked incident, if any.
-        serviceId:
-          type: string
-          nullable: true
-          description: ID of the linked service, if any.
-        createdOn:
-          type: string
-
-    SmartAlertView:
-      type: object
-      properties:
-        id:
-          type: string
-          nullable: true
-        alertId:
-          type: string
-          nullable: true
-          description: ID of the linked alert, if any.
-        sourceAlertId:
-          type: string
-          nullable: true
-          description: Opaque identifier assigned by the originating alert source.
-        alertStatus:
-          type: string
-          nullable: true
-        windowStatus:
-          type: string
-          nullable: true
-        severity:
-          type: string
-          nullable: true
-        urgency:
-          type: string
-          nullable: true
-        impact:
-          type: string
-          nullable: true
-        category:
-          type: string
-          nullable: true
-        source:
-          type: string
-          nullable: true
-        environment:
-          type: string
-          nullable: true
-        resourceName:
-          type: string
-          nullable: true
-        shortDescription:
-          type: string
-          nullable: true
-        details:
-          type: string
-          nullable: true
-          description: Opaque, free-form text.
-        monitorUrl:
-          type: string
-          nullable: true
-        firedAt:
-          type: string
-          nullable: true
-        receivedAt:
-          type: string
-          nullable: true
-        fireCount:
-          type: integer
-          nullable: true
-        incidentId:
-          type: string
-          nullable: true
-          description: ID of the linked incident, if any.
 
     IncidentView:
       type: object

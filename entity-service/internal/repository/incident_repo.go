@@ -40,11 +40,10 @@ import (
 // IncidentView/SearchIncidentView render State/Priority/Category/Subcategory/
 // ContactType/ResolutionCode as plain, unvalidated strings (per those types'
 // own field comments), and the real enum column text is passed through --
-// except where a label differs from the value the API accepts and the
-// ServiceNow data source returns: state 'CANCELED', resolution code
-// 'SOLVED_WORK_AROUND'/'NOT_ACTIONABLE_ALERT' and contact type 'SITE_24_7'
-// are mapped back on read (incidentStateFromEnum and its siblings), so a
-// client sees the same values in both data sources. The SEARCH FILTER path
+// except where a label differs from the value the API accepts: state
+// 'CANCELED', resolution code 'SOLVED_WORK_AROUND'/'NOT_ACTIONABLE_ALERT' and
+// contact type 'SITE_24_7' are mapped back on read (incidentStateFromEnum and
+// its siblings), so a client sees the API's values. The SEARCH FILTER path
 // uses the strict domain enums (SearchIncidentsFilters.Priorities, the
 // generic Filters array's "state"), and three of them have real, easy-to-miss
 // mismatches against their Postgres enum's actual labels:
@@ -60,11 +59,6 @@ import (
 // The specialist handoff writes through ApplySpecialistHandoff, and
 // GetIncidentByID derives IncidentView.SpecialistHandoff from its work notes
 // and runbook task (specialistHandoffSummary).
-//
-// CreateIncidentFromServiceNow (below) is the exception, same as
-// CaseRepository.CreateCaseFromServiceNow: it backs
-// DATA_SOURCE=postgres-servicenow-dual-write's SN-first incident creation,
-// where identity comes from ServiceNow rather than being generated here.
 type IncidentRepository interface {
 	// SupportGroupOfService returns the service's name and support group
 	// (Found false when no service has the id, GroupID "" when it has no
@@ -94,8 +88,7 @@ type IncidentRepository interface {
 	// incident (comments + field changes), newest first.
 	SearchIncidentActivities(ctx context.Context, req domain.SearchIncidentActivitiesRequest) ([]domain.CaseActivity, int, error)
 	// CreateIncidentComment inserts a new comment row for the given incident
-	// -- WorkNotes/AdditionalComments side effect of UpdateIncident's
-	// DATA_SOURCE=postgres-servicenow-dual-write path (see
+	// -- WorkNotes/AdditionalComments side effect of UpdateIncident (see
 	// incidentService.UpdateIncident's own doc comment). Mirrors
 	// CaseRepository.CreateCaseComment's INSERT-with-existence-check shape,
 	// but scoped to the "incident" subtype table specifically rather than
@@ -127,45 +120,6 @@ type IncidentRepository interface {
 	// the 255-character columns are cut. No changes is a no-op. Callers treat a failure as
 	// best-effort: the update it describes has already committed.
 	RecordIncidentFieldChanges(ctx context.Context, incidentID string, changes []IncidentFieldChange, actorEmail string) error
-	// CreateIncidentFromServiceNow inserts a new incident row (both work_item
-	// and "incident"), for DATA_SOURCE=postgres-servicenow-dual-write's SN-first
-	// incident creation (see incidentService.createIncidentSNFirst's own doc
-	// comment). Unlike CaseRepository.CreateCaseFromServiceNow, no wso2ID
-	// parameter exists here: work_item.wso2_id is only required (by the
-	// work_item_wso2_id_required_by_type CHECK constraint, migration 0021)
-	// for CASE/SERVICE_REQUEST/ANNOUNCEMENT/ENGAGEMENT/
-	// SECURITY_REPORT_ANALYSIS -- INCIDENT is deliberately excluded from that
-	// list, and ServiceNow's own incident-create response
-	// (snCreateIncidentResponse) has no equivalent field to supply one from
-	// anyway. id/number/createdBy are exactly what ServiceNow already
-	// returned for the incident it just created. id must be a canonical UUID
-	// (sysidToUUID(sn sys_id), the same identity convention every
-	// DataSource=servicenow response already uses). Returns a
-	// ValidationError if id is not a valid UUID or if a row already exists
-	// for id/number (unique violation) -- the latter should not happen in
-	// practice since ServiceNow only just generated these, but is reported
-	// precisely rather than as an opaque infrastructure error if it ever
-	// does.
-	//
-	// Every field the plain CreateIncident writes is written here too, in the
-	// same transaction: the CSM database is the record of truth, so nothing
-	// the request carries is left for a later sync to fill in. That is the
-	// assignment group and assigned engineer, the subcategory
-	// (subcategoryValue: its incident_subcategory.value, ServiceNow's choice
-	// spelling, resolved under req.Category -- one of another category is a
-	// ValidationError), the configuration item (incident.cmdb_ci_id, migration
-	// 0185, deliberately not a foreign key), the watch list (ids or emails,
-	// resolveIncidentWatchers) and the work note / additional comment.
-	CreateIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, id, number, priority, createdBy string) (domain.CreateIncidentResponse, error)
-	// CheckIncidentFromServiceNow runs CreateIncidentFromServiceNow's insert
-	// under a placeholder id and number in a transaction that is always rolled
-	// back, and returns the error that insert would return (a ValidationError
-	// for a referenced id that does not exist, a subcategory of another
-	// category, an unknown watcher), or nil. The ServiceNow-first create calls
-	// it before ServiceNow creates anything: once ServiceNow has the incident,
-	// a refused Postgres insert leaves it there with no CSM row. Nothing is
-	// written; the rules are the insert's own, so the two cannot drift.
-	CheckIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, priority, createdBy string) error
 	// CreateIncident inserts a new incident row (both work_item and
 	// "incident") for the plain-Postgres data source (no ServiceNow at all)
 	// -- createIncidentPortalQuery's own doc comment has the full
@@ -1320,8 +1274,7 @@ func incidentContactTypeFromEnum(label *string) *string {
 
 // incidentStateFromEnum is incidentStateToEnum's (incident_service.go)
 // inverse, for reads: the enum's 'CANCELED' goes back out as "CANCELLED",
-// the value the API accepts and the ServiceNow data source returns. Every
-// other label is passed through unchanged.
+// the value the API accepts. Every other label is passed through unchanged.
 func incidentStateFromEnum(label *string) *string {
 	if label != nil && *label == "CANCELED" {
 		v := string(domain.IncidentStateCancelled)
@@ -2065,167 +2018,4 @@ func resolveIncidentWatchers(ctx context.Context, tx pgx.Tx, entries []string) (
 		}
 	}
 	return ids, nil
-}
-
-// createIncidentFromServiceNowQuery inserts both halves of an incident row
-// (work_item + incident, the same shared-primary-key pattern
-// createCaseFromServiceNowQuery documents) in one round trip via a CTE,
-// using caller-supplied identity (id/number/createdBy) rather than
-// generating any of it -- see CreateIncidentFromServiceNow's own doc comment
-// for why. It writes the same columns as createIncidentPortalQuery.
-// type is hardcoded to 'INCIDENT'::work_item_type_enum. incident.state is
-// left to its own column default ('NEW') -- reliably parsing ServiceNow's
-// raw create-response state label back into incident_state_enum would need
-// a label lookup this service doesn't have for incident (unlike case's
-// hardcoded 'OPEN', a freshly created ServiceNow incident's state is not
-// knowable as a single constant the way case's is), and the schema default
-// already matches the correct freshly-created value.
-//
-// Column/output order matches the trailing SELECT exactly.
-const createIncidentFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, subject, type, parent_id, assignment_group_id, assigned_to_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, 'INCIDENT'::work_item_type_enum, $5::uuid, $6::uuid, $21::uuid
-		)
-		RETURNING id, number, subject, created_on, updated_on, created_by
-	),
-	inserted_incident AS (
-		INSERT INTO incident (
-			id, caller_id, category, impact, urgency,
-			service_id, service_offering_id, contact_type,
-			change_request_id, caused_by_id, parent_incident_id, problem_id,
-			opened_on, correlation_id, environment, priority,
-			subcategory_id, cmdb_ci_id
-		)
-		VALUES (
-			$1, $7::uuid, $8::incident_category_enum, $9::incident_impact_enum, $10::incident_urgency_enum,
-			$11::uuid, $12::uuid, $13::incident_contact_type_enum,
-			$14::uuid, $15::uuid, $16::uuid, $17::uuid,
-			NOW(), $18, $19, $20::incident_priority_enum,
-			$22::uuid, $23::uuid
-		)
-		RETURNING id
-	)
-	SELECT iwi.id, iwi.number, iwi.subject, iwi.created_on, iwi.updated_on, iwi.created_by
-	FROM inserted_work_item iwi
-	JOIN inserted_incident ii ON ii.id = iwi.id`
-
-// CreateIncidentFromServiceNow implements IncidentRepository.
-func (r *incidentRepo) CreateIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, id, number, priority, createdBy string) (domain.CreateIncidentResponse, error) {
-	// WithSystemIdentity: this insert never sets a project_id on the new
-	// work_item row at all (incidents have no project concept -- see this
-	// file's own package doc comment), so work_item's INSERT policy
-	// (migration 0147) can only be satisfied by is_internal, not
-	// is_project_member(NULL). Same reasoning as CreateChangeRequestFromServiceNow/
-	// CreateCaseFromServiceNow's own identical stamps: this insert only ever
-	// runs after ServiceNow's own workflow already accepted the create.
-	ctx = WithSystemIdentity(ctx)
-	resp, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (domain.CreateIncidentResponse, error) {
-		return insertIncidentFromServiceNowTx(ctx, tx, req, subcategoryValue, id, number, priority, createdBy)
-	})
-	if err != nil {
-		return domain.CreateIncidentResponse{}, createIncidentFromServiceNowError(err, id)
-	}
-	return resp, nil
-}
-
-// errIncidentCheckRollback ends CheckIncidentFromServiceNow's transaction once
-// its insert has gone through, so that nothing it wrote is ever committed.
-var errIncidentCheckRollback = errors.New("incident check: roll back")
-
-// CheckIncidentFromServiceNow implements IncidentRepository.
-func (r *incidentRepo) CheckIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, priority, createdBy string) error {
-	ctx = WithSystemIdentity(ctx)
-	var placeholderID string
-	_, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (struct{}, error) {
-		// A fresh id and a number no incident can hold: the insert's own
-		// rules are checked, never a clash with a real row.
-		if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&placeholderID); err != nil {
-			return struct{}{}, fmt.Errorf("incident check: placeholder id: %w", err)
-		}
-		if _, err := insertIncidentFromServiceNowTx(ctx, tx, req, subcategoryValue, placeholderID, "CHECK-"+placeholderID, priority, createdBy); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, errIncidentCheckRollback
-	})
-	if errors.Is(err, errIncidentCheckRollback) {
-		return nil
-	}
-	return createIncidentFromServiceNowError(err, placeholderID)
-}
-
-// insertIncidentFromServiceNowTx is CreateIncidentFromServiceNow's insert: the
-// row (createIncidentFromServiceNowQuery), its watchers and its journal.
-func insertIncidentFromServiceNowTx(ctx context.Context, tx pgx.Tx, req domain.CreateIncidentRequest, subcategoryValue *string, id, number, priority, createdBy string) (domain.CreateIncidentResponse, error) {
-	var contactType *string
-	if req.ContactType != nil {
-		v := incidentContactTypeToEnum(*req.ContactType)
-		contactType = &v
-	}
-	subcategoryID, err := incidentSubcategoryIDTx(ctx, tx, req, subcategoryValue)
-	if err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-	watcherIDs, err := resolveIncidentWatchers(ctx, tx, req.WatchList)
-	if err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-
-	var (
-		outID, outNumber, outSubject, outCreatedBy string
-		outCreatedOn, outUpdatedOn                 time.Time
-	)
-	if err := tx.QueryRow(ctx, createIncidentFromServiceNowQuery,
-		id, createdBy,
-		number, req.Subject, req.ParentID, req.AssignmentGroupID,
-		req.CallerID, string(req.Category), string(req.Impact), string(req.Urgency),
-		req.ServiceID, req.ServiceOfferingID, contactType,
-		req.ChangeRequestID, req.CausedByID, req.ParentIncidentID, req.ProblemID,
-		req.CorrelationID, req.Environment, priority,
-		req.AssignedEngineerID, subcategoryID, req.ConfigurationItemID,
-	).Scan(&outID, &outNumber, &outSubject, &outCreatedOn, &outUpdatedOn, &outCreatedBy); err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-	if err := insertIncidentWatcherRowsTx(ctx, tx, outID, watcherIDs); err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-	// The work note and additional comment sent with the create are stored with the record, as CreateIncident does.
-	if err := insertIncidentNotesTx(ctx, tx, outID, req.WorkNotes, req.AdditionalComments, createdBy); err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-
-	resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-	resp.Incident.ID = outID
-	resp.Incident.Number = outNumber
-	resp.Incident.CreatedOn = outCreatedOn.UTC().Format(time.RFC3339)
-	resp.Incident.CreatedBy = outCreatedBy
-	resp.Incident.Priority = priority
-	return resp, nil
-}
-
-// createIncidentFromServiceNowError maps a failed CreateIncidentFromServiceNow
-// insert (or its check) to the error the caller sees.
-func createIncidentFromServiceNowError(err error, id string) error {
-	var ve *apierror.ValidationError
-	if errors.As(err, &ve) {
-		return err
-	}
-	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505": // unique_violation on id/number -- see this method's own doc comment for why this "shouldn't" happen
-			return &apierror.ConflictError{Msg: "an incident already exists for this ServiceNow id/number: " + pgErr.Detail}
-		case "22P02": // invalid_text_representation -- id (or another uuid-typed field) was not a valid UUID
-			return &apierror.ValidationError{Msg: "id is not a valid UUID: " + id}
-		case "23503": // foreign_key_violation -- one of the referenced IDs does not exist
-			return &apierror.ValidationError{Msg: "one or more referenced IDs do not exist: " + pgErr.Detail}
-		case "P0001": // raise_exception from integrity triggers
-			return &apierror.ValidationError{Msg: pgErr.Message}
-		}
-	}
-	return fmt.Errorf("create incident from servicenow: %w", err)
 }

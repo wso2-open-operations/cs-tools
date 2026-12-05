@@ -43,7 +43,6 @@ type RunbookRepository interface {
 	// Import applies every entry in one transaction: an entry replaces the runbook that holds its first listed alert, or is
 	// created; its alerts leave any other runbook, and a runbook left without alerts is removed and listed in the response.
 	Import(ctx context.Context, actor string, reqs []domain.SaveRunbookRequest) (domain.ImportRunbooksResponse, error)
-
 }
 
 type runbookRepo struct {

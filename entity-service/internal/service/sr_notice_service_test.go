@@ -237,13 +237,6 @@ type recordingSRNotifier struct {
 	comments []domain.CommentType
 }
 
-// OnCreatedMirrored records the call and hands mirror the acknowledgement,
-// as SRNoticeService does once it has written it.
-func (r *recordingSRNotifier) OnCreatedMirrored(ctx context.Context, caseID string, mirror srAckMirror) {
-	r.mirrored = append(r.mirrored, caseID)
-	mirror(ctx, srAcknowledgement)
-}
-
 func (r *recordingSRNotifier) OnCreated(_ context.Context, caseID string) {
 	r.created = append(r.created, caseID)
 }
@@ -277,14 +270,5 @@ func TestCaseService_CreateCaseComment_NotifiesSRWithoutRecipients(t *testing.T)
 	}
 	if len(rec.comments) != 1 || rec.comments[0] != domain.CommentTypeComment {
 		t.Errorf("OnComment calls = %v, want one for the comment", rec.comments)
-	}
-}
-
-// TestWithSRNotices_IgnoresOtherCaseServices: the ServiceNow-backed case
-// service has no Postgres SR to automate.
-func TestWithSRNotices_IgnoresOtherCaseServices(t *testing.T) {
-	sn := &snCaseService{}
-	if got := WithSRNotices(sn, NewSRNoticeService(&fakeSRNoticeRepo{}, nil, nil)); got != CaseService(sn) {
-		t.Errorf("WithSRNotices changed a non-Postgres case service")
 	}
 }

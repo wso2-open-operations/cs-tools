@@ -86,54 +86,6 @@ func (f *crFlow) syncFlags(id string) (approval, review bool) {
 	return approval, review
 }
 
-// A create of an Emergency change with either box ticked is a 400 on every create path, and
-// nothing is written. Normal and Standard keep their boxes; an Emergency change with neither (or
-// both explicitly off) is created.
-func TestChangeRequestEmergencyIntegration_CreateRefusesTheBoxes(t *testing.T) {
-	f := newCustomerGroupFlow(t)
-	emergency := domain.ChangeRequestTypeEmergency
-	g := crFlowGroupID
-	yes, no := boolp(true), boolp(false)
-	create := func(typ domain.ChangeRequestType, approval, review *bool) error {
-		_, err := f.repo.CreateChangeRequest(f.sys, domain.CreateChangeRequestRequest{
-			Subject: crFlowSubject, Type: &typ, GroupID: &g, ProjectID: sp(crScopeProjectA), CustomerApprovalRequired: approval, CustomerReviewRequired: review,
-		}, crFlowEmail(crFlowCreatorID))
-		return err
-	}
-	for _, tc := range []struct {
-		name             string
-		approval, review *bool
-		fields           []string
-	}{
-		{"approval", yes, nil, []string{"customerApprovalRequired"}},
-		{"review", nil, yes, []string{"customerReviewRequired"}},
-		{"approval, review off", yes, no, []string{"customerApprovalRequired"}},
-		{"both", yes, yes, []string{"customerApprovalRequired", "customerReviewRequired"}},
-	} {
-		before := f.workItemCount()
-		f.wantEmergencyRefusal("plain create, "+tc.name, create(emergency, tc.approval, tc.review), tc.fields...)
-		// The create that calls the previous system first runs the same check before it writes anything.
-		_, err := f.repo.CreateChangeRequestFromServiceNow(f.sys, domain.CreateChangeRequestRequest{
-			Subject: crFlowSubject, Type: &emergency, GroupID: &g, CustomerApprovalRequired: tc.approval, CustomerReviewRequired: tc.review,
-		}, "3ccccccc-0000-0000-0000-00000000e001", "CHG-EMERGENCY-RULE-1", crFlowEmail(crFlowCreatorID))
-		f.wantEmergencyRefusal("previous-system-first create, "+tc.name, err, tc.fields...)
-		if after := f.workItemCount(); after != before {
-			t.Fatalf("%s: a refused create left %d change request(s) behind", tc.name, after-before)
-		}
-	}
-	if err := create(emergency, nil, nil); err != nil {
-		t.Fatalf("an Emergency change with no box: %v", err)
-	}
-	if err := create(emergency, no, no); err != nil {
-		t.Fatalf("an Emergency change with both boxes explicitly off: %v", err)
-	}
-	for _, typ := range []domain.ChangeRequestType{domain.ChangeRequestTypeNormal, domain.ChangeRequestTypeStandard} {
-		if err := create(typ, yes, yes); err != nil {
-			t.Fatalf("a %s change with both boxes: %v", typ, err)
-		}
-	}
-}
-
 // On a stored Emergency change a PATCH cannot turn a box on, in any state and with or without a
 // Customer Project, and nothing of the request is written. A write of the value a box already
 // holds is the no-op it is everywhere in the lock, and the rest of the request goes through.

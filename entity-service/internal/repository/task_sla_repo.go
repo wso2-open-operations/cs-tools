@@ -221,9 +221,7 @@ func formatDurationSeconds(totalSeconds float64) string {
 }
 
 // taskSlaStageDisplay renders sla_stage_enum's SNAKE_UPPER_CASE labels
-// (e.g. "IN_PROGRESS") as space-separated title case ("In Progress"),
-// matching the ServiceNow-backed implementation's own display convention
-// (view.Stage = t.Stage.Label, a human-readable SN label).
+// (e.g. "IN_PROGRESS") as space-separated title case ("In Progress").
 func taskSlaStageDisplay(raw string) *string {
 	words := strings.Split(strings.ToLower(raw), "_")
 	for i, w := range words {
