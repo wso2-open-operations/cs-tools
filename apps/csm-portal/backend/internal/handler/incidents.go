@@ -23,6 +23,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
@@ -631,6 +632,15 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// A caller without full PermWrite (product_team) reached this route through
+	// PermAssignIncident's wider floor: it may only assign the incident to
+	// itself, and not on a restricted project type.
+	if !(h.access != nil && h.access.Permits(PermWrite, user.Roles)) {
+		if !h.authorizeAssignToSelf(w, r, user, id, body) {
+			return
+		}
+	}
+
 	// Validate the state transition and (for a close) ownership before
 	// forwarding to the entity service — mirrors PatchCase's own shape in
 	// cases.go. One fetch of the current incident serves both checks.
@@ -689,6 +699,54 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 	}
 
 	writeJSON(w, http.StatusOK, result)
+}
+
+// isAssignToSelfBody reports whether body is exactly {assignedEngineerId: selfID}
+// and nothing else. Keys are matched case-insensitively (the upstream decoder
+// does), and any second key -- including a second spelling of the same one --
+// fails the check.
+func isAssignToSelfBody(body []byte, selfID string) bool {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil || len(fields) != 1 {
+		return false
+	}
+	for key, raw := range fields {
+		if !strings.EqualFold(key, "assignedEngineerId") {
+			return false
+		}
+		var id string
+		if err := json.Unmarshal(raw, &id); err != nil || id == "" {
+			return false
+		}
+		return id == selfID
+	}
+	return false
+}
+
+// authorizeAssignToSelf is the PatchIncident check for a caller without full
+// PermWrite. It writes the refusal and returns false unless the body is "assign
+// to me" for the caller's own platform user and the incident's project type is
+// not restricted.
+func (h *IncidentHandler) authorizeAssignToSelf(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, id string, body []byte) bool {
+	ensureUserProvisioned(r.Context(), h.entity, user)
+	selfID := resolveCurrentUserID(r.Context(), h.entity, user)
+	if selfID == "" || !isAssignToSelfBody(body, selfID) {
+		writeError(w, http.StatusForbidden, "You can only assign an incident to yourself.")
+		return false
+	}
+	if len(h.restrictedProjectTypes) > 0 {
+		incidentBody, err := h.entity.GetIncident(r.Context(), id)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "entity GetIncident failed during assign guard", "userID", user.UserID, "incidentID", id, "err", err)
+			mapUpstreamErrorGeneric(w, err, "Failed to update incident.")
+			return false
+		}
+		if incidentTargetsRestrictedProject(incidentBody, h.restrictedProjectTypes) {
+			writeError(w, http.StatusForbidden, "incident changes on this project are restricted")
+			return false
+		}
+	}
+	return true
 }
 
 // incidentTargetsRestrictedProject reports whether the raw GetIncident

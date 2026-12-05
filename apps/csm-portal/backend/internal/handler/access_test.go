@@ -76,7 +76,7 @@ func TestAccessGuard_PermissionMatrix(t *testing.T) {
 	// PermAdmin and PermApproveTimeCard are deliberately excluded and tested
 	// separately below -- approving a time card is a dedicated responsibility
 	// cs_engineer does not share, the same way PermAdmin isn't.
-	csEngineerPerms := []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermViewSecurityCenter, PermUsePlg, PermViewCustomerHealth, PermViewTimeCardTotals, PermViewIncidents, PermCreateIncidentComment}
+	csEngineerPerms := []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermViewSecurityCenter, PermUsePlg, PermViewCustomerHealth, PermViewTimeCardTotals, PermViewIncidents, PermCreateIncidentComment, PermAssignIncident, PermUploadAttachment}
 	all := append(append([]Permission{}, csEngineerPerms...), PermAdmin, PermApproveTimeCard, PermManagePlaybooks, PermCreateAnnouncement)
 	tests := []struct {
 		name  string
@@ -95,7 +95,7 @@ func TestAccessGuard_PermissionMatrix(t *testing.T) {
 		{"dashboard designer can view only", []string{"test-dashboard-designer"}, []Permission{PermView}},
 		{"sales solutions role alone grants none of these -- it holds PermViewSharedEntity/PermViewerAccess instead, tested separately", []string{"test-sales-solutions"}, nil},
 		{"security team can view, view operations, and view security center -- but no write/escalate/approve permission of any kind", []string{"test-security-team"}, []Permission{PermView, PermViewOperations, PermViewSecurityCenter, PermViewIncidents}},
-		{"incident commenter can view incidents and comment on them -- nothing else, not even plain PermView or the wider PermViewOperations/PermWrite", []string{"test-product-team"}, []Permission{PermViewIncidents, PermCreateIncidentComment}},
+		{"incident commenter can view incidents and comment on them -- nothing else, not even plain PermView or the wider PermViewOperations/PermWrite", []string{"test-product-team"}, []Permission{PermViewIncidents, PermCreateIncidentComment, PermAssignIncident, PermUploadAttachment}},
 		{"roles combine", []string{"test-viewer", "test-escalator", "test-attachment-downloader"}, []Permission{PermView, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermViewCustomerHealth}},
 		{"unrelated roles grant nothing", []string{"wso2-everyone", "admin", "agent", "customer"}, nil},
 		{"no roles", nil, nil},

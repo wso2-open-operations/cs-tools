@@ -360,8 +360,8 @@ func TestPatchIncidentWatchDelta(t *testing.T) {
 				return []byte(`{"message":"Incident updated successfully"}`), nil
 			},
 		}
-		h := NewIncidentHandler(client)
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(reqBody)))
+		h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(reqBody)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -377,7 +377,7 @@ func TestPatchIncidentWatchDelta(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := NewIncidentHandler(&mockEntityIncidentClient{})
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(body)))
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(body)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -402,7 +402,7 @@ func TestPatchIncident(t *testing.T) {
 
 	t.Run("rejects empty incident ID", func(t *testing.T) {
 		h := NewIncidentHandler(&mockEntityIncidentClient{})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/", strings.NewReader(`{"subject":"Updated"}`)))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/", strings.NewReader(`{"subject":"Updated"}`)))
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
 		assertStatus(t, w, http.StatusBadRequest)
@@ -412,7 +412,7 @@ func TestPatchIncident(t *testing.T) {
 
 	t.Run("rejects non-UUID incident ID", func(t *testing.T) {
 		h := NewIncidentHandler(&mockEntityIncidentClient{})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/inc-42", strings.NewReader(`{"subject":"Updated"}`)))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/inc-42", strings.NewReader(`{"subject":"Updated"}`)))
 		r.SetPathValue("id", "inc-42")
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -423,7 +423,7 @@ func TestPatchIncident(t *testing.T) {
 
 	t.Run("rejects body exceeding 1 MiB", func(t *testing.T) {
 		h := NewIncidentHandler(&mockEntityIncidentClient{})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(strings.Repeat("x", maxRequestBodyBytes+1))))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(strings.Repeat("x", maxRequestBodyBytes+1))))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -434,7 +434,7 @@ func TestPatchIncident(t *testing.T) {
 
 	t.Run("rejects invalid JSON body", func(t *testing.T) {
 		h := NewIncidentHandler(&mockEntityIncidentClient{})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`not-json`)))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`not-json`)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -445,7 +445,7 @@ func TestPatchIncident(t *testing.T) {
 
 	t.Run("rejects empty JSON object", func(t *testing.T) {
 		h := NewIncidentHandler(&mockEntityIncidentClient{})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{}`)))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{}`)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -456,7 +456,7 @@ func TestPatchIncident(t *testing.T) {
 
 	t.Run("rejects unknown state enum value", func(t *testing.T) {
 		h := NewIncidentHandler(&mockEntityIncidentClient{})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"DONE"}`)))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"DONE"}`)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -467,7 +467,7 @@ func TestPatchIncident(t *testing.T) {
 
 	t.Run("rejects non-UUID assignedEngineerId", func(t *testing.T) {
 		h := NewIncidentHandler(&mockEntityIncidentClient{})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"assignedEngineerId":"not-a-uuid"}`)))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"assignedEngineerId":"not-a-uuid"}`)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -481,8 +481,8 @@ func TestPatchIncident(t *testing.T) {
 			patchIncidentFn: func(_ context.Context, _ string, _ []byte) ([]byte, error) {
 				return []byte(`{"message":"incident updated","incident":{"id":"` + incidentID + `"}}`), nil
 			},
-		})
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"parentIncidentId":null}`)))
+		}).WithAccessGuard(viewerAccessGuard)
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"parentIncidentId":null}`)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -505,8 +505,8 @@ func TestPatchIncident(t *testing.T) {
 				return []byte(`{"message":"incident updated","incident":{"id":"` + incidentID + `","state":"RESOLVED"}}`), nil
 			},
 		}
-		h := NewIncidentHandler(client)
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(reqPayload)))
+		h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(reqPayload)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -534,8 +534,8 @@ func TestPatchIncident(t *testing.T) {
 						return nil, tc.err
 					},
 				}
-				h := NewIncidentHandler(client)
-				r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"subject":"Updated"}`)))
+				h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+				r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"subject":"Updated"}`)))
 				r.SetPathValue("id", incidentID)
 				w := httptest.NewRecorder()
 				h.PatchIncident(w, r)
@@ -557,8 +557,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"id":"` + incidentID + `","state":"NEW"}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -575,8 +575,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"message":"incident updated","incident":{"id":"` + incidentID + `"}}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"IN_PROGRESS"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"IN_PROGRESS"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -592,8 +592,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"message":"incident updated","incident":{"id":"` + incidentID + `"}}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"IN_PROGRESS"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"IN_PROGRESS"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -606,8 +606,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"id":"` + incidentID + `","state":"CANCELLED"}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"IN_PROGRESS"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"IN_PROGRESS"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -626,8 +626,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"message":"incident updated","incident":{"id":"` + incidentID + `"}}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"subject":"Updated"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"subject":"Updated"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -651,8 +651,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"message":"incident updated","incident":{"id":"` + incidentID + `"}}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -665,8 +665,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"id":"` + incidentID + `","state":"RESOLVED","assignedTo":{"id":"someone-else"}}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -680,8 +680,8 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"id":"` + incidentID + `","state":"RESOLVED"}`), nil
 				},
 			}
-			h := NewIncidentHandler(client)
-			r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+			r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`)))
 			r.SetPathValue("id", incidentID)
 			w := httptest.NewRecorder()
 			h.PatchIncident(w, r)
@@ -698,7 +698,7 @@ func TestPatchIncident(t *testing.T) {
 					return []byte(`{"message":"incident updated","incident":{"id":"` + incidentID + `"}}`), nil
 				},
 			}
-			h := NewIncidentHandler(client).WithAccessGuard(NewAccessGuard(testAccessConfig()))
+			h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard).WithAccessGuard(NewAccessGuard(testAccessConfig()))
 			r := httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(`{"state":"CLOSED"}`))
 			r = r.WithContext(middleware.WithUserInfo(r.Context(), &middleware.UserInfo{Email: "admin@example.com", UserID: "admin-1", Roles: []string{"test-admin"}}))
 			r.SetPathValue("id", incidentID)
@@ -1272,7 +1272,7 @@ func TestIncidentLifecycle_WithoutSubcategory(t *testing.T) {
 			return []byte(`{"message":"Incident updated successfully.","incident":{"id":"` + incidentID + `"}}`), nil
 		},
 	}
-	h := NewIncidentHandler(client)
+	h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
 
 	w := httptest.NewRecorder()
 	h.CreateIncident(w, withUser(httptest.NewRequest(http.MethodPost, "/incidents", strings.NewReader(createPayload))))
@@ -1284,7 +1284,7 @@ func TestIncidentLifecycle_WithoutSubcategory(t *testing.T) {
 		{"close", `{"state":"CLOSED","resolutionCode":"SOLVED_PERMANENTLY","resolutionNotes":"Rolled back the bad gateway config."}`},
 	}
 	for _, tr := range transitions {
-		r := withUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(tr.body)))
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(tr.body)))
 		r.SetPathValue("id", incidentID)
 		w := httptest.NewRecorder()
 		h.PatchIncident(w, r)
@@ -1341,5 +1341,62 @@ func TestListSpecialistHandoffTeams(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ListSpecialistHandoffTeams(w, withUser(httptest.NewRequest(http.MethodGet, "/specialist-handoff-teams?serviceId=choreo", nil)))
 		assertStatus(t, w, http.StatusBadRequest)
+	})
+}
+
+func TestPatchIncidentProductTeamAssignToSelfOnly(t *testing.T) {
+	const incidentID = "11111111-1111-1111-1111-111111111111"
+	patch := func(client *mockEntityIncidentClient, body string, types []string) *httptest.ResponseRecorder {
+		h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard).WithRestrictedProductTeamProjectTypes(types)
+		r := withProductTeamUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(body)))
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.PatchIncident(w, r)
+		return w
+	}
+	newClient := func(patched *bool, incident string) *mockEntityIncidentClient {
+		return &mockEntityIncidentClient{
+			getUserMeFn: func(context.Context) ([]byte, error) {
+				return []byte(`{"id":"` + testPlatformUserID + `"}`), nil
+			},
+			getIncidentFn: func(context.Context, string) ([]byte, error) { return []byte(incident), nil },
+			patchIncidentFn: func(context.Context, string, []byte) ([]byte, error) {
+				*patched = true
+				return []byte(`{"message":"ok"}`), nil
+			},
+		}
+	}
+	self := `{"assignedEngineerId":"` + testPlatformUserID + `"}`
+
+	t.Run("assigning to self is forwarded", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i"}`), self, nil)
+		assertStatus(t, w, http.StatusOK)
+		if !patched {
+			t.Error("expected the patch to be forwarded")
+		}
+	})
+	for name, body := range map[string]string{
+		"another user":        `{"assignedEngineerId":"22222222-2222-2222-2222-222222222222"}`,
+		"extra field":         `{"assignedEngineerId":"` + testPlatformUserID + `","subject":"x"}`,
+		"state change":        `{"state":"IN_PROGRESS"}`,
+		"second key spelling": `{"assignedEngineerId":"` + testPlatformUserID + `","assignedengineerid":"22222222-2222-2222-2222-222222222222"}`,
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			var patched bool
+			w := patch(newClient(&patched, `{"id":"i"}`), body, nil)
+			assertStatus(t, w, http.StatusForbidden)
+			if patched {
+				t.Error("must not be forwarded")
+			}
+		})
+	}
+	t.Run("refuses a restricted project type", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i","project":{"subscriptionType":"managed_cloud_subscription"}}`), self, []string{"managed_cloud_subscription"})
+		assertStatus(t, w, http.StatusForbidden)
+		if patched {
+			t.Error("must not be forwarded")
+		}
 	})
 }

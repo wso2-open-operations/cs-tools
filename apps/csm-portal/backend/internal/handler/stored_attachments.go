@@ -34,6 +34,12 @@ import (
 // caller's own row-level security), so this handler adds no case lookups.
 type storedAttachmentEntityClient interface {
 	InitiateStoredAttachmentUpload(ctx context.Context, body []byte) ([]byte, error)
+	// GetIncident, GetUserMe and CreateUser back the product_team narrowing in
+	// InitiateUpload: the parent must be an incident, and the caller needs a
+	// platform user row to attribute the upload to.
+	GetIncident(ctx context.Context, id string) ([]byte, error)
+	GetUserMe(ctx context.Context) ([]byte, error)
+	CreateUser(ctx context.Context, body []byte) ([]byte, error)
 }
 
 // StoredAttachmentHandler forwards the start of an upload to the entity service,
@@ -41,6 +47,59 @@ type storedAttachmentEntityClient interface {
 // move through BlobAttachmentHandler, into Azure Blob Storage.
 type StoredAttachmentHandler struct {
 	entity storedAttachmentEntityClient
+	// access and restrictedProjectTypes narrow a caller without full PermWrite
+	// (product_team) to uploads onto incidents outside the restricted project
+	// types -- see InitiateUpload. A nil access fails closed (refuses them).
+	access                 *AccessGuard
+	restrictedProjectTypes map[string]struct{}
+}
+
+// WithAccessGuard wires the guard used to tell a full-write caller from a
+// product_team-only one. Returns h for chaining.
+func (h *StoredAttachmentHandler) WithAccessGuard(g *AccessGuard) *StoredAttachmentHandler {
+	h.access = g
+	return h
+}
+
+// WithRestrictedProductTeamProjectTypes wires the
+// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES set, same meaning as on
+// IncidentHandler. Empty means nobody is restricted. Returns h for chaining.
+func (h *StoredAttachmentHandler) WithRestrictedProductTeamProjectTypes(types []string) *StoredAttachmentHandler {
+	if len(types) == 0 {
+		return h
+	}
+	set := make(map[string]struct{}, len(types))
+	for _, t := range types {
+		set[t] = struct{}{}
+	}
+	h.restrictedProjectTypes = set
+	return h
+}
+
+// authorizeProductTeamUpload is InitiateUpload's check for a caller without full
+// PermWrite: the upload's parentId must be an incident (a lookup that fails
+// means it is not one, or is not visible), not on a restricted project type.
+// It writes the refusal and returns false when the caller may not proceed.
+func (h *StoredAttachmentHandler) authorizeProductTeamUpload(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, body []byte) bool {
+	const refusal = "Attachments can only be added to incidents."
+	var t struct {
+		ParentID string `json:"parentId"`
+	}
+	if err := json.Unmarshal(body, &t); err != nil || !uuidRe.MatchString(t.ParentID) {
+		writeError(w, http.StatusForbidden, refusal)
+		return false
+	}
+	incidentBody, err := h.entity.GetIncident(r.Context(), t.ParentID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, refusal)
+		return false
+	}
+	if len(h.restrictedProjectTypes) > 0 && incidentTargetsRestrictedProject(incidentBody, h.restrictedProjectTypes) {
+		writeError(w, http.StatusForbidden, "incident changes on this project are restricted")
+		return false
+	}
+	ensureUserProvisioned(r.Context(), h.entity, user)
+	return true
 }
 
 // NewStoredAttachmentHandler constructs a StoredAttachmentHandler.
@@ -120,6 +179,15 @@ func (h *StoredAttachmentHandler) InitiateUpload(w http.ResponseWriter, r *http.
 	user, body, ok := readStoredAttachmentBody(w, r)
 	if !ok {
 		return
+	}
+	if !(h.access != nil && h.access.Permits(PermWrite, user.Roles)) {
+		if h.access == nil {
+			writeError(w, http.StatusForbidden, "Attachments can only be added to incidents.")
+			return
+		}
+		if !h.authorizeProductTeamUpload(w, r, user, body) {
+			return
+		}
 	}
 	if isCommentUpload(body) {
 		if msg := commentUploadTarget(body); msg != "" {

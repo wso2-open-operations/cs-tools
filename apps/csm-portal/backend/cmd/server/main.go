@@ -504,12 +504,14 @@ func main() {
 	// moves the bytes: an upload arrives in chunks, a download and a comment's
 	// inline image are streamed through it (so they are PermDownloadAttachment);
 	// upload, confirm and delete are PermWrite.
-	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient)
+	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient).
+		WithAccessGuard(accessGuard).
+		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
 	blobAttachmentHandler := handler.NewBlobAttachmentHandler(customerEntityClient, attachmentStore).WithAccessGuard(accessGuard)
-	route("POST /attachments/upload", handler.PermWrite, storedAttachmentHandler.InitiateUpload)
-	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermWrite, blobAttachmentHandler.PutChunk)
-	route("GET /attachments/upload/{id}/chunks", handler.PermWrite, blobAttachmentHandler.ListChunks)
-	route("POST /attachments/upload/{id}/confirm", handler.PermWrite, blobAttachmentHandler.ConfirmUpload)
+	route("POST /attachments/upload", handler.PermUploadAttachment, storedAttachmentHandler.InitiateUpload)
+	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermUploadAttachment, blobAttachmentHandler.PutChunk)
+	route("GET /attachments/upload/{id}/chunks", handler.PermUploadAttachment, blobAttachmentHandler.ListChunks)
+	route("POST /attachments/upload/{id}/confirm", handler.PermUploadAttachment, blobAttachmentHandler.ConfirmUpload)
 	route("POST /attachments/delete", handler.PermWrite, blobAttachmentHandler.DeleteAttachment)
 	route("GET /attachments/download/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.Download)
 	route("GET /attachments/inline/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.InlineImage)
@@ -938,7 +940,7 @@ func main() {
 	route("POST /incidents", handler.PermWrite, incidentHandler.CreateIncident)
 	route("GET /incidents/create-defaults", handler.PermViewIncidents, incidentHandler.GetIncidentCreateDefaults)
 	route("GET /incidents/{id}", handler.PermViewIncidents, incidentHandler.GetIncident)
-	route("PATCH /incidents/{id}", handler.PermWrite, incidentHandler.PatchIncident)
+	route("PATCH /incidents/{id}", handler.PermAssignIncident, incidentHandler.PatchIncident)
 	route("POST /incidents/{id}/comments", handler.PermCreateIncidentComment, incidentHandler.CreateIncidentComment)
 	route("POST /incidents/{id}/comments/search", handler.PermViewIncidents, incidentHandler.SearchIncidentComments)
 	route("POST /incidents/{id}/activities/search", handler.PermViewIncidents, incidentHandler.SearchIncidentActivities)
