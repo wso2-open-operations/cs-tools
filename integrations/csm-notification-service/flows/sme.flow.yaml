@@ -16,7 +16,7 @@ workbookTab: SME page
 
 flows:
   caseGitIssues:
-    title: CRE case Git issue -> SME leads
+    title: CRE case Git issue -> SME roster L1, L2, L3
     owner: SME rota admin
 
     trigger:
@@ -28,20 +28,25 @@ flows:
         priority: [P0]
       dedupBy: issue
 
-    # The defaults; the Alert Settings SME tab overrides them within the
-    # limits under `settings`.
+    # The defaults; the Alert Settings SME tab overrides the timing within
+    # the limits under `settings`. One round per level of the team's SME
+    # roster: L1 at initialWait, L2 one interval later, L3 one more. Fixed
+    # at 3, not a setting.
     schedule:
       initialWait: 10m
       interval: 10m
       rounds: 3
 
     calls:
-      who: smeLeads
-      # The team that owns the issue's repository (Alert Settings, saved by
-      # migration 0311); then the leads named for the issue's product, else
-      # the team's all-products leads, else nobody.
+      who: smeRoster
+      # The team that owns the issue's repository (Rota Access, saved by
+      # migration 0311). Each round calls whoever holds its level on the
+      # team's SME roster (Day 09:30-18:30, Night 18:30-09:30 IST) at that
+      # moment. The team's leads are called instead when nobody holds any
+      # level, or nobody holds L3; an empty L1 or L2 is skipped while
+      # someone else is rostered.
       team: byRepository
-      resolve: [productLeads, teamLeads]
+      resolve: [rosterTier, productLeads, teamLeads]
       ifNone: noCall
       together: true
       channel: log
@@ -67,4 +72,3 @@ flows:
       channel: {allowed: [call, both, log]}
       schedule.initialWait: {min: 0m, max: 60m}
       schedule.interval: {min: 1m, max: 30m}
-      schedule.rounds: {min: 1, max: 10}

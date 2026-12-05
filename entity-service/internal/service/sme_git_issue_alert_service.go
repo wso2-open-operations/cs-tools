@@ -217,13 +217,21 @@ func (s *smeGitIssueAlertService) RemoveLead(ctx context.Context, teamKey, userI
 	return nil
 }
 
+// smeGitIssueLevels is how many calls a P0 Git issue gets: one per level of
+// the team's SME roster, L1 at the first wait, L2 and L3 an interval apart
+// (csm-notification-service, flows/sme.flow.yaml, rounds: 3).
+const smeGitIssueLevels = 3
+
 func (s *smeGitIssueAlertService) UpdateSettings(ctx context.Context, req domain.UpdateSMEGitIssueSettingsRequest) (domain.SMEGitIssueSettings, error) {
 	actor, err := s.requireEditor(ctx)
 	if err != nil {
 		return domain.SMEGitIssueSettings{}, err
 	}
-	if req.Enabled == nil || req.Channel == nil || req.InitialWaitMinutes == nil || req.IntervalMinutes == nil || req.Rounds == nil {
-		return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "send enabled, channel, initialWaitMinutes, intervalMinutes and rounds"}
+	// Rounds is not checked: the calls are the SME roster's three levels
+	// (L1, L2, L3), so whatever an older page sends, smeGitIssueLevels is
+	// stored.
+	if req.Enabled == nil || req.Channel == nil || req.InitialWaitMinutes == nil || req.IntervalMinutes == nil {
+		return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "send enabled, channel, initialWaitMinutes and intervalMinutes"}
 	}
 	ch := strings.ToLower(strings.TrimSpace(*req.Channel))
 	switch {
@@ -233,8 +241,6 @@ func (s *smeGitIssueAlertService) UpdateSettings(ctx context.Context, req domain
 		return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "the first call must be 0 to 60 minutes after the issue is created"}
 	case *req.IntervalMinutes < 1 || *req.IntervalMinutes > 30:
 		return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "the gap between calls must be 1 to 30 minutes"}
-	case *req.Rounds < 1 || *req.Rounds > 10:
-		return domain.SMEGitIssueSettings{}, &apierror.ValidationError{Msg: "the number of calls must be 1 to 10"}
 	}
 	var expected *time.Time
 	if req.ExpectedUpdatedOn != nil && strings.TrimSpace(*req.ExpectedUpdatedOn) != "" {
@@ -246,7 +252,7 @@ func (s *smeGitIssueAlertService) UpdateSettings(ctx context.Context, req domain
 	}
 	saved, stale, err := s.repo.UpdateSettings(ctx, actor, domain.SMEGitIssueSettings{
 		Enabled: *req.Enabled, Channel: ch,
-		InitialWaitMinutes: *req.InitialWaitMinutes, IntervalMinutes: *req.IntervalMinutes, Rounds: *req.Rounds,
+		InitialWaitMinutes: *req.InitialWaitMinutes, IntervalMinutes: *req.IntervalMinutes, Rounds: smeGitIssueLevels,
 	}, expected)
 	if err != nil {
 		return domain.SMEGitIssueSettings{}, err

@@ -95,14 +95,16 @@ type SetSMEGitIssueLeadRequest struct {
 	Products []string `json:"products"`
 }
 
-// UpdateSMEGitIssueSettingsRequest is PUT .../settings; every field is
-// required, so the stored row is always exactly what was sent.
+// UpdateSMEGitIssueSettingsRequest is PUT .../settings; every field but
+// rounds is required, so the stored row is always exactly what was sent.
 type UpdateSMEGitIssueSettingsRequest struct {
 	Enabled            *bool   `json:"enabled"`
 	Channel            *string `json:"channel"`
 	InitialWaitMinutes *int    `json:"initialWaitMinutes"`
 	IntervalMinutes    *int    `json:"intervalMinutes"`
-	Rounds             *int    `json:"rounds"`
+	// Rounds is accepted and ignored: the calls are the roster's L1, L2 and
+	// L3, so 3 is always stored. Optional.
+	Rounds *int `json:"rounds,omitempty"`
 	// ExpectedUpdatedOn is the updatedOn the edit was based on. When it is set
 	// and the stored settings changed since, the save is refused with 409
 	// instead of overwriting someone else's change. Empty saves unconditionally.

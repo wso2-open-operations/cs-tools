@@ -79,7 +79,7 @@ func (f *fakeSMERepo) UpsertMember(_ context.Context, _, key, userID string) err
 	f.team.Members = append(f.team.Members, domain.SMEGitIssueMember{UserID: userID})
 	return nil
 }
-func (f *fakeSMERepo) DeleteMember(_ context.Context, key, userID string) (bool, bool, error) {
+func (f *fakeSMERepo) DeleteMember(_ context.Context, _, key, userID string) (bool, bool, error) {
 	if !strings.EqualFold(key, f.team.Key) {
 		return false, false, nil
 	}
@@ -260,12 +260,23 @@ func TestSMEGitIssueAlerts_Settings(t *testing.T) {
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
+	// The calls are the roster's three levels, L1 to L3, so rounds is not a
+	// setting: left out, or sent by an older page with any value, 3 is stored.
+	for name, rounds := range map[string]*int{"left out": nil, "two": intp(2), "eleven": intp(11)} {
+		t.Run("rounds "+name, func(t *testing.T) {
+			req := ok
+			req.Rounds = rounds
+			got, err := newSMEService(&fakeSMERepo{team: integrationTeam()}).UpdateSettings(pagingCaller("smeadmin@example.com"), req)
+			if err != nil || got.Rounds != 3 {
+				t.Fatalf("rounds %v: got %+v, %v; want 3 stored", rounds, got, err)
+			}
+		})
+	}
 	for name, mutate := range map[string]func(*domain.UpdateSMEGitIssueSettingsRequest){
-		"missing field":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Rounds = nil },
+		"missing field":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = nil },
 		"chat-only":        func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Channel = s("chat") },
 		"wait over 60":     func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.InitialWaitMinutes = intp(61) },
 		"interval zero":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = intp(0) },
-		"eleven rounds":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.Rounds = intp(11) },
 		"negative wait":    func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.InitialWaitMinutes = intp(-1) },
 		"interval over 30": func(r *domain.UpdateSMEGitIssueSettingsRequest) { r.IntervalMinutes = intp(31) },
 	} {

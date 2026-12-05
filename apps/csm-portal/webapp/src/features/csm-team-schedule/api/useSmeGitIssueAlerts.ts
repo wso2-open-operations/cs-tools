@@ -204,7 +204,8 @@ export function useDeleteSmeMember(): UseMutationResult<null, Error, SmeMemberCh
   });
 }
 
-export type SmeSettingsChange = Omit<SmeGitIssueSettings, "updatedOn" | "updatedBy"> & {
+/** The settings sent on save. `rounds` is not sent: the entity service always stores 3 (L1-L3). */
+export type SmeSettingsChange = Omit<SmeGitIssueSettings, "updatedOn" | "updatedBy" | "rounds"> & {
   /** The saved `updatedOn` the change is based on (omitted when never saved).
    * If someone else saved since, the entity service answers 409 with a readable
    * message, which the mutation's `error.message` carries (`BackendApiError`

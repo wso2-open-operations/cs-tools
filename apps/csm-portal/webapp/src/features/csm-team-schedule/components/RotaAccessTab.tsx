@@ -15,10 +15,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import { memberFamiliesOf, useChangeRotaAccess, useRotaAccess, type RotaAccessChange } from "../api/useRotaAccess";
+import { useGetSmeGitIssueAlerts } from "../api/useSmeGitIssueAlerts";
 import { useScheduleAssignmentsByMonth } from "../api/useTeamSchedule";
 import type { RotaAdminGrant, RotaFamily, RotaMarkerGrant, ScheduleTeam } from "../types";
 import { monthPieces } from "../utils/rota";
@@ -26,6 +27,7 @@ import { teamDisplayName } from "../utils/teamDisplayName";
 import PublicHolidaysEditor from "./PublicHolidaysEditor";
 import RotaReminderSettings from "./RotaReminderSettings";
 import ScheduleSkeleton from "./ScheduleSkeleton";
+import SmeTeamsView from "./SmeTeamsView";
 import { joinStaffName } from "@utils/staffNameMarker";
 
 const FAMILIES: RotaFamily[] = ["CRE", "SRE", "SME"];
@@ -53,6 +55,15 @@ interface Props {
  * rota admin) or anyone with a Case Alerts tier is not removed -- the server
  * refuses it and says why. Their upcoming turns on the team go with them.
  *
+ * SME has two kinds of team, kept apart under SME in both lists below:
+ *   Cloud SMEs    the product cloud teams SRE escalates its incidents to
+ *                 (Asgardeo, Choreo, ...), members in team_member.
+ *   Product SMEs  the teams a P0 Git issue calls (Integration, API
+ *                 Management, ...), with their own members and leads, a new
+ *                 team and its repository (SmeTeamsView). Their members are not
+ *                 team members anywhere else (worklog, timesheets), so the
+ *                 Cloud SMEs list leaves those teams out.
+ *
  * The server decides who may change what and answers with it (canManage); the
  * page only offers what it says. Every change saves the moment it is made.
  */
@@ -62,6 +73,11 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
   const teams = useMemo(() => synced.map((t) => ({ ...t, name: teamDisplayName(t.name) })), [synced]);
   const access = useRotaAccess();
   const change = useChangeRotaAccess();
+  const smeGit = useGetSmeGitIssueAlerts();
+  const gitTeamKeys = useMemo(
+    () => new Set((smeGit.data?.teams ?? []).map((t) => t.key.toLowerCase())),
+    [smeGit.data],
+  );
   const [error, setError] = useState<string | null>(null);
 
   const canAdmins = access.data?.canManage.rotaAdmins ?? false;
@@ -93,8 +109,18 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
 
   // A group's teams whose members the reader may change: all of them for an
   // admin of the group, only the ones they lead for an SME team's lead.
+  // An SME Git issue team's people are kept in its own section below.
+  // The Product SMEs (the Git issue teams): for whoever may change them, and
+  // an SME group reader; under SME only, beside the Cloud SMEs.
+  const showProductSMEs =
+    !!smeGit.data && (smeGit.data.canEdit || groups.includes("SME")) && (family === "SME" || !family);
   const memberTeamsOf = (f: RotaFamily): ScheduleTeam[] =>
-    teams.filter((t) => t.family === f && (memberFamilies.includes(f) || memberTeamKeys.has(t.key.toLowerCase())));
+    teams.filter(
+      (t) =>
+        t.family === f &&
+        !gitTeamKeys.has(t.key.toLowerCase()) &&
+        (memberFamilies.includes(f) || memberTeamKeys.has(t.key.toLowerCase())),
+    );
 
   const apply = (c: RotaAccessChange): void => {
     setError(null);
@@ -167,36 +193,95 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
             role={groups.length > 1 ? "tabpanel" : undefined}
             aria-labelledby={groups.length > 1 ? `ra-fam-${family}` : undefined}
           >
-            <MarkerTable
-              teams={teams.filter((t) => t.family === family && (markerFamilies.includes(family) || ledHere(t)))}
-              markers={access.data.markers.filter((m) => m.family === family)}
-              busy={change.isPending}
-              onChange={apply}
-            />
+            {(() => {
+              const shown = teams.filter((t) => t.family === family && (markerFamilies.includes(family) || ledHere(t)));
+              const markers = access.data.markers.filter((m) => m.family === family);
+              if (family !== "SME" || gitTeamKeys.size === 0) {
+                return <MarkerTable teams={shown} markers={markers} busy={change.isPending} onChange={apply} />;
+              }
+              const isProduct = (t: ScheduleTeam): boolean => gitTeamKeys.has(t.key.toLowerCase());
+              return SME_KINDS.map((k) => (
+                <SmeKindGroup key={k.id} kind={k} idPrefix="ra-mk">
+                  <MarkerTable
+                    teams={shown.filter((t) => isProduct(t) === (k.id === "product"))}
+                    markers={markers}
+                    busy={change.isPending}
+                    onChange={apply}
+                    labelledBy={`ra-mk-${k.id}-h`}
+                  />
+                </SmeKindGroup>
+              ));
+            })()}
           </div>
         </section>
       ) : null}
 
-      {family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0) ? (
+      {(family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)) || showProductSMEs ? (
         <section className="ra-sec" aria-labelledby="ra-members-h">
           <h3 id="ra-members-h">Team members</h3>
-          <p className="cp-note">
-            Add {family} staff to a team, or take them off it. Their upcoming turns on that team are removed with them.
-            Someone with a Case Alerts tier is removed only once it is given to someone else
-            {canAdmins ? "" : ", and a team lead only by a CSM admin"}.
-          </p>
-          <MemberTable
-            teams={memberTeamsOf(family)}
-            canRemoveLeads={canAdmins}
-            busy={change.isPending}
-            onChange={apply}
-          />
+          {family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)
+            ? (() => {
+                const cloud = (
+                  <>
+                    <p className="cp-note">
+                      Add {family} staff to a team, or take them off it. Their upcoming turns on that team are removed
+                      with them. Someone with a Case Alerts tier is removed only once it is given to someone else
+                      {canAdmins ? "" : ", and a team lead only by a CSM admin"}.
+                    </p>
+                    <MemberTable
+                      teams={memberTeamsOf(family)}
+                      canRemoveLeads={canAdmins}
+                      busy={change.isPending}
+                      onChange={apply}
+                    />
+                  </>
+                );
+                return family === "SME" && showProductSMEs ? (
+                  <SmeKindGroup kind={SME_KINDS[0]} idPrefix="ra-mem">
+                    {cloud}
+                  </SmeKindGroup>
+                ) : (
+                  cloud
+                );
+              })()
+            : null}
+          {showProductSMEs && smeGit.data ? (
+            <SmeTeamsView teams={smeGit.data.teams} canEdit={smeGit.data.canEdit} />
+          ) : null}
         </section>
       ) : null}
 
       {markerFamilies.includes("CRE") ? <RotaReminderSettings /> : null}
       {/* Renders only for a portal or rota admin (the server's canEdit). */}
       <PublicHolidaysEditor />
+    </div>
+  );
+}
+
+/** SME's two kinds of team, named with what calls them (see the doc above). */
+const SME_KINDS = [
+  { id: "cloud", name: "Cloud SMEs", hint: "SRE incidents" },
+  { id: "product", name: "Product SMEs", hint: "CRE cases" },
+] as const;
+
+/** One kind of SME team under its name and hint, as a labelled group. */
+function SmeKindGroup({
+  kind,
+  idPrefix,
+  children,
+}: {
+  kind: (typeof SME_KINDS)[number];
+  idPrefix: string;
+  children: ReactNode;
+}): JSX.Element {
+  const id = `${idPrefix}-${kind.id}-h`;
+  return (
+    <div className="ra-grp" role="group" aria-labelledby={id}>
+      <div className="ra-grp-h">
+        <h4 id={id}>{kind.name}</h4>
+        <span className="ra-grp-hint">{kind.hint}</span>
+      </div>
+      {children}
     </div>
   );
 }
@@ -325,11 +410,14 @@ function MarkerTable({
   markers,
   busy,
   onChange,
+  labelledBy,
 }: {
   teams: ScheduleTeam[];
   markers: RotaMarkerGrant[];
   busy: boolean;
   onChange: (c: RotaAccessChange) => void;
+  /** The heading naming the table, when one group is split into several. */
+  labelledBy?: string;
 }): JSX.Element {
   const byTeam = useMemo(() => {
     const out = new Map<string, RotaMarkerGrant[]>();
@@ -340,7 +428,7 @@ function MarkerTable({
 
   if (sorted.length === 0) return <div className="offnone">No teams in this group.</div>;
   return (
-    <table className="ra-tbl">
+    <table className="ra-tbl" aria-labelledby={labelledBy}>
       <thead>
         <tr>
           <th scope="col">Team</th>
