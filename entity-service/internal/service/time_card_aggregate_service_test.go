@@ -137,28 +137,6 @@ func TestTimeCardService_AggregateTimeCards_NeedsACaller(t *testing.T) {
 	}
 }
 
-// TestSNTimeCardService_SearchTimeCards_RefusesTeamIDs: ServiceNow has no
-// team filter, and dropping it would return every engineer's cards.
-func TestSNTimeCardService_SearchTimeCards_RefusesTeamIDs(t *testing.T) {
-	_, err := buildTimeCardSearchPayload(domain.SearchTimeCardsRequest{Filters: &domain.SearchTimeCardsFilters{
-		TeamIDs: []string{"cc6da6e6-e58b-6bd3-271d-d5e5e6e23a5c"}}})
-	if err == nil || !strings.Contains(err.Error(), "filters.teamIds is not supported when DATA_SOURCE=servicenow") {
-		t.Fatalf("error = %v, want the servicenow refusal", err)
-	}
-	if _, err := buildTimeCardSearchPayload(domain.SearchTimeCardsRequest{Filters: &domain.SearchTimeCardsFilters{}}); err != nil {
-		t.Fatalf("no team filter: error = %v, want none", err)
-	}
-}
-
-// TestSNTimeCardService_AggregateTimeCards_IsRefused: DATA_SOURCE=servicenow
-// has no time card aggregate.
-func TestSNTimeCardService_AggregateTimeCards_IsRefused(t *testing.T) {
-	_, err := (&snTimeCardService{}).AggregateTimeCards(context.Background(), domain.AggregateTimeCardsRequest{GroupBy: "user"})
-	if err == nil || !strings.Contains(err.Error(), "not supported when DATA_SOURCE=servicenow") {
-		t.Fatalf("error = %v, want the servicenow refusal", err)
-	}
-}
-
 // teamIDs is n distinct well-formed team ids.
 func teamIDs(n int) []string {
 	ids := make([]string, n)

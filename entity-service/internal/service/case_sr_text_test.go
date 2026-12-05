@@ -270,16 +270,4 @@ func TestFillServiceRequestText(t *testing.T) {
 			t.Errorf("Description = %q, want %q", req.Description, want)
 		}
 	})
-
-	t.Run("WithServiceRequestCatalog wires snCaseService", func(t *testing.T) {
-		sn := &snCaseService{}
-		mockCat := fakeSRCatalog{}
-		wired := WithServiceRequestCatalog(sn, mockCat)
-		if wired != sn {
-			t.Errorf("expected same service instance returned")
-		}
-		if sn.srCatalog == nil {
-			t.Errorf("expected sn.srCatalog to be wired, got nil")
-		}
-	})
 }

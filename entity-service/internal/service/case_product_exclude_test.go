@@ -18,7 +18,6 @@ package service
 
 import (
 	"errors"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -77,29 +76,5 @@ func TestParseCaseFieldFilters_ExcludesProducts(t *testing.T) {
 	var ve *apierror.ValidationError
 	if !errors.As(err, &ve) || ve.Msg != `anyOf: field "product" (notIn) is not supported inside an OR group` {
 		t.Errorf("anyOf branch: err = %v, want the OR group refusal", err)
-	}
-}
-
-// TestSNCaseService_RefusesProductsLeftOut: the ServiceNow data source has no
-// product exclusion, so it refuses one before any call, for a search and an
-// aggregate.
-func TestSNCaseService_RefusesProductsLeftOut(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
-		t.Fatalf("ServiceNow must not be called")
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	excluded := domain.SearchCasesFilters{Filters: []domain.CaseFieldFilter{excludeProductFilter("WSO2 API Manager")}}
-	const refused = `field "product" (notIn) is not supported by this data source`
-
-	var ve *apierror.ValidationError
-	_, err := svc.SearchCases(ctx, domain.SearchCasesRequest{Filters: excluded, Pagination: domain.Pagination{Limit: 10}})
-	if !errors.As(err, &ve) || ve.Msg != refused {
-		t.Errorf("search: err = %v, want the product exclusion refusal", err)
-	}
-	_, err = svc.AggregateCases(ctx, domain.AggregateCasesRequest{GroupBy: "state", Filters: excluded})
-	if !errors.As(err, &ve) || ve.Msg != refused {
-		t.Errorf("aggregate: err = %v, want the product exclusion refusal", err)
 	}
 }

@@ -19,11 +19,9 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -35,7 +33,7 @@ import (
 // with a "type") to an already-constructed CaseService, the same
 // post-construction wiring as WithProductCategoryEnforcement and for the same
 // reason. Without it a type change is refused as it was before this existed
-// ("only supported for the ServiceNow data source"). A no-op if svc is not a
+// (a case type change is not supported). A no-op if svc is not a
 // *caseService or repo does not implement repository.CaseTypeTransferRepository.
 func WithCaseTypeTransfer(svc CaseService, repo repository.CaseRepository) CaseService {
 	cs, ok := svc.(*caseService)
@@ -211,24 +209,14 @@ func validateCaseTypeTransfer(req domain.UpdateCaseRequest) (string, error) {
 // case moved to Case (an Incident at S0-S3, a Query at S4), Engagement,
 // Service Request or Security Report Analysis.
 //
-// Internal callers only. On the ServiceNow data source this is decided by the
-// roles ServiceNow itself holds; on this one there is no such layer, and a
+// Internal callers only: there is no ServiceNow role layer deciding this, and a
 // customer must never be able to re-type a case (customer-portal's BFF forwards
 // whatever PATCH a customer's session builds).
 //
-// Under DATA_SOURCE=postgres-servicenow-dual-write ServiceNow is the system of
-// record for what a transfer means (its own validation, the catalog item, the
-// SLA it recalculates), so it is asked FIRST -- but from inside the Postgres
-// transaction, after every Postgres statement has already succeeded (see
-// repository.CaseTypeTransferRepository.TransferCaseType). Postgres is the
-// side that can be rolled back, so it goes last in time even though it was
-// prepared first: either both stores move, or neither does. Plain Postgres has
-// no ServiceNow behind it and the same transaction simply has no remote step.
-//
-// The new extension row's state is the one ServiceNow reports (dual-write), else
-// the one the case already had. The case keeps its number, id, project,
-// deployment, watchers, tags, comments and attachments: all of them live on the
-// work item, not on the type's extension row.
+// The new extension row keeps the state the case already had. The case keeps
+// its number, id, project, deployment, watchers, tags, comments and
+// attachments: all of them live on the work item, not on the type's extension
+// row.
 //
 // What follows a committed transfer is best-effort and never undoes it:
 //   - an activity entry ("Type: Case → Engagement");
@@ -266,45 +254,8 @@ func (s *caseService) transferCaseType(ctx context.Context, req domain.UpdateCas
 		ActorEmail:            actorEmail,
 	}
 
-	var snResp *domain.UpdateCaseResponse
-	var remote repository.CaseTypeTransferRemote
-	if s.snMirror != nil {
-		remote = func(ctx context.Context, _ repository.CaseTypeTransferBefore) (*repository.CaseTypeTransferRemoteResult, error) {
-			callCtx, cancel := serviceNowTransferContext(ctx)
-			defer cancel()
-			resp, err := s.snMirror.UpdateCase(callCtx, req)
-			if err != nil {
-				if serviceNowRefused(err) {
-					return nil, err
-				}
-				// A deadline, a lost connection or a 5xx does not say whether
-				// ServiceNow applied the transfer. Rolling Postgres back on a
-				// transfer ServiceNow did apply would leave the case a different
-				// type in each, so ask ServiceNow what it holds before deciding.
-				state, applied := s.serviceNowHasType(ctx, req.ID, target)
-				if !applied {
-					return nil, err
-				}
-				slog.WarnContext(ctx, "update case: ServiceNow answered the type transfer with an error but holds the new type; completing it in Postgres",
-					"caseId", req.ID, "type", target, "error", err)
-				snResp = &domain.UpdateCaseResponse{Case: domain.UpdatedCase{ID: req.ID, State: state, Type: target}}
-				return &repository.CaseTypeTransferRemoteResult{State: state}, nil
-			}
-			snResp = &resp
-			return &repository.CaseTypeTransferRemoteResult{State: resp.Case.State}, nil
-		}
-	}
-
-	result, err := s.typeTransfer.TransferCaseType(ctx, plan, remote)
+	result, err := s.typeTransfer.TransferCaseType(ctx, plan, nil)
 	if err != nil {
-		if snResp != nil {
-			// ServiceNow has already moved the case but Postgres did not commit: real
-			// drift needing operator attention (the next sync of this case corrects
-			// Postgres), not a safely rejected request. Logged loudly because nothing
-			// else records it -- the remote step ran, so there is no writeback failure.
-			slog.ErrorContext(ctx, "update case: ServiceNow transferred the case type but the Postgres transfer did not commit",
-				"caseId", req.ID, "type", target, "error", err)
-		}
 		return domain.UpdateCaseResponse{}, err
 	}
 
@@ -362,35 +313,6 @@ func (s *caseService) transferCaseType(ctx context.Context, req domain.UpdateCas
 			WorkState: result.WorkState,
 		},
 	}
-	if snResp != nil {
-		// ServiceNow's own receipt is the richer one (it names who did it by their
-		// ServiceNow identity and echoes the resolved fields); this keeps it and
-		// only guarantees the fields the portal reads next.
-		resp = *snResp
-		resp.Case.ID = req.ID
-		resp.Case.Type = result.Type
-		if resp.Case.Severity == nil {
-			resp.Case.Severity = result.Severity
-		}
-		if resp.Case.State == nil {
-			resp.Case.State = result.State
-		}
-		// A transfer completed after an ambiguous ServiceNow failure has no receipt of
-		// ServiceNow's own to speak of, and even a real one may omit these: take what
-		// Postgres committed, never overwriting what ServiceNow did supply.
-		if resp.Case.UpdatedOn.IsZero() {
-			resp.Case.UpdatedOn = result.UpdatedOn
-		}
-		if resp.Case.UpdatedBy == "" {
-			resp.Case.UpdatedBy = actorEmail
-		}
-		if resp.Case.WorkState == nil {
-			resp.Case.WorkState = result.WorkState
-		}
-		if resp.Message == "" {
-			resp.Message = "Case type changed successfully."
-		}
-	}
 	return resp, nil
 }
 
@@ -446,61 +368,4 @@ func (s *caseService) publishCaseTypeChanged(ctx context.Context, caseID string,
 		return
 	}
 	slog.InfoContext(ctx, "update case: case.type_changed published", "caseId", caseID)
-}
-
-// Time kept back from the request's own deadline for what follows the
-// ServiceNow call: asking ServiceNow whether it applied the transfer (up to
-// serviceNowRecheckTimeout) and then committing. Without it a ServiceNow call
-// slow enough to use the whole request would leave neither.
-const (
-	serviceNowTransferMargin   = 20 * time.Second
-	serviceNowRecheckTimeout   = 10 * time.Second
-	serviceNowTransferMinSpare = 25 * time.Second
-)
-
-// serviceNowTransferContext bounds the ServiceNow call so the request still has
-// serviceNowTransferMargin left when it returns. A request with little time left
-// to begin with (or none declared) is left alone: there is no margin to give.
-func serviceNowTransferContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if deadline, ok := ctx.Deadline(); ok {
-		if remaining := time.Until(deadline); remaining > serviceNowTransferMinSpare {
-			return context.WithTimeout(ctx, remaining-serviceNowTransferMargin)
-		}
-	}
-	return ctx, func() {}
-}
-
-// serviceNowRefused reports whether err is ServiceNow (or the integration
-// service in front of it) turning the request down, as opposed to a failure that
-// leaves it unknown whether the change was applied: the client maps 400, 401,
-// 403, 404 and 409 to these types and everything else (a deadline, a connection
-// failure, a 5xx) to something else.
-func serviceNowRefused(err error) bool {
-	var (
-		validation   *apierror.ValidationError
-		unauthorized *apierror.UnauthorizedError
-		forbidden    *apierror.ForbiddenError
-		notFound     *apierror.NotFoundError
-		conflict     *apierror.ConflictError
-	)
-	return errors.As(err, &validation) || errors.As(err, &unauthorized) || errors.As(err, &forbidden) ||
-		errors.As(err, &notFound) || errors.As(err, &conflict)
-}
-
-// serviceNowHasType asks ServiceNow for the case and reports whether it already
-// has the given type, with the state it holds. It runs detached from the
-// request's cancellation (the request may be the thing that just ran out of
-// time) but keeps its values, the caller's token included, and has its own bound.
-func (s *caseService) serviceNowHasType(ctx context.Context, caseID, target string) (*domain.CaseState, bool) {
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serviceNowRecheckTimeout)
-	defer cancel()
-	cv, err := s.snMirror.GetCaseByID(checkCtx, caseID)
-	if err != nil {
-		slog.WarnContext(ctx, "update case: could not ask ServiceNow whether the type transfer was applied", "caseId", caseID, "error", err)
-		return nil, false
-	}
-	if cv.Type == nil || normalizeCaseType(*cv.Type) != target {
-		return nil, false
-	}
-	return cv.State, true
 }

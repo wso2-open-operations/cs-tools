@@ -87,8 +87,7 @@ func WithCaseTeamLeads(svc CaseEscalationService, r caseTeamLeadReader) CaseEsca
 // this entity service). This layer adds three things the generic resource
 // doesn't: pagination looped to the full history, the case's current
 // notified-users list (who may de-escalate), and a work-note side effect on
-// create -- see NewServiceNowEscalationService's own doc comment for why the
-// work note isn't baked into the shared generic service instead.
+// create (kept out of the shared generic service on purpose).
 func NewCaseEscalationService(escalations EscalationService, caseSvc CaseService) CaseEscalationService {
 	return &caseEscalationService{escalations: escalations, caseSvc: caseSvc}
 }
@@ -170,13 +169,13 @@ func (s *caseEscalationService) CreateCaseEscalation(ctx context.Context, caseID
 	}
 
 	// The escalation record itself carries no case activity of its own
-	// (verified live against SN dev: creating a case-escalation row produces
+	// (creating a case-escalation row produces
 	// no journal/work-note entry on the parent case). Record one here so the
 	// case's comment trail reflects the action. The escalation already
 	// happened by this point, so a failure here must not fail the request --
 	// log and return the successful escalation instead of telling the caller
 	// their escalation failed when it didn't.
-	// Normalize the same way snEscalationService.CreateEscalation does before
+	// Normalize the same way EscalationService.CreateEscalation does before
 	// comparing -- a caller can send any case ("deescalate"), and this
 	// content string must agree with what was actually just recorded, not
 	// silently mismatch on an unnormalized case.
@@ -209,7 +208,7 @@ func (s *caseEscalationService) CreateCaseEscalation(ctx context.Context, caseID
 // Reason: customer requested management involvement." or "Case de-escalated
 // from EL2 to EL1." (no reason line when none was given). Level wording comes
 // from the backing service's own choice-list labels rather than a hardcoded
-// map, so it can't drift from whatever SN's escalation_level choices say.
+// map, so it can't drift from whatever the escalation_level choices say.
 func caseEscalationWorkNoteContent(action domain.EscalationAction, e domain.CreatedEscalation) string {
 	verb := "escalated"
 	if action == domain.EscalationActionDeescalate {

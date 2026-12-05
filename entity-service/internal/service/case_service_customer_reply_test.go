@@ -36,7 +36,7 @@ import (
 // Proposed moves it to Waiting on WSO2 through the service's own UpdateCase.
 // Every test drives the public CreateCaseComment path with the recording
 // repository, so what is asserted is what the rule actually asks UpdateCase
-// for, and the activity entry / status-changed event / SLA effect / mirror
+// for, and the activity entry / status-changed event / SLA effect
 // that UpdateCase then produces -- not the rule's internals.
 
 const customerReplyCustomerEmail = "dave.mendis@example.com"
@@ -328,56 +328,21 @@ func TestCaseService_CreateCaseComment_UnresolvedIdentityDoesNotMove(t *testing.
 	}
 }
 
-// TestCaseService_CreateCaseComment_CustomerReplyMoveIsMirroredAndAppliesSLAEffects
-// proves the move goes through UpdateCase and not around it: under
-// dual-write the one state write reaches the previous-system mirror through the
-// same bare patchCaseFields a manual PATCH uses, and the SLA engine gets the
-// same ApplyCaseStateEffects(waiting_on_wso2) -- resuming the clocks Awaiting
-// Info had paused -- with no logic of the rule's own for either.
-func TestCaseService_CreateCaseComment_CustomerReplyMoveIsMirroredAndAppliesSLAEffects(t *testing.T) {
+// TestCaseService_CreateCaseComment_CustomerReplyMoveAppliesSLAEffects
+// proves the move goes through UpdateCase and not around it: the SLA engine
+// gets the same ApplyCaseStateEffects(waiting_on_wso2) a manual PATCH
+// triggers -- resuming the clocks Awaiting Info had paused -- with no logic of
+// the rule's own for it.
+func TestCaseService_CreateCaseComment_CustomerReplyMoveAppliesSLAEffects(t *testing.T) {
 	f := newCustomerReplyFixture("service_request", domain.CaseStateAwaitingInfo)
-	var mu sync.Mutex
-	var mirrored []domain.CaseState
-	stateMirrored := make(chan struct{}, 1)
-	mirror := &stubMirrorCaseService{
-		createBareCaseComment: func(context.Context, string, domain.CommentType, string) (domain.CaseCommentDetail, error) {
-			return domain.CaseCommentDetail{}, nil
-		},
-		patchCaseFieldsFn: func(_ context.Context, _ string, state *domain.CaseState, severity *domain.CaseSeverity, workState *domain.CaseWorkState, _ *bool, resolution *caseResolutionFields, _ bool) (domain.UpdatedCase, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if severity != nil || workState != nil || resolution != nil {
-				t.Errorf("mirror got severity=%v workState=%v resolution=%v, want only a state", severity, workState, resolution)
-			}
-			if state != nil {
-				mirrored = append(mirrored, *state)
-			}
-			stateMirrored <- struct{}{}
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
 	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(f.repo, f.userRepo, nil, customerReplyExternalAccess, nil, NewSNWritebackDispatcher(failures), mirror, slaEngine, "")
+	svc := WithSLAEngine(NewCaseService(f.repo, f.userRepo, nil, customerReplyExternalAccess, nil), slaEngine)
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, customerReplyCustomerEmail))
 
 	if _, err := svc.CreateCaseComment(ctx, customerReplyRequest(domain.CommentTypeComment)); err != nil {
 		t.Fatalf("CreateCaseComment: %v", err)
 	}
-	select {
-	case <-stateMirrored:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the state move was never mirrored to the previous system")
-	}
 
-	mu.Lock()
-	defer mu.Unlock()
-	if len(mirrored) != 1 || mirrored[0] != domain.CaseStateWaitingOnWSO2 {
-		t.Errorf("mirrored states = %v, want [waiting_on_wso2]", mirrored)
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("sn_writeback_failures recorded %d, want 0", got)
-	}
 	if len(slaEngine.stateCalls) != 1 || slaEngine.stateCalls[0] != (fakeSLAStateCall{testDeploymentUUID, domain.CaseStateWaitingOnWSO2}) {
 		t.Errorf("SLA state effects = %+v, want one ApplyCaseStateEffects(%s, waiting_on_wso2)", slaEngine.stateCalls, testDeploymentUUID)
 	}

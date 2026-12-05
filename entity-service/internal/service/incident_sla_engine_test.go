@@ -18,7 +18,6 @@ package service
 
 import (
 	"context"
-	"net/http"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -287,11 +286,7 @@ func TestIncidentService_UpdateIncident_ServiceIDOnlyChangeRevisesSLAClocks(t *t
 	}
 	slaEngine := &fakeSLAEngineService{}
 	svc := WithIncidentSLAEngine(
-		NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, &stubMirrorIncidentService{
-			updateIncident: func(context.Context, domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-				return domain.UpdateIncidentResponse{}, nil
-			},
-		}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{})),
+		NewIncidentServiceWithPublisher(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, nil),
 		slaEngine,
 	)
 
@@ -327,11 +322,7 @@ func TestIncidentService_UpdateIncident_CategoryOnlyChangeRevisesSLAClocks(t *te
 	}
 	slaEngine := &fakeSLAEngineService{}
 	svc := WithIncidentSLAEngine(
-		NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, &stubMirrorIncidentService{
-			updateIncident: func(context.Context, domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-				return domain.UpdateIncidentResponse{}, nil
-			},
-		}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{})),
+		NewIncidentServiceWithPublisher(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, nil),
 		slaEngine,
 	)
 
@@ -343,92 +334,6 @@ func TestIncidentService_UpdateIncident_CategoryOnlyChangeRevisesSLAClocks(t *te
 
 	if len(slaEngine.reviseIncidentCalls) != 1 || slaEngine.reviseIncidentCalls[0].incidentID != testDeploymentUUID {
 		t.Fatalf("reviseIncidentCalls = %v, want exactly one for incident %q: a Category-only change must revise SLA clocks", slaEngine.reviseIncidentCalls, testDeploymentUUID)
-	}
-}
-
-// TestSNIncidentService_UpdateIncident_NonEscalationUpdateDoesNotReviseSLAClocks
-// is sn_incident_service.go's own counterpart to the notes-only regression
-// above: its pre-PATCH baseline is only fetched when
-// incidentUpdateTouchesEscalation(req) is true, so a Subject-only PATCH (no
-// state/priority/impact/urgency/assignee) skips it, leaving before.ID nil --
-// without the before.ID != nil gate, comparing that zero-valued priority
-// against the PATCH response's real one read as "changed" and revised a
-// live clock for a plain subject edit.
-func TestSNIncidentService_UpdateIncident_NonEscalationUpdateDoesNotReviseSLAClocks(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/incidents/"+testIncidentSysid, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-			"message": "Incident updated successfully.",
-			"incident": {
-				"id": "` + testIncidentSysid + `", "number": "INC0001",
-				"createdOn": "2026-01-01 00:00:00", "createdBy": "engineer@example.com",
-				"priority": {"id": 1, "label": "Critical"}
-			}
-		}`))
-	})
-
-	slaEngine := &fakeSLAEngineService{}
-	svc := WithIncidentSLAEngine(NewServiceNowIncidentService(newTestSNClient(t, mux), nil), slaEngine)
-
-	subject := "Updated subject text"
-	if _, err := svc.UpdateIncident(contextWithUserIDToken("token"), domain.UpdateIncidentRequest{
-		ID:      testIncidentUUID,
-		Subject: &subject,
-	}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(slaEngine.reviseIncidentCalls) != 0 {
-		t.Errorf("reviseIncidentCalls = %v, want none: a non-escalation update must never revise SLA clocks", slaEngine.reviseIncidentCalls)
-	}
-}
-
-// TestSNIncidentService_UpdateIncident_ServiceIDOnlyChangeRevisesSLAClocks is
-// sn_incident_service.go's own counterpart to
-// TestIncidentService_UpdateIncident_ServiceIDOnlyChangeRevisesSLAClocks:
-// incidentUpdateTouchesEscalation(req) alone used to gate BOTH the baseline
-// fetch and the revision itself, and that function has no idea about
-// ServiceID/Category -- so a ServiceID-only PATCH never even fetched a
-// baseline, let alone revised the clock.
-func TestSNIncidentService_UpdateIncident_ServiceIDOnlyChangeRevisesSLAClocks(t *testing.T) {
-	const newServiceSysid = "22222222222222222222222222222222"
-	mux := http.NewServeMux()
-	mux.HandleFunc("/incidents/"+testIncidentSysid, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodGet {
-			_, _ = w.Write([]byte(`{
-				"id": "` + testIncidentSysid + `", "number": "INC0001",
-				"createdOn": "2026-01-01 00:00:00", "createdBy": "engineer@example.com",
-				"priority": {"id": 1, "label": "Critical"},
-				"service": {"id": "11111111111111111111111111111111", "name": "Service A"}
-			}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{
-			"message": "Incident updated successfully.",
-			"incident": {
-				"id": "` + testIncidentSysid + `", "number": "INC0001",
-				"createdOn": "2026-01-01 00:00:00", "createdBy": "engineer@example.com",
-				"priority": {"id": 1, "label": "Critical"},
-				"service": {"id": "` + newServiceSysid + `", "name": "Service B"}
-			}
-		}`))
-	})
-
-	slaEngine := &fakeSLAEngineService{}
-	svc := WithIncidentSLAEngine(NewServiceNowIncidentService(newTestSNClient(t, mux), nil), slaEngine)
-
-	newServiceID := sysidToUUID(newServiceSysid)
-	if _, err := svc.UpdateIncident(contextWithUserIDToken("token"), domain.UpdateIncidentRequest{
-		ID:        testIncidentUUID,
-		ServiceID: &newServiceID,
-	}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(slaEngine.reviseIncidentCalls) != 1 || slaEngine.reviseIncidentCalls[0].incidentID != testIncidentUUID {
-		t.Fatalf("reviseIncidentCalls = %v, want exactly one for incident %q: a ServiceID-only change must revise SLA clocks", slaEngine.reviseIncidentCalls, testIncidentUUID)
 	}
 }
 

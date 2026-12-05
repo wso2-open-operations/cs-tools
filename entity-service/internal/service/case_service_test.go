@@ -20,12 +20,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"reflect"
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -661,53 +659,6 @@ func (f *fakeSLASearchDelegate) SearchCases(context.Context, domain.SearchCasesR
 	return domain.SearchCasesResponse{Total: 99}, nil
 }
 
-// TestCaseService_SearchCases_SLADelegate_InternalCallerOnly proves
-// WithSLASearchDelegate's own documented contract: an SLA-shaped filter
-// (taskSLABusinessElapsedPercent or slaBreached) is forwarded to the
-// delegate only for an internal (Unrestricted) caller -- an external,
-// customer-portal-scoped caller keeps this data source's own Postgres path
-// and row-level security regardless, and a search with neither SLA filter
-// never delegates even for an internal caller.
-func TestCaseService_SearchCases_SLADelegate_InternalCallerOnly(t *testing.T) {
-	slaFilterReq := domain.SearchCasesRequest{Filters: domain.SearchCasesFilters{
-		Filters: []domain.CaseFieldFilter{{Field: "taskSLABusinessElapsedPercent", Op: "lte", Values: []string{"90"}}},
-	}}
-
-	tests := []struct {
-		name         string
-		scope        AccessScope
-		req          domain.SearchCasesRequest
-		wantDelegate bool
-	}{
-		{name: "internal caller with SLA filter delegates", scope: AccessScope{Unrestricted: true}, req: slaFilterReq, wantDelegate: true},
-		{name: "external caller with SLA filter does not delegate", scope: AccessScope{Unrestricted: false}, req: slaFilterReq, wantDelegate: false},
-		{name: "internal caller with no SLA filter does not delegate", scope: AccessScope{Unrestricted: true}, req: domain.SearchCasesRequest{}, wantDelegate: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			repo := &stubCaseRepo{
-				searchCases: func(context.Context, domain.SearchCasesRequest) ([]domain.SearchCaseView, int, error) {
-					return nil, 0, nil
-				},
-			}
-			delegate := &fakeSLASearchDelegate{}
-			svc := WithSLASearchDelegate(NewCaseService(repo, stubUserRepo{}, nil, stubAccess{scope: tt.scope}, nil), delegate)
-			ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-			resp, err := svc.SearchCases(ctx, tt.req)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if delegate.called != tt.wantDelegate {
-				t.Errorf("delegate called = %v, want %v", delegate.called, tt.wantDelegate)
-			}
-			if tt.wantDelegate && resp.Total != 99 {
-				t.Errorf("expected the delegate's own response (Total=99) to be returned, got %d", resp.Total)
-			}
-		})
-	}
-}
-
 // TestCaseService_SearchCases_SupportedFieldsStillReachRepository proves the
 // fields the Postgres repository does support are not caught by the
 // unsupported-field rejection: each reaches repo.SearchCases unchanged.
@@ -1086,10 +1037,9 @@ func TestCaseService_UpdateCase_RejectsTypeTransferFields(t *testing.T) {
 }
 
 // TestCaseService_UpdateCase_RejectsExclusiveFieldCombinations proves the
-// exclusiveCount/combinableCount split (mirroring sn_case_service.go's own
-// UpdateCase exactly) rejects every combination its ServiceNow counterpart
-// also rejects: two exclusive fields together, or one exclusive field
-// alongside anything from the combinable bundle.
+// exclusiveCount/combinableCount split rejects every disallowed combination:
+// two exclusive fields together, or one exclusive field alongside anything
+// from the combinable bundle.
 func TestCaseService_UpdateCase_RejectsExclusiveFieldCombinations(t *testing.T) {
 	svc := NewCaseService(&stubCaseRepo{}, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil)
 	ctx := context.Background()
@@ -1136,20 +1086,9 @@ func TestCaseService_UpdateCase_RejectsExclusiveFieldCombinations(t *testing.T) 
 // TestCaseService_UpdateCase_UpdatesAssignee covers the happy path: the
 // assignee is resolved by email, work_item.assigned_to_id is set via
 // CaseRepository.UpdateCaseAssignee, the response echoes AssignedTo/
-// AssignedToUser, and the change is mirrored to ServiceNow asynchronously.
+// AssignedToUser.
 func TestCaseService_UpdateCase_UpdatesAssignee(t *testing.T) {
 	assigneeEmail := "assignee@example.com"
-	called := make(chan string, 1)
-	mirror := &stubMirrorCaseService{
-		patchCaseAssigneeFn: func(_ context.Context, caseID string, email *string) error {
-			if email == nil {
-				called <- ""
-				return nil
-			}
-			called <- *email
-			return nil
-		},
-	}
 	repo := &stubCaseRepo{
 		getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
 			// Unassigned before this call, matching this test's intent
@@ -1171,8 +1110,7 @@ func TestCaseService_UpdateCase_UpdatesAssignee(t *testing.T) {
 		}
 		return domain.User{ID: "assignee-id", Email: email, FirstName: "John", LastName: "Roe"}, nil
 	}}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
+	svc := NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	resp, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, AssigneeEmail: json.RawMessage(`"` + assigneeEmail + `"`)})
@@ -1186,14 +1124,6 @@ func TestCaseService_UpdateCase_UpdatesAssignee(t *testing.T) {
 		t.Errorf("AssignedToUser = %+v, want email %q", resp.Case.AssignedToUser, assigneeEmail)
 	}
 
-	select {
-	case got := <-called:
-		if got != assigneeEmail {
-			t.Errorf("mirror got %q, want %q", got, assigneeEmail)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseAssignee was never called")
-	}
 }
 
 // TestCaseService_UpdateCase_RejectsEmptyAssigneeEmail proves an explicitly
@@ -1214,16 +1144,8 @@ func TestCaseService_UpdateCase_RejectsEmptyAssigneeEmail(t *testing.T) {
 // passed through to CaseRepository.UpdateCaseAssignee), never publishes
 // case.assigned (publishCaseAssigned's own `assigneeEmail == ""` guard),
 // records the activity-feed entry with the literal "Unassigned" new value,
-// returns AssignedTo/AssignedToUser as nil, and forwards the clear to the
-// ServiceNow mirror as a nil *string (not an ambiguous empty string).
+// and returns AssignedTo/AssignedToUser as nil.
 func TestCaseService_UpdateCase_ClearsAssignee(t *testing.T) {
-	called := make(chan *string, 1)
-	mirror := &stubMirrorCaseService{
-		patchCaseAssigneeFn: func(_ context.Context, caseID string, email *string) error {
-			called <- email
-			return nil
-		},
-	}
 	var recordedNewValue string
 	repo := &stubCaseRepo{
 		getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
@@ -1256,8 +1178,7 @@ func TestCaseService_UpdateCase_ClearsAssignee(t *testing.T) {
 		return domain.User{}, nil
 	}}
 	publisher := &mockEventPublisher{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
+	svc := NewCaseService(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	resp, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, AssigneeEmail: json.RawMessage(`null`)})
@@ -1277,28 +1198,13 @@ func TestCaseService_UpdateCase_ClearsAssignee(t *testing.T) {
 		t.Errorf("activity new value = %q, want Unassigned", recordedNewValue)
 	}
 
-	select {
-	case got := <-called:
-		if got != nil {
-			t.Errorf("mirror got %v, want nil (clear)", *got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseAssignee was never called")
-	}
 }
 
 // TestCaseService_UpdateCase_AcknowledgesCase covers the first-claim path:
 // CaseRepository.AcknowledgeCase reports alreadyAcknowledged=false, and the
-// claim is mirrored to ServiceNow.
+// claim is echoed on the response.
 func TestCaseService_UpdateCase_AcknowledgesCase(t *testing.T) {
 	ack := true
-	called := make(chan struct{}, 1)
-	mirror := &stubMirrorCaseService{
-		patchCaseAcknowledgeFn: func(context.Context, string) error {
-			called <- struct{}{}
-			return nil
-		},
-	}
 	repo := &stubCaseRepo{
 		acknowledgeCase: func(_ context.Context, caseID, actorID, actorEmail string) (bool, domain.AssignedEngineerRef, string, time.Time, error) {
 			return false, domain.AssignedEngineerRef{ID: actorID, Name: "Jane Doe"}, "CS0001", time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC), nil
@@ -1307,8 +1213,7 @@ func TestCaseService_UpdateCase_AcknowledgesCase(t *testing.T) {
 	userRepo := stubUserRepo{getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
 		return domain.User{ID: "actor-id", Email: email}, nil
 	}}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
+	svc := NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	resp, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, Acknowledge: &ack})
@@ -1322,52 +1227,6 @@ func TestCaseService_UpdateCase_AcknowledgesCase(t *testing.T) {
 		t.Errorf("Number = %q, want CS0001", resp.Case.Number)
 	}
 
-	select {
-	case <-called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseAcknowledge was never called")
-	}
-}
-
-// TestCaseService_UpdateCase_AcknowledgeNoOpSkipsMirror proves a repeat
-// Acknowledge:true against an already-acknowledged case reports
-// AlreadyAcknowledged=true and skips the ServiceNow mirror entirely -- there
-// is nothing new to mirror.
-func TestCaseService_UpdateCase_AcknowledgeNoOpSkipsMirror(t *testing.T) {
-	ack := true
-	mirrorCalled := false
-	mirror := &stubMirrorCaseService{
-		patchCaseAcknowledgeFn: func(context.Context, string) error {
-			mirrorCalled = true
-			return nil
-		},
-	}
-	repo := &stubCaseRepo{
-		acknowledgeCase: func(context.Context, string, string, string) (bool, domain.AssignedEngineerRef, string, time.Time, error) {
-			return true, domain.AssignedEngineerRef{ID: "someone-else", Name: "First Claimer"}, "CS0001", time.Now(), nil
-		},
-	}
-	userRepo := stubUserRepo{getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
-		return domain.User{ID: "actor-id", Email: email}, nil
-	}}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	resp, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, Acknowledge: &ack})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if resp.Case.AlreadyAcknowledged == nil || !*resp.Case.AlreadyAcknowledged {
-		t.Errorf("AlreadyAcknowledged = %v, want true", resp.Case.AlreadyAcknowledged)
-	}
-	if resp.Case.AcknowledgedBy == nil || resp.Case.AcknowledgedBy.Name != "First Claimer" {
-		t.Errorf("AcknowledgedBy = %+v, want name First Claimer", resp.Case.AcknowledgedBy)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if mirrorCalled {
-		t.Error("mirror.patchCaseAcknowledge must not be called for a no-op acknowledge")
-	}
 }
 
 // TestCaseService_UpdateCase_RejectsAcknowledgeFalse proves Acknowledge only
@@ -1383,16 +1242,9 @@ func TestCaseService_UpdateCase_RejectsAcknowledgeFalse(t *testing.T) {
 }
 
 // TestCaseService_UpdateCase_UpdatesParent covers ParentID's own dedicated
-// branch, mirrored to ServiceNow.
+// branch.
 func TestCaseService_UpdateCase_UpdatesParent(t *testing.T) {
 	parentID := "22222222-2222-2222-2222-222222222222"
-	called := make(chan string, 1)
-	mirror := &stubMirrorCaseService{
-		patchCaseParentFn: func(_ context.Context, caseID, gotParentID string) error {
-			called <- gotParentID
-			return nil
-		},
-	}
 	repo := &stubCaseRepo{
 		getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
 			// updateCaseParent now fetches both the case (old parent, if
@@ -1413,22 +1265,13 @@ func TestCaseService_UpdateCase_UpdatesParent(t *testing.T) {
 	userRepo := stubUserRepo{getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
 		return domain.User{ID: "actor-id", Email: email}, nil
 	}}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
+	svc := NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	if _, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, ParentID: &parentID}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	select {
-	case got := <-called:
-		if got != parentID {
-			t.Errorf("mirror got %q, want %q", got, parentID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseParent was never called")
-	}
 }
 
 // TestCaseService_UpdateCase_UpdatesFieldsBundle proves the combinable
@@ -1469,7 +1312,7 @@ func TestCaseService_UpdateCase_UpdatesFieldsBundle(t *testing.T) {
 
 // TestCaseService_UpdateCase_AcceptsAutocloseHold is the regression guard for
 // digiops-cs#3318: the CSM portal's "Hold auto-closure" PATCH carries only
-// autocloseHoldUntil, which this data source used to reject with a 400 ("only
+// autocloseHoldUntil, which used to be rejected with a 400 ("only
 // supported for the ServiceNow data source") even though every case-like table
 // has the autoclosure_step/autoclosure_state_on columns for it. It must reach
 // CaseRepository.UpdateCaseFields untouched, alone and beside other plain fields.
@@ -1509,143 +1352,6 @@ func TestCaseService_UpdateCase_AcceptsAutocloseHold(t *testing.T) {
 				t.Errorf("repo saw AutocloseHoldUntil = %v, want %v", gotReq.AutocloseHoldUntil, holdUntil)
 			}
 		})
-	}
-}
-
-// TestCaseService_UpdateCase_AutocloseHoldIsMirroredToServiceNow proves the hold
-// reaches ServiceNow under dual-write, in ServiceNow's date-only format, and is
-// recorded in the writeback payload so a failed mirror can be replayed. This is
-// the write that matters: ServiceNow's own flow is what closes (or doesn't close)
-// the case, so a hold stored only in Postgres would not stop anything.
-func TestCaseService_UpdateCase_AutocloseHoldIsMirroredToServiceNow(t *testing.T) {
-	holdUntil := time.Date(2026, 10, 22, 18, 29, 0, 0, time.UTC)
-
-	var mu sync.Mutex
-	var gotReq domain.UpdateCaseRequest
-	called := make(chan struct{})
-	mirror := &stubMirrorCaseService{
-		patchCaseFieldsBundleFn: func(_ context.Context, _ string, req domain.UpdateCaseRequest) error {
-			mu.Lock()
-			gotReq = req
-			mu.Unlock()
-			close(called)
-			return errors.New("sn down")
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	repo := &stubCaseRepo{
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{}, nil
-		},
-		updateCaseFields: func(_ context.Context, _ domain.UpdateCaseRequest, _, _ string) (time.Time, error) {
-			return time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC), nil
-		},
-	}
-	userRepo := stubUserRepo{getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
-		return domain.User{ID: "actor-id", Email: email}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, AutocloseHoldUntil: &holdUntil}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case <-called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseFieldsBundle was never called")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if gotReq.AutocloseHoldUntil == nil || !gotReq.AutocloseHoldUntil.Equal(holdUntil) {
-		t.Errorf("mirror saw AutocloseHoldUntil = %v, want %v", gotReq.AutocloseHoldUntil, holdUntil)
-	}
-
-	// The mirror failed on purpose: the replay payload must carry the date.
-	waitFor(t, func() bool { return failures.count() == 1 })
-	failures.mu.Lock()
-	defer failures.mu.Unlock()
-	var payload map[string]any
-	if err := json.Unmarshal(failures.calls[0].Payload, &payload); err != nil {
-		t.Fatalf("decode writeback payload: %v", err)
-	}
-	if got := payload["autocloseHoldUntil"]; got != "2026-10-22" {
-		t.Errorf("writeback payload autocloseHoldUntil = %v, want 2026-10-22", got)
-	}
-}
-
-// TestCaseService_UpdateCase_AutocloseHoldReachesServiceNowOverHTTP is the
-// end-to-end proof for the dual-write promise: the hold must actually arrive at
-// ServiceNow. Unlike the stubbed-mirror test above, this runs the real chain
-// production wires in routes.go -- caseService, the async writeback dispatcher
-// and a real snCaseService as the mirror -- against a fake ServiceNow server,
-// and asserts the request ServiceNow receives: a PATCH on the case's own sysid,
-// the date-only value its integration service accepts, only that one field,
-// and the caller's own token forwarded so ServiceNow attributes the change.
-func TestCaseService_UpdateCase_AutocloseHoldReachesServiceNowOverHTTP(t *testing.T) {
-	// 18:29 UTC on the 22nd is the end of that day in Sri Lanka, which is what
-	// the portal sends for a hold picked as 22 Oct.
-	holdUntil := time.Date(2026, 10, 22, 18, 29, 0, 0, time.UTC)
-	userToken := fakeJWTWithEmail(t, "jane.doe@example.com")
-
-	type seen struct {
-		method, path, userToken string
-		body                    map[string]any
-	}
-	got := make(chan seen, 1)
-	client := newTestCaseClient(t, func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		select {
-		case got <- seen{method: r.Method, path: r.URL.Path, userToken: r.Header.Get("x-user-id-token"), body: body}:
-		default:
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"message": "Case updated successfully.", "case": {"id": "` + testWLCaseSysid + `", "updatedOn": "2026-10-07 10:00:00", "updatedBy": "jane.doe@example.com"}}`))
-	})
-	mirror := NewServiceNowCaseService(client, nil, nil, nil, nil, "", nil)
-
-	repo := &stubCaseRepo{
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{}, nil
-		},
-		updateCaseFields: func(_ context.Context, _ domain.UpdateCaseRequest, _, _ string) (time.Time, error) {
-			return time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC), nil
-		},
-	}
-	userRepo := stubUserRepo{getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
-		return domain.User{ID: "actor-id", Email: email}, nil
-	}}
-	failures := &recordingSNWritebackFailures{}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, NewSNWritebackDispatcher(failures), mirror, nil, "")
-
-	if _, err := svc.UpdateCase(contextWithUserIDToken(userToken), domain.UpdateCaseRequest{ID: testDeploymentUUID, AutocloseHoldUntil: &holdUntil}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case r := <-got:
-		if r.method != http.MethodPatch {
-			t.Errorf("ServiceNow got %s, want PATCH", r.method)
-		}
-		if want := "/cases/" + uuidToSysid(testDeploymentUUID); r.path != want {
-			t.Errorf("ServiceNow got path %q, want %q", r.path, want)
-		}
-		if r.userToken != userToken {
-			t.Errorf("the caller's user token was not forwarded to ServiceNow")
-		}
-		if len(r.body) != 1 || r.body["autocloseHoldUntil"] != "2026-10-22" {
-			t.Errorf("ServiceNow got body %v, want exactly {autocloseHoldUntil: 2026-10-22}", r.body)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("ServiceNow never received the hold: the dual-write mirror did not reach it")
-	}
-	// ServiceNow accepted it, so nothing must be queued for replay.
-	time.Sleep(50 * time.Millisecond)
-	if n := failures.count(); n != 0 {
-		t.Errorf("recorded %d writeback failures for a mirror ServiceNow accepted", n)
 	}
 }
 
@@ -1735,7 +1441,7 @@ func TestCaseService_UpdateCase_WorkaroundProvidedTriggersFieldEffects(t *testin
 		return domain.User{ID: "actor-id", Email: email}, nil
 	}}
 	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, slaEngine, "")
+	svc := WithSLAEngine(NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil), slaEngine)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	if _, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, WorkaroundProvided: &workaroundProvided}); err != nil {
@@ -1764,7 +1470,7 @@ func TestCaseService_UpdateCase_WorkaroundRecallAlsoTriggersFieldEffects(t *test
 		return domain.User{ID: "actor-id", Email: email}, nil
 	}}
 	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, slaEngine, "")
+	svc := WithSLAEngine(NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil), slaEngine)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	if _, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, WorkaroundProvided: &workaroundProvided}); err != nil {
@@ -1795,7 +1501,7 @@ func TestCaseService_UpdateCase_PublishesWorkaroundProvided(t *testing.T) {
 		return domain.User{ID: "actor-id", Email: email}, nil
 	}}
 	pub := &mockEventPublisher{}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, pub, alwaysUnrestrictedAccess{}, nil, nil, nil, &fakeSLAEngineService{}, "")
+	svc := WithSLAEngine(NewCaseService(repo, userRepo, pub, alwaysUnrestrictedAccess{}, nil), &fakeSLAEngineService{})
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	if _, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, WorkaroundProvided: &workaroundProvided}); err != nil {
@@ -1829,7 +1535,7 @@ func TestCaseService_UpdateCase_DoesNotPublishWorkaroundProvidedOnRecall(t *test
 		return domain.User{ID: "actor-id", Email: email}, nil
 	}}
 	pub := &mockEventPublisher{}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, pub, alwaysUnrestrictedAccess{}, nil, nil, nil, &fakeSLAEngineService{}, "")
+	svc := WithSLAEngine(NewCaseService(repo, userRepo, pub, alwaysUnrestrictedAccess{}, nil), &fakeSLAEngineService{})
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	if _, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, WorkaroundProvided: &workaroundProvided}); err != nil {
@@ -1973,14 +1679,6 @@ func TestCaseService_SearchCases_AnyOfReachesRepository(t *testing.T) {
 	}
 }
 
-// stubMirrorCaseService is a minimal CaseService stub that implements
-// CreateCase (called directly, synchronously, by createCaseSNFirst) plus the
-// two narrow interfaces the async mirror dispatches through: snFieldPatcher
-// (patchCaseFields) and snCommentMirror (CreateBareCaseComment). It
-// deliberately does NOT implement UpdateCase or the full CreateCaseComment —
-// the mirror never calls either of those on this stub, only the bare/lean
-// methods, and a stray call to the wrong one should fail loudly (embedding
-// CaseService with these left unset means such a call panics on a nil func).
 // stubProjectContactRepo backs validateWatchListProjectMembership's tests.
 // Only GetProjectContactByUserID is ever called by that check; a stray call
 // to SearchProjectContacts panics rather than silently returning nothing.
@@ -2003,318 +1701,9 @@ func (s *stubProjectContactRepo) GetProjectContactByUserID(ctx context.Context, 
 	panic("not implemented")
 }
 
-type stubMirrorCaseService struct {
-	CaseService
-	createCase                    func(ctx context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error)
-	patchCaseFieldsFn             func(ctx context.Context, caseID string, state *domain.CaseState, severity *domain.CaseSeverity, workState *domain.CaseWorkState, markFixIssued *bool, resolution *caseResolutionFields, asSystemUser bool) (domain.UpdatedCase, error)
-	createBareCaseComment         func(ctx context.Context, caseID string, commentType domain.CommentType, content string) (domain.CaseCommentDetail, error)
-	addCaseTagAsFn                func(ctx context.Context, caseID, label, actorEmail string) (domain.Tag, error)
-	removeCaseTagFn               func(ctx context.Context, caseID, tagID string) error
-	patchCaseWatchListFn          func(ctx context.Context, caseID string, userIDs []string) (domain.UpdatedCase, error)
-	patchCaseAssigneeFn           func(ctx context.Context, caseID string, assigneeEmail *string) error
-	patchCaseAcknowledgeFn        func(ctx context.Context, caseID string) error
-	patchCaseParentFn             func(ctx context.Context, caseID, parentID string) error
-	patchCaseFieldsBundleFn       func(ctx context.Context, caseID string, req domain.UpdateCaseRequest) error
-	projectContactEmailsByRoleFn  func(ctx context.Context, projectID, role string) ([]string, error)
-	accountDefaultWatcherEmailsFn func(ctx context.Context, projectID string) ([]string, error)
-	accountSRETeamFn              func(ctx context.Context, projectID string) (string, string, error)
-	getCaseEtaSharedOnFn          func(ctx context.Context, caseID string) (*time.Time, error)
-	// searchCaseCommentsFn backs mirrorInitialSNComments' call right after
-	// createCaseSNFirst's own Postgres insert succeeds (case_service.go) --
-	// unset in the overwhelming majority of tests here, which don't care
-	// about comment mirroring, so it defaults to "no comments, no error"
-	// (see SearchCaseComments below) rather than requiring every existing
-	// CreateCase test to configure it.
-	searchCaseCommentsFn func(ctx context.Context, req domain.SearchCaseCommentsRequest) (domain.SearchCaseCommentsResponse, error)
-}
-
-func (s *stubMirrorCaseService) ProjectContactEmailsByRole(ctx context.Context, projectID, role string) ([]string, error) {
-	if s.projectContactEmailsByRoleFn != nil {
-		return s.projectContactEmailsByRoleFn(ctx, projectID, role)
-	}
-	return nil, nil
-}
-
-func (s *stubMirrorCaseService) AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error) {
-	if s.accountDefaultWatcherEmailsFn != nil {
-		return s.accountDefaultWatcherEmailsFn(ctx, projectID)
-	}
-	return nil, nil
-}
-
-func (s *stubMirrorCaseService) AccountSRETeam(ctx context.Context, projectID string) (string, string, error) {
-	if s.accountSRETeamFn != nil {
-		return s.accountSRETeamFn(ctx, projectID)
-	}
-	return "", "", nil
-}
-
-func (s *stubMirrorCaseService) GetCaseEtaSharedOn(ctx context.Context, caseID string) (*time.Time, error) {
-	if s.getCaseEtaSharedOnFn != nil {
-		return s.getCaseEtaSharedOnFn(ctx, caseID)
-	}
-	return nil, nil
-}
-
-func (s *stubMirrorCaseService) CreateCase(ctx context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-	return s.createCase(ctx, req)
-}
-
-func (s *stubMirrorCaseService) SearchCaseComments(ctx context.Context, req domain.SearchCaseCommentsRequest) (domain.SearchCaseCommentsResponse, error) {
-	if s.searchCaseCommentsFn != nil {
-		return s.searchCaseCommentsFn(ctx, req)
-	}
-	return domain.SearchCaseCommentsResponse{}, nil
-}
-
-func (s *stubMirrorCaseService) patchCaseFields(ctx context.Context, caseID string, state *domain.CaseState, severity *domain.CaseSeverity, workState *domain.CaseWorkState, markFixIssued *bool, resolution *caseResolutionFields, asSystemUser bool) (domain.UpdatedCase, error) {
-	return s.patchCaseFieldsFn(ctx, caseID, state, severity, workState, markFixIssued, resolution, asSystemUser)
-}
-
-func (s *stubMirrorCaseService) CreateBareCaseComment(ctx context.Context, caseID string, commentType domain.CommentType, content string) (domain.CaseCommentDetail, error) {
-	return s.createBareCaseComment(ctx, caseID, commentType, content)
-}
-
-func (s *stubMirrorCaseService) patchCaseAssignee(ctx context.Context, caseID string, assigneeEmail *string) error {
-	return s.patchCaseAssigneeFn(ctx, caseID, assigneeEmail)
-}
-
-func (s *stubMirrorCaseService) patchCaseAcknowledge(ctx context.Context, caseID string) error {
-	return s.patchCaseAcknowledgeFn(ctx, caseID)
-}
-
-func (s *stubMirrorCaseService) patchCaseParent(ctx context.Context, caseID, parentID string) error {
-	return s.patchCaseParentFn(ctx, caseID, parentID)
-}
-
-func (s *stubMirrorCaseService) patchCaseFieldsBundle(ctx context.Context, caseID string, req domain.UpdateCaseRequest) error {
-	return s.patchCaseFieldsBundleFn(ctx, caseID, req)
-}
-
-func (s *stubMirrorCaseService) AddCaseTagAs(ctx context.Context, caseID, label, actorEmail string) (domain.Tag, error) {
-	return s.addCaseTagAsFn(ctx, caseID, label, actorEmail)
-}
-
-func (s *stubMirrorCaseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) error {
-	return s.removeCaseTagFn(ctx, caseID, tagID)
-}
-
-func (s *stubMirrorCaseService) patchCaseWatchList(ctx context.Context, caseID string, userIDs []string) (domain.UpdatedCase, error) {
-	return s.patchCaseWatchListFn(ctx, caseID, userIDs)
-}
-
-// TestCaseService_UpdateCase_MirrorsFieldToServiceNow is the pilot's core
-// regression guard, table-driven over all three mirrored fields
-// (State/Severity/WorkState): each must reach the mirror via patchCaseFields
-// (the bare, read-free PATCH — see that method's own doc comment) with
-// exactly the one field it set and the other two nil, never via the full
-// snCaseService.UpdateCase (this stub doesn't even implement that — see
-// stubMirrorCaseService's own doc comment).
-func TestCaseService_UpdateCase_MirrorsFieldToServiceNow(t *testing.T) {
-	// work_in_progress, not open: no transition table (customer or agent)
-	// ever allows a caller to move a case back into open, so a target state
-	// for this mirroring test has to be one that's actually reachable --
-	// see case_state_transitions.go.
-	state := domain.CaseStateWorkInProgress
-	severity := domain.CaseSeverityHigh
-	workState := domain.CaseWorkStateOngoing
-
-	tests := []struct {
-		name string
-		req  domain.UpdateCaseRequest
-	}{
-		{name: "state", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &state}},
-		{name: "severity", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, Severity: &severity}},
-		{name: "workState", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, WorkState: &workState}},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var mu sync.Mutex
-			var gotCaseID string
-			var gotState *domain.CaseState
-			var gotSeverity *domain.CaseSeverity
-			var gotWorkState *domain.CaseWorkState
-			called := make(chan struct{})
-			mirror := &stubMirrorCaseService{
-				patchCaseFieldsFn: func(_ context.Context, caseID string, state *domain.CaseState, severity *domain.CaseSeverity, workState *domain.CaseWorkState, _ *bool, _ *caseResolutionFields, _ bool) (domain.UpdatedCase, error) {
-					mu.Lock()
-					gotCaseID, gotState, gotSeverity, gotWorkState = caseID, state, severity, workState
-					mu.Unlock()
-					close(called)
-					return domain.UpdatedCase{}, nil
-				},
-			}
-			failures := &recordingSNWritebackFailures{}
-			dispatcher := NewSNWritebackDispatcher(failures)
-
-			repo := &stubCaseRepo{
-				// UpdateCase's state/workState branch now always fetches
-				// the case's prior state/workState (for the activity-feed
-				// entry, not just event publishing) -- irrelevant to this
-				// test's own mirror assertions, just needs to not panic.
-				getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-					priorState := domain.CaseStateOpen
-					priorWorkState := domain.CaseWorkStatePaused
-					return domain.CaseView{ID: id, State: &priorState, WorkState: &priorWorkState}, nil
-				},
-				updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-					return domain.Case{ID: req.ID, State: req.State, Severity: req.Severity, WorkState: req.WorkState}, req.Severity, nil
-				},
-			}
-			svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-			if _, err := svc.UpdateCase(context.Background(), tc.req); err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-
-			select {
-			case <-called:
-			case <-time.After(2 * time.Second):
-				t.Fatal("mirror.patchCaseFields was never called")
-			}
-
-			mu.Lock()
-			defer mu.Unlock()
-			if gotCaseID != testDeploymentUUID {
-				t.Errorf("mirror got caseID %q, want %q", gotCaseID, testDeploymentUUID)
-			}
-			wantState, wantSeverity, wantWorkState := tc.req.State, tc.req.Severity, tc.req.WorkState
-			if (gotState == nil) != (wantState == nil) || (gotState != nil && *gotState != *wantState) {
-				t.Errorf("mirror got state %v, want %v", gotState, wantState)
-			}
-			if (gotSeverity == nil) != (wantSeverity == nil) || (gotSeverity != nil && *gotSeverity != *wantSeverity) {
-				t.Errorf("mirror got severity %v, want %v", gotSeverity, wantSeverity)
-			}
-			if (gotWorkState == nil) != (wantWorkState == nil) || (gotWorkState != nil && *gotWorkState != *wantWorkState) {
-				t.Errorf("mirror got workState %v, want %v", gotWorkState, wantWorkState)
-			}
-			if got := failures.count(); got != 0 {
-				t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-			}
-		})
-	}
-}
-
-// TestCaseService_UpdateCase_SameStateResendSkipsMirror is the regression
-// guard for the largest recurring entry in sn_writeback_failures: a caller
-// resending the exact state the case is already in (a documented
-// read-then-write race in applyCustomerReplyStateTransition, or a plain
-// retry/double-click) must no-op in Postgres as before AND must never reach
-// the ServiceNow mirror -- the downstream data source's own workflow has no
-// "transition to self" entry, so it rejected this identically on every
-// single attempt with no path to ever succeed on retry.
-func TestCaseService_UpdateCase_SameStateResendSkipsMirror(t *testing.T) {
-	sameState := domain.CaseStateOpen
-	mirrorCalled := false
-	mirror := &stubMirrorCaseService{
-		patchCaseFieldsFn: func(context.Context, string, *domain.CaseState, *domain.CaseSeverity, *domain.CaseWorkState, *bool, *caseResolutionFields, bool) (domain.UpdatedCase, error) {
-			mirrorCalled = true
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{ID: testDeploymentUUID, State: &sameState}, nil
-		},
-		updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-			return domain.Case{ID: req.ID, State: req.State}, nil, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &sameState}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	time.Sleep(50 * time.Millisecond)
-	if mirrorCalled {
-		t.Error("mirror.patchCaseFields must not be called for a same-state resend")
-	}
-}
-
-// TestCaseService_UpdateCase_ConcurrentSameStateDispatchesMirrorOnce proves
-// the mirror decision comes from the previous state the repository read under
-// its row lock, not from the pre-write read. Two UpdateCase calls both read the
-// case as work_in_progress (a barrier holds each pre-write read until both have
-// happened, so neither write has committed yet) and both ask for
-// waiting_on_wso2. The fake repository serializes the writes like the real row
-// lock: the first sees work_in_progress as its previous state, the second sees
-// waiting_on_wso2. Only the first committed a real transition, so exactly one
-// mirror PATCH may be dispatched; a second would be a self-transition the
-// downstream data source rejects.
-func TestCaseService_UpdateCase_ConcurrentSameStateDispatchesMirrorOnce(t *testing.T) {
-	prior := domain.CaseStateWorkInProgress
-	target := domain.CaseStateWaitingOnWSO2
-
-	var (
-		mu       sync.Mutex
-		stored   = prior
-		arrived  int
-		released = make(chan struct{})
-	)
-	var mirrorCalls atomic.Int32
-	mirror := &stubMirrorCaseService{
-		patchCaseFieldsFn: func(context.Context, string, *domain.CaseState, *domain.CaseSeverity, *domain.CaseWorkState, *bool, *caseResolutionFields, bool) (domain.UpdatedCase, error) {
-			mirrorCalls.Add(1)
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			// Both calls take their pre-write snapshot before either writes.
-			snapshot := prior
-			mu.Lock()
-			arrived++
-			if arrived == 2 {
-				close(released)
-			}
-			mu.Unlock()
-			select {
-			case <-released:
-			case <-time.After(2 * time.Second):
-			}
-			return domain.CaseView{ID: testDeploymentUUID, State: &snapshot}, nil
-		},
-		updateCasePrev: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, *domain.CaseState, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			prev := stored
-			stored = *req.State
-			return domain.Case{ID: req.ID, State: req.State}, nil, &prev, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			st := target
-			if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &st}); err != nil {
-				t.Errorf("unexpected error: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-
-	// The mirror dispatches asynchronously; give any (erroneous) second
-	// dispatch time to land before counting.
-	time.Sleep(100 * time.Millisecond)
-	if got := mirrorCalls.Load(); got != 1 {
-		t.Errorf("mirror dispatched %d times for two racing identical state updates, want exactly 1", got)
-	}
-}
-
 // TestCaseService_UpdateCase_PublishesStatusChanged is the regression guard
 // for a real bug: caseService.UpdateCase never published case.status_changed
-// at all, for any DATA_SOURCE that writes state through this repository
-// (not just DATA_SOURCE=postgres-servicenow-dual-write) -- the wiring
-// snCaseService.UpdateCase already had (publishStatusChanged) was simply
-// missing here. Also proves the display label sent matches ServiceNow's own
+// at all. Also proves the display label sent matches the portal's own
 // wording (caseStateDisplayLabel), not the raw lowercase domain enum value.
 func TestCaseService_UpdateCase_PublishesStatusChanged(t *testing.T) {
 	newState := domain.CaseStateWaitingOnWSO2
@@ -2352,7 +1741,7 @@ func TestCaseService_UpdateCase_PublishesStatusChanged(t *testing.T) {
 		t.Fatalf("failed to decode payload: %v", err)
 	}
 	if payload.NewStatus != "Waiting on WSO2" {
-		t.Errorf("NewStatus = %q, want %q (ServiceNow's own display label)", payload.NewStatus, "Waiting on WSO2")
+		t.Errorf("NewStatus = %q, want %q (the portal's display label)", payload.NewStatus, "Waiting on WSO2")
 	}
 }
 
@@ -2636,13 +2025,10 @@ func TestCaseService_UpdateCase_DoesNotPublishSeverityChangedOnNoOp(t *testing.T
 }
 
 // TestCaseService_UpdateCase_AppliesStateSLAEffects is the regression guard
-// for a real, live-observed gap: the Postgres/dual-write path never
+// for a real, live-observed gap: the Postgres path never
 // paused/resumed/completed workaround or resolution clocks on any state
-// transition at all -- SLAEngineService.ApplyCaseStateEffects was only ever
-// wired into snCaseService.UpdateCase (the plain ServiceNow data source).
-// Fires unconditionally on req.State != nil, even a no-op re-PATCH -- every
-// effect ApplyCaseStateEffects applies is idempotent, matching
-// snCaseService's own call site (see its own doc comment).
+// transition at all. Fires unconditionally on req.State != nil, even a no-op
+// re-PATCH -- every effect ApplyCaseStateEffects applies is idempotent.
 func TestCaseService_UpdateCase_AppliesStateSLAEffects(t *testing.T) {
 	newState := domain.CaseStateAwaitingInfo
 	repo := &stubCaseRepo{
@@ -2658,7 +2044,7 @@ func TestCaseService_UpdateCase_AppliesStateSLAEffects(t *testing.T) {
 		},
 	}
 	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, slaEngine, "")
+	svc := WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), slaEngine)
 
 	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &newState}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -2672,12 +2058,9 @@ func TestCaseService_UpdateCase_AppliesStateSLAEffects(t *testing.T) {
 // TestCaseService_UpdateCase_RevisesSLAClocksOnSeverityChange is the
 // regression guard for the severity half of the same gap
 // TestCaseService_UpdateCase_AppliesStateSLAEffects closes for state:
-// the Postgres/dual-write path never cancelled a case's old-severity clocks
-// and registered fresh ones on a severity change -- SLAEngineService.
-// ReviseCaseClocks was only ever wired into snCaseService.UpdateCase.
-// Gated on a genuine change, unlike ApplyCaseStateEffects above -- matching
-// reviseCaseSLAClocks' own call site (sn_case_service.go), which only fires
-// when severity actually changed.
+// the Postgres path never cancelled a case's old-severity clocks
+// and registered fresh ones on a severity change. Gated on a genuine change,
+// unlike ApplyCaseStateEffects above.
 func TestCaseService_UpdateCase_RevisesSLAClocksOnSeverityChange(t *testing.T) {
 	newSeverity := domain.CaseSeverityCritical
 	oldSeverity := domain.CaseSeverityLow
@@ -2694,7 +2077,7 @@ func TestCaseService_UpdateCase_RevisesSLAClocksOnSeverityChange(t *testing.T) {
 		},
 	}
 	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, slaEngine, "")
+	svc := WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), slaEngine)
 
 	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, Severity: &newSeverity}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -2725,7 +2108,7 @@ func TestCaseService_UpdateCase_DoesNotReviseSLAClocksOnNoOp(t *testing.T) {
 		},
 	}
 	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, slaEngine, "")
+	svc := WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), slaEngine)
 
 	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, Severity: &sameSeverity}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -2761,7 +2144,7 @@ func TestCaseService_UpdateCase_ReappliesStateSLAEffectsAfterSeverityRevision(t 
 		},
 	}
 	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, slaEngine, "")
+	svc := WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), slaEngine)
 
 	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, Severity: &newSeverity}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -2803,7 +2186,7 @@ func TestCaseService_UpdateCase_AdminReopen_MovesClosedCaseAndSkipsSideEffects(t
 	slaEngine := &fakeSLAEngineService{}
 	publisher := &mockEventPublisher{}
 	svc := WithDeletedAttachmentsForCSMPortal(
-		NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, publisher, alwaysUnrestrictedAccess{}, nil, nil, nil, slaEngine, ""),
+		WithSLAEngine(NewCaseService(repo, stubUserRepo{}, publisher, alwaysUnrestrictedAccess{}, nil), slaEngine),
 		"csm-portal-backend",
 	)
 	// AdminReopen only takes effect for a caller whose own client id is the
@@ -2840,7 +2223,7 @@ func TestCaseService_UpdateCase_AdminReopen_RejectedWithoutFlag(t *testing.T) {
 			return domain.CaseView{ID: testDeploymentUUID, State: &closed}, nil
 		},
 	}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, &fakeSLAEngineService{}, "")
+	svc := WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), &fakeSLAEngineService{})
 
 	_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &newState})
 	var valErr *apierror.ValidationError
@@ -2863,7 +2246,7 @@ func TestCaseService_UpdateCase_AdminReopen_RejectedForExternalCaller(t *testing
 		},
 	}
 	external := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: false, HasInternalAccess: false}}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, external, nil, nil, nil, &fakeSLAEngineService{}, "")
+	svc := WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, external, nil), &fakeSLAEngineService{})
 
 	adminReopen := true
 	_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &newState, AdminReopen: &adminReopen})
@@ -2894,7 +2277,7 @@ func TestCaseService_UpdateCase_AdminReopen_RejectedForInternalCallerNotThePorta
 		},
 	}
 	svc := WithDeletedAttachmentsForCSMPortal(
-		NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, &fakeSLAEngineService{}, ""),
+		WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), &fakeSLAEngineService{}),
 		"csm-portal-backend",
 	)
 
@@ -2930,7 +2313,7 @@ func TestCaseService_UpdateCase_AdminReopen_RejectedForNonCaseType(t *testing.T)
 		},
 	}
 	svc := WithDeletedAttachmentsForCSMPortal(
-		NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, &fakeSLAEngineService{}, ""),
+		WithSLAEngine(NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), &fakeSLAEngineService{}),
 		"csm-portal-backend",
 	)
 	ctx := auth.WithIdentity(context.Background(), auth.Identity{ClientID: "csm-portal-backend"})
@@ -2949,212 +2332,13 @@ func TestCaseService_UpdateCase_AdminReopen_RejectedForNonCaseType(t *testing.T)
 func TestCaseService_UpdateCase_AdminReopen_ValidatesFieldCombination(t *testing.T) {
 	adminReopen := true
 	reason := "because"
-	svc := NewCaseServiceWithSNWriteback(&stubCaseRepo{}, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, nil, nil, &fakeSLAEngineService{}, "")
+	svc := WithSLAEngine(NewCaseService(&stubCaseRepo{}, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil), &fakeSLAEngineService{})
 
 	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, AdminReopen: &adminReopen}); err == nil {
 		t.Error("expected an error when adminReopen is set without state")
 	}
 	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, ReopenReason: &reason}); err == nil {
 		t.Error("expected an error when reopenReason is set without adminReopen")
-	}
-}
-
-// TestCaseService_UpdateCase_RecordsSNWritebackFailureOnMirrorError covers
-// the failure path: Postgres already committed by the time Dispatch runs, so
-// a failed mirror write must not surface as an UpdateCase error — it's
-// recorded to sn_writeback_failures instead (see SNWritebackDispatcher).
-func TestCaseService_UpdateCase_RecordsSNWritebackFailureOnMirrorError(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		patchCaseFieldsFn: func(context.Context, string, *domain.CaseState, *domain.CaseSeverity, *domain.CaseWorkState, *bool, *caseResolutionFields, bool) (domain.UpdatedCase, error) {
-			return domain.UpdatedCase{}, errors.New("sn downstream unreachable")
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-
-	workState := domain.CaseWorkStatePaused
-	repo := &stubCaseRepo{
-		getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-			priorWorkState := domain.CaseWorkStateOngoing
-			return domain.CaseView{ID: id, WorkState: &priorWorkState}, nil
-		},
-		updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-			return domain.Case{ID: req.ID, WorkState: req.WorkState}, nil, nil
-		},
-	}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	resp, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, WorkState: &workState})
-	if err != nil {
-		t.Fatalf("UpdateCase must still succeed on a failed best-effort mirror write, got: %v", err)
-	}
-	if resp.Case.WorkState == nil || *resp.Case.WorkState != workState {
-		t.Errorf("UpdateCase response WorkState = %v, want %v", resp.Case.WorkState, workState)
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
-	req := failures.calls[0]
-	if req.EntityType != "case" || req.EntityID != testDeploymentUUID || req.Operation != "update" {
-		t.Errorf("unexpected failure record: %+v", req)
-	}
-}
-
-// TestCaseService_UpdateCase_MarkFixIssued_MirrorsToServiceNow proves a
-// first-time markFixIssued write persists via MarkCaseFixIssued and
-// dispatches an async ServiceNow mirror carrying markFixIssued:true, the
-// same shape as State/Severity/WorkState's own mirror
-// (TestCaseService_UpdateCase_MirrorsFieldToServiceNow).
-func TestCaseService_UpdateCase_MarkFixIssued_MirrorsToServiceNow(t *testing.T) {
-	fixIssuedOn := time.Date(2026, 9, 24, 10, 0, 0, 0, time.UTC)
-
-	var mu sync.Mutex
-	var gotCaseID string
-	var gotMarkFixIssued *bool
-	called := make(chan struct{})
-	mirror := &stubMirrorCaseService{
-		patchCaseFieldsFn: func(_ context.Context, caseID string, state *domain.CaseState, severity *domain.CaseSeverity, workState *domain.CaseWorkState, markFixIssued *bool, resolution *caseResolutionFields, _ bool) (domain.UpdatedCase, error) {
-			mu.Lock()
-			gotCaseID, gotMarkFixIssued = caseID, markFixIssued
-			mu.Unlock()
-			close(called)
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-
-	repo := &stubCaseRepo{
-		markCaseFixIssued: func(_ context.Context, caseID string) (time.Time, bool, error) {
-			if caseID != testDeploymentUUID {
-				t.Errorf("MarkCaseFixIssued got caseID %q, want %q", caseID, testDeploymentUUID)
-			}
-			return fixIssuedOn, false, nil
-		},
-	}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	markFixIssued := true
-	resp, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, MarkFixIssued: &markFixIssued})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if resp.Case.FixIssued == nil || !resp.Case.FixIssued.Equal(fixIssuedOn) {
-		t.Errorf("resp.Case.FixIssued = %v, want %v", resp.Case.FixIssued, fixIssuedOn)
-	}
-
-	select {
-	case <-called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseFields was never called")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotCaseID != testDeploymentUUID {
-		t.Errorf("mirror got caseID %q, want %q", gotCaseID, testDeploymentUUID)
-	}
-	if gotMarkFixIssued == nil || !*gotMarkFixIssued {
-		t.Errorf("mirror got markFixIssued %v, want true", gotMarkFixIssued)
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestCaseService_UpdateCase_StateNoOp_DoesNotMirror proves a State PATCH
-// that re-sends the case's own current state (a no-op re-PATCH, legal
-// without a transition-table check per the state-transition guard above)
-// does not dispatch a ServiceNow mirror write at all. Before this fix, the
-// mirror dispatch fired on every req.State != nil regardless of whether the
-// state actually changed, unlike the sibling activity-log/publish guards in
-// the same method -- so two near-simultaneous callers both moving a case to
-// the same target state (e.g. applyCustomerReplyStateTransition racing
-// itself, see that method's own KNOWN GAP) each dispatched an identical
-// mirror PATCH, and the downstream data source's second one landed as a
-// self-transition most workflows don't allow (observed live: "Invalid
-// transition from 'Waiting On WSO2' to stateKey 1003. Allowed transitions:
-// Closed.").
-func TestCaseService_UpdateCase_StateNoOp_DoesNotMirror(t *testing.T) {
-	state := domain.CaseStateWaitingOnWSO2
-
-	mirrorCalled := false
-	mirror := &stubMirrorCaseService{
-		patchCaseFieldsFn: func(context.Context, string, *domain.CaseState, *domain.CaseSeverity, *domain.CaseWorkState, *bool, *caseResolutionFields, bool) (domain.UpdatedCase, error) {
-			mirrorCalled = true
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-
-	repo := &stubCaseRepo{
-		getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-			// Already in the requested state -- a no-op re-PATCH.
-			priorState := domain.CaseStateWaitingOnWSO2
-			return domain.CaseView{ID: id, State: &priorState}, nil
-		},
-		updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-			return domain.Case{ID: req.ID, State: req.State}, nil, nil
-		},
-	}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &state}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Give any wrongly-dispatched async mirror a moment to run before
-	// asserting it never did.
-	time.Sleep(50 * time.Millisecond)
-	if mirrorCalled {
-		t.Error("mirror.patchCaseFields must not be called for a no-op (already-in-that-state) State update")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records, got %d", got)
-	}
-}
-
-// TestCaseService_UpdateCase_MarkFixIssued_AlreadySetIsNoOp proves a second
-// markFixIssued:true call on a case whose fix is already marked issued
-// succeeds without error and does NOT dispatch a second ServiceNow mirror
-// write -- there is nothing new to mirror.
-func TestCaseService_UpdateCase_MarkFixIssued_AlreadySetIsNoOp(t *testing.T) {
-	existingFixIssuedOn := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
-
-	mirrorCalled := false
-	mirror := &stubMirrorCaseService{
-		patchCaseFieldsFn: func(context.Context, string, *domain.CaseState, *domain.CaseSeverity, *domain.CaseWorkState, *bool, *caseResolutionFields, bool) (domain.UpdatedCase, error) {
-			mirrorCalled = true
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-
-	repo := &stubCaseRepo{
-		markCaseFixIssued: func(context.Context, string) (time.Time, bool, error) {
-			return existingFixIssuedOn, true, nil
-		},
-	}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	markFixIssued := true
-	resp, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, MarkFixIssued: &markFixIssued})
-	if err != nil {
-		t.Fatalf("a repeat markFixIssued call on an already-marked case must succeed, not error: %v", err)
-	}
-	if resp.Case.FixIssued == nil || !resp.Case.FixIssued.Equal(existingFixIssuedOn) {
-		t.Errorf("resp.Case.FixIssued = %v, want the existing timestamp %v", resp.Case.FixIssued, existingFixIssuedOn)
-	}
-
-	// Give any wrongly-dispatched async mirror a moment to run before asserting
-	// it never did.
-	time.Sleep(50 * time.Millisecond)
-	if mirrorCalled {
-		t.Error("mirror.patchCaseFields must not be called for a no-op (already-set) markFixIssued update")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records, got %d", got)
 	}
 }
 
@@ -3233,602 +2417,11 @@ func validAnnouncementCreateCaseRequest() domain.CreateCaseRequest {
 	}
 }
 
-// TestCaseService_CreateCase_SNFailureLeavesPostgresUntouched is the pilot's
-// core regression guard for the orphan bug this whole design change exists
-// to fix: if ServiceNow never accepts the case, the Postgres repository must
-// never be called at all — no row, no orphan. Also guards createCaseSNFirst's
-// single-attempt behavior: the SN mirror must be called exactly once, with
-// no internal retry (see that function's own doc comment for why an internal
-// retry was removed).
-func TestCaseService_CreateCase_SNFailureLeavesPostgresUntouched(t *testing.T) {
-	var mu sync.Mutex
-	attempts := 0
-	mirror := &stubMirrorCaseService{
-		createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			mu.Lock()
-			attempts++
-			mu.Unlock()
-			return domain.CreateCaseResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	// No createCaseFromServiceNow override -- stubCaseRepo panics if it's
-	// ever called, which is exactly the assertion: Postgres must stay
-	// untouched.
-	repo := &stubCaseRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	_, err := svc.CreateCase(context.Background(), validCreateCaseRequest())
-	if err == nil {
-		t.Fatal("expected an error when ServiceNow never accepts the case")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if attempts != 1 {
-		t.Errorf("expected exactly 1 SN attempt (no internal retry), got %d", attempts)
-	}
-}
-
-// TestCaseService_CreateCase_SNSuccessCreatesPostgresRowWithMatchingIdentity
-// covers the other half: on ServiceNow success, the Postgres insert must use
-// EXACTLY the id/number/internalId/createdBy ServiceNow returned -- not
-// anything generated locally -- so both systems agree on identity from the
-// moment the Postgres row exists.
-func TestCaseService_CreateCase_SNSuccessCreatesPostgresRowWithMatchingIdentity(t *testing.T) {
-	const (
-		snID         = "33333333-3333-3333-3333-333333333333"
-		snNumber     = "CS0023001"
-		snInternalID = "WSO2-CS-1"
-		snCreatedBy  = "jane.doe@example.com"
-	)
-	createdOn := time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{
-				Message: "Case created successfully.",
-				Case: domain.CreateCaseDetails{
-					ID: snID, InternalID: snInternalID, Number: snNumber,
-					CreatedBy: snCreatedBy, CreatedOn: createdOn, State: "Open",
-				},
-			}, nil
-		},
-	}
-
-	var mu sync.Mutex
-	var gotID, gotNumber, gotWso2ID, gotCreatedBy string
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-			mu.Lock()
-			gotID, gotNumber, gotWso2ID, gotCreatedBy = id, number, wso2ID, createdBy
-			mu.Unlock()
-			respState := domain.CaseStateOpen
-			return domain.Case{
-				ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy,
-				CreatedOn: createdOn, State: &respState,
-			}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	resp, err := svc.CreateCase(context.Background(), validCreateCaseRequest())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotID != snID || gotNumber != snNumber || gotWso2ID != snInternalID || gotCreatedBy != snCreatedBy {
-		t.Errorf("CreateCaseFromServiceNow got (%q, %q, %q, %q), want (%q, %q, %q, %q)",
-			gotID, gotNumber, gotWso2ID, gotCreatedBy, snID, snNumber, snInternalID, snCreatedBy)
-	}
-	if resp.Case.ID != snID || resp.Case.Number != snNumber || resp.Case.InternalID != snInternalID {
-		t.Errorf("CreateCase response = %+v, want identity matching ServiceNow's (%q, %q, %q)", resp.Case, snID, snNumber, snInternalID)
-	}
-}
-
-// TestCaseService_CreateCase_RelatedCaseID pins that the closed case's id
-// survives both create paths. The Overview band reads it back from
-// "case".related_case_id, so dropping it here is what left that cell empty.
-func TestCaseService_CreateCase_RelatedCaseID(t *testing.T) {
-	const relatedCaseID = "44444444-4444-4444-4444-444444444444"
-
-	t.Run("dual-write forwards the id", func(t *testing.T) {
-		req := validCreateCaseRequest()
-		req.RelatedCaseID = relatedCaseID
-		var gotMirror, gotRepo string
-		mirror := &stubMirrorCaseService{
-			createCase: func(_ context.Context, got domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-				gotMirror = got.RelatedCaseID
-				return domain.CreateCaseResponse{
-					Case: domain.CreateCaseDetails{
-						ID: "33333333-3333-3333-3333-333333333333", Number: "CS0023001",
-						InternalID: "WSO2-CS-1", CreatedBy: "jane.doe@example.com",
-						CreatedOn: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC), State: "Open",
-					},
-				}, nil
-			},
-		}
-		repo := &stubCaseRepo{
-			createCaseFromServiceNow: func(_ context.Context, got domain.CreateCaseRequest, id, number, wso2ID, createdBy, _ string) (domain.Case, error) {
-				gotRepo = got.RelatedCaseID
-				if got.ResolvedRelatedCaseID == nil || *got.ResolvedRelatedCaseID != relatedCaseID {
-					t.Errorf("ResolvedRelatedCaseID = %v, want %q", got.ResolvedRelatedCaseID, relatedCaseID)
-				}
-				respState := domain.CaseStateOpen
-				return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, State: &respState}, nil
-			},
-		}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror, nil, "")
-		if _, err := svc.CreateCase(context.Background(), req); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if gotMirror != relatedCaseID || gotRepo != relatedCaseID {
-			t.Fatalf("relatedCaseId mirror=%q repo=%q, want %q", gotMirror, gotRepo, relatedCaseID)
-		}
-	})
-
-	t.Run("plain postgres forwards the id", func(t *testing.T) {
-		req := validCreateCaseRequest()
-		req.RelatedCaseID = relatedCaseID
-		var got string
-		repo := &stubCaseRepo{
-			createCase: func(_ context.Context, gotReq domain.CreateCaseRequest) (domain.Case, error) {
-				got = gotReq.RelatedCaseID
-				respState := domain.CaseStateOpen
-				return domain.Case{ID: "66666666-6666-6666-6666-666666666666", Number: "CS0023004", State: &respState}, nil
-			},
-		}
-		userRepo := stubUserRepo{
-			getUserByEmail: func(context.Context, string) (domain.User, error) {
-				return domain.User{ID: "user-1", Email: "jane.doe@example.com"}, nil
-			},
-		}
-		svc := NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil)
-		ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-		if _, err := svc.CreateCase(ctx, req); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got != relatedCaseID {
-			t.Fatalf("CreateCase relatedCaseId = %q, want %q", got, relatedCaseID)
-		}
-	})
-
-	t.Run("lookup failure does not create a ServiceNow case", func(t *testing.T) {
-		req := validCreateCaseRequest()
-		req.RelatedCaseID = relatedCaseID
-		mirror := &stubMirrorCaseService{
-			createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-				t.Fatal("ServiceNow create must not run when the related-case lookup fails")
-				return domain.CreateCaseResponse{}, nil
-			},
-		}
-		repo := &stubCaseRepo{
-			resolveRelatedCaseID: func(context.Context, string) (*string, error) {
-				return nil, errors.New("postgres unavailable")
-			},
-			createCaseFromServiceNow: func(context.Context, domain.CreateCaseRequest, string, string, string, string, string) (domain.Case, error) {
-				t.Fatal("Postgres insert must not run when the related-case lookup fails")
-				return domain.Case{}, nil
-			},
-		}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror, nil, "")
-		if _, err := svc.CreateCase(context.Background(), req); err == nil {
-			t.Fatal("expected the lookup error")
-		}
-	})
-
-	t.Run("unmirrored related case is stored as null and still created", func(t *testing.T) {
-		req := validCreateCaseRequest()
-		req.RelatedCaseID = relatedCaseID
-		var gotMirror string
-		var gotResolved *string
-		mirror := &stubMirrorCaseService{
-			createCase: func(_ context.Context, got domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-				gotMirror = got.RelatedCaseID
-				return domain.CreateCaseResponse{
-					Case: domain.CreateCaseDetails{
-						ID: "33333333-3333-3333-3333-333333333333", Number: "CS0023001",
-						InternalID: "WSO2-CS-1", CreatedBy: "jane.doe@example.com",
-						CreatedOn: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC), State: "Open",
-					},
-				}, nil
-			},
-		}
-		repo := &stubCaseRepo{
-			resolveRelatedCaseID: func(context.Context, string) (*string, error) {
-				return nil, nil
-			},
-			createCaseFromServiceNow: func(_ context.Context, got domain.CreateCaseRequest, id, number, wso2ID, createdBy, _ string) (domain.Case, error) {
-				gotResolved = got.ResolvedRelatedCaseID
-				respState := domain.CaseStateOpen
-				return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, State: &respState}, nil
-			},
-		}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror, nil, "")
-		if _, err := svc.CreateCase(context.Background(), req); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if gotMirror != relatedCaseID {
-			t.Fatalf("ServiceNow relatedCaseId = %q, want %q", gotMirror, relatedCaseID)
-		}
-		if gotResolved != nil {
-			t.Fatalf("ResolvedRelatedCaseID = %q, want nil so the insert binds NULL", *gotResolved)
-		}
-	})
-
-	t.Run("invalid id is rejected before any write", func(t *testing.T) {
-		req := validCreateCaseRequest()
-		req.RelatedCaseID = "not-a-uuid"
-		mirror := &stubMirrorCaseService{
-			createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-				t.Fatal("ServiceNow create must not run for an invalid relatedCaseId")
-				return domain.CreateCaseResponse{}, nil
-			},
-		}
-		repo := &stubCaseRepo{
-			createCase: func(context.Context, domain.CreateCaseRequest) (domain.Case, error) {
-				t.Fatal("Postgres create must not run for an invalid relatedCaseId")
-				return domain.Case{}, nil
-			},
-			createCaseFromServiceNow: func(context.Context, domain.CreateCaseRequest, string, string, string, string, string) (domain.Case, error) {
-				t.Fatal("Postgres create-from-ServiceNow must not run for an invalid relatedCaseId")
-				return domain.Case{}, nil
-			},
-		}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror, nil, "")
-		_, err := svc.CreateCase(context.Background(), req)
-		var ve *apierror.ValidationError
-		if !errors.As(err, &ve) {
-			t.Fatalf("err = %v, want *apierror.ValidationError", err)
-		}
-	})
-}
-
-// TestCaseService_CreateCase_MirrorsInitialServiceNowComments is the
-// regression guard for a real, reported bug: "the first comment of a case
-// should be the title and description" worked in an environment reading
-// comments live from ServiceNow but not under dual-write, because nothing
-// copied ServiceNow's own auto-generated first journal entry into Postgres's
-// comment table. createCaseSNFirst must now fetch whatever comments
-// ServiceNow already has for the case right after its own Postgres insert
-// succeeds, and write each one (except "activity", which CreateCaseComment
-// itself refuses) into Postgres via CreateCaseCommentMirrored -- also
-// proving each one's ServiceNow createdOn is preserved rather than
-// stamped NOW(), which SearchCaseComments' "ORDER BY created_on DESC"
-// would otherwise misorder relative to the real chronology (CodeRabbit
-// caught this on PR #2204).
-func TestCaseService_CreateCase_MirrorsInitialServiceNowComments(t *testing.T) {
-	const snID = "44444444-4444-4444-4444-444444444444"
-	firstCommentOn := time.Date(2026, 9, 30, 9, 50, 24, 0, time.UTC)
-	secondCommentOn := time.Date(2026, 9, 30, 9, 50, 25, 0, time.UTC)
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{
-				Case: domain.CreateCaseDetails{ID: snID, Number: "CS0023005", InternalID: "WSO2-CS-5", CreatedBy: "jane.doe@example.com", State: "Open"},
-			}, nil
-		},
-		searchCaseCommentsFn: func(_ context.Context, req domain.SearchCaseCommentsRequest) (domain.SearchCaseCommentsResponse, error) {
-			if req.CaseID != snID {
-				t.Errorf("SearchCaseComments caseId = %q, want %q", req.CaseID, snID)
-			}
-			return domain.SearchCaseCommentsResponse{
-				Comments: []domain.CaseComment{
-					{
-						ID: "c1", Type: domain.CommentTypeComment,
-						Content:   "<p><strong>Description:</strong></p><p>Something is broken.</p>",
-						CreatedBy: &domain.UserReference{Email: "jane.doe@example.com", Name: "Jane Doe"},
-						CreatedOn: firstCommentOn,
-					},
-					{
-						ID: "c2", Type: domain.CommentTypeComment,
-						Content:   "Change request (CHG0039108) has been created.",
-						CreatedBy: &domain.UserReference{Email: "system", Name: "system"},
-						CreatedOn: secondCommentOn,
-					},
-					{
-						// ServiceNow's own audit trail -- must be skipped, not
-						// forwarded to a CreateCaseComment that would reject it.
-						ID: "c3", Type: domain.CommentTypeActivity, Content: "State changed to Open",
-					},
-				},
-			}, nil
-		},
-	}
-
-	type mirroredCall struct {
-		req       domain.CreateCaseCommentRequest
-		createdOn time.Time
-	}
-	var mu sync.Mutex
-	var mirrored []mirroredCall
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-			respState := domain.CaseStateOpen
-			return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, State: &respState}, nil
-		},
-		createCaseCommentAsSystem: func(_ context.Context, req domain.CreateCaseCommentRequest, createdOn *time.Time) (domain.CaseComment, error) {
-			if createdOn == nil {
-				t.Fatalf("mirrorInitialSNComments must pass a non-nil createdOn, got nil for %+v", req)
-			}
-			mu.Lock()
-			mirrored = append(mirrored, mirroredCall{req: req, createdOn: *createdOn})
-			mu.Unlock()
-			return domain.CaseComment{ID: "mirrored", CaseID: req.CaseID, Type: req.Type, Content: req.Content, CreatedOn: *createdOn}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	if _, err := svc.CreateCase(context.Background(), validCreateCaseRequest()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(mirrored) != 2 {
-		t.Fatalf("mirrored %d comments, want 2 (the activity-typed one must be skipped): %+v", len(mirrored), mirrored)
-	}
-	if mirrored[0].req.CaseID != snID || mirrored[0].req.Content != "<p><strong>Description:</strong></p><p>Something is broken.</p>" || mirrored[0].req.CreatedBy != "jane.doe@example.com" {
-		t.Errorf("mirrored[0].req = %+v, want the description comment attributed to jane.doe@example.com", mirrored[0].req)
-	}
-	if !mirrored[0].createdOn.Equal(firstCommentOn) {
-		t.Errorf("mirrored[0].createdOn = %v, want ServiceNow's own %v (not NOW())", mirrored[0].createdOn, firstCommentOn)
-	}
-	if mirrored[1].req.CreatedBy != "system" {
-		t.Errorf("mirrored[1].req.CreatedBy = %q, want %q", mirrored[1].req.CreatedBy, "system")
-	}
-	if !mirrored[1].createdOn.Equal(secondCommentOn) {
-		t.Errorf("mirrored[1].createdOn = %v, want ServiceNow's own %v (not NOW())", mirrored[1].createdOn, secondCommentOn)
-	}
-}
-
-// TestCaseService_CreateCase_PublishesOnlyAfterPostgresSucceeds is the
-// regression guard for a real bug: createCaseSNFirst never called
-// publishCaseCreatedEvent at all, so case.created never fired for
-// DATA_SOURCE=postgres-servicenow-dual-write's case pilot even with Event
-// Hub fully configured and enabled -- the wiring incidentService.
-// createIncidentSNFirst already had (see
-// TestIncidentService_CreateIncident_PublishesOnlyAfterPostgresSucceeds) was
-// simply missing here. Also proves the event only fires after
-// CreateCaseFromServiceNow has actually confirmed the Postgres row, same
-// ordering guarantee as incident's own version -- never right after the
-// ServiceNow POST, which a consumer could observe before the Postgres
-// -backed read API (the only one live in this mode) can return anything for
-// it.
-func TestCaseService_CreateCase_PublishesOnlyAfterPostgresSucceeds(t *testing.T) {
-	const caseID = "44444444-4444-4444-4444-444444444444"
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{
-				Message: "Case created successfully.",
-				Case: domain.CreateCaseDetails{
-					ID: caseID, InternalID: "WSO2-CS-2", Number: "CS0023002",
-					CreatedBy: "jane.doe@example.com", State: "Open",
-				},
-			}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-			respState := domain.CaseStateOpen
-			return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, State: &respState}, nil
-		},
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			severity := domain.CaseSeverityHigh
-			return domain.CaseView{
-				ID: caseID, Number: "CS0023002", InternalID: "WSO2-CS-2", Subject: "s", Description: "d",
-				CreatedOn:      time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC),
-				ProjectDetails: &domain.EntityRef{ID: "proj-1", Name: "Project One"},
-				WatchList:      []domain.WatchListUser{{Email: "watcher@example.com"}},
-				Severity:       &severity,
-			}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	publisher := &mockEventPublisher{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, publisher, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	if _, err := svc.CreateCase(context.Background(), validCreateCaseRequest()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(publisher.calls) != 1 {
-		t.Fatalf("expected exactly 1 publish call after Postgres success, got %d", len(publisher.calls))
-	}
-	if publisher.calls[0].eventType != events.TypeCaseCreated || publisher.calls[0].entityID != caseID {
-		t.Errorf("unexpected publish call: %+v", publisher.calls[0])
-	}
-}
-
-// TestCaseService_CreateCase_RegistersSLAClocksOnlyAfterPostgresSucceeds is
-// the regression guard for a real, live-observed bug: SLA clock
-// registration used to run unconditionally inside snCaseService.CreateCase,
-// reached via snMirror.CreateCase BEFORE this service's own Postgres insert
-// below. "sla".work_item_id has a hard foreign key against work_item(id)
-// (migration 0048), so every dual-write case creation failed clock
-// registration with a foreign-key violation (SQLSTATE 23503) — logged
-// ("sla engine: register clock failed"), never surfaced, never retried, so
-// no SLA breach alert ever fired for a dual-write case. Fixed the same way
-// TestCaseService_CreateCase_PublishesOnlyAfterPostgresSucceeds's own
-// publish call already was: the mirror's own automatic registration is
-// disabled (routes.go constructs snCaseMirrorSvc with a nil slaEngine), and
-// caseService itself registers the clocks — see
-// registerCaseSLAClocksEvent — once its own insert has actually succeeded.
-func TestCaseService_CreateCase_RegistersSLAClocksOnlyAfterPostgresSucceeds(t *testing.T) {
-	const caseID = "44444444-4444-4444-4444-444444444444"
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{
-				Message: "Case created successfully.",
-				Case: domain.CreateCaseDetails{
-					ID: caseID, InternalID: "WSO2-CS-2", Number: "CS0023002",
-					CreatedBy: "jane.doe@example.com", State: "Open",
-				},
-			}, nil
-		},
-	}
-	severity := domain.CaseSeverityCatastrophic
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-			respState := domain.CaseStateOpen
-			return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, State: &respState}, nil
-		},
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{
-				ID: caseID, Number: "CS0023002", InternalID: "WSO2-CS-2", Subject: "s", Description: "d",
-				CreatedOn:      time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC),
-				ProjectDetails: &domain.EntityRef{ID: "proj-1", Name: "Project One"},
-				WatchList:      []domain.WatchListUser{{Email: "watcher@example.com"}},
-				Severity:       &severity,
-			}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	slaEngine := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, slaEngine, "")
-
-	if _, err := svc.CreateCase(context.Background(), validCreateCaseRequest()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(slaEngine.registerCalls) != 1 {
-		t.Fatalf("expected exactly 1 RegisterCaseClocks call after Postgres success, got %d", len(slaEngine.registerCalls))
-	}
-	got := slaEngine.registerCalls[0]
-	if got.caseID != caseID || got.severity == nil || *got.severity != domain.CaseSeverityCatastrophic || got.projectID != "proj-1" {
-		t.Errorf("unexpected RegisterCaseClocks call: %+v", got)
-	}
-}
-
-// TestCaseService_CreateCase_NeverPersistsAccountDefaultWatchers is the
-// regression guard for the replacement design: the account's four named
-// stakeholders must never be written to work_item_watcher (SetCaseWatchList
-// is never called when req.WatchList is empty, even though
-// AccountDefaultWatcherEmails resolves real stakeholders for this project) --
-// see addRequestedWatchers' own doc comment for why. They still reach the
-// case.created email itself, resolved fresh via AccountDefaultWatcherEmails
-// and unioned into Recipients by publishCaseCreatedEvent, alongside the
-// case's own (here empty) WatchList.
-func TestCaseService_CreateCase_NeverPersistsAccountDefaultWatchers(t *testing.T) {
-	const caseID = "44444444-4444-4444-4444-444444444444"
-	const projectID = "proj-1"
-	stakeholderEmails := []string{"csm@example.com", "tow@example.com"}
-
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{
-				Message: "Case created successfully.",
-				Case: domain.CreateCaseDetails{
-					ID: caseID, InternalID: "WSO2-CS-2", Number: "CS0023002",
-					CreatedBy: "jane.doe@example.com", State: "Open",
-				},
-			}, nil
-		},
-	}
-	setWatchListCalled := false
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-			respState := domain.CaseStateOpen
-			return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, ProjectID: projectID, State: &respState}, nil
-		},
-		accountDefaultWatcherEmails: func(_ context.Context, gotProjectID string) ([]string, error) {
-			if gotProjectID != projectID {
-				t.Errorf("AccountDefaultWatcherEmails projectID = %q, want %q", gotProjectID, projectID)
-			}
-			return stakeholderEmails, nil
-		},
-		setCaseWatchList: func(context.Context, string, []string, string) ([]domain.WatchListUser, time.Time, error) {
-			setWatchListCalled = true
-			return nil, time.Time{}, nil
-		},
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			severity := domain.CaseSeverityHigh
-			return domain.CaseView{
-				ID: caseID, Number: "CS0023002", InternalID: "WSO2-CS-2", Subject: "s", Description: "d",
-				CreatedOn:      time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC),
-				ProjectDetails: &domain.EntityRef{ID: projectID, Name: "Project One"},
-				WatchList:      []domain.WatchListUser{{Email: "watcher@example.com"}},
-				Severity:       &severity,
-			}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	publisher := &mockEventPublisher{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, publisher, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	if _, err := svc.CreateCase(context.Background(), validCreateCaseRequest()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if setWatchListCalled {
-		t.Error("SetCaseWatchList was called -- account default watchers must never be persisted into work_item_watcher")
-	}
-	if len(publisher.calls) == 0 {
-		t.Fatal("expected case.created to be published")
-	}
-
-	var payload events.CaseCreatedPayload
-	if err := json.Unmarshal(publisher.calls[0].payload, &payload); err != nil {
-		t.Fatalf("decode case.created payload: %v", err)
-	}
-	wantRecipients := append([]string{"watcher@example.com"}, stakeholderEmails...)
-	for _, email := range wantRecipients {
-		found := false
-		for _, got := range payload.Recipients {
-			if got == email {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Recipients = %v, want it to include %q", payload.Recipients, email)
-		}
-	}
-}
-
-// TestCaseService_CreateCase_DoesNotPublishWhenPostgresFails proves the
-// other half: if ServiceNow already has the case but the Postgres insert
-// fails (real drift, logged separately), no event fires -- a consumer must
-// never see case.created for a case the Postgres-backed read API cannot
-// return.
-func TestCaseService_CreateCase_DoesNotPublishWhenPostgresFails(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{
-				Message: "Case created successfully.",
-				Case: domain.CreateCaseDetails{
-					ID: "55555555-5555-5555-5555-555555555555", InternalID: "WSO2-CS-3", Number: "CS0023003",
-					CreatedBy: "jane.doe@example.com", State: "Open",
-				},
-			}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(context.Context, domain.CreateCaseRequest, string, string, string, string, string) (domain.Case, error) {
-			return domain.Case{}, errors.New("postgres insert failed")
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	publisher := &mockEventPublisher{}
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, publisher, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	if _, err := svc.CreateCase(context.Background(), validCreateCaseRequest()); err == nil {
-		t.Fatal("expected an error when the Postgres insert fails")
-	}
-	if len(publisher.calls) != 0 {
-		t.Errorf("expected no publish call when the Postgres insert fails, got %d", len(publisher.calls))
-	}
-}
-
 // TestCaseService_CreateCase_PlainPostgresPublishesCaseCreated is the
-// regression guard for a real gap: with no ServiceNow mirror configured at
-// all (s.snMirror == nil -- NewCaseService, not NewCaseServiceWithSNWriteback),
-// CreateCase's plain path used to return straight after s.repo.CreateCase
-// succeeded, with no call to publishCaseCreatedEvent at all -- case.created
-// was only ever published from createCaseSNFirst, the SN-mirror-only path.
-// So a case created with no mirror configured never published
-// case.created, regardless of how Event Hub was configured.
+// regression guard for a real gap: CreateCase used to return straight after
+// s.repo.CreateCase succeeded, with no call to publishCaseCreatedEvent at
+// all, so a created case never published case.created, regardless of how
+// Event Hub was configured.
 func TestCaseService_CreateCase_PlainPostgresPublishesCaseCreated(t *testing.T) {
 	const caseID = "66666666-6666-6666-6666-666666666666"
 	repo := &stubCaseRepo{
@@ -3868,97 +2461,15 @@ func TestCaseService_CreateCase_PlainPostgresPublishesCaseCreated(t *testing.T) 
 	}
 }
 
-// TestCaseService_CreateCase_AnnouncementTypeReachesServiceNowMirror is the
-// regression guard for a real bug: CreateCase used to reject req.Type !=
-// "case" unconditionally, before ever checking whether an SN mirror was even
-// configured — so an "announcement" case (which snCaseTypeMap/
-// snCaseService.CreateCase both explicitly support) was rejected outright on
-// the SN-first path too, even though ServiceNow itself was about to handle
-// the create just fine. The type restriction is only actually true for the
-// pure-Postgres fallback below (no equivalent extension table for
-// engagement/service_request/security_report_analysis/announcement yet); it
-// must never block a request this same call is about to dispatch to
-// ServiceNow instead.
-func TestCaseService_CreateCase_AnnouncementTypeReachesServiceNowMirror(t *testing.T) {
-	var gotType string
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			gotType = req.Type
-			return domain.CreateCaseResponse{Case: domain.CreateCaseDetails{ID: "case-1", Number: "CS001", CreatedBy: "user-1", State: "Open"}}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-			return domain.Case{ID: id, Number: number, CreatedBy: createdBy}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	req := domain.CreateCaseRequest{
-		CreatedBy:   "user-1",
-		Type:        "announcement",
-		ProjectID:   testDeploymentUUID,
-		Subject:     "Scheduled maintenance",
-		Description: "Details",
-	}
-	if _, err := svc.CreateCase(context.Background(), req); err != nil {
-		t.Fatalf("unexpected error creating an announcement-type case: %v", err)
-	}
-	if gotType != "announcement" {
-		t.Fatalf("expected the SN mirror to receive type=announcement, got %q", gotType)
-	}
-}
-
-// TestCaseService_CreateCase_DoesNotRetryValidationError guards against a
-// second SN attempt on a deterministic client error -- createCaseSNFirst
-// makes exactly one attempt (see its own doc comment: the internal retry was
-// removed, since retryable transport failures are handled at the gateway/
-// caller level, not duplicated here).
-func TestCaseService_CreateCase_DoesNotRetryValidationError(t *testing.T) {
-	var mu sync.Mutex
-	attempts := 0
-	mirror := &stubMirrorCaseService{
-		createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			mu.Lock()
-			attempts++
-			mu.Unlock()
-			return domain.CreateCaseResponse{}, &apierror.ValidationError{Msg: "severity contains invalid value"}
-		},
-	}
-	repo := &stubCaseRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	_, err := svc.CreateCase(context.Background(), validCreateCaseRequest())
-	var ve *apierror.ValidationError
-	if !asValidationError(err, &ve) {
-		t.Fatalf("expected *apierror.ValidationError, got %T: %v", err, err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if attempts != 1 {
-		t.Errorf("expected exactly 1 SN attempt (validation errors are not retried), got %d", attempts)
-	}
-}
-
 // TestCaseService_CreateCase_RejectsUnsupportedTypesOnPostgres is the control
 // half of the type-guard widening: proves a made-up bogus type is still
-// rejected outright, never reaching snMirror or the repository, even though
+// rejected outright, never reaching the repository, even though
 // "case"/"announcement"/"service_request"/"engagement"/
 // "security_report_analysis" are now all accepted -- guards against the
 // guard having been widened too far.
 func TestCaseService_CreateCase_RejectsUnsupportedTypesOnPostgres(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			t.Fatal("snMirror.CreateCase should not be reached for an unsupported type")
-			return domain.CreateCaseResponse{}, nil
-		},
-	}
 	repo := &stubCaseRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
+	svc := NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil)
 
 	for _, typ := range []string{"bogus_type"} {
 		t.Run(typ, func(t *testing.T) {
@@ -3977,20 +2488,11 @@ func TestCaseService_CreateCase_RejectsUnsupportedTypesOnPostgres(t *testing.T) 
 	}
 }
 
-// TestCaseService_CreateCase_SNOnlyTypesNowSupportedWithoutMirror used to be
-// TestCaseService_CreateCase_RejectsSNOnlyTypesWithoutMirror, the regression
-// guard for a CodeRabbit finding on PR #1930: announcement/service_request/
-// engagement/security_report_analysis used to exist only on the SN-first
-// path, so reaching caseRepo's direct-Postgres insert with one of these four
-// types on a pure-Postgres data source (s.snMirror == nil, NewCaseService
-// rather than NewCaseServiceWithSNWriteback) would surface as an opaque 500
-// (announcement's empty deployment id cast as ::uuid) or 503 (no
-// work_item.number generator for the other three) instead of a clean
-// validation error. CaseRepository.CreateCase now has a dedicated query per
-// type (case_repo.go's createCaseTx dispatch, unblocked by migration 0140's
-// next_portal_work_item_number()/next_portal_wso2_id()), so these four are no
-// longer rejected here at all -- this test now asserts the opposite: they
-// reach repo.CreateCase and succeed, exactly like "case" always has.
+// TestCaseService_CreateCase_SNOnlyTypesNowSupportedWithoutMirror asserts
+// that announcement/service_request/engagement/security_report_analysis reach
+// repo.CreateCase and succeed, exactly like "case" always has
+// (CaseRepository.CreateCase has a dedicated query per type, case_repo.go's
+// createCaseTx dispatch).
 func TestCaseService_CreateCase_SNOnlyTypesNowSupportedWithoutMirror(t *testing.T) {
 	var gotTypes []string
 	repo := &stubCaseRepo{
@@ -4007,7 +2509,7 @@ func TestCaseService_CreateCase_SNOnlyTypesNowSupportedWithoutMirror(t *testing.
 	} {
 		t.Run(req.Type, func(t *testing.T) {
 			if _, err := svc.CreateCase(context.Background(), req); err != nil {
-				t.Fatalf("expected type %q to succeed without an SN mirror, got %T: %v", req.Type, err, err)
+				t.Fatalf("expected type %q to succeed, got %T: %v", req.Type, err, err)
 			}
 		})
 	}
@@ -4067,259 +2569,9 @@ func validSecurityReportAnalysisCreateCaseRequest() domain.CreateCaseRequest {
 	}
 }
 
-// caseFamilyCreateCaseTestCase table-drives the three new types' shared
-// CREATE regression guards (success/state-mapping, unknown-SN-state,
-// SN-failure-orphan-guard) below -- each type's own workItemType/stateEnum
-// values differ, but the three-way behavior being proven is identical.
-type caseFamilyCreateCaseTestCase struct {
-	name    string
-	reqFunc func() domain.CreateCaseRequest
-}
-
-var caseFamilyCreateCaseTestCases = []caseFamilyCreateCaseTestCase{
-	{name: "service_request", reqFunc: validServiceRequestCreateCaseRequest},
-	{name: "engagement", reqFunc: validEngagementCreateCaseRequest},
-	{name: "security_report_analysis", reqFunc: validSecurityReportAnalysisCreateCaseRequest},
-}
-
-// TestCaseService_CreateCase_CaseFamily_SNSuccessStoresTypeAndMappedState
-// covers the SN-first path end to end for each of the three new types: the
-// Postgres insert must receive req.Type unchanged and the state ServiceNow's
-// create response actually returned, mapped through that type's own
-// sn<Type>StateToEnum -- not just "no error".
-func TestCaseService_CreateCase_CaseFamily_SNSuccessStoresTypeAndMappedState(t *testing.T) {
-	for _, tc := range caseFamilyCreateCaseTestCases {
-		t.Run(tc.name, func(t *testing.T) {
-			const (
-				snID         = "55555555-5555-5555-5555-555555555555"
-				snNumber     = "WI0001001"
-				snInternalID = "WSO2-WI-1"
-				snCreatedBy  = "jane.doe@example.com"
-			)
-			wantType := tc.name
-			mirror := &stubMirrorCaseService{
-				createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-					if req.Type != wantType {
-						t.Fatalf("snMirror.CreateCase got type %q, want %q", req.Type, wantType)
-					}
-					return domain.CreateCaseResponse{
-						Message: "Case created successfully.",
-						Case: domain.CreateCaseDetails{
-							ID: snID, InternalID: snInternalID, Number: snNumber,
-							CreatedBy: snCreatedBy, CreatedOn: time.Now(), State: "Work In Progress",
-						},
-					}, nil
-				},
-			}
-
-			var mu sync.Mutex
-			var gotType, gotState string
-			var gotEngagementType domain.EngagementType
-			var gotEngagementPaymentType domain.EngagementPaymentType
-			repo := &stubCaseRepo{
-				createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-					mu.Lock()
-					gotType, gotState = req.Type, state
-					gotEngagementType, gotEngagementPaymentType = req.EngagementType, req.EngagementPaymentType
-					mu.Unlock()
-					st := domain.CaseState("work_in_progress")
-					return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, State: &st}, nil
-				},
-			}
-			dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-			svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-			resp, err := svc.CreateCase(context.Background(), tc.reqFunc())
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-
-			mu.Lock()
-			defer mu.Unlock()
-			if gotType != wantType {
-				t.Errorf("CreateCaseFromServiceNow got req.Type %q, want %q", gotType, wantType)
-			}
-			if gotState != "WORK_IN_PROGRESS" {
-				t.Errorf("CreateCaseFromServiceNow got state %q, want \"WORK_IN_PROGRESS\" (mapped from ServiceNow's \"Work In Progress\" label)", gotState)
-			}
-			if resp.Case.State != "work_in_progress" {
-				t.Errorf("CreateCase response state = %q, want \"work_in_progress\"", resp.Case.State)
-			}
-			if wantType == "engagement" {
-				if gotEngagementType != domain.EngagementTypeMigration {
-					t.Errorf("req.EngagementType did not reach CreateCaseFromServiceNow: got %q, want %q", gotEngagementType, domain.EngagementTypeMigration)
-				}
-				if gotEngagementPaymentType != domain.EngagementPaymentTypePaid {
-					t.Errorf("req.EngagementPaymentType did not reach CreateCaseFromServiceNow: got %q, want %q", gotEngagementPaymentType, domain.EngagementPaymentTypePaid)
-				}
-			}
-		})
-	}
-}
-
-// TestCaseService_CreateCase_CaseFamily_UnknownSNStateFailsClosed proves an
-// unrecognized ServiceNow state label on a create response is a hard error
-// for each of the three new types -- not silently defaulted to OPEN -- and
-// that the Postgres repository is never reached in that case (ServiceNow
-// already has the record at that point, which is real drift needing operator
-// attention, but the caller must still see an error rather than a fabricated
-// success).
-func TestCaseService_CreateCase_CaseFamily_UnknownSNStateFailsClosed(t *testing.T) {
-	for _, tc := range caseFamilyCreateCaseTestCases {
-		t.Run(tc.name, func(t *testing.T) {
-			mirror := &stubMirrorCaseService{
-				createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-					return domain.CreateCaseResponse{
-						Case: domain.CreateCaseDetails{ID: testDeploymentUUID, Number: "WI0002", InternalID: "WSO2-WI-2", CreatedBy: "jane.doe@example.com", State: "Pending Review"},
-					}, nil
-				},
-			}
-			// No createCaseFromServiceNow override -- stubCaseRepo panics if
-			// it's ever called, proving Postgres is never reached for an
-			// unmappable state.
-			repo := &stubCaseRepo{}
-			dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-			svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-			_, err := svc.CreateCase(context.Background(), tc.reqFunc())
-			if err == nil {
-				t.Fatal("expected an error for an unrecognized ServiceNow state")
-			}
-		})
-	}
-}
-
-// TestCaseService_CreateCase_CaseFamily_SNFailureLeavesPostgresUntouched
-// mirrors the case-flavored orphan guard
-// (TestCaseService_CreateCase_SNFailureLeavesPostgresUntouched) for each of
-// the three new types: if ServiceNow never accepts the record, Postgres must
-// never be touched.
-func TestCaseService_CreateCase_CaseFamily_SNFailureLeavesPostgresUntouched(t *testing.T) {
-	for _, tc := range caseFamilyCreateCaseTestCases {
-		t.Run(tc.name, func(t *testing.T) {
-			mirror := &stubMirrorCaseService{
-				createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-					return domain.CreateCaseResponse{}, errors.New("sn downstream unreachable")
-				},
-			}
-			repo := &stubCaseRepo{}
-			dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-			svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-			_, err := svc.CreateCase(context.Background(), tc.reqFunc())
-			if err == nil {
-				t.Fatal("expected an error when ServiceNow never accepts the record")
-			}
-		})
-	}
-}
-
-// TestCaseService_CreateCase_CaseFamily_DoesNotRetryValidationError guards
-// against wasted latency on a deterministic client error for each of the
-// three new types, same as case's own
-// TestCaseService_CreateCase_DoesNotRetryValidationError.
-func TestCaseService_CreateCase_CaseFamily_DoesNotRetryValidationError(t *testing.T) {
-	for _, tc := range caseFamilyCreateCaseTestCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var mu sync.Mutex
-			attempts := 0
-			mirror := &stubMirrorCaseService{
-				createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-					mu.Lock()
-					attempts++
-					mu.Unlock()
-					return domain.CreateCaseResponse{}, &apierror.ValidationError{Msg: "some field contains invalid value"}
-				},
-			}
-			repo := &stubCaseRepo{}
-			dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-			svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-			_, err := svc.CreateCase(context.Background(), tc.reqFunc())
-			var ve *apierror.ValidationError
-			if !asValidationError(err, &ve) {
-				t.Fatalf("expected *apierror.ValidationError, got %T: %v", err, err)
-			}
-
-			mu.Lock()
-			defer mu.Unlock()
-			if attempts != 1 {
-				t.Errorf("expected exactly 1 SN attempt (validation errors are not retried), got %d", attempts)
-			}
-		})
-	}
-}
-
-// TestCaseService_CreateCaseComment_MirrorsToServiceNow is the comment
-// mirror's core regression guard: a successful Postgres comment create must
-// dispatch to the mirror's CreateBareCaseComment (never the full
-// CreateCaseComment, which this stub doesn't even implement) with exactly
-// the case id, type, and content that were just written to Postgres, and
-// must not record a sn_writeback_failures row when the mirror succeeds.
-func TestCaseService_CreateCaseComment_MirrorsToServiceNow(t *testing.T) {
-	var mu sync.Mutex
-	var gotCaseID string
-	var gotType domain.CommentType
-	var gotContent string
-	called := make(chan struct{})
-	mirror := &stubMirrorCaseService{
-		createBareCaseComment: func(_ context.Context, caseID string, commentType domain.CommentType, content string) (domain.CaseCommentDetail, error) {
-			mu.Lock()
-			gotCaseID, gotType, gotContent = caseID, commentType, content
-			mu.Unlock()
-			close(called)
-			return domain.CaseCommentDetail{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-
-	createdOn := time.Date(2026, 9, 22, 9, 0, 0, 0, time.UTC)
-	repo := &stubCaseRepo{
-		createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
-			return domain.CaseComment{ID: "comment-1", CaseID: req.CaseID, Type: req.Type, Content: req.Content, CreatedOn: createdOn}, nil
-		},
-	}
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: "user-1", Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "Working on it"}
-	if _, err := svc.CreateCaseComment(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case <-called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.CreateBareCaseComment was never called")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotCaseID != testDeploymentUUID {
-		t.Errorf("mirror got caseID %q, want %q", gotCaseID, testDeploymentUUID)
-	}
-	if gotType != domain.CommentTypeComment {
-		t.Errorf("mirror got type %q, want %q", gotType, domain.CommentTypeComment)
-	}
-	if gotContent != "Working on it" {
-		t.Errorf("mirror got content %q, want %q", gotContent, "Working on it")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
 // TestCaseService_CreateCaseComment_CompletesResponseSLAForSupportEngineer is
 // the regression guard for a real, live-observed bug: a support engineer's
-// reply on a dual-write case never stopped the response SLA clock at all,
-// because SLAEngineService.CompleteResponseClock was only ever wired into
-// snCaseService.applyResponseSLAOnComment (the plain ServiceNow data
-// source's own hook) -- caseService.createCaseCommentAs (the active,
-// Postgres-primary path in dual-write mode) had no equivalent, so the
+// reply never stopped the response SLA clock at all, so the
 // response clock kept running to breach regardless of how quickly the case
 // was actually answered.
 func TestCaseService_CreateCaseComment_CompletesResponseSLAForSupportEngineer(t *testing.T) {
@@ -4337,12 +2589,7 @@ func TestCaseService_CreateCaseComment_CompletesResponseSLAForSupportEngineer(t 
 		},
 	}
 	slaEngine := &fakeSLAEngineService{}
-	mirror := &stubMirrorCaseService{
-		createBareCaseComment: func(context.Context, string, domain.CommentType, string) (domain.CaseCommentDetail, error) {
-			return domain.CaseCommentDetail{}, nil
-		},
-	}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror, slaEngine, "sn_customerservice_agent")
+	svc := WithCSEngineerRole(WithSLAEngine(NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil), slaEngine), "sn_customerservice_agent")
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "engineer@example.com"))
 	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "Looking into it"}
@@ -4375,12 +2622,7 @@ func TestCaseService_CreateCaseComment_DoesNotCompleteResponseSLAForNonEngineer(
 		},
 	}
 	slaEngine := &fakeSLAEngineService{}
-	mirror := &stubMirrorCaseService{
-		createBareCaseComment: func(context.Context, string, domain.CommentType, string) (domain.CaseCommentDetail, error) {
-			return domain.CaseCommentDetail{}, nil
-		},
-	}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror, slaEngine, "sn_customerservice_agent")
+	svc := WithCSEngineerRole(WithSLAEngine(NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil), slaEngine), "sn_customerservice_agent")
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "customer@example.com"))
 	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "Any update?"}
@@ -4472,7 +2714,7 @@ func TestCaseService_CreateCaseComment_PublishesIsSupportEngineerResponse(t *tes
 		},
 	}
 	publisher := &mockEventPublisher{}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil, nil, nil, nil, "sn_customerservice_agent")
+	svc := WithCSEngineerRole(NewCaseService(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil), "sn_customerservice_agent")
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "engineer@example.com"))
 	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "Looking into it"}
@@ -4516,7 +2758,7 @@ func TestCaseService_CreateCaseComment_DoesNotPublishIsSupportEngineerResponseFo
 		},
 	}
 	publisher := &mockEventPublisher{}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil, nil, nil, nil, "sn_customerservice_agent")
+	svc := WithCSEngineerRole(NewCaseService(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil), "sn_customerservice_agent")
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "customer@example.com"))
 	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "Any update?"}
@@ -4550,7 +2792,7 @@ func TestCaseService_CreateCaseComment_DoesNotPublishIsSupportEngineerResponseFo
 
 // TestCaseService_CreateCaseComment_PlainNewCaseServiceNeedsWithCSEngineerRole
 // is the regression guard for the plain DATA_SOURCE=postgres wiring gap:
-// NewCaseService (unlike NewCaseServiceWithSNWriteback) has no
+// NewCaseService has no
 // csEngineerRole constructor parameter at all, so a caseService built from
 // it alone can never confirm a comment author as a support engineer, no
 // matter what roles that author actually holds -- isSupportEngineerAuthor
@@ -4611,120 +2853,6 @@ func TestCaseService_CreateCaseComment_PlainNewCaseServiceNeedsWithCSEngineerRol
 	if got := publishedFlag(wired, wiredPublisher); !got {
 		t.Error("IsSupportEngineerResponse = false after WithCSEngineerRole, want true for a csEngineerRole-holding author")
 	}
-}
-
-// TestCaseService_CreateCaseComment_RecordsSNWritebackFailureOnMirrorError
-// covers the failure path: Postgres already committed the comment by the
-// time Dispatch runs, so a failed mirror write must not surface as a
-// CreateCaseComment error -- it's recorded to sn_writeback_failures instead.
-func TestCaseService_CreateCaseComment_RecordsSNWritebackFailureOnMirrorError(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		createBareCaseComment: func(context.Context, string, domain.CommentType, string) (domain.CaseCommentDetail, error) {
-			return domain.CaseCommentDetail{}, errors.New("sn downstream unreachable")
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-
-	repo := &stubCaseRepo{
-		createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
-			return domain.CaseComment{ID: "comment-1", CaseID: req.CaseID, Type: req.Type, Content: req.Content}, nil
-		},
-	}
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: "user-1", Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "Working on it"}
-	resp, err := svc.CreateCaseComment(ctx, req)
-	if err != nil {
-		t.Fatalf("CreateCaseComment must still succeed on a failed best-effort mirror write, got: %v", err)
-	}
-	if resp.Comment.ID != "comment-1" {
-		t.Errorf("CreateCaseComment response ID = %q, want %q", resp.Comment.ID, "comment-1")
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
-	failReq := failures.calls[0]
-	if failReq.EntityType != "case_comment" || failReq.EntityID != testDeploymentUUID || failReq.Operation != "create" {
-		t.Errorf("unexpected failure record: %+v", failReq)
-	}
-}
-
-// TestCaseService_CreateCaseComment_SkipsMirrorForActivityType confirms
-// "activity" comments -- which CreateBareCaseComment always rejects, since
-// ServiceNow has no concept of that type -- never even reach Dispatch. A
-// permanent, 100%-guaranteed incompatibility must not be recorded to
-// sn_writeback_failures as if it were a transient, backfillable failure.
-func TestCaseService_CreateCaseComment_SkipsMirrorForActivityType(t *testing.T) {
-	// Dispatch runs this callback on the dispatcher's own worker goroutine,
-	// not the test goroutine -- t.Fatal/FailNow is only safe to call from
-	// the goroutine running the test itself, so a wrongly-invoked call is
-	// recorded here and asserted on the main goroutine below instead.
-	var calledWrongly atomic.Bool
-	mirror := &stubMirrorCaseService{
-		createBareCaseComment: func(context.Context, string, domain.CommentType, string) (domain.CaseCommentDetail, error) {
-			calledWrongly.Store(true)
-			return domain.CaseCommentDetail{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-
-	repo := &stubCaseRepo{
-		createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
-			return domain.CaseComment{ID: "comment-1", CaseID: req.CaseID, Type: req.Type, Content: req.Content}, nil
-		},
-	}
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: "user-1", Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeActivity, Content: "system note"}
-	if _, err := svc.CreateCaseComment(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Give any wrongly-dispatched goroutine a moment to run before asserting
-	// zero failures were recorded -- a skip means no dispatch at all, not a
-	// dispatch that happens to succeed or fail silently.
-	time.Sleep(100 * time.Millisecond)
-	if calledWrongly.Load() {
-		t.Error("CreateBareCaseComment must never be called for an activity-type comment")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a skipped activity-type mirror, got %d", got)
-	}
-}
-
-// TestCaseService_CreateCaseComment_DoesNotMirrorWithoutSNWriteback confirms
-// the mirror only ever applies under
-// DATA_SOURCE=postgres-servicenow-dual-write (snWriteback/snMirror set) --
-// NewCaseService's plain construction (every other DataSource) must behave
-// exactly as it did before this feature existed.
-func TestCaseService_CreateCaseComment_DoesNotMirrorWithoutSNWriteback(t *testing.T) {
-	repo := &stubCaseRepo{
-		createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
-			return domain.CaseComment{ID: "comment-1", CaseID: req.CaseID, Type: req.Type, Content: req.Content}, nil
-		},
-	}
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: "user-1", Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil)
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "Working on it"}
-	if _, err := svc.CreateCaseComment(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// No mirror configured at all -- nothing to assert beyond "this didn't
-	// panic trying to dispatch through a nil snWriteback/snMirror", which a
-	// clean return already proves.
 }
 
 // TestCaseService_CreateCaseCommentAs_UsesActorEmailDirectly covers the M2M
@@ -4795,596 +2923,6 @@ func TestCaseService_CreateCaseCommentAs_UsesActorEmailDirectly(t *testing.T) {
 	if addWatcherCalled {
 		t.Error("AddCaseWatcherIfAbsent was called despite the actorEmail not resolving to a real user")
 	}
-}
-
-// TestCaseService_CreateCase_Announcement_SNSuccessStoresAnnouncementType
-// covers the announcement branch of the SN-first path end to end: the
-// Postgres insert must receive req.Type == "announcement" and store the
-// real ANNOUNCEMENT work_item type plus the state ServiceNow's create
-// response actually returned (mapped through snAnnouncementStateToEnum),
-// not just "no error" -- CreateCaseFromServiceNow's stub here asserts on
-// req.Type directly, which is what the repository branches on.
-func TestCaseService_CreateCase_Announcement_SNSuccessStoresAnnouncementType(t *testing.T) {
-	const (
-		snID         = "44444444-4444-4444-4444-444444444444"
-		snNumber     = "AN0001001"
-		snInternalID = "WSO2-AN-1"
-		snCreatedBy  = "jane.doe@example.com"
-	)
-	mirror := &stubMirrorCaseService{
-		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			if req.Type != "announcement" {
-				t.Fatalf("snMirror.CreateCase got type %q, want \"announcement\"", req.Type)
-			}
-			return domain.CreateCaseResponse{
-				Message: "Case created successfully.",
-				Case: domain.CreateCaseDetails{
-					ID: snID, InternalID: snInternalID, Number: snNumber,
-					CreatedBy: snCreatedBy, CreatedOn: time.Now(), State: "Open",
-				},
-			}, nil
-		},
-	}
-
-	var mu sync.Mutex
-	var gotType, gotAnnouncementState string
-	repo := &stubCaseRepo{
-		createCaseFromServiceNow: func(_ context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, announcementState string) (domain.Case, error) {
-			mu.Lock()
-			gotType, gotAnnouncementState = req.Type, announcementState
-			mu.Unlock()
-			state := domain.CaseState(strings.ToLower(announcementState))
-			return domain.Case{ID: id, Number: number, InternalID: wso2ID, CreatedBy: createdBy, State: &state}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	resp, err := svc.CreateCase(context.Background(), validAnnouncementCreateCaseRequest())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotType != "announcement" {
-		t.Errorf("CreateCaseFromServiceNow got req.Type %q, want \"announcement\"", gotType)
-	}
-	if gotAnnouncementState != "OPEN" {
-		t.Errorf("CreateCaseFromServiceNow got announcementState %q, want \"OPEN\" (mapped from ServiceNow's \"Open\" label)", gotAnnouncementState)
-	}
-	if resp.Case.State != "open" {
-		t.Errorf("CreateCase response state = %q, want \"open\"", resp.Case.State)
-	}
-}
-
-// TestCaseService_CreateCase_Announcement_UnknownSNStateFailsClosed proves an
-// unrecognized ServiceNow state label on an announcement create response is
-// a hard error -- not silently defaulted to OPEN -- and that the Postgres
-// repository is never reached in that case (ServiceNow already has the
-// announcement at that point, which is real drift needing operator
-// attention, but the caller must still see an error rather than a
-// fabricated success).
-func TestCaseService_CreateCase_Announcement_UnknownSNStateFailsClosed(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{
-				Case: domain.CreateCaseDetails{ID: testDeploymentUUID, Number: "AN0002", InternalID: "WSO2-AN-2", CreatedBy: "jane.doe@example.com", State: "Pending Review"},
-			}, nil
-		},
-	}
-	// No createCaseFromServiceNow override -- stubCaseRepo panics if it's
-	// ever called, proving Postgres is never reached for an unmappable state.
-	repo := &stubCaseRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	_, err := svc.CreateCase(context.Background(), validAnnouncementCreateCaseRequest())
-	if err == nil {
-		t.Fatal("expected an error for an unrecognized ServiceNow announcement state")
-	}
-}
-
-// TestCaseService_CreateCase_Announcement_SNFailureLeavesPostgresUntouched
-// mirrors the case-flavored orphan guard (TestCaseService_CreateCase_SNFailureLeavesPostgresUntouched)
-// for announcement: if ServiceNow never accepts the announcement, Postgres
-// must never be touched, same as case.
-func TestCaseService_CreateCase_Announcement_SNFailureLeavesPostgresUntouched(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		createCase: func(context.Context, domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
-			return domain.CreateCaseResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubCaseRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	_, err := svc.CreateCase(context.Background(), validAnnouncementCreateCaseRequest())
-	if err == nil {
-		t.Fatal("expected an error when ServiceNow never accepts the announcement")
-	}
-}
-
-// TestCaseService_AddCaseTag_MirrorsToServiceNow covers the writeback wiring:
-// on a successful Postgres tag attach, the mirror's AddCaseTagAs is
-// dispatched asynchronously (by label, not the Postgres tag id -- see
-// addCaseTagAs's own doc comment) and does not block or affect the response.
-func TestCaseService_AddCaseTag_MirrorsToServiceNow(t *testing.T) {
-	called := make(chan struct {
-		caseID, label, actorEmail string
-	}, 1)
-	mirror := &stubMirrorCaseService{
-		addCaseTagAsFn: func(_ context.Context, caseID, label, actorEmail string) (domain.Tag, error) {
-			called <- struct{ caseID, label, actorEmail string }{caseID, label, actorEmail}
-			return domain.Tag{}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		addCaseTag: func(_ context.Context, caseID, label, actorEmail string) (domain.Tag, error) {
-			return domain.Tag{ID: "t-1", Label: label}, nil
-		},
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.AddCaseTag(ctx, testDeploymentUUID, "patch-me"); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if got.caseID != testDeploymentUUID || got.label != "patch-me" {
-			t.Errorf("mirror got %+v, want caseId=%q label=%q", got, testDeploymentUUID, "patch-me")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.AddCaseTagAs was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestCaseService_AddCaseTag_MirrorFailureRecordsWritebackFailure covers the
-// failure half: Postgres already succeeded, so the call must still report
-// success, but the mirror error lands in sn_writeback_failures for manual
-// backfill.
-func TestCaseService_AddCaseTag_MirrorFailureRecordsWritebackFailure(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		addCaseTagAsFn: func(context.Context, string, string, string) (domain.Tag, error) {
-			return domain.Tag{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubCaseRepo{
-		addCaseTag: func(_ context.Context, caseID, label, actorEmail string) (domain.Tag, error) {
-			return domain.Tag{ID: "t-1", Label: label}, nil
-		},
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.AddCaseTag(ctx, testDeploymentUUID, "patch-me"); err != nil {
-		t.Fatalf("expected the Postgres-side success to be reported despite the mirror failure, got %v", err)
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
-}
-
-// TestCaseService_AddCaseTag_MirrorSuccessPersistsSNSysID covers the
-// id-mapping half of the AddCaseTag mirror: on success, the ServiceNow
-// label_entry sys_id the mirror returns (converted to its raw form) is
-// persisted onto the (caseID, tagID) work_item_tag attachment via
-// SetCaseTagSNSysID.
-func TestCaseService_AddCaseTag_MirrorSuccessPersistsSNSysID(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		addCaseTagAsFn: func(context.Context, string, string, string) (domain.Tag, error) {
-			return domain.Tag{ID: testSNSysID2}, nil // the ServiceNow-side id, sysidToUUID-converted
-		},
-	}
-	type setCall struct{ caseID, tagID, snSysID string }
-	setCalls := make(chan setCall, 1)
-	repo := &stubCaseRepo{
-		addCaseTag: func(_ context.Context, caseID, label, actorEmail string) (domain.Tag, error) {
-			return domain.Tag{ID: "t-1", Label: label}, nil // the Postgres-side tag id
-		},
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{}, nil
-		},
-		setCaseTagSNSysID: func(_ context.Context, caseID, tagID, snSysID string) error {
-			setCalls <- setCall{caseID: caseID, tagID: tagID, snSysID: snSysID}
-			return nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.AddCaseTag(ctx, testDeploymentUUID, "patch-me"); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-setCalls:
-		if got.caseID != testDeploymentUUID {
-			t.Errorf("SetCaseTagSNSysID caseID = %q, want %q", got.caseID, testDeploymentUUID)
-		}
-		if got.tagID != "t-1" {
-			t.Errorf("SetCaseTagSNSysID tagID = %q, want %q (the Postgres tag id)", got.tagID, "t-1")
-		}
-		wantSysID := uuidToSysid(testSNSysID2)
-		if got.snSysID != wantSysID {
-			t.Errorf("SetCaseTagSNSysID snSysID = %q, want %q", got.snSysID, wantSysID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("SetCaseTagSNSysID was never called")
-	}
-}
-
-// TestCaseService_AddCaseTag_CleansUpSNTagWhenAttachmentRemovedConcurrently
-// covers the narrow race between AddCaseTag's mirror and a concurrent
-// RemoveCaseTag: if the (caseID, tagID) attachment is gone by the time
-// SetCaseTagSNSysID runs (RemoveCaseTag deleted it, found no sn_sys_id
-// stored yet, and so skipped its own REMOVE mirror), the ServiceNow tag this
-// callback just created would otherwise be permanently orphaned. The
-// callback must react to SetCaseTagSNSysID's *apierror.NotFoundError by
-// removing that just-created ServiceNow tag itself.
-func TestCaseService_AddCaseTag_CleansUpSNTagWhenAttachmentRemovedConcurrently(t *testing.T) {
-	mirror := &stubMirrorCaseService{
-		addCaseTagAsFn: func(context.Context, string, string, string) (domain.Tag, error) {
-			return domain.Tag{ID: testSNSysID2}, nil // the ServiceNow-side id, sysidToUUID-converted
-		},
-	}
-	removeCalled := make(chan struct{ caseID, tagID string }, 1)
-	mirror.removeCaseTagFn = func(_ context.Context, caseID, tagID string) error {
-		removeCalled <- struct{ caseID, tagID string }{caseID, tagID}
-		return nil
-	}
-	repo := &stubCaseRepo{
-		addCaseTag: func(_ context.Context, caseID, label, actorEmail string) (domain.Tag, error) {
-			return domain.Tag{ID: "t-1", Label: label}, nil
-		},
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{}, nil
-		},
-		setCaseTagSNSysID: func(context.Context, string, string, string) error {
-			// Simulates RemoveCaseTag having already deleted the
-			// work_item_tag row before this persist runs.
-			return &apierror.NotFoundError{Msg: "tag not found on this case"}
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.AddCaseTag(ctx, testDeploymentUUID, "patch-me"); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-removeCalled:
-		if got.caseID != testDeploymentUUID {
-			t.Errorf("cleanup RemoveCaseTag caseID = %q, want %q", got.caseID, testDeploymentUUID)
-		}
-		if got.tagID != testSNSysID2 {
-			t.Errorf("cleanup RemoveCaseTag tagID = %q, want %q (the just-created ServiceNow tag id)", got.tagID, testSNSysID2)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.RemoveCaseTag (cleanup) was never called")
-	}
-	// A handled NotFoundError is not itself a mirror failure to record --
-	// only if the cleanup RemoveCaseTag call above also failed would this
-	// count.
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successfully cleaned-up race, got %d", got)
-	}
-}
-
-// TestCaseService_RemoveCaseTag_MirrorsWithStoredSNSysID covers the REMOVE
-// mirror's happy path: when a ServiceNow label_entry sys_id is already
-// stored for this (caseID, tagID) attachment, the mirror fires against it
-// (converted back to UUID form for the mirror's own uuidToSysid).
-func TestCaseService_RemoveCaseTag_MirrorsWithStoredSNSysID(t *testing.T) {
-	storedSysID := uuidToSysid(testSNSysID2)
-	repo := &stubCaseRepo{
-		removeCaseTag: func(context.Context, string, string, string) error { return nil },
-		getCaseTagSNSysID: func(context.Context, string, string) (*string, error) {
-			return &storedSysID, nil
-		},
-	}
-	type removeCall struct{ caseID, tagID string }
-	called := make(chan removeCall, 1)
-	mirror := &stubMirrorCaseService{
-		removeCaseTagFn: func(_ context.Context, caseID, tagID string) error {
-			called <- removeCall{caseID: caseID, tagID: tagID}
-			return nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if err := svc.RemoveCaseTag(ctx, testDeploymentUUID, testUUID); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if got.caseID != testDeploymentUUID {
-			t.Errorf("mirror RemoveCaseTag caseID = %q, want %q", got.caseID, testDeploymentUUID)
-		}
-		if got.tagID != testSNSysID2 {
-			t.Errorf("mirror RemoveCaseTag tagID = %q, want %q (sysidToUUID of the stored sys_id)", got.tagID, testSNSysID2)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.RemoveCaseTag was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestCaseService_RemoveCaseTag_SkipsMirrorWhenNoSNSysIDStored covers the
-// pre-migration-attachment case: a NULL sn_sys_id (the AddCaseTag mirror
-// never ran, hasn't finished, or failed) must make the REMOVE mirror skip
-// silently -- no mirror call, no sn_writeback_failures record, no error to
-// the caller.
-func TestCaseService_RemoveCaseTag_SkipsMirrorWhenNoSNSysIDStored(t *testing.T) {
-	repo := &stubCaseRepo{
-		removeCaseTag: func(context.Context, string, string, string) error { return nil },
-		getCaseTagSNSysID: func(context.Context, string, string) (*string, error) {
-			return nil, nil // no mapping stored yet
-		},
-	}
-	mirrorCalled := make(chan struct{}, 1)
-	mirror := &stubMirrorCaseService{
-		removeCaseTagFn: func(context.Context, string, string) error {
-			mirrorCalled <- struct{}{}
-			return nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if err := svc.RemoveCaseTag(ctx, testDeploymentUUID, testUUID); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case <-mirrorCalled:
-		t.Fatal("mirror.RemoveCaseTag was called despite no ServiceNow mapping being stored")
-	case <-time.After(300 * time.Millisecond):
-		// expected: no mirror call
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a deliberate skip, got %d", got)
-	}
-}
-
-// TestCaseService_RemoveCaseTag_RecordsSNWritebackFailureOnLookupError covers
-// the real-error half of the same lookup: unlike a genuinely successful
-// lookup that finds no mapping (nil, nil -- see
-// TestCaseService_RemoveCaseTag_SkipsMirrorWhenNoSNSysIDStored), a lookup
-// that fails outright must not be silently discarded. The Postgres delete
-// still succeeds and is still authoritative, but the lookup failure is
-// recorded to sn_writeback_failures for manual backfill instead of vanishing.
-func TestCaseService_RemoveCaseTag_RecordsSNWritebackFailureOnLookupError(t *testing.T) {
-	lookupErr := errors.New("sn sys id lookup: connection reset")
-	repo := &stubCaseRepo{
-		removeCaseTag: func(context.Context, string, string, string) error { return nil },
-		getCaseTagSNSysID: func(context.Context, string, string) (*string, error) {
-			return nil, lookupErr
-		},
-	}
-	mirrorCalled := make(chan struct{}, 1)
-	mirror := &stubMirrorCaseService{
-		removeCaseTagFn: func(context.Context, string, string) error {
-			mirrorCalled <- struct{}{}
-			return nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if err := svc.RemoveCaseTag(ctx, testDeploymentUUID, testUUID); err != nil {
-		t.Fatalf("Postgres delete must still be reported as a success despite the lookup error, got: %v", err)
-	}
-
-	select {
-	case <-mirrorCalled:
-		t.Fatal("mirror.RemoveCaseTag was called despite the sys_id lookup having failed")
-	case <-time.After(300 * time.Millisecond):
-		// expected: no mirror call, the lookup error means we don't know
-		// what to remove
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
-	req := failures.calls[0]
-	if req.EntityType != "case_tag" || req.EntityID != testDeploymentUUID || req.Operation != "remove" {
-		t.Errorf("unexpected failure record: %+v", req)
-	}
-	if req.Error != lookupErr.Error() {
-		t.Errorf("failure record Error = %q, want %q", req.Error, lookupErr.Error())
-	}
-}
-
-// TestCaseService_UpdateCase_WatchList_MirrorsToServiceNow covers the
-// writeback wiring for WatchList specifically: on a successful Postgres
-// watch-list replace, the mirror's patchCaseWatchList (the bare,
-// read-free/event-free PATCH -- see that method's own doc comment) is
-// dispatched asynchronously with the same user ids, and does not block or
-// affect the response.
-func TestCaseService_UpdateCase_WatchList_MirrorsToServiceNow(t *testing.T) {
-	userIDs := []string{testDeploymentUUID}
-
-	called := make(chan []string, 1)
-	mirror := &stubMirrorCaseService{
-		patchCaseWatchListFn: func(_ context.Context, caseID string, gotUserIDs []string) (domain.UpdatedCase, error) {
-			called <- gotUserIDs
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			// No project linked: validateWatchListProjectMembership has
-			// nothing to check against and skips, same as any other
-			// project-less case (see that method's own doc comment) --
-			// this test is about the SN mirror dispatch, not that check.
-			return domain.CaseView{}, nil
-		},
-		setCaseWatchList: func(_ context.Context, caseID string, gotUserIDs []string, actorEmail string) ([]domain.WatchListUser, time.Time, error) {
-			return nil, time.Now(), nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.UpdateCaseRequest{ID: testDeploymentUUID, WatchList: &userIDs}
-	if _, err := svc.UpdateCase(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if len(got) != 1 || got[0] != testDeploymentUUID {
-			t.Errorf("mirror got %v, want %v", got, userIDs)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseWatchList was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestCaseService_UpdateCase_WatchList_MirrorGetsExactlySubmittedIDs proves
-// the ServiceNow mirror and Postgres always agree on a watch-list edit now:
-// neither merges in the account's four stakeholders any more (see
-// addRequestedWatchers' own doc comment for why they're never persisted at
-// all) -- both simply get exactly what the caller submitted.
-func TestCaseService_UpdateCase_WatchList_MirrorGetsExactlySubmittedIDs(t *testing.T) {
-	const projectID = "6fa0b42d-1bfa-a694-a002-c9d3604bcb77"
-	const submittedID = "11111111-1111-1111-1111-111111111111"
-	userIDs := []string{submittedID}
-
-	called := make(chan []string, 1)
-	mirror := &stubMirrorCaseService{
-		patchCaseWatchListFn: func(_ context.Context, caseID string, gotUserIDs []string) (domain.UpdatedCase, error) {
-			called <- gotUserIDs
-			return domain.UpdatedCase{}, nil
-		},
-	}
-	repo := &stubCaseRepo{
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{ProjectDetails: &domain.EntityRef{ID: projectID}}, nil
-		},
-		setCaseWatchList: func(context.Context, string, []string, string) ([]domain.WatchListUser, time.Time, error) {
-			return nil, time.Now(), nil
-		},
-	}
-	contactRepo := &stubProjectContactRepo{
-		getProjectContactByUserID: func(context.Context, string, string, string) (repository.ProjectContactRow, error) {
-			return repository.ProjectContactRow{Email: "member@example.com", RegistrationState: "REGISTERED"}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, contactRepo, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.UpdateCaseRequest{ID: testDeploymentUUID, WatchList: &userIDs}
-	if _, err := svc.UpdateCase(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if len(got) != 1 || got[0] != submittedID {
-			t.Errorf("mirror got %v, want exactly %v (no stakeholder merge)", got, userIDs)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.patchCaseWatchList was never called")
-	}
-}
-
-// TestCaseService_UpdateCase_WatchList_MirrorFailureRecordsWritebackFailure
-// covers the failure half: Postgres already succeeded, so the call must
-// still report success, but the mirror error lands in sn_writeback_failures
-// for manual backfill.
-func TestCaseService_UpdateCase_WatchList_MirrorFailureRecordsWritebackFailure(t *testing.T) {
-	userIDs := []string{testDeploymentUUID}
-
-	mirror := &stubMirrorCaseService{
-		patchCaseWatchListFn: func(context.Context, string, []string) (domain.UpdatedCase, error) {
-			return domain.UpdatedCase{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubCaseRepo{
-		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
-			return domain.CaseView{}, nil
-		},
-		setCaseWatchList: func(context.Context, string, []string, string) ([]domain.WatchListUser, time.Time, error) {
-			return nil, time.Now(), nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
-		return domain.User{ID: testDeploymentUUID, Email: "jane.doe@example.com"}, nil
-	}}
-	svc := NewCaseServiceWithSNWriteback(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.UpdateCaseRequest{ID: testDeploymentUUID, WatchList: &userIDs}
-	if _, err := svc.UpdateCase(ctx, req); err != nil {
-		t.Fatalf("expected the Postgres-side success to be reported despite the mirror failure, got %v", err)
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
 }
 
 // TestCaseService_UpdateCase_WatchList_RejectsNonProjectMember is the
@@ -5685,253 +3223,6 @@ func TestCaseService_UpdateCase_WatchList_SkipsCheckWhenNoProjectLinked(t *testi
 	if _, err := svc.UpdateCase(ctx, req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-}
-
-func TestCaseService_UpdateCase_DualWriteRequiresResolutionFieldsAndMirrorsThem(t *testing.T) {
-	closed := domain.CaseStateClosed
-	notes := "Fixed"
-	code := domain.CaseResolutionCodeSolvedFixedBySupportGuidanceProvided
-	cause := domain.CaseCauseProductBug
-
-	newSvc := func(mirror *stubMirrorCaseService) CaseService {
-		repo := &stubCaseRepo{
-			// work_in_progress, not open: an agent-tier (Unrestricted) caller
-			// can reach closed from work_in_progress, not directly from open
-			// -- see case_state_transitions.go. This sub-test's callers are
-			// all alwaysUnrestrictedAccess (internal tier).
-			getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-				st := domain.CaseStateWorkInProgress
-				return domain.CaseView{ID: id, State: &st}, nil
-			},
-			updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-				st := *req.State
-				return domain.Case{ID: req.ID, State: &st}, nil, nil
-			},
-		}
-		dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-		return NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-	}
-
-	t.Run("closed without resolution fields is rejected", func(t *testing.T) {
-		svc := newSvc(&stubMirrorCaseService{})
-		_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, CloseNotes: &notes})
-		var ve *apierror.ValidationError
-		if !asValidationError(err, &ve) {
-			t.Fatalf("expected ValidationError, got %T: %v", err, err)
-		}
-	})
-
-	t.Run("closed with all three reaches the mirror", func(t *testing.T) {
-		got := make(chan *caseResolutionFields, 1)
-		gotAsSystemUser := make(chan bool, 1)
-		mirror := &stubMirrorCaseService{patchCaseFieldsFn: func(_ context.Context, _ string, _ *domain.CaseState, _ *domain.CaseSeverity, _ *domain.CaseWorkState, _ *bool, r *caseResolutionFields, asSystemUser bool) (domain.UpdatedCase, error) {
-			got <- r
-			gotAsSystemUser <- asSystemUser
-			return domain.UpdatedCase{}, nil
-		}}
-		svc := newSvc(mirror)
-		if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code, Cause: &cause, CloseNotes: &notes}); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		select {
-		case r := <-got:
-			if r == nil || r.Code == nil || r.Cause == nil || r.CloseNotes == nil {
-				t.Fatalf("mirror did not receive all resolution fields: %+v", r)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("mirror.patchCaseFields was never called")
-		}
-		// An INTERNAL caller's own resolution choice must still mirror under
-		// their own identity, unchanged -- asSystemUser is only for the
-		// external-caller-defaulted path (see the sub-test below).
-		if gotAsSystemUser := <-gotAsSystemUser; gotAsSystemUser {
-			t.Error("asSystemUser = true for an internal caller's own resolution fields, want false")
-		}
-	})
-
-	// TestCaseService_UpdateCase_DualWriteRequiresResolutionFieldsAndMirrorsThem's
-	// own "closed without resolution fields is rejected" case covers type
-	// "case" (the stub's getCaseByID returns no Type at all, which this
-	// requirement conservatively treats as "case" -- see UpdateCase's own
-	// comment on that fallback). This is the regression test for a real,
-	// reported bug: the exact same requirement fired for every other
-	// case-like type too -- engagement/service_request/
-	// security_report_analysis/announcement -- even though
-	// resolutionCode/cause/closeNotes have no backing column for any of
-	// them, and no close flow for those types ever collects them. Closing a
-	// Security Report (security_report_analysis) with no resolution fields
-	// must succeed.
-	// TestCaseService_UpdateCase_DualWriteRequiresResolutionFieldsAndMirrorsThem's
-	// own "closed without resolution fields is rejected" case covers type
-	// "case" (the stub's getCaseByID returns no Type at all, which this
-	// requirement conservatively treats as "case" -- see UpdateCase's own
-	// comment on that fallback).
-	//
-	// This replaces a prior regression test that asserted the opposite: an
-	// external caller's missing resolution fields used to be silently
-	// defaulted ("solved by customer" / "unknown cause" / a generic note")
-	// so the async ServiceNow mirror write wouldn't fail outright. That
-	// defaulting was deliberately removed 2026-10-13 (see UpdateCase's own
-	// updated doc comment on this block for the full reasoning and the
-	// explicit, not-yet-independently-verified SN caveat) -- a customer
-	// close with none of the three fields supplied must now leave all three
-	// nil, in both the Postgres write and whatever reaches the mirror, and
-	// since there is nothing to mirror, asSystemUser must be false too (it
-	// only fires when an external caller explicitly supplies their own
-	// resolution fields -- see patchCaseFields's own doc comment, and the
-	// production incident, case CS0378899, that introduced it).
-	t.Run("external caller's missing resolution fields are left nil, not defaulted", func(t *testing.T) {
-		var gotReq domain.UpdateCaseRequest
-		repo := &stubCaseRepo{
-			getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-				st := domain.CaseStateOpen
-				typ := "case"
-				return domain.CaseView{ID: id, State: &st, Type: &typ}, nil
-			},
-			updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-				gotReq = req
-				st := *req.State
-				return domain.Case{ID: req.ID, State: &st}, nil, nil
-			},
-		}
-		dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-		gotMirror := make(chan *caseResolutionFields, 1)
-		gotAsSystemUser := make(chan bool, 1)
-		mirror := &stubMirrorCaseService{patchCaseFieldsFn: func(_ context.Context, _ string, _ *domain.CaseState, _ *domain.CaseSeverity, _ *domain.CaseWorkState, _ *bool, r *caseResolutionFields, asSystemUser bool) (domain.UpdatedCase, error) {
-			gotMirror <- r
-			gotAsSystemUser <- asSystemUser
-			return domain.UpdatedCase{}, nil
-		}}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, stubAccess{scope: AccessScope{Unrestricted: false}}, nil, dispatcher, mirror, nil, "")
-
-		if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}); err != nil {
-			t.Fatalf("unexpected error closing a case with no resolution fields as an external caller: %v", err)
-		}
-		if gotReq.ResolutionCode != nil {
-			t.Errorf("ResolutionCode = %v, want nil (no auto-defaulting)", *gotReq.ResolutionCode)
-		}
-		if gotReq.Cause != nil {
-			t.Errorf("Cause = %v, want nil (no auto-defaulting)", *gotReq.Cause)
-		}
-		if gotReq.CloseNotes != nil {
-			t.Errorf("CloseNotes = %v, want nil (no auto-defaulting)", *gotReq.CloseNotes)
-		}
-		select {
-		case r := <-gotMirror:
-			if r != nil {
-				t.Errorf("mirror resolution = %+v, want nil (no fields to mirror)", r)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("mirror.patchCaseFields was never called")
-		}
-		if asSystemUser := <-gotAsSystemUser; asSystemUser {
-			t.Error("asSystemUser = true for an external caller with no resolution fields to mirror, want false -- there is nothing to mirror as any identity")
-		}
-	})
-
-	// This is the regression test for a CodeRabbit-caught gap in the "stop
-	// defaulting" change above: removing the auto-defaulting did not, by
-	// itself, stop an external caller from supplying resolutionCode/cause/
-	// closeNotes EXPLICITLY -- and combined with asSystemUser, an
-	// explicitly-supplied value would have been written to Postgres and
-	// mirrored to ServiceNow under the integration's own system identity,
-	// bypassing ServiceNow's own rejection of a customer setting its
-	// internal resolution taxonomy (the exact rule CS0378899's error
-	// message enforces). An external caller supplying any of the three
-	// fields must be refused outright, before the Postgres write, not
-	// accepted and silently re-identified as a system write.
-	t.Run("external caller explicitly supplying resolution fields is refused, not accepted", func(t *testing.T) {
-		var updateCaseCalled bool
-		repo := &stubCaseRepo{
-			getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-				st := domain.CaseStateOpen
-				typ := "case"
-				return domain.CaseView{ID: id, State: &st, Type: &typ}, nil
-			},
-			updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-				updateCaseCalled = true
-				st := *req.State
-				return domain.Case{ID: req.ID, State: &st}, nil, nil
-			},
-		}
-		dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-		var mirrorCalled bool
-		mirror := &stubMirrorCaseService{patchCaseFieldsFn: func(_ context.Context, _ string, _ *domain.CaseState, _ *domain.CaseSeverity, _ *domain.CaseWorkState, _ *bool, _ *caseResolutionFields, _ bool) (domain.UpdatedCase, error) {
-			mirrorCalled = true
-			return domain.UpdatedCase{}, nil
-		}}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, stubAccess{scope: AccessScope{Unrestricted: false}}, nil, dispatcher, mirror, nil, "")
-
-		code := domain.CaseResolutionCodeSolvedByCustomer
-		_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code})
-		var verr *apierror.ValidationError
-		if !errors.As(err, &verr) {
-			t.Fatalf("err = %v, want a *apierror.ValidationError", err)
-		}
-		if updateCaseCalled {
-			t.Error("repo.UpdateCase was called, want the request refused before any Postgres write")
-		}
-		if mirrorCalled {
-			t.Error("mirror.patchCaseFields was called, want the request refused before any ServiceNow mirror dispatch")
-		}
-	})
-
-	// TestCaseService_UpdateCase_MixedIdentityStillRequiresResolutionFields
-	// is the regression test for the other CodeRabbit-caught gap: a caller
-	// whose email ALSO has an active EXTERNAL row resolves to a non-
-	// Unrestricted, project-scoped AccessScope (accessService.scopeForUser's
-	// "external wins" rule), but is still genuinely WSO2 staff and must
-	// still be required to supply resolution fields -- checking
-	// scope.Unrestricted alone (an earlier version of this fix) would wrongly
-	// exempt them.
-	t.Run("caller with a mixed internal+external identity still requires resolution fields", func(t *testing.T) {
-		repo := &stubCaseRepo{
-			// work_in_progress, not open: this caller resolves as internal
-			// (HasInternalAccess below), which can reach closed from
-			// work_in_progress, not directly from open -- see
-			// case_state_transitions.go.
-			getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-				st := domain.CaseStateWorkInProgress
-				typ := "case"
-				return domain.CaseView{ID: id, State: &st, Type: &typ}, nil
-			},
-		}
-		dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-		mirror := &stubMirrorCaseService{}
-		scope := AccessScope{ProjectIDs: []string{"p1"}, ViewerEmail: writeEmail, HasInternalAccess: true}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, stubAccess{scope: scope}, nil, dispatcher, mirror, nil, "")
-
-		_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed})
-		var ve *apierror.ValidationError
-		if !asValidationError(err, &ve) {
-			t.Fatalf("expected ValidationError for a mixed-identity caller with no resolution fields, got %T: %v", err, err)
-		}
-	})
-
-	t.Run("closing a non-case type without resolution fields is allowed", func(t *testing.T) {
-		repo := &stubCaseRepo{
-			// work_in_progress, not open: see the identical note on newSvc's
-			// own stub above -- this sub-test also uses alwaysUnrestrictedAccess.
-			getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
-				st := domain.CaseStateWorkInProgress
-				typ := "security_report_analysis"
-				return domain.CaseView{ID: id, State: &st, Type: &typ}, nil
-			},
-			updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
-				st := *req.State
-				return domain.Case{ID: req.ID, State: &st}, nil, nil
-			},
-		}
-		dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-		mirror := &stubMirrorCaseService{patchCaseFieldsFn: func(_ context.Context, _ string, _ *domain.CaseState, _ *domain.CaseSeverity, _ *domain.CaseWorkState, _ *bool, _ *caseResolutionFields, _ bool) (domain.UpdatedCase, error) {
-			return domain.UpdatedCase{}, nil
-		}}
-		svc := NewCaseServiceWithSNWriteback(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil, dispatcher, mirror, nil, "")
-
-		if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}); err != nil {
-			t.Fatalf("unexpected error closing a security report with no resolution fields: %v", err)
-		}
-	})
 }
 
 func TestCaseService_AggregateCases_GroupsAndCapsBuckets(t *testing.T) {

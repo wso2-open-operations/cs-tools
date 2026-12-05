@@ -65,107 +65,9 @@ func (s *stubConversationRepo) CreateConversation(ctx context.Context, in reposi
 	panic("not implemented")
 }
 
-// stubMirrorConversationService embeds ConversationService (nil) and
-// overrides only UpdateConversation -- same convention as
-// stubMirrorCallRequestService.
-type stubMirrorConversationService struct {
-	ConversationService
-	updateConversation func(ctx context.Context, id string, req domain.UpdateConversationRequest) (domain.UpdateConversationResponse, error)
-	createConversation func(ctx context.Context, req domain.CreateConversationRequest) (domain.CreateConversationResponse, error)
-}
-
-func (s *stubMirrorConversationService) CreateConversation(ctx context.Context, req domain.CreateConversationRequest) (domain.CreateConversationResponse, error) {
-	return s.createConversation(ctx, req)
-}
-
-func (s *stubMirrorConversationService) UpdateConversation(ctx context.Context, id string, req domain.UpdateConversationRequest) (domain.UpdateConversationResponse, error) {
-	return s.updateConversation(ctx, id, req)
-}
-
-// TestConversationService_UpdateConversation_MirrorsToServiceNow covers the
-// writeback wiring added for fix 3: on a successful Postgres update, the
-// mirror's UpdateConversation is dispatched asynchronously and does not
-// block or affect the response, and a successful mirror records 0
-// sn_writeback_failures.
-func TestConversationService_UpdateConversation_MirrorsToServiceNow(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.UpdateConversationRequest{State: domain.ConversationStateActive}
-
-	type call struct {
-		id  string
-		req domain.UpdateConversationRequest
-	}
-	called := make(chan call, 1)
-	mirror := &stubMirrorConversationService{
-		updateConversation: func(_ context.Context, id string, mirrorReq domain.UpdateConversationRequest) (domain.UpdateConversationResponse, error) {
-			called <- call{id: id, req: mirrorReq}
-			return domain.UpdateConversationResponse{}, nil
-		},
-	}
-	repo := &stubConversationRepo{
-		updateConversation: func(context.Context, string, domain.ConversationState, string) (domain.UpdatedConversation, error) {
-			return domain.UpdatedConversation{ID: testConversationID}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewConversationServiceWithSNWriteback(repo, dispatcher, mirror)
-
-	if _, err := svc.UpdateConversation(ctx, testConversationID, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if got.id != testConversationID {
-			t.Errorf("mirror UpdateConversation id = %q, want %q", got.id, testConversationID)
-		}
-		if got.req.State != req.State {
-			t.Errorf("mirror UpdateConversation state = %q, want %q", got.req.State, req.State)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateConversation was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestConversationService_UpdateConversation_MirrorFailureRecordsWritebackFailure
-// covers the failure half: Postgres already succeeded, so the call must
-// still report success, but the mirror error lands in sn_writeback_failures
-// for manual backfill.
-func TestConversationService_UpdateConversation_MirrorFailureRecordsWritebackFailure(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.UpdateConversationRequest{State: domain.ConversationStateResolved}
-
-	mirror := &stubMirrorConversationService{
-		updateConversation: func(context.Context, string, domain.UpdateConversationRequest) (domain.UpdateConversationResponse, error) {
-			return domain.UpdateConversationResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubConversationRepo{
-		updateConversation: func(context.Context, string, domain.ConversationState, string) (domain.UpdatedConversation, error) {
-			return domain.UpdatedConversation{ID: testConversationID}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewConversationServiceWithSNWriteback(repo, dispatcher, mirror)
-
-	if _, err := svc.UpdateConversation(ctx, testConversationID, req); err != nil {
-		t.Fatalf("expected the Postgres-side success to be reported despite the mirror failure, got %v", err)
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
-}
-
-// TestConversationService_UpdateConversation_NoMirrorOnPlainPostgres covers
-// the plain-Postgres (non-dual-write) regression guard: with snWriteback/
-// snMirror both nil (NewConversationService, not the SNWriteback
-// constructor), UpdateConversation must still succeed and must never touch
-// any mirror.
-func TestConversationService_UpdateConversation_NoMirrorOnPlainPostgres(t *testing.T) {
+// TestConversationService_UpdateConversation_Succeeds covers the plain
+// UpdateConversation success path.
+func TestConversationService_UpdateConversation_Succeeds(t *testing.T) {
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	req := domain.UpdateConversationRequest{State: domain.ConversationStateClosed}
 
@@ -254,54 +156,6 @@ func TestConversationService_CreateConversation_Validation(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestConversationService_CreateConversation_DualWriteUsesServiceNowIdentity
-// covers the ServiceNow-first path: the Postgres row takes ServiceNow's id,
-// number and state, so later comment/state mirrors target a record
-// ServiceNow knows.
-func TestConversationService_CreateConversation_DualWriteUsesServiceNowIdentity(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	active := "ACTIVE"
-	mirror := &stubMirrorConversationService{
-		createConversation: func(context.Context, domain.CreateConversationRequest) (domain.CreateConversationResponse, error) {
-			return domain.CreateConversationResponse{Conversation: domain.CreatedConversation{
-				ID: testConversationID, Number: "CHAT0001234", State: &active,
-			}}, nil
-		},
-	}
-	var got repository.CreateConversationInput
-	repo := &stubConversationRepo{
-		createConversation: func(_ context.Context, in repository.CreateConversationInput) (domain.CreatedConversation, error) {
-			got = in
-			return domain.CreatedConversation{ID: in.ID, Number: in.Number}, nil
-		},
-	}
-	svc := NewConversationServiceWithSNWriteback(repo, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror)
-
-	if _, err := svc.CreateConversation(ctx, domain.CreateConversationRequest{ProjectID: testConversationProjectID, InitialMessage: "hi"}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got.ID != testConversationID || got.Number != "CHAT0001234" || got.State != domain.ConversationStateActive {
-		t.Errorf("repo input id/number/state = %q/%q/%q, want ServiceNow's", got.ID, got.Number, got.State)
-	}
-}
-
-// TestConversationService_CreateConversation_DualWriteServiceNowFailure
-// covers the failure half: ServiceNow rejecting the create writes nothing
-// to Postgres.
-func TestConversationService_CreateConversation_DualWriteServiceNowFailure(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	mirror := &stubMirrorConversationService{
-		createConversation: func(context.Context, domain.CreateConversationRequest) (domain.CreateConversationResponse, error) {
-			return domain.CreateConversationResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	svc := NewConversationServiceWithSNWriteback(&stubConversationRepo{}, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror)
-
-	if _, err := svc.CreateConversation(ctx, domain.CreateConversationRequest{ProjectID: testConversationProjectID, InitialMessage: "hi"}); err == nil {
-		t.Fatal("expected the ServiceNow error to be returned")
 	}
 }
 
