@@ -22,6 +22,7 @@ const NONE = {
   canDownloadAttachment: false,
   canUseOperations: false,
   canViewIncidents: false,
+  canAssignIncidentToSelf: false,
   canUseTimeCardsAndUpdates: false,
   canViewUpdates: false,
   canWrite: false,
@@ -163,6 +164,7 @@ describe("getPortalAccess", () => {
       canDownloadAttachment: true,
       canUseOperations: true,
       canViewIncidents: true,
+      canAssignIncidentToSelf: true,
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canWrite: true,
@@ -955,7 +957,15 @@ describe("getPortalAccess", () => {
         ...NONE,
         hasAnyRole: true,
         canViewIncidents: true,
+        canAssignIncidentToSelf: true,
       });
+    });
+
+    it("grants canAssignIncidentToSelf without canWrite; the other roles keep it via write", () => {
+      expect(getPortalAccess(["product_team"]).canAssignIncidentToSelf).toBe(true);
+      expect(getPortalAccess(["security_team"]).canAssignIncidentToSelf).toBe(false);
+      expect(getPortalAccess(["cs_engineer"]).canAssignIncidentToSelf).toBe(true);
+      expect(getPortalAccess(undefined).canAssignIncidentToSelf).toBe(false);
     });
 
     it("does not grant canUseOperations or write access of any kind", () => {

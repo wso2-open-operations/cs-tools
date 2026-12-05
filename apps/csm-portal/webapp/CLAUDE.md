@@ -348,6 +348,7 @@ requests, problems, outages, service requests, runbooks) — mirrors the backend
 - **The section's own landing redirect and tab strip honour the caller's access too** — see
   "`useRouteTabs`: must read `PortalAccess`/Feature Preview itself" above for why `usePathSectionTabs` and
   `LegacyQueryTabRedirect` had to be widened once this role gave Operations `requires`-gated tabs.
+- **A `product_team`-only user (no `canWrite`) sees none of the incident write controls**: no Create incident button or `/operations/incidents/new` (route-guarded), no action bar, specialist escalation, Create menu or Edit on the detail page, and no bulk Edit. They keep comments, attachment upload and "Assign to me" (`canAssignIncidentToSelf`: detail page button and the list's bulk bar), which the backend allows only as a PATCH of exactly the caller's own `assignedEngineerId`.
 - **Known gap: the incident detail page's own `/operations/incident-tasks` route and any inline
   incident-task widget stay on the backend's `PermViewOperations` (unchanged)**, not the narrower
   `PermViewIncidents` this role grants — widening incident tasks too was out of scope for this role's

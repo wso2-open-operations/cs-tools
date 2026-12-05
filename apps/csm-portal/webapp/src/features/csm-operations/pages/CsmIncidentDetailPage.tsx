@@ -29,6 +29,7 @@ import {
   MessageSquarePlus,
   Paperclip,
   Pencil,
+  UserCheck,
   UserCog,
   Wrench,
 } from "@wso2/oxygen-ui-icons-react";
@@ -351,7 +352,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
   const currentUserEmail = useIdTokenClaims()?.email;
   // UX only — the backend 403s attachment downloads the same regardless of
   // this flag, so hiding the control here is never the enforcement.
-  const { canDownloadAttachment, isAdmin } = usePortalAccess();
+  const { canDownloadAttachment, isAdmin, canWrite, canAssignIncidentToSelf } = usePortalAccess();
 
   const {
     data: comments,
@@ -530,6 +531,20 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     },
     [id, data?.assignedTo, currentUser?.id, patchIncident, showError],
   );
+
+  // "Assign to me" for a caller without full write (product_team): the one edit
+  // the backend lets them make, a PATCH of exactly their own assignedEngineerId.
+  const onAssignToMe = useCallback(() => {
+    if (!id || !currentUser?.id) return;
+    patchIncident.mutate(
+      { id, patch: { assignedEngineerId: currentUser.id } },
+      {
+        onError: (err) => {
+          showError(patchErrorMessage(err, "Could not assign the incident to you. Please try again."), err);
+        },
+      },
+    );
+  }, [id, currentUser?.id, patchIncident, showError]);
 
   const onResolutionSubmit = useCallback(
     (fields: { resolutionCode: BeIncidentResolutionCode; resolutionNotes: string }) => {
@@ -796,6 +811,8 @@ export default function CsmIncidentDetailPage(): JSX.Element {
           </Box>
           <Box sx={{ flexShrink: 0, alignSelf: { xs: "stretch", md: "flex-start" } }}>
             <Box className="csm-print-hide" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              {canWrite && (
+                <>
               <IncidentActionBar
                 incident={incident}
                 isPending={patchIncident.isPending}
@@ -929,6 +946,22 @@ export default function CsmIncidentDetailPage(): JSX.Element {
               >
                 Edit
               </Button>
+                </>
+              )}
+              {!canWrite &&
+                canAssignIncidentToSelf &&
+                !isIncidentTerminal(incident.state) &&
+                incident.assignedTo?.id !== currentUser?.id && (
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={<UserCheck size={14} />}
+                    disabled={patchIncident.isPending || !currentUser?.id}
+                    onClick={onAssignToMe}
+                  >
+                    Assign to me
+                  </Button>
+                )}
             </Box>
           </Box>
         </Box>
@@ -1266,7 +1299,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
 
       {attachmentDeletion.dialog}
 
-      {editOpen && (
+      {canWrite && editOpen && (
         <EditIncidentDialog
           incident={incident}
           isSaving={patchIncident.isPending}

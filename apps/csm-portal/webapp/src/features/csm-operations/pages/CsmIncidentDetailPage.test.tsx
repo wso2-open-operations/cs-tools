@@ -15,7 +15,7 @@
 // under the License.
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type InitialEntry } from "react-router";
@@ -31,6 +31,8 @@ const navigateMock = vi.fn();
 const useGetIncidentMock = vi.fn();
 const patchMutateMock = vi.fn();
 const showErrorMock = vi.fn();
+// Mutable so a test can render the page as a caller without full write access.
+const accessMock = { canWrite: true, canAssignIncidentToSelf: true };
 
 // The backend client reads runtime config (`CSM_PORTAL_BACKEND_BASE_URL`) at
 // module load, which isn't present under vitest. The page imports
@@ -66,6 +68,14 @@ vi.mock("@context/current-user/CurrentUserContext", () => ({
     isLoading: false,
     isError: false,
     error: null,
+  }),
+}));
+vi.mock("@context/current-user/usePortalAccess", () => ({
+  usePortalAccess: () => ({
+    canWrite: accessMock.canWrite,
+    canAssignIncidentToSelf: accessMock.canAssignIncidentToSelf,
+    canDownloadAttachment: false,
+    isAdmin: false,
   }),
 }));
 vi.mock("@hooks/useIdTokenClaims", () => ({
@@ -881,6 +891,38 @@ describe("CsmIncidentDetailPage — Escalate to specialist team", () => {
     expect(
       screen.getByLabelText(`Escalate to specialist team: ${HANDOFF_NEEDS_ASSIGNEE_REASON}`),
     ).toBeInTheDocument();
+  });
+});
+
+describe("CsmIncidentDetailPage — caller without write access (assign only)", () => {
+  beforeEach(() => {
+    accessMock.canWrite = false;
+    accessMock.canAssignIncidentToSelf = true;
+  });
+  afterEach(() => {
+    accessMock.canWrite = true;
+    accessMock.canAssignIncidentToSelf = true;
+  });
+
+  it("hides the lifecycle, escalate, Create and Edit controls", () => {
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /change state/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /escalate to specialist team/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^create$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
+  });
+
+  it("patches only the caller's own assignedEngineerId on Assign to me", () => {
+    mockQueryResult({ data: { ...BASE_INCIDENT, assignedTo: null } });
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign to me" }));
+    expect(patchMutateMock).toHaveBeenCalledWith(
+      { id: "inc-1", patch: { assignedEngineerId: "00000000-0000-0000-0000-00000000000c" } },
+      expect.any(Object),
+    );
   });
 });
 

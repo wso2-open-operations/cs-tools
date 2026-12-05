@@ -289,7 +289,7 @@ export default function IncidentsTab(): JSX.Element {
   });
   const visibleColumns = columnPrefs.visibleColumns.map((c) => c.id as IncidentColumnId);
   // Bulk actions (Edit, Assign to me) on the selected rows, for those who may write.
-  const { canWrite } = usePortalAccess();
+  const { canWrite, canAssignIncidentToSelf } = usePortalAccess();
   const queryClient = useQueryClient();
   const selection = useRowSelection<BeIncident>(incidentId, incidentSelectable, incidents);
   const { clear: clearSelection, remove: removeFromSelection } = selection;
@@ -345,7 +345,7 @@ export default function IncidentsTab(): JSX.Element {
     selectAllRef.current?.focus();
   };
 
-  const columnCount = (canWrite ? 1 : 0) + visibleColumns.length; // [select,] + the chosen columns
+  const columnCount = (canAssignIncidentToSelf ? 1 : 0) + visibleColumns.length; // [select,] + the chosen columns
 
   const setFilters = useCallback(
     (next: IncidentFilters) => {
@@ -423,6 +423,7 @@ export default function IncidentsTab(): JSX.Element {
           fetchPage={fetchIncidentsPage}
           disabled={isError}
         />
+        {canWrite && (
         <Button
           variant="contained"
           color="primary"
@@ -432,6 +433,7 @@ export default function IncidentsTab(): JSX.Element {
         >
           Create incident
         </Button>
+        )}
       </Box>
 
       <IncidentsFilterBar
@@ -450,12 +452,12 @@ export default function IncidentsTab(): JSX.Element {
           onClose={() => setBulkResult(null)}
         />
       )}
-      {canWrite && (
+      {canAssignIncidentToSelf && (
         <BulkSelectionBar
           count={selection.count}
           noun="incident"
           busy={bulkBusy}
-          onEdit={() => setBulkEditOpen(true)}
+          onEdit={canWrite ? () => setBulkEditOpen(true) : undefined}
           onAssignToMe={() => {
             if (currentUserId) void runBulk((incident) => assignIncidentToMePlan(incident, currentUserId), "Assigned to you");
           }}
@@ -463,7 +465,7 @@ export default function IncidentsTab(): JSX.Element {
           onClear={clearAndRefocus}
         />
       )}
-      {bulkEditOpen && (
+      {canWrite && bulkEditOpen && (
         <BulkEditIncidentsDialog
           incidents={selection.selected}
           isApplying={bulkBusy}
@@ -491,7 +493,7 @@ export default function IncidentsTab(): JSX.Element {
           <Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
             <TableHead>
               <TableRow sx={{ bgcolor: "action.hover" }}>
-                {canWrite && (
+                {canAssignIncidentToSelf && (
                   <TableCell padding="checkbox">
                     <Checkbox
                       size="small"
@@ -525,7 +527,7 @@ export default function IncidentsTab(): JSX.Element {
               {isLoading || isFetching ? (
                 Array.from({ length: rowsPerPage }).map((_, i) => (
                   <TableRow key={i}>
-                    {canWrite && <TableCell padding="checkbox" />}
+                    {canAssignIncidentToSelf && <TableCell padding="checkbox" />}
                     {visibleColumns.map((id) => (
                       <TableCell key={id}><Skeleton variant="rounded" width="80%" height={18} /></TableCell>
                     ))}
@@ -570,7 +572,7 @@ export default function IncidentsTab(): JSX.Element {
                     selected={selection.isSelected(incident)}
                     sx={{ cursor: "pointer" }}
                   >
-                    {canWrite && (
+                    {canAssignIncidentToSelf && (
                       <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
                         {incidentSelectable(incident) || selection.isSelected(incident) ? (
                           <Checkbox
