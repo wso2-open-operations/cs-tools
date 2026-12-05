@@ -221,3 +221,62 @@ func TestIncidentUpdateIntegration_DetailReadsWatchList(t *testing.T) {
 		t.Errorf("watch list after clearing = %#v (err %v), want empty", v.WatchList, err)
 	}
 }
+
+// An incident's detail round-trips its linked project's id/name/key, sourced
+// via work_item.project_id (the same column every other work_item type
+// already carries) -- not persisted on the incident table itself. An
+// incident with no project linked gets a nil Project, a valid pre-existing
+// state (same as CaseView.ProjectDetails).
+func TestIncidentDetailIntegration_RoundTripsProjectReference(t *testing.T) {
+	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ENTITY_TEST_DATABASE_URL is not set; skipping the live-database tests")
+	}
+	ctx := WithSystemIdentity(context.Background())
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer pool.Close()
+
+	const (
+		projectID        = "48888888-0000-0000-0000-000000000010"
+		incidentID       = "48888888-0000-0000-0000-000000000011"
+		incidentNoProjID = "48888888-0000-0000-0000-000000000012"
+	)
+	cleanup := func() {
+		mustExec(t, pool, `DELETE FROM work_item WHERE id = ANY($1::uuid[])`, []string{incidentID, incidentNoProjID})
+		mustExec(t, pool, `DELETE FROM project WHERE id = $1`, projectID)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	mustExec(t, pool, `INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'PROJ-EXAMPLE', 'sf-proj-example', 'Example Project')`, projectID)
+	mustExec(t, pool, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type, project_id)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'INC-PROJ-1', 'with project', 'INCIDENT', $2)`, incidentID, projectID)
+	mustExec(t, pool, `INSERT INTO incident (id, category, impact, urgency, priority)
+		VALUES ($1, 'NETWORK', 'LOW', 'LOW', 'PLANNING')`, incidentID)
+	mustExec(t, pool, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'INC-PROJ-2', 'without project', 'INCIDENT')`, incidentNoProjID)
+	mustExec(t, pool, `INSERT INTO incident (id, category, impact, urgency, priority)
+		VALUES ($1, 'NETWORK', 'LOW', 'LOW', 'PLANNING')`, incidentNoProjID)
+
+	repo := NewIncidentRepository(NewScoped(pool))
+
+	v, err := repo.GetIncidentByID(ctx, incidentID)
+	if err != nil {
+		t.Fatalf("GetIncidentByID: %v", err)
+	}
+	if v.Project == nil || v.Project.ID != projectID || v.Project.Key != "PROJ-EXAMPLE" || v.Project.Name != "Example Project" {
+		t.Fatalf("Project = %#v, want id=%s key=PROJ-EXAMPLE name=\"Example Project\"", v.Project, projectID)
+	}
+
+	v2, err := repo.GetIncidentByID(ctx, incidentNoProjID)
+	if err != nil {
+		t.Fatalf("GetIncidentByID (no project): %v", err)
+	}
+	if v2.Project != nil {
+		t.Errorf("Project = %#v, want nil for an incident with no project linked", v2.Project)
+	}
+}

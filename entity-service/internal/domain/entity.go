@@ -7307,6 +7307,16 @@ type IncidentWatchListItem struct {
 	Email string `json:"email"`
 }
 
+// IncidentProjectRef is an incident's linked project: EntityRef's id/name plus
+// the project's own `key` column. CaseView.ProjectDetails (a plain EntityRef)
+// carries only id/name because nothing downstream of it needs the key; this
+// one does -- see IncidentView.Project's own doc comment.
+type IncidentProjectRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
 // IncidentView is the full detail representation returned by GET /incidents/{id}.
 type IncidentView struct {
 	ID                 *string                 `json:"id"`
@@ -7325,6 +7335,15 @@ type IncidentView struct {
 	Service            *EntityRef              `json:"service"`
 	ServiceOffering    *EntityRef              `json:"serviceOffering"`
 	ConfigurationItem  *EntityRef              `json:"configurationItem"`
+	// Project is the incident's linked project (id, name, key), resolved via
+	// work_item.project_id -- the same column every other work_item type
+	// already carries, incident included (incident.id = work_item.id). Nil
+	// when the incident has no project linked, a valid pre-existing state
+	// (same as CaseView.ProjectDetails). Added so apps/csm-portal/backend's
+	// project-scoped incident-comment restriction can match an incident to
+	// its project's key without a second lookup -- see that repo's own
+	// CLAUDE.md for the consumer side.
+	Project            *IncidentProjectRef     `json:"project"`
 	ContactType        *string                 `json:"contactType"`
 	Impact             *string                 `json:"impact"`
 	Urgency            *string                 `json:"urgency"`

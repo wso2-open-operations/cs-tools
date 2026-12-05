@@ -408,7 +408,8 @@ const incidentFromJoins = `
 	LEFT JOIN work_item caused_by_wi ON caused_by_wi.id = caused_by_cr.id
 	LEFT JOIN problem prob ON prob.id = inc.problem_id
 	LEFT JOIN work_item prob_wi ON prob_wi.id = prob.id
-	LEFT JOIN "user" rb ON rb.id = inc.resolved_by_id`
+	LEFT JOIN "user" rb ON rb.id = inc.resolved_by_id
+	LEFT JOIN project proj ON proj.id = wi.project_id`
 
 func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, serviceIDs, assignedUserIDs []string, madeSla, slaViolated *bool, createdStartDate, createdEndDate *time.Time) (string, []any) {
 	where := "WHERE wi.type = 'INCIDENT'"
@@ -766,7 +767,8 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 		       rb.id, COALESCE(rb.name, NULLIF(TRIM(CONCAT_WS(' ', rb.first_name, rb.last_name)), '')),
 		       inc.resolved_on, inc.incident_report, wi.description,
 		       wi.created_on, wi.created_by, wi.updated_on, wi.updated_by,
-		       ag.id, ag.name
+		       ag.id, ag.name,
+		       proj.id, proj.name, proj.key
 		` + incidentFromJoins + `
 		LEFT JOIN "group" ag ON ag.id = wi.assignment_group_id
 		WHERE wi.id = $1 AND wi.type = 'INCIDENT'`
@@ -792,6 +794,7 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 		createdOn, updatedOn               time.Time
 		createdBy, updatedBy               string
 		agID, agName                       *string
+		projID, projName, projKey          *string
 	)
 	err := r.db.QueryRow(ctx, query, id).Scan(
 		&id2, &number, &subject, &openedOn,
@@ -810,6 +813,7 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 		&resolvedOn, &incidentReport, &description,
 		&createdOn, &createdBy, &updatedOn, &updatedBy,
 		&agID, &agName,
+		&projID, &projName, &projKey,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.IncidentView{}, &apierror.NotFoundError{Msg: "incident not found"}
@@ -853,6 +857,9 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 	}
 	if soID != nil {
 		v.ServiceOffering = &domain.EntityRef{ID: *soID, Name: stringOrEmpty(soName)}
+	}
+	if projID != nil {
+		v.Project = &domain.IncidentProjectRef{ID: *projID, Name: stringOrEmpty(projName), Key: stringOrEmpty(projKey)}
 	}
 	if crID != nil {
 		v.ChangeRequest = &domain.EntityRef{ID: *crID, Name: stringOrEmpty(crNumber)}
