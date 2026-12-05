@@ -181,7 +181,7 @@ func TestChangeRequestService_GetChangeRequestApprovals_ReadsFromTheRepository(t
 
 // TestChangeRequestService_DecideChangeRequestApproval_RejectsInvalidDecision
 // covers validation against the shared changeRequestApprovalDecisions map
-// (sn_change_request_service.go) -- rejected before the id is even
+// -- rejected before the id is even
 // validated against the repo/currentUser, same "cheapest check first"
 // ordering PatchChangeRequest already uses.
 func TestChangeRequestService_DecideChangeRequestApproval_RejectsInvalidDecision(t *testing.T) {

@@ -1193,15 +1193,11 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 // "response" SLA clock complete (SLAEngineService.CompleteResponseClock,
 // idempotent -- see repository.SLAEngineRepository.CompleteClock's own doc
 // comment) when isSupportEngineerResponse is true (see
-// isSupportEngineerAuthor below for how that's decided). This is
-// caseService's own equivalent of snCaseService.applyResponseSLAOnComment,
-// which caseService never reached before now -- a real, live-observed gap: a
+// isSupportEngineerAuthor below for how that's decided). This
+// closes a real, live-observed gap: a
 // support engineer's reply never stopped the response clock on this path,
 // so it kept running to breach regardless of how quickly the case was
-// actually answered. Shares the one CS_ENGINEER_ROLE config with that hook --
-// "CS engineer" and "support engineer" are the same real-world role, just
-// checked here via a different lookup (GetUserRoles) than snCaseService's
-// own.
+// actually answered. Uses the CS_ENGINEER_ROLE config, checked via GetUserRoles.
 //
 // Skips entirely, rather than guessing, when s.slaEngine is unset (no
 // database) or isSupportEngineerResponse is false -- the latter already
@@ -1453,9 +1449,9 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		return s.transferCaseType(ctx, req)
 	}
 	// Fields with no Postgres implementation at all: a full type transfer
-	// (unless wired, above), and everything sn_case_service.go's own UpdateCase only ever accepts
+	// (unless wired, above), and everything that is only ever accepted
 	// as PART of one -- engagementType/engagementPaymentType/issueType/
-	// catalogId/catalogItemId/variables are rejected there too whenever
+	// catalogId/catalogItemId/variables are rejected whenever
 	// req.Type is nil ("... are only allowed when type is also provided").
 	// addPublicComment/product/publicTicket (the "Share Fix ETA" comment
 	// side effect) have no Postgres equivalent either. autocloseHoldUntil
@@ -1537,8 +1533,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "state, severity, workState, watchList, addWatchers/removeWatchers, assigneeEmail, parentId, acknowledge, and markFixIssued cannot be combined with each other or with any other field in the same request"}
 	}
 	// resolutionCode/cause/closeNotes ride along with a state change only --
-	// same restriction sn_case_service.go's own UpdateCase enforces
-	// (snResolutionStates: closed or solution_proposed only). They have no
+	// closed or solution_proposed only. They have no
 	// meaning attached to a severity or workState change, and no meaning at
 	// all without a state change in the same request. This must run before
 	// the branch dispatch below: neither exclusiveCount nor combinableCount
@@ -1622,8 +1617,8 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// before is the case's full view immediately prior to this update — used
 	// to detect a genuine state/workState change (a caller re-PATCHing the
 	// case's current state must not send every watcher a false "status
-	// changed" notification, nor gain a spurious activity-feed entry, the
-	// same guard snCaseService.UpdateCase already applies) and, on a genuine
+	// changed" notification, nor gain a spurious activity-feed entry)
+	// and, on a genuine
 	// state change, to build case.status_changed's payload
 	// (Recipients/ProjectID/etc. — see publishStatusChangedEvent). Fetched
 	// whenever either field is set, regardless of s.publisher: previously
@@ -1682,9 +1677,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// rule ServiceNow's real instance already applies natively via its own
 	// workflow (the legacy ALLOWED_STATE_TRANSITIONS/SUPERUSER_STATE_TRANSITIONS
 	// scoped-app tables this file's caseStateTransitionsExternal/Internal
-	// port) -- sn_case_service.go needs no equivalent check of its own, since
-	// ServiceNow's own business rules already reject an illegal transition
-	// server-side. A before fetch failure (before == nil, or a case with no
+	// port). A before fetch failure (before == nil, or a case with no
 	// State of its own type) can't confirm the current state, so this fails
 	// closed rather than silently allowing an unverified transition. A real
 	// GetCaseByID error (a missing case, a transient read failure) is
@@ -2320,10 +2313,9 @@ func (s *caseService) updateCaseMarkFixIssued(ctx context.Context, req domain.Up
 	}, nil
 }
 
-// publishCaseAssigned mirrors snCaseService.publishCaseAssigned -- see that
-// function's own doc comment for the full design rationale (Recipients is
+// publishCaseAssigned publishes case.assigned (Recipients is
 // the case's watch list only, bounded by publishCaseAssignedTimeout).
-// Unlike the ServiceNow version, this re-fetches the case AFTER the write:
+// This re-fetches the case AFTER the write:
 // updateCaseAssignee's own pre-write GetCaseByID (above) exists only to
 // detect the no-op case, not to reuse as a payload source, since
 // cv.ProjectDetails/cv.WatchList don't change based on the assignment
@@ -2416,12 +2408,11 @@ func (s *caseService) acknowledgeCase(ctx context.Context, req domain.UpdateCase
 	}, nil
 }
 
-// publishCaseAcknowledged mirrors snCaseService.publishCaseAcknowledged --
-// see that function's own doc comment for the full design rationale
+// publishCaseAcknowledged publishes case.acknowledged
 // (Chat-only, no Recipients/email reaction; bounded by
 // publishCaseAcknowledgedTimeout). acknowledgerName comes straight from
 // CaseRepository.AcknowledgeCase's own return value (ackBy.Name) rather
-// than a second lookup -- unlike ServiceNow, this data source computed that
+// than a second lookup -- this data source computed that
 // identity itself in the same round trip that performed the claim.
 func (s *caseService) publishCaseAcknowledged(ctx context.Context, caseID, acknowledgerName string) {
 	if s.publisher == nil {
@@ -2459,8 +2450,8 @@ func (s *caseService) publishCaseAcknowledged(ctx context.Context, caseID, ackno
 
 // updateCaseParent implements UpdateCase's ParentID branch: writing
 // work_item.parent_id via CaseRepository.UpdateCaseParent. Its own dedicated
-// branch, not the field bundle below, because sn_case_service.go's own
-// UpdateCase keeps parentId fully exclusive of every other field -- see this
+// branch, not the field bundle below, because UpdateCase
+// keeps parentId fully exclusive of every other field -- see this
 // file's exclusiveCount/combinableCount split in UpdateCase itself.
 func (s *caseService) updateCaseParent(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
 	if err := validateUUIDs("parentId", []string{*req.ParentID}); err != nil {
@@ -2499,7 +2490,7 @@ func (s *caseService) updateCaseParent(ctx context.Context, req domain.UpdateCas
 // updateCaseFields implements UpdateCase's combinable "plain field" bundle --
 // any subset of Subject/Description/DeploymentID/DeployedProductID/
 // BestCaseFixEta/MostLikelyFixEta/WorstCaseFixEta/RelatedCaseID/
-// WorkaroundProvided, mirroring sn_case_service.go's own UpdateCase
+// WorkaroundProvided, matching UpdateCase's
 // combinableCount group exactly (see UpdateCase's own doc comment for why
 // resolutionCode/cause/closeNotes/issueType are deliberately NOT among
 // them). Validates the fields this data source can express before writing
@@ -2599,8 +2590,7 @@ func (s *caseService) updateCaseFields(ctx context.Context, req domain.UpdateCas
 	// comment for the two hardcoded CompleteClock hooks this replaced. No
 	// override needed on this data source -- s.repo.UpdateCaseFields just
 	// above already committed to this service's own Postgres row, so the
-	// fresh read ApplyCaseFieldEffects makes is already correct (contrast
-	// snCaseService.UpdateCase's own call site, which does need one).
+	// fresh read ApplyCaseFieldEffects makes is already correct .
 	if s.slaEngine != nil && (req.WorkaroundProvided != nil || req.BestCaseFixEta != nil || req.MostLikelyFixEta != nil || req.WorstCaseFixEta != nil) {
 		s.slaEngine.ApplyCaseFieldEffects(ctx, req.ID, nil, nil)
 	}

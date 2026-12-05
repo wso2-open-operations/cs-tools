@@ -48,7 +48,7 @@ func cloudIncidentPolicyCandidates() map[string][]repository.SLAPolicyRef {
 
 // choreoServiceID/asgardeoServiceID are the two business_service rows the
 // real policy's conditions name -- aliases of snChoreoServiceID/
-// snAsgardeoServiceID (sn_incident_service.go, this codebase's one existing
+// snAsgardeoServiceID (this codebase's one existing
 // source of truth for these two ids), not a second hardcoded copy.
 const (
 	choreoServiceID   = snChoreoServiceID

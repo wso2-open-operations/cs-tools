@@ -252,7 +252,7 @@ func newTestIncidentView(id string) domain.IncidentView {
 }
 
 // TestIncidentService_UpdateIncident_UnsupportedOnPlainDataSource guards the
-// plain-PostgreSQL-only path: with no snWriteback (as NewIncidentService
+// plain-PostgreSQL-only path: with no writeback (as NewIncidentService
 // constructs), UpdateIncident must still 503, exactly as the original stub
 // always did.
 func TestIncidentService_UpdateIncident_UnsupportedOnPlainDataSource(t *testing.T) {

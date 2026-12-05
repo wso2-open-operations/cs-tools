@@ -98,9 +98,7 @@ func (s *projectCaseStatsService) GetProjectCaseStats(
 		return domain.ProjectCaseStatsResponse{}, err
 	}
 
-	// Normalize and validate exactly as the ServiceNow implementation does
-	// (snProjectStatsService.GetProjectCaseStats), so the same caseTypes
-	// value is accepted or rejected identically in both modes.
+	// Normalize and validate caseTypes before querying.
 	types := make([]string, len(req.CaseTypes))
 	for i, t := range req.CaseTypes {
 		types[i] = normalizeCaseType(t)

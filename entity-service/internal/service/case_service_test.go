@@ -824,7 +824,7 @@ func TestCaseService_SearchCases_RejectsMalformedTeamUUID(t *testing.T) {
 }
 
 // TestCaseService_SearchCases_RejectsServiceNowOnlyOptions proves the Postgres
-// path rejects the search options that only snCaseService implements: the
+// path rejects the search options that only the ServiceNow-backed path implemented: the
 // slaBreached and account-escalation filters, and grouped counts.
 // caseRepo.SearchCases models none of them, so accepting the request
 // would silently drop the predicate and return a wider result set with a 200.
@@ -1564,8 +1564,7 @@ func TestCaseService_UpdateCase_RejectsMalformedFixEtaDate(t *testing.T) {
 // TestCaseService_UpdateCase_ResolutionFieldsRequireClosedOrSolutionProposedState
 // proves resolutionCode/cause/closeNotes -- unlike every other field in the
 // combinable bundle -- are only accepted alongside a state transition to
-// closed or solution_proposed, mirroring sn_case_service.go's own
-// snResolutionStates restriction exactly.
+// closed or solution_proposed.
 func TestCaseService_UpdateCase_ResolutionFieldsRequireClosedOrSolutionProposedState(t *testing.T) {
 	closeNotes := "Fixed"
 	open := domain.CaseStateOpen
@@ -1897,8 +1896,7 @@ func TestCaseService_UpdateCase_LeavesActorIDNilWithoutAToken(t *testing.T) {
 
 // TestCaseService_UpdateCase_DoesNotPublishStatusChangedOnNoOp proves a
 // caller re-PATCHing the case's current state does not send every watcher a
-// false "status changed" notification -- the same no-op guard
-// snCaseService.UpdateCase already applies.
+// false "status changed" notification.
 func TestCaseService_UpdateCase_DoesNotPublishStatusChangedOnNoOp(t *testing.T) {
 	sameState := domain.CaseStateOpen
 	repo := &stubCaseRepo{
@@ -1966,8 +1964,7 @@ func TestCaseService_UpdateCase_PublishesSeverityChanged(t *testing.T) {
 // regression guard for a real gap: domain.Case's own doc comment says
 // Severity is nil for the large majority of real Postgres cases (see
 // domain.go), so the very first severity ever set on such a case must still
-// publish case.severity_changed with an empty OldSeverity -- exactly what
-// snCaseService.UpdateCase already does via derefSeverity. A prior revision
+// publish case.severity_changed with an empty OldSeverity. A prior revision
 // of this guard required oldSeverity != nil, which silently skipped every
 // one of these first-time sets.
 func TestCaseService_UpdateCase_PublishesSeverityChangedOnFirstSet(t *testing.T) {
@@ -2605,8 +2602,7 @@ func TestCaseService_CreateCaseComment_CompletesResponseSLAForSupportEngineer(t 
 // TestCaseService_CreateCaseComment_DoesNotCompleteResponseSLAForNonEngineer
 // proves the hook above is genuinely role-gated, not unconditional -- a
 // reply from someone who does not hold csEngineerRole must not
-// complete the clock, the same "can't confirm, skip" posture
-// snCaseService.applyResponseSLAOnComment's own doc comment describes.
+// complete the clock, the "can't confirm, skip" posture.
 func TestCaseService_CreateCaseComment_DoesNotCompleteResponseSLAForNonEngineer(t *testing.T) {
 	repo := &stubCaseRepo{
 		createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
@@ -2638,11 +2634,9 @@ func TestCaseService_CreateCaseComment_DoesNotCompleteResponseSLAForNonEngineer(
 // TestCaseService_CreateCaseComment_PublishesCommentAdded is the regression
 // guard for a real bug: caseService.CreateCaseComment never published
 // case.comment_added at all, for any DATA_SOURCE that writes comments
-// through this repository -- the wiring snCaseService.CreateCaseComment
-// already had (publishCommentAdded) was simply missing here. Also proves
+// through this repository -- the publish wiring was simply missing here. Also proves
 // the author's display name is built from the already-resolved actor
-// (FirstName/LastName), with no SearchCaseComments re-fetch needed the way
-// snCaseService's own version requires.
+// (FirstName/LastName), with no SearchCaseComments re-fetch needed.
 func TestCaseService_CreateCaseComment_PublishesCommentAdded(t *testing.T) {
 	repo := &stubCaseRepo{
 		createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {

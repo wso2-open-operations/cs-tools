@@ -40,9 +40,8 @@ import (
 // ProjectRepository defines the persistence operations for the project
 // table (migration 0014). domain.Project.SubscriptionType is populated
 // from project.project_type_id's linked project_type.name (migrations
-// 0031/0032) -- the same ServiceNow project "type" reference field
-// sn_project_service.go's own snTypeNameToSubscriptionType converts, mirrored
-// here as projectTypeNameToSubscriptionType for this data source (see that
+// 0031/0032) -- the same ServiceNow project "type" reference field,
+// converted by projectTypeNameToSubscriptionType (see that
 // function's own doc comment). ClosureStatus still has no corresponding
 // column anywhere in the migrations (it is ServiceNow vocabulary -- e.g.
 // "read_only" -- that doesn't match any of project's several different
@@ -210,7 +209,7 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 	// project_type.name (migrations 0031/0032, LEFT JOINed below via
 	// p.project_type_id) holds the raw ServiceNow project "type" label (e.g.
 	// "Cloud Support") -- normalized in SQL the same way
-	// snTypeNameToSubscriptionType normalizes it in Go
+	// projectTypeNameToSubscriptionType normalizes it in Go
 	// (lower-cased, spaces to underscores) so it can be compared directly
 	// against the caller's already-lowercase-underscore SubscriptionType
 	// values without needing a reverse mapping back to ServiceNow's display
@@ -220,7 +219,7 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 	// "Regular", "Cloud Support - Platformer" -- both real project_type rows
 	// with no SubscriptionType match) simply never equals any requested
 	// value either, so it's never excluded by this filter -- consistent with
-	// snTypeNameToSubscriptionType's own "never fails" resilience.
+	// projectTypeNameToSubscriptionType's own "never fails" resilience.
 	if len(req.ExcludeSubscriptionTypes) > 0 {
 		types := make([]string, len(req.ExcludeSubscriptionTypes))
 		for i, t := range req.ExcludeSubscriptionTypes {
@@ -625,8 +624,8 @@ func (r *projectRepo) GetProjectByID(ctx context.Context, id string, scope Searc
 		 -- mapped to ProjectAccountRef.OwnerEmail ("the account owner") purely from field
 		 -- naming. account also has customer_success_manager_id/technical_owner_id/
 		 -- secondary_technical_owner_id/renewal_account_manager_id, any of which could
-		 -- plausibly be "owner" -- sn_project_service.go's own OwnerEmail is a bare
-		 -- passthrough of Ballerina's snProjectAccount.OwnerEmail with no further
+		 -- plausibly be "owner" -- the legacy ServiceNow OwnerEmail was a bare
+		 -- passthrough with no further
 		 -- ServiceNow field name recorded in this codebase to confirm the mapping
 		 -- against. Verify against a real payload before trusting it further.
 		 LEFT JOIN "user" tou ON tou.id = a.technical_owner_id
@@ -1019,10 +1018,7 @@ func closureDisplayName(label string) string {
 // projectTypeNameToSubscriptionType converts a project_type.name label (e.g.
 // "Cloud Support", migrations 0031/0032) to the domain SubscriptionType
 // enum (e.g. "cloud_support") -- the same transform
-// sn_project_service.go's snTypeNameToSubscriptionType applies to the same
-// underlying ServiceNow field, duplicated here rather than shared because
-// the repository package cannot import the service package (the reverse
-// import already exists). Never fails, same as that function: an
+// applied to the underlying ServiceNow field. Never fails: an
 // unrecognized label (a real project_type row like "Regular" or "Cloud
 // Support - Platformer" with no SubscriptionType match, or a future label
 // added on the ServiceNow side) still returns a best-effort derived value

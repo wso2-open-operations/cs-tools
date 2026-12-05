@@ -109,9 +109,7 @@ func badIncidentFilterCombo(f domain.IncidentFieldFilter) error {
 
 // parsedIncidentFilters is the internal, named-field representation that
 // SearchIncidentsFilters.Filters is translated into by
-// ParseIncidentFieldFilters. snIncidentService.SearchIncidents builds the
-// outbound ServiceNow payload from this, unchanged from how it read the old
-// flat StateKeys/AssignmentGroupIDs/BusinessServiceIDs request fields.
+// ParseIncidentFieldFilters.
 type parsedIncidentFilters struct {
 	// StateKeys are ServiceNow's raw incident_state numeric keys, already
 	// translated from the wire-level domain.IncidentState enum values via
@@ -129,8 +127,8 @@ type parsedIncidentFilters struct {
 	// data-source-agnostic parsed-filter representation, not SN-specific.
 	// Each value is validated as a non-negative integer at parse time (see
 	// parseIncidentFilterNonNegativeIntString) but kept as a string here --
-	// only sn_incident_service.go, the one branch that actually knows these
-	// are ServiceNow incident_state keys, converts to []int.
+	// the consumer that knows these are ServiceNow incident_state keys
+	// converts to []int.
 	IncidentStateKeys []string
 	// AssignmentGroupIDs are sys_user_group UUIDs (not yet converted to
 	// sysids -- that conversion happens where the outbound payload is built,

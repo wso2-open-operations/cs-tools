@@ -28,8 +28,7 @@ import (
 )
 
 // assignmentGroupLookups is how resolveAssignmentGroup reads one data source:
-// Postgres (incidentService) or ServiceNow (snIncidentService). The decision
-// itself is the same code for both.
+// Postgres (incidentService).
 type assignmentGroupLookups struct {
 	// supportGroupOf returns the service's name and support group; Found is
 	// false when no service has the id.

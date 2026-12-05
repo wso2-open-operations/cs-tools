@@ -661,9 +661,8 @@ type CaseRepository interface {
 	// UpdateCaseParent sets work_item.parent_id (migration 0039, a generic
 	// work_item self-reference), already read the other direction by
 	// GetCaseByID's own ParentCase. In its own dedicated method, not the
-	// field bundle below, because sn_case_service.go's own UpdateCase keeps
-	// parentId fully exclusive of every other field in the same request --
-	// mirrored here so the two data sources accept the same combinations.
+	// field bundle below, because UpdateCase keeps
+	// parentId fully exclusive of every other field in the same request.
 	// Returns the new updated_on. Returns a NotFoundError if caseID does not
 	// exist, a ValidationError if parentID does not.
 	UpdateCaseParent(ctx context.Context, caseID, parentID, callerEmail string) (time.Time, error)
@@ -1478,9 +1477,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	// column this schema has -- "case"/engagement/service_request/
 	// security_report_analysis/announcement all name it close_notes, not
 	// resolution_notes) and belongs on CaseView.CloseNotes, not
-	// CaseView.ResolutionNotes -- a distinct field on the ServiceNow data
-	// source (sn_case_service.go sets both from two separate upstream
-	// fields) that this schema has no separate column for at all, so it's
+	// CaseView.ResolutionNotes -- a distinct field on ServiceNow
+	// that this schema has no separate column for at all, so it's
 	// correctly left nil here rather than double-filled from the same
 	// value.
 	if closeNotes != nil {
@@ -1638,9 +1636,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	}
 	// work_item.conversation_id (migration 0021) links a case back to the
 	// Novera chat it was created from -- a real, indexed column that was
-	// simply never written or read on this data source (the ServiceNow path
-	// has always round-tripped this through its own API; see
-	// snCaseService.CreateCase/GetCaseByID). conv.subject is the chat's own
+	// simply never written or read on this data source (ServiceNow
+	// round-tripped it through its own API). conv.subject is the chat's own
 	// title, the same column CreateConversation stores it under.
 	if convID != nil {
 		cv.Conversation = &domain.EntityRef{ID: *convID, Name: stringOrEmpty(convSubject)}
@@ -1651,7 +1648,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	}
 	cv.WatchList = watchers
 
-	// Mirrors sn_case_service.go's GetCaseByID: a tags lookup failure must
+	// A tags lookup failure must
 	// not fail the whole case read (see CaseView.Tags' own doc comment) --
 	// cv.Tags is left nil and the failure is logged instead.
 	tags, err := fetchCaseTags(ctx, r.db, id)
@@ -1757,8 +1754,7 @@ func fetchCaseLinkedServiceRequests(ctx context.Context, q rowsQuerier, caseID s
 // AddCaseTag/RemoveCaseTag write. There is no case-scoped "list tags" route
 // on this data source (only POST .../tags and DELETE .../tags/{tagId}), so
 // GetCaseByID is the only place a caller ever sees a case's current tag set;
-// unlike sn_case_service.go's listCaseTags, which calls a real case-scoped
-// ServiceNow endpoint, this reads work_item_tag directly.
+// this reads work_item_tag directly.
 func fetchCaseTags(ctx context.Context, q rowsQuerier, caseID string) ([]domain.Tag, error) {
 	rows, err := q.Query(ctx, `
 		SELECT t.id, t.name
@@ -2069,10 +2065,9 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 // stale ONGOING behind). A change to work_in_progress leaves it untouched.
 // $5/$6/$7 (resolutionCode/cause/closeNotes) are only ever non-empty/non-nil
 // when req.State is also set to closed/solution_proposed -- CaseService.
-// UpdateCase enforces that gate before this query ever runs, mirroring
-// sn_case_service.go's own identical restriction ("resolutionCode, cause,
-// and closeNotes are only allowed when state is closed or
-// solution_proposed"). closeNotes uses COALESCE rather than the ”-sentinel
+// UpdateCase enforces that gate before this query ever runs
+// ("resolutionCode, cause, and closeNotes are only allowed when state is
+// closed or solution_proposed"). closeNotes uses COALESCE rather than the ”-sentinel
 // trick the other five use, since "" is itself a meaningful value to write
 // there (clearing existing notes), not a stand-in for "not provided" --
 // unlike an enum column, where ” is never a valid domain value anyway.
@@ -4356,7 +4351,7 @@ func (r *caseRepo) UpdateCaseFields(ctx context.Context, req domain.UpdateCaseRe
 // inside r.db.InTx's closure.
 func updateCaseFieldsTx(ctx context.Context, tx pgx.Tx, req domain.UpdateCaseRequest, actorID, actorEmail string) (time.Time, error) {
 	// resolutionCode/cause/closeNotes are deliberately NOT handled here, even
-	// though they also live on "case" -- sn_case_service.go's own UpdateCase
+	// though they also live on "case" -- UpdateCase
 	// only allows them alongside state (and only when transitioning to
 	// closed/solution_proposed), so they're written by CaseRepository.
 	// UpdateCase's own "case" branch, not this generic field bundle. issueType

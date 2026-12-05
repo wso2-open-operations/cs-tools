@@ -100,8 +100,7 @@ const (
 	TypeProjectContactInvited Type = "project_contact.invited"
 	// TypeSLAClockRegister belongs to csm-notification-service's own
 	// internal/slaengine, not its internal/dispatch — see
-	// SLAClockRegisterPayload's own doc comment. Published once, from
-	// sn_case_service.go's publishCaseCreated; unlike every payload above,
+	// SLAClockRegisterPayload's own doc comment. Published once, on case creation; unlike every payload above,
 	// there is no separate "tier reached"/breach event type here —
 	// csm-notification-service's slaengine owns that half of the mechanism
 	// entirely (it also sends the Google Chat breach alert directly,
@@ -149,9 +148,8 @@ type Envelope struct {
 // but csm-notification-service's actual schema requires every field below
 // (see its events.Validate), so that version was never actually
 // publishable: csm-notification-service would reject it outright. Name is
-// the comment author's resolved display name (see
-// snCaseService.publishCommentAdded's own doc comment for how this service
-// obtains it, since ServiceNow's create-comment response doesn't carry
+// the comment author's resolved display name (resolved by this service, since
+// ServiceNow's create-comment response doesn't carry
 // one), not the case reporter.
 type CommentAddedPayload struct {
 	Name       string `json:"name"`
@@ -173,8 +171,7 @@ type CommentAddedPayload struct {
 	CommentID            string `json:"commentId"`
 	// IsInternalNote is true when this comment is a work note
 	// (domain.CommentTypeWorkNote) — never customer-visible, and Recipients
-	// is already filtered to wso2.com addresses only for this case (see
-	// snCaseService.publishCommentAdded's own doc comment). Mirrors
+	// is already filtered to wso2.com addresses only for this case. Mirrors
 	// csm-notification-service's own IsInternalNote field, which renders a
 	// distinct email layout for it.
 	IsInternalNote bool     `json:"isInternalNote,omitempty"`
@@ -213,8 +210,7 @@ type CommentAddedPayload struct {
 	// holding CSEngineerRole -- entity-service's own "support engineer"
 	// vocabulary, the same one the CSM-native SLA engine already uses to
 	// complete a case's response clock (see case_service.go's
-	// isSupportEngineerAuthor / sn_case_service.go's
-	// isSupportEngineerAuthorSN). Lets csm-notification-service's own SLA
+	// isSupportEngineerAuthor). Lets csm-notification-service's own SLA
 	// tracking complete a case's response clock the moment a qualifying
 	// reply lands, without needing any identity/role resolution of its
 	// own -- the signal entity-service is uniquely positioned to compute,
@@ -277,8 +273,7 @@ type StatusChangedPayload struct {
 // csm-notification-service's own CaseAssignedPayload, same reasoning as
 // CommentAddedPayload above. AssigneeName/AssigneeEmail identify who the
 // case is now assigned *to*, not who performed the assignment: this
-// service has no inbound identity layer able to resolve the latter (see
-// snCaseService.publishCaseAssigned's own doc comment), but the new
+// service has no inbound identity layer able to resolve the latter, but the new
 // assignee's email is directly available on the update request with no
 // extra lookup needed.
 type CaseAssignedPayload struct {
@@ -297,8 +292,7 @@ type CaseAssignedPayload struct {
 // mirrors csm-notification-service's own CaseAcknowledgedPayload. Unlike
 // every other case.* payload above, this one has no Recipients/email
 // audience at all: acknowledging a case only triggers a Google Chat alert
-// (see snCaseService.publishCaseAcknowledged's own doc comment for why
-// there's no email reaction). Severity is the raw uppercase severity
+// (there's no email reaction). Severity is the raw uppercase severity
 // string (e.g. "CRITICAL"), the same value CaseCreatedPayload.Priority
 // carries — csm-notification-service maps it to a display label/color for
 // the Chat card.
@@ -571,7 +565,7 @@ type IncidentCreatedPayload struct {
 // and checked before a comment is allowed to cancel an escalation — otherwise
 // a customer's own comment would silence the page meant to get their incident
 // attended to. Resolving one needs a follow-up comment search (see
-// snCaseService.resolveCommentAuthor), so it is flagged here rather than
+// caseService's comment-author resolution), so it is flagged here rather than
 // built speculatively.
 type IncidentCommentAddedPayload struct {
 	// CommentID is the created comment, for traceability in the escalation

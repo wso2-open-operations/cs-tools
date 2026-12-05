@@ -62,8 +62,8 @@ var slaClockEligibleCreateTypes = map[string]bool{
 // that migration, and sla_policy_resolver.go's own doc comment, for what
 // this replaces).
 //
-// Every method is called directly, in-process, from snCaseService's own
-// case-lifecycle hooks (sn_case_service.go) -- never over HTTP, and never
+// Every method is called directly, in-process, from caseService's own
+// case-lifecycle hooks -- never over HTTP, and never
 // gated on Event Hub/publisher being configured, same reasoning the old
 // design gave for being independent of s.publisher: a deployment with no
 // Event Hub configured must not lose SLA tracking as a side effect.
@@ -118,8 +118,8 @@ type SLAEngineService interface {
 	// CompleteResponseClock marks the case's CSM-authored "response" clock
 	// ACHIEVED -- called from CreateCaseComment when the new comment
 	// qualifies as the case's first substantive support-engineer reply (see
-	// sn_case_service.go's applyResponseSLAOnComment-equivalent hook for the
-	// exact qualification check, ported from the old design). This is also
+	// caseService's completeResponseSLAOnComment for the
+	// exact qualification check). This is also
 	// the one existing signal repository.CaseFacts.CSEngineerResponseComment
 	// is derived from -- see that field's own doc comment.
 	CompleteResponseClock(ctx context.Context, caseID string)

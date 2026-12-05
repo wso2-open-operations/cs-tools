@@ -304,11 +304,10 @@ type EventPublishFailureService interface {
 // failure handling. Constructed in internal/server/routes.go, gated on
 // config.Config.EventHubBroker being set (nil otherwise — every caller must
 // handle a nil EventPublisherService, matching every other optional
-// dependency in this service). Currently called only from
-// snCaseService.CreateCase (case.created) and
-// snIncidentService.CreateIncident (incident.created), both synchronously
+// dependency in this service). Called from the
+// case/incident create paths (case.created, incident.created), synchronously
 // and best-effort: a publish failure there is logged, not returned, since
-// the case/incident already exists in ServiceNow by that point and a
+// the case/incident already exists by that point and a
 // notification-side hiccup must not be reported as a failed create.
 type EventPublisherService interface {
 	// Publish builds the {type, entityId, payload} envelope for eventType/

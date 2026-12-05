@@ -30,8 +30,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// These tests pin caseService.applyCustomerReplyStateTransition, the port of
-// snCaseService's rule of the same name to the Postgres data source: a
+// These tests pin caseService.applyCustomerReplyStateTransition, the customer-reply rule: a
 // customer's comment on a case-like record that is Awaiting Info or Solution
 // Proposed moves it to Waiting on WSO2 through the service's own UpdateCase.
 // Every test drives the public CreateCaseComment path with the recording
@@ -188,7 +187,7 @@ func TestCaseService_CreateCaseComment_CustomerReplyMovesToWaitingOnWSO2(t *test
 					t.Errorf("PreviousStatus = %q, want %q (consumers use it to tell whether the change is visible to customers)", payload.PreviousStatus, tc.label)
 				}
 				// comment_added still goes out first, then status_changed --
-				// the order snCaseService.CreateCaseComment produces.
+				// the order CreateCaseComment produces.
 				if types := publishedTypes(publisher.calls); len(types) != 2 || types[0] != events.TypeCommentAdded || types[1] != events.TypeStatusChanged {
 					t.Errorf("published %v, want [case.comment_added case.status_changed]", types)
 				}
@@ -256,7 +255,7 @@ func TestCaseService_CreateCaseComment_InternalCallerCommentDoesNotMove(t *testi
 // TestCaseService_CreateCaseComment_CustomerReplyMoveFailureIsLoggedAndTheCommentSucceeds:
 // the comment is committed before the rule runs, so a failed state read or
 // a failed move is logged at ERROR with the case id and the comment is still
-// returned as created -- the same posture snCaseService's version takes.
+// returned as created.
 func TestCaseService_CreateCaseComment_CustomerReplyMoveFailureIsLoggedAndTheCommentSucceeds(t *testing.T) {
 	cases := []struct {
 		name    string

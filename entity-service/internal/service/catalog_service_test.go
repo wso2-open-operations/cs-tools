@@ -57,7 +57,7 @@ func (s *stubCatalogMirror) GetCatalogItemVariables(ctx context.Context, catalog
 }
 
 // TestCatalogService_GetCatalogItemVariables_UsesRepoWhenNoMirror proves the
-// plain `postgres` data source (no snMirror) is unaffected by the fix above
+// plain `postgres` data source (no mirror) is unaffected by the fix above
 // -- it keeps reading Postgres directly, same as before.
 func TestCatalogService_GetCatalogItemVariables_UsesRepoWhenNoMirror(t *testing.T) {
 	fieldName := "field1"

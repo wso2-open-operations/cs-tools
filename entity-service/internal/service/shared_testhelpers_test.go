@@ -120,7 +120,7 @@ func waitFor(t *testing.T, cond func() bool) {
 // fakeSLAEngineService records every call this file's tests care about,
 // standing in for the real repository-backed SLAEngineService (see
 // sla_engine_service_test.go for that one's own dedicated tests) so these
-// tests only verify snCaseService's own hook wiring: which severity/
+// tests only verify caseService's own hook wiring: which severity/
 // projectId/caseId/state actually reach SLAEngineService, not the
 // resolver/repository logic behind it.
 type fakeSLAEngineService struct {

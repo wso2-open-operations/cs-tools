@@ -83,8 +83,7 @@ type DeployedProductRepository interface {
 	// display here, only the owning project. excludeClosureStates/
 	// excludeSubscriptionTypes are the caller's fixed, non-optional
 	// exclusion policy (mandatoryExcludeClosureStates/
-	// mandatoryExcludeSubscriptionTypes in sn_deployed_product_service.go,
-	// mirrored here for parity with that data source) -- not a
+	// mandatoryExcludeSubscriptionTypes) -- not a
 	// caller-supplied filter, so they're separate parameters rather than
 	// part of domain.SearchProjectsByProductVersionRequest. COUNT and SELECT
 	// are executed concurrently on separate pool connections, same as
@@ -701,8 +700,7 @@ func (r *deployedProductRepo) SearchProjectsByProductVersion(ctx context.Context
 	// DATE column (no time-of-day); the cutoff is the last millisecond of
 	// that day (end_date + 1 day - 1ms), not simply "the next UTC day",
 	// so this matches apps/customer-portal/webapp/src/utils/permission.ts's
-	// own isProjectContractEnded (end-of-day UTC, strictly after) and
-	// isProjectContractEnded in sn_project_service.go to the millisecond —
+	// own isProjectContractEnded (end-of-day UTC, strictly after) to the millisecond —
 	// a plain date-vs-date comparison here would exclude the project one
 	// millisecond later than both of those (only at the next day's exact
 	// midnight instead of 23:59:59.999 on end_date's own day), a real,

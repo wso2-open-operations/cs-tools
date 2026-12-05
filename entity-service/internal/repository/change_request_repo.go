@@ -187,10 +187,8 @@ type ChangeRequestRepository interface {
 	// updated_by, and returns that row's id. Returns a NotFoundError if no such row
 	// exists -- covers id not existing, the caller having no approval on
 	// this change request, and the caller's approval already being decided,
-	// all in the one WHERE clause (mirrors ServiceNow's decideApproval
-	// restriction that only the caller's own PENDING approval can be acted
-	// on -- see sn_change_request_service.go's DecideChangeRequestApproval
-	// doc comment). Also cascades change_request.state from Assess to
+	// all in the one WHERE clause (only the caller's own PENDING approval
+	// can be acted on). Also cascades change_request.state from Assess to
 	// Authorize when this decision is the one that resolves that stage's own
 	// approval (first-responder-wins, same quorum rule as
 	// buildChangeRequestApprovals) -- see this method's own doc comment for
@@ -2811,11 +2809,8 @@ func changeRequestApprovalStagePosition(pos int) (string, domain.ChangeRequestAp
 // changeRequestApprovalStatusByRaw normalizes approval_stage_approver.state
 // (renamed from status by migration 0138; a ServiceNow sysapproval_approver.state
 // passthrough -- migration 0089's own comment) to the UPPER_SNAKE_CASE values
-// domain.ChangeRequestApprover.Status already carries for the ServiceNow data
-// source (see snChangeRequestService.GetChangeRequestApprovals, which passes
-// ServiceNow's own already-uppercase values straight through) -- this is the
-// Postgres equivalent of that pass-through, applied to SN's raw lowercase
-// state strings instead. Harmless once 0138's own sync-layer normalization
+// domain.ChangeRequestApprover.Status carries,
+// applied to SN's raw lowercase state strings. Harmless once 0138's own sync-layer normalization
 // lands new rows already uppercase: the map only matches lowercase keys, so
 // an already-uppercase value falls through to the ToUpper no-op below.
 var changeRequestApprovalStatusByRaw = map[string]string{

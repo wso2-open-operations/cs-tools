@@ -112,10 +112,8 @@ func isCanonicalUUID(s string) bool {
 // aside, which has no bearing here: this only needs the forward, always
 // -unambiguous direction). Used by publishStatusChangedEvent so
 // caseService.UpdateCase's own case.status_changed notifications read
-// identically to snCaseService's — a consumer must not be able to tell
-// which data source produced a given notification from its wording alone
-// (see publishCaseCreatedEvent's own doc comment for the same "shouldn't
-// depend on DATA_SOURCE" principle).
+// consistently with case.created — a consumer must not be able to tell
+// which code path produced a given notification from its wording alone.
 var caseStateDisplayLabel = map[domain.CaseState]string{
 	domain.CaseStateOpen:             "Open",
 	domain.CaseStateWorkInProgress:   "Work In Progress",
@@ -808,7 +806,7 @@ func resolveCaseDefaultWatcherEmails(ctx context.Context, resolve func(context.C
 }
 
 // registerIncidentSLAClocksEvent is RegisterCaseClocks' incident call-site
-// helper (registerCaseSLAClocksEvent, sn_case_service.go) -- best-effort,
+// helper (registerCaseSLAClocksEvent) -- best-effort,
 // nil-safe, bounded by the same applyCaseStateSLATimeout. Unlike
 // registerCaseSLAClocksEvent, this needs no GetIncidentByID re-fetch: every
 // call site here already computed the incident's own just-created priority
@@ -830,8 +828,7 @@ func registerIncidentSLAClocksEvent(ctx context.Context, slaEngine SLAEngineServ
 // events.WorkaroundProvidedPayload's own doc comment for why this exists.
 // Factored out to a package-level function, same "follow the write, not
 // DATA_SOURCE" reasoning as publishSeverityChangedEvent's own doc comment,
-// so both caseService.updateCaseFields and snCaseService.UpdateCase can
-// call it without duplicating it. The payload carries only the case id —
+// so any caller can use it without duplicating it. The payload carries only the case id —
 // there's no recipient audience and no display enrichment to resolve for a
 // pure tracking signal, so this needs no CaseView at all.
 func publishWorkaroundProvidedEvent(ctx context.Context, publisher EventPublisherService, caseID string) {
@@ -1801,8 +1798,7 @@ func matchSLAConditionField(token string) (neutral, rest string, ok bool) {
 // Before this helper existed, a bare time.Parse(snCreatedOnLayout, ...) on one
 // of these fields would return an error, and callers turned that into a 500 —
 // even though the underlying SN write (case update, new comment) had already
-// succeeded. See the case/comment PATCH and POST paths in sn_case_service.go
-// and sn_comment_service.go.
+// succeeded. See the case/comment PATCH and POST paths.
 //
 // callSite and field identify where the value came from, for the WARN logged
 // when a fallback format (anything past the first) is the one that actually
@@ -2013,8 +2009,7 @@ var slaCaseStateCodes = map[string]string{
 // slaCaseTypeSysIDs maps the external sync job's own case_type sys_ids to
 // this engine's own CaseFacts.CaseType vocabulary. Hand-maintained, like
 // every other sys_id-keyed lookup this codebase keeps as a Go map rather
-// than a database table (see internal/service/sn_case_service.go's own
-// snCaseTypeSysidMap, the source this was built from) -- a case type added
+// than a database table -- a case type added
 // upstream with no entry here simply never matches any real case (fails
 // closed), the same limitation that map already has.
 //
