@@ -175,7 +175,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     id: "operations",
     label: "Operations",
     href: "/operations",
-    // Widened from "canUseOperations" so an incident_commenter-only caller
+    // Widened from "canUseOperations" so a product_team-only caller
     // can reach the section at all -- every child below except Incidents
     // names its own narrower "canUseOperations" so it doesn't inherit this
     // wider gate (see each child's own `requires`). Incidents itself has no

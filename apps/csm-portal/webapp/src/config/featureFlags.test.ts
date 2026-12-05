@@ -270,22 +270,22 @@ describe("isFeatureVisible / isFeatureEnabled", () => {
   });
 });
 
-describe("incident_commenter sees only the Incidents tab under Operations", () => {
-  const incidentCommenter = getPortalAccess(["incident_commenter"]);
+describe("product_team sees only the Incidents tab under Operations", () => {
+  const productTeam = getPortalAccess(["product_team"]);
   const csEngineer = getPortalAccess(["cs_engineer"]);
 
   it("the Operations section is visible (canViewIncidents, not canUseOperations)", () => {
-    const sectionIds = visibleNavSections(incidentCommenter).map((s) => s.id);
+    const sectionIds = visibleNavSections(productTeam).map((s) => s.id);
     expect(sectionIds).toContain("operations");
   });
 
   it("only the Incidents tab is visible among Operations' children", () => {
     const operations = navNodeById("operations")!;
-    const visibleIds = visibleNavChildren(operations, incidentCommenter).map((c) => c.id);
+    const visibleIds = visibleNavChildren(operations, productTeam).map((c) => c.id);
     expect(visibleIds).toEqual(["operations.incidents"]);
   });
 
-  it("cs_engineer still sees every Operations tab, unaffected by the narrower incident_commenter role", () => {
+  it("cs_engineer still sees every Operations tab, unaffected by the narrower product_team role", () => {
     const operations = navNodeById("operations")!;
     const visibleIds = visibleNavChildren(operations, csEngineer).map((c) => c.id);
     expect(visibleIds).toContain("operations.incidents");

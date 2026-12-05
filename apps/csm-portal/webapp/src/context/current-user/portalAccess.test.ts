@@ -945,13 +945,13 @@ describe("getPortalAccess", () => {
   // The dedicated incident-only role: grants canViewIncidents (not the wider
   // canUseOperations) and nothing else -- it sees only the Incidents tab, and
   // never canWrite, so the comment-restriction decision stays entirely the
-  // backend's. Mirrors the backend's AccessConfig.IncidentCommenter.
-  describe("incident_commenter", () => {
+  // backend's. Mirrors the backend's AccessConfig.ProductTeam.
+  describe("product_team", () => {
     it("on its own grants exactly canViewIncidents, nothing wider", () => {
       // Deliberately no canViewPlgOverview: the backend's PermViewPlgOverview
-      // is every PermView holder, and incident_commenter does not hold plain
+      // is every PermView holder, and product_team does not hold plain
       // PermView (view/view_incidents are two distinct permissions there).
-      expect(getPortalAccess(["incident_commenter"])).toEqual({
+      expect(getPortalAccess(["product_team"])).toEqual({
         ...NONE,
         hasAnyRole: true,
         canViewIncidents: true,
@@ -959,14 +959,14 @@ describe("getPortalAccess", () => {
     });
 
     it("does not grant canUseOperations or write access of any kind", () => {
-      expect(getPortalAccess(["incident_commenter"]).canUseOperations).toBe(false);
-      expect(getPortalAccess(["incident_commenter"]).canWrite).toBe(false);
-      expect(getPortalAccess(["incident_commenter"]).canEscalate).toBe(false);
-      expect(getPortalAccess(["incident_commenter"]).canAddWorkNotes).toBe(false);
+      expect(getPortalAccess(["product_team"]).canUseOperations).toBe(false);
+      expect(getPortalAccess(["product_team"]).canWrite).toBe(false);
+      expect(getPortalAccess(["product_team"]).canEscalate).toBe(false);
+      expect(getPortalAccess(["product_team"]).canAddWorkNotes).toBe(false);
     });
 
     it("matches the role key case-insensitively, like every other role", () => {
-      expect(getPortalAccess(["Incident_Commenter"]).canViewIncidents).toBe(true);
+      expect(getPortalAccess(["Product_Team"]).canViewIncidents).toBe(true);
     });
 
     it("is false while roles are not loaded, so the controls fail closed", () => {

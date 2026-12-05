@@ -317,17 +317,17 @@ Every new section/control these flags gate must default to visible for anyone wh
 — the standing constraint on this whole consolidation is that admin/cs_engineer's existing pages stay
 byte-identical to before it.
 
-## `canViewIncidents`: a narrower sibling of `canUseOperations`, for the `incident_commenter` role
+## `canViewIncidents`: a narrower sibling of `canUseOperations`, for the `product_team` role
 
-A dedicated role (`PORTAL_ROLE.incidentCommenter`, `portalAccess.ts`) for internal product-team members
+A dedicated role (`PORTAL_ROLE.productTeam`, `portalAccess.ts`) for internal product-team members
 who need to see the Incidents tab and comment on incidents, but nothing else under Operations (change
 requests, problems, outages, service requests, runbooks) — mirrors the backend's `PermViewIncidents`/
 `PermCreateIncidentComment` (see `apps/csm-portal/backend`'s own `CLAUDE.md`).
 
 - **`canViewIncidents`** is the identical set `canUseOperations` grants (full-access roles,
-  `security_team`), plus `incident_commenter`. The Operations section's own `requires` was widened from
+  `security_team`), plus `product_team`. The Operations section's own `requires` was widened from
   `canUseOperations` to this broader flag (`csmNavItems.ts`) so the section becomes reachable for an
-  `incident_commenter`-only caller — but every other child under it (`operations.service-requests`,
+  `product_team`-only caller — but every other child under it (`operations.service-requests`,
   `operations.change-requests`, `operations.problems`, `operations.outages`, `operations.runbooks`) now
   names its own, narrower `requires: "canUseOperations"` explicitly, so none of them inherit the wider
   section-level gate. `operations.incidents` has no override of its own and inherits the section's
@@ -337,9 +337,9 @@ requests, problems, outages, service requests, runbooks) — mirrors the backend
 - **Known gap: the incident detail page's own `/operations/incident-tasks` route and any inline
   incident-task widget stay on the backend's `PermViewOperations` (unchanged)**, not the narrower
   `PermViewIncidents` this role grants — widening incident tasks too was out of scope for this role's
-  first cut (incident tasks are a separate handler/route group on the backend). An `incident_commenter`
-  viewing an incident whose detail page surfaces its own tasks inline may see that one widget 403 even
-  though the rest of the page loads. Revisit if this role's audience turns out to need that too.
+  first cut (incident tasks are a separate handler/route group on the backend). A `product_team`
+  caller viewing an incident whose detail page surfaces its own tasks inline may see that one widget
+  403 even though the rest of the page loads. Revisit if this role's audience turns out to need that too.
 
 ## Routing (`src/App.tsx`)
 

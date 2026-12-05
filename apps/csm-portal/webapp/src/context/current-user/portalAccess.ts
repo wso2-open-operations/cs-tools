@@ -63,10 +63,10 @@ export const PORTAL_ROLE = {
   productCatalogManager: "product_catalog_manager",
   // Grants PermViewIncidents and PermCreateIncidentComment on the backend
   // (internal/handler/access.go) -- viewing incidents specifically (not the
-  // rest of Operations) and commenting on them, except on a project the
-  // backend's CSM_INCIDENT_COMMENTER_RESTRICTED_PROJECT_KEYS names. See
-  // canViewIncidents below.
-  incidentCommenter: "incident_commenter",
+  // rest of Operations) and commenting on them, except on a project whose
+  // subscription type the backend's CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES
+  // names. See canViewIncidents below.
+  productTeam: "product_team",
 } as const;
 
 // Roles that, held alone, let someone use the portal at all. announcement_creator
@@ -112,7 +112,7 @@ export interface PortalAccess {
   /**
    * Incidents specifically -- a narrower sibling of {@link canUseOperations}.
    * Mirrors the backend's `PermViewIncidents`: the identical set
-   * `canUseOperations` grants, plus the dedicated `incident_commenter` role,
+   * `canUseOperations` grants, plus the dedicated `product_team` role,
    * which sees only the Incidents tab and never the rest of Operations
    * (change requests, problems, outages, service requests). Every
    * `canUseOperations` holder also holds this -- it only ever widens who can
@@ -462,7 +462,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canEscalate: full || has(PORTAL_ROLE.escalator),
     canDownloadAttachment: full || has(PORTAL_ROLE.attachmentDownloader),
     canUseOperations: full || has(PORTAL_ROLE.securityTeam),
-    canViewIncidents: full || has(PORTAL_ROLE.securityTeam) || has(PORTAL_ROLE.incidentCommenter),
+    canViewIncidents: full || has(PORTAL_ROLE.securityTeam) || has(PORTAL_ROLE.productTeam),
     canUseTimeCardsAndUpdates: full || has(PORTAL_ROLE.timecardApprover),
     canViewUpdates: full || has(PORTAL_ROLE.timecardApprover) || has(PORTAL_ROLE.viewer),
     canWrite: full,

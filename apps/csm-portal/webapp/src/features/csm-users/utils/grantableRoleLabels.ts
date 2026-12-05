@@ -38,7 +38,7 @@ export const GRANTABLE_ROLE_LABELS: Record<string, string> = {
   sales_solutions: "Sales Solutions",
   worknote_creator: "Work Note Creator",
   announcement_creator: "Announcement Creator",
-  incident_commenter: "Incident Commenter",
+  product_team: "Product Team",
 };
 
 /** Falls back to the raw key, title-cased on underscores, for a role this
