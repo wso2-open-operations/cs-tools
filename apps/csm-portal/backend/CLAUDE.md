@@ -340,30 +340,100 @@ The response is passed through untouched — `userType` rides along inside the s
 `PatchUserMeResponse` shape (`{"id", "updatedBy", "updatedOn", "userType": "internal", ...}`), set
 only when this request's `makeInternal` was true.
 
+## `product_team`: viewing incidents and commenting, except on restricted projects
+
+A role for internal product-team members who need to see Incidents and comment on them, but
+nothing else in the Operations area (change requests, problems, incident tasks, outages,
+alerts) — and who may be blocked from commenting on a configured set of projects.
+
+**Named for the audience, not the capability — a deliberate departure from `worknote_creator`/
+`comment_updater`'s own naming convention.** Those two are named for the one ability they add
+(`PermCreateWorkNote`/`PermUpdateDeleteComment`) because that is genuinely all they ever grant.
+`product_team` is named for *who holds it* instead, the same way `security_team` is: it is meant to
+be a reusable audience bucket for this specific group of internal staff, one that is expected to
+gain further capabilities later (e.g. viewing service requests) without needing a second role or a
+rename — "incident commenter" would have been accurate only for what this role grants *today*, and
+would have stopped describing the role the moment anything else was added to it. If a future
+capability for this audience doesn't fit the existing `PermViewIncidents`/`PermCreateIncidentComment`
+pair, add a new permission and widen this role's own allowed-set in `NewAccessGuard`, the same way
+`security_team` already composes several permissions under one audience name — don't invent a second,
+narrower role for the same people.
+
+- **Two new permissions, same route-floor-widening shape `worknote_creator`/`PermCreateWorkNote`
+  already establishes.** `PermViewIncidents` (`access.go`) is registered in place of
+  `PermViewOperations` on exactly the incident-specific read routes — `POST /incidents/search`,
+  `POST /incidents/aggregate`, `GET /incidents/create-defaults`, `GET /incidents/{id}`,
+  `POST /incidents/{id}/comments/search`, `POST /incidents/{id}/activities/search` — and is held
+  by `cs_engineer`/`admin`/`security_team` (the identical set `PermViewOperations` grants) plus
+  `product_team`. Every other Operations-area route stays on `PermViewOperations`, which is
+  what keeps this capability pair scoped to incidents alone, today. `PermCreateIncidentComment`
+  is registered on `POST /incidents/{id}/comments` in place of `PermWrite`, held by `product_team`
+  ∪ `cs_engineer` ∪ `admin`.
+- **The project restriction is in-handler, not a permission, and is keyed by project *type*, not
+  project key.** `IncidentHandler.CreateIncidentComment` computes `hasFullWrite :=
+  h.access.Permits(PermWrite, user.Roles)` (the same shape `CreateCaseComment`'s own worknote-only
+  branch uses) and, only when `!hasFullWrite`, parses `project.subscriptionType` out of the
+  `GetIncident` response it already fetched for the existence check and refuses (403) when that
+  value is in `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` (comma-separated `subscriptionType`
+  values -- entity-service's `IncidentProjectRef.SubscriptionType`, itself derived from
+  `project_type.name`; see that repo's own `CLAUDE.md` for the mapping -- loaded by
+  `loadProductTeamRestrictedProjectTypes` in `main.go`, same shape/no-committed-default posture as
+  `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS`). A `cs_engineer`/`admin` caller (`hasFullWrite`) is never
+  restricted, whatever this list contains. Unset/empty means nobody is restricted — the opt-in
+  default, not a lockout. **The real-world value this is configured with today is
+  `managed_cloud_subscription`** (Managed Cloud Subscription projects) — not hardcoded anywhere in
+  this codebase, purely a deployment's own `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` value, same
+  as every other project named here is config-driven, never code-driven. This is why
+  `IncidentView`/`project.subscriptionType` had to be added to entity-service's own response first
+  (see that repo's own `CLAUDE.md`). An incident with no linked project, or one whose project
+  carries no `subscriptionType`, has no type to match and is deliberately **not** restricted.
+- **The restriction is only as good as the id the forwarded body carries, so `injectReferenceFields`
+  (`cases.go`) drops every caller spelling of `referenceId`/`referenceType` before injecting the
+  URL's own.** Go marshals a map's keys sorted and entity-service's decoder lets the last
+  case-insensitive match win, so a body with `"referenceid": "<other incident>"` used to sort after
+  the injected `referenceId` and override it upstream — a `product_team` caller could pass the
+  check against an unrestricted incident's URL while the comment landed on a restricted one. Caught
+  in review; `inject_reference_fields_test.go` pins it for every caller of the helper.
+- **`AUTH_PRODUCT_TEAM_ROLES`** follows the same unconfigured-is-normal posture as
+  `worknote_creator`/`comment_updater`: `cs_engineer`/`admin` already hold both permissions
+  regardless, so an unset variable is not a lockout and startup does not warn about it.
+- **Grantable via the existing "Grant role" admin feature, no new UI.** `product_team` is a
+  candidate in `ResolveGrantableRoles` (`grantable_roles.go`), so once `AUTH_PRODUCT_TEAM_ROLES`
+  and its entry in `ASGARDEO_ROLE_IDS` are configured, it appears in `GET /roles/grantable` and the
+  webapp's Grant role dialog like any other role — no dedicated route or dialog was added for this.
+- **Known gap: incident tasks are not covered.** `IncidentTaskHandler`'s own routes (`/incident-tasks*`)
+  stay on `PermViewOperations`, unchanged — widening them to `PermViewIncidents` too was out of scope for
+  this role's first cut, since they're a separate handler/route group from the incident routes themselves.
+  A `product_team` caller may therefore see a 403 on an incident-task read even while the rest of
+  an incident's detail page loads fine (see `apps/csm-portal/webapp`'s own `CLAUDE.md` for the webapp-side
+  note on this same gap).
+
 ## Provisioning a "user" row on demand (`ensureUserProvisioned`)
 
-A `worknote_creator`- or `escalator`-only caller reaches `POST /cases/{id}/comments`
-(the `!hasFullWrite` branch) or `POST /cases/{id}/escalations` purely on the strength
-of an Asgardeo role grant — unlike the admin-only "Add User" flow above, neither
-`AUTH_WORKNOTE_CREATOR_ROLES` nor `AUTH_ESCALATOR_ROLES` provisions a `"user"` row
-anywhere. Without one, entity-service's own identity resolution for the write
+A `worknote_creator`-, `escalator`- or `product_team`-only caller reaches
+`POST /cases/{id}/comments` (the `!hasFullWrite` branch), `POST /cases/{id}/escalations`
+or `POST /incidents/{id}/comments` (its own `!hasFullWrite` branch) purely on the strength
+of an Asgardeo role grant — unlike the admin-only "Add User" flow above, none of
+`AUTH_WORKNOTE_CREATOR_ROLES`, `AUTH_ESCALATOR_ROLES` or `AUTH_PRODUCT_TEAM_ROLES`
+provisions a `"user"` row anywhere. Without one, entity-service's own identity resolution for the write
 (`emailFromJWT` → `GetUserByEmail`) fails it outright — a real gap for a caller whose
-only path onto the portal is one of these two narrow roles, since neither is routed
+only path onto the portal is one of these narrow roles, since none of them is routed
 through the entity-service-backed Salesforce membership ingest or the admin `POST
 /users` flow.
 
 `ensureUserProvisioned` (`internal/handler/ensure_user.go`) closes this: called
-immediately before the entity-service write in both `CreateCaseComment`'s
-worknote-only branch and `CreateCaseEscalation`, it calls `GetUserMe` first and, only
+immediately before the entity-service write in `CreateCaseComment`'s worknote-only
+branch, `CreateCaseEscalation` and `CreateIncidentComment`'s own `!hasFullWrite`
+branch, it calls `GetUserMe` first and, only
 on a `404` (no row at all — any other failure is logged and treated as best-effort,
 same posture as `caseIsClosed`'s own fail-open guard elsewhere in `cases.go`), creates
 one via `POST /users` using `FirstName`/`LastName`/`Email` straight off the caller's
 own validated token (`middleware.UserInfo`, which now also decodes `given_name`/
-`family_name` — see that struct's own doc comment) and `roles: ["internal"]`. Both
-work-note creation and escalation are internal-staff-only actions by construction
-(their own `AUTH_<ROLE>_ROLES` grants are organisation-internal role names), so
-`"internal"` is never a guess the way `CreateUser`'s admin-facing "User type" selector
-has to make.
+`family_name` — see that struct's own doc comment) and `roles: ["internal"]`. Work-note
+creation, escalation and incident commenting are all internal-staff-only actions by
+construction (their own `AUTH_<ROLE>_ROLES` grants are organisation-internal role
+names), so `"internal"` is never a guess the way `CreateUser`'s admin-facing "User type"
+selector has to make.
 
 **The create body also sends `systemProvisioned: true`.** Before this, the request
 forwarded the caller's own `x-user-id-token` as-is (the same one `Auth` attached for

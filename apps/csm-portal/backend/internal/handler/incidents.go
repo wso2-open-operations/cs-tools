@@ -45,6 +45,12 @@ type entityIncidentClient interface {
 	// the close-ownership guard in PatchIncident; see resolveCurrentUserID
 	// (cases.go), shared with CaseHandler's own identical use.
 	GetUserMe(ctx context.Context) ([]byte, error)
+	// CreateUser calls POST /users on the entity service — used alongside
+	// GetUserMe by ensureUserProvisioned (see that function's own doc
+	// comment) to provision a product_team-only caller who has no
+	// "user" row yet, the same gap CreateCaseComment's worknote-only branch
+	// already closes for cases.
+	CreateUser(ctx context.Context, body []byte) ([]byte, error)
 }
 
 // searchIncidentsRequest mirrors the enum/format-constrained fields of the documented
@@ -370,8 +376,19 @@ type IncidentHandler struct {
 	entity entityIncidentClient
 	// access backs the inline-image redaction in every read response — see
 	// WithAccessGuard and CaseHandler's own field of the same name/reasoning.
-	// nil fails that check closed (redacts), never open.
+	// nil fails that check closed (redacts), never open. Also backs the
+	// product_team project restriction in CreateIncidentComment (see
+	// restrictedProjectTypes below).
 	access *AccessGuard
+	// restrictedProjectTypes is the configured CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES
+	// set (project.subscriptionType values -- entity-service's
+	// IncidentProjectRef.SubscriptionType, derived from project_type.name;
+	// see that repo's own CLAUDE.md) — a product_team-only caller (one
+	// without full PermWrite) is refused POST /incidents/{id}/comments on an
+	// incident whose project's subscription type is in this set. Empty/nil
+	// means nobody is restricted, the default, opt-in state. A cs_engineer/
+	// admin caller is never affected, regardless of this set.
+	restrictedProjectTypes map[string]struct{}
 }
 
 // NewIncidentHandler creates an IncidentHandler backed by the given entity client.
@@ -386,6 +403,22 @@ func NewIncidentHandler(entity entityIncidentClient) *IncidentHandler {
 // site.
 func (h *IncidentHandler) WithAccessGuard(g *AccessGuard) *IncidentHandler {
 	h.access = g
+	return h
+}
+
+// WithRestrictedProductTeamProjectTypes wires the
+// CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES allow-list into this
+// handler — see restrictedProjectTypes' own doc comment. Returns h for
+// chaining at the construction site.
+func (h *IncidentHandler) WithRestrictedProductTeamProjectTypes(types []string) *IncidentHandler {
+	if len(types) == 0 {
+		return h
+	}
+	set := make(map[string]struct{}, len(types))
+	for _, t := range types {
+		set[t] = struct{}{}
+	}
+	h.restrictedProjectTypes = set
 	return h
 }
 
@@ -658,6 +691,25 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, result)
 }
 
+// incidentTargetsRestrictedProject reports whether the raw GetIncident
+// response names a project whose subscriptionType is in restrictedTypes. A
+// malformed body or an incident with no project linked is never restricted (a
+// nil access guard elsewhere in this codebase fails closed; here there is
+// nothing to restrict against, so the narrower, non-blocking read is
+// correct).
+func incidentTargetsRestrictedProject(incidentBody []byte, restrictedTypes map[string]struct{}) bool {
+	var parsed struct {
+		Project *struct {
+			SubscriptionType string `json:"subscriptionType"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(incidentBody, &parsed); err != nil || parsed.Project == nil {
+		return false
+	}
+	_, restricted := restrictedTypes[parsed.Project.SubscriptionType]
+	return restricted
+}
+
 // CreateIncidentComment handles POST /incidents/{id}/comments.
 // Injects referenceId and referenceType into the payload and forwards to the entity
 // service's reference-generic POST /comments.
@@ -691,10 +743,23 @@ func (h *IncidentHandler) CreateIncidentComment(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if _, err := h.entity.GetIncident(r.Context(), id); err != nil {
+	incidentBody, err := h.entity.GetIncident(r.Context(), id)
+	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetIncident failed during comment guard", "userID", user.UserID, "incidentID", id, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to create incident comment.")
 		return
+	}
+
+	// A product_team-only caller (no full PermWrite) is refused on a
+	// restricted project; a cs_engineer/admin is never restricted. See
+	// restrictedProjectTypes' own doc comment.
+	hasFullWrite := h.access != nil && h.access.Permits(PermWrite, user.Roles)
+	if !hasFullWrite {
+		if len(h.restrictedProjectTypes) > 0 && incidentTargetsRestrictedProject(incidentBody, h.restrictedProjectTypes) {
+			writeError(w, http.StatusForbidden, "incident comments on this project are restricted")
+			return
+		}
+		ensureUserProvisioned(r.Context(), h.entity, user)
 	}
 
 	newBody, err := injectReferenceFields(body, id, "incident")

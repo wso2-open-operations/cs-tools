@@ -461,6 +461,19 @@ so an alert-born incident is exactly the entity the `incident.*` events
 describe. csm-notification-service's call-escalation ladder escalates it like
 any other.
 
+**`IncidentView` carries the incident's linked project (`project.id`/`name`/`key`/`subscriptionType`),
+sourced via `work_item.project_id`** — the same column every other `work_item` type already carries,
+incident included (`incident.id = work_item.id`), but one the `incident` table and `IncidentView`
+never surfaced on their own before. `subscriptionType` is the project's `project_type.name`
+(`project.project_type_id`) run through the same `projectTypeNameToSubscriptionType` mapping
+`ProjectView.SubscriptionType` already uses — not re-derived, the one function reused. Nil/zero
+when the incident has no project linked (a valid, pre-existing state, the same as
+`CaseView.ProjectDetails`); `name` is `null` (a `*string`) for a linked project with no name,
+since `project.name` is nullable, unlike `project.key`; `subscriptionType` is likewise `null` (a `*SubscriptionType`) when the project has no project type, and an unrecognized type name passes through as its derived string (the schema is a plain string, not a closed enum). Only `GetIncidentByID` (the detail read) populates it today;
+`SearchIncidents`/`SearchIncidentView` do not carry it yet. Added so a consumer can match an
+incident to its project's `key`/`subscriptionType` without a second lookup — see
+`apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
+
 ## Event Hub publishing
 
 `internal/eventbus` (a minimal Kafka producer for Azure Event Hub's

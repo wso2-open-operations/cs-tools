@@ -25,10 +25,11 @@
  * a section whose tab strip is itself a real path segment (Operations,
  * Security Center), and `useRouteTabs` for sections whose tabs are child
  * routes with their own nested layout (Customers, Settings, Dashboards,
- * Knowledge). Only `useRouteTabs` currently reads `PortalAccess`/Feature
- * Preview itself (see its own doc comment) — `useQueryTabs`/
- * `usePathSectionTabs` resolve tabs from the deployment's
- * `CSM_PORTAL_FEATURE_OVERRIDES` state alone, same as before.
+ * Knowledge). `useRouteTabs` and `usePathSectionTabs` (plus the two
+ * path-tab helpers `firstEnabledPathTab`/`enabledPathTabKeys`) read
+ * `PortalAccess`/Feature Preview (see their own doc comments) — only
+ * `useQueryTabs` still resolves tabs from the deployment's
+ * `CSM_PORTAL_FEATURE_OVERRIDES` state alone.
  *
  * A detail page's own static tab strip (Case/Incident/Change Request/Project
  * detail — not driven by the nav tree at all, just a caller-supplied list) is
@@ -152,6 +153,13 @@ function pathTabKey(node: CsmNavNode): string {
  * gating `useQueryTabs` applies — so a WIP or hidden tab behaves identically
  * either way; only where the active tab is read from (`useParams` vs
  * `useSearchParams`) and how selecting one navigates differ.
+ *
+ * Like `useRouteTabs`, this reads the signed-in user's `PortalAccess` and
+ * Feature Preview overrides itself: Operations has `requires`-gated child
+ * tabs (every tab but Incidents names `canUseOperations`, narrower than the
+ * section's own `canViewIncidents`), so a caller who holds only the section
+ * gate must not be offered — or defaulted onto — a tab the route guard will
+ * bounce them off.
  */
 export function usePathSectionTabs(
   sectionId: string,
@@ -159,7 +167,9 @@ export function usePathSectionTabs(
 ): SectionTabsState {
   const { tab: rawTab } = useParams();
   const navigate = useNavTransition();
-  const tabs = tabsFor(sectionId, pathTabKey);
+  const access = usePortalAccess();
+  const { overrides: previewOverrides } = useFeaturePreviewOverrides(useSafeCurrentUserId());
+  const tabs = tabsFor(sectionId, pathTabKey, access, previewOverrides);
   const activeKey = resolveActiveKey(tabs, rawTab ?? null);
 
   return {
@@ -174,22 +184,31 @@ export function usePathSectionTabs(
  * the path-segment analogue of `firstEnabledTabHref` (which returns the
  * legacy `?tab=` href and so is only still used by `useRouteTabs` sections'
  * `SectionIndexRedirect`). `undefined` when every tab is restricted, same as
- * `firstEnabledTabHref`.
+ * `firstEnabledTabHref`. Pass the caller's `access` (and preview overrides)
+ * so a tab their roles do not unlock is skipped — see `usePathSectionTabs`.
  */
-export function firstEnabledPathTab(sectionId: string): string | undefined {
-  return enabledPathTabKeys(sectionId)[0];
+export function firstEnabledPathTab(
+  sectionId: string,
+  access?: PortalAccess,
+  previewOverrides?: Record<string, boolean>,
+): string | undefined {
+  return enabledPathTabKeys(sectionId, access, previewOverrides)[0];
 }
 
 /**
  * Every usable tab's path segment for a `usePathSectionTabs` section, in nav
  * order — lets a caller (the legacy `?tab=` redirect) check whether a
  * requested key names a tab this deployment actually offers, not just fetch
- * the first one.
+ * the first one. Same `access`/preview parameters as `firstEnabledPathTab`.
  */
-export function enabledPathTabKeys(sectionId: string): string[] {
+export function enabledPathTabKeys(
+  sectionId: string,
+  access?: PortalAccess,
+  previewOverrides?: Record<string, boolean>,
+): string[] {
   const section = navNodeById(sectionId);
   if (!section) return [];
-  return enabledNavChildren(section).map(pathTabKey);
+  return enabledNavChildren(section, access, previewOverrides).map(pathTabKey);
 }
 
 /**

@@ -61,6 +61,12 @@ export const PORTAL_ROLE = {
   // else. It grants no read access. See
   // canManageProductCatalog.
   productCatalogManager: "product_catalog_manager",
+  // Grants PermViewIncidents and PermCreateIncidentComment on the backend
+  // (internal/handler/access.go) -- viewing incidents specifically (not the
+  // rest of Operations) and commenting on them, except on a project whose
+  // subscription type the backend's CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES
+  // names. See canViewIncidents below.
+  productTeam: "product_team",
 } as const;
 
 // Roles that, held alone, let someone use the portal at all. announcement_creator
@@ -103,6 +109,16 @@ export interface PortalAccess {
    * other role). Mirrors the backend's `PermViewOperations`.
    */
   canUseOperations: boolean;
+  /**
+   * Incidents specifically -- a narrower sibling of {@link canUseOperations}.
+   * Mirrors the backend's `PermViewIncidents`: the identical set
+   * `canUseOperations` grants, plus the dedicated `product_team` role,
+   * which sees only the Incidents tab and never the rest of Operations
+   * (change requests, problems, outages, service requests). Every
+   * `canUseOperations` holder also holds this -- it only ever widens who can
+   * reach the Incidents tab, never narrows it.
+   */
+  canViewIncidents: boolean;
   /**
    * The Time Cards and Updates sections, and every time-card and update-level
    * call behind them. Full-access roles have it, and so does the time-card
@@ -402,6 +418,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canEscalate: true,
       canDownloadAttachment: true,
       canUseOperations: true,
+      canViewIncidents: true,
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canWrite: true,
@@ -445,6 +462,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canEscalate: full || has(PORTAL_ROLE.escalator),
     canDownloadAttachment: full || has(PORTAL_ROLE.attachmentDownloader),
     canUseOperations: full || has(PORTAL_ROLE.securityTeam),
+    canViewIncidents: full || has(PORTAL_ROLE.securityTeam) || has(PORTAL_ROLE.productTeam),
     canUseTimeCardsAndUpdates: full || has(PORTAL_ROLE.timecardApprover),
     canViewUpdates: full || has(PORTAL_ROLE.timecardApprover) || has(PORTAL_ROLE.viewer),
     canWrite: full,

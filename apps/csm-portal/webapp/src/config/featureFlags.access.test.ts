@@ -180,6 +180,21 @@ describe("feature visibility by portal access", () => {
     expect(featureStateForPath("/operations/incidents", csEngineer)).toBe("enabled");
   });
 
+  // The route guard resolves a path's gate from the single most-specific
+  // matching node. Runbooks used to declare no `routes`, so `/operations/runbooks`
+  // fell through to the Operations section itself, whose wider canViewIncidents
+  // gate let a product_team-only caller onto a tab the node's own
+  // canUseOperations denies.
+  it("gates every Operations tab route, Runbooks included, by its own requires for a product_team-only caller", () => {
+    const productTeam = getPortalAccess(["product_team"]);
+
+    expect(navNodeForPath("/operations/runbooks")?.id).toBe("operations.runbooks");
+    expect(featureStateForPath("/operations/runbooks", productTeam)).toBe("hidden");
+    expect(featureStateForPath("/operations/service-requests", productTeam)).toBe("hidden");
+    expect(featureStateForPath("/operations/incidents", productTeam)).toBe("enabled");
+    expect(featureStateForPath("/operations/runbooks", csEngineer)).toBe("enabled");
+  });
+
   it("hides every Security Center tab and route along with the section, for every role but cs_engineer/admin", () => {
     const securityCenter = navNodeById("security-center");
     expect(securityCenter).toBeDefined();
