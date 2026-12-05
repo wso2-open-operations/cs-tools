@@ -28,12 +28,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
@@ -49,25 +47,6 @@ const (
 	cgDefaultService = "e3000000-0000-4000-8000-000000000023"
 	cgInactiveSvc    = "e3000000-0000-4000-8000-000000000024"
 )
-
-// cgMirror records the incident the dual-write path sends to ServiceNow.
-type cgMirror struct {
-	service.IncidentService
-	mu    sync.Mutex
-	calls []domain.CreateIncidentRequest
-}
-
-// CreateIncident records the request the ServiceNow mirror received and answers with a fresh id and number.
-func (m *cgMirror) CreateIncident(_ context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.calls = append(m.calls, req)
-	resp := domain.CreateIncidentResponse{}
-	resp.Incident.ID = "e3000000-0000-4000-8000-0000000000a" + string(rune('0'+len(m.calls)))
-	resp.Incident.Number = "INC-CG-" + string(rune('0'+len(m.calls)))
-	resp.Incident.CreatedBy = "cg@test.local"
-	return resp, nil
-}
 
 // newCreateGroupEnv connects to INCIDENT_CREATE_GROUP_TEST_DSN (skipping without it) and seeds the caller, the
 // groups and the services these tests create incidents against, removing them again when the test ends.
@@ -202,25 +181,3 @@ func TestIncidentCreateGroupIntegration_Postgres(t *testing.T) {
 	}
 }
 
-// Dual-write: ServiceNow and the Postgres row get the same group; a refused
-// group never reaches ServiceNow.
-func TestIncidentCreateGroupIntegration_DualWrite(t *testing.T) {
-	pool := newCreateGroupEnv(t)
-	repo := repository.NewIncidentRepository(repository.NewScoped(pool))
-	mirror := &cgMirror{}
-	svc := service.WithIncidentDefaultService(service.NewIncidentServiceWithSNMirror(repo, repository.NewUserRepository(pool), mirror, nil, nil), cgDefaultService)
-
-	if rec := postIncident(t, svc, "", cgGrouplessSvc); rec.Code != http.StatusCreated {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	group, _ := storedGroupAndNote(t, pool)
-	if len(mirror.calls) != 1 || mirror.calls[0].AssignmentGroupID == nil || *mirror.calls[0].AssignmentGroupID != group || group != cgDefaultGroup {
-		t.Errorf("ServiceNow got %+v, Postgres stored %q, want both %s", mirror.calls, group, cgDefaultGroup)
-	}
-	if rec := postIncident(t, svc, `,"assignmentGroupId":"`+cgInactiveGroup+`"`, cgService); rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rec.Code)
-	}
-	if len(mirror.calls) != 1 {
-		t.Errorf("ServiceNow was called %d times, want 1 (the refused create never reaches it)", len(mirror.calls))
-	}
-}

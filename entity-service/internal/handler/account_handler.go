@@ -92,43 +92,6 @@ func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(account)
 }
 
-// SNAccountHandler handles HTTP requests for account operations backed by ServiceNow.
-type SNAccountHandler struct {
-	svc service.SNAccountService
-}
-
-// NewSNAccountHandler constructs an SNAccountHandler with the given service.
-func NewSNAccountHandler(svc service.SNAccountService) *SNAccountHandler {
-	return &SNAccountHandler{svc: svc}
-}
-
-// SearchAccounts handles POST /accounts/search for the ServiceNow data source.
-func (h *SNAccountHandler) SearchAccounts(w http.ResponseWriter, r *http.Request) {
-	var req domain.SearchAccountsRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.SearchAccounts(r.Context(), req)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// GetAccount handles GET /accounts/{id} for the ServiceNow data source.
-func (h *SNAccountHandler) GetAccount(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	account, err := h.svc.GetAccountByID(r.Context(), id)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(account)
-}
-
 // AccountContactHandler handles HTTP requests for account contacts, backed by
 // the ServiceNow data source only.
 type AccountContactHandler struct {
@@ -154,16 +117,4 @@ func (h *AccountContactHandler) SearchAccountContacts(w http.ResponseWriter, r *
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// GetAccountHealthDetail handles GET /accounts/{id}/health-detail for the
-// ServiceNow data source, which answers 400: the detail needs Postgres.
-func (h *SNAccountHandler) GetAccountHealthDetail(w http.ResponseWriter, r *http.Request) {
-	detail, err := h.svc.GetAccountHealthDetail(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(detail)
 }

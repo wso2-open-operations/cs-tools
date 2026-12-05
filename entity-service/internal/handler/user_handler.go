@@ -126,69 +126,6 @@ func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// SNUserHandler handles HTTP requests for the user resource backed by ServiceNow.
-type SNUserHandler struct {
-	svc service.SNUserService
-}
-
-// NewSNUserHandler constructs an SNUserHandler with the given service.
-func NewSNUserHandler(svc service.SNUserService) *SNUserHandler {
-	return &SNUserHandler{svc: svc}
-}
-
-// SearchUsers handles POST /users/search for the ServiceNow data source.
-func (h *SNUserHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
-	var req domain.SearchUsersRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.SearchUsers(r.Context(), req)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// GetUser handles GET /users/{id} for the ServiceNow data source.
-func (h *SNUserHandler) GetUser(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	resp, err := h.svc.GetUser(r.Context(), id)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// GetMe handles GET /users/me for the ServiceNow data source.
-func (h *SNUserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
-	resp, err := h.svc.GetMe(r.Context())
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// PatchMe handles PATCH /users/me for the ServiceNow data source.
-func (h *SNUserHandler) PatchMe(w http.ResponseWriter, r *http.Request) {
-	var req domain.PatchUserMeRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.PatchMe(r.Context(), req)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
 // getUsersByIDsRequest is the request body for POST /users/by-ids.
 type getUsersByIDsRequest struct {
 	IDs []string `json:"ids"`
