@@ -56,17 +56,6 @@ function configVersionPlugin(): Plugin {
 }
 
 const viteConfig = defineConfig({
-  // Images and other files imported from code are addressed relative to the
-  // chunk that uses them (new URL(..., import.meta.url)) instead of as "/assets/...".
-  // A root path is resolved against the page's address, and when a host
-  // application renders the portal the page is the host's, so "/assets/x.svg"
-  // would be asked of the host's site. On the portal's own site both forms
-  // reach the same file. CSS and index.html keep the default: CSS already
-  // resolves against its own file, and index.html is always the portal's.
-  experimental: {
-    renderBuiltUrl: (_filename, { hostType }) =>
-      hostType === "js" ? { relative: true } : undefined,
-  },
   plugins: [
     react({
       babel: {
