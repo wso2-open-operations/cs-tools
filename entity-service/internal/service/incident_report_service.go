@@ -72,11 +72,6 @@ type IncidentReportService interface {
 }
 
 type incidentReportService struct {
-	// workaroundProblemInRequest: DATA_SOURCE=postgres-servicenow-dual-write,
-	// where the workaround problem is created ServiceNow-first by the resolve
-	// request itself (incidentService.createWorkaroundProblem), so this flow
-	// must not create a second, Postgres-only one.
-	workaroundProblemInRequest bool
 	// specialOps publishes incident.special_ops_alert; nil publishes none.
 	// Set with WithSpecialOpsAlerts.
 	specialOps *specialOpsAlerts
@@ -125,13 +120,6 @@ func NewIncidentReportService() IncidentReportService {
 	return &incidentReportService{}
 }
 
-// NewDualWriteIncidentReportService constructs the flow logic for
-// DATA_SOURCE=postgres-servicenow-dual-write: everything but the workaround
-// problem, which the resolve request creates in both stores.
-func NewDualWriteIncidentReportService() IncidentReportService {
-	return &incidentReportService{workaroundProblemInRequest: true}
-}
-
 // HandleChange implements IncidentReportService. Every recorded change is
 // acted on however late it is drained -- the drainer always runs, so there
 // is no backlog from a switched-off period to guard against.
@@ -168,7 +156,7 @@ func (s *incidentReportService) HandleChange(ctx context.Context, tx repository.
 			return err
 		}
 		slog.InfoContext(ctx, "incidentreport: wrote incident report", "incidentId", c.IncidentID)
-		if err := postResolutionTasks(ctx, tx, src, !s.workaroundProblemInRequest); err != nil {
+		if err := postResolutionTasks(ctx, tx, src); err != nil {
 			return err
 		}
 	}
@@ -580,9 +568,8 @@ const (
 // The flow's trigger admits only Choreo and Asgardeo incidents. The alert
 // tasks keep that limit; the workaround problem deliberately does not -- an
 // incident on any service resolved with a workaround gets one (a portal
-// decision, not ServiceNow's behaviour). withProblem is false in dual-write,
-// where the resolve request creates that problem instead.
-func postResolutionTasks(ctx context.Context, tx repository.IncidentReportTx, src repository.IncidentReportSource, withProblem bool) error {
+// decision, not ServiceNow's behaviour).
+func postResolutionTasks(ctx context.Context, tx repository.IncidentReportTx, src repository.IncidentReportSource) error {
 	service := strOrEmpty(src.ServiceID)
 	code := strOrEmpty(src.ResolutionCode)
 	if service == postResolutionServiceChoreo || service == postResolutionServiceAsgardeo {
@@ -597,7 +584,7 @@ func postResolutionTasks(ctx context.Context, tx repository.IncidentReportTx, sr
 		}
 	}
 
-	if withProblem && code == "SOLVED_WORK_AROUND" && strOrEmpty(src.ProblemID) == "" {
+	if code == "SOLVED_WORK_AROUND" && strOrEmpty(src.ProblemID) == "" {
 		id, number, err := tx.CreateProblem(ctx, problemFor(src))
 		if err != nil {
 			return err
@@ -655,9 +642,8 @@ func problemFor(src repository.IncidentReportSource) repository.NewIncidentProbl
 	}
 }
 
-// workaroundProblem is what the workaround problem takes from its incident,
-// in both modes: the Postgres-only flow (problemFor) and dual-write's resolve
-// request (incidentService.createWorkaroundProblem).
+// workaroundProblem is what the workaround problem takes from its incident
+// (problemFor).
 type workaroundProblem struct {
 	Subject                   string
 	AssignmentGroupID         *string

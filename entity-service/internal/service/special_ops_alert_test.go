@@ -226,13 +226,3 @@ func TestSpecialOpsAlert_PublishFailureIsRetried(t *testing.T) {
 		t.Errorf("err = %v, want the publish error", err)
 	}
 }
-
-// The dual-write flow publishes too: the alert is independent of where the
-// workaround problem is created.
-func TestSpecialOpsAlert_DualWrite(t *testing.T) {
-	pub := &alertPublisher{}
-	svc := WithSpecialOpsAlerts(NewDualWriteIncidentReportService(), pub, soTeams(t))
-	if err := svc.HandleChange(context.Background(), alertTx(), groupChange(soOtherGroup, soChoreoRuntimeGroup, "x")); err != nil || len(pub.sent) != 1 {
-		t.Errorf("sent %d, err %v, want one alert", len(pub.sent), err)
-	}
-}

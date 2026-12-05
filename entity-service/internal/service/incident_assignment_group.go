@@ -181,26 +181,11 @@ func nameOrID(name, id string) string {
 
 // WithIncidentDefaultService sets the default service (INCIDENT_DEFAULT_SERVICE_ID)
 // whose support group an incident gets when its own service has none. Applies
-// to the Postgres and the ServiceNow incident services; the dual-write
-// ServiceNow mirror never decides a group, so it needs none.
+// to the Postgres incident service.
 func WithIncidentDefaultService(svc IncidentService, serviceID string) IncidentService {
 	switch s := svc.(type) {
 	case *incidentService:
 		s.defaultServiceID = strings.TrimSpace(serviceID)
-	case *snIncidentService:
-		s.defaultServiceID = strings.TrimSpace(serviceID)
-	}
-	return svc
-}
-
-// WithIncidentExtraAssignmentGroups sets the groups an incident may be created
-// in although they support no service (INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS).
-// Only the ServiceNow incident service needs it: the Postgres service reads
-// the allowlist through its repository (repository.NewIncidentRepository), and
-// the dual-write ServiceNow mirror never decides a group.
-func WithIncidentExtraAssignmentGroups(svc IncidentService, groupIDs []string) IncidentService {
-	if s, ok := svc.(*snIncidentService); ok {
-		s.extraGroupIDs = append([]string(nil), groupIDs...)
 	}
 	return svc
 }

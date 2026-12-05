@@ -41,7 +41,7 @@ func newPGNotesRepo() *pgNotesRepo {
 }
 
 // sre-alert-core-service pushes each later alert as a work note (PATCH /incidents/{id}); with no
-// ServiceNow behind it, the note is written and nothing is mirrored.
+// ServiceNow behind it, the note is written.
 func TestIncidentService_PostgresUpdateWritesWorkNotes(t *testing.T) {
 	repo := newPGNotesRepo()
 	svc := NewIncidentServiceWithPublisher(repo, nil, &mockEventPublisher{})
