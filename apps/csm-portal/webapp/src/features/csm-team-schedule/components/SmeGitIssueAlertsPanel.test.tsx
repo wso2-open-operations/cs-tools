@@ -791,24 +791,33 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
     expect(screen.queryByText(/case Git issues/)).not.toBeInTheDocument();
   });
 
-  it("says only a closed issue stops the calls, not a closed case", () => {
+  it("says only a closed issue stops the calls, not a closed case, and that GitHub's webhooks are needed", () => {
     render(<SmeGitIssueAlertsPanel />);
     expect(screen.getByText(/or the issue is closed\./)).toBeInTheDocument();
-    expect(screen.getByText(/This needs the service's GitHub check to be set up; without it, every round is called\./)).toBeInTheDocument();
+    expect(screen.getByText(/This needs GitHub's webhooks to be set up; without them, every round is called\./)).toBeInTheDocument();
     expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-    expect(screen.getByText(/or the issue is closed\. GitHub is checked every minute\./)).toBeInTheDocument();
-    expect(screen.getByText(/without it, every round is called\./)).toBeInTheDocument();
+    expect(screen.getByText(/or the issue is closed\. Checked every minute, from what GitHub's webhooks report/)).toBeInTheDocument();
+    expect(screen.getByText(/without the repository's, every round is called\./)).toBeInTheDocument();
+    expect(screen.getByText(/Without the organization's, only closing the issue stops the calls/)).toBeInTheDocument();
     expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
   });
 
-  it("names the issue's author, not the engineer, as the comment that does not count", () => {
+  // csm-notification-service's flow stops on allOf [issueAssigned,
+  // issueInProgress] or issueClosed, read from entity-service's record of the
+  // webhooks: a comment no longer counts, and there is no token-based check.
+  it("names an assignee and the board's In Progress Status, not a comment, as what stops the calls", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.getByText(/a comment from someone other than the issue's author/)).toBeInTheDocument();
-    expect(screen.queryByText(/person who opened it/)).not.toBeInTheDocument();
+    expect(screen.getByText(/the issue is assigned and its Status is In Progress on a project board/)).toBeInTheDocument();
+    expect(screen.queryByText(/comment/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/GitHub check/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-    expect(screen.getByText(/a comment from someone other than the issue's author/)).toBeInTheDocument();
-    expect(screen.queryByText(/person who opened it/)).not.toBeInTheDocument();
+    // "and" is bold in Settings, so the sentence spans elements: match the halves.
+    expect(screen.getByText(/The issue is assigned/)).toHaveTextContent(
+      "The issue is assigned and its Status is In Progress on a project board, or the issue is closed.",
+    );
+    expect(screen.queryByText(/comment from someone other than/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/GitHub check/)).not.toBeInTheDocument();
   });
 
   it("does not promise a Chat card, and keeps a saved 'both' selected", () => {

@@ -140,8 +140,8 @@ export default function SmeTeamsView({
         </p>
         <p>
           <b>When:</b> at {timesLabel(callTimes(settings))} after the issue is filed or labelled P0, then it ends. Calls stop once
-          the issue has an assignee and a comment from someone other than the issue&apos;s author, or the issue is
-          closed. This needs the service&apos;s GitHub check to be set up; without it, every round is called.
+          the issue is assigned and its Status is In Progress on a project board, or the issue is closed. This needs
+          GitHub&apos;s webhooks to be set up; without them, every round is called.
         </p>
         {!settings.enabled ? <p className="sme-off">Calls for P0 Git issues are switched off in Settings.</p> : null}
       </div>

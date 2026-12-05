@@ -162,12 +162,34 @@ Two choices to keep:
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
   redelivered (the sync answers the redelivery as already applied); a failed publish is the
   drainer's to retry and fails nothing.
+- **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
+  `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
+  only). The calls stop when the issue is assigned and "In Progress" on a project
+  board, or closed. The recorder wraps the P0 trigger on the delivery handler and
+  records every `issues` / `issue_comment` delivery for an SME repository (state,
+  assignees, node id) and every `projects_v2_item` delivery for one of those issues'
+  board items, with or without an event publisher. Board events come only from an
+  **organization** webhook (GitHub sends them to no repository webhook), which sends
+  every board in the organization: an event whose issue's node id is not yet in
+  `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and applied
+  when the issue is first recorded (GitHub does not deliver in order; dropping it
+  lost an "In Progress" set in that window), and held rows go after 3 days. Record
+  and RecordBoard take an advisory lock on the issue node id, so a held event can't
+  commit after its issue already took the held ones. A failed write fails the delivery before the
+  trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
+  `updated_at`; it is whole seconds, so an issue snapshot with an equal one keeps
+  only the assignees both name and is closed only when both are (a tie never stops
+  the calls). A deleted or archived item is kept, marked removed, and an edit never
+  brings it back. Only the board field named "Status" counts (recorder and `Status()`,
+  ignoring case and spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
+  the issue, and another field with an "In Progress" option does not.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
   stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
-  integration on (the route) and each SME repository's webhook sending Issues events to
-  `operations/csm-webhooks/github`.
+  integration on (the route), each SME repository's webhook sending Issues events, and the
+  organization webhook sending Projects v2 items, both to `operations/csm-webhooks/github`
+  with its one secret.
 
 ## Team Schedule public holidays
 

@@ -184,17 +184,20 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   entry is never removed before that store, so a failed store or a dead replica is picked up again when
   the lease ends. A round is stored as placed ("placed, result not recorded") before anyone is rung, so a
   recovery never rings it twice and never drops the rounds after it (`pager_recovery_test.go`).
-- **Stop check** (`GitHubClient` against api.github.com; `SME_GIT_ISSUE_GITHUB_TOKEN`, a read-only token
-  with Issues: read, is the flow's only setting) every `observe.checkEvery` (1 min): closed stops it; so
-  does an assignee plus a comment since the issue was opened by a `User` that is not the issue's author and
-  not a `[bot]`. Comments are read from the issue's creation on GitHub (`created_at`), not from when
-  the calls were scheduled: an issue labelled P0 later may already be taken. Every comment page is read (100 a page, at most 30) until one counts: the person can
-  be behind a page of bots. There is no list of ignored logins: if a service account registered as a normal user
-  starts commenting on these issues, add the rule to the flow file, not an env var. **The issue is
-  filed by the engineering service's identity, so "not the author" excludes that filing identity, not the
-  engineer who pressed the button** (whose GitHub login is unknown here): an engineer's own comment can
-  still stop the calls. A failed check never stops them. Without the token there is no check and every
-  round is called (logged at startup).
+- **Stop check** every `observe.checkEvery` (1 min): closed stops it; so does an assignee plus a
+  Status of "In Progress" on a project board the issue is on (`allOf: [issueAssigned, issueInProgress]`).
+  A failed check never stops the calls. The one source is entity-service (`EntityIssueChecker`, no GitHub
+  token): `GET /sme-git-issues/status` (`paging.EntityClient.SMEGitIssueStatus`, a service credential:
+  this service's client id must be in entity-service's `M2M_CLIENT_IDS`), which entity-service builds
+  from GitHub's webhooks (its migration 0315) and answers `taken` by that rule; `takenBy` is the first
+  assignee. Each SME repository's webhook must send **Issues**, and the GitHub organization
+  needs an **organization** webhook sending **Projects v2 items** to the same `csm-webhooks` endpoint with
+  the same secret (GitHub sends board events to no repository webhook). Without the board events the
+  calls never stop on "In Progress", only on close. An issue it has no delivery for (`found: false`,
+  logged as `errKind=issue_not_recorded`), a 404 from an entity-service without the endpoint, or an
+  unreadable answer is an error: the calls go on. Deploy entity-service first; the other order is safe
+  too, the calls just keep ringing. `SME_GIT_ISSUE_GITHUB_TOKEN` (the old GitHub check by an assignee
+  plus a comment) is no longer read; a deployment that still sets it logs a warning at startup.
 - **Calls**: each round calls every matched lead (their CSM number from `DialNumbers`); `channel: log`
   or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls; the Chat card
   is not built yet. The case gets a work note when calls are scheduled and a summary when they end.
@@ -227,11 +230,10 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
 - **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the
   entity-service that publishes it (`HandleShared` would otherwise skip an unknown type on sre-events,
   so a P0 issue filed in between calls nobody).
-- Tests: one per scenario (`TestScenario_*`, `TestGitHubScenario_*`, `TestCaseGitIssueScenario_*`):
+- Tests: one per scenario (`TestScenario_*`, `TestEntityScenario_*`, `TestCaseGitIssueScenario_*`):
   `internal/smegitissue/pager_test.go`, `pager_scenarios_test.go` and `pager_recovery_test.go` (miniredis;
   stop rules, channels, failures, retries, two replicas, crash and lease recovery),
-  `github_scenarios_test.go` (whose comment counts, `since`, every page, no body in
-  errors), `internal/dispatch/case_github_issue_test.go`, `flows/flows_test.go`,
+  `entity_scenarios_test.go` (the entity-service check), `internal/dispatch/case_github_issue_test.go`, `flows/flows_test.go`,
   `internal/events/case_github_issue_test.go`. A new rule gets its scenario test first.
 
 ### Alert-email phone escalation (`mail.alert.received`)
