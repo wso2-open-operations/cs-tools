@@ -21,6 +21,7 @@ const NONE = {
   canEscalate: false,
   canDownloadAttachment: false,
   canUseOperations: false,
+  canViewIncidents: false,
   canUseTimeCardsAndUpdates: false,
   canViewUpdates: false,
   canWrite: false,
@@ -161,6 +162,7 @@ describe("getPortalAccess", () => {
       hasAnyRole: true,
       canDownloadAttachment: true,
       canUseOperations: true,
+      canViewIncidents: true,
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canWrite: true,
@@ -913,6 +915,7 @@ describe("getPortalAccess", () => {
         ...NONE,
         hasAnyRole: true,
         canUseOperations: true,
+        canViewIncidents: true,
         canUseSecurityCenter: true,
         canViewSecurityReportCases: true,
         canViewSlaTab: true,
@@ -936,6 +939,44 @@ describe("getPortalAccess", () => {
     it("is false while roles are not loaded, so the controls fail closed", () => {
       expect(getPortalAccess(undefined).canUseOperations).toBe(false);
       expect(getPortalAccess(undefined).canUseSecurityCenter).toBe(false);
+    });
+  });
+
+  // The dedicated incident-only role: grants canViewIncidents (not the wider
+  // canUseOperations) and nothing else -- it sees only the Incidents tab, and
+  // never canWrite, so the comment-restriction decision stays entirely the
+  // backend's. Mirrors the backend's AccessConfig.IncidentCommenter.
+  describe("incident_commenter", () => {
+    it("on its own grants exactly canViewIncidents, nothing wider", () => {
+      // Deliberately no canViewPlgOverview: the backend's PermViewPlgOverview
+      // is every PermView holder, and incident_commenter does not hold plain
+      // PermView (view/view_incidents are two distinct permissions there).
+      expect(getPortalAccess(["incident_commenter"])).toEqual({
+        ...NONE,
+        hasAnyRole: true,
+        canViewIncidents: true,
+      });
+    });
+
+    it("does not grant canUseOperations or write access of any kind", () => {
+      expect(getPortalAccess(["incident_commenter"]).canUseOperations).toBe(false);
+      expect(getPortalAccess(["incident_commenter"]).canWrite).toBe(false);
+      expect(getPortalAccess(["incident_commenter"]).canEscalate).toBe(false);
+      expect(getPortalAccess(["incident_commenter"]).canAddWorkNotes).toBe(false);
+    });
+
+    it("matches the role key case-insensitively, like every other role", () => {
+      expect(getPortalAccess(["Incident_Commenter"]).canViewIncidents).toBe(true);
+    });
+
+    it("is false while roles are not loaded, so the controls fail closed", () => {
+      expect(getPortalAccess(undefined).canViewIncidents).toBe(false);
+    });
+
+    it("cs_engineer/admin/security_team already hold canViewIncidents without this role", () => {
+      for (const roles of [["cs_engineer"], ["admin"], ["security_team"]]) {
+        expect(getPortalAccess(roles).canViewIncidents).toBe(true);
+      }
     });
   });
 

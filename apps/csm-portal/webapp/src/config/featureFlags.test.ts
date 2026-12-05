@@ -270,6 +270,33 @@ describe("isFeatureVisible / isFeatureEnabled", () => {
   });
 });
 
+describe("incident_commenter sees only the Incidents tab under Operations", () => {
+  const incidentCommenter = getPortalAccess(["incident_commenter"]);
+  const csEngineer = getPortalAccess(["cs_engineer"]);
+
+  it("the Operations section is visible (canViewIncidents, not canUseOperations)", () => {
+    const sectionIds = visibleNavSections(incidentCommenter).map((s) => s.id);
+    expect(sectionIds).toContain("operations");
+  });
+
+  it("only the Incidents tab is visible among Operations' children", () => {
+    const operations = navNodeById("operations")!;
+    const visibleIds = visibleNavChildren(operations, incidentCommenter).map((c) => c.id);
+    expect(visibleIds).toEqual(["operations.incidents"]);
+  });
+
+  it("cs_engineer still sees every Operations tab, unaffected by the narrower incident_commenter role", () => {
+    const operations = navNodeById("operations")!;
+    const visibleIds = visibleNavChildren(operations, csEngineer).map((c) => c.id);
+    expect(visibleIds).toContain("operations.incidents");
+    expect(visibleIds).toContain("operations.change-requests");
+    expect(visibleIds).toContain("operations.problems");
+    expect(visibleIds).toContain("operations.outages");
+    expect(visibleIds).toContain("operations.service-requests");
+    expect(visibleIds).toContain("operations.runbooks");
+  });
+});
+
 describe("featureState preview overrides", () => {
   const admin = getPortalAccess(["admin"]);
   const csEngineer = getPortalAccess(["cs_engineer"]);
@@ -299,8 +326,9 @@ describe("featureState preview overrides", () => {
   });
 
   it("never bypasses a genuine capability failure, even for an admin with the override on", () => {
-    // operations.incidents requires canUseOperations; a plain viewer lacks it
-    // regardless of what the deployment config or any override says.
+    // operations.incidents requires canViewIncidents (inherited from the
+    // "operations" section); a plain viewer lacks it regardless of what the
+    // deployment config or any override says.
     const viewerAdminish = { ...getPortalAccess(["viewer"]), isAdmin: true };
     expect(featureState("operations.incidents", viewerAdminish, { "operations.incidents": true })).toBe(
       "hidden",
