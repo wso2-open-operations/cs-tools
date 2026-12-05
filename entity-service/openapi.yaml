@@ -36804,16 +36804,13 @@ components:
               type: string
             subscriptionType:
               type: string
-              enum:
-                - development_support
-                - managed_cloud_subscription
-                - evaluation_subscription
-                - subscription
-                - cloud_evaluation_support
-                - internal
-                - platformer_subscription
-                - cloud_support
-                - professional_services
+              nullable: true
+              description: >-
+                The project's type as a snake_case value derived from the
+                project type name (lower-cased, spaces to underscores). Known
+                values include managed_cloud_subscription; a type with no
+                known mapping passes through as its derived string. Null when
+                the project has no project type.
           required: [id, name, key]
         contactType:
           description: >-

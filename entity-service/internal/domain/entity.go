@@ -7323,7 +7323,10 @@ type IncidentProjectRef struct {
 	ID               string           `json:"id"`
 	Name             *string          `json:"name"`
 	Key              string           `json:"key"`
-	SubscriptionType SubscriptionType `json:"subscriptionType"`
+	// SubscriptionType is nil (JSON null) when the project has no project
+	// type recorded (project.project_type_id is nullable), so "no type" is
+	// not collapsed into an empty string.
+	SubscriptionType *SubscriptionType `json:"subscriptionType"`
 }
 
 // IncidentView is the full detail representation returned by GET /incidents/{id}.

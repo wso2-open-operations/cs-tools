@@ -863,7 +863,8 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 	if projID != nil {
 		v.Project = &domain.IncidentProjectRef{ID: *projID, Name: projName, Key: stringOrEmpty(projKey)}
 		if projTypeName != nil {
-			v.Project.SubscriptionType = projectTypeNameToSubscriptionType(*projTypeName)
+			st := projectTypeNameToSubscriptionType(*projTypeName)
+			v.Project.SubscriptionType = &st
 		}
 	}
 	if crID != nil {

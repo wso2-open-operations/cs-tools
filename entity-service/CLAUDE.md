@@ -469,7 +469,7 @@ never surfaced on their own before. `subscriptionType` is the project's `project
 `ProjectView.SubscriptionType` already uses — not re-derived, the one function reused. Nil/zero
 when the incident has no project linked (a valid, pre-existing state, the same as
 `CaseView.ProjectDetails`); `name` is `null` (a `*string`) for a linked project with no name,
-since `project.name` is nullable, unlike `project.key`. Only `GetIncidentByID` (the detail read) populates it today;
+since `project.name` is nullable, unlike `project.key`; `subscriptionType` is likewise `null` (a `*SubscriptionType`) when the project has no project type, and an unrecognized type name passes through as its derived string (the schema is a plain string, not a closed enum). Only `GetIncidentByID` (the detail read) populates it today;
 `SearchIncidents`/`SearchIncidentView` do not carry it yet. Added so a consumer can match an
 incident to its project's `key`/`subscriptionType` without a second lookup — see
 `apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.

@@ -290,8 +290,30 @@ func TestIncidentDetailIntegration_RoundTripsProjectReference(t *testing.T) {
 	if v.Project.Name == nil || *v.Project.Name != "Example Project" {
 		t.Errorf("Project.Name = %v, want \"Example Project\"", v.Project.Name)
 	}
-	if v.Project.SubscriptionType != domain.SubscriptionTypeManagedCloudSubscription {
-		t.Errorf("Project.SubscriptionType = %q, want %q", v.Project.SubscriptionType, domain.SubscriptionTypeManagedCloudSubscription)
+	if v.Project.SubscriptionType == nil || *v.Project.SubscriptionType != domain.SubscriptionTypeManagedCloudSubscription {
+		t.Errorf("Project.SubscriptionType = %v, want %q", v.Project.SubscriptionType, domain.SubscriptionTypeManagedCloudSubscription)
+	}
+
+	// A linked project with no project type serialises subscriptionType as
+	// null, not as an empty string.
+	const untypedProjectID = "48888888-0000-0000-0000-000000000013"
+	const untypedIncidentID = "48888888-0000-0000-0000-000000000014"
+	t.Cleanup(func() {
+		mustExec(t, pool, `DELETE FROM work_item WHERE id = $1`, untypedIncidentID)
+		mustExec(t, pool, `DELETE FROM project WHERE id = $1`, untypedProjectID)
+	})
+	mustExec(t, pool, `INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'PROJ-EXAMPLE-UNTYPED', 'sf-proj-example-untyped', 'Untyped Project')`, untypedProjectID)
+	mustExec(t, pool, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type, project_id)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'INC-PROJ-3', 'untyped project', 'INCIDENT', $2)`, untypedIncidentID, untypedProjectID)
+	mustExec(t, pool, `INSERT INTO incident (id, category, impact, urgency, priority)
+		VALUES ($1, 'NETWORK', 'LOW', 'LOW', 'PLANNING')`, untypedIncidentID)
+	vu, err := repo.GetIncidentByID(ctx, untypedIncidentID)
+	if err != nil {
+		t.Fatalf("GetIncidentByID (untyped): %v", err)
+	}
+	if vu.Project == nil || vu.Project.SubscriptionType != nil {
+		t.Errorf("untyped project = %#v, want a project with nil SubscriptionType", vu.Project)
 	}
 
 	v2, err := repo.GetIncidentByID(ctx, incidentNoProjID)
