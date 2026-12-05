@@ -79,7 +79,10 @@ func TestCatalogue_DecodesShiftsAndTeams(t *testing.T) {
 			t.Errorf("request = %s %s", r.Method, r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{"shifts":[{"code":"CRE_MORNING","label":"Morning 6-9am","family":"CRE",
-			"authoringTimeZone":"Asia/Colombo","sortOrder":10}],"teams":[{"key":"vega","name":"Vega"}],"zones":[]}`))
+			"authoringTimeZone":"Asia/Colombo","sortOrder":10}],"teams":[{"key":"vega","name":"Vega","family":"CRE",
+			"members":[{"userId":"u1","name":"Lia","email":"lia@example.com","isLead":true,"role":"lead"},
+			           {"userId":"u2","name":"Eli","email":"eli@example.com","isLead":false,"role":"engineer"}],
+			"heads":[{"userId":"u3","name":"Hal","email":"hal@example.com","isLead":true,"role":"americas_team_lead"}]}],"zones":[]}`))
 	}))
 	defer srv.Close()
 
@@ -90,5 +93,12 @@ func TestCatalogue_DecodesShiftsAndTeams(t *testing.T) {
 	if len(cat.Shifts) != 1 || cat.Shifts[0].Label != "Morning 6-9am" || cat.Shifts[0].AuthoringTimeZone != "Asia/Colombo" ||
 		len(cat.Teams) != 1 || cat.Teams[0].Name != "Vega" {
 		t.Fatalf("catalogue = %+v", cat)
+	}
+	// The members and heads are what the rota-not-complete emails copy a
+	// team's leads from.
+	team := cat.Teams[0]
+	if len(team.Members) != 2 || team.Members[0].Email != "lia@example.com" || team.Members[0].Role != "lead" ||
+		team.Members[1].Role != "engineer" || len(team.Heads) != 1 || team.Heads[0].Email != "hal@example.com" {
+		t.Fatalf("team = %+v", team)
 	}
 }

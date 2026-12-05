@@ -142,6 +142,20 @@ type Shift struct {
 type Team struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
+	// Members are everyone on the team with their team_member role; the
+	// team's leads are those whose Role is "lead".
+	Members []TeamMember `json:"members"`
+	// Heads are the americas_team_lead holders, who lead the team from above
+	// and are not in Members.
+	Heads []TeamMember `json:"heads,omitempty"`
+}
+
+// TeamMember is one member or head of a team, as the catalogue lists them.
+type TeamMember struct {
+	UserID string `json:"userId"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	Role   string `json:"role"`
 }
 
 // Catalogue is the part of GET /team-schedule/catalogue a reminder needs.

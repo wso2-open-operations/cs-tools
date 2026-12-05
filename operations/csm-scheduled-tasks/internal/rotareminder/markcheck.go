@@ -27,7 +27,9 @@ import (
 
 // WeekdayMarkCheck returns the handler that warns the rota admins, the evening
 // before the weekday reminders go out, about a weekday rotation that has
-// fewer people marked than it needs (cfg.WeekdayRequired: "CRE_EVENING" -> 7).
+// fewer people marked than it needs (cfg.WeekdayRequired: "CRE_EVENING" -> 7),
+// copied to the leads of the teams that take it and have nobody on it
+// (teamsNotMarked).
 //
 // It runs at 17:00 IST the day before rota_weekday_reminder, and checks the
 // day that reminder will announce: the next working day after tomorrow
@@ -95,6 +97,9 @@ func WeekdayMarkCheck(rota RotaReader, store ReminderStore, email EmailSender, c
 			slog.InfoContext(ctx, "rota mark check: every weekday rotation is fully marked; nothing sent", "day", date)
 			return nil
 		}
+		// The leads of the teams that take a short rotation and have nobody
+		// on it are copied (teamsNotMarked).
+		leads := teamsNotMarked(ctx, rota, cfg, cat, rostered, gaps, day)
 		slog.InfoContext(ctx, "rota mark check: weekday rotations are not fully marked; telling the rota admins",
 			"day", date, "gaps", gapList(cfg, gaps))
 
@@ -113,7 +118,7 @@ func WeekdayMarkCheck(rota RotaReader, store ReminderStore, email EmailSender, c
 				admins = append(admins, teamschedule.RotaAdmin{Email: a})
 			}
 		}
-		msg, ok := buildMarkCheckEmail(cfg, admins, reminderDay, day, gaps)
+		msg, ok := buildMarkCheckEmail(cfg, admins, reminderDay, day, gaps, leads)
 		if !ok {
 			slog.WarnContext(ctx, "rota mark check: the weekday rota is not fully marked and there is nobody to tell", "family", cfg.Family, "day", date)
 			return nil
