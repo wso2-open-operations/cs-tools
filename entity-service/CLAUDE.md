@@ -137,9 +137,11 @@ Two choices to keep:
   (lead from `sme_git_issue_lead`), active internal users only (`smeGitIssueActiveInternal`), and so
   do `UserInTeam`, the lead lookups (`LeadsTeam`, `LeadTeamsFor`, `LeadFamiliesFor`) and the Rota
   Manager checks (`RotaMarkerTeamsFor`, `ListRotaMarkers`). Removing a member also removes
-  their upcoming turns on the team (`DeleteMember`, one transaction), and every turn write holds the
-  member row (`lockSMEGitIssueMember`, `FOR KEY SHARE`, 409 `sme_team_not_member`) so the two
-  serialize. The ordinary `team_member` writes refuse these teams (409 `sme_git_issue_team`), and a
+  their upcoming turns on the team (`DeleteMember`, one transaction), and a turn write that puts
+  someone on the team holds that member's row (`lockSMEGitIssueMember`, `FOR KEY SHARE`, 409
+  `sme_team_not_member`) so it and a removal serialize: a new turn (`CreateAssignment`), a turn given
+  to another person (`UpdateAssignment`'s swap) and a range apply. An edit that keeps the same person
+  and a window clear put nobody new on the team and take no lock. The ordinary `team_member` writes refuse these teams (409 `sme_git_issue_team`), and a
   new team whose `sme-<key>` type is taken is a 409 (one rota per type, so it would share one), and the worklog report's
   rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
   transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
@@ -149,7 +151,8 @@ Two choices to keep:
   and orders the rest, and refuses anything else with a 400.
 - **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
   by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
-  one of these teams must not appear in any of them. A lead must be a member, and the database holds
+  one of these teams must not appear in any of them through `team_member`. Their own team's SME
+  roster (0321, above) is the one rota they do appear on, read from `sme_git_issue_member`. A lead must be a member, and the database holds
   it: `sme_git_issue_lead (team_id, user_id)` references the member row (0313), so a racing lead
   write and member delete can't both commit (the delete answers "is a lead", the lead write "not a
   member"). Re-pointing a team's repository is refused (409 `sme_team_scoped_leads`) while a lead is
@@ -201,10 +204,16 @@ Two choices to keep:
   brings it back. Only the board field named "Status" counts (recorder and `Status()`,
   ignoring case and leading or trailing spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
   the issue, and another field with an "In Progress" option does not. Another field's
-  edit is passed as `RenameOnly` and only renames what is stored for that field id
-  (GitHub sends no rename event, so a renamed Status field stops counting at its next
-  edit). A draft item's Status edits are held under `draft:<item>` and move to the
-  issue on `converted`.
+  edit is passed as `RenameOnly` and only records that field's name (GitHub sends no
+  rename event, so a renamed Status field stops counting at its next edit). A field's
+  name is kept per field (`sme_git_issue_board_field`, 0324), ordered by `updated_at`
+  like a value: a delayed older delivery never renames it back, a Status edit made
+  before a rename never brings the old name back, and two at one second stay Status
+  only if both say Status, whichever arrives first. `Status()` reads that name (the
+  value's own copy only for rows from before 0324). A draft item's Status edits are
+  held under `draft:<item>` and move to the issue on `converted`; the conversion is
+  remembered for 3 days (`sme_git_issue_board_conversion`, 0324), so a draft edit
+  delivered after it goes to the issue instead of being held for nobody.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`

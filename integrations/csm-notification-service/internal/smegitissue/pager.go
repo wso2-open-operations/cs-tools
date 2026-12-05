@@ -255,6 +255,25 @@ func leadsFor(product string, leads []lead, products [][]string) []lead {
 	return all
 }
 
+// teamLeads is the event's team (the one owning its repository) and that
+// team's leads for the event's product (leadsFor); found is false when no
+// team owns the repository.
+func teamLeads(saved savedAlerts, ev events.CaseGitHubIssueOpenedPayload) (name, key string, leads []lead, found bool) {
+	for _, t := range saved.Teams {
+		if !strings.EqualFold(t.Repository, ev.Repository) {
+			continue
+		}
+		var all []lead
+		var prods [][]string
+		for _, x := range t.Leads {
+			all = append(all, lead{Name: x.Name, Email: strings.ToLower(strings.TrimSpace(x.Email))})
+			prods = append(prods, x.Products)
+		}
+		name, key, leads, found = t.Name, strings.ToLower(strings.TrimSpace(t.Key)), leadsFor(ev.ProductName, all, prods), true
+	}
+	return name, key, leads, found
+}
+
 // HandleOpened starts the calls for a P0 issue. An error is retried (the
 // record redelivered); a reason not to call is logged and acknowledged.
 func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpenedPayload) error {
@@ -279,9 +298,10 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	// to a priority that is on is scheduled then. The switch only decides
 	// whether calls start: a schedule already running for the issue (its
 	// priority switched off since) still adopts the case, so the case gets
-	// its notes.
+	// its notes, and its product's leads as with the priority on.
 	if !priorityOn(saved.Settings.Priorities, ev.Priority) {
-		if adopted, err := p.adoptIntoRunning(ctx, ev); adopted || err != nil {
+		_, _, leads, _ := teamLeads(saved, ev)
+		if adopted, err := p.adoptIntoRunning(ctx, ev, leads); adopted || err != nil {
 			return err
 		}
 		slog.InfoContext(ctx, "sme git issue: calls for this priority are switched off; recorded only", append(logAttrs, "priority", issuePriority(ev.Priority))...)
@@ -306,25 +326,13 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	for _, t := range sched.CallTimes() {
 		l.Times = append(l.Times, int64(t/time.Second))
 	}
-	found := false
-	for _, t := range saved.Teams {
-		if !strings.EqualFold(t.Repository, ev.Repository) {
-			continue
-		}
-		found, l.Team, l.TeamKey = true, t.Name, strings.ToLower(strings.TrimSpace(t.Key))
-		var all []lead
-		var prods [][]string
-		for _, x := range t.Leads {
-			all = append(all, lead{Name: x.Name, Email: strings.ToLower(strings.TrimSpace(x.Email))})
-			prods = append(prods, x.Products)
-		}
-		l.Leads = leadsFor(ev.ProductName, all, prods)
-	}
+	var found bool
+	l.Team, l.TeamKey, l.Leads, found = teamLeads(saved, ev)
 	if !found {
 		// Calls already scheduled for this issue (from its GitHub event) go
 		// on: the case is adopted, not told nobody is called. A team with no
 		// lead is still scheduled: its roster may have someone on.
-		if adopted, err := p.adoptIntoRunning(ctx, ev); adopted || err != nil {
+		if adopted, err := p.adoptIntoRunning(ctx, ev, nil); adopted || err != nil {
 			return err
 		}
 		// Nobody to call: the note is written once per issue and case.
@@ -364,9 +372,9 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 }
 
 // adoptIntoRunning adopts the event's case into the schedule already stored
-// for its issue; adopted is false when the event has no case or the issue
-// has no schedule.
-func (p *Pager) adoptIntoRunning(ctx context.Context, ev events.CaseGitHubIssueOpenedPayload) (bool, error) {
+// for its issue, with leads as the case's product leads (adoptCase); adopted
+// is false when the event has no case or the issue has no schedule.
+func (p *Pager) adoptIntoRunning(ctx context.Context, ev events.CaseGitHubIssueOpenedPayload, leads []lead) (bool, error) {
 	if ev.CaseID == "" {
 		return false, nil
 	}
@@ -378,7 +386,7 @@ func (p *Pager) adoptIntoRunning(ctx context.Context, ev events.CaseGitHubIssueO
 	if n == 0 {
 		return false, nil
 	}
-	return true, p.adoptCase(ctx, id, ev, nil)
+	return true, p.adoptCase(ctx, id, ev, leads)
 }
 
 // spokenPriority is the priority as the call says it: "P two" for P2.

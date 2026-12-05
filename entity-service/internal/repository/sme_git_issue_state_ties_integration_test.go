@@ -15,8 +15,9 @@
 // under the License.
 
 // The board state's edge cases against a live PostgreSQL: equal-time edits
-// in either order, a renamed Status field, held events past their lifetime,
-// and a draft item converted to an issue. Every rule fails toward the calls
+// in either order, a renamed Status field (and deliveries older than the
+// rename), held events past their lifetime, and a draft item converted to an
+// issue, before or after its own late edits. Every rule fails toward the calls
 // going on. Skipped unless ENTITY_TEST_DATABASE_URL is set.
 
 package repository
@@ -40,6 +41,8 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 	cleanup := func() {
 		mustExec(t, pool, `DELETE FROM sme_git_issue_board_pending WHERE issue_node_id LIKE $1 || '%' OR item_node_id LIKE 'PVTI_tie%'`, tieNode)
 		mustExec(t, pool, `DELETE FROM sme_git_issue_board_item WHERE issue_node_id LIKE $1 || '%'`, tieNode)
+		mustExec(t, pool, `DELETE FROM sme_git_issue_board_field WHERE field_node_id LIKE 'PVTSSF_tie%'`)
+		mustExec(t, pool, `DELETE FROM sme_git_issue_board_conversion WHERE item_node_id LIKE 'PVTI_tie%'`)
 		mustExec(t, pool, `DELETE FROM sme_git_issue_state WHERE repository = $1`, tieRepo)
 		mustExec(t, pool, `DELETE FROM sme_git_issue_team WHERE team_id = $1`, tieTeamID)
 		mustExec(t, pool, `DELETE FROM team WHERE id = $1`, tieTeamID)
@@ -64,9 +67,16 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 			t.Fatalf("record #%d: %v", n, err)
 		}
 	}
+	// Each issue gets its own Status field: a field's name is the field's,
+	// shared by every item on it, so one test's rename would reach the rest.
 	field := func(n int, name, value string, at time.Time) SMEGitIssueBoardObservation {
 		return SMEGitIssueBoardObservation{ItemNodeID: item(n), IssueNodeID: node(n), ProjectNodeID: "PVT_board",
-			UpdatedAt: at, Field: &SMEGitIssueBoardFieldChange{FieldNodeID: "PVTSSF_status", FieldName: name, Value: value}}
+			UpdatedAt: at, Field: &SMEGitIssueBoardFieldChange{FieldNodeID: fmt.Sprintf("PVTSSF_tie_status%d", n), FieldName: name, Value: value}}
+	}
+	renamed := func(n int, name string, at time.Time) SMEGitIssueBoardObservation {
+		b := field(n, name, "Something", at)
+		b.Field.RenameOnly = true
+		return b
 	}
 	status := func(n int, value string, at time.Time) SMEGitIssueBoardObservation {
 		return field(n, "Status", value, at)
@@ -147,9 +157,7 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 		if !taken(6) {
 			t.Fatal("not taken before the rename")
 		}
-		renamed := field(6, "Stage", "In Progress", t0.Add(time.Second))
-		renamed.Field.RenameOnly = true
-		board(renamed)
+		board(renamed(6, "Stage", t0.Add(time.Second)))
 		if taken(6) {
 			t.Fatal("a field no longer named Status still takes the issue")
 		}
@@ -158,7 +166,7 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 	t.Run("an edit to a field never stored as Status writes nothing", func(t *testing.T) {
 		assigned(7)
 		other := field(7, "Priority", "In Progress", t0)
-		other.Field.FieldNodeID = "PVTSSF_priority"
+		other.Field.FieldNodeID = "PVTSSF_tie_priority"
 		other.Field.RenameOnly = true
 		board(other)
 		var n int
@@ -203,6 +211,79 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 		assigned(10)
 		if !taken(10) {
 			t.Fatal("the draft's In Progress was lost when the issue arrived after the conversion")
+		}
+	})
+
+	t.Run("a delayed name older than the stored Status does not rename it", func(t *testing.T) {
+		assigned(11)
+		board(status(11, "In Progress", t0.Add(2*time.Second)))
+		board(renamed(11, "Stage", t0.Add(time.Second)))
+		if !taken(11) {
+			t.Fatal("an older field name renamed a newer Status")
+		}
+	})
+
+	t.Run("a delayed name older than a held Status does not rename it", func(t *testing.T) {
+		board(status(12, "In Progress", t0.Add(2*time.Second))) // issue #12 not recorded yet: held
+		board(renamed(12, "Stage", t0.Add(time.Second)))
+		assigned(12)
+		if !taken(12) {
+			t.Fatal("an older field name renamed a held, newer Status")
+		}
+	})
+
+	t.Run("a Status edit older than a rename does not bring the name back", func(t *testing.T) {
+		assigned(13)
+		board(status(13, "Todo", t0))
+		board(renamed(13, "Stage", t0.Add(3*time.Second)))
+		board(status(13, "In Progress", t0.Add(2*time.Second))) // delayed
+		if taken(13) {
+			t.Fatal("a Status edit made before the rename restored the Status name")
+		}
+		board(status(13, "In Progress", t0.Add(4*time.Second))) // renamed back, later
+		if !taken(13) {
+			t.Fatal("a Status edit newer than the rename did not count")
+		}
+	})
+
+	t.Run("a rename and a Status edit at one second never read as In Progress, in either order", func(t *testing.T) {
+		assigned(14)
+		board(renamed(14, "Stage", t0)) // nothing stored for the field yet
+		board(status(14, "In Progress", t0))
+		if taken(14) {
+			t.Fatal("rename then Status at one second: taken")
+		}
+		assigned(15)
+		board(status(15, "In Progress", t0))
+		board(renamed(15, "Stage", t0))
+		if taken(15) {
+			t.Fatal("Status then rename at one second: taken")
+		}
+	})
+
+	t.Run("a draft edit that arrives after its conversion goes to the issue", func(t *testing.T) {
+		assigned(16)
+		conv := placed(16, false, t0.Add(2*time.Second))
+		conv.Converted = true
+		board(conv)
+		late := status(16, "In Progress", t0.Add(time.Second))
+		late.IssueNodeID, late.Draft = "", true
+		board(late)
+		if !taken(16) {
+			t.Fatal("a draft edit delivered after the conversion was lost")
+		}
+	})
+
+	t.Run("a late draft edit is held for a converted issue not yet recorded", func(t *testing.T) {
+		conv := placed(17, false, t0.Add(2*time.Second))
+		conv.Converted = true
+		board(conv)
+		late := status(17, "In Progress", t0.Add(time.Second))
+		late.IssueNodeID, late.Draft = "", true
+		board(late)
+		assigned(17)
+		if !taken(17) {
+			t.Fatal("a late draft edit was not applied when its converted issue arrived")
 		}
 	})
 }

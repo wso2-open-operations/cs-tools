@@ -165,3 +165,12 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A value a later webhook can no longer see (a field renamed, a draft converted to an issue) is carried
       over by the event that changes it: GitHub sends no rename event, and a draft's Status was lost when it
       became an issue, so the SME calls missed the In Progress stop.
+- [ ] Anything a webhook carries over to stored rows (a field's name, a draft's conversion) is ordered like
+      the values it touches, not applied as it arrives: an unordered rename let a delayed older delivery rename
+      Status back, and an older Status edit restore a renamed field, so the SME calls missed or wrongly hit
+      the stop (0324).
+- [ ] An event held under a temporary key (a draft's `draft:<item>`) can still arrive after that key is
+      retired: the retiring event leaves the forwarding (draft to issue), or a late draft edit is held for
+      nobody (0324).
+- [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
+      (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.

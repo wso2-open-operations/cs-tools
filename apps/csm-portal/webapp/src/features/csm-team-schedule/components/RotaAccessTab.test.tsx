@@ -53,8 +53,20 @@ vi.mock("./RotaReminderSettings", () => ({ default: () => <div>reminder settings
 // The holiday editor has its own tests and reads its own canEdit.
 vi.mock("./PublicHolidaysEditor", () => ({ default: () => null }));
 // The SME Git issue teams section has its own tests; here only whether it is shown.
-const smeGit: { data?: { teams: { key: string; name: string }[]; canEdit: boolean } } = {};
-vi.mock("../api/useSmeGitIssueAlerts", () => ({ useGetSmeGitIssueAlerts: () => ({ data: smeGit.data }) }));
+const smeGit: {
+  data?: { teams: { key: string; name: string }[]; canEdit: boolean };
+  isLoading?: boolean;
+  isError?: boolean;
+  refetch?: () => void;
+} = {};
+vi.mock("../api/useSmeGitIssueAlerts", () => ({
+  useGetSmeGitIssueAlerts: () => ({
+    data: smeGit.data,
+    isLoading: smeGit.isLoading ?? false,
+    isError: smeGit.isError ?? false,
+    refetch: smeGit.refetch ?? (() => undefined),
+  }),
+}));
 vi.mock("./SmeTeamsView", () => ({
   default: ({ teams, canEdit }: { teams: { name: string }[]; canEdit: boolean }) => (
     <div>
@@ -106,6 +118,9 @@ beforeEach(() => {
   turnsRead.isError = false;
   found.data = [];
   smeGit.data = undefined;
+  smeGit.isLoading = false;
+  smeGit.isError = false;
+  smeGit.refetch = undefined;
   access.data = {
     canManage: { rotaAdmins: true, markerFamilies: ["CRE", "SRE", "SME"], memberFamilies: ["CRE", "SRE", "SME"] },
     rotaAdmins: [{ family: "SRE", userId: BEN, name: "Ben", email: "ben@example.test", ...granted }],
@@ -543,5 +558,30 @@ describe("RotaAccessTab: the SME Git issue teams", () => {
     fireEvent.click(screen.getByRole("tab", { name: "SME" }));
     expect(screen.queryByRole("list", { name: /SME heads members/i })).toBeNull();
     expect(screen.queryByRole("list", { name: "Integration members" })).toBeNull();
+  });
+
+  it("says the SME teams are loading, not that the group has no teams", () => {
+    smeGit.isLoading = true;
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    const members = screen.getByRole("region", { name: "Team members" });
+    expect(within(members).getByRole("status")).toHaveTextContent("Loading SME teams…");
+    expect(within(members).queryByText("No teams in this group.")).toBeNull();
+    expect(within(members).queryByRole("list", { name: /SME heads members/i })).toBeNull();
+  });
+
+  it("says the SME teams could not be loaded, with a retry, not that the group has no teams", () => {
+    const refetch = vi.fn();
+    smeGit.isError = true;
+    smeGit.refetch = refetch;
+    render(<RotaAccessTab teams={[...TEAMS, gitTeam, smeTeam]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "SME" }));
+    const members = screen.getByRole("region", { name: "Team members" });
+    expect(within(members).getByRole("alert")).toHaveTextContent("The SME teams could not be loaded.");
+    expect(within(members).queryByText("No teams in this group.")).toBeNull();
+    // Nothing that writes team_member is offered while the Product SME teams are unknown.
+    expect(within(members).queryByRole("list", { name: /SME heads members/i })).toBeNull();
+    fireEvent.click(within(members).getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
   });
 });

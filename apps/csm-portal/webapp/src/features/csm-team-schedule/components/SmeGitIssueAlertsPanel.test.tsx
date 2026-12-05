@@ -406,6 +406,29 @@ describe("SmeGitIssueAlertsPanel layout", () => {
     expect(screen.getByText("Off: no Git issue calls anyone.")).toBeInTheDocument();
   });
 
+  it("says nobody is called when the calls are on but set to Log only", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(screen.getByRole("radio", { name: "Log only (calls nobody)" }));
+    expect(screen.queryByText("On: Git issues call the team's SME roster.")).not.toBeInTheDocument();
+    expect(screen.getByText("On, Log only: nobody is called. Each round is only recorded on the case.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
+    expect(screen.getByText("Off: no Git issue calls anyone.")).toBeInTheDocument();
+  });
+
+  it("names the on/off and channel choices and the priority switches for assistive technology", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    const onOff = screen.getByRole("radiogroup", { name: "Calls for Git issues" });
+    expect(within(onOff).getByRole("radio", { name: "On" })).toBeChecked();
+    expect(within(onOff).getByRole("radio", { name: "Off" })).not.toBeChecked();
+    expect(onOff).toHaveAccessibleDescription("On: Git issues call the team's SME roster.");
+    const channel = screen.getByRole("radiogroup", { name: "How people are told" });
+    expect(within(channel).getByRole("radio", { name: "Call" })).toBeInTheDocument();
+    const also = screen.getByRole("group", { name: "Also call for" });
+    for (const p of ["P1", "P2", "P3"]) {
+      expect(within(also).getByRole("checkbox", { name: new RegExp(`^${p} `) })).toBeInTheDocument();
+    }
+  });
+
   it("folds the fixed rules into a closed 'How the calls work' disclosure", () => {
     const { container } = render(<SmeGitIssueAlertsPanel />);
     const d = container.querySelector("details")!;

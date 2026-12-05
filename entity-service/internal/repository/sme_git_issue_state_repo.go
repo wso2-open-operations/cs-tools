@@ -72,9 +72,8 @@ type SMEGitIssueBoardFieldChange struct {
 	FieldName   string
 	Value       string
 	// RenameOnly is set for an edit to a field not named Status: it only
-	// carries the field's current name onto the values already stored or
-	// held for that field (a renamed Status field stops counting), and
-	// stores nothing new.
+	// records the field's name as of the delivery (a renamed Status field
+	// stops counting), and stores no value.
 	RenameOnly bool
 }
 
@@ -98,7 +97,7 @@ func smeGitIssueDraftKey(itemNodeID string) string { return "draft:" + itemNodeI
 
 // SMEGitIssueStateRepository keeps what GitHub's webhooks told us about the
 // issues in SME teams' repositories and their project board items
-// (migrations 0315, 0322).
+// (migrations 0315, 0322, 0324).
 type SMEGitIssueStateRepository interface {
 	// Record stores the observation when an SME team owns the repository;
 	// owned is false, and nothing is written, when none does. A newer
@@ -116,10 +115,12 @@ type SMEGitIssueStateRepository interface {
 	// applied. Removal and each field's value are replaced by a newer
 	// UpdatedAt; an equal one cannot be ordered, so the item stays removed if
 	// either says removed, and a value stays only if both agree (else it is
-	// cleared): a tie never stops the calls. A draft's events are held under
-	// the item and move to the issue when it is converted. A RenameOnly field
-	// change renames the field's stored and held values and writes nothing
-	// else.
+	// cleared): a tie never stops the calls. A field's name is the field's,
+	// not a value's: every delivery that names it (a RenameOnly one too) is
+	// ordered by its UpdatedAt in the same way, and at one second it stays
+	// Status only when both say Status. A draft's events are held under the
+	// item and move to the issue when it is converted; one delivered after
+	// the conversion goes to the issue.
 	RecordBoard(ctx context.Context, b SMEGitIssueBoardObservation) (known bool, err error)
 	// Status reads one issue; Found is false when the webhook never told us
 	// about it.
@@ -267,16 +268,26 @@ func (r *smeGitIssueStateRepository) RecordBoard(ctx context.Context, b SMEGitIs
 	known := false
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		if f := b.Field; f != nil && f.RenameOnly {
-			return renameBoardField(ctx, tx, f)
+			return recordFieldName(ctx, tx, f, b.UpdatedAt)
 		}
 		if b.Draft {
-			// A draft has no issue yet; hold its event under the item.
+			// A draft has no issue yet; hold its event under the item, unless
+			// the item was converted already (GitHub does not deliver in
+			// order): then it goes to the issue. The draft key is locked
+			// first, as the conversion locks it, so the two never cross.
 			key := smeGitIssueDraftKey(b.ItemNodeID)
 			if err := lockIssueNode(ctx, tx, key); err != nil {
 				return err
 			}
-			b.IssueNodeID = key
-			return holdBoard(ctx, tx, b)
+			issue, err := convertedIssue(ctx, tx, b.ItemNodeID)
+			if err != nil {
+				return err
+			}
+			if issue == "" {
+				b.IssueNodeID = key
+				return holdBoard(ctx, tx, b)
+			}
+			b.IssueNodeID, b.Draft = issue, false
 		}
 		if b.Converted {
 			// Lock the draft's key first, as a draft event does, so a draft
@@ -292,6 +303,9 @@ func (r *smeGitIssueStateRepository) RecordBoard(ctx context.Context, b SMEGitIs
 			if _, err := tx.Exec(ctx,
 				`UPDATE sme_git_issue_board_pending SET issue_node_id = $2 WHERE issue_node_id = $1`,
 				smeGitIssueDraftKey(b.ItemNodeID), b.IssueNodeID); err != nil {
+				return err
+			}
+			if err := rememberConversion(ctx, tx, b.ItemNodeID, b.IssueNodeID); err != nil {
 				return err
 			}
 		}
@@ -314,19 +328,59 @@ func (r *smeGitIssueStateRepository) RecordBoard(ctx context.Context, b SMEGitIs
 	return known, err
 }
 
-// renameBoardField carries a field's current name onto every value stored or
-// held for it. GitHub sends no event when a field is renamed, only the new
-// name on the field's next edit, so a Status field renamed to something else
-// stops counting from then on; an edit to another field writes nothing.
-func renameBoardField(ctx context.Context, tx pgx.Tx, f *SMEGitIssueBoardFieldChange) error {
+// recordFieldName records a field's name as one delivery showed it. GitHub
+// sends no event when a field is renamed, only the current name on the
+// field's next edit, so a Status field renamed to something else stops
+// counting from then on. Ordered by the delivery's updated_at, so a delayed
+// older delivery never renames the field back, and a Status edit made before
+// a rename never brings the old name back. Two at one second cannot be
+// ordered: the name stays Status only when both say Status, so a tie never
+// stops the calls, whichever arrives first (a field with nothing stored yet
+// keeps its name too). One with no updated_at names a field never seen, and
+// replaces nothing.
+func recordFieldName(ctx context.Context, tx pgx.Tx, f *SMEGitIssueBoardFieldChange, at time.Time) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO sme_git_issue_board_field AS s (field_node_id, field_name, name_updated_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (field_node_id) DO UPDATE SET
+			field_name      = CASE
+			                    WHEN s.name_updated_at IS NULL OR EXCLUDED.name_updated_at > s.name_updated_at
+			                      OR lower(btrim(s.field_name)) = $4 THEN EXCLUDED.field_name
+			                    ELSE s.field_name END,
+			name_updated_at = EXCLUDED.name_updated_at,
+			updated_on      = NOW()
+		WHERE EXCLUDED.name_updated_at IS NOT NULL
+		  AND (s.name_updated_at IS NULL OR EXCLUDED.name_updated_at >= s.name_updated_at)`,
+		f.FieldNodeID, f.FieldName, orderedAt(at), smeGitIssueStatusField)
+	return err
+}
+
+// convertedIssue is the issue a draft item became, or "" when it has not been
+// converted (within GitHub's redelivery window).
+func convertedIssue(ctx context.Context, tx pgx.Tx, itemNodeID string) (string, error) {
+	var issue string
+	err := tx.QueryRow(ctx, `
+		SELECT issue_node_id FROM sme_git_issue_board_conversion
+		 WHERE item_node_id = $1 AND created_on >= NOW() - $2::interval`,
+		itemNodeID, smeGitIssueBoardPendingTTL).Scan(&issue)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return issue, err
+}
+
+// rememberConversion keeps which issue a draft item became, so the draft's
+// edits delivered later go to the issue, and deletes conversions past
+// GitHub's redelivery window.
+func rememberConversion(ctx context.Context, tx pgx.Tx, itemNodeID, issueNodeID string) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE sme_git_issue_board_value SET field_name = $2, updated_on = NOW()
-		 WHERE field_node_id = $1 AND field_name IS DISTINCT FROM $2`, f.FieldNodeID, f.FieldName); err != nil {
+		INSERT INTO sme_git_issue_board_conversion (item_node_id, issue_node_id) VALUES ($1, $2)
+		ON CONFLICT (item_node_id) DO UPDATE SET issue_node_id = EXCLUDED.issue_node_id, created_on = NOW()`,
+		itemNodeID, issueNodeID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `
-		UPDATE sme_git_issue_board_pending SET field_name = $2
-		 WHERE field_node_id = $1 AND field_name IS DISTINCT FROM $2`, f.FieldNodeID, f.FieldName)
+	_, err := tx.Exec(ctx,
+		`DELETE FROM sme_git_issue_board_conversion WHERE created_on < NOW() - $1::interval`, smeGitIssueBoardPendingTTL)
 	return err
 }
 
@@ -384,7 +438,11 @@ func applyBoard(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) e
 	if f == nil {
 		return nil
 	}
-	// A newer edit replaces the value. Two at one second cannot be ordered:
+	if err := recordFieldName(ctx, tx, f, b.UpdatedAt); err != nil {
+		return err
+	}
+	// A newer edit replaces the value; the name that counts is the field's
+	// own (recordFieldName), this copy only reads when that has none. Two at one second cannot be ordered:
 	// the value stays only when both agree, else it is cleared, and the name
 	// stays Status only when both say Status, so a tie never stops the calls.
 	_, err := tx.Exec(ctx, `
@@ -409,7 +467,9 @@ func applyBoard(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) e
 
 // Status implements SMEGitIssueStateRepository. The issue is In Progress when
 // an item of it still on its board has its Status field set to "In Progress",
-// and taken when it is also assigned; TakenBy is its first assignee.
+// and taken when it is also assigned; TakenBy is its first assignee. A field
+// is Status by its recorded name (sme_git_issue_board_field), else by the name
+// stored with the value (rows from before 0324).
 func (r *smeGitIssueStateRepository) Status(ctx context.Context, repository string, number int) (domain.SMEGitIssueStatus, error) {
 	var (
 		st        domain.SMEGitIssueStatus
@@ -420,8 +480,9 @@ func (r *smeGitIssueStateRepository) Status(ctx context.Context, repository stri
 		SELECT s.state, s.assignees, s.updated_on,
 		       EXISTS (SELECT 1 FROM sme_git_issue_board_item i
 		                 JOIN sme_git_issue_board_value v ON v.item_node_id = i.item_node_id
+		                 LEFT JOIN sme_git_issue_board_field f ON f.field_node_id = v.field_node_id
 		                WHERE i.issue_node_id = s.node_id AND NOT i.removed
-		                  AND lower(btrim(v.field_name)) = $4
+		                  AND lower(btrim(COALESCE(f.field_name, v.field_name))) = $4
 		                  AND lower(btrim(v.value)) = $3)
 		  FROM sme_git_issue_state s
 		 WHERE s.repository = lower($1) AND s.issue_number = $2`,

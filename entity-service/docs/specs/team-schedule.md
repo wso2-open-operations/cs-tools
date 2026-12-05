@@ -701,7 +701,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   interval apart) and falls back to the team's leads when nobody is rostered or
   nobody holds L3. It calls only people the catalogue lists as the team's
   members: a turn kept past a removal, or held by someone who left or became
-  external, calls nobody, and the leads are called instead.
+  external, is left out of selection as if the level were empty. So an empty
+  L1 or L2 is skipped as usual; the leads are called only under the fallback
+  rules above (nobody rostered, nobody holding L3, or the roster unreadable).
 - **Team by repository.** `sme_git_issue_team` maps each team to the one
   repository it owns (`owner/repo`, unique ignoring case); its products are the
   `product_repo_mapping` rows filed in that repository.
@@ -801,13 +803,18 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   mark it removed, restored / created / converted put it back) and the
   **Status** field's option name in `sme_git_issue_board_value` (the field
   named "Status", ignoring case and leading or trailing spaces, so `Sta tus`
-  is another field; another field's edit stores nothing new but carries its
-  name onto what is stored for that field id, so a Status field renamed away
-  stops counting at its next edit; an edit with no field name is logged at
-  WARN, ids only). A **draft** item's Status edits are held under the item
-  (`draft:<item id>`) and move to the issue when the draft is `converted`, so
-  a draft set In Progress keeps it as an issue; they expire like other held
-  rows. A board
+  is another field; another field's edit stores no value, only that field's
+  name, so a Status field renamed away stops counting at its next edit; an
+  edit with no field name is logged at WARN, ids only). A field's name is kept
+  per field in `sme_git_issue_board_field` (0324), ordered by `updated_at`: an
+  older delivery never renames it back, a Status edit older than a rename never
+  restores the name, and at one second it stays Status only when both say
+  Status, in either arrival order. A **draft** item's Status edits are held
+  under the item (`draft:<item id>`) and move to the issue when the draft is
+  `converted`, so a draft set In Progress keeps it as an issue; they expire
+  like other held rows. The conversion is kept for 3 days in
+  `sme_git_issue_board_conversion` (0324), so a draft edit delivered after the
+  conversion goes to the issue. A board
   item names its issue by node id. An event for an issue not yet in
   `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and
   applied, in arrival order, when the issue's first delivery is recorded

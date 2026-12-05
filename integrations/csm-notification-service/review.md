@@ -152,6 +152,8 @@ review catches it too.
       miniredis and the local stack accepted them.
 - [ ] A switch that stops new work (a priority switched off, a flow disabled) returns only after the
       work already running has been handed what it needs: a case event for a running P2 schedule whose
-      priority was switched off returned early and the case never got its notes.
+      priority was switched off returned early and the case never got its notes. Everything it is handed
+      matches the ordinary path: the same adoption without the case's product leads kept calling the
+      all-products lead.
 - [ ] Spoken or written text that names a value of the event (a priority, a level) is built from it, not
       fixed: every P1-P3 call said "A P zero GitHub issue".

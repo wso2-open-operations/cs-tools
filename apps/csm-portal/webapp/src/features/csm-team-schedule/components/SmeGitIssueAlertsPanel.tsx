@@ -203,9 +203,14 @@ function SmeSettings({
         <p className="cp-from">Only an SME rota admin, the CS head or a portal admin can change these.</p>
       ) : null}
       <div className="sme-row">
-        <div className="sme-k">Calls for Git issues</div>
+        <div className="sme-k" id={`${base}-en-h`}>Calls for Git issues</div>
         <div>
-          <div className="sme-radios">
+          <div
+            className="sme-radios"
+            role="radiogroup"
+            aria-labelledby={`${base}-en-h`}
+            aria-describedby={`${base}-en-note`}
+          >
           <label>
             <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={draft.enabled} onChange={() => change({ enabled: true })} /> On
           </label>
@@ -213,8 +218,13 @@ function SmeSettings({
             <input type="radio" name={`${base}-en`} disabled={!canEdit || saving} checked={!draft.enabled} onChange={() => change({ enabled: false })} /> Off
           </label>
           </div>
-          <div className="cp-note">
-            {draft.enabled ? "On: Git issues call the team's SME roster." : "Off: no Git issue calls anyone."}
+          {/* Log only places no call, so "On" alone must not say the roster is called. */}
+          <div className="cp-note" id={`${base}-en-note`} aria-live="polite">
+            {!draft.enabled
+              ? "Off: no Git issue calls anyone."
+              : draft.channel === "log"
+                ? "On, Log only: nobody is called. Each round is only recorded on the case."
+                : "On: Git issues call the team's SME roster."}
           </div>
         </div>
       </div>
@@ -286,8 +296,8 @@ function SmeSettings({
         </div>
       </div>
       <div className="sme-row">
-        <div className="sme-k">How people are told</div>
-        <div className="sme-radios">
+        <div className="sme-k" id={`${base}-ch-h`}>How people are told</div>
+        <div className="sme-radios" role="radiogroup" aria-labelledby={`${base}-ch-h`}>
           {CHANNELS.map((c) => (
             <label key={c.value}>
               <input

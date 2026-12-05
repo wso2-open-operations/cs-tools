@@ -182,3 +182,34 @@ func TestPriority_SwitchedOffStillAdoptsTheCase(t *testing.T) {
 		t.Fatalf("end note %q, want the summary on the adopted case", end)
 	}
 }
+
+// Scenario: a P2 issue seen on GitHub (no case) is calling its all-products
+// lead; P2 is then switched off and the case for it arrives, naming Product
+// B, which has a lead of its own. The adopted case brings its product's lead
+// as it would with P2 on: the rounds from then on call the Product B lead.
+func TestPriority_SwitchedOffAdoptionCallsTheCaseProductsLead(t *testing.T) {
+	ent := &fakeEntity{saved: savedWithPriorities("P0", "P2")}
+	p, _, clk := setupWith(t, ent, &sayingCaller{})
+	ctx := context.Background()
+	if err := p.HandleOpened(ctx, withPriority(noCaseP0(), "P2")); err != nil {
+		t.Fatal(err)
+	}
+	ent.mu.Lock()
+	ent.saved = savedJSON // P2 switched off
+	ent.mu.Unlock()
+	if err := p.HandleOpened(ctx, withPriority(p0("Product B"), "P2")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ent.notes) != 1 || !strings.Contains(ent.notes[0], "Lead B") || strings.Contains(ent.notes[0], "Lead All") {
+		t.Fatalf("adoption note %v, want the Product B lead named", ent.notes)
+	}
+	advance(t, p, clk, 31*time.Minute)
+	if len(ent.dialed) != 3 {
+		t.Fatalf("rounds dialed %d, want 3", len(ent.dialed))
+	}
+	for i, d := range ent.dialed {
+		if len(d) != 1 || d[0] != "b@example.com" {
+			t.Fatalf("round %d dialed %v, want the Product B lead", i+1, d)
+		}
+	}
+}

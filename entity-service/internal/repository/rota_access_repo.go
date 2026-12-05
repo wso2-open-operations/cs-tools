@@ -123,15 +123,16 @@ func (r *rotaAccessRepository) ListRotaAdmins(ctx context.Context) ([]domain.Rot
 
 // ListRotaMarkers implements RotaAccessRepository. A grant is active while its
 // holder is internal and a member of the team: team_member, or for a Product
-// SME team sme_git_issue_member (an active user), as RotaMarkerTeamsFor.
+// SME team sme_git_issue_member (an active user), as RotaMarkerTeamsFor. An
+// unset (NULL) flag reads as inactive, never as a row the scan cannot take.
 func (r *rotaAccessRepository) ListRotaMarkers(ctx context.Context, families, teamKeys []string) ([]domain.RotaMarkerGrant, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT m.team_key, `+teamFamilyExpr+`, u.id::text, COALESCE(u.name, ''), COALESCE(u.email, ''),
 		       m.created_by, m.created_on,
-		       u.user_type = 'INTERNAL'::user_type_enum
+		       (u.user_type = 'INTERNAL'::user_type_enum
 		         AND (EXISTS (SELECT 1 FROM team_member tm WHERE tm.team_id = t.id AND tm.user_id = u.id)
-		              OR (u.is_active AND EXISTS (SELECT 1 FROM sme_git_issue_member gm
-		                                           WHERE gm.team_id = t.id AND gm.user_id = u.id)))
+		              OR (u.is_active IS TRUE AND EXISTS (SELECT 1 FROM sme_git_issue_member gm
+		                                                   WHERE gm.team_id = t.id AND gm.user_id = u.id)))) IS TRUE
 		  FROM team_schedule_rota_marker m
 		  JOIN team t   ON t.key = m.team_key
 		  JOIN "user" u ON u.id = m.user_id

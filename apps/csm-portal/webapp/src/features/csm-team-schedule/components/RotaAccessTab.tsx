@@ -122,6 +122,9 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
   // an SME group reader; under SME only, beside the Cloud SMEs.
   const showProductSMEs =
     !!smeGit.data && (smeGit.data.canEdit || groups.includes("SME")) && (family === "SME" || !family);
+  // While the Product SME teams are loading or failed to load, SME's Team members say so (with a retry)
+  // instead of listing nothing as "No teams in this group".
+  const smeTeamsUnknown = family === "SME" && !smeGit.data;
   // Until the Product SME teams are known (loading or failed), no SME team is listed here: a Product SME
   // team would land in this table, and a grant or removal here writes team_member, not the Git issue roster.
   const memberTeamsOf = (f: RotaFamily): ScheduleTeam[] => {
@@ -228,10 +231,23 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
         </section>
       ) : null}
 
-      {(family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)) || showProductSMEs ? (
+      {(family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)) ||
+      showProductSMEs ||
+      smeTeamsUnknown ? (
         <section className="ra-sec" aria-labelledby="ra-members-h">
           <h3 id="ra-members-h">Team members</h3>
-          {family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)
+          {smeTeamsUnknown ? (
+            smeGit.isError ? (
+              <div className="offnone" role="alert">
+                The SME teams could not be loaded.{" "}
+                <button type="button" className="btn sm ghost" onClick={() => void smeGit.refetch()}>
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <ScheduleSkeleton variant="list" label="Loading SME teams…" rows={3} />
+            )
+          ) : family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)
             ? (() => {
                 const cloud = (
                   <>

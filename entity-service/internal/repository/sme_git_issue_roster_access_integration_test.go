@@ -167,6 +167,26 @@ func TestSMEGitIssueRosterAccess(t *testing.T) {
 		}
 	})
 
+	t.Run("a member whose active flag is unset lists as an inactive grant, not an error", func(t *testing.T) {
+		mustExec(t, pool, `UPDATE "user" SET is_active = NULL WHERE id = $1::uuid`, smeAccessLeaver)
+		t.Cleanup(func() {
+			mustExec(t, pool, `DELETE FROM team_schedule_rota_marker WHERE user_id = $1::uuid`, smeAccessLeaver)
+			mustExec(t, pool, `UPDATE "user" SET is_active = FALSE WHERE id = $1::uuid`, smeAccessLeaver)
+		})
+		mustExec(t, pool, `
+			INSERT INTO team_schedule_rota_marker (created_by, updated_by, user_id, team_key)
+			VALUES ('fixture', 'fixture', $1::uuid, $2)`, smeAccessLeaver, smeAccessITKey)
+		grants, err := NewRotaAccessRepository(pool).ListRotaMarkers(ctx, nil, []string{smeAccessITKey})
+		if err != nil {
+			t.Fatalf("ListRotaMarkers: %v", err)
+		}
+		for _, g := range grants {
+			if g.UserID == smeAccessLeaver && g.Active {
+				t.Fatalf("grant of a user with no active flag = %+v, want inactive", g)
+			}
+		}
+	})
+
 	t.Run("a turn written while the member is removed does not survive the removal", func(t *testing.T) {
 		if _, err := turn(smeAccessMember, "2031-02-03"); err != nil {
 			t.Fatalf("a member's turn: %v", err)
