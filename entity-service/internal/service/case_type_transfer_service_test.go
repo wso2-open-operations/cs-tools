@@ -226,7 +226,7 @@ func TestCaseService_UpdateCase_TypeIsRefusedUntilTheTransferIsWired(t *testing.
 	svc := NewCaseService(&stubCaseRepo{}, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil)
 	_, err := svc.UpdateCase(context.Background(), engagementTransfer())
 	var ve *apierror.ValidationError
-	if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "only supported for the ServiceNow data source") {
+	if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "are not supported") {
 		t.Fatalf("want the original refusal, got %v", err)
 	}
 }

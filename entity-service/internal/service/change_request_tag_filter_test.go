@@ -120,9 +120,6 @@ func TestParseChangeRequestFieldFilters_ListColumns(t *testing.T) {
 	if len(p.Types) != 2 || p.Types[0] != "normal" || p.Types[1] != "emergency" {
 		t.Errorf("Types = %v", p.Types)
 	}
-	if !changeRequestPostgresOnlyFilters(p) {
-		t.Error("the ServiceNow service must refuse these filters")
-	}
 }
 
 func TestChangeRequestService_ListFiltersReachTheRepository(t *testing.T) {

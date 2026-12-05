@@ -55,10 +55,6 @@ const feedbackUnavailableMsg = "case feedback is not available for this data sou
 // fallback for any future data source without a feedback store.
 type unavailableFeedbackService struct{}
 
-// NewUnavailableFeedbackService returns a FeedbackService that reports every
-// feedback operation as unavailable for the current data source.
-func NewUnavailableFeedbackService() FeedbackService { return &unavailableFeedbackService{} }
-
 // SearchFeedback implements FeedbackService.
 func (s *unavailableFeedbackService) SearchFeedback(_ context.Context, _ domain.SearchFeedbackRequest) (domain.SearchFeedbackResponse, error) {
 	return domain.SearchFeedbackResponse{}, &apierror.ServiceUnavailableError{Msg: feedbackUnavailableMsg}

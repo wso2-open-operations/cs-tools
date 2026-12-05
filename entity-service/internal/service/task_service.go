@@ -26,7 +26,7 @@ import (
 // taskUnavailableMsg is the reason returned by every unavailableTaskService
 // method. It matches the 503 description the OpenAPI spec documents for the
 // task endpoints.
-const taskUnavailableMsg = "tasks are only supported for the ServiceNow data source"
+const taskUnavailableMsg = "tasks are not supported"
 
 // unavailableTaskService is the stand-in for TaskService. Tasks are not
 // served by this service, so every operation reports

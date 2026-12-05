@@ -107,12 +107,6 @@ func NewAutoclosureService(repo repository.AutoclosureRepository, cases CaseServ
 // routes answer an explicit 503 with the reason instead of a bare 404.
 type unavailableAutoclosureService struct{ reason string }
 
-// NewUnavailableAutoclosureService returns a service whose every call answers
-// a 503 carrying reason.
-func NewUnavailableAutoclosureService(reason string) AutoclosureService {
-	return unavailableAutoclosureService{reason: reason}
-}
-
 func (u unavailableAutoclosureService) FindCandidates(context.Context, domain.AutoclosureCandidatesRequest) (domain.AutoclosureCandidatesResponse, error) {
 	return domain.AutoclosureCandidatesResponse{}, &apierror.ServiceUnavailableError{Msg: u.reason}
 }

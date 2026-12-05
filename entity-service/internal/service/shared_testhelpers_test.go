@@ -228,3 +228,8 @@ func isValidationError(err error, target **apierror.ValidationError) bool {
 	}
 	return ok
 }
+
+const (
+	snChoreoServiceID   = "b9c999f8-1b86-a010-00ae-86acdd4bcb61"
+	snAsgardeoServiceID = "97ed1b8b-1ba2-6c10-00ae-86acdd4bcbd3"
+)

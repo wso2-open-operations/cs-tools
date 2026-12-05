@@ -1251,39 +1251,6 @@ func (r *caseRepo) existingRefOrNil(ctx context.Context, table, id string) (any,
 	return id, nil
 }
 
-// conversationRefOrNil resolves conversationID to itself only if it is a real
-// CONVERSATION-type work_item belonging to the same projectID as the case
-// being created, or nil (SQL NULL) if conversationID is empty or the row
-// doesn't match. This is an authorization check, not a "has this been
-// mirrored into Postgres yet" one (see existingRefOrNil's own doc comment
-// for that distinction): without it, a caller could set conversationId to
-// any other work_item -- including a real conversation belonging to a
-// project they have no access to -- and have GetCaseByID's own conv join
-// surface that other record's subject back through their own case, a
-// cross-tenant disclosure. Resolving a mismatch to nil (silently not
-// linking it) rather than failing the whole create mirrors this method's
-// own established posture for deployment/deployed_product: by the time this
-// runs, ServiceNow already has the case committed, so refusing the
-// Postgres insert outright over a bad/foreign conversation id would orphan
-// it. The plain-Postgres path (createCaseTx) can and does refuse up front
-// instead, since nothing has been committed anywhere yet there.
-func (r *caseRepo) conversationRefOrNil(ctx context.Context, conversationID, projectID string) (any, error) {
-	if conversationID == "" {
-		return nil, nil
-	}
-	var ok bool
-	if err := r.db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM work_item WHERE id = $1::uuid AND type = 'CONVERSATION'::work_item_type_enum AND project_id = $2::uuid)`,
-		conversationID, projectID,
-	).Scan(&ok); err != nil {
-		return nil, fmt.Errorf("check conversation ownership: %w", err)
-	}
-	if !ok {
-		return nil, nil
-	}
-	return conversationID, nil
-}
-
 // ResolveRelatedCaseID implements CaseRepository.
 func (r *caseRepo) ResolveRelatedCaseID(ctx context.Context, relatedCaseID string) (*string, error) {
 	if relatedCaseID == "" {

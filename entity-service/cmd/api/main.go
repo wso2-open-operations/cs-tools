@@ -66,24 +66,20 @@ func main() {
 	githubCtx, stopGithub := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	defer stopGithub()
 	if cfg.HasGithubIntegration() {
-		if pool == nil {
-			log.Printf("GITHUB_INTEGRATION_ENABLED is set but there is no database pool (DATA_SOURCE=%s): the outbound worker is disabled", cfg.DataSource)
-		} else {
-			// Each repository's own token (GITHUB_REPO_TOKENS), else GITHUB_TOKEN.
-			repoTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
-			if tokErr != nil {
-				log.Fatalf("invalid GitHub tokens: %v", tokErr)
-			}
-			worker := service.NewGithubOutboundWorker(
-				repository.NewGithubOutboundRepository(pool),
-				service.NewGithubOutboundService(
-					github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, cfg.GithubToken, repoTokens),
-				),
-				cfg.GithubOutboundInterval,
-			)
-			go worker.Run(githubCtx)
-			log.Printf("github outbound worker enabled (every %s)", cfg.GithubOutboundInterval)
+		// Each repository's own token (GITHUB_REPO_TOKENS), else GITHUB_TOKEN.
+		repoTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
+		if tokErr != nil {
+			log.Fatalf("invalid GitHub tokens: %v", tokErr)
 		}
+		worker := service.NewGithubOutboundWorker(
+			repository.NewGithubOutboundRepository(pool),
+			service.NewGithubOutboundService(
+				github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, cfg.GithubToken, repoTokens),
+			),
+			cfg.GithubOutboundInterval,
+		)
+		go worker.Run(githubCtx)
+		log.Printf("github outbound worker enabled (every %s)", cfg.GithubOutboundInterval)
 	}
 
 	// CSM-native SLA engine recompute worker: removed. It used to rewrite
@@ -111,8 +107,6 @@ func main() {
 	var crPublisher service.EventPublisherService
 	if cfg.CRNoticesEnabled {
 		switch {
-		case pool == nil:
-			log.Printf("CR_NOTICES_ENABLED is set but there is no database pool (DATA_SOURCE=%s): change-request notices are disabled", cfg.DataSource)
 		case cfg.EventHubBroker == "" || !cfg.EventPublishingEnabled:
 			log.Printf("CR_NOTICES_ENABLED is set but event publishing is not configured (EVENT_HUB_BROKER/EVENT_PUBLISHING_ENABLED): change-request notices are disabled")
 		case cfg.CREventHubTopic == "":
@@ -146,43 +140,41 @@ func main() {
 	// No switch of its own: an email whose recipient list is empty is never
 	// swept (see OutageNoticeDrainer), so OUTAGE_NOTIFICATION_RECIPIENTS and
 	// OUTAGE_COMMUNICATION_RECIPIENTS are what turn each one on.
-	if pool != nil {
-		switch {
-		case len(cfg.OutageNotificationRecipients) == 0 && len(cfg.OutageCommunicationRecipients) == 0:
-			log.Printf("outage emails off: OUTAGE_NOTIFICATION_RECIPIENTS and OUTAGE_COMMUNICATION_RECIPIENTS are both empty")
-		case cfg.EventHubBroker == "" || !cfg.EventPublishingEnabled:
-			log.Printf("outage emails off: event publishing is not configured (EVENT_HUB_BROKER/EVENT_PUBLISHING_ENABLED)")
-		default:
-			outageNoticeCtx, stopOutageNotices := context.WithCancel(repository.WithSystemIdentity(context.Background()))
-			defer stopOutageNotices()
-			// The context below carries the system identity, which ResolveScope
-			// returns before ever consulting client ids, so none are configured.
-			outageAccess := service.NewAccessService(repository.NewAccessRepository(pool), service.AccessClientConfig{})
-			drainer := &service.OutageNoticeDrainer{
-				Notifications: service.NewOutageNotificationService(
-					repository.NewOutageNotificationRepository(pool), outageAccess),
-				Communications: service.NewOutageCommunicationService(
-					repository.NewOutageCommunicationRepository(pool), outageAccess),
-				Publisher: service.NewEventPublisherService(
-					eventbus.NewProducer(eventbus.Config{
-						Broker:           cfg.EventHubBroker,
-						ConnectionString: cfg.EventHubConnectionString,
-						Topic:            cfg.OutageEventHubTopic,
-					}),
-					service.NewEventPublishFailureService(repository.NewEventPublishFailureRepository(pool)),
-				),
-				NotificationRecipients:  cfg.OutageNotificationRecipients,
-				CommunicationRecipients: cfg.OutageCommunicationRecipients,
-				// Woken by migration 0186's NOTIFY on every outage change;
-				// the interval is only the fallback poll.
-				Listener: repository.NewOutageChangeListener(pool),
-				Interval: cfg.OutageNoticePollInterval,
-			}
-			go drainer.Run(outageNoticeCtx)
-			log.Printf("outage emails enabled: publishing to topic %q on each outage change (fallback poll %s; internal notification: %d recipients, outage communication: %d recipients)",
-				cfg.OutageEventHubTopic, cfg.OutageNoticePollInterval,
-				len(cfg.OutageNotificationRecipients), len(cfg.OutageCommunicationRecipients))
+	switch {
+	case len(cfg.OutageNotificationRecipients) == 0 && len(cfg.OutageCommunicationRecipients) == 0:
+		log.Printf("outage emails off: OUTAGE_NOTIFICATION_RECIPIENTS and OUTAGE_COMMUNICATION_RECIPIENTS are both empty")
+	case cfg.EventHubBroker == "" || !cfg.EventPublishingEnabled:
+		log.Printf("outage emails off: event publishing is not configured (EVENT_HUB_BROKER/EVENT_PUBLISHING_ENABLED)")
+	default:
+		outageNoticeCtx, stopOutageNotices := context.WithCancel(repository.WithSystemIdentity(context.Background()))
+		defer stopOutageNotices()
+		// The context below carries the system identity, which ResolveScope
+		// returns before ever consulting client ids, so none are configured.
+		outageAccess := service.NewAccessService(repository.NewAccessRepository(pool), service.AccessClientConfig{})
+		drainer := &service.OutageNoticeDrainer{
+			Notifications: service.NewOutageNotificationService(
+				repository.NewOutageNotificationRepository(pool), outageAccess),
+			Communications: service.NewOutageCommunicationService(
+				repository.NewOutageCommunicationRepository(pool), outageAccess),
+			Publisher: service.NewEventPublisherService(
+				eventbus.NewProducer(eventbus.Config{
+					Broker:           cfg.EventHubBroker,
+					ConnectionString: cfg.EventHubConnectionString,
+					Topic:            cfg.OutageEventHubTopic,
+				}),
+				service.NewEventPublishFailureService(repository.NewEventPublishFailureRepository(pool)),
+			),
+			NotificationRecipients:  cfg.OutageNotificationRecipients,
+			CommunicationRecipients: cfg.OutageCommunicationRecipients,
+			// Woken by migration 0186's NOTIFY on every outage change;
+			// the interval is only the fallback poll.
+			Listener: repository.NewOutageChangeListener(pool),
+			Interval: cfg.OutageNoticePollInterval,
 		}
+		go drainer.Run(outageNoticeCtx)
+		log.Printf("outage emails enabled: publishing to topic %q on each outage change (fallback poll %s; internal notification: %d recipients, outage communication: %d recipients)",
+			cfg.OutageEventHubTopic, cfg.OutageNoticePollInterval,
+			len(cfg.OutageNotificationRecipients), len(cfg.OutageCommunicationRecipients))
 	}
 
 	// Cloud status: the record-triggered path. Started whenever the scope is
@@ -224,43 +216,41 @@ func main() {
 	incidentReportCtx, stopIncidentReport := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	defer stopIncidentReport()
 	var specialOpsPublisher service.EventPublisherService
-	if pool != nil {
-		incidentReportFlows := service.NewIncidentReportService()
-		// incident.special_ops_alert: an incident's assignment group changing
-		// to a Special Ops team's group (migration 0207 records it) is
-		// published on the operations topic for csm-notification-service.
-		// Needs that topic; the teams are SPECIALIST_HANDOFF_CONFIG's.
-		switch handoffTeams, err := service.ParseSpecialistHandoffConfig(cfg.SpecialistHandoffConfig); {
-		case err != nil:
-			log.Printf("special ops alerts off: SPECIALIST_HANDOFF_CONFIG is invalid: %v", err)
-		case cfg.SREEventHubTopic == "" || cfg.EventHubBroker == "" || !cfg.EventPublishingEnabled:
-			log.Printf("special ops alerts off: SRE_EVENT_HUB_TOPIC, EVENT_HUB_BROKER or EVENT_PUBLISHING_ENABLED is not set")
-		default:
-			specialOpsPublisher = service.NewEventPublisherService(
-				eventbus.NewProducer(eventbus.Config{
-					Broker:           cfg.EventHubBroker,
-					ConnectionString: cfg.EventHubConnectionString,
-					Topic:            cfg.SREEventHubTopic,
-				}),
-				service.NewEventPublishFailureService(repository.NewEventPublishFailureRepository(pool)),
-			)
-			incidentReportFlows = service.WithSpecialOpsAlerts(incidentReportFlows, specialOpsPublisher, handoffTeams)
-			// Teams configured without a groupId are matched by the group of
-			// their Team Schedule team, resolved when an alert first needs
-			// it and retried until it succeeds -- so a handoff NewRouter's
-			// copy of the configuration took always raises its alert.
-			incidentReportFlows = service.WithSpecialOpsAlertTeamGroups(incidentReportFlows, repository.NewSpecialistHandoffGroupRepository(pool))
-			log.Printf("special ops alerts on: incident.special_ops_alert to topic %q", cfg.SREEventHubTopic)
-		}
-		incidentReportDrainer := service.NewIncidentReportDrainer(
-			repository.NewIncidentReportRepository(repository.NewScoped(pool)),
-			incidentReportFlows,
-			cfg.IncidentReportPollInterval,
-			service.IncidentReportMaxAttempts,
+	incidentReportFlows := service.NewIncidentReportService()
+	// incident.special_ops_alert: an incident's assignment group changing
+	// to a Special Ops team's group (migration 0207 records it) is
+	// published on the operations topic for csm-notification-service.
+	// Needs that topic; the teams are SPECIALIST_HANDOFF_CONFIG's.
+	switch handoffTeams, err := service.ParseSpecialistHandoffConfig(cfg.SpecialistHandoffConfig); {
+	case err != nil:
+		log.Printf("special ops alerts off: SPECIALIST_HANDOFF_CONFIG is invalid: %v", err)
+	case cfg.SREEventHubTopic == "" || cfg.EventHubBroker == "" || !cfg.EventPublishingEnabled:
+		log.Printf("special ops alerts off: SRE_EVENT_HUB_TOPIC, EVENT_HUB_BROKER or EVENT_PUBLISHING_ENABLED is not set")
+	default:
+		specialOpsPublisher = service.NewEventPublisherService(
+			eventbus.NewProducer(eventbus.Config{
+				Broker:           cfg.EventHubBroker,
+				ConnectionString: cfg.EventHubConnectionString,
+				Topic:            cfg.SREEventHubTopic,
+			}),
+			service.NewEventPublishFailureService(repository.NewEventPublishFailureRepository(pool)),
 		)
-		go incidentReportDrainer.Run(incidentReportCtx)
-		log.Printf("incident report flows running: draining every %s", cfg.IncidentReportPollInterval)
+		incidentReportFlows = service.WithSpecialOpsAlerts(incidentReportFlows, specialOpsPublisher, handoffTeams)
+		// Teams configured without a groupId are matched by the group of
+		// their Team Schedule team, resolved when an alert first needs
+		// it and retried until it succeeds -- so a handoff NewRouter's
+		// copy of the configuration took always raises its alert.
+		incidentReportFlows = service.WithSpecialOpsAlertTeamGroups(incidentReportFlows, repository.NewSpecialistHandoffGroupRepository(pool))
+		log.Printf("special ops alerts on: incident.special_ops_alert to topic %q", cfg.SREEventHubTopic)
 	}
+	incidentReportDrainer := service.NewIncidentReportDrainer(
+		repository.NewIncidentReportRepository(repository.NewScoped(pool)),
+		incidentReportFlows,
+		cfg.IncidentReportPollInterval,
+		service.IncidentReportMaxAttempts,
+	)
+	go incidentReportDrainer.Run(incidentReportCtx)
+	log.Printf("incident report flows running: draining every %s", cfg.IncidentReportPollInterval)
 
 	// The health probe listens separately, on its own port, so that only its
 	// own route is reachable at the public visibility it is published with —

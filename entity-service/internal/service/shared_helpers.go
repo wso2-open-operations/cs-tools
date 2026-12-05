@@ -42,7 +42,7 @@ const wso2EmailDomain = "@wso2.com"
 // AutocloseHoldUntil, these arrive as *string already, so there is no JSON-time-based
 // parse to lean on; the format must be checked explicitly before it is forwarded.
 func validateDateOnly(field, value string) error {
-	if _, err := time.Parse(snDateOnlyLayout, value); err != nil {
+	if _, err := time.Parse(dateOnlyLayout, value); err != nil {
 		return &apierror.ValidationError{Msg: field + " must be a date in YYYY-MM-DD format"}
 	}
 	return nil
@@ -166,12 +166,12 @@ func validateProjectSearchFilters(req domain.SearchProjectsRequest) error {
 		return apierror.InvalidValue("sortOrder", req.SortOrder, "sort order", []string{"asc", "desc"})
 	}
 	if req.EndDateFrom != "" {
-		if _, err := time.Parse(snDateLayout, req.EndDateFrom); err != nil {
+		if _, err := time.Parse(dateOnlyLayout, req.EndDateFrom); err != nil {
 			return apierror.InvalidValue("endDateFrom", req.EndDateFrom, "date", []string{"yyyy-MM-dd"})
 		}
 	}
 	if req.EndDateTo != "" {
-		if _, err := time.Parse(snDateLayout, req.EndDateTo); err != nil {
+		if _, err := time.Parse(dateOnlyLayout, req.EndDateTo); err != nil {
 			return apierror.InvalidValue("endDateTo", req.EndDateTo, "date", []string{"yyyy-MM-dd"})
 		}
 	}
@@ -1228,13 +1228,7 @@ var mandatoryExcludeSubscriptionTypes = []domain.SubscriptionType{
 var mandatoryExcludeClosureStates = []string{"Restricted", "Suspended"}
 
 // incidentUpdateTouchesPriority reports whether an update could change the
-// incident's priority — directly, or through the impact and urgency
-// ServiceNow derives it from.
-//
-// The comparison itself is still made against the real before/after
-// priorities (see incidentPriorityElevation), so a change to impact or
-// urgency that leaves the derived priority alone publishes nothing. This only
-// decides whether it is worth looking.
+// incident's priority, directly or through impact and urgency.
 func incidentUpdateTouchesPriority(req domain.UpdateIncidentRequest) bool {
 	return req.Priority != nil || req.Impact != nil || req.Urgency != nil
 }
@@ -1597,12 +1591,8 @@ const publishStatusChangedTimeout = 5 * time.Second
 // No GetCaseByID enrichment is needed: the payload carries only the case id.
 const publishWorkaroundProvidedTimeout = 5 * time.Second
 
-// snDateLayout is the date-only format used by the Choreo API for start/end dates.
-const snDateLayout = "2006-01-02"
-
-// snDateOnlyLayout is the date-only wire format the integration service expects for
-// fields whose contract carries a date with no time component.
-const snDateOnlyLayout = "2006-01-02"
+// dateOnlyLayout is the YYYY-MM-DD format used for date-only fields.
+const dateOnlyLayout = "2006-01-02"
 
 // snTimeToRFC3339 converts a ServiceNow datetime string to RFC3339, returning
 // "" when it is absent or unparsable. Uses parseSNDateTime so it tolerates
@@ -1767,12 +1757,12 @@ func validateProjectDateRange(name, from, to string) error {
 	var fromT, toT time.Time
 	var err error
 	if from != "" {
-		if fromT, err = time.Parse(snDateLayout, from); err != nil {
+		if fromT, err = time.Parse(dateOnlyLayout, from); err != nil {
 			return apierror.InvalidValue(name+"From", from, "date", []string{"yyyy-MM-dd"})
 		}
 	}
 	if to != "" {
-		if toT, err = time.Parse(snDateLayout, to); err != nil {
+		if toT, err = time.Parse(dateOnlyLayout, to); err != nil {
 			return apierror.InvalidValue(name+"To", to, "date", []string{"yyyy-MM-dd"})
 		}
 	}
@@ -2199,17 +2189,3 @@ func fetchIncidentView(ctx context.Context, fetch incidentViewFetcher, id string
 	}
 	return fetch(ctx, id)
 }
-
-// changeRequestPostgresOnlyFilters reports whether the request uses a list
-// filter only the PostgreSQL search applies. The ServiceNow integration has no
-// such parameters, so dropping them would answer with a wider list than asked.
-func changeRequestPostgresOnlyFilters(p parsedChangeRequestFilters) bool {
-	return p.UpdatedStart != nil || p.UpdatedEnd != nil ||
-		p.PlannedStartFrom != nil || p.PlannedStartTo != nil ||
-		p.PlannedEndFrom != nil || p.PlannedEndTo != nil ||
-		len(p.Types) > 0
-}
-
-const snChoreoServiceID = "b9c999f8-1b86-a010-00ae-86acdd4bcb61"
-
-const snAsgardeoServiceID = "97ed1b8b-1ba2-6c10-00ae-86acdd4bcbd3"

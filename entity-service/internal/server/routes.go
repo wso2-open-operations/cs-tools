@@ -90,8 +90,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var volumeTrendCache service.CaseVolumeTrendCache = cache.NewInMemoryCaseVolumeTrendCache()
 
 	// The user cache in front of GET /users/{id} and GET /users/me, on when
-	// REDIS_URL or REDIS_ADDR is set (see internal/cache). Postgres-only:
-	// those routes are served by the ServiceNow handlers in servicenow mode.
+	// REDIS_URL or REDIS_ADDR is set (see internal/cache).
 	// userCacheInvalidator stays a nil interface without it -- never a nil
 	// *cache.UserCache inside a non-nil one -- so the writers below can test
 	// it against nil.
@@ -161,8 +160,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// config.Config.EventHubBroker's doc comment). Also gated on
 	// EventPublishingEnabled, a separate safe-by-default kill switch: Event
 	// Hub can be fully configured and this still stays nil until that's
-	// explicitly turned on. nil when unset; every caller (snCaseService,
-	// snIncidentService) already handles that. eventPublishFailureSvc is
+	// explicitly turned on. nil when unset; every caller already handles that. eventPublishFailureSvc is
 	// nil without a pool; Publish then skips durable recording.
 	var eventPublisher service.EventPublisherService
 	if cfg.EventHubBroker != "" && cfg.EventPublishingEnabled {
@@ -712,8 +710,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	// The portal-driven membership writes. Gated on a pool AND
-	// cfg.HasPortalMembershipWrites() -- the flag, a Postgres-authoritative data source
-	// and a complete sales-entity-service connection -- because every one of
+	// cfg.HasPortalMembershipWrites() -- the flag and a complete
+	// sales-entity-service connection -- because every one of
 	// these writes is half a Postgres transaction and half a Salesforce
 	// call. Off by default: nil handler means the routes below are
 	// never registered, so a portal built against them fails loudly with a
@@ -1085,9 +1083,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	activeCallRequestSvc := service.NewCallRequestService(callRequestRepo, userRepo)
 	callRequestHandler := handler.NewCallRequestHandler(activeCallRequestSvc)
 
-	// The native implementation when the GitHub integration is enabled,
-	// otherwise the ServiceNow proxy. Both are kept: cutover is per account,
-	// and an account still on ServiceNow must keep filing issues the old way.
+	// Set only when the GitHub integration is enabled; otherwise the route is
+	// not registered.
 	var caseGithubIssueHandler *handler.CaseGithubIssueHandler
 	if githubClient != nil {
 		// Files the issue against GitHub and writes the issue number onto the
@@ -1293,9 +1290,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 				repository.NewDeprecatedProductUsageReportRepository(repository.NewScoped(db))))
 		// Long-open cases report: the cases still being worked on after a
 		// given age, in two tables by their project's onboarding status. It
-		// reads the Postgres case tables only, so it is not offered when cases
-		// are served from the other data source: a database pool can exist
-		// there too, and the report would be incomplete without saying so.
+		// reads the Postgres case tables.
 		longOpenCaseReportHandler = handler.NewLongOpenCaseReportHandler(
 			service.NewLongOpenCaseReportService(
 				repository.NewLongOpenCaseReportRepository(repository.NewScoped(db)),
@@ -1320,8 +1315,6 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// Product catalogue routes of the products API. Writes are accepted
 		// only from csm-portal-backend (CSM_PORTAL_BACKEND_CLIENT_ID), whose
 		// catalogue-manager role check is the one check, as for banners.
-		// Postgres data source only: in ServiceNow mode the product searches
-		// read ServiceNow.
 		productCatalogHandler = handler.NewProductCatalogHandler(
 			service.NewProductCatalogService(repository.NewProductCatalogRepository(db),
 				repository.NewProductRepository(db), repository.NewProductVersionRepository(db), accessSvc,

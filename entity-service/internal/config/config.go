@@ -1136,10 +1136,8 @@ func splitCommaOrDefault(s string, def []string) []string {
 	return def
 }
 
-// HasDatabase reports whether a Postgres connection is configured. Validate
-// requires one, so it is always true in production; tests may build a Config
-// without one, and then cmd/api/main.go opens no pool and routes.go skips the
-// Postgres-only endpoints (event_publish_failures, sla_clocks).
+// HasDatabase reports whether the DB_* settings are all set. Only tests can
+// leave them unset.
 func (c *Config) HasDatabase() bool {
 	return c.DBUser != "" && c.DBPassword != "" && c.DBName != ""
 }

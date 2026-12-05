@@ -8876,32 +8876,6 @@ type SearchEventPublishFailuresResponse struct {
 	HasMore  bool                  `json:"hasMore"`
 }
 
-// SNWritebackFailure is the durable record of one failed best-effort ServiceNow
-// mirror write, from when dual-write existed. The table (sn_writeback_failures)
-// is still in the schema, but nothing writes to it now.
-type SNWritebackFailure struct {
-	ID         string          `json:"id"`
-	EntityType string          `json:"entityType"`
-	EntityID   string          `json:"entityId"`
-	Operation  string          `json:"operation"`
-	Payload    json.RawMessage `json:"payload"`
-	// Error is the writeFn-returned reason the ServiceNow mirror write
-	// failed (e.g. a timeout or a downstream error message) — for a human
-	// triaging this table, not machine-parsed by anything.
-	Error     string    `json:"error"`
-	CreatedOn time.Time `json:"createdOn"`
-}
-
-// CreateSNWritebackFailureRequest is the input to
-// SNWritebackFailureRepository.Create.
-type CreateSNWritebackFailureRequest struct {
-	EntityType string          `json:"entityType"`
-	EntityID   string          `json:"entityId"`
-	Operation  string          `json:"operation"`
-	Payload    json.RawMessage `json:"payload"`
-	Error      string          `json:"error"`
-}
-
 // SLAStatus is one case-like work item's current standing against one SLA
 // policy target (response/workaround/resolution), read live from the "sla"
 // table ServiceNow's own SLA engine populates via sync — not a value this
