@@ -232,6 +232,10 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "Runbooks",
         href: "/operations?tab=runbooks",
         tab: "runbooks",
+        // Without this, `/operations/runbooks` matched only the parent
+        // section, whose wider `canViewIncidents` gate let a product_team
+        // caller straight onto a tab this node's own `requires` denies.
+        routes: ["/operations/runbooks"],
         requires: "canUseOperations",
         icon: ScrollText,
       },

@@ -238,11 +238,15 @@ also exposes `isPreviewedOnly` (`featureFlags.ts`) so each resolved `SectionTab`
 `CsmDashboardsLayout.tsx` was simplified in the same change — its own post-filter re-deriving `activeKey` is
 now redundant, since `useRouteTabs` already returns the fully-resolved, capability-and-preview-aware list.
 
-**Deliberately scoped to `useRouteTabs` only** — `useQueryTabs`/`usePathSectionTabs` (Operations, Security
-Center) still resolve tabs from `CSM_PORTAL_FEATURE_OVERRIDES` alone, with no `access`/preview wiring, same as
-before this fix. Operations/Security Center have no `requires`-gated child tabs today, so this wasn't a live
-bug there yet — widening it to those two flavours too, if they ever need it, is a separate, deliberate change,
-not an oversight.
+**`usePathSectionTabs` (Operations, Security Center) now reads access/preview the same way, and so do its two
+plain helpers `firstEnabledPathTab`/`enabledPathTabKeys` (both take optional `access`/`previewOverrides`,
+which `LegacyQueryTabRedirect` in `SectionTabs.tsx` supplies from `usePortalAccess()`).** This was originally
+scoped to `useRouteTabs` alone because Operations/Security Center had no `requires`-gated child tabs — that
+stopped being true once the `product_team` role gave Operations tabs their own `canUseOperations` `requires`
+(see "`canViewIncidents`" below): without it, the bare `/operations` and a legacy `/operations?tab=service_requests`
+link both resolved the first tab in nav order for a product_team-only caller, who the route guard then bounced
+straight off it. Only `useQueryTabs` still resolves from `CSM_PORTAL_FEATURE_OVERRIDES` alone — nothing it
+backs has a `requires`-gated child tab, so widening it too remains a separate, deliberate change.
 
 **A tab visible only via an admin's own Feature Preview toggle now gets a distinct, filled "Preview" chip**
 (`SectionTabs.tsx`, `tab.previewedOnly`) — solid, in the theme's own primary (button) colour
@@ -334,6 +338,16 @@ requests, problems, outages, service requests, runbooks) — mirrors the backend
   `canViewIncidents` directly. A `cs_engineer`/`admin`/`security_team` caller is unaffected either way —
   they already hold `canUseOperations`, which is narrower than (and therefore satisfies) nothing new being
   required of them.
+- **Every gated child must also declare its `routes`, or its `requires` never reaches the route guard.**
+  `FeatureRouteGuard` resolves a path's gate from the single most-specific matching node; a child with no
+  `routes` contributes no path prefix, so its page falls through to the section's own wider gate.
+  `operations.runbooks` was exactly that (found on review): `/operations/runbooks` matched only the
+  section, whose `canViewIncidents` let a product_team-only caller onto a tab the node's own
+  `canUseOperations` denies. It now lists `routes: ["/operations/runbooks"]` like its siblings;
+  `featureFlags.access.test.ts` pins the product_team/cs_engineer split for it.
+- **The section's own landing redirect and tab strip honour the caller's access too** — see
+  "`useRouteTabs`: must read `PortalAccess`/Feature Preview itself" above for why `usePathSectionTabs` and
+  `LegacyQueryTabRedirect` had to be widened once this role gave Operations `requires`-gated tabs.
 - **Known gap: the incident detail page's own `/operations/incident-tasks` route and any inline
   incident-task widget stay on the backend's `PermViewOperations` (unchanged)**, not the narrower
   `PermViewIncidents` this role grants — widening incident tasks too was out of scope for this role's
