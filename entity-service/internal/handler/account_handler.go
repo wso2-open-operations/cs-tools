@@ -74,8 +74,7 @@ func (h *AccountHandler) GetAccountHealthDetail(w http.ResponseWriter, r *http.R
 }
 
 // PatchAccountTeams handles PATCH /accounts/{id}, setting the account's CRE
-// and/or SRE team (Postgres data source only; no equivalent exists on
-// SNAccountHandler). Accepts creTeamId, sreTeamId, or both; at least one is
+// and/or SRE team. Accepts creTeamId, sreTeamId, or both; at least one is
 // required.
 func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Request) {
 	var req domain.UpdateAccountTeamsRequest
@@ -92,8 +91,7 @@ func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(account)
 }
 
-// AccountContactHandler handles HTTP requests for account contacts, backed by
-// the ServiceNow data source only.
+// AccountContactHandler handles HTTP requests for account contacts.
 type AccountContactHandler struct {
 	svc service.AccountContactService
 }

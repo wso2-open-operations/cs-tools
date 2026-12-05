@@ -584,7 +584,7 @@ type ProjectService interface {
 	SearchProjects(ctx context.Context, req domain.SearchProjectsRequest) (domain.SearchProjectsResponse, error)
 	// GetProjectByID returns the enriched project detail with the linked account.
 	// A ValidationError is returned for a malformed UUID; a NotFoundError if no
-	// project matches OR (Postgres data source) it exists but is outside the
+	// project matches OR it exists but is outside the
 	// caller's AccessScope -- see CLAUDE.md's "Token validation and
 	// caller-scoped access" for the full rule and why existence is hidden
 	// rather than returning a 403.
@@ -596,28 +596,20 @@ type ProjectService interface {
 }
 
 // ProjectUpdateService defines the write operations available on a project.
-// Implemented by snProjectUpdateService (DataSourceServiceNow, the full
-// domain.ProjectUpdateRequest contract) and pgProjectUpdateService
-// (DataSourcePostgres/DataSourcePostgresServiceNowDualWrite -- only the
-// fields with a real Postgres column; see that type's own doc comment for
-// exactly which, and why the rest are rejected rather than silently
-// dropped).
+// Implemented by pgProjectUpdateService, which accepts only the fields with a
+// real Postgres column; see its doc comment for which, and why the rest are
+// rejected rather than silently dropped.
 type ProjectUpdateService interface {
 	// UpdateProject applies the given field changes to the project identified by
 	// id. A ValidationError is returned for a malformed UUID, an empty request,
-	// or (Postgres data sources only) a field with no Postgres column; a
+	// or a field with no Postgres column; a
 	// NotFoundError if no project matches; an UnauthorizedError if the caller
-	// lacks the required SN role (ServiceNow data source) or has no resolvable
-	// identity (Postgres data sources).
+	// has no resolvable identity.
 	UpdateProject(ctx context.Context, id string, req domain.ProjectUpdateRequest) (domain.ProjectUpdateResponse, error)
 }
 
-// ProjectMetadataService is the GetProjectMetadata slice of ProjectStatsService,
-// split out because it's the one method of that interface with a Postgres-backed
-// implementation (projectMetadataService) as well as the ServiceNow one --
-// snProjectStatsService satisfies this interface structurally, so the same
-// concrete value backs both ProjectStatsService and ProjectMetadataService in
-// ServiceNow mode. See ProjectMetadataHandler.
+// ProjectMetadataService is the GetProjectMetadata slice of ProjectStatsService.
+// See ProjectMetadataHandler.
 type ProjectMetadataService interface {
 	// GetProjectMetadata returns the reference data (choice lists, feature
 	// flags) needed to build the project's UI.
@@ -625,12 +617,7 @@ type ProjectMetadataService interface {
 }
 
 // ProjectCaseStatsService is the GetProjectCaseStats slice of
-// ProjectStatsService, split out for the same reason ProjectMetadataService
-// is: it has a Postgres-backed implementation (projectCaseStatsService) as
-// well as the ServiceNow one, so it is wired and registered independently of
-// the remaining stats methods, which stay ServiceNow-only. In ServiceNow mode
-// snProjectStatsService satisfies this interface structurally, so the same
-// concrete value backs both. See ProjectCaseStatsHandler.
+// ProjectStatsService. See ProjectCaseStatsHandler.
 type ProjectCaseStatsService interface {
 	// GetProjectCaseStats returns the case statistics for a project,
 	// optionally narrowed by case type and creator. A ValidationError is
@@ -640,9 +627,7 @@ type ProjectCaseStatsService interface {
 }
 
 // ProjectStatsService defines the project-scoped metadata and statistics
-// operations. Every method has both a ServiceNow implementation
-// (snProjectStatsService) and a Postgres one (projectStatsService), so all of
-// these routes are registered regardless of the data source.
+// operations, implemented by projectStatsService.
 //
 // GetProjectMetadata and GetProjectCaseStats additionally have their own
 // narrower interfaces (ProjectMetadataService, ProjectCaseStatsService):
@@ -751,17 +736,11 @@ type DeploymentService interface {
 	// project IDs, deployment type keys, and name search query. A ValidationError is
 	// returned for invalid input; any other error indicates an infrastructure failure.
 	SearchDeployments(ctx context.Context, req domain.SearchDeploymentsRequest) (domain.SearchDeploymentsResponse, error)
-	// CreateDeployment creates a new deployment. Supported by the ServiceNow
-	// data source, and by DATA_SOURCE=postgres-servicenow-dual-write (SN-first,
-	// synchronous — see deploymentService.createDeploymentSNFirst). Not
-	// supported by plain DATA_SOURCE=postgres.
+	// CreateDeployment creates a new deployment.
 	CreateDeployment(ctx context.Context, req domain.CreateDeploymentRequest) (domain.CreateDeploymentResponse, error)
 	// UpdateDeployment updates a deployment's name, type, description, or
 	// deactivates it. Either detail fields or Active=false must be provided,
-	// but not both. Supported by the ServiceNow data source, and by
-	// DATA_SOURCE=postgres-servicenow-dual-write (Postgres-first, ServiceNow
-	// mirrored asynchronously afterward). Not supported by plain
-	// DATA_SOURCE=postgres.
+	// but not both.
 	UpdateDeployment(ctx context.Context, req domain.UpdateDeploymentRequest) (domain.UpdateDeploymentResponse, error)
 }
 
@@ -774,30 +753,21 @@ type DeployedProductService interface {
 	// SearchProjectsByProductVersion returns the paginated, deduplicated set
 	// of projects running the given product version — the reverse of
 	// SearchDeployedProducts' own DeploymentIDs-scoped lookup. A
-	// ValidationError is returned for invalid input. Supported by the
-	// ServiceNow data source only.
+	// ValidationError is returned for invalid input.
 	SearchProjectsByProductVersion(ctx context.Context, req domain.SearchProjectsByProductVersionRequest) (domain.SearchProjectsByProductVersionResponse, error)
-	// CreateDeployedProduct creates a new deployed product. Supported by the
-	// ServiceNow data source, and by DATA_SOURCE=postgres-servicenow-dual-write
-	// (SN-first, synchronous -- see deployedProductService.createDeployedProductSNFirst).
-	// Not supported by plain DATA_SOURCE=postgres.
+	// CreateDeployedProduct creates a new deployed product.
 	CreateDeployedProduct(ctx context.Context, req domain.CreateDeployedProductRequest) (domain.CreateDeployedProductResponse, error)
 	// UpdateDeployedProduct updates a deployed product's cores, tps, description, update-level
 	// history, or deactivates it. Either detail fields (which now include Updates, a whole-array
 	// replace of the update-level history) or Active=false must be provided, but not both.
-	// Supported by the ServiceNow data source, and by
-	// DATA_SOURCE=postgres-servicenow-dual-write (Postgres-first, ServiceNow
-	// mirrored asynchronously afterward). Not supported by plain
-	// DATA_SOURCE=postgres.
 	UpdateDeployedProduct(ctx context.Context, req domain.UpdateDeployedProductRequest) (domain.UpdateDeployedProductResponse, error)
 	// SearchDeployedProductMetrics returns core-count metrics for the deployed product
 	// identified by id, charted over req's date range. A ValidationError is returned for
 	// invalid input (malformed UUID, invalid/unordered dates, or a range exceeding one year).
-	// Supported by the ServiceNow data source only.
 	SearchDeployedProductMetrics(ctx context.Context, id string, req domain.DeployedProductMetricsRequest) (domain.DeployedProductMetricsResponse, error)
 	// SearchDeployedProductUsageCounts returns usage-count metrics for the deployed product
 	// identified by id, charted over req's date range. Same validation as
-	// SearchDeployedProductMetrics. Supported by the ServiceNow data source only.
+	// SearchDeployedProductMetrics.
 	SearchDeployedProductUsageCounts(ctx context.Context, id string, req domain.DeployedProductUsageCountsRequest) (domain.DeployedProductUsageCountsResponse, error)
 }
 
@@ -808,7 +778,7 @@ type CaseService interface {
 	CreateCase(ctx context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error)
 	// GetCaseByID returns the enriched case view for the given UUID. A
 	// ValidationError is returned for a malformed UUID; a NotFoundError if no
-	// case matches OR (Postgres data source) it exists but is outside the
+	// case matches OR it exists but is outside the
 	// caller's AccessScope -- see ProjectService.GetProjectByID's identical
 	// note and CLAUDE.md for the full rule.
 	GetCaseByID(ctx context.Context, id string) (domain.CaseView, error)
@@ -817,11 +787,7 @@ type CaseService interface {
 	// project_role_enum label, e.g. "SECURITY_CONTACT" or "PORTAL_USER") --
 	// see CaseRepository.ProjectContactEmailsByRole's own doc comment for the
 	// full join. Used by publishCaseCreatedEvent to resolve an announcement
-	// case's recipients. A deployment with no Postgres access at all (a pure
-	// ServiceNow data source with no pgFallback configured) returns an empty
-	// slice and no error -- this schema is Postgres-only, and an announcement
-	// case there simply falls back to the account's default watchers, same
-	// as an empty real result.
+	// case's recipients.
 	ProjectContactEmailsByRole(ctx context.Context, projectID, role string) ([]string, error)
 	// AccountDefaultWatcherEmails returns the account owning projectID's
 	// named stakeholders' email addresses (technical owner, secondary
@@ -829,25 +795,19 @@ type CaseService interface {
 	// success manager) plus, conditionally, projectID's own onboarding
 	// owner -- see CaseRepository.AccountDefaultWatcherEmails' own doc
 	// comment for why these are resolved fresh at publish time rather than
-	// read from a persisted watch list. A project with no linked account,
-	// or no Postgres access at all (a pure ServiceNow data source with no
-	// pgFallback configured), returns an empty slice and no error.
+	// read from a persisted watch list. A project with no linked account
+	// returns an empty slice and no error.
 	AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error)
 	// AccountSRETeam returns the SRE team of the account owning projectID; "" with no error when there is none or no Postgres access.
 	AccountSRETeam(ctx context.Context, projectID string) (id, name string, err error)
 	// ProjectOnboardingInfo returns projectID's own onboarding status and
 	// evaluation-account flag -- see CaseRepository.ProjectOnboardingInfo's
-	// own doc comment. A project with no linked account, or no Postgres
-	// access at all (a pure ServiceNow data source with no pgFallback
-	// configured), returns the zero values and no error.
+	// own doc comment. A project with no linked account
+	// returns the zero values and no error.
 	ProjectOnboardingInfo(ctx context.Context, projectID string) (onboardingStatus string, isEvaluationAccount bool, err error)
 	// GetCaseEtaSharedOn returns work_item.eta_shared_on for caseID -- see
-	// CaseRepository.GetCaseEtaSharedOn's own doc comment. Lets the plain
-	// ServiceNow data source's own GetCaseByID (which has no Postgres row of
-	// its own to read this from, unlike BestCaseFixEta/etc., which ARE real
-	// ServiceNow fields) merge in the one fix-ETA-related fact that only
-	// ever lives in Postgres. A deployment with no Postgres access at all
-	// (pgFallback nil) returns nil and no error.
+	// CaseRepository.GetCaseEtaSharedOn's own doc comment. Returns nil and no
+	// error when it was never set.
 	GetCaseEtaSharedOn(ctx context.Context, caseID string) (*time.Time, error)
 	// SearchCases returns a paginated list of cases filtered by optional project IDs,
 	// deployment IDs, deployed product IDs, state keys, severity keys, and search query.
@@ -875,8 +835,7 @@ type CaseService interface {
 	// an external caller, who may not write a WORK_NOTE themselves. The author
 	// is still resolved from the caller's token. It is for server-side use only:
 	// no route may expose it, and the caller must already have authorised
-	// req.CaseID. On the Postgres data source the row is written as the
-	// system identity; on ServiceNow it is the same call as CreateCaseComment.
+	// req.CaseID. The row is written as the system identity.
 	CreateInternalCaseComment(ctx context.Context, req domain.CreateCaseCommentRequest) (domain.CreateCaseCommentResponse, error)
 	// CreateCaseCommentAs is CreateCaseComment for a caller that already
 	// knows who is acting (actorEmail) and has no live x-user-id-token to
@@ -891,20 +850,17 @@ type CaseService interface {
 	// combinable-field-bundle (subject/description/deployment/deployed product/fix-ETA
 	// estimates/related case/workaround-provided) of a case.
 	// A ValidationError is returned for invalid values or malformed UUID; a NotFoundError if no case matches.
-	// WatchList is supported by both data sources (Postgres via work_item_watcher,
-	// migration 0042) and is mutually exclusive with State/Severity/WorkState.
-	// BestCaseFixEta/MostLikelyFixEta/WorstCaseFixEta are supported by both data sources
-	// (Postgres via work_item.best_case_eta/most_likely_eta/worst_case_eta, part of the
+	// WatchList is stored in work_item_watcher (migration 0042) and is mutually exclusive with State/Severity/WorkState.
+	// BestCaseFixEta/MostLikelyFixEta/WorstCaseFixEta are stored in
+	// (work_item.best_case_eta/most_likely_eta/worst_case_eta, part of the
 	// combinable-field-bundle CaseRepository.UpdateCaseFields writes); any subset of the
 	// three may be combined with the bundle's other fields in one request, but the bundle
 	// as a whole is mutually exclusive with State/Severity/WorkState/WatchList/
 	// MarkFixIssued/Acknowledge/AssigneeEmail/ParentID.
-	// MarkFixIssued (Postgres/postgres-servicenow-dual-write only) is a true-only,
+	// MarkFixIssued is a true-only,
 	// first-write-wins mark of the case's fix-issued timestamp, mutually exclusive with
 	// every other field on this request.
-	// Acknowledge, AssigneeEmail, and ParentID are each their own exclusive branch,
-	// supported on the Postgres data source (not ServiceNow-only, despite this method's
-	// older doc history saying otherwise).
+	// Acknowledge, AssigneeEmail, and ParentID are each their own exclusive branch.
 	// Transitioning State to closed is rejected with a ValidationError if the case has any
 	// open task that is visible to the customer (the authoritative case-close gate).
 	UpdateCase(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error)
@@ -939,15 +895,13 @@ type CaseService interface {
 	SearchTags(ctx context.Context, req domain.SearchTagsRequest) ([]domain.Tag, error)
 	// GetCaseFeedback returns the feedback previously submitted for the case identified
 	// by id. A NotFoundError is returned if none has been submitted.
-	// Supported by the ServiceNow data source only.
 	GetCaseFeedback(ctx context.Context, id string) (domain.CaseEmojiFeedback, error)
 	// SubmitCaseFeedback records feedback for the case identified by id. A ValidationError
-	// is returned for invalid input. Supported by the ServiceNow data source only.
+	// is returned for invalid input.
 	SubmitCaseFeedback(ctx context.Context, id string, req domain.SubmitCaseFeedbackRequest) (domain.SubmitCaseFeedbackResponse, error)
 }
 
 // CaseGithubIssueService defines the operation for filing a GitHub issue from a case.
-// All methods require the ServiceNow data source; there is no Postgres fallback.
 type CaseGithubIssueService interface {
 	// CreateCaseGithubIssue files a new GitHub issue on the internal repo mapped to the
 	// case's product, and appends a work note on the case with the resulting issue URL.
@@ -958,8 +912,7 @@ type CaseGithubIssueService interface {
 // CaseEscalationService is a case-scoped convenience layer over
 // EscalationService (below): it's what backs GET/POST /cases/{id}/escalations,
 // delegating to EscalationService.SearchEscalations/CreateEscalation with the
-// case's own filter/CaseID rather than duplicating the SN adapter. All methods
-// require the ServiceNow data source; there is no Postgres fallback.
+// case's own filter/CaseID.
 type CaseEscalationService interface {
 	// SearchCaseEscalations returns the full escalation history for the given
 	// case, newest first, plus CurrentNotifiedUsers (the most recent record's
@@ -990,7 +943,6 @@ type CatalogService interface {
 
 // FeedbackService defines the operations available on the case-feedback (satisfaction
 // rating) entity, for the case-feedback dashboard's list and rating-trend views.
-// All methods require the ServiceNow data source; there is no Postgres fallback.
 type FeedbackService interface {
 	// SearchFeedback returns a paginated list of case-feedback records, optionally
 	// filtered by case, accounts, and submission date range. A ValidationError is
@@ -1039,8 +991,7 @@ type CallRequestService interface {
 // doesn't have (same blocker as CaseService.CreateCase); the other two need
 // per-stage, per-approver approval records this schema doesn't have either.
 type ChangeRequestService interface {
-	// CreateChangeRequest creates a new change request in ServiceNow. Subject is required.
-	// Supported by the ServiceNow data source only.
+	// CreateChangeRequest creates a new change request. Subject is required.
 	CreateChangeRequest(ctx context.Context, req domain.CreateChangeRequestRequest) (domain.CreateChangeRequestResponse, error)
 
 	// SearchChangeRequests returns a paginated list of change requests filtered by optional
@@ -1064,18 +1015,16 @@ type ChangeRequestService interface {
 	// deployment products that follow from the deployments chosen so far
 	// (req.DeploymentIDs, which must belong to the project) -- the same derivation
 	// create and PATCH validate against -- and the project's registered customer
-	// contacts, which are the read-only Customer Group. PostgreSQL data source only;
-	// a ValidationError on the ServiceNow data source.
+	// contacts, which are the read-only Customer Group.
 	GetChangeRequestLinkOptions(ctx context.Context, req domain.ChangeRequestLinkOptionsRequest) (domain.ChangeRequestLinkOptionsResponse, error)
 
 	// GetChangeRequestApprovals returns the approval stages and per-approver status
-	// for a single change request identified by UUID. Supported by the ServiceNow data
-	// source only.
+	// for a single change request identified by UUID.
 	GetChangeRequestApprovals(ctx context.Context, id string) (domain.ChangeRequestApprovals, error)
 
 	// DecideChangeRequestApproval submits the caller's decision ("approved" or
 	// "rejected") on their own pending approval for a change request identified
-	// by UUID. Supported by the ServiceNow data source only.
+	// by UUID.
 	DecideChangeRequestApproval(ctx context.Context, id, decision string) (domain.ChangeRequestApprovalDecisionResponse, error)
 }
 
@@ -1113,7 +1062,6 @@ type TimeCardService interface {
 }
 
 // ConfigurationItemService defines the operations available on the configuration items entity.
-// All methods require the ServiceNow data source; there is no Postgres fallback.
 type ConfigurationItemService interface {
 	// SearchConfigurationItems returns a paginated list of CMDB configuration items filtered by
 	// optional search query.
@@ -1210,7 +1158,6 @@ type TaskSlaService interface {
 }
 
 // TaskService defines the operations available on the tasks entity.
-// All methods require the ServiceNow data source; there is no Postgres fallback.
 type TaskService interface {
 	// SearchCaseTasks returns a paginated list of tasks for the case identified by
 	// caseID. A ValidationError is returned for invalid input (e.g. malformed UUID).
@@ -1256,8 +1203,7 @@ type ProductVulnerabilityService interface {
 	// present in items is deleted and everything that is present is upserted. Callers MUST
 	// submit the complete current set, never a partial delta, or records will be deleted.
 	// An empty items list, an empty or duplicate WSO2ID, an over-length field or an
-	// unrecognised severity is a ValidationError and changes nothing. The Postgres data
-	// source applies the replace in one transaction; the ServiceNow data source delegates it.
+	// unrecognised severity is a ValidationError and changes nothing. The replace is applied in one transaction.
 	SyncProductVulnerabilities(ctx context.Context, items []domain.ProductVulnerabilitySyncItem) (domain.ProductVulnerabilitySyncResult, error)
 }
 
@@ -1287,7 +1233,7 @@ type IncidentService interface {
 	// returned for invalid input.
 	AggregateIncidents(ctx context.Context, req domain.AggregateIncidentsRequest) (domain.AggregateResponse, error)
 
-	// CreateIncident creates a new incident in ServiceNow.
+	// CreateIncident creates a new incident.
 	// callerId, category, serviceId, impact, urgency, and subject are required.
 	CreateIncident(ctx context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error)
 
@@ -1297,10 +1243,6 @@ type IncidentService interface {
 
 	// UpdateIncident partially updates an existing incident. At least one field must be
 	// provided. A NotFoundError is returned if the incident does not exist.
-	// On DATA_SOURCE=postgres-servicenow-dual-write only the state-transition fields
-	// (State, AssignedEngineerID, ResolutionCode, ResolutionNotes, ResolvedByID) and
-	// WorkNotes/AdditionalComments are supported -- every other field is rejected with
-	// a ValidationError (see incidentService.UpdateIncident's own doc comment).
 	UpdateIncident(ctx context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error)
 
 	// SearchIncidentActivities returns a paginated activity feed for an incident.
@@ -1347,7 +1289,6 @@ type ProblemService interface {
 	GetProblem(ctx context.Context, id string) (domain.ProblemDetail, error)
 
 	// CreateProblem creates a new problem. Subject is required; OriginCaseID is optional.
-	// Supported by the ServiceNow data source only.
 	CreateProblem(ctx context.Context, req domain.CreateProblemRequest) (domain.ProblemDetail, error)
 
 	// UpdateProblem partially updates an existing problem -- a forward state transition
@@ -1383,7 +1324,6 @@ type IncidentTaskService interface {
 }
 
 // ConversationService defines the operations available on the conversations entity.
-// All methods require the ServiceNow data source; there is no Postgres fallback.
 type ConversationService interface {
 	// SearchConversations returns a paginated list of conversations filtered by optional
 	// project IDs, states, search query, and createdByMe. A ValidationError is returned
@@ -1403,7 +1343,7 @@ type ConversationService interface {
 
 // GlobalService serves system-wide metadata and cross-entity search that
 // isn't scoped to any single project or case. Both methods have Postgres-backed
-// implementations (globalService); GlobalSearch on that data source returns
+// implementations (globalService); GlobalSearch returns
 // only what the caller may see (AccessService), so it also needs token
 // validation to be configured.
 type GlobalService interface {
@@ -1416,10 +1356,8 @@ type GlobalService interface {
 }
 
 // EscalationService defines the operations available on the escalations
-// entity. On Postgres, SearchEscalations is backed by case_escalation/
-// case_escalation_notification_list (migration 0054); CreateEscalation
-// requires the ServiceNow data source -- see EscalationRepository's own doc
-// comment for why.
+// entity, backed by case_escalation/case_escalation_notification_list
+// (migration 0054).
 type EscalationService interface {
 	// SearchEscalations returns a paginated list of escalations filtered by optional case
 	// IDs and current escalation levels. A ValidationError is returned for invalid input.
@@ -1431,7 +1369,6 @@ type EscalationService interface {
 }
 
 // InstanceService defines the operations available on the instances entity.
-// All methods require the ServiceNow data source; there is no Postgres fallback.
 type InstanceService interface {
 	// SearchInstances returns a paginated list of instances filtered by optional
 	// project/deployment/deployed-product IDs (mutually exclusive) and date range.
@@ -1504,8 +1441,7 @@ type KnowledgeBaseService interface {
 	SetKnowledgeBaseActive(ctx context.Context, id string, req domain.UpdateKnowledgeBaseActiveRequest) (domain.KnowledgeBase, error)
 }
 
-// OutageService defines the operations available on the outages entity. All
-// methods require the ServiceNow data source; there is no Postgres fallback.
+// OutageService defines the operations available on the outages entity.
 // OutageNotificationService decides which internal-stakeholder outage emails
 // are due and records that they were reported. It does not send them — see
 // Sweep's own doc comment for why delivery belongs to the caller.

@@ -23,9 +23,8 @@ import (
 )
 
 // The case type transfer only exists where routes.go wires it
-// (service.WithCaseTypeTransfer). Left out, a type change is refused with the
-// old "only supported for the ServiceNow data source" 400, which is how it
-// failed for every case. This fails if routes.go loses the call.
+// (service.WithCaseTypeTransfer). Left out, every case type change fails.
+// This fails if routes.go loses the call.
 func TestRoutes_CaseTypeTransferIsWired(t *testing.T) {
 	src, err := os.ReadFile("routes.go")
 	if err != nil {

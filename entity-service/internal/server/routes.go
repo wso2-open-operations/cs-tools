@@ -1119,12 +1119,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 	escalationRepo := repository.NewEscalationRepository(repository.NewScoped(db), escalationNotifyCfg)
 	activeEscalationSvc := service.NewEscalationService(escalationRepo, userRepo, caseRepo, accessSvc)
-	// case.escalated is what emails an escalation's notification list -- on
-	// for DATA_SOURCE=postgres and dual-write alike, off with
-	// CASE_ESCALATION_NOTICES_ENABLED=false. Under dual-write ServiceNow's
-	// "Internal Escalation notification" flow (record create on
-	// sn_customerservice_case_escalation, discovery scripts 79/80) would mail
-	// the mirrored row too; it is switched off where SN delivers mail. See
+	// case.escalated is what emails an escalation's notification list. On
+	// unless CASE_ESCALATION_NOTICES_ENABLED=false. See
 	// Config.CaseEscalationNoticesOn.
 	if cfg.CaseEscalationNoticesOn() {
 		activeEscalationSvc = service.WithEscalationNotices(activeEscalationSvc, eventPublisher)
@@ -1158,16 +1154,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 
 	// sr_category/catalog_item/catalog_item_category/catalog_variable/
 	// sr_category_routing_rule (migrations 000067-000071) back the service
-	// request catalog on the Postgres data source, so these routes are
-	// registered for both data sources. Under dual-write, SearchCatalogs
-	// still reads from ServiceNow -- see catalogService.snMirror's own doc
-	// comment for why (deployed_product/routing-rule data was never
-	// backfilled from ServiceNow, same gap as deployments/deployed-products/
-	// instances). GetCatalogItemVariables is the exception: catalog_variable's
-	// extra fields and its catalog_variable_choice table (migration 0125) are
-	// kept current by a separate sync service, so that one read goes to
-	// Postgres under dual-write too -- see catalogService.GetCatalogItemVariables'
-	// own doc comment.
+	// request catalog.
 	catalogRepo := repository.NewCatalogRepository(repository.NewScoped(db))
 	activeCatalogSvc := service.NewCatalogService(catalogRepo)
 	catalogHandler := handler.NewCatalogHandler(activeCatalogSvc)
@@ -1183,16 +1170,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// operations/csm-scheduled-tasks, which is what switches it on.
 	//
 	// It acts through activeCaseSvc, so its comments, state changes and the close
-	// follow the deployment's data source like every other case write: Postgres
-	// only on DATA_SOURCE=postgres, and Postgres first with an asynchronous,
-	// best-effort ServiceNow mirror on postgres-servicenow-dual-write (a failed
-	// mirror is recorded in sn_writeback_failures and never fails or repeats a
-	// stage). The workflow's own position (step, clock) and audit rows are
-	// Postgres-only: ServiceNow has no field that API accepts for them.
-	//
-	// The routes are always registered. Where the feature cannot run
-	// (DATA_SOURCE=servicenow, which has no Postgres case tables to work from) they answer an explicit 503 naming the reason, so an enabled scheduler
-	// fails with that sentence in its alert instead of a bare 404.
+	// go through the same path as every other case write.
 	autoclosureSvc := service.NewAutoclosureService(
 		repository.NewAutoclosureRepository(repository.NewScoped(db)),
 		activeCaseSvc, accessSvc, cfg.AutoclosureSystemUserEmail)
@@ -1202,14 +1180,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	service.WithPendingVerificationQueue(autoclosureSvc, repository.NewPendingVerificationRepository(repository.NewScoped(db)))
 	autoclosureHandler := handler.NewAutoclosureHandler(autoclosureSvc)
 
-	// Case feedback (CSAT submissions): the ServiceNow data source reads it
-	// from the backing system; both Postgres data sources read
-	// work_item_feedback (migration 0102). Dual write deliberately does NOT
-	// read from the backing system -- like every other read in that mode it
-	// stays on Postgres -- and the CSM side never writes feedback, so there is
-	// no writeback wrapper here. Routes are registered for every data source;
-	// NewUnavailableFeedbackService remains only as the documented-503
-	// fallback for a source with no feedback store.
+	// Case feedback (CSAT submissions) is read from work_item_feedback
+	// (migration 0102).
 	activeFeedbackSvc := service.NewPostgresFeedbackService(repository.NewFeedbackRepository(repository.NewScoped(db)))
 	feedbackHandler := handler.NewFeedbackHandler(activeFeedbackSvc)
 
