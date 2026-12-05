@@ -380,7 +380,7 @@ type IncidentHandler struct {
 	// product_team project restriction in CreateIncidentComment (see
 	// restrictedProjectTypes below).
 	access *AccessGuard
-	// restrictedProjectTypes is the configured CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES
+	// restrictedProjectTypes is the configured PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES
 	// set (project.subscriptionType values -- entity-service's
 	// IncidentProjectRef.SubscriptionType, derived from project_type.name;
 	// see that repo's own CLAUDE.md) — a product_team-only caller (one
@@ -407,7 +407,7 @@ func (h *IncidentHandler) WithAccessGuard(g *AccessGuard) *IncidentHandler {
 }
 
 // WithRestrictedProductTeamProjectTypes wires the
-// CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES allow-list into this
+// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES allow-list into this
 // handler — see restrictedProjectTypes' own doc comment. Returns h for
 // chaining at the construction site.
 func (h *IncidentHandler) WithRestrictedProductTeamProjectTypes(types []string) *IncidentHandler {

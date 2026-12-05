@@ -64,7 +64,7 @@ export const PORTAL_ROLE = {
   // Grants PermViewIncidents and PermCreateIncidentComment on the backend
   // (internal/handler/access.go) -- viewing incidents specifically (not the
   // rest of Operations) and commenting on them, except on a project whose
-  // subscription type the backend's CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES
+  // subscription type the backend's PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES
   // names. See canViewIncidents below.
   productTeam: "product_team",
 } as const;

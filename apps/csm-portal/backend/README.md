@@ -438,7 +438,7 @@ Example: `AUTH_ESCALATOR_ROLES=example-escalators-role,example-leads-role`.
 
 | Variable | Required | Description |
 |---|---|---|
-| `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` | No | Comma-separated project `subscriptionType` values (entity-service's `IncidentProjectRef.SubscriptionType`, e.g. `managed_cloud_subscription`). A `product_team`-only caller (no full `write`) is refused `POST /incidents/{id}/comments` on an incident whose project's subscription type is in this list; `cs_engineer`/`admin` are never affected. Unset/empty means nobody is restricted |
+| `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | No | Comma-separated project `subscriptionType` values (entity-service's `IncidentProjectRef.SubscriptionType`, e.g. `managed_cloud_subscription`). A `product_team`-only caller (no full `write`) is refused `POST /incidents/{id}/comments` on an incident whose project's subscription type is in this list; `cs_engineer`/`admin` are never affected. Unset/empty means nobody is restricted |
 
 Permissions and the routes they guard (`internal/handler/access.go` is the source of truth):
 
@@ -449,7 +449,7 @@ Permissions and the routes they guard (`internal/handler/access.go` is the sourc
 | `view_shared_entity` | The subset of reads shared with the sales audience (`GET /cases/{id}`, `POST /cases/search`, accounts, projects, team members): everyone with `view` plus the sales-solutions role |
 | `view_operations` | Operations reads: change requests, problems, incident tasks, outages, alerts (incidents are `view_incidents`, below). `cs_engineer`, `admin`, `security_team` |
 | `view_incidents` | Incident reads only: `POST /incidents/search`/`aggregate`, `GET /incidents/create-defaults`/`{id}`, `POST /incidents/{id}/comments`/`activities` search. The identical set `view_operations` grants, plus `product_team` |
-| `create_incident_comment` | `POST /incidents/{id}/comments`; a `product_team`-only caller is refused on a project whose subscription type is named in `CSM_PRODUCT_TEAM_RESTRICTED_PROJECT_TYPES` (see above). `product_team`, `cs_engineer`, `admin` |
+| `create_incident_comment` | `POST /incidents/{id}/comments`; a `product_team`-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` (see above). `product_team`, `cs_engineer`, `admin` |
 | `time_cards_and_updates` | Time-card routes and update-level lookups. `cs_engineer`, `admin`, time-card approver |
 | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state`; checked inside the handler. Time-card approver and `admin` |
 | `escalate` | `POST /cases/{id}/escalations`; de-escalating also requires being one of the case's team leads |
