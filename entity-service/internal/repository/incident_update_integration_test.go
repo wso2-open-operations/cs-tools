@@ -25,6 +25,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
 // UpdateIncidentLifecycle's record fields against a real database: the
@@ -251,8 +252,20 @@ func TestIncidentDetailIntegration_RoundTripsProjectReference(t *testing.T) {
 	cleanup()
 	t.Cleanup(cleanup)
 
-	mustExec(t, pool, `INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name)
-		VALUES ($1, NOW(), NOW(), 't', 't', 'PROJ-EXAMPLE', 'sf-proj-example', 'Example Project')`, projectID)
+	// project_type.name is UNIQUE and is reference data this test must not
+	// collide with (a real "Managed Cloud Subscription" row may already
+	// exist) -- upsert by name instead of inserting blind, and never delete
+	// this row in cleanup, since it may have pre-existed this test.
+	var projectTypeID string
+	if err := pool.QueryRow(context.Background(), `INSERT INTO project_type (id, created_on, updated_on, created_by, updated_by, name)
+		VALUES (gen_random_uuid(), NOW(), NOW(), 't', 't', 'Managed Cloud Subscription')
+		ON CONFLICT (name) DO UPDATE SET updated_on = NOW()
+		RETURNING id`).Scan(&projectTypeID); err != nil {
+		t.Fatalf("upsert project_type: %v", err)
+	}
+
+	mustExec(t, pool, `INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, project_type_id)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'PROJ-EXAMPLE', 'sf-proj-example', 'Example Project', $2)`, projectID, projectTypeID)
 	mustExec(t, pool, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type, project_id)
 		VALUES ($1, NOW(), NOW(), 't', 't', 'INC-PROJ-1', 'with project', 'INCIDENT', $2)`, incidentID, projectID)
 	mustExec(t, pool, `INSERT INTO incident (id, category, impact, urgency, priority)
@@ -270,6 +283,9 @@ func TestIncidentDetailIntegration_RoundTripsProjectReference(t *testing.T) {
 	}
 	if v.Project == nil || v.Project.ID != projectID || v.Project.Key != "PROJ-EXAMPLE" || v.Project.Name != "Example Project" {
 		t.Fatalf("Project = %#v, want id=%s key=PROJ-EXAMPLE name=\"Example Project\"", v.Project, projectID)
+	}
+	if v.Project.SubscriptionType != domain.SubscriptionTypeManagedCloudSubscription {
+		t.Errorf("Project.SubscriptionType = %q, want %q", v.Project.SubscriptionType, domain.SubscriptionTypeManagedCloudSubscription)
 	}
 
 	v2, err := repo.GetIncidentByID(ctx, incidentNoProjID)

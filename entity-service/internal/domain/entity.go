@@ -7308,13 +7308,17 @@ type IncidentWatchListItem struct {
 }
 
 // IncidentProjectRef is an incident's linked project: EntityRef's id/name plus
-// the project's own `key` column. CaseView.ProjectDetails (a plain EntityRef)
-// carries only id/name because nothing downstream of it needs the key; this
-// one does -- see IncidentView.Project's own doc comment.
+// the project's own `key` column and its derived SubscriptionType (see that
+// type's own doc comment -- the same project_type.name -> SubscriptionType
+// mapping ProjectView.SubscriptionType already uses, via the repository's own
+// projectTypeNameToSubscriptionType). CaseView.ProjectDetails (a plain
+// EntityRef) carries only id/name because nothing downstream of it needs
+// either; this one does -- see IncidentView.Project's own doc comment.
 type IncidentProjectRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Key  string `json:"key"`
+	ID               string           `json:"id"`
+	Name             string           `json:"name"`
+	Key              string           `json:"key"`
+	SubscriptionType SubscriptionType `json:"subscriptionType"`
 }
 
 // IncidentView is the full detail representation returned by GET /incidents/{id}.

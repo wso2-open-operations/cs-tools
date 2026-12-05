@@ -461,14 +461,17 @@ so an alert-born incident is exactly the entity the `incident.*` events
 describe. csm-notification-service's call-escalation ladder escalates it like
 any other.
 
-**`IncidentView` carries the incident's linked project (`project.id`/`name`/`key`), sourced via
-`work_item.project_id`** — the same column every other `work_item` type already carries, incident
-included (`incident.id = work_item.id`), but one the `incident` table and `IncidentView` never
-surfaced on their own before. Nil when the incident has no project linked (a valid, pre-existing
-state, the same as `CaseView.ProjectDetails`). Only `GetIncidentByID` (the detail read) populates
-it today; `SearchIncidents`/`SearchIncidentView` do not carry it yet. Added so a consumer that
-needs to match an incident to its project's `key` (not its sys_id, not `project.number`) can do so
-without a second lookup — see `apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
+**`IncidentView` carries the incident's linked project (`project.id`/`name`/`key`/`subscriptionType`),
+sourced via `work_item.project_id`** — the same column every other `work_item` type already carries,
+incident included (`incident.id = work_item.id`), but one the `incident` table and `IncidentView`
+never surfaced on their own before. `subscriptionType` is the project's `project_type.name`
+(`project.project_type_id`) run through the same `projectTypeNameToSubscriptionType` mapping
+`ProjectView.SubscriptionType` already uses — not re-derived, the one function reused. Nil/zero
+when the incident has no project linked (a valid, pre-existing state, the same as
+`CaseView.ProjectDetails`). Only `GetIncidentByID` (the detail read) populates it today;
+`SearchIncidents`/`SearchIncidentView` do not carry it yet. Added so a consumer can match an
+incident to its project's `key`/`subscriptionType` without a second lookup — see
+`apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
 
 ## Event Hub publishing
 

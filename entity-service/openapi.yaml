@@ -36800,6 +36800,18 @@ components:
               type: string
             key:
               type: string
+            subscriptionType:
+              type: string
+              enum:
+                - development_support
+                - managed_cloud_subscription
+                - evaluation_subscription
+                - subscription
+                - cloud_evaluation_support
+                - internal
+                - platformer_subscription
+                - cloud_support
+                - professional_services
           required: [id, name, key]
         contactType:
           description: >-
