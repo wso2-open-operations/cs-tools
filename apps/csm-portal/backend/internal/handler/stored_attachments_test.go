@@ -183,6 +183,13 @@ func TestStoredAttachments_ProductTeamOnlyOnIncidents(t *testing.T) {
 			t.Errorf("status %d, forwarded=%v", rec.Code, f.upload != nil)
 		}
 	})
+	t.Run("an upstream outage is not a permission refusal", func(t *testing.T) {
+		f := &fakeStoredEntity{incidentErr: &apierror.Error{StatusCode: http.StatusServiceUnavailable, Body: "down"}}
+		h := NewStoredAttachmentHandler(f).WithAccessGuard(guard)
+		if rec := post(h, body); rec.Code == http.StatusForbidden || rec.Code < 500 {
+			t.Errorf("status %d, want a 5xx", rec.Code)
+		}
+	})
 	t.Run("a draft upload with no parentId is refused", func(t *testing.T) {
 		f := &fakeStoredEntity{}
 		h := NewStoredAttachmentHandler(f).WithAccessGuard(guard)

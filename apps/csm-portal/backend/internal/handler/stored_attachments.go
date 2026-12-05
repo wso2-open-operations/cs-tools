@@ -91,7 +91,15 @@ func (h *StoredAttachmentHandler) authorizeProductTeamUpload(w http.ResponseWrit
 	}
 	incidentBody, err := h.entity.GetIncident(r.Context(), t.ParentID)
 	if err != nil {
-		writeError(w, http.StatusForbidden, refusal)
+		// Only "no such incident" is a refusal; an outage is not a permission
+		// problem and must not read as one.
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusBadRequest) {
+			writeError(w, http.StatusForbidden, refusal)
+			return false
+		}
+		slog.ErrorContext(r.Context(), "entity GetIncident failed during upload guard", "userID", user.UserID, "err", summarizeErr(err))
+		mapUpstreamErrorGeneric(w, err, "Failed to start the attachment upload.")
 		return false
 	}
 	if len(h.restrictedProjectTypes) > 0 && incidentTargetsRestrictedProject(incidentBody, h.restrictedProjectTypes) {

@@ -19,12 +19,12 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
@@ -1391,6 +1391,29 @@ func TestPatchIncidentProductTeamAssignToSelfOnly(t *testing.T) {
 			}
 		})
 	}
+	t.Run("an identity lookup failure is not a 403", func(t *testing.T) {
+		var patched bool
+		c := newClient(&patched, `{"id":"i"}`)
+		c.getUserMeFn = func(context.Context) ([]byte, error) {
+			return nil, &apierror.Error{StatusCode: http.StatusServiceUnavailable, Body: "down"}
+		}
+		w := patch(c, self, nil)
+		if w.Code == http.StatusForbidden || w.Code < 500 || patched {
+			t.Errorf("status %d patched=%v, want a 5xx and no forward", w.Code, patched)
+		}
+	})
+	t.Run("redacts an embedded base64 image in the response", func(t *testing.T) {
+		var patched bool
+		c := newClient(&patched, `{"id":"i"}`)
+		c.patchIncidentFn = func(context.Context, string, []byte) ([]byte, error) {
+			return []byte(`{"description":"<img src=\"data:image/png;base64,AAAABBBBCCCC\">"}`), nil
+		}
+		w := patch(c, self, nil)
+		assertStatus(t, w, http.StatusOK)
+		if strings.Contains(w.Body.String(), "AAAABBBBCCCC") {
+			t.Errorf("base64 payload leaked: %s", w.Body.String())
+		}
+	})
 	t.Run("refuses a restricted project type", func(t *testing.T) {
 		var patched bool
 		w := patch(newClient(&patched, `{"id":"i","project":{"subscriptionType":"managed_cloud_subscription"}}`), self, []string{"managed_cloud_subscription"})

@@ -698,6 +698,12 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// A product_team caller (no PermDownloadAttachment) now reaches this response,
+	// and it carries the full incident, description included.
+	if shouldRedactInlineImages(h.access, user.Roles) {
+		result = redactRawBase64Images(result)
+	}
+
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -729,8 +735,21 @@ func isAssignToSelfBody(body []byte, selfID string) bool {
 // not restricted.
 func (h *IncidentHandler) authorizeAssignToSelf(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, id string, body []byte) bool {
 	ensureUserProvisioned(r.Context(), h.entity, user)
-	selfID := resolveCurrentUserID(r.Context(), h.entity, user)
-	if selfID == "" || !isAssignToSelfBody(body, selfID) {
+	me, err := h.entity.GetUserMe(r.Context())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity GetUserMe failed during assign guard", "userID", user.UserID, "incidentID", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to update incident.")
+		return false
+	}
+	var self struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(me, &self); err != nil || self.ID == "" {
+		slog.ErrorContext(r.Context(), "entity GetUserMe returned no usable id during assign guard", "userID", user.UserID, "incidentID", id)
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return false
+	}
+	if !isAssignToSelfBody(body, self.ID) {
 		writeError(w, http.StatusForbidden, "You can only assign an incident to yourself.")
 		return false
 	}
