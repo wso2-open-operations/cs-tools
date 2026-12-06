@@ -599,9 +599,10 @@ func main() {
 	route("PATCH /users/{id}", handler.PermWrite, usersHandler.UpdateUser)
 	// Admin-only, like POST /users' own grantRoles field (the same
 	// grantableRoles resolution and the same GET /roles/grantable vocabulary)
-	// -- grants a portal permission role to a user who already exists,
-	// instead of only at the moment a new one is created.
-	route("POST /users/{id}/roles", handler.PermAdmin, usersHandler.GrantUserRoles)
+	// -- grants and revokes portal permission roles on a user who already
+	// exists (the portal's role checkboxes), instead of only at the moment a
+	// new one is created.
+	route("PATCH /users/{id}/roles", handler.PermAdmin, usersHandler.PatchUserRoles)
 	// Registered unconditionally, even when timecardApproverRoleIDs is empty:
 	// GetTimeCardApprovers itself returns 404 when disabled. Registering it
 	// only when configured would instead let the request fall through to the

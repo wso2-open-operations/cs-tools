@@ -19,14 +19,14 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-const postMock = vi.fn();
+const patchMock = vi.fn();
 const getMock = vi.fn();
 
 vi.mock("@config/apiConfig", () => ({
   apiConfig: { backendUrl: "https://example.test" },
 }));
 vi.mock("@api/backend/client", () => ({
-  useBackendApi: () => ({ post: postMock, get: getMock }),
+  useBackendApi: () => ({ patch: patchMock, get: getMock }),
 }));
 
 import GrantUserRoleDialog from "@features/csm-users/components/GrantUserRoleDialog";
@@ -42,7 +42,7 @@ function renderDialog(currentRoles: string[] = []) {
 
 describe("GrantUserRoleDialog", () => {
   beforeEach(() => {
-    postMock.mockReset();
+    patchMock.mockReset();
     getMock.mockReset();
     getMock.mockResolvedValue({ roles: [{ key: "cs_engineer" }, { key: "escalator" }] });
   });
@@ -56,7 +56,7 @@ describe("GrantUserRoleDialog", () => {
   });
 
   it("shows an already-granted role as checked and disabled, and never sends it", async () => {
-    postMock.mockResolvedValue({ granted: ["escalator"] });
+    patchMock.mockResolvedValue({ added: ["escalator"], removed: [] });
     renderDialog(["cs_engineer"]);
 
     const alreadyGranted = await screen.findByRole("checkbox", {
@@ -69,7 +69,7 @@ describe("GrantUserRoleDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: /^grant$/i }));
 
     await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith("/users/user-1/roles", { roles: ["escalator"] }),
+      expect(patchMock).toHaveBeenCalledWith("/users/user-1/roles", { add: ["escalator"], remove: undefined }),
     );
   });
 
@@ -83,7 +83,7 @@ describe("GrantUserRoleDialog", () => {
   });
 
   it("shows a success message naming the granted role(s) on full success", async () => {
-    postMock.mockResolvedValue({ granted: ["cs_engineer"] });
+    patchMock.mockResolvedValue({ added: ["cs_engineer"], removed: [] });
     renderDialog();
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "CS Engineer" }));
@@ -93,7 +93,7 @@ describe("GrantUserRoleDialog", () => {
   });
 
   it("shows a partial-failure message naming both the granted and the failed role(s), and leaves the failed one checked", async () => {
-    postMock.mockResolvedValue({ granted: ["cs_engineer"], failed: ["escalator"] });
+    patchMock.mockResolvedValue({ added: ["cs_engineer"], removed: [], failed: ["escalator"] });
     renderDialog();
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "CS Engineer" }));
@@ -106,7 +106,7 @@ describe("GrantUserRoleDialog", () => {
   });
 
   it("shows an error message when the request fails outright", async () => {
-    postMock.mockRejectedValue(new Error("network error"));
+    patchMock.mockRejectedValue(new Error("network error"));
     renderDialog();
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "CS Engineer" }));

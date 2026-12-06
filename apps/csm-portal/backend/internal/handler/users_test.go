@@ -17,9 +17,11 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -1292,208 +1294,261 @@ func TestCreateUser(t *testing.T) {
 	})
 }
 
-// ----- GrantUserRoles -----
+// ----- PatchUserRoles -----
 
-func TestGrantUserRoles(t *testing.T) {
+func TestPatchUserRoles(t *testing.T) {
 	targetID := "11111111-1111-1111-1111-111111111111"
-	grantable := []GrantableRole{{Key: "cs_engineer", RoleID: "role-cs-engineer"}, {Key: "escalator", RoleID: "role-escalator"}}
+	// "escalator" maps to two real roles: the read side reports the key as held
+	// when the user holds either, so removing it has to clear both.
+	grantable := []GrantableRole{
+		{Key: "cs_engineer", RoleID: "role-cs-engineer"},
+		{Key: "escalator", RoleID: "role-escalator-a"},
+		{Key: "escalator", RoleID: "role-escalator-b"},
+		{Key: "viewer", RoleID: "role-viewer"},
+	}
 
 	newHandler := func(scimClient *mockSCIMClient, entityClient *mockEntityUserClient) *UsersHandler {
 		return NewUsersHandler(scimClient, entityClient, testDirectory(t), nil).WithGrantableRoles(grantable)
 	}
+	targetEntity := func(email string) *mockEntityUserClient {
+		return &mockEntityUserClient{
+			getUserFn: func(_ context.Context, id string) ([]byte, error) {
+				if id != targetID {
+					t.Fatalf("GetUser called with id = %q, want %q", id, targetID)
+				}
+				return []byte(`{"id":"` + targetID + `","email":"` + email + `"}`), nil
+			},
+		}
+	}
+	patch := func(h *UsersHandler, id, body string) *httptest.ResponseRecorder {
+		r := withUser(httptest.NewRequest(http.MethodPatch, "/users/"+id+"/roles", strings.NewReader(body)))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		h.PatchUserRoles(w, r)
+		return w
+	}
+	decode := func(t *testing.T, w *httptest.ResponseRecorder) patchUserRolesResponse {
+		t.Helper()
+		var resp patchUserRolesResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		return resp
+	}
 
 	t.Run("requires authenticated user", func(t *testing.T) {
 		h := newHandler(&mockSCIMClient{}, &mockEntityUserClient{})
-		r := httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles", strings.NewReader(`{"roles":["cs_engineer"]}`))
+		r := httptest.NewRequest(http.MethodPatch, "/users/"+targetID+"/roles", strings.NewReader(`{"add":["cs_engineer"]}`))
 		r.SetPathValue("id", targetID)
 		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
+		h.PatchUserRoles(w, r)
 		assertStatus(t, w, http.StatusUnauthorized)
 		assertErrorMessage(t, w, ErrMsgUnauthorized)
 	})
 
 	t.Run("rejects a malformed id", func(t *testing.T) {
 		h := newHandler(&mockSCIMClient{}, &mockEntityUserClient{})
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/not-a-uuid/roles", strings.NewReader(`{"roles":["cs_engineer"]}`)))
-		r.SetPathValue("id", "not-a-uuid")
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
+		w := patch(h, "not-a-uuid", `{"add":["cs_engineer"]}`)
 		assertStatus(t, w, http.StatusBadRequest)
 		assertErrorMessage(t, w, ErrMsgInvalidUUID)
 	})
 
-	t.Run("rejects invalid JSON body", func(t *testing.T) {
+	t.Run("rejects invalid JSON", func(t *testing.T) {
 		h := newHandler(&mockSCIMClient{}, &mockEntityUserClient{})
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles", strings.NewReader(`not-json`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
+		w := patch(h, targetID, `not-json`)
 		assertStatus(t, w, http.StatusBadRequest)
 		assertErrorMessage(t, w, ErrMsgBadRequest)
 	})
 
-	t.Run("rejects an empty roles list", func(t *testing.T) {
+	t.Run("rejects a request that changes nothing", func(t *testing.T) {
 		h := newHandler(&mockSCIMClient{}, &mockEntityUserClient{})
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles", strings.NewReader(`{"roles":[]}`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
-		assertStatus(t, w, http.StatusBadRequest)
+		for _, body := range []string{`{}`, `{"add":[],"remove":[]}`} {
+			assertStatus(t, patch(h, targetID, body), http.StatusBadRequest)
+		}
 	})
 
-	t.Run("rejects an unknown role key before looking up the target user", func(t *testing.T) {
+	t.Run("rejects an unknown key in either list before looking up the target user", func(t *testing.T) {
 		called := false
 		entityClient := &mockEntityUserClient{
 			getUserFn: func(context.Context, string) ([]byte, error) {
 				called = true
-				return []byte(`{"id":"`+targetID+`","email":"jane@example.com"}`), nil
+				return []byte(`{"id":"` + targetID + `","email":"jane@wso2.com"}`), nil
 			},
 		}
 		h := newHandler(&mockSCIMClient{}, entityClient)
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles", strings.NewReader(`{"roles":["not-a-real-role"]}`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
-		assertStatus(t, w, http.StatusBadRequest)
+		assertStatus(t, patch(h, targetID, `{"add":["not-a-real-role"]}`), http.StatusBadRequest)
+		assertStatus(t, patch(h, targetID, `{"add":["cs_engineer"],"remove":["not-a-real-role"]}`), http.StatusBadRequest)
 		if called {
 			t.Fatal("the target user must not be looked up for an unknown role key")
 		}
 	})
 
-	t.Run("rejects a target whose email isn't a wso2.com address, before calling SCIM", func(t *testing.T) {
+	t.Run("rejects a key that is both added and removed, changing nothing", func(t *testing.T) {
 		called := false
-		entityClient := &mockEntityUserClient{
-			getUserFn: func(context.Context, string) ([]byte, error) {
-				return []byte(`{"id":"` + targetID + `","email":"jane@example.com"}`), nil
-			},
-		}
 		scimClient := &mockSCIMClient{
 			addRoleMembersFn: func(context.Context, string, []string) error {
 				called = true
 				return nil
 			},
+			removeRoleMembersFn: func(context.Context, string, []string) error {
+				called = true
+				return nil
+			},
 		}
-		h := newHandler(scimClient, entityClient)
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles", strings.NewReader(`{"roles":["cs_engineer"]}`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
-		assertStatus(t, w, http.StatusBadRequest)
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		assertStatus(t, patch(h, targetID, `{"add":["cs_engineer"],"remove":["cs_engineer"]}`), http.StatusBadRequest)
+		if called {
+			t.Fatal("SCIM must not be called for a contradictory request")
+		}
+	})
+
+	t.Run("rejects a target whose email isn't a wso2.com address, before calling SCIM", func(t *testing.T) {
+		called := false
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(context.Context, string, []string) error {
+				called = true
+				return nil
+			},
+		}
+		h := newHandler(scimClient, targetEntity("jane@example.com"))
+		assertStatus(t, patch(h, targetID, `{"remove":["cs_engineer"]}`), http.StatusBadRequest)
 		if called {
 			t.Fatal("SCIM must not be called for a non-wso2.com target")
 		}
 	})
 
-	t.Run("grants every requested role and reports 200 on full success", func(t *testing.T) {
-		var grantedRoleIDs []string
-		entityClient := &mockEntityUserClient{
-			getUserFn: func(_ context.Context, id string) ([]byte, error) {
-				if id != targetID {
-					t.Fatalf("GetUser called with id = %q, want %q", id, targetID)
-				}
-				return []byte(`{"id":"`+targetID+`","email":"jane@wso2.com"}`), nil
-			},
-		}
+	t.Run("adds and removes in one call and answers 200", func(t *testing.T) {
+		var addedTo, removedFrom []string
 		scimClient := &mockSCIMClient{
 			addRoleMembersFn: func(_ context.Context, roleID string, emails []string) error {
 				if len(emails) != 1 || emails[0] != "jane@wso2.com" {
 					t.Fatalf("AddRoleMembers emails = %v, want [jane@wso2.com]", emails)
 				}
-				grantedRoleIDs = append(grantedRoleIDs, roleID)
+				addedTo = append(addedTo, roleID)
+				return nil
+			},
+			removeRoleMembersFn: func(_ context.Context, roleID string, emails []string) error {
+				if len(emails) != 1 || emails[0] != "jane@wso2.com" {
+					t.Fatalf("RemoveRoleMembers emails = %v, want [jane@wso2.com]", emails)
+				}
+				removedFrom = append(removedFrom, roleID)
 				return nil
 			},
 		}
-		h := newHandler(scimClient, entityClient)
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles",
-			strings.NewReader(`{"roles":["cs_engineer","escalator"]}`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		w := patch(h, targetID, `{"add":["cs_engineer"],"remove":["viewer"]}`)
 		assertStatus(t, w, http.StatusOK)
 
-		var resp grantUserRolesResponse
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatalf("decode response: %v", err)
+		resp := decode(t, w)
+		if len(resp.Added) != 1 || resp.Added[0] != "cs_engineer" || len(resp.Removed) != 1 || resp.Removed[0] != "viewer" || len(resp.Failed) != 0 {
+			t.Errorf("response = %+v, want cs_engineer added, viewer removed, none failed", resp)
 		}
-		if len(resp.Granted) != 2 || len(resp.Failed) != 0 {
-			t.Errorf("response = %+v, want both roles granted and none failed", resp)
-		}
-		if len(grantedRoleIDs) != 2 {
-			t.Errorf("AddRoleMembers called %d times, want 2", len(grantedRoleIDs))
+		if len(addedTo) != 1 || addedTo[0] != "role-cs-engineer" || len(removedFrom) != 1 || removedFrom[0] != "role-viewer" {
+			t.Errorf("added to %v, removed from %v", addedTo, removedFrom)
 		}
 	})
 
-	t.Run("reports 502 when every role fails to grant", func(t *testing.T) {
-		entityClient := &mockEntityUserClient{
-			getUserFn: func(context.Context, string) ([]byte, error) {
-				return []byte(`{"id":"`+targetID+`","email":"jane@wso2.com"}`), nil
-			},
-		}
+	t.Run("a role named twice is changed once", func(t *testing.T) {
+		calls := 0
 		scimClient := &mockSCIMClient{
 			addRoleMembersFn: func(context.Context, string, []string) error {
-				return errors.New("scim unavailable")
+				calls++
+				return nil
 			},
 		}
-		h := newHandler(scimClient, entityClient)
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles", strings.NewReader(`{"roles":["cs_engineer"]}`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
-		assertStatus(t, w, http.StatusBadGateway)
-
-		var resp grantUserRolesResponse
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatalf("decode response: %v", err)
-		}
-		if len(resp.Granted) != 0 || len(resp.Failed) != 1 {
-			t.Errorf("response = %+v, want zero granted and one failed", resp)
-		}
-		// Unmarshaling "granted":null into []string also gives len 0, so the
-		// assertion above can't tell a correct empty array apart from the
-		// schema-breaking null json.Marshal produces for a nil slice -- check
-		// the raw wire bytes directly.
-		if strings.Contains(w.Body.String(), `"granted":null`) {
-			t.Errorf("response body = %s, want \"granted\":[] (a required array), not null", w.Body.String())
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		assertStatus(t, patch(h, targetID, `{"add":["cs_engineer","cs_engineer"]}`), http.StatusOK)
+		if calls != 1 {
+			t.Errorf("AddRoleMembers called %d times, want 1", calls)
 		}
 	})
 
-	t.Run("reports 207 and still attempts every role on a partial failure", func(t *testing.T) {
-		entityClient := &mockEntityUserClient{
-			getUserFn: func(context.Context, string) ([]byte, error) {
-				return []byte(`{"id":"`+targetID+`","email":"jane@wso2.com"}`), nil
+	t.Run("removing a key clears every real role configured for it", func(t *testing.T) {
+		var removedFrom []string
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(_ context.Context, roleID string, _ []string) error {
+				removedFrom = append(removedFrom, roleID)
+				return nil
 			},
 		}
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		assertStatus(t, patch(h, targetID, `{"remove":["escalator"]}`), http.StatusOK)
+		if len(removedFrom) != 2 || removedFrom[0] != "role-escalator-a" || removedFrom[1] != "role-escalator-b" {
+			t.Errorf("removed from %v, want both escalator roles", removedFrom)
+		}
+	})
+
+	t.Run("reports 502 when every change fails, with the required arrays non-null", func(t *testing.T) {
+		scimClient := &mockSCIMClient{
+			addRoleMembersFn:    func(context.Context, string, []string) error { return errors.New("scim unavailable") },
+			removeRoleMembersFn: func(context.Context, string, []string) error { return errors.New("scim unavailable") },
+		}
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		w := patch(h, targetID, `{"add":["cs_engineer"],"remove":["viewer"]}`)
+		assertStatus(t, w, http.StatusBadGateway)
+
+		resp := decode(t, w)
+		if len(resp.Added) != 0 || len(resp.Removed) != 0 || len(resp.Failed) != 2 {
+			t.Errorf("response = %+v, want nothing changed and two failed", resp)
+		}
+		// Unmarshaling null into a slice also gives len 0, so check the wire bytes.
+		if strings.Contains(w.Body.String(), `null`) {
+			t.Errorf("response body = %s, want [] for the required arrays, not null", w.Body.String())
+		}
+	})
+
+	t.Run("reports 207 on a partial failure and still attempts every change", func(t *testing.T) {
 		var attempted []string
 		scimClient := &mockSCIMClient{
 			addRoleMembersFn: func(_ context.Context, roleID string, _ []string) error {
 				attempted = append(attempted, roleID)
-				if roleID == "role-escalator" {
+				return nil
+			},
+			removeRoleMembersFn: func(_ context.Context, roleID string, _ []string) error {
+				attempted = append(attempted, roleID)
+				if roleID == "role-escalator-a" {
 					return errors.New("scim rejected this role")
 				}
 				return nil
 			},
 		}
-		h := newHandler(scimClient, entityClient)
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles",
-			strings.NewReader(`{"roles":["cs_engineer","escalator"]}`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		w := patch(h, targetID, `{"add":["cs_engineer"],"remove":["escalator","viewer"]}`)
 		assertStatus(t, w, http.StatusMultiStatus)
 
-		var resp grantUserRolesResponse
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatalf("decode response: %v", err)
+		resp := decode(t, w)
+		if len(resp.Added) != 1 || len(resp.Removed) != 1 || resp.Removed[0] != "viewer" || len(resp.Failed) != 1 || resp.Failed[0] != "escalator" {
+			t.Errorf("response = %+v, want cs_engineer added, viewer removed, escalator failed", resp)
 		}
-		if len(resp.Granted) != 1 || len(resp.Failed) != 1 {
-			t.Errorf("response = %+v, want exactly one granted and one failed", resp)
-		}
-		if len(attempted) != 2 {
-			t.Errorf("attempted %d roles, want both roles attempted despite the first succeeding and the second failing", len(attempted))
+		// escalator's second real role is still tried after its first fails.
+		if len(attempted) != 4 {
+			t.Errorf("attempted %v, want every change tried", attempted)
 		}
 	})
 
-	t.Run("maps a target-lookup failure through mapUpstreamErrorGeneric", func(t *testing.T) {
+	t.Run("never logs the upstream error body", func(t *testing.T) {
+		var logged bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+		defer slog.SetDefault(prev)
+
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(context.Context, string, []string) error {
+				return &apierror.Error{StatusCode: http.StatusForbidden, Body: `{"message":"no such user jane@wso2.com"}`}
+			},
+		}
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		w := patch(h, targetID, `{"remove":["cs_engineer"]}`)
+		assertStatus(t, w, http.StatusBadGateway)
+		if strings.Contains(logged.String(), "jane@wso2.com") {
+			t.Errorf("log carries the user's email: %s", logged.String())
+		}
+		if !strings.Contains(logged.String(), "403") {
+			t.Errorf("log should still carry the upstream status: %s", logged.String())
+		}
+	})
+
+	t.Run("maps a target-lookup failure and changes nothing", func(t *testing.T) {
 		entityClient := &mockEntityUserClient{
 			getUserFn: func(context.Context, string) ([]byte, error) {
 				return nil, &apierror.Error{StatusCode: http.StatusNotFound}
@@ -1501,18 +1556,16 @@ func TestGrantUserRoles(t *testing.T) {
 		}
 		called := false
 		scimClient := &mockSCIMClient{
-			addRoleMembersFn: func(context.Context, string, []string) error {
+			removeRoleMembersFn: func(context.Context, string, []string) error {
 				called = true
 				return nil
 			},
 		}
 		h := newHandler(scimClient, entityClient)
-		r := withUser(httptest.NewRequest(http.MethodPost, "/users/"+targetID+"/roles", strings.NewReader(`{"roles":["cs_engineer"]}`)))
-		r.SetPathValue("id", targetID)
-		w := httptest.NewRecorder()
-		h.GrantUserRoles(w, r)
+		w := patch(h, targetID, `{"remove":["cs_engineer"]}`)
+		assertStatus(t, w, http.StatusNotFound)
 		if called {
-			t.Fatal("no role should be granted when the target user lookup fails")
+			t.Fatal("no role should change when the target user lookup fails")
 		}
 	})
 }

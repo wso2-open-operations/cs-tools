@@ -30,7 +30,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { useMemo, useState, type FormEvent, type JSX } from "react";
 import { useGetGrantableRoles } from "@features/csm-users/api/useGetGrantableRoles";
-import { usePostGrantUserRoles } from "@features/csm-users/api/usePostGrantUserRoles";
+import { usePatchUserRoles } from "@features/csm-users/api/usePatchUserRoles";
 import { grantableRoleLabel } from "@features/csm-users/utils/grantableRoleLabels";
 
 export interface GrantUserRoleDialogProps {
@@ -45,7 +45,7 @@ export interface GrantUserRoleDialogProps {
 
 /**
  * Grants one or more existing portal roles to an already-existing user
- * (`POST /users/{id}/roles`) — the `UserProfilePage.tsx` counterpart to
+ * (`PATCH /users/{id}/roles`, `add` only) — the `UserProfilePage.tsx` counterpart to
  * `AddUserDialog.tsx`'s "Portal roles" section at creation time, for an admin
  * who needs to add a role after the fact rather than at creation. Reuses the
  * same `GET /roles/grantable` list and `grantableRoleLabel` mapping.
@@ -63,7 +63,7 @@ export default function GrantUserRoleDialog({
   currentRoles,
 }: GrantUserRoleDialogProps): JSX.Element {
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
-  const { mutate, isPending, error, data, reset } = usePostGrantUserRoles();
+  const { mutate, isPending, error, data, reset } = usePatchUserRoles();
   const {
     data: grantableRoles,
     isLoading: grantableRolesLoading,
@@ -88,12 +88,12 @@ export default function GrantUserRoleDialog({
     e.preventDefault();
     if (selectedRoles.length === 0) return;
     mutate(
-      { userId, roles: selectedRoles },
+      { userId, add: selectedRoles },
       {
         onSuccess: (result) => {
           // Only clear the roles that actually succeeded, so a partial
           // failure leaves the failed ones checked for a quick retry.
-          setSelectedRoles((prev) => prev.filter((r) => !result.granted.includes(r)));
+          setSelectedRoles((prev) => prev.filter((r) => !result.added.includes(r)));
         },
       },
     );
@@ -110,12 +110,12 @@ export default function GrantUserRoleDialog({
             )}
             {data && data.failed && data.failed.length > 0 && (
               <Alert severity="warning">
-                Granted {data.granted.length === 0 ? "none" : data.granted.map(grantableRoleLabel).join(", ")};
+                Granted {data.added.length === 0 ? "none" : data.added.map(grantableRoleLabel).join(", ")};
                 failed: {data.failed.map(grantableRoleLabel).join(", ")}.
               </Alert>
             )}
-            {data && (!data.failed || data.failed.length === 0) && data.granted.length > 0 && (
-              <Alert severity="success">Granted: {data.granted.map(grantableRoleLabel).join(", ")}.</Alert>
+            {data && (!data.failed || data.failed.length === 0) && data.added.length > 0 && (
+              <Alert severity="success">Granted: {data.added.map(grantableRoleLabel).join(", ")}.</Alert>
             )}
             {grantableRolesLoading && (
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>

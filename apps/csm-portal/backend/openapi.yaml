@@ -2177,17 +2177,18 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
 
   /users/{id}/roles:
-    post:
-      summary: Grant one or more portal permission roles to an existing user.
+    patch:
+      summary: Grant and revoke portal permission roles on an existing user in one call.
       description: >
-        Admin-only. The post-creation counterpart to POST /users' own grantRoles
-        field — grants a portal permission role (see GET /roles/grantable for the
-        exact set this deployment can grant) to a user who already exists via
-        SCIM, rather than only at the moment a new one is created. Every
-        requested role is attempted even if an earlier one fails to grant, so
-        one bad role never blocks the rest; the response reports exactly which
-        roles were granted and which were not.
-      operationId: grantUserRoles
+        Admin-only. Sends the changes only — keys to add and keys to remove — so a
+        role the user holds that is named in neither is left alone. Keys are the
+        ones GET /roles/grantable reports. A key backed by several real roles is
+        removed from all of them, since the user is reported as holding the key
+        while they hold any one. A role held through an identity-provider group is
+        not removed by this. Every change is attempted even if an earlier one
+        fails; the response says which were made. Only a wso2.com account has
+        portal roles, so any other target is a 400.
+      operationId: patchUserRoles
       parameters:
         - name: id
           in: path
@@ -2200,22 +2201,24 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GrantUserRolesPayload'
+              $ref: '#/components/schemas/PatchUserRolesPayload'
       responses:
         "200":
-          description: Every requested role was granted.
+          description: Every requested change was made.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "207":
-          description: Some, but not all, requested roles were granted.
+          description: Some, but not all, requested changes were made.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "400":
-          description: Bad request (malformed id, empty roles, or an unknown role key).
+          description: >-
+            Bad request (malformed id, nothing to change, an unknown role key, a key in both
+            lists, or a target that is not a wso2.com account).
           content:
             application/json:
               schema:
@@ -2239,11 +2242,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "502":
-          description: None of the requested roles could be granted (a SCIM failure).
+          description: None of the requested changes could be made (a SCIM failure). Retrying is safe.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "500":
           description: Internal server error.
           content:
@@ -25327,37 +25330,42 @@ components:
             A stable portal role key (e.g. "cs_engineer", "escalator") — pass this
             value, not a display name, in CreateUserPayload.grantRoles.
 
-    GrantUserRolesPayload:
+    PatchUserRolesPayload:
       type: object
-      required: [roles]
+      description: At least one of add or remove must name a role, and no key may be in both.
       properties:
-        roles:
+        add:
           type: array
-          minItems: 1
           items:
             type: string
-          description: >-
-            Portal role keys to grant via SCIM to the user named in the path —
-            see GET /roles/grantable for the exact set this deployment can
-            grant. At least one is required; an unknown key is a 400.
+          description: Portal role keys to grant.
+        remove:
+          type: array
+          items:
+            type: string
+          description: Portal role keys to revoke.
 
-    GrantUserRolesResponse:
+    PatchUserRolesResponse:
       type: object
-      required: [granted]
+      required: [added, removed]
       properties:
-        granted:
+        added:
           type: array
           items:
             type: string
-          description: Portal role keys that were successfully granted.
+          description: Portal role keys that were granted.
+        removed:
+          type: array
+          items:
+            type: string
+          description: Portal role keys that were revoked.
         failed:
           type: array
           items:
             type: string
           description: >-
-            Portal role keys that were requested but could not be granted (a
-            SCIM failure). Omitted entirely when every requested role was
-            granted.
+            Portal role keys whose change was not made, from either list. Omitted
+            entirely when every requested change was made.
 
     CreateUserPayload:
       type: object
