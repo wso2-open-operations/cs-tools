@@ -36,8 +36,10 @@ import (
 // (see UpdateProject).
 type ACPReopenRepository interface {
 	// GetProjectBySfID returns the project a Salesforce project id stands for
-	// (the row resolveProjectBySfIDQuery picks), nil when CSM has none or the
-	// project is inactive (soft-deleted).
+	// (the row resolveProjectBySfIDQuery picks), nil when CSM has none. An
+	// inactive (soft-deleted) project is returned too: the event path runs for
+	// a project Salesforce just reported on, and a RESTORED event must reach
+	// the check even when the Project ingest, which reactivates the row, is off.
 	GetProjectBySfID(ctx context.Context, sfID string) (*domain.ACPReopenProject, error)
 	// Reopen runs one reopen in a transaction. It locks the project row and
 	// hands plan the project as it is now; plan decides the write from that
@@ -104,9 +106,9 @@ func (r *acpReopenRepo) GetProjectBySfID(ctx context.Context, sfID string) (*dom
 	if err != nil || id == nil {
 		return nil, err
 	}
-	p, err := scanACPReopenProject(r.db.QueryRow(ctx, `SELECT `+acpReopenProjectColumns+` FROM project p WHERE p.id = $1 AND `+acpProjectActive, *id))
+	p, err := scanACPReopenProject(r.db.QueryRow(ctx, `SELECT `+acpReopenProjectColumns+` FROM project p WHERE p.id = $1`, *id))
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Deleted between the two statements, or soft-deleted (inactive).
+		// Deleted between the two statements.
 		return nil, nil
 	}
 	if err != nil {

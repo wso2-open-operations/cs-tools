@@ -471,8 +471,10 @@ func TestACPReopenRepoIntegration_SuspendedListings(t *testing.T) {
 	if listed() {
 		t.Error("an inactive project is listed")
 	}
-	if p, err := repo.GetProjectBySfID(ctx, acpReopenTestSfID); err != nil || p != nil {
-		t.Errorf("GetProjectBySfID(inactive) = %v, %v, want nil, nil", p, err)
+	// The event path still reads it: a RESTORED event must reach the check
+	// even when the Project ingest, which reactivates the row, is off.
+	if p, err := repo.GetProjectBySfID(ctx, acpReopenTestSfID); err != nil || p == nil {
+		t.Errorf("GetProjectBySfID(inactive) = %v, %v, want the project", p, err)
 	}
 	if found, err := repo.ACPSuspendedInvoiceTrackFor(ctx, acpReopenTestInvoiceSfID); err != nil || found {
 		t.Errorf("ACPSuspendedInvoiceTrackFor(inactive project) = %v, %v, want false", found, err)
