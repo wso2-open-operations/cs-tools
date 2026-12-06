@@ -43,11 +43,12 @@ specific reason (as here) to also hide it.
 
 **Editing a project's closure state** (`CsmProjectDetailPage.tsx`'s pencil icon next to the "State"
 chip, `EditProjectClosureStateDialog.tsx`) is a third such exception, gated on
-`usePortalAccess().canUpdateProjectClosureState` — `admin` only, same shape as `canCreateUser`. The
-backend genuinely enforces it too: `PATCH /projects/{id}` narrows its `closureState` field to
-`PermAdmin` in-handler while every other field on the same route stays at the ordinary write
+`usePortalAccess().canUpdateProjectClosureState` — `admin` or the `project_state_manager` role (which
+grants nothing else and no read access, so it is left out of the roles that let someone into the
+portal). The backend genuinely enforces it too: `PATCH /projects/{id}` narrows its `closureState` field to
+`PermManageProjectClosureState` in-handler while every other field on the same route stays at the ordinary write
 permission (see `apps/csm-portal/backend`'s own `CLAUDE.md`, "PATCH /projects/{id}: closureState
-requires PermAdmin") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
+requires PermManageProjectClosureState") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
 would 403 for them.
 
 **Escalation access** (Settings > User management > Escalation access, `CsmEscalationAccessPage`) is admin only,
