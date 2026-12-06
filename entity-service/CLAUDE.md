@@ -1434,6 +1434,14 @@ reopen logs a WARN at every start as the reminder.
   not link the invoice to a project yet (the invoice, its opportunity or the link is missing), it falls
   back to "does any project have one", so the local tables can only narrow the check. A `Project__c` event costs one database read when the project
   is not ACP-suspended.
+- **Inactive projects are skipped.** A project soft-deleted by a DELETED event (`is_active = FALSE`;
+  NULL counts as active) is not listed by the daily check and not counted by the invoice pre-check:
+  the data source no longer returns it, so checking it would fail every day. The event path still
+  reads it (`GetProjectBySfID`): a Salesforce event names a record that exists, and a RESTORED event
+  must reach the check even with the Project ingest off, which is what reactivates the row. A RESTORED
+  event or a later upsert sets it active again and daily scanning resumes (with the Project ingest
+  off, the row stays inactive until it is turned on, so only the event path reopens it). A scanned
+  project that errors still fails the check: only this filter is quiet.
 - **Suspension process overridden (`project.suspension_process_overridden`, migration 0281).** A
   CSM-owned `BOOLEAN NOT NULL DEFAULT FALSE`: when true, ACP must not evaluate the project. Exposed as
   `suspensionProcessOverridden` (always present, `false` by default) on `GET /projects/{id}` and
