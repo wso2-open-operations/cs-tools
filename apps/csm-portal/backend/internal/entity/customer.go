@@ -1092,6 +1092,15 @@ func (c *CustomerEntityClient) RemoveCaseTag(ctx context.Context, caseID, tagID 
 	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/tags/%s", url.PathEscape(caseID), url.PathEscape(tagID)), nil)
 }
 
+// StartLogCollection calls POST /cases/{id}/log-collection on the entity
+// service, which starts the log collection pipeline for a Component Log
+// Request. It does not retry: after a timeout the pipeline may already have
+// started, so retrying is the caller's decision.
+func (c *CustomerEntityClient) StartLogCollection(ctx context.Context, caseID string, body []byte) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/log-collection", url.PathEscape(caseID)), body)
+	return err
+}
+
 // SearchTags calls POST /tags/search on the entity service.
 // The request body is forwarded verbatim; the response is returned as raw JSON.
 func (c *CustomerEntityClient) SearchTags(ctx context.Context, body []byte) ([]byte, error) {

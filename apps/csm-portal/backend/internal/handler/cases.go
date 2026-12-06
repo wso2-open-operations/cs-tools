@@ -128,6 +128,8 @@ type CaseHandler struct {
 	// engineering, when non-nil, files GitHub issues from a case instead of
 	// the entity service — see WithEngineeringClient.
 	engineering engineeringGitIssueClient
+	// logCollection is nil unless WithLogCollection was called.
+	logCollection *logCollection
 	// gitInternals, when true, sends POST /cases/{id}/github-issues to the
 	// entity service's product-work-items endpoint ahead of both other paths --
 	// see WithGitInternals.
@@ -422,6 +424,7 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(result, &created); err == nil && created.ID != "" {
 		w.Header().Set("Location", "/cases/"+created.ID)
 	}
+	h.startLogCollection(r.Context(), user, body, result)
 	writeJSON(w, http.StatusCreated, result)
 }
 
