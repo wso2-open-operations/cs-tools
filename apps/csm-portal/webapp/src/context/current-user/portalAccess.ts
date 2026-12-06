@@ -55,6 +55,11 @@ export const PORTAL_ROLE = {
   // setting a project's onboarding status and owner via PATCH /projects/{id},
   // and nothing else. It grants no read access. See canEditProjectOnboarding.
   onboardingLead: "onboarding_lead",
+  // Grants PermManageProjectClosureState on the backend
+  // (internal/handler/access.go) -- setting a project's closureState (the
+  // Open/Suspended/etc. override) via PATCH /projects/{id}, and nothing else.
+  // It grants no read access. See canUpdateProjectClosureState.
+  projectStateManager: "project_state_manager",
   // Grants PermManageProductCatalog on the backend (internal/handler/access.go)
   // -- adding, editing and retiring products, versions and release lines in
   // the product catalogue (the write routes of the products API), and nothing
@@ -75,7 +80,8 @@ export const PORTAL_ROLE = {
 // grants nothing, and counting it would let a caller holding nothing else in
 // past the "no access" screen into a portal where every call is a 403.
 // onboarding_lead is excluded too: the backend gives it no read permission,
-// only the one onboarding PATCH. product_catalog_manager likewise: catalogue
+// only the one onboarding PATCH. project_state_manager likewise: it holds only
+// the closure-state edit. product_catalog_manager likewise: catalogue
 // managers are staff who also hold a viewing role, and on its own it grants
 // only the catalogue write routes.
 // comment_updater is excluded for the identical reason: on its own it grants
@@ -86,6 +92,7 @@ const ROLES_THAT_GRANT_ACCESS: readonly string[] = Object.values(PORTAL_ROLE).fi
   (role) => role !== PORTAL_ROLE.announcementCreator &&
     role !== PORTAL_ROLE.commentUpdater &&
     role !== PORTAL_ROLE.onboardingLead &&
+    role !== PORTAL_ROLE.projectStateManager &&
     role !== PORTAL_ROLE.productCatalogManager,
 );
 
@@ -174,10 +181,11 @@ export interface PortalAccess {
   /**
    * Directly overriding a project's overall closure state (OPEN/READ_ONLY/
    * CLOSED/RESTRICTED/SUSPENDED) via `PATCH /projects/{id}`'s `closureState`
-   * field. `admin` only, same reasoning as {@link canCreateUser} — mirrors
-   * the backend's in-handler `PermAdmin` narrowing on that one field (see
+   * field. `admin` or the dedicated `project_state_manager` role (which
+   * grants nothing else) — mirrors the backend's in-handler
+   * `PermManageProjectClosureState` narrowing on that one field (see
    * `apps/csm-portal/backend`'s own CLAUDE.md,
-   * "PATCH /projects/{id}: closureState requires PermAdmin").
+   * "PATCH /projects/{id}: closureState requires PermManageProjectClosureState").
    */
   canUpdateProjectClosureState: boolean;
   /**
@@ -479,7 +487,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canAddWorkNotes: full || has(PORTAL_ROLE.worknoteCreator),
     canCreateUser: isAdmin,
     canMakeUserInternal: isAdmin,
-    canUpdateProjectClosureState: isAdmin,
+    canUpdateProjectClosureState: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canUpdateProjectSuspensionOverride: isAdmin,
     canEditProjectOnboarding: isAdmin || has(PORTAL_ROLE.onboardingLead),
     canManageProductCatalog: isAdmin || has(PORTAL_ROLE.productCatalogManager),

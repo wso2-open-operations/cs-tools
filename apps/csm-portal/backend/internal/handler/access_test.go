@@ -48,7 +48,8 @@ func testAccessConfig() AccessConfig {
 		OnboardingLead:        []string{"test-onboarding-lead"},
 		ProductCatalogManager: []string{"test-product-catalog-manager"},
 		SecurityTeam:          []string{"test-security-team"},
-		ProductTeam:     []string{"test-product-team"},
+		ProductTeam:           []string{"test-product-team"},
+		ProjectStateManager:   []string{"test-project-state-manager"},
 	}
 }
 
@@ -1142,4 +1143,36 @@ func TestAccessGuard_RequireAll(t *testing.T) {
 			t.Errorf("status = %d, want 401", w.Code)
 		}
 	})
+}
+
+// TestAccessGuard_ProjectStatePermissions pins who holds
+// PermManageProjectClosureState (project_state_manager and admin only -- never
+// cs_engineer), that project_state_manager reaches PATCH /projects/{id} through
+// the PermUpdateProject floor, and that it grants no read, write or admin access.
+func TestAccessGuard_ProjectStatePermissions(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	for _, role := range []string{"test-project-state-manager", "test-admin"} {
+		if status, _ := serveWithRoles(g, PermManageProjectClosureState, []string{role}); status != http.StatusNoContent {
+			t.Errorf("%s PermManageProjectClosureState: status = %d, want 204", role, status)
+		}
+	}
+	for _, role := range []string{
+		"test-cs-engineer", "test-viewer", "test-escalator", "test-onboarding-lead",
+		"test-product-team", "test-security-team", "test-comment-updater",
+	} {
+		if status, _ := serveWithRoles(g, PermManageProjectClosureState, []string{role}); status != http.StatusForbidden {
+			t.Errorf("%s must not hold PermManageProjectClosureState: status = %d, want 403", role, status)
+		}
+	}
+	if status, _ := serveWithRoles(g, PermUpdateProject, []string{"test-project-state-manager"}); status != http.StatusNoContent {
+		t.Errorf("project_state_manager PermUpdateProject: status = %d, want 204", status)
+	}
+	for _, perm := range []Permission{PermView, PermViewSharedEntity, PermWrite, PermAdmin, PermManageOnboarding} {
+		if status, _ := serveWithRoles(g, perm, []string{"test-project-state-manager"}); status != http.StatusForbidden {
+			t.Errorf("project_state_manager must not hold permission %d: status = %d, want 403", perm, status)
+		}
+	}
+	if got := g.RolesFor([]string{"test-project-state-manager"}); len(got) != 1 || got[0] != "project_state_manager" {
+		t.Errorf("RolesFor = %v, want [project_state_manager]", got)
+	}
 }

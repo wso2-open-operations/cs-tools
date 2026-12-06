@@ -94,11 +94,15 @@ func projectUpdateKeys(body []byte) []string {
 }
 
 // projectAdminOnlyKeys are the PATCH /projects/{id} request keys that need
-// PermAdmin: closureState (entity-service's direct override of a project's
-// overall closure status, rather than letting it derive from the three closure
-// sub-state fields) and suspensionProcessOverridden (the flag that exempts a
-// project from the automatic Account Closure Process).
-var projectAdminOnlyKeys = []string{"closureState", "suspensionProcessOverridden"}
+// PermAdmin: suspensionProcessOverridden (the flag that exempts a project from
+// the automatic Account Closure Process). closureState is gated separately, by
+// PermManageProjectClosureState, so the project_state_manager role can set it.
+var projectAdminOnlyKeys = []string{"suspensionProcessOverridden"}
+
+// projectClosureStateKey is entity-service's direct override of a project's
+// overall closure status (rather than letting it derive from the three closure
+// sub-state fields). Setting it needs PermManageProjectClosureState.
+const projectClosureStateKey = "closureState"
 
 // projectUpdateAdminOnlyField returns the first projectAdminOnlyKeys name the
 // PATCH /projects/{id} body sets, or "" when it sets none. Key matching is
@@ -138,6 +142,10 @@ var projectOnboardingKeys = []string{
 // field" validation.
 func projectUpdateTargets(body []byte) (onboarding, other bool) {
 	for _, key := range projectUpdateKeys(body) {
+		if strings.EqualFold(key, projectClosureStateKey) {
+			// Judged on its own, by PermManageProjectClosureState.
+			continue
+		}
 		if hasProjectUpdateKey(projectOnboardingKeys, key) {
 			onboarding = true
 		} else {
@@ -381,6 +389,15 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// closureState (suspend / reactivate) has its own permission; presence alone
+	// targets it, even an explicit null, same as the admin-only keys.
+	closure := hasProjectUpdateKey(projectUpdateKeys(body), projectClosureStateKey)
+	if closure && !(h.access != nil && h.access.Permits(PermManageProjectClosureState, user.Roles)) {
+		slog.WarnContext(r.Context(), "access denied: caller lacks permission to set a project's closure state", "userID", user.UserID, "projectID", id)
+		writeError(w, http.StatusForbidden, ErrMsgForbidden)
+		return
+	}
+
 	onboarding, other := projectUpdateTargets(body)
 	if onboarding && !(h.access != nil && h.access.Permits(PermManageOnboarding, user.Roles)) {
 		slog.WarnContext(r.Context(), "access denied: caller lacks onboarding permission to set project onboarding fields", "userID", user.UserID, "projectID", id)
@@ -390,7 +407,7 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	// A body with no recognised field also lands here (other == false and
 	// onboarding == false), so a caller needs PermWrite to reach
 	// entity-service's own "at least one field" rejection, as before.
-	if (other || !onboarding) && !(h.access != nil && h.access.Permits(PermWrite, user.Roles)) {
+	if (other || (!onboarding && !closure)) && !(h.access != nil && h.access.Permits(PermWrite, user.Roles)) {
 		slog.WarnContext(r.Context(), "access denied: caller lacks write permission to update project fields", "userID", user.UserID, "projectID", id)
 		writeError(w, http.StatusForbidden, ErrMsgForbidden)
 		return
