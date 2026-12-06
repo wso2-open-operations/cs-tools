@@ -1424,8 +1424,7 @@ func TestPatchIncidentProductTeamAssignToSelfOnly(t *testing.T) {
 		}
 	})
 	for name, incident := range map[string]string{
-		"an assigned incident":   `{"id":"i","state":"NEW","assignedTo":{"id":"x"}}`,
-		"an incident not in New": `{"id":"i","state":"ON_HOLD","assignedTo":null}`,
+		"an assigned incident": `{"id":"i","state":"NEW","assignedTo":{"id":"x"}}`,
 	} {
 		t.Run("start work refuses "+name, func(t *testing.T) {
 			var patched bool
@@ -1445,10 +1444,51 @@ func TestPatchIncidentProductTeamAssignToSelfOnly(t *testing.T) {
 			t.Error("must not be forwarded")
 		}
 	})
-	t.Run("start work refuses another state", func(t *testing.T) {
+	t.Run("an illegal transition is still refused by the state table", func(t *testing.T) {
 		var patched bool
 		w := patch(newClient(&patched, `{"id":"i","state":"NEW","assignedTo":null}`),
 			`{"state":"RESOLVED","assignedEngineerId":"`+testPlatformUserID+`"}`, nil)
+		assertStatus(t, w, http.StatusBadRequest)
+		if patched {
+			t.Error("must not be forwarded")
+		}
+	})
+	t.Run("changes the state of an incident assigned to the caller", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i","state":"IN_PROGRESS","assignedTo":{"id":"`+testPlatformUserID+`"}}`),
+			`{"state":"ON_HOLD"}`, nil)
+		assertStatus(t, w, http.StatusOK)
+		if !patched {
+			t.Error("expected the patch to be forwarded")
+		}
+	})
+	t.Run("resolving carries the resolution fields", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i","state":"IN_PROGRESS","assignedTo":{"id":"`+testPlatformUserID+`"}}`),
+			`{"state":"RESOLVED","resolutionCode":"SOLVED","resolutionNotes":"done"}`, nil)
+		assertStatus(t, w, http.StatusOK)
+		if !patched {
+			t.Error("expected the patch to be forwarded")
+		}
+	})
+	for name, body := range map[string]string{
+		"resolution fields without a state":  `{"resolutionNotes":"done"}`,
+		"another field next to the state":    `{"state":"ON_HOLD","subject":"x"}`,
+		"another user's id":                  `{"state":"ON_HOLD","assignedEngineerId":"22222222-2222-2222-2222-222222222222"}`,
+		"a second spelling of the state key": `{"state":"ON_HOLD","STATE":"RESOLVED"}`,
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			var patched bool
+			w := patch(newClient(&patched, `{"id":"i","state":"IN_PROGRESS","assignedTo":{"id":"`+testPlatformUserID+`"}}`), body, nil)
+			assertStatus(t, w, http.StatusForbidden)
+			if patched {
+				t.Error("must not be forwarded")
+			}
+		})
+	}
+	t.Run("refuses a state change on an incident assigned to someone else", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i","state":"IN_PROGRESS","assignedTo":{"id":"someone-else"}}`), `{"state":"ON_HOLD"}`, nil)
 		assertStatus(t, w, http.StatusForbidden)
 		if patched {
 			t.Error("must not be forwarded")

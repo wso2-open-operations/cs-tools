@@ -708,48 +708,74 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 }
 
 // productTeamPatch classifies the body of a PATCH from a caller without full
-// PermWrite. The only bodies allowed are {assignedEngineerId: selfID} ("assign to
-// me") and {state: "IN_PROGRESS", assignedEngineerId: selfID} (start work, which
-// claims the incident in the same patch). Keys are matched case-insensitively
-// (the upstream decoder does), and any other key, including a second spelling of
-// one of these, makes the body disallowed. startsWork reports the second form.
-func productTeamPatch(body []byte, selfID string) (allowed, startsWork bool) {
+// PermWrite (product_team). The only keys allowed are assignedEngineerId (which
+// must be the caller's own id: claiming the incident), state, and the
+// resolutionCode / resolutionNotes that go with a state change, and the body
+// must claim or change state. Keys are matched case-insensitively (the upstream
+// decoder does), and any other key, including a second spelling of one of
+// these, makes the body disallowed. Whether the incident may be changed at all
+// is decided against the incident itself, in authorizeAssignToSelf.
+func productTeamPatch(body []byte, selfID string) (allowed, changesState, claims bool) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil || len(fields) == 0 || len(fields) > 2 {
-		return false, false
+	if err := json.Unmarshal(body, &fields); err != nil || len(fields) == 0 || len(fields) > 4 {
+		return false, false, false
 	}
-	var assignedOK bool
+	var hasResolution bool
+	// A second spelling of a key (state and STATE) would be read by the upstream
+	// decoder as the last one reached, so each is allowed once, by the name it
+	// folds to (the same folding the decoder uses).
+	seen := make(map[string]bool, 4)
 	for key, raw := range fields {
 		var v string
-		if err := json.Unmarshal(raw, &v); err != nil || v == "" {
-			return false, false
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return false, false, false
 		}
+		var name string
 		switch {
 		case strings.EqualFold(key, "assignedEngineerId"):
-			if v != selfID {
-				return false, false
-			}
-			assignedOK = true
+			name = "assignedEngineerId"
 		case strings.EqualFold(key, "state"):
-			if v != incidentStateInProgress {
-				return false, false
-			}
-			startsWork = true
+			name = "state"
+		case strings.EqualFold(key, "resolutionCode"):
+			name = "resolutionCode"
+		case strings.EqualFold(key, "resolutionNotes"):
+			name = "resolutionNotes"
 		default:
-			return false, false
+			return false, false, false
+		}
+		if seen[name] {
+			return false, false, false
+		}
+		seen[name] = true
+		switch name {
+		case "assignedEngineerId":
+			if v == "" || v != selfID {
+				return false, false, false
+			}
+			claims = true
+		case "state":
+			if v == "" {
+				return false, false, false
+			}
+			changesState = true
+		default:
+			hasResolution = true
 		}
 	}
-	if !assignedOK {
-		return false, false
+	if hasResolution && !changesState {
+		return false, false, false
 	}
-	return true, startsWork
+	if !claims && !changesState {
+		return false, false, false
+	}
+	return true, changesState, claims
 }
 
 // authorizeAssignToSelf is the PatchIncident check for a caller without full
-// PermWrite. It writes the refusal and returns false unless the body is one of
-// the two forms productTeamPatch allows for the caller's own platform user, the
-// incident's project type is not restricted, and (for the start-work form) the
-// incident is New and unassigned.
+// PermWrite. It writes the refusal and returns false unless the body is one
+// productTeamPatch allows for the caller's own platform user, the incident's
+// project type is not restricted, and, for a state change, the incident is the
+// caller's own (assigned to them) or unassigned and claimed in the same patch.
 func (h *IncidentHandler) authorizeAssignToSelf(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, id string, body []byte) bool {
 	ensureUserProvisioned(r.Context(), h.entity, user)
 	me, err := h.entity.GetUserMe(r.Context())
@@ -766,12 +792,12 @@ func (h *IncidentHandler) authorizeAssignToSelf(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return false
 	}
-	allowed, startsWork := productTeamPatch(body, self.ID)
+	allowed, changesState, claims := productTeamPatch(body, self.ID)
 	if !allowed {
-		writeError(w, http.StatusForbidden, "You can only assign an incident to yourself or start work on it.")
+		writeError(w, http.StatusForbidden, "You can only assign an incident to yourself or change the state of your own incident.")
 		return false
 	}
-	if len(h.restrictedProjectTypes) > 0 || startsWork {
+	if len(h.restrictedProjectTypes) > 0 || changesState {
 		incidentBody, err := h.entity.GetIncident(r.Context(), id)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "entity GetIncident failed during assign guard", "userID", user.UserID, "incidentID", id, "err", err)
@@ -782,19 +808,21 @@ func (h *IncidentHandler) authorizeAssignToSelf(w http.ResponseWriter, r *http.R
 			writeError(w, http.StatusForbidden, "incident changes on this project are restricted")
 			return false
 		}
-		if startsWork {
+		if changesState {
 			var current struct {
-				State      string          `json:"state"`
-				AssignedTo json.RawMessage `json:"assignedTo"`
+				AssignedTo *struct {
+					ID string `json:"id"`
+				} `json:"assignedTo"`
 			}
 			if err := json.Unmarshal(incidentBody, &current); err != nil {
 				slog.ErrorContext(r.Context(), "failed to parse the incident during assign guard", "userID", user.UserID, "incidentID", id, "err", err)
 				writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 				return false
 			}
-			assigned := len(current.AssignedTo) > 0 && string(current.AssignedTo) != "null"
-			if current.State != incidentStateNew || assigned {
-				writeError(w, http.StatusForbidden, "Work can only be started on a new, unassigned incident.")
+			ownIncident := current.AssignedTo != nil && current.AssignedTo.ID == self.ID
+			unassigned := current.AssignedTo == nil || current.AssignedTo.ID == ""
+			if !ownIncident && !(unassigned && claims) {
+				writeError(w, http.StatusForbidden, "You can only change the state of an incident assigned to you, or claim an unassigned one as you do.")
 				return false
 			}
 		}

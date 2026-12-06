@@ -18,7 +18,7 @@ info:
     | `escalate` | `POST /cases/{id}/escalations` | cs_engineer, escalator, admin (de-escalating also requires being one of the case's ABT team leads) |
     | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content` | attachment-downloader, cs-engineer, admin |
     | `create_work_note` | `POST /cases/{id}/comments` with `type=work_note` (internal note) — and nothing else | worknote-creator, cs-engineer, admin |
-    | `assign_incident` | `PATCH /incidents/{id}` — a product-team-only caller may only assign the incident to themselves or start work on a new, unassigned one (state IN_PROGRESS with their own assignedEngineerId), and not on a restricted project | product-team, cs-engineer, admin |
+    | `assign_incident` | `PATCH /incidents/{id}` — a product-team-only caller may only assign the incident to themselves and change the state of an incident assigned to them (or an unassigned one they claim in the same patch), and not on a restricted project | product-team, cs-engineer, admin |
     | `upload_attachment` | `POST /attachments/upload` and its chunk/confirm routes — a product-team-only caller may only upload onto an incident, and not on a restricted project | product-team, cs-engineer, admin |
     | `create_incident_comment` | `POST /incidents/{id}/comments` — a product-team-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | product-team, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
