@@ -894,7 +894,7 @@ describe("CsmIncidentDetailPage — Escalate to specialist team", () => {
   });
 });
 
-describe("CsmIncidentDetailPage — caller without write access (start work only)", () => {
+describe("CsmIncidentDetailPage — caller without write access (own incidents only)", () => {
   beforeEach(() => {
     accessMock.canWrite = false;
     accessMock.canAssignIncidentToSelf = true;
@@ -904,22 +904,20 @@ describe("CsmIncidentDetailPage — caller without write access (start work only
     accessMock.canAssignIncidentToSelf = true;
   });
 
-  it("hides the lifecycle, escalate, Create and Edit controls", () => {
+  it("hides the escalate, Create and Edit controls", () => {
     mockQueryResult({ data: BASE_INCIDENT });
     renderPage();
 
-    expect(screen.queryByRole("button", { name: /change state/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /escalate to specialist team/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^create$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
   });
 
-  it("offers only In Progress on a new, unassigned incident, and it claims the incident", () => {
+  it("offers In Progress on a new, unassigned incident, and it claims the incident", () => {
     mockQueryResult({ data: { ...BASE_INCIDENT, state: "NEW", assignedTo: null } });
     renderPage();
 
     expect(screen.queryByRole("button", { name: "Assign to me" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /change state/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /in progress/i }));
     expect(patchMutateMock).toHaveBeenCalledWith(
       {
@@ -930,12 +928,29 @@ describe("CsmIncidentDetailPage — caller without write access (start work only
     );
   });
 
-  it("offers nothing once the incident is assigned", () => {
+  it("offers Change state on an incident assigned to the caller", () => {
     mockQueryResult({
-      data: { ...BASE_INCIDENT, state: "NEW", assignedTo: { id: "someone-else", name: "Someone Else" } },
+      data: {
+        ...BASE_INCIDENT,
+        state: "IN_PROGRESS",
+        assignedTo: { id: "00000000-0000-0000-0000-00000000000c", name: "Me" },
+      },
     });
     renderPage();
 
+    expect(screen.getByRole("button", { name: /change state/i })).toBeInTheDocument();
+    // Still no Create, Edit or escalation for this caller.
+    expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^create$/i })).not.toBeInTheDocument();
+  });
+
+  it("offers no lifecycle button on an incident assigned to someone else", () => {
+    mockQueryResult({
+      data: { ...BASE_INCIDENT, state: "IN_PROGRESS", assignedTo: { id: "someone-else", name: "Someone Else" } },
+    });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /change state/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /in progress/i })).not.toBeInTheDocument();
   });
 });

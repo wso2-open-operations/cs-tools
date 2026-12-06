@@ -796,17 +796,19 @@ export default function CsmIncidentDetailPage(): JSX.Element {
           </Box>
           <Box sx={{ flexShrink: 0, alignSelf: { xs: "stretch", md: "flex-start" } }}>
             <Box className="csm-print-hide" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              {/* A caller without full write access (product_team) gets the one
-                  lifecycle step the backend lets them take: In Progress on an
-                  unassigned incident, which assigns it to them in the same patch. */}
-              {!canWrite && canAssignIncidentToSelf && !incident.assignedTo && (
-                <IncidentActionBar
-                  incident={incident}
-                  isPending={patchIncident.isPending}
-                  onAction={onIncidentAction}
-                  allowedTargets={["IN_PROGRESS"]}
-                />
-              )}
+              {/* A caller without full write access (product_team) gets the same
+                  lifecycle actions (Change state) on an incident that is theirs:
+                  unassigned (In Progress claims it in the same patch) or assigned
+                  to them. The backend allows exactly that and refuses the rest. */}
+              {!canWrite &&
+                canAssignIncidentToSelf &&
+                (!incident.assignedTo || incident.assignedTo.id === currentUser?.id) && (
+                  <IncidentActionBar
+                    incident={incident}
+                    isPending={patchIncident.isPending}
+                    onAction={onIncidentAction}
+                  />
+                )}
               {canWrite && (
                 <>
               <IncidentActionBar
