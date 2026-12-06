@@ -40,8 +40,14 @@ func loadSalesforceBaseURL(raw string) (string, error) {
 	if strings.ContainsAny(v, "?#") {
 		return "", errors.New("SALESFORCE_WEB_BASE_URL: must not include a query string or fragment")
 	}
-	if _, err := url.Parse(v); err != nil {
+	parsed, err := url.Parse(v)
+	if err != nil {
 		return "", errors.New("SALESFORCE_WEB_BASE_URL: not a valid URL")
+	}
+	// The shared validator's scheme error quotes the configured scheme, so
+	// the scheme is checked here with a fixed message instead.
+	if parsed.Scheme != "https" {
+		return "", errors.New("SALESFORCE_WEB_BASE_URL: must use the https scheme")
 	}
 	v = strings.TrimRight(v, "/")
 	if err := validateHTTPSBaseURL(v); err != nil {

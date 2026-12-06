@@ -41,4 +41,12 @@ func TestLoadSalesforceBaseURLErrorsDoNotQuoteTheValue(t *testing.T) {
 			t.Errorf("%s: error quotes the configured value: %v", name, err)
 		}
 	}
+	// The configured scheme is not echoed either.
+	_, err := loadSalesforceBaseURL("not-a-real-scheme://example.test")
+	if err == nil {
+		t.Fatal("expected an error for a non-https scheme")
+	}
+	if strings.Contains(err.Error(), "not-a-real-scheme") {
+		t.Errorf("error quotes the configured scheme: %v", err)
+	}
 }
