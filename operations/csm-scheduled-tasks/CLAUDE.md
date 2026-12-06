@@ -350,20 +350,21 @@ schedules assume `TZ=UTC` like every other here.
   copies (Cc) the rota admins, the email carrying the invitation included, and never makes them guests
   of the event (`Config.Admins` / `AdminCopy`); the plain `copyTo` copy skips them. A failed admin read
   is logged and the reminders go without the copy. "Send a test to me" copies nobody.
-- **The leads of the teams not marked are copied** on every rota-not-complete email to the rota
-  admins (the weekday mark check, the weekend morning notice, Friday's admin email;
-  `rotareminder.teamsNotMarked`). The Team Schedule keeps only a family-wide headcount per rotation,
-  so the teams that take a rotation are read from the rota itself: a second
-  `POST /team-schedule/assignments/search` over the eight weeks before the first day checked, made
-  only when something is short. A team that had somebody on the rotation then and has nobody on it
-  that day is named in a "Teams not marked" column, and its leads (catalogue `members` with role
-  `lead`, then its `heads`) are Cc'd after the copy lists, each address once, never anybody in To.
-  A lead or head the catalogue marks `isActive: false` (somebody who left) is not copied; an
-  entity-service that does not send the field is read as active, so either can deploy first.
-  So the Evening names the ABT teams without their person, a short LK Weekend the ABT teams not on
-  that day, a short Americas Weekend the Americas team. A failed read of the weeks before is logged
-  and the email goes as before, with "-" in the column and no lead copied. A redirected or test
-  send copies nobody, as before.
+- **The leads of the teams not marked are copied** on the weekday rota check
+  (`rota_weekday_mark_check`), for the Evening only (`rotareminder.teamsNotMarked`, `isEvening`):
+  each ABT team gives the Evening a person, while the Morning and the weekend are the rota admins'
+  to fill, so their rows and the weekend emails to the admins name no team and copy no lead (as
+  before). The Team Schedule keeps only a family-wide headcount per rotation, so the teams that
+  take the Evening are read from the rota itself: a second `POST /team-schedule/assignments/search`
+  over the eight weeks before the day checked, made only when the Evening is short. A team that had
+  somebody on it then and has nobody on it that day (people on leave do not count) is named in a
+  "Teams not marked" column, and its leads (catalogue `members` with role `lead`, then its
+  `heads`) are Cc'd after the copy lists, each address once, never anybody in To. A lead or head
+  the catalogue marks `isActive: false` (somebody who left) is not copied; an entity-service that
+  does not send the field is read as active, so either can deploy first. A day whose Evening is
+  fully marked sends nothing, so no lead is told about a team that is simply light. A failed read
+  of the weeks before is logged and the email goes as before, with "-" in the column and no lead
+  copied. A redirected or test send copies nobody, as before.
 - **Only a fully marked weekend is announced.** `ROTA_REMINDER_WEEKEND_REQUIRED` (default
   `CRE_WEEKEND=3,CRE_WEEKEND_NIGHT=1`) is how many people each shift needs on each day; the on-call
   variant does not count. Until that holds, `rota_weekend_notice` emails the family's rota admins

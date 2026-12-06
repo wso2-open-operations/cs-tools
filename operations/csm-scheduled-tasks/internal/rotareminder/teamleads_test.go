@@ -26,9 +26,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/teamschedule"
 )
 
-// The rota-not-complete emails copy the leads of each team that takes a short
-// rotation and has nobody on it that day. A team "takes" a rotation when one
-// of its people was on it in the eight weeks before the first day checked.
+// The weekday rota check copies the leads of each team that takes the Evening
+// and has nobody on it that day, when the Evening is short. A team "takes" it
+// when one of its people was on it in the eight weeks before. The Morning and
+// the weekend are the rota admins' to fill, so their emails copy no lead.
 
 var leadABTs = []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"}
 
@@ -179,10 +180,74 @@ func TestMarkCheck_AFullyMarkedDayReadsNoHistory(t *testing.T) {
 	}
 }
 
+// With the reminders redirected to a test inbox, nobody is copied; the leads
+// are named among the intended recipients.
+func TestMarkCheck_ARedirectedRunCopiesNoLead(t *testing.T) {
+	cfg := eveningCheckConfig()
+	cfg.RedirectTo = []string{"inbox@example.com"}
+	mail := &fakeEmail{}
+	if err := WeekdayMarkCheck(shortEvening(), &fakeStore{admins: leadAdmins}, mail, cfg)(context.Background()); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if len(mail.sent) != 1 || strings.Join(mail.sent[0].to, ",") != "inbox@example.com" || len(mail.sent[0].cc) != 0 ||
+		!strings.Contains(mail.sent[0].body, "lead.delta@example.com") {
+		t.Fatalf("sent %+v", mail.sent)
+	}
+}
+
+// Only the Evening names teams and copies their leads. A Morning that is
+// short too (when a minimum is set for it) is listed as before, with "-", and
+// the teams that usually take it are not copied.
+func TestMarkCheck_OnlyTheEveningCopiesTeamLeads(t *testing.T) {
+	rota := shortEvening()
+	rota.history = append(rota.history, rotationHistory("CRE_MORNING", "2026-11-30", "alpha", "bravo")...)
+	cfg := eveningCheckConfig()
+	cfg.WeekdayRequired = map[string]int{"CRE_MORNING": 2, "CRE_EVENING": 7}
+	mail := &fakeEmail{}
+	if err := WeekdayMarkCheck(rota, &fakeStore{admins: leadAdmins}, mail, cfg)(context.Background()); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if len(mail.sent) != 1 {
+		t.Fatalf("sent %d emails", len(mail.sent))
+	}
+	got := mail.sent[0]
+	if want := "copy@example.com,markcheck@example.com,lead.delta@example.com,lead.echo@example.com,lead.foxtrot@example.com,lead.golf@example.com"; strings.Join(got.cc, ",") != want {
+		t.Errorf("cc = %v\nwant %s", got.cc, want)
+	}
+	for _, s := range []string{
+		row("Monday, 7 December", "Morning Rotation", "0", "2", "-"),
+		row("Monday, 7 December", "Evening Rotation", "3", "7", "Delta, Echo, Foxtrot, Golf"),
+	} {
+		if !strings.Contains(got.body, s) {
+			t.Errorf("body lacks %q\n%s", s, got.body)
+		}
+	}
+}
+
+// A short Morning alone copies no lead, names no team and does not read the
+// weeks before.
+func TestMarkCheck_AShortMorningAloneCopiesNoLead(t *testing.T) {
+	rota := shortEvening()
+	rota.history = rotationHistory("CRE_MORNING", "2026-11-30", "alpha", "bravo")
+	cfg := eveningCheckConfig()
+	cfg.WeekdayRequired = map[string]int{"CRE_MORNING": 2}
+	mail := &fakeEmail{}
+	if err := WeekdayMarkCheck(rota, &fakeStore{admins: leadAdmins}, mail, cfg)(context.Background()); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if len(mail.sent) != 1 || strings.Join(mail.sent[0].cc, ",") != "copy@example.com,markcheck@example.com" ||
+		!strings.Contains(mail.sent[0].body, row("Monday, 7 December", "Morning Rotation", "0", "2", "-")) ||
+		!strings.Contains(mail.sent[0].body, "This email goes to the CRE rota admins.") {
+		t.Fatalf("sent %+v", mail.sent)
+	}
+	if rota.historyTo != "" {
+		t.Errorf("read the weeks before (to %s) for a Morning", rota.historyTo)
+	}
+}
+
 // shortWeekend is 12-13 December: Saturday's LK Weekend has Alpha and Bravo
-// (2 of 3), Sunday's has Echo, Foxtrot and Golf, Saturday's Americas Weekend
-// has its person and Sunday's nobody. In the weeks before, every ABT team took
-// the LK Weekend and Americas the Americas Weekend.
+// (2 of 3), Sunday's Americas Weekend nobody. In the weeks before, every ABT
+// team took the LK Weekend and Americas the Americas Weekend.
 func shortWeekend() *fakeRota {
 	day := []teamschedule.Assignment{
 		onShift("alpha", "CRE_WEEKEND", "2026-12-12"), onShift("bravo", "CRE_WEEKEND", "2026-12-12"),
@@ -200,68 +265,40 @@ func shortWeekendConfig(now, task string) Config {
 	return cfg
 }
 
-// Monday's weekend notice: Saturday's LK Weekend names the five ABT teams with
-// nobody on it, Sunday's Americas Weekend names Americas, and their leads (the
-// Americas head included) are copied.
-func TestWeekendNotice_CopiesTheLeadsOfTeamsWithNobodyMarked(t *testing.T) {
+// The weekend is the rota admins' to fill: Monday's notice about a short
+// weekend goes to them as before, with no team column and no lead copied, and
+// the weeks before are not read.
+func TestWeekendNotice_CopiesNoTeamLead(t *testing.T) {
 	rota := shortWeekend()
 	mail := &fakeEmail{}
-	store := &fakeStore{admins: leadAdmins}
-	if err := WeekendNotice(rota, store, mail, shortWeekendConfig("2026-12-07 09:00", "rota_weekend_notice"))(context.Background()); err != nil {
+	if err := WeekendNotice(rota, &fakeStore{admins: leadAdmins}, mail, shortWeekendConfig("2026-12-07 09:00", "rota_weekend_notice"))(context.Background()); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	if rota.historyFrom != "2026-10-17" || rota.historyTo != "2026-12-11" {
-		t.Errorf("history read %s..%s, want the eight weeks before Saturday: 2026-10-17..2026-12-11", rota.historyFrom, rota.historyTo)
-	}
-	if len(mail.sent) != 1 || len(store.recorded) != 0 {
-		t.Fatalf("sent %d emails, recorded %d; want only the admin email", len(mail.sent), len(store.recorded))
+	if len(mail.sent) != 1 {
+		t.Fatalf("sent %d emails, want only the admin email", len(mail.sent))
 	}
 	got := mail.sent[0]
-	if want := "copy@example.com,lead.charlie@example.com,lead.delta@example.com,lead.echo@example.com,lead.foxtrot@example.com," +
-		"lead.golf@example.com,lead.americas@example.com,hal@example.com"; strings.Join(got.cc, ",") != want {
-		t.Errorf("cc = %v\nwant %s", got.cc, want)
+	if strings.Join(got.cc, ",") != "copy@example.com" {
+		t.Errorf("cc = %v, want the copy list only", got.cc)
 	}
-	for _, s := range []string{
-		row("Saturday, 12 December", "LK Weekend Rotation", "2", "3", "Charlie, Delta, Echo, Foxtrot, Golf"),
-		row("Sunday, 13 December", "Americas Weekend Rotation", "0", "1", "Americas"),
-		"This email goes to the CRE rota admins, copied to the leads of the teams not marked.",
-	} {
-		if !strings.Contains(got.body, s) {
-			t.Errorf("body lacks %q\n%s", s, got.body)
-		}
+	if strings.Contains(got.body, "Teams not marked") || !strings.Contains(got.body, row("Saturday, 12 December", "LK Weekend Rotation", "2", "3")) ||
+		!strings.Contains(got.body, "This email goes to the CRE rota admins.") {
+		t.Errorf("body:\n%s", got.body)
+	}
+	if rota.historyTo != "" {
+		t.Errorf("read the weeks before (to %s) for the weekend", rota.historyTo)
 	}
 }
 
-// Friday's reminder goes out with the gaps; its email to the rota admins
-// copies the same leads, and the summary to the rota does not.
-func TestWeekendReminder_FridayCopiesTheLeadsToo(t *testing.T) {
+// Friday's email to the rota admins copies no lead either.
+func TestWeekendReminder_FridayCopiesNoTeamLead(t *testing.T) {
 	mail := &fakeEmail{}
 	if err := WeekendReminder(shortWeekend(), &fakeStore{admins: leadAdmins}, mail, shortWeekendConfig("2026-12-11 09:00", "rota_weekend_reminder"))(context.Background()); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
 	admin := emailWith(t, mail.sent, "Action needed")
-	if !strings.Contains(strings.Join(admin.cc, ","), "lead.charlie@example.com") || !strings.Contains(strings.Join(admin.cc, ","), "hal@example.com") ||
-		!strings.Contains(admin.body, row("Sunday, 13 December", "Americas Weekend Rotation", "0", "1", "Americas")) {
+	if strings.Join(admin.cc, ",") != "copy@example.com" || strings.Contains(admin.body, "Teams not marked") {
 		t.Errorf("admin email cc %v\n%s", admin.cc, admin.body)
-	}
-	summary := emailWith(t, mail.sent, "Weekend Rotation – Saturday, 12 and Sunday, 13 December 2026")
-	if strings.Contains(strings.Join(append(summary.to, summary.cc...), ","), "lead.") {
-		t.Errorf("the summary reached a lead: to %v cc %v", summary.to, summary.cc)
-	}
-}
-
-// With the reminders redirected to a test inbox, nobody is copied; the leads
-// are named among the intended recipients.
-func TestWeekendNotice_ARedirectedRunCopiesNoLead(t *testing.T) {
-	cfg := shortWeekendConfig("2026-12-07 09:00", "rota_weekend_notice")
-	cfg.RedirectTo = []string{"inbox@example.com"}
-	mail := &fakeEmail{}
-	if err := WeekendNotice(shortWeekend(), &fakeStore{admins: leadAdmins}, mail, cfg)(context.Background()); err != nil {
-		t.Fatalf("handler: %v", err)
-	}
-	if len(mail.sent) != 1 || strings.Join(mail.sent[0].to, ",") != "inbox@example.com" || len(mail.sent[0].cc) != 0 ||
-		!strings.Contains(mail.sent[0].body, "lead.charlie@example.com") {
-		t.Fatalf("sent %+v", mail.sent)
 	}
 }
 

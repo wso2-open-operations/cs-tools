@@ -306,8 +306,8 @@ func TestWeekendNotice_AnIncompleteWeekendAsksTheRotaAdmins(t *testing.T) {
 	if strings.Join(m.to, ",") != "zoe@example.com" ||
 		m.subject != "[CRE] Action needed: the weekend rota for Saturday, 24 and Sunday, 25 October 2026 is not complete" ||
 		!strings.Contains(m.body, "<p>Dear Zoe Admin,</p>") ||
-		!strings.Contains(m.body, row("Saturday, 24 October", "LK Weekend Rotation", "2", "3", "-")) ||
-		!strings.Contains(m.body, row("Sunday, 25 October", "Americas Weekend Rotation", "0", "1", "-")) ||
+		!strings.Contains(m.body, row("Saturday, 24 October", "LK Weekend Rotation", "2", "3")) ||
+		!strings.Contains(m.body, row("Sunday, 25 October", "Americas Weekend Rotation", "0", "1")) ||
 		strings.Contains(m.body, "arrange a swap") {
 		t.Fatalf("admin email = %+v", m)
 	}
@@ -908,10 +908,8 @@ func TestWeekendNotice_SRETurnsAreInformationOnly(t *testing.T) {
 	if len(mail.sent) != 1 || strings.Join(mail.sent[0].to, ",") != "ada@example.com" {
 		t.Fatalf("sent %d emails (%v), want only the rota admins' one", len(mail.sent), mail.sent)
 	}
-	// The catalogue, the CRE rota, and the CRE weeks before (which teams take
-	// the short rotation, for the leads to copy); never the SRE rota.
-	if rota.reads != 3 || rota.historyTo != "2026-10-23" {
-		t.Errorf("read the rota %d times (history to %q), want 3 with the CRE weeks before Saturday", rota.reads, rota.historyTo)
+	if rota.reads != 2 { // the catalogue and the CRE rota
+		t.Errorf("read the rota %d times, want 2", rota.reads)
 	}
 }
 

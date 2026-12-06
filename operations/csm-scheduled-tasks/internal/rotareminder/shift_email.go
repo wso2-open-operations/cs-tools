@@ -574,7 +574,7 @@ func buildCancelEmail(cfg Config, inv Invite, emails []string, stamp time.Time) 
 // buildAdminEmail writes the email that asks the family's rota admins to
 // finish marking the weekend. final is Friday's: the reminder has already gone
 // out with what was marked.
-func buildAdminEmail(cfg Config, admins []teamschedule.RotaAdmin, days []time.Time, gaps []gap, leads []string, final bool) (shiftEmail, bool) {
+func buildAdminEmail(cfg Config, admins []teamschedule.RotaAdmin, days []time.Time, gaps []gap, final bool) (shiftEmail, bool) {
 	to, named := adminAddresses(admins)
 	if len(to) == 0 {
 		return shiftEmail{}, false
@@ -593,16 +593,15 @@ func buildAdminEmail(cfg Config, admins []teamschedule.RotaAdmin, days []time.Ti
 		Greeting:    greeting(named),
 		Intro:       intro,
 		ScheduleURL: cfg.ScheduleURL,
-		Columns:     []string{"Day", "Rotation", "Marked", "Needed", "Teams not marked"},
+		Columns:     []string{"Day", "Rotation", "Marked", "Needed"},
 		AfterTable:  []string{after},
-		Closing:     adminClosing(cfg, len(without(leads, to)) > 0),
+		Closing:     "This email goes to the " + cfg.Family + " rota admins.",
 	}
 	for _, g := range gaps {
-		data.Rows = append(data.Rows, []string{g.day.Format("Monday, 2 January"), windowTitle(cfg, g.base), fmt.Sprint(g.have), fmt.Sprint(g.need), teamsCell(g)})
+		data.Rows = append(data.Rows, []string{g.day.Format("Monday, 2 January"), windowTitle(cfg, g.base), fmt.Sprint(g.have), fmt.Sprint(g.need)})
 	}
 	subject := fmt.Sprintf("[%s] Action needed: the weekend rota for %s is not complete", cfg.Family, when)
-	// Cc the reminder copy list, then the leads of the teams not marked.
-	return finishCopied(cfg, to, without(append(append([]string{}, cfg.Copy...), leads...), nil), subject, data), true
+	return finish(cfg, to, subject, data), true
 }
 
 // adminAddresses is the distinct addresses of admins, and their names, in

@@ -124,7 +124,8 @@ type gap struct {
 	base       string
 	have, need int
 	// teams are the names of the teams that take the rotation and have
-	// nobody on it that day (teamsNotMarked); empty when not known.
+	// nobody on it that day (teamsNotMarked, the weekday Evening only);
+	// empty when not known.
 	teams []string
 }
 
@@ -206,16 +207,13 @@ func weekend(ctx context.Context, rota RotaReader, store ReminderStore, sender E
 	rostered := selectRostered(cfg, cat, assignments, wantedDay)
 	windows := groupWindows(rostered, wantedDay)
 	gaps := missingSlots(cfg, rostered, days)
-	// The leads of the teams with nobody on a short rotation are copied on
-	// the rota admins' email (only read when something is missing).
-	leads := teamsNotMarked(ctx, rota, cfg, cat, rostered, gaps, sat)
 
 	var failed []failure
 	if len(gaps) > 0 && !final {
 		// Nothing goes to the rota until it is complete; the next morning's
 		// run checks again. A failed admin email fails the run, which is
 		// retried until then.
-		adminErr := askRotaAdmins(ctx, store, sender, cfg, days, gaps, leads, final)
+		adminErr := askRotaAdmins(ctx, store, sender, cfg, days, gaps, final)
 		slog.InfoContext(ctx, "rota reminder: the weekend is not fully marked; the rota admins were asked",
 			"weekend", period, "gaps", gapList(cfg, gaps))
 		cfg.Tally.skipped("the weekend of " + longDay(sat) + " is not fully marked; the rota admins were asked")
@@ -260,7 +258,7 @@ func weekend(ctx context.Context, rota RotaReader, store ReminderStore, sender E
 	// summary has gone: their email says it was sent, and a failed summary
 	// fails the run, whose retry would otherwise ask them again each time.
 	if len(gaps) > 0 {
-		if err := askRotaAdmins(ctx, store, sender, cfg, days, gaps, leads, final); err != nil {
+		if err := askRotaAdmins(ctx, store, sender, cfg, days, gaps, final); err != nil {
 			failed = append(failed, failure{label: "the email to the rota admins", err: err})
 		}
 	}
@@ -385,10 +383,9 @@ func removedWindowSpan(uid string, cfg Config, sat, sun time.Time) (time.Time, t
 	return day, day.AddDate(0, 0, 1)
 }
 
-// askRotaAdmins emails the family's rota admins what is missing, copied to
-// leads (the leads of the teams not marked, teamsNotMarked). With no rota
+// askRotaAdmins emails the family's rota admins what is missing. With no rota
 // admin, the task's alert audience is asked instead.
-func askRotaAdmins(ctx context.Context, store ReminderStore, sender EmailSender, cfg Config, days []time.Time, gaps []gap, leads []string, final bool) error {
+func askRotaAdmins(ctx context.Context, store ReminderStore, sender EmailSender, cfg Config, days []time.Time, gaps []gap, final bool) error {
 	admins, err := store.RotaAdmins(ctx, cfg.Family)
 	if err != nil {
 		return fmt.Errorf("rotareminder: read the %s rota admins: %w", cfg.Family, err)
@@ -398,7 +395,7 @@ func askRotaAdmins(ctx context.Context, store ReminderStore, sender EmailSender,
 			admins = append(admins, teamschedule.RotaAdmin{Email: a})
 		}
 	}
-	email, ok := buildAdminEmail(cfg, admins, days, gaps, leads, final)
+	email, ok := buildAdminEmail(cfg, admins, days, gaps, final)
 	if !ok {
 		slog.WarnContext(ctx, "rota reminder: the weekend is not fully marked and there is nobody to tell", "family", cfg.Family)
 		return nil

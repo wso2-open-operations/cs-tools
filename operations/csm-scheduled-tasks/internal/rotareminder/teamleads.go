@@ -26,16 +26,15 @@ import (
 )
 
 // rotationLookbackDays is how far back rotationTeams looks for the teams that
-// take a rotation: eight weeks, so a weekend rotation that moves round the
-// ABT teams has reached each of them.
+// take a rotation: eight weeks, so a team whose Evening turn is rare has had
+// one.
 const rotationLookbackDays = 8 * 7
 
 // rotationTeams reads the rotationLookbackDays before first and returns, for
 // each code in codes, the teams (lower-cased keys) that had somebody on it.
 // The Team Schedule stores only a family-wide headcount per rotation, so who
 // takes a rotation is read from who has been taking it: the Evening is one
-// person from each ABT team, the LK Weekend moves round the ABT teams, the
-// Americas Weekend is the Americas team's.
+// person from each ABT team.
 func rotationTeams(ctx context.Context, rota RotaReader, cfg Config, first time.Time, codes map[string]bool) (map[string]map[string]bool, error) {
 	from := first.AddDate(0, 0, -rotationLookbackDays).Format(dateLayout)
 	to := first.AddDate(0, 0, -1).Format(dateLayout)
@@ -56,18 +55,23 @@ func rotationTeams(ctx context.Context, rota RotaReader, cfg Config, first time.
 	return out, nil
 }
 
-// teamsNotMarked names, on each gap, the teams that take its rotation
+// teamsNotMarked names, on each Evening gap, the teams that take the Evening
 // (rotationTeams, from first back) and have nobody on it that day, in
 // catalogue order, and returns those teams' leads' addresses (each once, in
-// gap order) for the rota-not-complete email to copy. A failed read of the
-// weeks before is logged and names no team: the rota admins are still told.
+// gap order) for the weekday rota check to copy. Only the Evening: each ABT
+// team gives it a person, while the Morning and the weekend are the rota
+// admins' to fill, so their gaps name no team and copy nobody. With no
+// Evening gap nothing is read. A failed read of the weeks before is logged
+// and names no team: the rota admins are still told.
 func teamsNotMarked(ctx context.Context, rota RotaReader, cfg Config, cat teamschedule.Catalogue, rostered []teamschedule.Assignment, gaps []gap, first time.Time) []string {
-	if len(gaps) == 0 {
-		return nil
-	}
 	codes := map[string]bool{}
 	for _, g := range gaps {
-		codes[g.base] = true
+		if isEvening(g.base) {
+			codes[g.base] = true
+		}
+	}
+	if len(codes) == 0 {
+		return nil
 	}
 	taking, err := rotationTeams(ctx, rota, cfg, first, codes)
 	if err != nil {
@@ -79,6 +83,9 @@ func teamsNotMarked(ctx context.Context, rota RotaReader, cfg Config, cat teamsc
 	seen := map[string]bool{}
 	for i := range gaps {
 		g := &gaps[i]
+		if !codes[g.base] {
+			continue
+		}
 		date := g.day.Format(dateLayout)
 		on := map[string]bool{}
 		for _, a := range rostered {
@@ -132,6 +139,12 @@ func teamLeads(t teamschedule.Team) []string {
 		}
 	}
 	return out
+}
+
+// isEvening reports whether code is an Evening rotation (CRE_EVENING), found
+// by its suffix as "Send now" finds it (windowRotations).
+func isEvening(code string) bool {
+	return strings.HasSuffix(strings.TrimSuffix(code, "_OC"), "_EVENING")
 }
 
 // active reports whether a member may be written to: not marked as having
