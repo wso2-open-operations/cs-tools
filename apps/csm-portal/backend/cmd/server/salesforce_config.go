@@ -17,7 +17,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -25,10 +27,21 @@ import (
 // Empty (after trimming) means the feature is off and returns "". Anything else
 // must be an absolute https URL with a host, no userinfo, query or fragment; a
 // trailing slash is dropped. A malformed value is an error so startup fails.
+// The errors never quote the configured value or the parser's error, which
+// echoes the raw URL: it can carry a password in its userinfo and main logs it.
 func loadSalesforceBaseURL(raw string) (string, error) {
 	v := strings.TrimSpace(raw)
 	if v == "" {
 		return "", nil
+	}
+	// A bare trailing "?" or "#" parses with an empty query or fragment, but the
+	// record path is later appended after it and becomes part of that query or
+	// fragment, so every link would open the wrong page.
+	if strings.ContainsAny(v, "?#") {
+		return "", errors.New("SALESFORCE_WEB_BASE_URL: must not include a query string or fragment")
+	}
+	if _, err := url.Parse(v); err != nil {
+		return "", errors.New("SALESFORCE_WEB_BASE_URL: not a valid URL")
 	}
 	v = strings.TrimRight(v, "/")
 	if err := validateHTTPSBaseURL(v); err != nil {

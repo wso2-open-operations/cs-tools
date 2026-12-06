@@ -35,6 +35,9 @@ func TestLoadSalesforceBaseURL(t *testing.T) {
 		{"query refused", "https://example.lightning.force.com?a=b", "", true},
 		{"fragment refused", "https://example.lightning.force.com#x", "", true},
 		{"garbage refused", "://", "", true},
+		{"trailing question mark refused", "https://example.lightning.force.com?", "", true},
+		{"trailing question mark after slash refused", "https://example.lightning.force.com/?", "", true},
+		{"trailing hash refused", "https://example.lightning.force.com#", "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
