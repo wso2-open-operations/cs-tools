@@ -302,6 +302,156 @@ deployment actually runs on when something goes wrong:
   truth for where a given team's alerts currently go, but the static file
   is always the guaranteed fallback the service can never be left without.
 
+#### 2.1.9 ABT case alert rules: extra posts to the spaces CRE chooses
+
+On top of every route above, the people who manage CRE's alert
+settings, the Team lead of any ABT, the America lead and the Americas
+team's Team leads can save **ABT case alert spaces** in CSM Portal (Alert
+Settings, CRE), called rules here. A rule is for one ABT team or every ABT
+team, has one chat space, and ticks the alerts it takes:
+
+- cases: new, WoW (entering Waiting on WSO2, or reopened), severity changes
+  and SLA alerts, each with its own severity filter (S0–S4, none means all);
+- security reports: new, WoW and SLA alerts, with no severity filter;
+- escalations, at every level and severity.
+
+An ABT may have any number of rules; the core entity service hands over an
+every-ABT rule with every ABT's name listed. A third scope, **No ABT
+assigned**, takes only cases whose account has no CRE team; those cases
+reach no other rule (not even an every-ABT one), and a case with a team
+never reaches it. Its cards show "No ABT assigned" where the team goes.
+Each alert matching a rule gets one extra card in that rule's space.
+
+Every ABT card has one compact layout: a colored heading saying what
+happened, then the team, severity, product · project, and the case
+reference linking to CSM Portal with the title beneath it. Headings are
+"New Case" and "New Security Report" (blue), WoW (amber) and Reopened
+(blue), as CSM Portal colors those states, "Severity Raised" and
+"Escalated" (orange), "Severity Lowered" and "Severity Changed" (no
+color), and "Response SLA at Risk · 75%" (orange) or "Response SLA
+Violated · 100%" (red). A security report's headings start with "Security
+Report". The SLA card shows the deployed product's name and no project,
+which is all the SLA clock keeps. Cards are never threaded and always name
+the team, since one space can collect several teams' cases.
+
+Matching and delivery:
+
+- A rule matches the case's CRE team name, ignoring letter case. The
+  core entity service sends it as the event's ABT team, looked up in its
+  database when its case view left the team out; an older one sends only
+  the case's team, which is used instead. A No ABT assigned rule matches
+  only a case the core entity service confirmed has no CRE team; a case
+  whose team is just unknown (empty, not confirmed) gets no card. A status
+  change or escalation from a core entity service that does not yet send
+  the ABT fields carries no team and gets no card; a severity change
+  without them gets none either, as its case type is unknown. SLA cards
+  take the team from the core entity service's clock lookup made before
+  the alert, and fall back to the team the clock was registered with
+  when it names none; only a clock registered with no team goes to No ABT
+  assigned, and only when the lookup confirms the case has no CRE team. A severity change passes when its old or its new severity is
+  in the filter; an unknown severity is not filtered out.
+- A new case posts at every severity: the monitoring space's low-severity
+  skip (section 2.1.2) applies to that space only. Engagements, service
+  requests and announcements never get an ABT card, and a security
+  report's severity change gets none.
+- Neither portal moves a case into Reopened today (Reject Solution sets
+  Waiting on WSO2, and a closed case's follow-up is a new case), so the
+  Reopened card fires only if a `case.status_changed` event carries it.
+- The core entity service publishes `case.status_changed`,
+  `case.severity_changed` and `case.created` only when the case has email
+  recipients, and `case.escalated` only when the notification list has a
+  WSO2 recipient; without them there is no card.
+- Rules pointing at the same Chat space (the same space id, whatever the
+  webhook's key and token) give one card there. The space keeps every
+  webhook it was saved with; when one rejects the card for good (any 4xx
+  but a timeout or rate limit, such as a revoked or deleted webhook), the
+  card goes through the next. A redirect (3xx) is never followed and counts
+  as a temporary failure, like a 5xx.
+- Each space is its own delivery: a retry caused by email never reposts a
+  card that went out. A failed card never fails the event, so a space
+  cannot hold up the events behind it. A timeout, rate limit or Chat-side
+  failure is tried again only if the event is retried for its email; a
+  permanent rejection is not. A rate limit is first tried once more after
+  the wait Chat asks for (one second if it names none), when that wait is
+  at most five seconds and fits in the 15 seconds below. Each sender (case
+  events, the SLA engine) posts to a space one card at a time, per running
+  copy; a later card waits its turn within its own 15 seconds, and is
+  reported not delivered if its turn does not come. Custom checkpoint cards
+  are posted inline by their checker, so cards from different senders can
+  reach a space at the same moment. A card is posted in the background after the
+  event's other alerts, so a slow space never delays that event or the
+  ones behind it; while it is being posted, a retry of the event does not
+  post it again, and a retry that ran meanwhile does not try a space whose
+  post then failed. An event's spaces are posted at once, at most eight in
+  flight, within 15 seconds in all; each space's outcome is handled as
+  soon as its own post ends, so a space that failed fast is tried again by
+  a retry even while a slower space is still posting. If 256 events'
+  cards are already waiting, or the service is stopping, a card is dropped
+  with a warning. Waiting cards are held in memory only, after the event
+  was committed: a crash, or a stop past its five-second grace, loses them
+  with no retry.
+- SLA cards follow section 3.2: logged and not retried. At the standard
+  50/75/100% checkpoints they are queued and posted in the background the
+  same way (the same 256-card limit), so a slow space never delays another
+  case's SLA alerts. A custom checkpoint's card (below) is posted by the
+  custom check itself, at once to its spaces, and the check waits for it
+  (up to 15 seconds), so a slow space can delay the custom checkpoints
+  after it in that run; the 256-card queue does not apply to it.
+- Rules load on their own every team-space refresh interval (five
+  minutes by default), so a saved change can take that long to apply; a
+  slow core entity service delays neither startup nor the team-space
+  refresh. The first load is retried a few times; until one succeeds no
+  ABT card posts (logged at most every ten minutes). A failed load keeps
+  the rules already loaded. The killswitch is `ABT_CASE_ALERTS_ENABLED`; ABT SLA
+  cards also stop with `SLA_EMAIL_SENDING_ENABLED=false`, like the shared
+  SLA card.
+
+An SLA alert posts at the one to three checkpoints the rule picks, any
+multiple of 5 from 10 to 100%. The SLA engine alerts at 50, 75 and 100%
+for every case (section 3.2); any other level is a custom level, handled
+by a separate check on `SLA_TICK_INTERVAL` that leaves the engine alone:
+
+- With no custom level saved anywhere it does nothing. Otherwise it skips
+  clocks that are paused, finished or already alerted to 100%, and asks
+  about every other clock that any space's custom level could apply to
+  (by case kind and severity, whatever the team), as only the lookup says
+  its ABT: a clock registered with one ABT may since have moved to
+  another, and one registered with no team may have one (or none). The
+  levels then counted are the looked-up team's (or the No ABT assigned
+  scope's), as for SLA cards above. A clock none of whose spaces want a
+  custom level is asked again after three runs.
+- It asks the core entity service for a clock's live elapsed percentage
+  (the call the engine makes before each alert), then notes in Redis the
+  soonest the clock can reach its next level, and does not ask again
+  before then (less a tenth of the interval, for timer jitter) unless a
+  space adds a level. The next level is any space's, not only its ABT's,
+  so a level its ABT picks later, or a move to the ABT that picked it, is
+  still posted; a clock is done only once every level is behind it. Business time never runs faster
+  than wall time, so the note is never late. A clock reported finished or
+  breached is asked once; a missing, paused or other-incarnation one again
+  after three runs; a failed lookup, the next run.
+- A clock not asked about yet is placed by the engine's own 100% due time.
+  A 24x7 response or workaround clock that cannot be at its level yet is
+  not asked about (pauses only move the due time later); other clocks are
+  only ordered by it.
+- Each running copy asks about at most 300 clocks per run
+  (`ABT_SLA_CUSTOM_LEVELS_MAX_LOOKUPS`), most urgent first, and stops once
+  half the interval has gone on lookups (after at least 10).
+- A reached level is handled once per clock (a severity change's new clock
+  starts again), recorded in Redis, and posts "Response SLA at Risk · 90%"
+  to the spaces that ticked it. A level passed long ago (more than 10
+  points or two runs' worth of the clock, whichever is larger), or reached
+  only after the clock breached, is recorded without a card.
+- The engine places its 50/75% wakes on the span to the due date, which a
+  24x7 resolution clock moves off a weekend, while this check uses the live
+  percentage; on such a clock a custom 55% can come before the engine's 50%.
+- A card normally comes within one interval of the level, but that is
+  not an upper bound: with more due clocks than a run's lookup limit, a
+  clock can wait several runs, and if it has passed the level by more
+  than the slack above by then its card is recorded without posting.
+  Cards are logged and not retried, and stop with `ABT_SLA_CUSTOM_LEVELS_ENABLED=false`,
+  `ABT_CASE_ALERTS_ENABLED=false` or `SLA_EMAIL_SENDING_ENABLED=false`.
+
 ### 2.2 How email recipients are determined
 
 Who actually receives a case email is not a single list handed over as-is —
@@ -495,15 +645,15 @@ unless noted otherwise.
 
 | Notification | What triggers it | Channel(s) | Who receives it |
 |---|---|---|---|
-| Case created | A new case is opened | Email, and chat unless the case is low severity or one of a few case types that are email-only | The case's recipient list; chat goes to a fixed monitoring space |
+| Case created | A new case is opened | Email, and chat unless the case is low severity or one of a few case types that are email-only | The case's recipient list; chat goes to a fixed monitoring space, and to every matching ABT case alert rule's space at any severity (section 2.1.9) |
 | Announcement created | An announcement case is created for a project | Email only, never chat | Every registered portal user on the project — or, for a security announcement, only that project's designated security contacts (section 2.2.3) |
 | Comment added | A comment is posted on a case | Email, with a different layout for an internal-only note | The case's recipient list, narrowed to WSO2 addresses only for an internal note (section 2.2.2) |
-| Status changed | A case's status changes | Email | The case's recipient list; customers see Work In Progress and Waiting On WSO2 as "In Progress" and are not emailed for a move between them (section 2.2.5) |
+| Status changed | A case's status changes | Email; chat only through ABT case alert rules | The case's recipient list; customers see Work In Progress and Waiting On WSO2 as "In Progress" and are not emailed for a move between them (section 2.2.5). A move into Waiting On WSO2 (or Reopened, which neither portal sets today) also posts to every matching rule's space (section 2.1.9) |
 | Case assigned | A case gets a new assignee | Email | The case's recipient list |
 | Case acknowledged | A case is claimed for the first time | Chat only, as a reply under the creation alert | A fixed monitoring space |
-| Severity changed | A case's severity changes | Email and chat | The case's recipient list, and a fixed monitoring space |
+| Severity changed | A case's severity changes | Email and chat | The case's recipient list, a fixed monitoring space, and every matching ABT case alert rule's space, raised or lowered (cases only: a security report's severity change gets no ABT card; section 2.1.9) |
 | Workaround recorded | A workaround is marked as provided | None — this is an internal tracking signal only | — |
-| Case escalated | A case moves to a higher escalation level | Email | A cumulative, level-by-level internal staff list, always narrowed to WSO2 addresses (section 2.2.4) |
+| Case escalated | A case moves to a higher escalation level | Email; chat only through ABT case alert rules | A cumulative, level-by-level internal staff list, always narrowed to WSO2 addresses (section 2.2.4), and every matching ABT case alert rule's space (section 2.1.9) |
 
 A side reaction worth noting: a customer's comment is also checked by a
 separate detection step for signs of frustration; if it crosses a
@@ -523,7 +673,9 @@ team-aware decision as the frustration alert above (section 2.1.3) in full —
 team space first, general monitoring space otherwise, plus the onboarding/
 overnight/weekend additions, including the evaluation-account and
 onboarding-status checks, resolved via the same per-tier core-entity-service
-lookup described in section 3.2.1.
+lookup described in section 3.2.1. Every ABT case alert rule that takes
+SLA alerts at that threshold and matches the case's team and severity also
+gets the ABT SLA card, in the compact ABT layout (section 2.1.9).
 
 **The emails are a separate channel from the chat alert, not a rendering of
 the same decision.** Two are always attempted — one to the case's assigned

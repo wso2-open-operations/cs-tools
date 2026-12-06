@@ -37,6 +37,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/escalation"
@@ -83,6 +85,9 @@ type googleChatSender interface {
 	// The incident.* cards route to the incident's assignment group (incidentAudience).
 	SendIncidentCreatedAlert(ctx context.Context, audience string, a notifications.IncidentCreatedAlert) error
 	SendIncidentAssignedAlert(ctx context.Context, audience string, a notifications.IncidentAssignedAlert) error
+	// SendABTCaseAlert posts to an ABT case alert rule's space (an
+	// abtalerts.AudiencePrefix audience).
+	SendABTCaseAlert(ctx context.Context, audience string, a notifications.ABTCaseAlert) error
 	// HasAudienceSpace answers "does this team have a configured Chat
 	// space" — checkFrustration's own chataudience.Resolve call needs it,
 	// same as internal/slaengine's identical use for SLA breach alerts, and
@@ -262,6 +267,28 @@ type Dispatcher struct {
 	// their own SLA-tracking call entirely, same optional-feature posture as
 	// frustrationDetector above.
 	slaEngine slaEngineService
+
+	// abtAlerts is set via WithABTAlerts; nil posts no ABT case alert card.
+	abtAlerts abtAlertMatcher
+	// abtPosts posts those cards off the record (see sendABTAlerts); started
+	// by WithABTAlerts, stopped by StopABTPosts. nil when abtAlerts is.
+	abtPosts *abtalerts.Poster
+	// abtInFlight holds the claim key of every ABT post queued or running,
+	// mapped to whether its record has finished with the key meanwhile (see
+	// releaseABTKeys). abtRecordKeys holds, per baseKey, every ABT key any
+	// attempt at that record matched, until the record releases them. Both
+	// guarded by abtMu, which is taken before doneMu (claim/forget run under
+	// it) and never while doneMu or the Poster's lock is held.
+	abtMu         sync.Mutex
+	abtInFlight   map[string]bool
+	abtRecordKeys map[string]map[string]bool
+	// abtUnlocked, when set (tests only), runs right after finishABTPost
+	// ("finish") or releaseABTKeys ("release") lets go of abtMu.
+	abtUnlocked func(op string)
+	// abtClaimedLocked, when set (tests only), runs inside sendABTAlerts'
+	// abtMu section, between a key's claim and its in-flight mark. It must
+	// not take abtMu.
+	abtClaimedLocked func(key string)
 
 	// fullContent is set via WithFullContentFetcher — nil (no entity-service
 	// client configured for this) means handleCaseCreated/handleCommentAdded
@@ -495,6 +522,222 @@ func (d *Dispatcher) WithFrustrationDetection(detector escalationDetector) *Disp
 func (d *Dispatcher) WithSLAEngine(engine slaEngineService) *Dispatcher {
 	d.slaEngine = engine
 	return d
+}
+
+// abtAlertMatcher abstracts abtalerts.Store for tests.
+type abtAlertMatcher interface {
+	Match(a abtalerts.Alert) []string
+	// Space names an audience's rules for logs.
+	Space(audience string) string
+}
+
+// WithABTAlerts turns on ABT case alert rule cards for case.created,
+// case.status_changed (Waiting on WSO2, Reopened), case.severity_changed and
+// case.escalated, and starts the workers that post them; StopABTPosts stops
+// them.
+func (d *Dispatcher) WithABTAlerts(m abtAlertMatcher) *Dispatcher {
+	d.abtAlerts = m
+	if m != nil && d.abtPosts == nil {
+		d.abtInFlight = make(map[string]bool)
+		d.abtRecordKeys = make(map[string]map[string]bool)
+		d.abtPosts = abtalerts.NewPoster(abtalerts.PosterWorkers, abtalerts.PosterQueueSize, abtCaseFullReason)
+	}
+	return d
+}
+
+// abtCaseFullReason is the drop warning's reason when abtalerts.PosterQueueSize
+// events' ABT cards are already waiting.
+const abtCaseFullReason = "too many abt cards waiting"
+
+// StopABTPosts stops posting ABT case cards: cards still waiting or being
+// posted get until ctx is done, then are cancelled. cmd/server calls it on
+// shutdown, after the consumers have stopped. Nothing to do with ABT alerts
+// off.
+func (d *Dispatcher) StopABTPosts(ctx context.Context) {
+	d.abtPosts.Stop(ctx)
+}
+
+// sendABTAlerts claims every rule audience that takes alert and queues card
+// for them. Every matched key is kept under baseKey until the handler
+// releases the record with its other keys (releaseABTKeys, never forget), so
+// a key matched on an earlier attempt is released even if a rules refresh
+// dropped its space before the last one. The handler calls it after its
+// other channels and does not wait: the posts run off the record
+// (abtalerts.Poster), all of an event's spaces at once (abtalerts.PostAll), so
+// a slow or hung ABT space delays neither this record nor the ones behind it
+// on the partition.
+//
+// Each audience has its own claim key, taken here before queueing, so a retry
+// caused by another channel never reposts to a space that already got the
+// card or is still being posted to. A claim is taken and marked in flight in
+// one abtMu section, so a release or a post's end (each also one section)
+// never sees it claimed but not in flight. A failed post is logged and never
+// fails the record. A permanent rejection keeps its claim; a temporary failure, or
+// a card dropped because the queue is full or the service is stopping, is
+// released, so a retry the record gets for another channel after that tries
+// it again. Logs carry the case ID and audience, never the URL.
+func (d *Dispatcher) sendABTAlerts(
+	ctx context.Context, baseKey, caseID string, alert abtalerts.Alert, card notifications.ABTCaseAlert,
+) {
+	if d.abtAlerts == nil {
+		return
+	}
+	audiences := d.abtAlerts.Match(alert)
+	if len(audiences) == 0 {
+		return
+	}
+	var claimed []string
+	d.abtMu.Lock()
+	recordKeys := d.abtRecordKeys[baseKey]
+	if recordKeys == nil {
+		recordKeys = make(map[string]bool)
+		d.abtRecordKeys[baseKey] = recordKeys
+	}
+	for _, audience := range audiences {
+		key := baseKey + "/" + audience
+		recordKeys[key] = true
+		if d.claim(key) {
+			if d.abtClaimedLocked != nil {
+				d.abtClaimedLocked(key)
+			}
+			d.abtInFlight[key] = false
+			claimed = append(claimed, audience)
+		}
+	}
+	// Unlocked before queueing: a drop finishes the job inside Enqueue.
+	d.abtMu.Unlock()
+	if len(claimed) == 0 {
+		return
+	}
+	d.abtPosts.Enqueue(ctx, func(ctx context.Context) {
+		d.postABTCards(ctx, baseKey, caseID, alert.Kind, claimed, card)
+	}, func(ctx context.Context, reason string) {
+		for _, audience := range claimed {
+			slog.WarnContext(ctx, "dispatch: abt card dropped, not sent",
+				"caseId", caseID, "kind", alert.Kind, "chatSpace", audience, "space", d.abtAlerts.Space(audience),
+				"reason", reason)
+			d.finishABTPost(baseKey+"/"+audience, false)
+		}
+	})
+}
+
+// postABTCards posts card to audiences at once, and logs and finishes each
+// claim as soon as that space's attempt ends (abtalerts.PostEach), so a
+// space that failed fast is released at once, not after the slowest space:
+// a retry of the record meanwhile posts to it again (see sendABTAlerts).
+func (d *Dispatcher) postABTCards(
+	ctx context.Context, baseKey, caseID string, kind abtalerts.Kind, audiences []string, card notifications.ABTCaseAlert,
+) {
+	abtalerts.PostEach(ctx, audiences, func(ctx context.Context, audience string) error {
+		// One post per space at a time (Poster.PostOne): a later card for
+		// the same space waits its turn within this alert's deadline.
+		return d.abtPosts.PostOne(ctx, audience, func(ctx context.Context) error {
+			return d.googleChat.SendABTCaseAlert(ctx, audience, card)
+		})
+	}, func(audience string, err error) {
+		key := baseKey + "/" + audience
+		switch {
+		case err == nil:
+			slog.InfoContext(ctx, "dispatch: abt card sent",
+				"caseId", caseID, "kind", kind, "chatSpace", audience, "space", d.abtAlerts.Space(audience))
+			d.finishABTPost(key, true)
+		case errors.Is(err, notifications.ErrNoABTSpace):
+			slog.InfoContext(ctx, "dispatch: abt card skipped, the space was just removed",
+				"caseId", caseID, "kind", kind, "chatSpace", audience, "space", d.abtAlerts.Space(audience))
+			d.finishABTPost(key, true)
+		case apierror.Permanent(err):
+			// Chat's own error can quote the card, so only its status is logged.
+			slog.ErrorContext(ctx, "dispatch: abt space rejected the card, not retrying",
+				"caseId", caseID, "kind", kind, "chatSpace", audience, "space", d.abtAlerts.Space(audience),
+				"err", apierror.StatusSummary(err))
+			d.finishABTPost(key, true)
+		default:
+			slog.ErrorContext(ctx, "dispatch: abt card not delivered, not retrying",
+				"caseId", caseID, "kind", kind, "chatSpace", audience, "space", d.abtAlerts.Space(audience),
+				"err", apierror.StatusSummary(err))
+			d.finishABTPost(key, false)
+		}
+	})
+}
+
+// finishABTPost ends key's post. keep holds the claim (sent, or rejected for
+// good) until its record lets go of it; a claim the record already let go of
+// while the post ran (releaseABTKeys) is forgotten now. !keep forgets it at
+// once, so a later retry of the record can post again. The forget runs in
+// the same abtMu section as the in-flight check, so it can never remove a
+// newer delivery's claim on the key.
+func (d *Dispatcher) finishABTPost(key string, keep bool) {
+	d.abtMu.Lock()
+	released := d.abtInFlight[key]
+	delete(d.abtInFlight, key)
+	if !keep || released {
+		d.forget(key)
+	}
+	d.abtMu.Unlock()
+	if d.abtUnlocked != nil {
+		d.abtUnlocked("finish")
+	}
+}
+
+// releaseABTKeys forgets every ABT key any attempt at baseKey matched
+// (sendABTAlerts), at the end of the record, and stops keeping them. A key
+// whose post is still queued or running is not forgotten yet, only marked:
+// forgetting it would let a redelivery of the same record claim the space and
+// post it a second card while the first is in flight. The post forgets it
+// when it finishes (finishABTPost). Check and forget share one abtMu section,
+// so a delivery claiming the key meanwhile is never forgotten here.
+func (d *Dispatcher) releaseABTKeys(baseKey string) {
+	d.abtMu.Lock()
+	for key := range d.abtRecordKeys[baseKey] {
+		if _, inFlight := d.abtInFlight[key]; inFlight {
+			d.abtInFlight[key] = true
+		} else {
+			d.forget(key)
+		}
+	}
+	delete(d.abtRecordKeys, baseKey)
+	d.abtMu.Unlock()
+	if d.abtUnlocked != nil {
+		d.abtUnlocked("release")
+	}
+}
+
+// ABT card state colours, the same as CSM Portal's state chips (STATE_COLOR
+// in the webapp, its theme's info and warning colours): Open and Reopened
+// blue, WoW amber.
+const (
+	abtOpenColor = "#0288D1"
+	abtWoWColor  = "#ED6C02"
+	// abtRaisedColor marks a raised severity and an escalation: the SLA at
+	// Risk card's orange, as both need attention.
+	abtRaisedColor = "#EA580C"
+)
+
+// abtStatusAlert maps a newStatus label to its ABT card heading and colour,
+// ignoring case, spacing and underscores. Reopened goes by its label because
+// ServiceNow stores a reopened case as waiting_on_wso2.
+func abtStatusAlert(newStatus string) (heading, color string, ok bool) {
+	switch strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(newStatus), "_", " ")), " ") {
+	case "waiting on wso2":
+		return "WoW", abtWoWColor, true
+	case "reopened":
+		return "Reopened", abtOpenColor, true
+	}
+	return "", "", false
+}
+
+// abtSeverityHeading compares S0..S4 codes (S0 highest); an unknown side
+// gives a plain "Severity Changed". Only a raise is coloured.
+func abtSeverityHeading(oldSeverity, newSeverity string) (heading, color string) {
+	oldCode, newCode := abtalerts.SeverityCode(oldSeverity), abtalerts.SeverityCode(newSeverity)
+	switch {
+	case oldCode == "" || newCode == "" || oldCode == newCode:
+		return "Severity Changed", ""
+	case newCode < oldCode:
+		return "Severity Raised", abtRaisedColor
+	default:
+		return "Severity Lowered", ""
+	}
 }
 
 // durableDedup abstracts the three Redis calls Handle's own durable
@@ -1445,6 +1688,23 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 		}
 	}
 
+	// ABT case alert rules post at every severity: the S4 skip above is
+	// Incident Monitor's alone.
+	if abtKind, heading, ok := abtCreatedAlert(p.CaseType); ok {
+		abtTeam, noABT := abtalerts.ResolveTeam(p.ABTTeam, p.Team, p.NoABT)
+		card := notifications.ABTCaseAlert{
+			Heading: heading, HeadingColor: abtOpenColor,
+			Team: abtTeam, ProductName: p.Product, ProjectName: p.ProjectName,
+			CaseNumber: displayCaseRef(p.CaseNumber, p.CaseID), WSO2CaseID: p.WSO2CaseID,
+			CaseTitle: truncateTitle(p.CaseTitle, maxChatTitleLength), CaseLink: d.links.CSMLink(p.CaseID),
+		}
+		if p.Priority != "" {
+			card.SeverityLabel, card.SeverityColor = severityLabelAndColor(p.Priority)
+		}
+		abtAlert := abtalerts.Alert{Team: abtTeam, NoABT: noABT, Kind: abtKind, Severity: p.Priority}
+		d.sendABTAlerts(ctx, baseKey, p.CaseID, abtAlert, card)
+	}
+
 	// record.NoMoreRetries always forgets every key unconditionally,
 	// regardless of ownership or concurrent siblings — see
 	// handleIncidentCreated's matching comment for why (and why this must
@@ -1481,10 +1741,45 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 	if record.NoMoreRetries || safeToRelease {
 		d.forget(chatKey)
 		d.forget(sreRoomKey)
+		d.releaseABTKeys(baseKey)
 		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
 	}
 
 	return errors.Join(errs...)
+}
+
+// abtCreatedAlert maps a case.created caseType to its rule kind and heading,
+// split the same way as the Incident Monitor card; ok is false for non-case
+// types.
+func abtCreatedAlert(caseType string) (kind abtalerts.Kind, heading string, ok bool) {
+	switch {
+	case isSecurityReportAnalysisCaseType(caseType):
+		return abtalerts.KindSecurityReportNew, "New Security Report", true
+	case abtalerts.NotACase(caseType):
+		return "", "", false
+	default:
+		return abtalerts.KindCaseNew, "New Case", true
+	}
+}
+
+// abtGatedFieldsSent reports whether a case.status_changed or case.escalated
+// event carries entity-service's ABT fields (CASE_EVENTS_ABT_FIELDS_ENABLED),
+// which are sent or left out together. team is the resolved ABT team
+// (abtalerts.ResolveTeam). Without the fields the team is unknown, and a case
+// with neither a team nor a type gets no card, rather than a wrong one. With
+// them, an empty team still reaches a "No ABT assigned" space only when the
+// event's noAbt confirms it (abtalerts.Alert.NoABT).
+func abtGatedFieldsSent(team, caseType string) bool {
+	return team != "" || caseType != ""
+}
+
+// abtSeverityFieldsSent reports whether a case.severity_changed event carries
+// entity-service's ABT fields. Its team and severities predate them and are
+// always sent, so only caseType (always set when the fields are on) tells.
+// case.created needs no such check: its caseType predates ABT case alerts and
+// is always sent.
+func abtSeverityFieldsSent(caseType string) bool {
+	return caseType != ""
 }
 
 // handleCommentAdded's email step is tracked the same way handleCaseCreated's
@@ -1698,46 +1993,86 @@ func (d *Dispatcher) handleStatusChanged(ctx context.Context, record eventbus.Re
 		d.slaEngine.ApplyStateEffects(ctx, p.CaseID, p.NewStatus)
 	}
 
+	// Registered before anything is claimed: email and the ABT cards are
+	// separate channels released together on endRecord (see handleCaseCreated).
+	baseKey := recordBaseKey(record)
+	endRecord := d.beginRecord(baseKey)
+	csmLink := d.links.CSMLink(p.CaseID)
+	caseRef := displayCaseRef(p.CaseNumber, p.CaseID)
+	var errs []error
+
 	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
 	if err != nil {
-		return err
-	}
-	// Customers see Work In Progress and Waiting On WSO2 as one In Progress
-	// state: they are emailed the merged label, and not at all when the change
-	// is a move between the two. Only the customer-portal group is affected
-	// (any link other than the CSM one); staff keep the real status and every
-	// change.
-	csmLink := d.links.CSMLink(p.CaseID)
-	if !customerSeesStatusChange(p.PreviousStatus, p.NewStatus) {
-		for caseLink := range groups {
-			if caseLink != csmLink {
-				delete(groups, caseLink)
-				delete(groupUserIDs, caseLink)
+		errs = append(errs, err)
+	} else {
+		// Customers see Work In Progress and Waiting On WSO2 as one In
+		// Progress state: they are emailed the merged label, and not at all
+		// when the change is a move between the two. Only the customer-portal
+		// group is affected (any link other than the CSM one); staff keep the
+		// real status and every change.
+		if !customerSeesStatusChange(p.PreviousStatus, p.NewStatus) {
+			for caseLink := range groups {
+				if caseLink != csmLink {
+					delete(groups, caseLink)
+					delete(groupUserIDs, caseLink)
+				}
 			}
 		}
-	}
-	baseKey := recordBaseKey(record)
-	caseRef := displayCaseRef(p.CaseNumber, p.CaseID)
-	title := p.CaseTitle
-	if title == "" {
-		// A publisher that hasn't been updated to send CaseTitle yet still
-		// gets a meaningful subject rather than a blank title slot.
-		title = "Status changed to " + p.NewStatus
-	}
-	subject := subjectLine(p.WSO2CaseID, p.CaseNumber, p.CaseID, title)
-	owned, sendErr := d.sendPerGroup(ctx, baseKey, groups, groupUserIDs, subject, csmLink, func(caseLink, intendedFor string) (string, []notifications.InlineImage) {
-		status := p.NewStatus
-		if caseLink != csmLink {
-			status = customerStatus(status)
+		title := p.CaseTitle
+		if title == "" {
+			// A publisher that hasn't been updated to send CaseTitle yet still
+			// gets a meaningful subject rather than a blank title slot.
+			title = "Status changed to " + p.NewStatus
 		}
-		return notifications.RenderStatusChangedEmail(caseRef, status, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
-	})
-	if record.NoMoreRetries {
-		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
-	} else if sendErr == nil {
-		d.forgetEmailGroups(baseKey, owned)
+		subject := subjectLine(p.WSO2CaseID, p.CaseNumber, p.CaseID, title)
+		render := func(caseLink, intendedFor string) (string, []notifications.InlineImage) {
+			status := p.NewStatus
+			if caseLink != csmLink {
+				status = customerStatus(status)
+			}
+			return notifications.RenderStatusChangedEmail(
+				caseRef, status, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
+		}
+		if _, sendErr := d.sendPerGroup(
+			ctx, baseKey, groups, groupUserIDs, subject, csmLink, render,
+		); sendErr != nil {
+			errs = append(errs, sendErr)
+		}
 	}
-	return sendErr
+
+	// Attempted even when the recipient lookup above failed. An older
+	// publisher sends no Team, which matches no rule (abtGatedFieldsSent).
+	abtTeam, noABT := abtalerts.ResolveTeam(p.ABTTeam, p.Team, p.NoABT)
+	if heading, color, ok := abtStatusAlert(p.NewStatus); ok && !abtalerts.NotACase(p.CaseType) &&
+		abtGatedFieldsSent(abtTeam, p.CaseType) {
+		card := notifications.ABTCaseAlert{
+			Heading: heading, HeadingColor: color, Team: abtTeam,
+			ProductName: p.Product, ProjectName: p.ProjectName,
+			CaseNumber: caseRef, WSO2CaseID: p.WSO2CaseID,
+			CaseTitle: truncateTitle(p.CaseTitle, maxChatTitleLength), CaseLink: csmLink,
+		}
+		if prev := strings.TrimSpace(p.PreviousStatus); prev != "" {
+			card.Detail = "was " + prev
+		}
+		if p.Severity != "" {
+			card.SeverityLabel, card.SeverityColor = severityLabelAndColor(p.Severity)
+		}
+		kind := abtalerts.KindCaseWoW
+		if isSecurityReportAnalysisCaseType(p.CaseType) {
+			// Named, so it is told apart from a case's WoW in a shared space.
+			kind = abtalerts.KindSecurityReportWoW
+			card.Heading = "Security Report " + card.Heading
+		}
+		abtAlert := abtalerts.Alert{Team: abtTeam, NoABT: noABT, Kind: kind, Severity: p.Severity}
+		d.sendABTAlerts(ctx, baseKey, p.CaseID, abtAlert, card)
+	}
+
+	safeToRelease := endRecord(len(errs) > 0)
+	if record.NoMoreRetries || safeToRelease {
+		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
+		d.releaseABTKeys(baseKey)
+	}
+	return errors.Join(errs...)
 }
 
 // handleCRApprovalRequested emails the people a change request is waiting on.
@@ -2128,6 +2463,30 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 		}
 	}
 
+	// A rule's severities match the old or the new severity (no S4 skip). No
+	// rule takes a security report's severity change: its options are new,
+	// WoW and SLA, and a severity set on one would post as a case's. Team and
+	// severities are sent even with CASE_EVENTS_ABT_FIELDS_ENABLED=false, but
+	// caseType is not, so without it an engagement's change would look like a
+	// case's: no caseType, no card (abtSeverityFieldsSent).
+	if abtSeverityFieldsSent(p.CaseType) && !abtalerts.NotACase(p.CaseType) &&
+		!isSecurityReportAnalysisCaseType(p.CaseType) {
+		abtTeam, noABT := abtalerts.ResolveTeam(p.ABTTeam, p.Team, p.NoABT)
+		abtAlert := abtalerts.Alert{
+			Team: abtTeam, NoABT: noABT, Kind: abtalerts.KindCaseSeverityChanged,
+			Severity: p.NewSeverity, OldSeverity: p.OldSeverity,
+		}
+		severityHeading, severityHeadingColor := abtSeverityHeading(p.OldSeverity, p.NewSeverity)
+		d.sendABTAlerts(ctx, baseKey, p.CaseID, abtAlert, notifications.ABTCaseAlert{
+			Heading: severityHeading, HeadingColor: severityHeadingColor, Team: abtTeam,
+			OldSeverityLabel: oldLabel, OldSeverityColor: oldColor,
+			SeverityLabel: newLabel, SeverityColor: newColor,
+			ProductName: p.Product, ProjectName: p.ProjectName,
+			CaseNumber: caseRef, WSO2CaseID: p.WSO2CaseID,
+			CaseTitle: truncateTitle(p.CaseTitle, maxChatTitleLength), CaseLink: d.links.CSMLink(p.CaseID),
+		})
+	}
+
 	// Same release reasoning as handleCaseCreated's own matching comment —
 	// see its doc comment for the full explanation of endRecord/
 	// record.NoMoreRetries.
@@ -2136,6 +2495,7 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 	if record.NoMoreRetries || safeToRelease {
 		d.forget(chatKey)
 		d.forget(sreRoomKey)
+		d.releaseABTKeys(baseKey)
 		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
 	}
 

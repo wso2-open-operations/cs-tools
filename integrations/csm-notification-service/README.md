@@ -331,8 +331,16 @@ and service-request alerts, routed by event type. Off unless `SRE_EVENT_HUB_TOPI
 | `INCIDENT_CHAT_SPACES` | unset (no incident cards) | JSON object, assignment group (matched case-insensitively) to webhook URL. | `{"Example SRE Group":"<webhook-url>"}` |
 | `SRE_EVENTS_WEBHOOK` | unset (SR cards use the team-name space; no customer comment alerts) | JSON object, SRE team key (`team.key`, case-insensitive) to `{"sr","comments"}` webhook URLs. `sr` gets the new-SR and acknowledged cards (one thread per SR); `comments` gets each devops-sm customer comment as a new message. Either may be omitted. Unknown fields or invalid JSON disable it. Secret. | `{"apollo_sre_group":{"sr":"<webhook-url>","comments":"<webhook-url>"}}` |
 | `INCIDENT_CHAT_FANOUT` | unset | JSON object, assignment group to the list of groups whose `INCIDENT_CHAT_SPACES` spaces get its cards. Names only. The call is placed once; a card that fails in one space is not retried. | `{"Default Group":["Group A","Group B"]}` |
-| `TEAM_CHAT_SPACES_REFRESH_INTERVAL` | `5m` | How often a team's own Chat webhook URL (entity-service's `GET /teams/chat-webhooks`) is re-fetched and merged into the routing table — the same tick also refreshes the SLA engine's team group-email lookup (`GET /teams/group-emails`) when Redis is configured, used for the fixed Americas overnight-coverage team email (see "SLA breach-alerting engine" in `CLAUDE.md`). Only read when `CUSTOMER_ENTITY_BASE_URL` is set; a failed refresh logs and keeps the previous set. | `1m` |
+| `TEAM_CHAT_SPACES_REFRESH_INTERVAL` | `5m` | How often a team's own Chat webhook URL (entity-service's `GET /teams/chat-webhooks`) is re-fetched and merged into the routing table — the same tick also refreshes the SLA engine's team group-email lookup (`GET /teams/group-emails`) when Redis is configured, used for the fixed Americas overnight-coverage team email (see "SLA breach-alerting engine" in `CLAUDE.md`). The ABT case alert rules (`GET /team-schedule/abt-alerts/runtime`) reload on the same interval, on their own loop (10 s per read). Only read when `CUSTOMER_ENTITY_BASE_URL` is set; a failed refresh logs and keeps the previous set. | `1m` |
+| `ABT_CASE_ALERTS_ENABLED` | `true` | Killswitch for ABT case alert rules (extra Chat cards to the spaces saved in CSM Portal's Alert Settings, CRE; spec.md §2.1.9). Only `false` turns it off. ABT SLA cards also stop with `SLA_EMAIL_SENDING_ENABLED=false`. | `false` |
+| `ABT_SLA_CUSTOM_LEVELS_ENABLED` | `true` | Killswitch for the custom SLA level check alone (checkpoints other than 50/75/100%), run on `SLA_TICK_INTERVAL`. Idle until a space saves one; needs Redis and `ABT_CASE_ALERTS_ENABLED`. Only `false` turns it off. | `false` |
+| `ABT_SLA_CUSTOM_LEVELS_MAX_LOOKUPS` | `300` | Most `GET /sla-status/clock-state` lookups the custom-level check makes per run, per replica; most urgent first, the rest wait for the next run. | `100` |
 | `GOOGLE_CHAT_AUDIENCE_SPACES` | n/a | Removed; if set, a warning is logged and it is ignored. Use `GOOGLE_CHAT_SPACES`. | |
+
+ABT case alerts end to end on the local stack (from the repo root):
+`scripts/csm-compose/abt-e2e.sh up`, `run`, then `down`. It needs no real Chat
+space, and refuses to run while other ABT spaces are saved or its events would reach a real
+channel (Incident Monitor, a team space, email).
 
 ### Voice calls and SMS (Twilio)
 

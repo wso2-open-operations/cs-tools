@@ -221,6 +221,27 @@ type mockGoogleChatSender struct {
 	// audience is "unconfigured" (false) — same convention as
 	// internal/slaengine's own fakeChatSender.
 	hasAudienceSpace func(string) bool
+	abtCalls         []sentABTAlert
+	// abtErr, when set, is returned by SendABTCaseAlert for an audience it
+	// names (instead of err), so a test can fail one rule's space alone.
+	abtErr map[string]error
+}
+
+type sentABTAlert struct {
+	audience string
+	alert    notifications.ABTCaseAlert
+}
+
+func (m *mockGoogleChatSender) SendABTCaseAlert(
+	ctx context.Context, audience string, a notifications.ABTCaseAlert,
+) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.abtCalls = append(m.abtCalls, sentABTAlert{audience, a})
+	if err, ok := m.abtErr[audience]; ok {
+		return err
+	}
+	return m.err
 }
 
 func (m *mockGoogleChatSender) HasAudienceSpace(audience string) bool {
@@ -2757,6 +2778,12 @@ func (s *blockingCaseAcknowledgedChatSender) SendIncidentCreatedAlert(ctx contex
 }
 
 func (s *blockingCaseAcknowledgedChatSender) SendIncidentAssignedAlert(ctx context.Context, audience string, a notifications.IncidentAssignedAlert) error {
+	return nil
+}
+
+func (s *blockingCaseAcknowledgedChatSender) SendABTCaseAlert(
+	ctx context.Context, audience string, a notifications.ABTCaseAlert,
+) error {
 	return nil
 }
 
