@@ -17,7 +17,7 @@
  */
 
 
-// The SME Git issue teams section of the Rota Access tab: teams, members and
+// The SME Git issue teams section of the Rota Settings tab: teams, members and
 // leads. A lead is called for the whole team (no product scope).
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

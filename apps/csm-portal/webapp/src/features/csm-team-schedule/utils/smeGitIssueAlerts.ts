@@ -16,7 +16,7 @@
  * under the License.
  */
 
-/** An SME lead; `products` empty means all of the team's products (the Rota Access tab only makes those). */
+/** An SME lead; `products` empty means all of the team's products (the Rota Settings tab only makes those). */
 export interface SmeGitIssueLead {
   userId: string;
   name: string;

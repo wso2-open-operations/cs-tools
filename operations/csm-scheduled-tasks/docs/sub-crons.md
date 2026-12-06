@@ -73,7 +73,7 @@ Colombo is UTC+5:30 with no daylight saving.
 | `audit_log_maintenance` | `0 1 * * 1` | `AUDIT_LOG_MAINTENANCE_ENABLED=true` | Trigger the audit log upkeep: coming partitions, health, missing triggers |
 | `usage_rollup_daily` | `30 0 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild recent daily usage rows |
 | `usage_rollup_monthly` | `30 1 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild last and current month usage rows |
-| `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Access switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
+| `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Settings switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
 | `rota_weekend_notice` | `30 3 * * 1-4` | Same | Announce the coming weekend once it is fully marked |
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` | Same | Tell the rota admins, the evening before, about a weekday rotation not fully marked |
 | `rota_weekend_reminder` | `30 3 * * 5` | Same | Friday re-send of the weekend summary, with updates and cancellations |
@@ -267,7 +267,7 @@ component holds no database credentials.
 Five tasks email the people rostered on a Team Schedule rotation, with calendar
 invitations for their window. They are registered whenever `EMAIL_BASE_URL` is set,
 but **nothing in this component's configuration turns them on**: scheduled sends
-follow the switches saved on the Rota Access card in the portal. A family that has
+follow the switches saved on the Rota Settings tab in the portal. A family that has
 never saved the card gets no scheduled reminder.
 
 | Task | Default schedule (UTC) | Colombo | Announces |

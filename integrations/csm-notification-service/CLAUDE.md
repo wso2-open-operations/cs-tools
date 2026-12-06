@@ -174,7 +174,7 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   A saved value outside them is ignored with a WARN and the file's value used (`CaseGitIssues.Effective`).
   A broken file turns the flow off at startup (logged), never the service.
 - **Teams, leads, settings from entity-service** (`GET /team-schedule/sme-git-issue-alerts`, read on
-  every event; teams, members and leads are kept on the portal's Rota Access tab, the settings on the Alert
+  every event; teams, members and leads are kept on the portal's Rota Settings tab, the settings on the Alert
   Settings SME tab): the team is the one whose `repository` is the issue's; the leads (the roster's
   fallback) are those named for the issue's product, else the team's all-products leads. The portal now
   makes every lead an all-products lead; a product-scoped lead saved before still counts. Off unless the
@@ -245,7 +245,11 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged
   by `errAttrs` (an upstream's status, else the error's kind), never its text: the number lookup's
   transport error carries the leads' emails in its URL, and Twilio's or entity-service's answer can name
-  a number or echo a body.
+  a number or echo a body. **A round that calls nobody is always logged**: WARN `nobody called this
+  round` (with `reason` and `lastRound`) when there was nobody to call, INFO `round skipped` for an empty
+  L1/L2 while someone else is rostered. The round's text otherwise lives only in the schedule, which is
+  deleted at the end, so for an issue with no case the log is the only record
+  (`pager_skip_log_test.go`).
 - **Not covered yet**: a closed or resolved case does not stop the calls (only the issue's own state does).
 - **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the
   entity-service that publishes it (`HandleShared` would otherwise skip an unknown type on sre-events,

@@ -683,12 +683,22 @@ func (p *Pager) step(ctx context.Context, id string) {
 // callRound rings the round after l.Round and returns its log line.
 func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	round := l.Round + 1
-	label, who, skip := p.roundTargets(ctx, l)
+	label, who, skip, planned := p.roundTargets(ctx, l)
 	head := fmt.Sprintf("round %d (%s) at %s", round, label, p.now().UTC().Format("15:04 UTC"))
 	if l.TeamKey == "" {
 		head = fmt.Sprintf("round %d at %s", round, p.now().UTC().Format("15:04 UTC"))
 	}
 	if skip != "" {
+		// Logged, not only kept in the schedule: the schedule is deleted when
+		// the calls end, so for an issue with no case this line is the only
+		// record that a P0 round called nobody, and why.
+		attrs := []any{"ladder", l.ID, "case", l.CaseID, "repository", l.Repository, "issue", l.IssueNumber,
+			"round", round, "rounds", len(l.Times), "lastRound", round >= len(l.Times), "reason", skip}
+		if planned {
+			slog.InfoContext(ctx, "sme git issue: round skipped", attrs...)
+		} else {
+			slog.WarnContext(ctx, "sme git issue: nobody called this round", attrs...)
+		}
 		return head + ": " + skip
 	}
 	emails := make([]string, 0, len(who))
@@ -738,21 +748,23 @@ func (p *Pager) callRound(ctx context.Context, l ladder) string {
 // level, when nobody holds the last level (L3), or when the roster can't be
 // read (a failed read must not silence a P0 level); an empty L1 or L2 while
 // someone else is rostered is skipped. skip, when set, is why nobody is
-// called. A schedule from before the roster (no TeamKey) calls its leads.
-func (p *Pager) roundTargets(ctx context.Context, l ladder) (label string, who []lead, skip string) {
+// called; planned marks that skip of an empty L1 or L2, the one case where
+// calling nobody is intended rather than a gap. A schedule from before the
+// roster (no TeamKey) calls its leads.
+func (p *Pager) roundTargets(ctx context.Context, l ladder) (label string, who []lead, skip string, planned bool) {
 	round := l.Round + 1
 	level := fmt.Sprintf("L%d", round)
-	leads := func(why string, nobodyRostered bool) (string, []lead, string) {
+	leads := func(why string, nobodyRostered bool) (string, []lead, string, bool) {
 		kept := p.stillLeads(ctx, l)
 		switch {
 		case len(kept) > 0:
-			return why, kept, ""
+			return why, kept, "", false
 		case len(l.Leads) == 0 && nobodyRostered:
-			return level, nil, "nobody is rostered and the team has no SME lead; nobody called"
+			return level, nil, "nobody is rostered and the team has no SME lead; nobody called", false
 		case len(l.Leads) == 0:
-			return why, nil, "the team has no SME lead; nobody called"
+			return why, nil, "the team has no SME lead; nobody called", false
 		default:
-			return why, nil, "none of the leads is a lead any more; nobody called"
+			return why, nil, "none of the leads is a lead any more; nobody called", false
 		}
 	}
 	if l.TeamKey == "" {
@@ -768,7 +780,7 @@ func (p *Pager) roundTargets(ctx context.Context, l ladder) (label string, who [
 		for _, h := range on {
 			out = append(out, lead{Name: h.Name, Email: strings.ToLower(strings.TrimSpace(h.Email))})
 		}
-		return level, out, ""
+		return level, out, "", false
 	}
 	rostered := false
 	for _, on := range holders {
@@ -780,7 +792,7 @@ func (p *Pager) roundTargets(ctx context.Context, l ladder) (label string, who [
 	case round >= len(l.Times):
 		return leads(level+", nobody holds "+level+": the leads", false)
 	default:
-		return level, nil, "nobody holds " + level + "; skipped"
+		return level, nil, "nobody holds " + level + "; skipped", true
 	}
 }
 

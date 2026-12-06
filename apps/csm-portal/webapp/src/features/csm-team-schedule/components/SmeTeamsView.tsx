@@ -58,7 +58,7 @@ function useFocusFirst(ref: RefObject<HTMLElement | null>): void {
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /**
- * The Rota Access "Product SMEs" group, under Team members beside the Cloud
+ * The Rota Settings "Product SMEs" group, under Team members beside the Cloud
  * SMEs (shown under SME only): the teams a P0 Git issue calls, down the side, and the chosen team's repository and people. Members
  * are who can be rostered L1-L3 on the team's SME roster (the Roster tab);
  * leads are called in place of the roster when nobody is rostered, or nobody

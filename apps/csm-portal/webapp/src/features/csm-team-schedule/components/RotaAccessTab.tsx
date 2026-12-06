@@ -142,13 +142,13 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
     change.mutate(c, { onError: (e) => setError(e.message || "That change did not save.") });
   };
 
-  if (access.isLoading) return <ScheduleSkeleton variant="list" label="Loading rota access…" rows={5} />;
-  if (access.isError || !access.data) return <div className="offnone">Rota Access could not be loaded.</div>;
+  if (access.isLoading) return <ScheduleSkeleton variant="list" label="Loading rota settings…" rows={5} />;
+  if (access.isError || !access.data) return <div className="offnone">Rota Settings could not be loaded.</div>;
 
   return (
     <div className="ra">
       <div className="card-head">
-        <h2>Rota Access</h2>
+        <h2>Rota Settings</h2>
       </div>
       <p className="ra-intro">
         A team&apos;s lead always marks their own team. Here you can let others do it too. A{" "}

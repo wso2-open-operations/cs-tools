@@ -150,7 +150,7 @@ const TITLE: Record<ViewTab, string> = {
   week: "This Week",
   roster: "Roster",
   paging: "Alert Settings",
-  access: "Rota Access",
+  access: "Rota Settings",
 };
 
 /** The roster's window as days, "14 Sept – 12 Oct 2026": it opens and closes

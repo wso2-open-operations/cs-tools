@@ -210,12 +210,12 @@ describe("the SME levels' call times", () => {
 });
 
 describe("SmeGitIssueAlertsPanel holds the settings only", () => {
-  it("has no team list, members or leads: those are on the Rota Access tab", () => {
+  it("has no team list, members or leads: those are on the Rota Settings tab", () => {
     render(<SmeGitIssueAlertsPanel />);
     expect(screen.getByRole("region", { name: "SME Git issue alert settings" })).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Add member|Add Product SME team|Make lead/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/kept on the Rota Access tab/)).toBeInTheDocument();
+    expect(screen.getByText(/Teams and leads are set on the Rota Settings tab/)).toBeInTheDocument();
   });
 
   it("offers no Number of calls: there are always three levels", () => {
@@ -344,28 +344,26 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
 
   it("says who is called: the level's holder in the Day or Night window, then the leads", () => {
     render(<SmeGitIssueAlertsPanel />);
-    const who = screen.getByText(/Whoever holds that level on the team's SME roster/);
-    expect(who).toHaveTextContent("Day 09:30-18:30 or Night 18:30-09:30 IST");
+    const who = screen.getByText(/Whoever holds each level \(L1, then L2, then L3\) on the team's SME roster/);
     expect(who).toHaveTextContent("An empty L1 or L2 is skipped.");
     expect(who).toHaveTextContent(
-      "The team's leads are called when nobody is rostered at all, when nobody holds L3, or when the roster cannot be read.",
+      "The team's leads are called instead if nobody is rostered, nobody holds L3, or the roster can't be read.",
     );
   });
 
   it("stops on assigned and In Progress, or closed; never on a comment or a closed case", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.getByText(/set to In Progress on its project board, or the issue is closed\./)).toBeInTheDocument();
-    // Board state is what the webhooks recorded; without the organization webhook only closing (or an already-recorded In Progress) stops the calls.
-    expect(screen.getByText(/an item recorded In Progress still counts until a removal is recorded/)).toBeInTheDocument();
-    expect(screen.getByText(/Without the organization Projects v2 webhook no new board change is seen/)).toBeInTheDocument();
+    expect(screen.getByText(/The issue is closed, or it is assigned and set to In Progress on its project board\./)).toBeInTheDocument();
+    // Board changes come from the organization webhook; without it, closing the issue is what stops the calls.
+    expect(screen.getByText(/Board changes need the organization's Projects v2 webhook; without it, close the issue/)).toBeInTheDocument();
     expect(screen.queryByText(/every level is called/)).not.toBeInTheDocument();
     expect(screen.queryByText(/comment from/)).not.toBeInTheDocument();
     expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
   });
 
-  it("says the case note names who was called at each level", () => {
+  it("says the case gets a note when the calls start and a summary when they end", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.getByText(/who was called at each level/)).toBeInTheDocument();
+    expect(screen.getByText(/A work note when the calls start and a summary when they end\./)).toBeInTheDocument();
     expect(screen.queryByText(/round/)).not.toBeInTheDocument();
   });
 
@@ -437,6 +435,17 @@ describe("SmeGitIssueAlertsPanel layout", () => {
     expect(d).toHaveTextContent("Who is called");
     expect(d).toHaveTextContent("What stops the calls");
     expect(d).toHaveTextContent("On the case");
+  });
+
+  it("says each fixed rule in a few short sentences", () => {
+    const { container } = render(<SmeGitIssueAlertsPanel />);
+    const d = container.querySelector("details")!;
+    expect(d).toHaveTextContent("Whoever holds each level (L1, then L2, then L3) on the team's SME roster at that time.");
+    expect(d).toHaveTextContent("The issue is closed, or it is assigned and set to In Progress on its project board.");
+    expect(d).toHaveTextContent("without it, close the issue to stop the calls.");
+    expect(d).toHaveTextContent("A work note when the calls start and a summary when they end.");
+    // The recording detail and the shift hours were the noise: they are gone.
+    expect(d).not.toHaveTextContent(/removal is recorded|09:30-18:30|service log/);
   });
 });
 

@@ -97,7 +97,7 @@ export function useSmeSettingsState(enabled = true): SmeSettingsState {
  * The Alert Settings SME tab: the settings of the calls made when a P0 Git
  * issue is opened in an SME team's repository, from a case or directly on
  * GitHub. Who is called comes from each team's SME roster (L1-L3, the Roster
- * tab) and its leads; the teams and their people are kept on the Rota Access
+ * tab) and its leads; the teams and their people are kept on the Rota Settings
  * tab. P0 always calls and P1-P3 only when switched on here; the three
  * levels and what stops the calls are fixed rules, not settings. The entity service decides who may change what.
  */
@@ -322,10 +322,9 @@ function SmeSettings({
           Who is called<small>Fixed rule</small>
         </div>
         <div>
-          Whoever holds that level on the team&apos;s SME roster at that moment (Day 09:30-18:30 or Night 18:30-09:30 IST,
-          rostered on the Roster tab). An empty L1 or L2 is skipped. The team&apos;s leads are called when nobody is
-          rostered at all, when nobody holds L3, or when the roster cannot be read. The teams, their members and leads are
-          kept on the Rota Access tab.
+          Whoever holds each level (L1, then L2, then L3) on the team&apos;s SME roster at that time. An empty L1 or L2 is
+          skipped. The team&apos;s leads are called instead if nobody is rostered, nobody holds L3, or the roster
+          can&apos;t be read. Teams and leads are set on the Rota Settings tab.
         </div>
       </div>
       <div className="sme-row">
@@ -333,18 +332,15 @@ function SmeSettings({
           What stops the calls<small>Fixed rule</small>
         </div>
         <div>
-          The issue is assigned <b>and</b> set to In Progress on its project board, or the issue is closed. Checked every
-          minute against the board state the webhooks recorded: an item recorded In Progress still counts until a removal
-          is recorded. Without the organization Projects v2 webhook no new board change is seen, so only closing the issue
-          (or assigning one already recorded In Progress) stops the calls.
+          The issue is closed, or it is assigned and set to In Progress on its project board. Checked every minute. Board
+          changes need the organization&apos;s Projects v2 webhook; without it, close the issue to stop the calls.
         </div>
       </div>
       <div className="sme-row">
         <div className="sme-k">On the case</div>
         <div>
-          A work note when calls are scheduled, and a summary when they end: who was called at each level, and who took
-          the issue or that nobody did. Internal only. An issue opened on GitHub with no case is recorded in the service log
-          only.
+          A work note when the calls start and a summary when they end. Internal only. An issue with no case is only
+          logged.
         </div>
       </div>
       </details>
