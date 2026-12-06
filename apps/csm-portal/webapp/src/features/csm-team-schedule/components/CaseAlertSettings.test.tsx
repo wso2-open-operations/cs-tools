@@ -46,6 +46,18 @@ async function submit(family = "SRE"): Promise<void> {
   );
 }
 
+// The ABT case alert spaces have their own tests; here the reader may not see them.
+vi.mock("../api/useABTAlertRules", () => {
+  const m = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+  return {
+    useABTAlertRules: () => ({ data: null, isLoading: false, isError: false }),
+    useCreateABTAlertRule: m,
+    useUpdateABTAlertRule: m,
+    useDeleteABTAlertRule: m,
+    useTestABTAlertRule: m,
+  };
+});
+
 vi.mock("../api/useCaseAlertSettings", () => ({
   useCaseAlertSettings: () => ({
     data: settings.data,

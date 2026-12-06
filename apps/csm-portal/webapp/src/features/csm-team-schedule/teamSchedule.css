@@ -3526,6 +3526,114 @@
 .csm-ts .cas-team-list .cas-team-addr { color: var(--ink-2); }
 .csm-ts .cas-team-list li.cas-stale { opacity: .7; }
 .csm-ts .cp-modal.cas-dlg:has(.cas-team-emails) { width: min(580px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+/* ABT chat space dialog: scrolls inside the window with its actions in view. A
+   grid, since .cas-edit's wrapping flex column first drew it as a tall empty box. */
+.csm-ts .cp-modal.cas-dlg:has(.abt-rule-form) { width: min(600px, 100%); max-height: calc(100vh - 32px);
+  overflow: auto; padding-bottom: 0; }
+.csm-ts .cas-dlg .cas-edit.abt-rule-form { display: grid; gap: 12px; }
+.csm-ts .abt-rule-form h3 { margin: 0; }
+/* The ABT picker draws its own arrow: the browser's sat against the border. */
+.csm-ts .abt-rule-form .abt-select { position: relative; display: block; }
+.csm-ts .abt-rule-form .abt-select select { appearance: none; -webkit-appearance: none; width: 100%; height: 32px;
+  padding: 0 32px 0 10px; border: 1px solid var(--line-2); border-radius: 8px; font: inherit; font-size: 13px;
+  color: var(--ink); background: var(--surface); cursor: pointer; }
+.csm-ts .abt-rule-form .abt-select::after { content: ""; position: absolute; right: 13px; top: 50%; width: 6px;
+  height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg);
+  pointer-events: none; }
+.csm-ts .abt-rule-form .abt-select select:focus-visible { outline: none; box-shadow: var(--focus); }
+.csm-ts .abt-rule-form .abt-field input { height: 32px; padding: 0 10px; border: 1px solid var(--line-2);
+  border-radius: 8px; font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); }
+.csm-ts .abt-rule-form .abt-field input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+.csm-ts .abt-rule-form [aria-invalid="true"]:not([role="switch"]) { border-color: var(--crit); }
+/* The alerts grid: a row per alert, a column per severity. An off row stays in
+   place, its cells disabled. The page's input style makes a checkbox 28px tall,
+   so the grid sizes its own. */
+.csm-ts .abt-rule-form .abt-matrix-wrap { overflow-x: auto; border: 1px solid var(--line-2); border-radius: 8px; }
+.csm-ts .abt-rule-form .abt-matrix { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.csm-ts .abt-matrix th, .csm-ts .abt-matrix td { padding: 0; text-align: center; }
+.csm-ts .abt-matrix thead th { padding: 6px 4px; font-size: 11px; font-weight: 600; color: var(--muted);
+  background: var(--surface-2); }
+.csm-ts .abt-matrix thead tr:first-child th { padding-bottom: 0; }
+.csm-ts .abt-matrix .abt-col-alert { width: 44%; padding-left: 12px; text-align: left; }
+.csm-ts .abt-matrix tr.abt-group th { padding: 8px 12px 0; text-align: left; font-size: 11px; font-weight: 600;
+  color: var(--ink-2); border-top: 1px solid var(--line-2); }
+.csm-ts .abt-matrix tbody tr:not(.abt-group) + tr:not(.abt-group) td { border-top: 1px solid var(--line); }
+.csm-ts .cas-edit.abt-rule-form .abt-matrix label { flex-direction: row; gap: 8px; color: var(--ink);
+  font-size: 12.5px; }
+.csm-ts .abt-matrix .abt-switch { display: flex; align-items: center; min-height: 32px; cursor: pointer; }
+.csm-ts .abt-matrix .abt-cell { display: flex; align-items: center; justify-content: center; min-height: 32px;
+  cursor: pointer; }
+.csm-ts .abt-matrix .abt-cell input { width: 15px; height: 15px; margin: 0; padding: 0; cursor: pointer;
+  accent-color: var(--accent); }
+.csm-ts .abt-matrix tr.abt-off .abt-cell { cursor: default; }
+.csm-ts .abt-matrix tr.abt-off .abt-cell input { cursor: default; opacity: .35; }
+.csm-ts .abt-matrix tr.abt-off .abt-switch span { color: var(--muted); }
+/* A switch, for turning an alert on; the cells are checkboxes, for its choices. */
+.csm-ts .abt-matrix .abt-switch input { appearance: none; flex: none; position: relative; width: 30px; height: 18px;
+  margin: 0; padding: 0; border-radius: 999px; background: var(--line-2); border: 0; cursor: pointer;
+  transition: background .15s; }
+.csm-ts .abt-matrix .abt-switch input::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px;
+  height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  transition: transform .15s; }
+.csm-ts .abt-matrix .abt-switch input:checked { background: var(--accent); }
+.csm-ts .abt-matrix .abt-switch input:checked::before { transform: translateX(12px); }
+.csm-ts .abt-matrix .abt-switch input:focus-visible,
+.csm-ts .abt-matrix .abt-cell input:focus-visible { outline: none; box-shadow: var(--focus); }
+@media (prefers-reduced-motion: reduce) {
+  .csm-ts .abt-matrix .abt-switch input, .csm-ts .abt-matrix .abt-switch input::before { transition: none; }
+}
+.csm-ts .abt-rule-form .abt-field { display: grid; gap: 4px; }
+.csm-ts .abt-rule-form .abt-field .cp-help, .csm-ts .abt-rule-form .cp-err { margin: 0; }
+/* An error sits just under its field, closer to it than to the next one. */
+.csm-ts .abt-rule-form > .cp-err { margin-top: -8px; }
+.csm-ts .abt-rule-form .cp-modal-actions { position: sticky; bottom: 0; margin: 0 -20px; padding: 12px 20px 16px;
+  background: var(--surface-solid, var(--surface)); border-top: 1px solid var(--line); }
+/* CRE settings' ABT case alerts. The top margin matches a section's first line. */
+.csm-ts .abt-alerts { display: grid; gap: 10px; margin-top: 12px; }
+.csm-ts .abt-alerts .abt-head { display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 8px 16px; }
+.csm-ts .abt-alerts .abt-head .cas-sub { margin: 0; flex: 1 1 360px; max-width: 72ch; }
+.csm-ts .abt-alerts .cas-status, .csm-ts .abt-alerts .ra-err, .csm-ts .abt-alerts .cas-empty { margin: 0; }
+.csm-ts .abt-alerts .abt-msg { display: flex; align-items: center; gap: 8px; }
+.csm-ts .abt-alerts .abt-msg > span { flex: 1; }
+.csm-ts .abt-rules td.abt-name { font-weight: 600; white-space: nowrap; }
+.csm-ts .abt-rules td.abt-opts > span { display: block; }
+.csm-ts .abt-rules td.abt-opts { min-width: 24ch; }
+/* The webhook hint breaks at its spaces before mid-word. */
+.csm-ts .abt-rules td.abt-space code { overflow-wrap: break-word; }
+.csm-ts .abt-rules .abt-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+  white-space: nowrap; }
+.csm-ts .abt-rules .abt-acts > .cas-sub { white-space: normal; min-width: 16ch; }
+.csm-ts .abt-rules .abt-pending { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin-top: 4px; }
+/* The pending chip and its Undo, in the space column, stay full contrast. */
+.csm-ts .abt-rules tr.abt-removing td:nth-child(-n+2),
+.csm-ts .abt-rules tr.abt-removing td.abt-space > code,
+.csm-ts .abt-rules tr.abt-removing td.abt-space > .cas-sub { opacity: .55; text-decoration: line-through; }
+.csm-ts .abt-alerts .abt-tbl-wrap { overflow-x: auto; min-width: 0; }
+.csm-ts .abt-alerts > .cas-submit { margin-top: 4px; }
+/* An SLA alert's checkpoints: one line under the alert, no rule between them. */
+.csm-ts .abt-matrix tbody tr:not(.abt-group) + tr.abt-sla:not(.abt-group) td { border-top: 0; }
+.csm-ts .abt-matrix tr.abt-sla td { padding: 0 12px 8px 50px; text-align: left; }
+.csm-ts .abt-matrix .abt-sla-levels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.csm-ts .abt-matrix .abt-sla-label { margin-right: 4px; font-size: 12px; color: var(--muted); }
+.csm-ts .abt-matrix .abt-chip { display: inline-flex; align-items: center; gap: 2px; height: 24px;
+  padding: 0 2px 0 9px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; font-weight: 500;
+  color: var(--ink); background: var(--surface-2); }
+.csm-ts .abt-matrix .abt-chip-x { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: 50%; font-size: 13px; line-height: 1; color: var(--muted); background: none;
+  cursor: pointer; }
+.csm-ts .abt-matrix .abt-chip-x:hover:not(:disabled) { color: var(--ink); background: var(--line); }
+.csm-ts .abt-matrix .abt-chip-x:focus-visible { outline: none; box-shadow: var(--focus); }
+.csm-ts .abt-matrix .abt-chip-x:disabled { cursor: default; }
+.csm-ts .abt-matrix .abt-sla-add { display: inline-block; }
+.csm-ts .abt-rule-form .abt-matrix .abt-sla-add select { width: auto; height: 24px; padding: 0 26px 0 9px;
+  border: 1px solid var(--line-2); border-radius: 6px; font-size: 12px; color: var(--ink); background: var(--surface); }
+.csm-ts .abt-rule-form .abt-matrix .abt-sla-add select:focus-visible { outline: none; box-shadow: var(--focus); }
+.csm-ts .abt-rule-form .abt-matrix .abt-sla-add::after { right: 10px; width: 5px; height: 5px; }
+.csm-ts .abt-matrix .abt-sla-max { font-size: 11.5px; color: var(--muted); }
+.csm-ts .abt-matrix tr.abt-sla.abt-off .abt-sla-levels { opacity: .45; }
+.csm-ts .abt-matrix tr.abt-sla.abt-off select { cursor: default; }
+.csm-ts .abt-matrix .abt-sla-add-btn { height: 24px; margin: 0; padding: 0 10px; font-size: 12px; border-radius: 6px; }
 .csm-ts .cas-team-emails tbody th .cas-sub { font-weight: 400; font-size: 11.5px; color: var(--muted); }
 
 /* The daily timesheet window: a notice that roster changes may affect the report. */

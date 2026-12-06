@@ -167,6 +167,47 @@ failed role(s) still checked for a quick retry rather than clearing the whole fo
 ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform roles"
 itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
 
+**ABT case alert spaces** (`ABTCaseAlertSpaces.tsx`, `useABTAlertRules`): a section of Alert Settings → CRE →
+Settings, after "When each step is called". An ABT's Team lead or an America/Americas lead, who has no CRE Settings
+view, gets it on the CRE tab instead (`CasePagingTab`, `standalone`), with its own "Submit ABT changes". The tab
+renders it only once the alert settings have loaded and give no CRE settings view, and `standalone` renders nothing
+until the list has loaded with `canView` (nothing on an error either), so other readers never see it.
+
+- **Who.** entity-service decides. Anyone it lets in manages every space (`canEdit`, `canManageEveryAbt` true); anyone
+  else gets `canView` false and empty lists (or a 403 from an older build), which the hook turns into `null`, so the
+  section renders nothing. Tests that render CRE settings mock `../api/useABTAlertRules`.
+- **Pending changes.** Add, change and remove are drafts (`abtSpace`, `deleteABTSpace` in `caseAlertDrafts.ts`) saved
+  by Submit; `draftKey` tells apart two new spaces for one ABT. A removal carries any pending edit (`restores`), and
+  `drop` in `CaseAlertDraftsProvider` brings it back from any list. Removing a space already removed counts as done,
+  and once the list shows it gone, no Submit bar or summary lists or counts it (`isGoneABTRemoval`).
+  CRE's Submit saves ABT changes after every other change (`submitOrder`), so a refused one (a 409) never keeps a
+  room, redirect or value change from saving; with no ABT change the order is the order they were made in.
+  Saving the dialog unchanged adds no change. A change holds only the fields that differ from the space as opened
+  (`changedFields`), so it never undoes another lead's change to the rest; `shown` keeps the whole space for display.
+  Options go whole, so each change also sends `expectedUpdatedOn` (the space's `updatedOn` when the edit began; a
+  change made on top of a pending one keeps that one's). If the space changed since, entity-service answers 409 and
+  saves nothing; Submit shows its message and keeps the change. Such a stale change reads "Changed by someone else
+  since", and Edit opens the space as it is now (`asSaved`), with a note, replacing the stale change.
+  A successful write updates the cached list before Submit clears the change, unless the cached space is newer (a
+  late answer never puts back an older space); the list is read again after every write, failed ones too. Row Undo
+  is off while Submit runs. Send test is immediate.
+- **Dialog.** A new space starts on "Choose an ABT…" (`CHOOSE_ABT`): every ABT is a choice, never the default.
+  If a list read drops the ABT a new space had chosen, the picker goes back to `CHOOSE_ABT`, so what it shows is
+  always what would be saved.
+  One grid (`.abt-matrix`): a switch per alert and a column per severity; an off row keeps its cells, disabled. Under
+  each SLA alert, `SLACheckpoints` holds 1–3 levels (`MAX_SLA_LEVELS`, any 5% from 10 to 100), added by a select plus
+  an Add button (arrow keys add nothing), starting at 50/75/100. A team a sync stopped being an ABT is kept and shown
+  as "<name> (no longer an ABT)"; never let a missing team fall back to "All ABT teams", which would widen the space.
+- **No ABT assigned.** A space for cases with no ABT team (`noAbt`, team null), offered after "All ABT teams"
+  (`NO_ABT_VALUE` in the picker) to whoever may pick every ABT, and sorted right after every ABT's spaces. Its scope
+  goes as `noAbt: true` alone, never with a `teamKey`; moving it back sends any `teamKey` ("" included), and
+  `changedFields` never sends `noAbt: false`. Sentences use `theSpace`/`spaceFor` ("the space for cases with no ABT").
+- **Table.** `optionGroups` gives a space's alerts, one line per group (cases, security reports, escalations); each row shows its last test; the summary counts changes not
+  submitted; a pending edit of a space removed elsewhere shows as such, with only Undo. A row's Undo moves focus to
+  its Edit (else Remove, else Add when the row is gone). Send test's name starts with its text ("Send test to …").
+- **Playwright:** `tests/e2e/specs/team-schedule/abt-case-alerts.spec.ts` (needs `E2E_POSTGRES_CONTAINER`). Its
+  locators are the dialog's accessible names: rename one, update it.
+
 ## `visibleCaseTypes`'s eligibility flag must mirror the exact backend permission, not a related-but-narrower one
 
 `CsmIssuesView.tsx`/`useQuickCaseSearch.ts` build an unlocked, multi-type search's "every type" fallback from
