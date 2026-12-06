@@ -218,9 +218,9 @@ describe("UserProfilePage", () => {
     expect(screen.queryByText(/CSM Platform roles/i)).not.toBeInTheDocument();
     expect(await screen.findByText(/^Platform roles \(2\)/i)).toBeInTheDocument();
     expect(screen.queryByText(/Customer Portal roles/i)).not.toBeInTheDocument();
-    // "Grant role" rides along with the CSM Platform roles section, which a
+    // "Edit roles" rides along with the CSM Platform roles section, which a
     // non-wso2.com internal user doesn't have.
-    expect(screen.queryByRole("button", { name: /grant role/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /edit roles/i })).not.toBeInTheDocument();
   });
 
   it("renders a CSM Platform roles section, with resolved labels, for a wso2.com-email user", async () => {
@@ -233,16 +233,16 @@ describe("UserProfilePage", () => {
     expect(screen.getByText("Admin", { selector: ".MuiChip-label" })).toBeInTheDocument();
   });
 
-  it("opens the Grant role dialog, already showing held roles as granted, for a wso2.com-email user", async () => {
+  it("opens the Edit roles dialog, showing held roles as ticked, for a wso2.com-email user", async () => {
     mockQueryResult({
       data: { ...INTERNAL_USER, email: "jane.doe@wso2.com", csmPlatformRoles: ["cs_engineer"] },
     });
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: /grant role/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /edit roles/i }));
 
-    expect(await screen.findByRole("checkbox", { name: "CS Engineer (already granted)" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Escalator" })).toBeEnabled();
+    expect(await screen.findByRole("checkbox", { name: "CS Engineer" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Escalator" })).not.toBeChecked();
   });
 
   it("renders the CSM Platform roles section with an empty state for a wso2.com-email user holding none", () => {

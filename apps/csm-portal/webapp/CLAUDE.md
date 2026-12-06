@@ -136,23 +136,26 @@ only ever renders inside `AddUserDialog`, which `CsmUsersPage.tsx`'s own `canCre
 keeps out of a non-admin's reach entirely (see the "Add User" exception at the top of this section) —
 no second, redundant permission check was added inside the dialog itself.
 
-**Granting a portal role to an already-existing user** (`UserProfilePage.tsx`'s pencil icon button next
-to "CSM Platform roles" — a plain `aria-label="Grant role"` icon button, `<Pencil size={14} />`, not a
-text-labeled `Button` any more — `GrantUserRoleDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal
-roles" machinery (`useGetGrantableRoles`, `grantableRoleLabel`) against `PATCH /users/{id}/roles`
-(`usePatchUserRoles.ts`, sending `add` only — the same hook can also send `remove`) instead of
-duplicating it — the backend's own `GrantableRole`/SCIM mechanism (see `apps/csm-portal/backend`'s `CLAUDE.md`) is shared between the two. Unlike `AddUserDialog`,
-this icon is **shown unconditionally** rather than gated behind `usePortalAccess()` — the
-default "show the action, let the backend reject" norm from the top of this section, not a deliberate
-hide-it exception: there's no reported reason yet to hide it from a non-admin the way
-`canCreateUser`/`canUpdateProjectClosureState` are. A role the target already holds
-(`user.csmPlatformRoles`) is rendered checked-and-disabled rather than left off the list, so an admin
-can see at a glance what's already granted instead of risking a duplicate grant. The backend reports
-per-role success (`added`/`removed`/`failed`, HTTP 200 or 207 — both resolve as an ordinary success response, the
-dialog reads the body to tell a partial failure from a full one), so a partial failure leaves the
-failed role(s) still checked for a quick retry rather than clearing the whole form. This section only
-ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform roles"
-itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
+**Editing an existing user's portal roles** (`UserProfilePage.tsx`'s pencil icon button next to "CSM
+Platform roles" — a plain `aria-label="Edit roles"` icon button, `<Pencil size={14} />` —
+`EditUserRolesDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal roles" machinery
+(`useGetGrantableRoles`, `grantableRoleLabel`) against `PATCH /users/{id}/roles`
+(`usePatchUserRoles.ts`) instead of duplicating it — the backend's own `GrantableRole`/SCIM mechanism
+(see `apps/csm-portal/backend`'s `CLAUDE.md`) is shared between the two. The boxes start ticked for the
+roles the user holds (`user.csmPlatformRoles`) and stay editable: ticking an unheld role grants it,
+unticking a held one revokes it, and one Save sends both. **Only what changed is sent** — newly ticked keys
+as `add`, newly unticked as `remove` — so a held role the dialog can't list (not in `GET /roles/grantable`)
+is never touched. The dialog keeps only the boxes the admin toggled (`desired`) and reads every other box
+from the profile query, so it follows the refresh a save triggers. Unlike `AddUserDialog`, this icon is
+**shown unconditionally** rather than gated behind `usePortalAccess()` — the default "show the action,
+let the backend reject" norm from the top of this section, not a deliberate hide-it exception: there's
+no reported reason yet to hide it from a non-admin the way `canCreateUser`/
+`canUpdateProjectClosureState` are. The backend reports per-role success (`added`/`removed`/`failed`,
+HTTP 200 or 207 — both resolve as an ordinary success response, the dialog reads the body to tell a
+partial failure from a full one), so a partial failure drops only the changes that went through and
+leaves the failed box(es) toggled for a quick retry rather than clearing the whole form. This section
+only ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform
+roles" itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
 
 **Making an existing user internal** (`UserProfilePage.tsx`'s pencil icon button next to "Customer
 Portal roles"/"Platform roles", `aria-label="Make user internal"`, `MakeUserInternalDialog.tsx`) is a
@@ -173,7 +176,7 @@ already has to work around, see above). On success, invalidates the profile quer
 Portal roles" chips refresh (Internal, External/Customer/Partner gone) without a manual reload.
 
 **`PermissionsCard` (the component that owns `makeInternalDialogOpen` and renders both
-`MakeUserInternalDialog`/`GrantUserRoleDialog`) is keyed by `user.id`** in `UserProfilePage.tsx` —
+`MakeUserInternalDialog`/`EditUserRolesDialog`) is keyed by `user.id`** in `UserProfilePage.tsx` —
 found on review: the `people/:id` route doesn't remount on a param change alone, so without the key,
 navigating from one user's profile straight to another's (the cached-data case, no loading state in
 between) kept the previous user's dialog-open flag and mutation result. A success message could then

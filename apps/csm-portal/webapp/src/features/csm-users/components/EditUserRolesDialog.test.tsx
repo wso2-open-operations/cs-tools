@@ -29,18 +29,20 @@ vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ patch: patchMock, get: getMock }),
 }));
 
-import GrantUserRoleDialog from "@features/csm-users/components/GrantUserRoleDialog";
+import EditUserRolesDialog from "@features/csm-users/components/EditUserRolesDialog";
 
 function renderDialog(currentRoles: string[] = []) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <GrantUserRoleDialog open onClose={vi.fn()} userId="user-1" currentRoles={currentRoles} />
+      <EditUserRolesDialog open onClose={vi.fn()} userId="user-1" currentRoles={currentRoles} />
     </QueryClientProvider>,
   );
 }
 
-describe("GrantUserRoleDialog", () => {
+const save = () => screen.getByRole("button", { name: /^save$/i });
+
+describe("EditUserRolesDialog", () => {
   beforeEach(() => {
     patchMock.mockReset();
     getMock.mockReset();
@@ -55,54 +57,81 @@ describe("GrantUserRoleDialog", () => {
     expect(screen.getByRole("checkbox", { name: "Escalator" })).toBeInTheDocument();
   });
 
-  it("shows an already-granted role as checked and disabled, and never sends it", async () => {
+  it("shows a held role as ticked and editable", async () => {
+    renderDialog(["cs_engineer"]);
+
+    const held = await screen.findByRole("checkbox", { name: "CS Engineer" });
+    expect(held).toBeChecked();
+    expect(held).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Escalator" })).not.toBeChecked();
+  });
+
+  it("disables Save until a box differs from what the user holds, and again once it is put back", async () => {
+    renderDialog(["cs_engineer"]);
+    await screen.findByRole("checkbox", { name: "CS Engineer" });
+    expect(save()).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Escalator" }));
+    expect(save()).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Escalator" }));
+    expect(save()).toBeDisabled();
+  });
+
+  it("sends a newly ticked role as add only", async () => {
     patchMock.mockResolvedValue({ added: ["escalator"], removed: [] });
     renderDialog(["cs_engineer"]);
 
-    const alreadyGranted = await screen.findByRole("checkbox", {
-      name: "CS Engineer (already granted)",
-    });
-    expect(alreadyGranted).toBeChecked();
-    expect(alreadyGranted).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Escalator" }));
-    fireEvent.click(screen.getByRole("button", { name: /^grant$/i }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Escalator" }));
+    fireEvent.click(save());
 
     await waitFor(() =>
       expect(patchMock).toHaveBeenCalledWith("/users/user-1/roles", { add: ["escalator"], remove: undefined }),
     );
+    expect(await screen.findByText(/granted: escalator\./i)).toBeInTheDocument();
   });
 
-  it("disables Grant until at least one role is selected", async () => {
-    renderDialog();
-    await screen.findByRole("checkbox", { name: "CS Engineer" });
-    expect(screen.getByRole("button", { name: /^grant$/i })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "CS Engineer" }));
-    expect(screen.getByRole("button", { name: /^grant$/i })).toBeEnabled();
-  });
-
-  it("shows a success message naming the granted role(s) on full success", async () => {
-    patchMock.mockResolvedValue({ added: ["cs_engineer"], removed: [] });
-    renderDialog();
+  it("sends an unticked held role as remove only, and never the roles left alone", async () => {
+    patchMock.mockResolvedValue({ added: [], removed: ["cs_engineer"] });
+    renderDialog(["cs_engineer", "escalator"]);
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "CS Engineer" }));
-    fireEvent.click(screen.getByRole("button", { name: /^grant$/i }));
+    fireEvent.click(save());
 
-    expect(await screen.findByText(/granted: cs engineer/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(patchMock).toHaveBeenCalledWith("/users/user-1/roles", { add: undefined, remove: ["cs_engineer"] }),
+    );
+    expect(await screen.findByText(/revoked: cs engineer\./i)).toBeInTheDocument();
   });
 
-  it("shows a partial-failure message naming both the granted and the failed role(s), and leaves the failed one checked", async () => {
+  it("grants and revokes in one save", async () => {
+    patchMock.mockResolvedValue({ added: ["escalator"], removed: ["cs_engineer"] });
+    renderDialog(["cs_engineer"]);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "CS Engineer" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Escalator" }));
+    fireEvent.click(save());
+
+    await waitFor(() =>
+      expect(patchMock).toHaveBeenCalledWith("/users/user-1/roles", {
+        add: ["escalator"],
+        remove: ["cs_engineer"],
+      }),
+    );
+    expect(await screen.findByText(/granted: escalator; revoked: cs engineer\./i)).toBeInTheDocument();
+  });
+
+  it("names what changed and what failed on a partial failure, and leaves the failed box as it was changed", async () => {
     patchMock.mockResolvedValue({ added: ["cs_engineer"], removed: [], failed: ["escalator"] });
     renderDialog();
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "CS Engineer" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Escalator" }));
-    fireEvent.click(screen.getByRole("button", { name: /^grant$/i }));
+    fireEvent.click(save());
 
-    expect(await screen.findByText(/granted cs engineer; failed: escalator/i)).toBeInTheDocument();
+    expect(await screen.findByText(/granted: cs engineer; failed: escalator/i)).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Escalator" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "CS Engineer" })).not.toBeChecked();
+    expect(save()).toBeEnabled();
   });
 
   it("shows an error message when the request fails outright", async () => {
@@ -110,7 +139,7 @@ describe("GrantUserRoleDialog", () => {
     renderDialog();
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "CS Engineer" }));
-    fireEvent.click(screen.getByRole("button", { name: /^grant$/i }));
+    fireEvent.click(save());
 
     expect(await screen.findByText("network error")).toBeInTheDocument();
   });
