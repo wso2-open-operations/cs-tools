@@ -315,6 +315,21 @@ type scimAddRoleMembersResponse struct {
 	FailedGroups []string `json:"failedGroups"`
 }
 
+// scimRemoveRoleMembersRequest is the request body for POST
+// /organizations/internal/roles/{id}/users/remove (the SCIM operations
+// service's own remove-role-members endpoint) -- emails only, resolved to
+// user IDs by the service the same way scimAddRoleMembersRequest's are.
+type scimRemoveRoleMembersRequest struct {
+	Emails []string `json:"emails"`
+}
+
+// scimRemoveRoleMembersResponse mirrors the SCIM operations service's
+// {removedUsers, failedUsers} response.
+type scimRemoveRoleMembersResponse struct {
+	RemovedUsers []string `json:"removedUsers"`
+	FailedUsers  []string `json:"failedUsers"`
+}
+
 // ---- public types ----
 
 // UserInfo holds the SCIM-derived fields for a user, extracted from the raw SCIM response.

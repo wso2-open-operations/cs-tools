@@ -1517,6 +1517,170 @@ func TestGrantUserRoles(t *testing.T) {
 	})
 }
 
+// ----- RevokeUserRole -----
+
+func TestRevokeUserRole(t *testing.T) {
+	targetID := "11111111-1111-1111-1111-111111111111"
+	// "escalator" maps to two real roles: the read side reports the key as held
+	// when the user holds either, so a revoke has to clear both.
+	grantable := []GrantableRole{
+		{Key: "cs_engineer", RoleID: "role-cs-engineer"},
+		{Key: "escalator", RoleID: "role-escalator-a"},
+		{Key: "escalator", RoleID: "role-escalator-b"},
+	}
+
+	newHandler := func(scimClient *mockSCIMClient, entityClient *mockEntityUserClient) *UsersHandler {
+		return NewUsersHandler(scimClient, entityClient, testDirectory(t), nil).WithGrantableRoles(grantable)
+	}
+	targetEntity := func(email string) *mockEntityUserClient {
+		return &mockEntityUserClient{
+			getUserFn: func(_ context.Context, id string) ([]byte, error) {
+				if id != targetID {
+					t.Fatalf("GetUser called with id = %q, want %q", id, targetID)
+				}
+				return []byte(`{"id":"` + targetID + `","email":"` + email + `"}`), nil
+			},
+		}
+	}
+	revoke := func(h *UsersHandler, id, key string) *httptest.ResponseRecorder {
+		r := withUser(httptest.NewRequest(http.MethodDelete, "/users/"+id+"/roles/"+key, nil))
+		r.SetPathValue("id", id)
+		r.SetPathValue("key", key)
+		w := httptest.NewRecorder()
+		h.RevokeUserRole(w, r)
+		return w
+	}
+
+	t.Run("requires authenticated user", func(t *testing.T) {
+		h := newHandler(&mockSCIMClient{}, &mockEntityUserClient{})
+		r := httptest.NewRequest(http.MethodDelete, "/users/"+targetID+"/roles/cs_engineer", nil)
+		r.SetPathValue("id", targetID)
+		r.SetPathValue("key", "cs_engineer")
+		w := httptest.NewRecorder()
+		h.RevokeUserRole(w, r)
+		assertStatus(t, w, http.StatusUnauthorized)
+		assertErrorMessage(t, w, ErrMsgUnauthorized)
+	})
+
+	t.Run("rejects a malformed id", func(t *testing.T) {
+		h := newHandler(&mockSCIMClient{}, &mockEntityUserClient{})
+		w := revoke(h, "not-a-uuid", "cs_engineer")
+		assertStatus(t, w, http.StatusBadRequest)
+		assertErrorMessage(t, w, ErrMsgInvalidUUID)
+	})
+
+	t.Run("rejects an unknown role key before looking up the target user", func(t *testing.T) {
+		called := false
+		entityClient := &mockEntityUserClient{
+			getUserFn: func(context.Context, string) ([]byte, error) {
+				called = true
+				return []byte(`{"id":"` + targetID + `","email":"jane@wso2.com"}`), nil
+			},
+		}
+		h := newHandler(&mockSCIMClient{}, entityClient)
+		w := revoke(h, targetID, "not-a-real-role")
+		assertStatus(t, w, http.StatusBadRequest)
+		if called {
+			t.Fatal("the target user must not be looked up for an unknown role key")
+		}
+	})
+
+	t.Run("rejects a target whose email isn't a wso2.com address, before calling SCIM", func(t *testing.T) {
+		called := false
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(context.Context, string, []string) error {
+				called = true
+				return nil
+			},
+		}
+		h := newHandler(scimClient, targetEntity("jane@example.com"))
+		w := revoke(h, targetID, "cs_engineer")
+		assertStatus(t, w, http.StatusBadRequest)
+		if called {
+			t.Fatal("SCIM must not be called for a non-wso2.com target")
+		}
+	})
+
+	t.Run("revokes the role and answers 204", func(t *testing.T) {
+		var removedFrom []string
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(_ context.Context, roleID string, emails []string) error {
+				if len(emails) != 1 || emails[0] != "jane@wso2.com" {
+					t.Fatalf("RemoveRoleMembers emails = %v, want [jane@wso2.com]", emails)
+				}
+				removedFrom = append(removedFrom, roleID)
+				return nil
+			},
+		}
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		w := revoke(h, targetID, "cs_engineer")
+		assertStatus(t, w, http.StatusNoContent)
+		if len(removedFrom) != 1 || removedFrom[0] != "role-cs-engineer" {
+			t.Errorf("removed from %v, want [role-cs-engineer]", removedFrom)
+		}
+	})
+
+	t.Run("removes the user from every real role configured for the key", func(t *testing.T) {
+		var removedFrom []string
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(_ context.Context, roleID string, _ []string) error {
+				removedFrom = append(removedFrom, roleID)
+				return nil
+			},
+		}
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		w := revoke(h, targetID, "escalator")
+		assertStatus(t, w, http.StatusNoContent)
+		if len(removedFrom) != 2 || removedFrom[0] != "role-escalator-a" || removedFrom[1] != "role-escalator-b" {
+			t.Errorf("removed from %v, want both escalator roles", removedFrom)
+		}
+	})
+
+	t.Run("a failure on one real role is a 502 and the others are still attempted", func(t *testing.T) {
+		var attempted []string
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(_ context.Context, roleID string, _ []string) error {
+				attempted = append(attempted, roleID)
+				if roleID == "role-escalator-a" {
+					return errors.New("scim unavailable")
+				}
+				return nil
+			},
+		}
+		h := newHandler(scimClient, targetEntity("jane@wso2.com"))
+		w := revoke(h, targetID, "escalator")
+		assertStatus(t, w, http.StatusBadGateway)
+		if len(attempted) != 2 {
+			t.Errorf("attempted %d roles, want both attempted despite the first failing", len(attempted))
+		}
+		// The upstream error must not reach the caller.
+		if strings.Contains(w.Body.String(), "scim unavailable") {
+			t.Errorf("response body %s echoes the upstream error", w.Body.String())
+		}
+	})
+
+	t.Run("maps a target-lookup failure and revokes nothing", func(t *testing.T) {
+		entityClient := &mockEntityUserClient{
+			getUserFn: func(context.Context, string) ([]byte, error) {
+				return nil, &apierror.Error{StatusCode: http.StatusNotFound}
+			},
+		}
+		called := false
+		scimClient := &mockSCIMClient{
+			removeRoleMembersFn: func(context.Context, string, []string) error {
+				called = true
+				return nil
+			},
+		}
+		h := newHandler(scimClient, entityClient)
+		w := revoke(h, targetID, "cs_engineer")
+		assertStatus(t, w, http.StatusNotFound)
+		if called {
+			t.Fatal("no role should be revoked when the target user lookup fails")
+		}
+	})
+}
+
 // ----- UpdateUser: makeInternal -----
 //
 // makeInternal folded into PATCH /users/{id} rather than getting its own

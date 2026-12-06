@@ -602,6 +602,8 @@ func main() {
 	// -- grants a portal permission role to a user who already exists,
 	// instead of only at the moment a new one is created.
 	route("POST /users/{id}/roles", handler.PermAdmin, usersHandler.GrantUserRoles)
+	// Admin-only counterpart of the route above: revokes one portal role.
+	route("DELETE /users/{id}/roles/{key}", handler.PermAdmin, usersHandler.RevokeUserRole)
 	// Registered unconditionally, even when timecardApproverRoleIDs is empty:
 	// GetTimeCardApprovers itself returns 404 when disabled. Registering it
 	// only when configured would instead let the request fall through to the

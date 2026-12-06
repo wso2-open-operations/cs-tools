@@ -299,6 +299,25 @@ from SCIM) while doing nothing anyone could observe. `CreateUser`'s own `grantRo
 identical guard at the same time, for the same reason — it had none before either, despite sharing
 the exact same `GrantableRole`/SCIM mechanism.
 
+## Revoking a portal role (`DELETE /users/{id}/roles/{key}`)
+
+The counterpart of the grant above, so a role no longer has to be removed by hand in the identity
+provider. `UsersHandler.RevokeUserRole` is admin-only (`PermAdmin`), resolves the target's email via
+`entity.GetUser(id)` and refuses a non-`@wso2.com` target with a 400, exactly as `GrantUserRoles`
+does. It calls `scim.Client.RemoveRoleMembers`, which POSTs the SCIM service's
+`/organizations/internal/roles/{id}/users/remove` (a `/remove` sub-path rather than DELETE with a
+body: some proxies drop a DELETE body and the email must not go in the URL). Gateway scopes are per
+resource, so the remove resource needs its own scope on `SCIM_SCOPES`, separate from the add one.
+
+- **One role per call, no partial result.** The verb carries the action and the key is in the path, so
+  the answer is `204` or `502` — there is no `granted`/`failed` split like the grant's.
+- **Every real role behind the key is cleared.** `RoleIDsForKey`, not the grant's `RoleIDForKey`: the
+  read side (`csmPlatformRoles`) reports a key as held when the user holds *any* of its real roles, so
+  removing only the first would leave the key showing. All are attempted even if one fails, and any
+  failure is a 502 (a retry is safe). The upstream error is logged, never returned.
+- **Group-held roles are untouched.** A portal role granted through `ASGARDEO_ROLE_GROUP_NAMES` lives in
+  the group membership, which this does not change.
+
 ## Flipping an existing user to internal (`PATCH /users/{id}`'s `makeInternal` field)
 
 A different, unrelated gap from the two sections above: entity-service's `user_type` (internal vs.

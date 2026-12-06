@@ -69,6 +69,9 @@ type scimClient interface {
 	// CreateUser to grant each of the caller's requested grantRoles once the
 	// new platform user exists.
 	AddRoleMembers(ctx context.Context, roleID string, emails []string) error
+	// RemoveRoleMembers revokes a role from one or more users by email -- used
+	// by RevokeUserRole.
+	RemoveRoleMembers(ctx context.Context, roleID string, emails []string) error
 }
 
 // entityUserClient abstracts the entity service user operations used by UsersHandler.
@@ -1042,6 +1045,81 @@ func (h *UsersHandler) GrantUserRoles(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONValue(w, http.StatusMultiStatus, resp)
 	}
+}
+
+// RevokeUserRole handles DELETE /users/{id}/roles/{key}: revokes one portal
+// permission role (a GrantableRole.Key, the vocabulary GET /roles/grantable
+// reports) from an existing platform user via SCIM -- the counterpart of
+// GrantUserRoles, behind the same PermAdmin gate and the same @wso2.com
+// restriction on the target (a portal role only ever exists for a wso2.com
+// account, so there is nothing to revoke on any other).
+//
+// One role per call, with the HTTP verb carrying the action, instead of
+// GrantUserRoles' list-in-a-body: a DELETE body is dropped by some proxies,
+// and a single role has no partial result to report -- it either took
+// (204) or it didn't (502).
+//
+// A portal role key can map to several real roles (RoleIDsForKey: the read
+// side, csmPlatformRoles, reports a key as held when the user holds ANY of
+// them), whereas a grant only ever targets the first. A revoke therefore
+// removes the user from every real role configured for the key; leaving one
+// would keep the key showing as held. Every one is attempted even if an
+// earlier one fails, and any failure is a 502 -- a retry is safe.
+//
+// A role the user holds through an identity-provider group
+// (ASGARDEO_ROLE_GROUP_NAMES) is not removed by this: the membership lives in
+// the group, not on the role.
+func (h *UsersHandler) RevokeUserRole(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+
+	id := r.PathValue("id")
+	if id == "" || !uuidRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+
+	// Resolved before the target is looked up, so an unknown key fails fast
+	// with a 400 (the same order GrantUserRoles uses).
+	key := r.PathValue("key")
+	roleIDs := RoleIDsForKey(h.grantableRoles, key)
+	if len(roleIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid role: "+key)
+		return
+	}
+
+	target, err := h.entity.GetUser(r.Context(), id)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "RevokeUserRole: entity GetUser failed", "userID", user.UserID, "targetID", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to look up the user.")
+		return
+	}
+	var targetUser entityUserMeResponse
+	if err := json.Unmarshal(target, &targetUser); err != nil || targetUser.Email == "" {
+		slog.ErrorContext(r.Context(), "RevokeUserRole: parse target user failed", "userID", user.UserID, "targetID", id, "err", err)
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
+	if !isWso2Email(targetUser.Email) {
+		writeError(w, http.StatusBadRequest, "portal roles can only be revoked from a "+wso2EmailDomain+" account")
+		return
+	}
+
+	failed := false
+	for _, roleID := range roleIDs {
+		if err := h.scim.RemoveRoleMembers(r.Context(), roleID, []string{targetUser.Email}); err != nil {
+			slog.ErrorContext(r.Context(), "RevokeUserRole: scim RemoveRoleMembers failed", "userID", user.UserID, "targetID", id, "role", key, "err", err)
+			failed = true
+		}
+	}
+	if failed {
+		writeError(w, http.StatusBadGateway, "Failed to revoke the role.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // timeCardApproversResponse is the GET /users/time-card-approvers response shape.
