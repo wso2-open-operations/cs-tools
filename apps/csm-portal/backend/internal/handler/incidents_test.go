@@ -1414,6 +1414,46 @@ func TestPatchIncidentProductTeamAssignToSelfOnly(t *testing.T) {
 			t.Errorf("base64 payload leaked: %s", w.Body.String())
 		}
 	})
+	t.Run("start work claims a new, unassigned incident", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i","state":"NEW","assignedTo":null}`),
+			`{"state":"IN_PROGRESS","assignedEngineerId":"`+testPlatformUserID+`"}`, nil)
+		assertStatus(t, w, http.StatusOK)
+		if !patched {
+			t.Error("expected the patch to be forwarded")
+		}
+	})
+	for name, incident := range map[string]string{
+		"an assigned incident":   `{"id":"i","state":"NEW","assignedTo":{"id":"x"}}`,
+		"an incident not in New": `{"id":"i","state":"ON_HOLD","assignedTo":null}`,
+	} {
+		t.Run("start work refuses "+name, func(t *testing.T) {
+			var patched bool
+			w := patch(newClient(&patched, incident),
+				`{"state":"IN_PROGRESS","assignedEngineerId":"`+testPlatformUserID+`"}`, nil)
+			assertStatus(t, w, http.StatusForbidden)
+			if patched {
+				t.Error("must not be forwarded")
+			}
+		})
+	}
+	t.Run("a state change without claiming is refused", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i","state":"NEW","assignedTo":null}`), `{"state":"IN_PROGRESS"}`, nil)
+		assertStatus(t, w, http.StatusForbidden)
+		if patched {
+			t.Error("must not be forwarded")
+		}
+	})
+	t.Run("start work refuses another state", func(t *testing.T) {
+		var patched bool
+		w := patch(newClient(&patched, `{"id":"i","state":"NEW","assignedTo":null}`),
+			`{"state":"RESOLVED","assignedEngineerId":"`+testPlatformUserID+`"}`, nil)
+		assertStatus(t, w, http.StatusForbidden)
+		if patched {
+			t.Error("must not be forwarded")
+		}
+	})
 	t.Run("refuses a restricted project type", func(t *testing.T) {
 		var patched bool
 		w := patch(newClient(&patched, `{"id":"i","project":{"subscriptionType":"managed_cloud_subscription"}}`), self, []string{"managed_cloud_subscription"})
