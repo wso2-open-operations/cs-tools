@@ -33,22 +33,27 @@ import { useGetGrantableRoles } from "@features/csm-users/api/useGetGrantableRol
 import { usePatchUserRoles } from "@features/csm-users/api/usePatchUserRoles";
 import { grantableRoleLabel } from "@features/csm-users/utils/grantableRoleLabels";
 
-export interface GrantUserRoleDialogProps {
+export interface EditUserRolesDialogProps {
   open: boolean;
   onClose: () => void;
   userId: string;
-  /** Portal role keys this user already holds (`user.csmPlatformRoles`) —
-   * offered unchecked and disabled rather than left off the list entirely, so
-   * an admin can see at a glance which roles are already granted. */
+  /** Portal role keys this user holds (`user.csmPlatformRoles`) — the
+   * checkboxes start from these, so unticking one revokes it and ticking an
+   * unheld one grants it. */
   currentRoles: string[];
 }
 
 /**
- * Grants one or more existing portal roles to an already-existing user
- * (`PATCH /users/{id}/roles`, `add` only) — the `UserProfilePage.tsx` counterpart to
- * `AddUserDialog.tsx`'s "Portal roles" section at creation time, for an admin
- * who needs to add a role after the fact rather than at creation. Reuses the
- * same `GET /roles/grantable` list and `grantableRoleLabel` mapping.
+ * Edits an existing user's portal roles (`PATCH /users/{id}/roles`) — the
+ * `UserProfilePage.tsx` counterpart to `AddUserDialog.tsx`'s "Portal roles"
+ * section at creation time, for an admin who needs to grant or revoke a role
+ * after the fact. Reuses the same `GET /roles/grantable` list and
+ * `grantableRoleLabel` mapping.
+ *
+ * The checkboxes show the roles the user holds as ticked. Only what changed
+ * is sent — newly ticked keys as `add`, newly unticked ones as `remove` — so
+ * a role the user holds that this dialog can't list is never touched, and
+ * the dialog can grant and revoke in one save.
  *
  * Shown unconditionally (not gated behind `usePortalAccess` on this
  * frontend) per this app's standing "show the action, let the backend
@@ -56,13 +61,16 @@ export interface GrantUserRoleDialogProps {
  * gate on this route is the real boundary, same as it is for `GET
  * /roles/grantable` itself.
  */
-export default function GrantUserRoleDialog({
+export default function EditUserRolesDialog({
   open,
   onClose,
   userId,
   currentRoles,
-}: GrantUserRoleDialogProps): JSX.Element {
-  const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+}: EditUserRolesDialogProps): JSX.Element {
+  // Only the boxes the admin has toggled, as the state they want. A box not
+  // in here shows what the user holds now, so the dialog follows the profile
+  // query when a save refreshes it.
+  const [desired, setDesired] = useState<Record<string, boolean>>({});
   const { mutate, isPending, error, data, reset } = usePatchUserRoles();
   const {
     data: grantableRoles,
@@ -72,50 +80,78 @@ export default function GrantUserRoleDialog({
   } = useGetGrantableRoles(open);
 
   const currentRoleSet = useMemo(() => new Set(currentRoles), [currentRoles]);
+  const isChecked = (key: string): boolean => desired[key] ?? currentRoleSet.has(key);
+
+  // Keys whose box now differs from what the user holds. Limited to the
+  // grantable list: a held role outside it has no box and can't be changed.
+  const { toAdd, toRemove } = useMemo(() => {
+    const add: string[] = [];
+    const remove: string[] = [];
+    for (const role of grantableRoles ?? []) {
+      const want = desired[role.key];
+      if (want === undefined || want === currentRoleSet.has(role.key)) continue;
+      (want ? add : remove).push(role.key);
+    }
+    return { toAdd: add, toRemove: remove };
+  }, [grantableRoles, desired, currentRoleSet]);
 
   const toggleRole = (key: string, checked: boolean): void => {
-    setSelectedRoles((prev) => (checked ? [...prev, key] : prev.filter((k) => k !== key)));
+    setDesired((prev) => ({ ...prev, [key]: checked }));
   };
 
   const handleClose = (): void => {
     if (isPending) return;
-    setSelectedRoles([]);
+    setDesired({});
     reset();
     onClose();
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
-    if (selectedRoles.length === 0) return;
+    if (toAdd.length === 0 && toRemove.length === 0) return;
     mutate(
-      { userId, add: selectedRoles },
+      {
+        userId,
+        add: toAdd.length > 0 ? toAdd : undefined,
+        remove: toRemove.length > 0 ? toRemove : undefined,
+      },
       {
         onSuccess: (result) => {
-          // Only clear the roles that actually succeeded, so a partial
-          // failure leaves the failed ones checked for a quick retry.
-          setSelectedRoles((prev) => prev.filter((r) => !result.added.includes(r)));
+          // Only drop the changes that actually went through, so a partial
+          // failure leaves the failed boxes as they were for a quick retry.
+          const done = new Set([...result.added, ...result.removed]);
+          setDesired((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !done.has(key))));
         },
       },
     );
   };
 
+  const changesSummary = data
+    ? [
+        data.added.length > 0 ? `Granted: ${data.added.map(grantableRoleLabel).join(", ")}` : null,
+        data.removed.length > 0 ? `Revoked: ${data.removed.map(grantableRoleLabel).join(", ")}` : null,
+      ]
+        .filter((part): part is string => part !== null)
+        .join("; ")
+    : "";
+
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Grant a portal role</DialogTitle>
+      <DialogTitle>Edit portal roles</DialogTitle>
       <Box component="form" onSubmit={handleSubmit} noValidate>
         <DialogContent>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 0.5 }}>
             {error && (
-              <Alert severity="error">{error.message || "Failed to grant the selected role(s)."}</Alert>
+              <Alert severity="error">{error.message || "Failed to update the portal roles."}</Alert>
             )}
             {data && data.failed && data.failed.length > 0 && (
               <Alert severity="warning">
-                Granted {data.added.length === 0 ? "none" : data.added.map(grantableRoleLabel).join(", ")};
+                {changesSummary ? `${changesSummary}; ` : "Nothing changed; "}
                 failed: {data.failed.map(grantableRoleLabel).join(", ")}.
               </Alert>
             )}
-            {data && (!data.failed || data.failed.length === 0) && data.added.length > 0 && (
-              <Alert severity="success">Granted: {data.added.map(grantableRoleLabel).join(", ")}.</Alert>
+            {data && (!data.failed || data.failed.length === 0) && changesSummary && (
+              <Alert severity="success">{changesSummary}.</Alert>
             )}
             {grantableRolesLoading && (
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -142,22 +178,19 @@ export default function GrantUserRoleDialog({
             )}
             {grantableRoles && grantableRoles.length > 0 && (
               <FormGroup>
-                {grantableRoles.map((role) => {
-                  const alreadyGranted = currentRoleSet.has(role.key);
-                  return (
-                    <FormControlLabel
-                      key={role.key}
-                      control={
-                        <Checkbox
-                          checked={alreadyGranted || selectedRoles.includes(role.key)}
-                          onChange={(e) => toggleRole(role.key, e.target.checked)}
-                          disabled={isPending || alreadyGranted}
-                        />
-                      }
-                      label={alreadyGranted ? `${grantableRoleLabel(role.key)} (already granted)` : grantableRoleLabel(role.key)}
-                    />
-                  );
-                })}
+                {grantableRoles.map((role) => (
+                  <FormControlLabel
+                    key={role.key}
+                    control={
+                      <Checkbox
+                        checked={isChecked(role.key)}
+                        onChange={(e) => toggleRole(role.key, e.target.checked)}
+                        disabled={isPending}
+                      />
+                    }
+                    label={grantableRoleLabel(role.key)}
+                  />
+                ))}
               </FormGroup>
             )}
           </Box>
@@ -169,10 +202,10 @@ export default function GrantUserRoleDialog({
           <Button
             type="submit"
             variant="contained"
-            disabled={selectedRoles.length === 0 || isPending}
+            disabled={(toAdd.length === 0 && toRemove.length === 0) || isPending}
             loading={isPending}
           >
-            Grant
+            Save
           </Button>
         </DialogActions>
       </Box>
