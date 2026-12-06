@@ -771,6 +771,14 @@ func TestUpdateProject(t *testing.T) {
 			{"cs_engineer plus onboarding_lead may mix a date with hasAgent", []string{"test-cs-engineer", "test-onboarding-lead"}, `{"onboardingGoLiveDate":"2026-03-15","hasAgent":true}`, http.StatusOK},
 			{"cs_engineer keeps other fields", []string{"test-cs-engineer"}, `{"hasAgent":true}`, http.StatusOK},
 			{"admin keeps other fields", []string{"test-admin"}, `{"hasAgent":true}`, http.StatusOK},
+			{"project_state_manager alone may set closureState", []string{"test-project-state-manager"}, `{"closureState":"SUSPENDED"}`, http.StatusOK},
+			{"project_state_manager may set a differently-cased closureState", []string{"test-project-state-manager"}, `{"CLOSURESTATE":"OPEN"}`, http.StatusOK},
+			{"project_state_manager alone is denied hasAgent", []string{"test-project-state-manager"}, `{"hasAgent":true}`, http.StatusForbidden},
+			{"project_state_manager alone is denied closureState mixed with hasAgent", []string{"test-project-state-manager"}, `{"closureState":"OPEN","hasAgent":true}`, http.StatusForbidden},
+			{"project_state_manager alone is denied suspensionProcessOverridden", []string{"test-project-state-manager"}, `{"suspensionProcessOverridden":true}`, http.StatusForbidden},
+			{"project_state_manager alone is denied onboardingStatus", []string{"test-project-state-manager"}, `{"onboardingStatus":"Completed"}`, http.StatusForbidden},
+			{"cs_engineer alone is still denied closureState", []string{"test-cs-engineer"}, `{"closureState":"SUSPENDED"}`, http.StatusForbidden},
+			{"cs_engineer plus project_state_manager may mix closureState with hasAgent", []string{"test-cs-engineer", "test-project-state-manager"}, `{"closureState":"OPEN","hasAgent":true}`, http.StatusOK},
 			{"onboarding_lead alone is denied other fields", []string{"test-onboarding-lead"}, `{"hasAgent":true}`, http.StatusForbidden},
 			{"onboarding_lead alone is denied closure sub-states", []string{"test-onboarding-lead"}, `{"endDateClosureState":"in_progress"}`, http.StatusForbidden},
 			{"onboarding_lead alone is denied a mixed body", []string{"test-onboarding-lead"}, `{"onboardingStatus":"Completed","hasAgent":true}`, http.StatusForbidden},
@@ -833,8 +841,11 @@ func withProjectCaller(r *http.Request, roles ...string) *http.Request {
 // encoding/json matches keys with Unicode simple folding, so the key checks
 // must too: a long-s spelling still names the protected field to the decoder.
 func TestProjectUpdateKeyChecksFoldLikeDecoder(t *testing.T) {
-	if projectUpdateAdminOnlyField([]byte(`{"closureſtate":"CLOSED"}`)) == "" {
+	if !hasProjectUpdateKey(projectUpdateKeys([]byte(`{"closureſtate":"CLOSED"}`)), projectClosureStateKey) {
 		t.Error("long-s spelling of closureState must be detected")
+	}
+	if got := projectUpdateAdminOnlyField([]byte(`{"closureState":"SUSPENDED"}`)); got != "" {
+		t.Errorf("closureState has its own permission, not the admin-only list, got %q", got)
 	}
 	if projectUpdateAdminOnlyField([]byte(`{"SUSPENSIONPROCESSOVERRIDDEN":null}`)) == "" {
 		t.Error("upper-case spelling of suspensionProcessOverridden must be detected")
