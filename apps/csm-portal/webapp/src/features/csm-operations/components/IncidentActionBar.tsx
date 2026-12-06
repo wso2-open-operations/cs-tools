@@ -71,6 +71,11 @@ interface IncidentActionBarProps {
    * responsibility as `CaseActionBar` + `CsmCaseDetailPage.onAction`.
    */
   onAction: (target: BeIncidentState) => void;
+  /**
+   * When set, only these targets are offered (a caller without full write
+   * access may start work and nothing else). Unset offers every legal target.
+   */
+  allowedTargets?: readonly BeIncidentState[];
 }
 
 /**
@@ -85,12 +90,15 @@ export default function IncidentActionBar({
   incident,
   isPending,
   onAction,
+  allowedTargets,
 }: IncidentActionBarProps): JSX.Element | null {
   const [stateMenuAnchor, setStateMenuAnchor] = useState<HTMLElement | null>(null);
 
   const current = incident.state;
   if (!current) return null;
-  const targets = getLegalNextIncidentStates(current).filter((s) => s !== current);
+  const targets = getLegalNextIncidentStates(current).filter(
+    (s) => s !== current && (!allowedTargets || allowedTargets.includes(s)),
+  );
   if (targets.length === 0) return null;
 
   const buttons = targets.map((target) => ({

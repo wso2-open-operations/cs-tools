@@ -894,7 +894,7 @@ describe("CsmIncidentDetailPage — Escalate to specialist team", () => {
   });
 });
 
-describe("CsmIncidentDetailPage — caller without write access (assign only)", () => {
+describe("CsmIncidentDetailPage — caller without write access (start work only)", () => {
   beforeEach(() => {
     accessMock.canWrite = false;
     accessMock.canAssignIncidentToSelf = true;
@@ -914,15 +914,29 @@ describe("CsmIncidentDetailPage — caller without write access (assign only)", 
     expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
   });
 
-  it("patches only the caller's own assignedEngineerId on Assign to me", () => {
-    mockQueryResult({ data: { ...BASE_INCIDENT, assignedTo: null } });
+  it("offers only In Progress on a new, unassigned incident, and it claims the incident", () => {
+    mockQueryResult({ data: { ...BASE_INCIDENT, state: "NEW", assignedTo: null } });
     renderPage();
 
-    fireEvent.click(screen.getByRole("button", { name: "Assign to me" }));
+    expect(screen.queryByRole("button", { name: "Assign to me" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /change state/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /in progress/i }));
     expect(patchMutateMock).toHaveBeenCalledWith(
-      { id: "inc-1", patch: { assignedEngineerId: "00000000-0000-0000-0000-00000000000c" } },
+      {
+        id: "inc-1",
+        patch: { state: "IN_PROGRESS", assignedEngineerId: "00000000-0000-0000-0000-00000000000c" },
+      },
       expect.any(Object),
     );
+  });
+
+  it("offers nothing once the incident is assigned", () => {
+    mockQueryResult({
+      data: { ...BASE_INCIDENT, state: "NEW", assignedTo: { id: "someone-else", name: "Someone Else" } },
+    });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /in progress/i })).not.toBeInTheDocument();
   });
 });
 
