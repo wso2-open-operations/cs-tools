@@ -265,58 +265,39 @@ is really a deployment misconfiguration. `GetTimeCardApprovers` checks for those
 and reports a sanitized 502 instead; every other SCIM failure status still goes through the normal
 `mapUpstreamErrorGeneric` mapping.
 
-## Granting a portal role to an existing user (`POST /users/{id}/roles`)
+## Changing a portal role on an existing user (`PATCH /users/{id}/roles`)
 
-`grantRoles` above only ever fires at the moment a new platform user is created — there was no
-way to put an *existing* user into a portal role afterward without an admin doing it by hand,
-outside the portal. `UsersHandler.GrantUserRoles` (`internal/handler/users.go`) closes that gap:
-admin-only, same `PermAdmin` gate as `POST /users` and `GET /roles/grantable`, and reuses the
-identical `handler.GrantableRole`/`RoleIDForKey` resolution `CreateUser`'s own grant step uses —
-the request body is `{"roles": ["cs_engineer", ...]}`, the same portal role key vocabulary `GET
-/roles/grantable` reports.
+`grantRoles` above only ever fires at the moment a new platform user is created — there was no way
+to change an *existing* user's portal roles afterward without an admin doing it by hand in the
+identity provider. `UsersHandler.PatchUserRoles` (`internal/handler/users.go`) closes that gap, and
+grants and revokes in one call because the portal edits roles with checkboxes: the body is the
+*changes* — `{"add": [...], "remove": [...]}`, portal role keys from `GET /roles/grantable` — not the
+full set, so a role the user holds that is named in neither list is left alone. Admin-only, same
+`PermAdmin` gate as `POST /users` and `GET /roles/grantable`. It replaced an earlier grant-only
+`POST /users/{id}/roles`; one route does both, so don't add a second.
 
-**Unlike `CreateUser`'s grant step, a SCIM failure here is not best-effort.** `CreateUser` can
-treat a failed grant as recoverable because the platform user it just created is the actual point
-of that call — granting a role is a bonus on top. Here, granting the role *is* the entire point of
-the call, so swallowing a SCIM failure as a logged warning (as `CreateUser` does) would return a
-200 to an admin who just watched nothing happen. Every requested role is still attempted
-independently — one bad/unreachable role never blocks the others — and the response reports
-exactly which roles were granted and which weren't (`grantUserRolesResponse{Granted, Failed}`):
-`200` when every role succeeded, `502` when none did, `207 Multi-Status` for a mixed result.
-
-**The target's email is resolved via `entity.GetUser(id)`, not taken from the caller.** SCIM's
-`AddRoleMembers` grants by email, not platform user id, so the handler looks the target up by the
-`{id}` path segment first (the same identity resolution `PATCH /users/{id}` already does) and uses
-whatever email entity-service's own `UserDetail.Email` returns — a caller cannot grant a role to an
-email of their own choosing that doesn't match the `{id}` they named.
-
-**Refused with a 400 when the target isn't a `@wso2.com` account** (`isWso2Email`,
-`internal/handler/user_external_account.go`) — a portal role only ever resolves back to anything on
-the read side for a wso2.com account (`withPortalRoles`' own identical gate), so granting one to any
-other target would silently add them to a SCIM role in the wrong org with no way for this portal to
-ever display or act on it again; a mistaken grant like that would have looked like it worked (a 200
-from SCIM) while doing nothing anyone could observe. `CreateUser`'s own `grantRoles` field got the
-identical guard at the same time, for the same reason — it had none before either, despite sharing
-the exact same `GrantableRole`/SCIM mechanism.
-
-## Granting and revoking portal roles together (`PATCH /users/{id}/roles`)
-
-`POST /users/{id}/roles` above can only grant. The portal's role checkboxes need to grant and revoke in
-one save, so `UsersHandler.PatchUserRoles` takes the *changes* — `{"add": [...], "remove": [...]}`,
-portal role keys — not the full set: a role the user holds that is named in neither list is left alone.
-Same `PermAdmin` gate, same `entity.GetUser(id)` email resolution and same `@wso2.com` refusal as the
-grant. `POST` stays for existing callers. Revoking goes through `scim.Client.RemoveRoleMembers`, which
-POSTs the SCIM service's `/organizations/internal/roles/{id}/users/remove`; gateway scopes are per
-resource, so that resource needs its own scope on `SCIM_SCOPES`, separate from the add one.
-
+- **A SCIM failure is not best-effort.** `CreateUser` treats a failed grant as recoverable because the
+  platform user it just created is the point of that call. Here the role change *is* the point, so
+  swallowing a failure would return a 200 to an admin who just watched nothing happen. Every change is
+  attempted independently — one bad role never blocks the others — and the answer is `200` all made,
+  `502` none, `207` a mix, with `{added, removed, failed}` (`failed` holds the keys whose change was
+  not made, from either list; a key can't be in both, so which change failed is clear).
+- **The target's email is resolved via `entity.GetUser(id)`, not taken from the caller.** SCIM changes
+  roles by email, not platform user id, so a caller cannot change a role for an email that doesn't
+  match the `{id}` they named.
+- **Refused with a 400 when the target isn't a `@wso2.com` account** (`isWso2Email`,
+  `internal/handler/user_external_account.go`) — a portal role only ever resolves on the read side for a
+  wso2.com account (`withPortalRoles`' own gate), so a change for any other target would silently edit
+  a SCIM role in the wrong org, looking like it worked (a 200 from SCIM) while doing nothing anyone
+  could observe. `CreateUser`'s `grantRoles` has the identical guard.
 - **Contradictions and bad keys fail before anything changes.** An unknown key in either list, a key in
   both lists, or both lists empty is a 400, decided before the target is even looked up.
-- **Adding targets one real role, removing clears all of them.** `RoleIDForKey` for add (as the grant
+- **Adding targets one real role, removing clears all of them.** `RoleIDForKey` for add (as `CreateUser`
   does), `RoleIDsForKey` for remove: the read side (`csmPlatformRoles`) reports a key as held when the
   user holds *any* of its real roles, so removing only the first would leave the key showing.
-- **Same status contract as the grant.** Every change is attempted even if one fails; `200` all made,
-  `502` none, `207` a mix. The body is `{added, removed, failed}`, where `failed` holds the keys whose
-  change was not made from either list (a key can't be in both, so which change failed is clear).
+- **Removing goes through the SCIM service's own resource.** `scim.Client.RemoveRoleMembers` POSTs
+  `/organizations/internal/roles/{id}/users/remove`; gateway scopes are per resource, so it needs its
+  own scope on `SCIM_SCOPES`, separate from the add one.
 - **A failed SCIM call logs only its status** (`scimFailureCause`). `apierror.Error`'s text carries up to
   256 bytes of the upstream response body, which can echo the user's email; the 403/404 body on a
   role call is the likely place for it. Don't log `err` raw on a SCIM call.
@@ -345,8 +326,8 @@ entity-service's own `PATCH /users/{id}` with `{"makeInternal": true}` (see that
 `CLAUDE.md`), which does the actual grant (`internal`) and revoke
 (`external`/`customer`/`partner`/`customer_admin`/`partner_admin`) in one transaction.
 
-**Same `@wso2.com` pre-check as `GrantUserRoles`, for the same reason.** The target's email is
-resolved via `entity.GetUser(id)` first (identical identity-resolution step `GrantUserRoles` already
+**Same `@wso2.com` pre-check as `PatchUserRoles`, for the same reason.** The target's email is
+resolved via `entity.GetUser(id)` first (identical identity-resolution step `PatchUserRoles` already
 takes), and a non-`@wso2.com` address is refused with a 400 before entity-service is ever called —
 a fast, friendly failure. This is **not** the real enforcement boundary: entity-service's own
 `userService.UpdateUser` runs the identical restriction on `req.MakeInternal` and is what actually
