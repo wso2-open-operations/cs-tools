@@ -3273,7 +3273,7 @@ paths:
         Request body is forwarded to the integration service as-is and the
         response is returned verbatim. At least one field must be provided;
         the integration service validates this and rejects an empty update.
-        Reachable by cs_engineer, onboarding_lead and admin; which fields a
+        Reachable by cs_engineer, onboarding_lead, project_state_manager and admin; which fields a
         caller may set is then decided per field. onboardingStatus and
         onboardingOwner and the five onboarding dates (onboardingStartDate,
         onboardingGoLivePlanDate, onboardingGoLiveDate, onboardingExpiryDate,
@@ -26403,8 +26403,9 @@ components:
           description: >
             Directly overrides the project's overall closure status, bypassing
             the usual derivation from the three closure-state fields above.
-            Admin only — a caller holding only the ordinary write permission
-            gets a 403 if this field is present at all. A later request that
+            Requires the project_state_manager or admin role — a caller holding
+            only the ordinary write permission gets a 403 if this field is
+            present at all. A later request that
             sets any of the three fields above recomputes the overall status
             from them again, silently overwriting a manual override.
         suspensionProcessState:
