@@ -54,6 +54,30 @@ type ctxKey string
 
 const userIDTokenKey ctxKey = "x-user-id-token"        // #nosec G101 -- context map key, not a credential
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
+const scopeToMembershipsKey ctxKey = "x-scope-to-memberships"
+
+// scopeToMembershipsHeader asks entity-service to scope an INTERNAL user to
+// the projects they are a registered contact of, exactly like it already
+// scopes an external user. entity-service honours it only from this
+// backend's own client id and it can only narrow what a request sees.
+const scopeToMembershipsHeader = "x-scope-to-memberships"
+
+// WithScopeToMemberships returns a copy of ctx that makes every outgoing
+// entity-service request carry scopeToMembershipsHeader.
+func WithScopeToMemberships(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scopeToMembershipsKey, true)
+}
+
+// WithoutScopeToMemberships returns a copy of ctx that no longer carries the
+// scope-to-memberships marker.
+func WithoutScopeToMemberships(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scopeToMembershipsKey, false)
+}
+
+func scopeToMembershipsFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(scopeToMembershipsKey).(bool)
+	return v
+}
 
 // WithUserIDToken returns a copy of ctx carrying the x-user-id-token value to
 // be forwarded on every outgoing entity-service request.
@@ -173,6 +197,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set("X-CSM-Correlation-ID", id)
 	}
+	if scopeToMembershipsFromContext(ctx) {
+		req.Header.Set(scopeToMembershipsHeader, "true")
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -241,3 +268,7 @@ func (c *Client) patchJSON(ctx context.Context, path string, reqBody, out any) e
 	}
 	return nil
 }
+
+// ScopedToMemberships reports whether ctx carries the scope-to-memberships
+// marker.
+func ScopedToMemberships(ctx context.Context) bool { return scopeToMembershipsFromContext(ctx) }

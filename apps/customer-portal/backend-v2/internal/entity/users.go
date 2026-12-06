@@ -24,7 +24,8 @@ import (
 // GetMe calls GET /users/me.
 func (c *Client) GetMe(ctx context.Context) (GetUserMeResponse, error) {
 	var out GetUserMeResponse
-	err := c.getJSON(ctx, "/users/me", &out)
+	// The caller's own profile is never member-scoped.
+	err := c.getJSON(WithoutScopeToMemberships(ctx), "/users/me", &out)
 	return out, err
 }
 
