@@ -15,6 +15,7 @@
 // under the License.
 
 import { useMemo } from "react";
+import { useParams } from "react-router";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 
 /**
@@ -330,7 +331,16 @@ export function useCustomerPermissions() {
   // configured write groups on their own token (see UserDetails.isReadOnly's
   // own doc comment). Always false for a genuine customer/partner, so this
   // never narrows what one of them can already do.
-  const isReadOnly = userDetails?.isReadOnly === true;
+  const readOnlyAccount = userDetails?.isReadOnly === true;
+  // A read-only internal user may still write in the projects the backend lists
+  // in writableProjectIds (a project they are a contact of, on the deployment's
+  // allow-list). The current project comes from the route; outside a project
+  // route there is none, so the account-wide read-only rule applies unchanged.
+  const { projectId } = useParams<{ projectId?: string }>();
+  const writableProjectIds = userDetails?.writableProjectIds;
+  const isReadOnly =
+    readOnlyAccount &&
+    !(projectId !== undefined && writableProjectIds?.includes(projectId) === true);
 
   return useMemo(() => {
     const roles = normalizeCustomerRoles(rawRoles);
