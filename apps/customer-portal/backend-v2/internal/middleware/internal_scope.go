@@ -38,10 +38,10 @@ type readOnlyInternalResolver interface {
 //
 // It changes nothing for anyone else. A resolver that cannot answer the
 // question, the gate being unconfigured, a customer or partner, and an internal
-// user in a write group all pass through untouched. A failure to resolve the
-// caller is logged and the request goes on unmarked: the write gate stays the
-// authority for writes (it fails the request on the same error), and a read
-// that follows is no wider than it was before this middleware existed.
+// user in a write group all pass through untouched. When the caller cannot be
+// resolved the request is marked too, so a failure can only narrow what a read
+// returns, never widen it (the scope is ignored for anyone it does not apply
+// to, and the caller's own profile is never scoped).
 func ScopeInternalReadOnly(resolver RoleResolver) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,11 +52,9 @@ func ScopeInternalReadOnly(resolver RoleResolver) func(http.Handler) http.Handle
 			}
 			readOnly, err := ro.IsReadOnlyInternal(r.Context())
 			if err != nil {
-				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is read-only; not scoping to memberships", "err", err)
-				next.ServeHTTP(w, r)
-				return
+				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is read-only; scoping to memberships", "err", err)
 			}
-			if readOnly {
+			if readOnly || err != nil {
 				r = r.WithContext(entity.WithScopeToMemberships(r.Context()))
 			}
 			next.ServeHTTP(w, r)

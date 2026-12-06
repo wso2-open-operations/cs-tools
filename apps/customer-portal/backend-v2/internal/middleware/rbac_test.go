@@ -982,4 +982,23 @@ func TestScopeInternalReadOnly(t *testing.T) {
 	if run("external", []string{"other"}) {
 		t.Error("a customer must not be marked")
 	}
+
+	t.Run("an unresolvable caller is marked, so a failure narrows rather than widens", func(t *testing.T) {
+		client := &mockEntityUserClient{
+			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+				return entity.GetUserMeResponse{}, errors.New("boom")
+			},
+		}
+		resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
+		var marked bool
+		h := ScopeInternalReadOnly(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			marked = entity.ScopedToMemberships(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/projects", nil)
+		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1"}))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if !marked {
+			t.Error("expected the request to be marked when the caller cannot be resolved")
+		}
+	})
 }

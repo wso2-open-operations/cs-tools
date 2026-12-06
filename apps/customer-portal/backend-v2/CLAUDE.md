@@ -695,7 +695,7 @@ is treated in three ways:
   scopes this INTERNAL user to the projects they are a registered contact of, like an external user
   (it honours the header only from this backend's client id and it only ever narrows). `GetMe` itself
   is never scoped (`entity.Client.GetMe` strips the marker). A resolve failure in the middleware is
-  logged and the request goes on unmarked; the write gate still fails the same request on a write.
+  logged and the request is marked anyway, so a failure can only narrow a read, never widen it.
 - **Writes unblocked per user.** `IsInternalWriteBlocked` returns false when `WritableProjects` is
   non-empty: the configured keys the caller is a contact of, found with a member-scoped
   `POST /projects/search` per key (exact key match, cached for the resolver TTL). A failed lookup is an
