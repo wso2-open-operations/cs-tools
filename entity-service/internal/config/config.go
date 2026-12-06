@@ -798,8 +798,15 @@ type Config struct {
 	CaseAlertsSecretKeyID string
 	// CaseAlertsRuntimeClientIDs is CASE_ALERTS_RUNTIME_CLIENT_IDS: the
 	// service client ids (csm-notification-service's) allowed to read the
-	// Case Alerts settings with the webhook URLs opened. Empty means none is.
+	// Case Alerts settings and the ABT case alert spaces with their webhook
+	// URLs. Empty allows any internal service client to read Case Alerts' and
+	// none to read the ABT spaces'.
 	CaseAlertsRuntimeClientIDs []string
+	// CaseEventsABTFields is CASE_EVENTS_ABT_FIELDS_ENABLED (off unless
+	// "true"): the ABT case alert fields on case events. Off by default, so
+	// entity-service can deploy before csm-notification-service; turn it on
+	// once that is live. See events.SetABTFields.
+	CaseEventsABTFields bool
 	// CaseAlertsEnvironment is CASE_ALERTS_ENVIRONMENT, a label the Case
 	// Alerts tab shows (e.g. "staging", "production") so an admin knows which
 	// environment's rooms they are changing. Optional.
@@ -1145,6 +1152,7 @@ func Load() *Config {
 		CaseAlertsSecretKey:                           strings.TrimSpace(os.Getenv("CASE_ALERTS_SECRET_KEY")),
 		CaseAlertsSecretKeyID:                         getEnvOrDefault("CASE_ALERTS_SECRET_KEY_ID", "1"),
 		CaseAlertsRuntimeClientIDs:                    splitComma(os.Getenv("CASE_ALERTS_RUNTIME_CLIENT_IDS")),
+		CaseEventsABTFields:                           strings.EqualFold(strings.TrimSpace(os.Getenv("CASE_EVENTS_ABT_FIELDS_ENABLED")), "true"),
 		CaseAlertsEnvironment:                         strings.TrimSpace(os.Getenv("CASE_ALERTS_ENVIRONMENT")),
 		AutoclosureSystemUserEmail:                    strings.TrimSpace(os.Getenv("AUTOCLOSURE_SYSTEM_USER_EMAIL")),
 		M2MClientIDsRaw:                               os.Getenv("M2M_CLIENT_IDS"),

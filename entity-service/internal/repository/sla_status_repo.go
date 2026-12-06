@@ -528,6 +528,20 @@ func (r *slaStatusRepo) SearchActiveSLAStatuses(ctx context.Context, pagination 
 	return statuses, total, nil
 }
 
+// clockStateABT is a clock's ABT as case events carry it: the account's CRE
+// team name, and noABT only when the account was found and has no CRE team. A
+// team id whose group row is missing, or no account, is unknown ("", false).
+func clockStateABT(accountFound, hasTeam bool, teamName string) (abtTeam string, noABT bool) {
+	switch {
+	case !accountFound:
+		return "", false
+	case !hasTeam:
+		return "", true
+	default:
+		return teamName, false
+	}
+}
+
 // GetClockState implements SLAStatusRepository. Deliberately reads
 // sla_live (not the raw "sla" table), matching SearchActiveSLAStatuses's
 // own convention, so a still-live clock's stage/has_breached reflect the
@@ -615,7 +629,8 @@ func (r *slaStatusRepo) GetClockState(ctx context.Context, workItemID, target, s
 		       COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')), ae.email,
 		       p.onboarding_status::TEXT, COALESCE(pt.name = $3, FALSE),
 		       CASE WHEN p.onboarding_status::TEXT = ANY($5::TEXT[]) THEN onboarding_team.group_email ELSE NULL END,
-		       incident_group.name, incident_group_team.key
+		       incident_group.name, incident_group_team.key,
+		       abt_account.id IS NOT NULL, abt_account.cre_team_id IS NOT NULL, abt_group.name
 		FROM sla_live s
 		JOIN sla_policy sp ON sp.id = s.sla_policy_id
 		JOIN work_item wi ON wi.id = s.work_item_id
@@ -635,6 +650,9 @@ func (r *slaStatusRepo) GetClockState(ctx context.Context, workItemID, target, s
 		LEFT JOIN project p ON p.id = wi.project_id
 		LEFT JOIN project_type pt ON pt.id = p.project_type_id
 		LEFT JOIN team onboarding_team ON onboarding_team.key = $4
+		-- The ABT is the project's account first, as case events resolve it (AccountCRETeam); cre_team above stays on wi.account_id as before.
+		LEFT JOIN account abt_account ON abt_account.id = COALESCE(p.account_id, wi.account_id)
+		LEFT JOIN "group" abt_group ON abt_group.id = abt_account.cre_team_id
 		WHERE s.work_item_id = $1::uuid AND sp.target::TEXT = $2` + slaIDFilter + `
 		ORDER BY s.start_on DESC NULLS LAST, s.updated_on DESC
 		LIMIT 1`
@@ -653,13 +671,15 @@ func (r *slaStatusRepo) GetClockState(ctx context.Context, workItemID, target, s
 	var schedule string
 	var productDiscussion bool
 	var teamEmail, teamLeadName, assigneeName, assigneeEmail, onboardingStatus, onboardingTeamEmail, assignmentGroupName, assignmentGroupTeamKey *string
-	var isEvaluation bool
+	var isEvaluation, abtAccountFound, abtHasTeam bool
+	var abtTeamName *string
 	err := r.db.QueryRow(ctx, query, args...).Scan(
 		&state.ID, &state.IsActive, &state.Stage, &state.HasBreached, &state.StartedOn,
 		&state.PausedOn, &pauseDurationSeconds,
 		&businessPauseSeconds, &durationSeconds, &viewPercent, &schedule, &productDiscussion,
 		&teamEmail, &teamLeadName, &assigneeName, &assigneeEmail,
 		&onboardingStatus, &isEvaluation, &onboardingTeamEmail, &assignmentGroupName, &assignmentGroupTeamKey,
+		&abtAccountFound, &abtHasTeam, &abtTeamName,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.SLAClockState{}, nil
@@ -685,6 +705,7 @@ func (r *slaStatusRepo) GetClockState(ctx context.Context, workItemID, target, s
 	state.OnboardingTeamEmail = stringOrEmpty(onboardingTeamEmail)
 	state.AssignmentGroupName = stringOrEmpty(assignmentGroupName)
 	state.AssignmentGroupTeamKey = stringOrEmpty(assignmentGroupTeamKey)
+	state.ABTTeam, state.NoABT = clockStateABT(abtAccountFound, abtHasTeam, stringOrEmpty(abtTeamName))
 
 	if correctedStage, breached, pct, ok := businessDayCorrectedLiveState(schedule, productDiscussion, state.Stage, state.StartedOn, businessPauseSeconds, durationSeconds); ok {
 		// Stage AND HasBreached are now corrected together with the

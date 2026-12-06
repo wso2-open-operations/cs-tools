@@ -294,7 +294,7 @@ func TestSLARegistrationAndCreatedEvent_DataSourceOnlyPathKeepsTheRecordSeverity
 	}
 
 	pub := &mockEventPublisher{}
-	publishCaseCreatedEvent(context.Background(), pub, get, nil, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, get, nil, nil, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
 	if len(pub.calls) != 1 {
 		t.Fatalf("published %d events, want 1", len(pub.calls))
 	}
@@ -319,7 +319,7 @@ func TestCaseService_SLARegistrationAndCreatedEvent_LeaveOutAServiceRequestSever
 	}
 
 	pub := &mockEventPublisher{}
-	publishCaseCreatedEvent(context.Background(), pub, svc.getCaseForSLAAndEvents, nil, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, svc.getCaseForSLAAndEvents, nil, nil, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
 	var payload events.CaseCreatedPayload
 	if len(pub.calls) != 1 || json.Unmarshal(pub.calls[0].payload, &payload) != nil || payload.Priority != "" {
 		t.Errorf("calls = %d, priority = %q, want one event with no priority", len(pub.calls), payload.Priority)

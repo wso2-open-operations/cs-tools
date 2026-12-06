@@ -309,8 +309,20 @@ func (s *escalationService) publishCaseEscalated(ctx context.Context, cv domain.
 	if cv.AssignedEngineer != nil {
 		payload.AssignedEngineerEmail = cv.AssignedEngineer.Email
 	}
+	payload.Team = caseTeamName(cv)
+	payload.WSO2CaseID = cv.InternalID
+	payload.ProductName = caseProductName(cv)
+	payload.CaseType = strings.ToUpper(derefString(cv.Type))
+	if cv.ProjectDetails != nil {
+		payload.ProjectName = cv.ProjectDetails.Name
+	}
+	var resolveCRETeam accountCRETeamResolver
+	if s.caseRepo != nil {
+		resolveCRETeam = s.caseRepo.AccountCRETeam
+	}
+	payload.ABTTeam, payload.NoABT = caseABTTeam(context.WithoutCancel(ctx), resolveCRETeam, cv, "create escalation")
 
-	raw, err := json.Marshal(payload)
+	raw, err := json.Marshal(payload.ABTGated())
 	if err != nil {
 		slog.ErrorContext(ctx, "create escalation: encode case.escalated payload failed", "caseId", e.Case.ID, "error", err)
 		return

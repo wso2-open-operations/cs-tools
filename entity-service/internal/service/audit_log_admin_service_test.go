@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -527,3 +529,92 @@ type lockTimeoutError struct{}
 
 func (*lockTimeoutError) Error() string    { return "lock timeout" }
 func (*lockTimeoutError) SQLState() string { return "55P03" }
+
+func abtWebhookAuditTables(status string, excluded []string) []domain.AuditTable {
+	return []domain.AuditTable{{SchemaName: "public", TableName: "abt_alert_rule_webhook", Status: status, ExcludedColumns: excluded}}
+}
+
+func abtWebhookAuditColumns() []domain.AuditTableColumn {
+	return []domain.AuditTableColumn{
+		{ColumnName: "rule_id", DataType: "uuid", IsKey: true},
+		{ColumnName: "webhook_url", DataType: "text"},
+		{ColumnName: "webhook_set_at", DataType: "timestamp with time zone"},
+	}
+}
+
+// abt_alert_rule_webhook holds webhook URLs: a request to audit it is refused when
+// it is filed unless webhook_url stays excluded, so it never reaches an approver
+// who could not approve it. Other tables are not affected.
+func TestAuditLogAdminABTWebhookTableKeepsTheURLExcluded(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: abtWebhookAuditTables(domain.AuditStatusUnregistered, nil), columns: abtWebhookAuditColumns()}
+	svc := newAuditAdmin(repo)
+	for name, req := range map[string]domain.CreateAuditChangeRequest{
+		"nothing excluded":    {},
+		"another column only": {ExcludedColumns: []string{"webhook_set_at"}},
+		"masked instead":      {MaskedColumns: []string{"webhook_url"}},
+		"excluded and a key":  {KeyColumns: []string{"rule_id", "webhook_url"}, ExcludedColumns: []string{"webhook_url"}},
+	} {
+		req.TableName, req.Action = "abt_alert_rule_webhook", domain.AuditActionStart
+		_, err := svc.CreateChangeRequest(auditAdminCaller(), req)
+		wantInvalid(t, err, name)
+	}
+	if len(repo.requests) != 0 {
+		t.Fatalf("a request leaving webhook_url in was recorded: %+v", repo.requests)
+	}
+	newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "abt_alert_rule_webhook", Action: domain.AuditActionStart,
+		ExcludedColumns: []string{"webhook_url"}})
+
+	// Edit is checked the same way; resume reuses the stored columns, which keep it.
+	repo.tables = abtWebhookAuditTables(domain.AuditStatusAudited, []string{"webhook_url"})
+	repo.requests = nil
+	_, err := svc.CreateChangeRequest(auditAdminCaller(), domain.CreateAuditChangeRequest{TableName: "abt_alert_rule_webhook", Action: domain.AuditActionEdit})
+	wantInvalid(t, err, "edit dropping the exclusion")
+	repo.tables = abtWebhookAuditTables(domain.AuditStatusNotAudited, []string{"webhook_url"})
+	newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "abt_alert_rule_webhook", Action: domain.AuditActionResume})
+}
+
+// A request filed before the check, or settings the database guard (0347) refuses,
+// come back to the approver as a 409 with a plain message, not a 500; the request
+// stays open. The same check-violation from anything else is left as it was.
+func TestAuditLogAdminABTWebhookRefusalIsAConflict(t *testing.T) {
+	other := auditAdminCallerAs("other@example.com")
+	var conflict *apierror.ConflictError
+
+	t.Run("a stored request leaving the URL in", func(t *testing.T) {
+		const abtStoredID = "0199aaaa-0000-7000-8000-000000000042"
+		repo := &fakeAuditAdminRepo{tables: abtWebhookAuditTables(domain.AuditStatusUnregistered, nil), columns: abtWebhookAuditColumns(),
+			requests: map[string]domain.AuditChangeRequest{abtStoredID: {ID: abtStoredID, TableName: "abt_alert_rule_webhook", Action: domain.AuditActionStart,
+				RequestedBy: "admin@example.com", Status: domain.AuditRequestPending}}}
+		_, err := newAuditAdmin(repo).ApproveChangeRequest(other, abtStoredID, "")
+		if !errors.As(err, &conflict) || !strings.Contains(err.Error(), abtWebhookAuditMsg) {
+			t.Fatalf("err = %v, want a conflict naming webhook_url", err)
+		}
+		if len(repo.registered) != 0 || repo.requests[abtStoredID].Status != domain.AuditRequestPending {
+			t.Error("the refused request was applied or closed")
+		}
+	})
+	t.Run("the database guard", func(t *testing.T) {
+		repo := &fakeAuditAdminRepo{tables: abtWebhookAuditTables(domain.AuditStatusUnregistered, nil), columns: abtWebhookAuditColumns(),
+			changeErr: fmt.Errorf("audit log: apply request: %w",
+				&pgconn.PgError{Code: "23514", ConstraintName: "abt_alert_rule_webhook_audit_guard", Message: "audit: refused"})}
+		svc := newAuditAdmin(repo)
+		asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "abt_alert_rule_webhook", Action: domain.AuditActionStart,
+			ExcludedColumns: []string{"webhook_url"}})
+		_, err := svc.ApproveChangeRequest(other, asked.ID, "")
+		if !errors.As(err, &conflict) || err.Error() != abtWebhookAuditMsg {
+			t.Fatalf("err = %v, want a conflict with the plain message", err)
+		}
+		if repo.requests[asked.ID].Status != domain.AuditRequestPending {
+			t.Error("a refused approval closed the request")
+		}
+	})
+	t.Run("another check violation", func(t *testing.T) {
+		raw := &pgconn.PgError{Code: "23514", ConstraintName: "some_other_check"}
+		repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered), columns: auditColumns(), changeErr: raw}
+		svc := newAuditAdmin(repo)
+		asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStart})
+		if _, err := svc.ApproveChangeRequest(other, asked.ID, ""); !errors.Is(err, raw) {
+			t.Fatalf("err = %v, want the error unchanged", err)
+		}
+	})
+}

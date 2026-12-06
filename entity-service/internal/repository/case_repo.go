@@ -646,6 +646,10 @@ type CaseRepository interface {
 	AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error)
 	// AccountSRETeam returns the SRE team (account.sre_team_id) of the account owning projectID, "" for none or no such project.
 	AccountSRETeam(ctx context.Context, projectID string) (id, name string, err error)
+	// AccountCRETeam returns the CRE team (the ABT, account.cre_team_id) name of the account owning projectID.
+	// known is false when there is no such project or the team row is missing; name is "" with known true when the
+	// account has no CRE team.
+	AccountCRETeam(ctx context.Context, projectID string) (name string, known bool, err error)
 	// ProjectOnboardingInfo returns projectID's own onboarding_status (raw
 	// enum label, e.g. "IN_PROGRESS", "" when unset) and whether its
 	// project_type is the fixed Evaluation Subscription type -- the same two
@@ -4478,6 +4482,32 @@ func (r *caseRepo) AccountSRETeam(ctx context.Context, projectID string) (string
 		return "", "", fmt.Errorf("account sre team: %w", err)
 	}
 	return id, name, nil
+}
+
+// AccountCRETeam implements CaseRepository.
+func (r *caseRepo) AccountCRETeam(ctx context.Context, projectID string) (string, bool, error) {
+	var hasTeam bool
+	var name *string
+	err := r.db.QueryRow(ctx, `
+		SELECT a.cre_team_id IS NOT NULL, ct.name
+		FROM project p
+		JOIN account a ON a.id = p.account_id
+		LEFT JOIN "group" ct ON ct.id = a.cre_team_id
+		WHERE p.id = $1`, projectID,
+	).Scan(&hasTeam, &name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("account cre team: %w", err)
+	}
+	if !hasTeam {
+		return "", true, nil
+	}
+	if name == nil || *name == "" {
+		return "", false, nil
+	}
+	return *name, true, nil
 }
 
 // AccountDefaultWatcherEmails implements CaseRepository.

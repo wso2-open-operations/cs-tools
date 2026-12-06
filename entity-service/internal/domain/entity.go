@@ -9532,6 +9532,12 @@ type SLAClockState struct {
 	// group, which shares that team's id (EnsureTeamGroups), so an incident
 	// escalated to an SME team names that team here.
 	AssignmentGroupTeamKey string `json:"assignmentGroupTeamKey,omitempty"`
+	// ABTTeam and NoABT route the clock's ABT case alert SLA cards, as on
+	// case events: the CRE team (ABT) name of the account (the project's, else
+	// the work item's), "" when unknown or none; NoABT only when that account
+	// was found and has no CRE team.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // SLADurationPolicyItem is one (severity, clockType) duration row, computed

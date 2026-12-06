@@ -206,6 +206,43 @@ func caseSRETeam(ctx context.Context, resolve accountSRETeamResolver, cv domain.
 	return id, name
 }
 
+// abtTeamLookupTimeout bounds caseABTTeam's Postgres lookup. Callers run it on their parent context, before (or
+// outside) their publish timeout, so a slow Postgres costs ABT routing (the ABT is then unknown) and never the
+// case event or its email. A var so tests can shorten it.
+var abtTeamLookupTimeout = 2 * time.Second
+
+// accountCRETeamResolver looks up the CRE team (ABT) of the account owning a project; known is false when it cannot
+// tell.
+type accountCRETeamResolver func(ctx context.Context, projectID string) (name string, known bool, err error)
+
+// caseABTTeam is the case's ABT for ABT case alert routing: the case view's CRE team, else Postgres's, since the
+// ServiceNow case response may omit it. noABT is true only when the lookup worked and the account has no CRE team; a
+// failed or inconclusive lookup is unknown ("", false), so the case reaches neither an ABT's nor a no-ABT space. It
+// looks nothing up while the ABT fields are off (events.ABTFieldsEnabled), since they would be dropped. The lookup
+// has its own abtTeamLookupTimeout; pass the caller's parent context, not its publish context.
+func caseABTTeam(ctx context.Context, resolve accountCRETeamResolver, cv domain.CaseView, logContext string) (team string, noABT bool) {
+	if !events.ABTFieldsEnabled() {
+		return "", false
+	}
+	if name := caseTeamName(cv); name != "" {
+		return name, false
+	}
+	if resolve == nil || cv.ProjectDetails == nil || cv.ProjectDetails.ID == "" {
+		return "", false
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, abtTeamLookupTimeout)
+	defer cancel()
+	name, known, err := resolve(lookupCtx, cv.ProjectDetails.ID)
+	if err != nil {
+		slog.WarnContext(ctx, logContext+": resolving account CRE team failed, ABT unknown", "projectId", cv.ProjectDetails.ID, "error", err)
+		return "", false
+	}
+	if !known {
+		return "", false
+	}
+	return name, name == ""
+}
+
 // wso2EmailDomain is WSO2's own corporate domain — mirrors
 // apps/csm-portal/backend's own wso2EmailDomain constant (see that
 // package's user_external_account.go).
@@ -1206,7 +1243,7 @@ func registerCaseSLAClocksEvent(ctx context.Context, slaEngine SLAEngineService,
 // reasoning — this is now a thin wrapper around it, same shape as
 // snIncidentService.publishIncidentCreated/publishIncidentCreatedEvent.
 func (s *snCaseService) publishCaseCreated(ctx context.Context, req domain.CreateCaseRequest, caseID string) {
-	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.ProjectContactEmailsByRole, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, caseID)
+	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.ProjectContactEmailsByRole, s.AccountDefaultWatcherEmails, s.AccountSRETeam, s.AccountCRETeam, req, caseID)
 }
 
 // publishCaseCreatedEvent is publishCaseCreated's actual body, factored out
@@ -1287,12 +1324,14 @@ func publishCaseCreatedEvent(
 	resolveProjectContactEmailsByRole func(context.Context, string, string) ([]string, error),
 	resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error),
 	resolveAccountSRETeam accountSRETeamResolver,
+	resolveAccountCRETeam accountCRETeamResolver,
 	req domain.CreateCaseRequest,
 	caseID string,
 ) {
 	if publisher == nil {
 		return
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, publishCaseCreatedTimeout)
 	defer cancel()
 
@@ -1356,6 +1395,15 @@ func publishCaseCreatedEvent(
 
 	description, descriptionTruncated := stripInlineBase64Images(cv.Description)
 	sreTeamID, sreTeamName := caseSRETeam(ctx, resolveAccountSRETeam, cv, "create case")
+	// The ABT lookup runs on the parent context with its own timeout, and the publish gets back the time it took:
+	// a slow lookup costs ABT routing, never case.created or its email.
+	remaining := publishCaseCreatedTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = time.Until(deadline)
+	}
+	abtTeam, noABT := caseABTTeam(parent, resolveAccountCRETeam, cv, "create case")
+	pubCtx, pubCancel := context.WithTimeout(parent, remaining)
+	defer pubCancel()
 
 	payload, err := json.Marshal(events.CaseCreatedPayload{
 		ReporterName:         reporterName,
@@ -1376,12 +1424,14 @@ func publishCaseCreatedEvent(
 		Description:          description,
 		DescriptionTruncated: descriptionTruncated,
 		Recipients:           recipients,
-	})
+		ABTTeam:              abtTeam,
+		NoABT:                noABT,
+	}.ABTGated())
 	if err != nil {
 		slog.ErrorContext(ctx, "create case: encode case.created payload failed", "caseId", caseID, "error", err)
 		return
 	}
-	if err := publisher.Publish(ctx, events.TypeCaseCreated, caseID, payload); err != nil {
+	if err := publisher.Publish(pubCtx, events.TypeCaseCreated, caseID, payload); err != nil {
 		// Not logging err itself — see publishIncidentCreatedEvent's matching
 		// log line for why (same reasoning: a raw Event Hub client error, and
 		// the full error is already durably recorded in
@@ -1853,7 +1903,7 @@ func (s *snCaseService) resolveAttachmentAuthor(ctx context.Context, caseID, att
 // wrapper around publishStatusChangedEvent — see that function's own doc
 // comment for why.
 func (s *snCaseService) publishStatusChanged(ctx context.Context, caseID, newStatus string, before domain.CaseView) {
-	publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, caseID, newStatus, before)
+	publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountCRETeam, caseID, newStatus, before)
 }
 
 // caseStateDisplayLabel maps domain.CaseState to ServiceNow's own display
@@ -1893,10 +1943,11 @@ var caseStateDisplayLabel = map[domain.CaseState]string{
 // caller has already used it (or the equivalent pre-update value) to
 // confirm the state is actually transitioning, not a caller re-PATCHing
 // the current value.
-func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), caseID, newStatus string, before domain.CaseView) {
+func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), resolveAccountCRETeam accountCRETeamResolver, caseID, newStatus string, before domain.CaseView) {
 	if publisher == nil || newStatus == "" {
 		return
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, publishStatusChangedTimeout)
 	defer cancel()
 
@@ -1920,6 +1971,15 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 	if before.State != nil {
 		previousStatus = caseStateDisplayLabel[*before.State]
 	}
+	// Only for an event that is sent, and as in publishCaseCreatedEvent: the ABT lookup runs on the parent
+	// context with its own timeout, and the publish gets back the time it took.
+	remaining := publishStatusChangedTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = time.Until(deadline)
+	}
+	abtTeam, noABT := caseABTTeam(parent, resolveAccountCRETeam, before, "update case")
+	pubCtx, pubCancel := context.WithTimeout(parent, remaining)
+	defer pubCancel()
 
 	payload, err := json.Marshal(events.StatusChangedPayload{
 		ProjectID:      before.ProjectDetails.ID,
@@ -1930,12 +1990,21 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 		NewStatus:      newStatus,
 		PreviousStatus: previousStatus,
 		Recipients:     recipients,
-	})
+		// For ABT case alert spaces; a status change does not alter these.
+		// eventSeverity leaves out a service request's internal severity.
+		Team:        caseTeamName(before),
+		Severity:    strings.ToUpper(string(derefSeverity(eventSeverity(before)))),
+		CaseType:    strings.ToUpper(derefString(before.Type)),
+		Product:     caseProductName(before),
+		ProjectName: before.ProjectDetails.Name,
+		ABTTeam:     abtTeam,
+		NoABT:       noABT,
+	}.ABTGated())
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.status_changed payload failed", "caseId", caseID, "error", err)
 		return
 	}
-	if err := publisher.Publish(ctx, events.TypeStatusChanged, caseID, payload); err != nil {
+	if err := publisher.Publish(pubCtx, events.TypeStatusChanged, caseID, payload); err != nil {
 		// Not logging err itself — see publishCaseCreatedEvent's matching
 		// log line for why.
 		slog.ErrorContext(ctx, "update case: publish case.status_changed failed", "caseId", caseID)
@@ -1973,7 +2042,7 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 // wrapper around publishSeverityChangedEvent — see that function's own doc
 // comment for why.
 func (s *snCaseService) publishSeverityChanged(ctx context.Context, caseID, oldSeverity, newSeverity string, before domain.CaseView) {
-	publishSeverityChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, caseID, oldSeverity, newSeverity, before)
+	publishSeverityChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, s.AccountCRETeam, caseID, oldSeverity, newSeverity, before)
 }
 
 // publishSeverityChangedEvent is publishSeverityChanged's actual body,
@@ -1983,10 +2052,11 @@ func (s *snCaseService) publishSeverityChanged(ctx context.Context, caseID, oldS
 // plain severity strings (either case; upper-cased here) — the caller has
 // already confirmed they actually differ, not a caller re-PATCHing the
 // case's current severity.
-func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), resolveAccountSRETeam accountSRETeamResolver, caseID, oldSeverity, newSeverity string, before domain.CaseView) {
+func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), resolveAccountSRETeam accountSRETeamResolver, resolveAccountCRETeam accountCRETeamResolver, caseID, oldSeverity, newSeverity string, before domain.CaseView) {
 	if publisher == nil || newSeverity == "" {
 		return
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, publishSeverityChangedTimeout)
 	defer cancel()
 
@@ -2000,12 +2070,21 @@ func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherSe
 	// before.ProjectDetails is nilable on the Postgres data source (this
 	// function serves both, called directly from caseService.UpdateCase
 	// too) — see publishCaseAssigned's own comment.
-	projectID := ""
+	projectID, projectName := "", ""
 	if before.ProjectDetails != nil {
-		projectID = before.ProjectDetails.ID
+		projectID, projectName = before.ProjectDetails.ID, before.ProjectDetails.Name
 	}
 
 	sreTeamID, sreTeamName := caseSRETeam(ctx, resolveAccountSRETeam, before, "update case")
+	// Only for an event that is sent, and as in publishCaseCreatedEvent: the ABT lookup runs on the parent
+	// context with its own timeout, and the publish gets back the time it took.
+	remaining := publishSeverityChangedTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = time.Until(deadline)
+	}
+	abtTeam, noABT := caseABTTeam(parent, resolveAccountCRETeam, before, "update case")
+	pubCtx, pubCancel := context.WithTimeout(parent, remaining)
+	defer pubCancel()
 	payload, err := json.Marshal(events.SeverityChangedPayload{
 		ProjectID:   projectID,
 		CaseID:      caseID,
@@ -2019,12 +2098,16 @@ func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherSe
 		SRETeamID:   sreTeamID,
 		SRETeamName: sreTeamName,
 		Recipients:  recipients,
-	})
+		ProjectName: projectName,
+		CaseType:    strings.ToUpper(derefString(before.Type)),
+		ABTTeam:     abtTeam,
+		NoABT:       noABT,
+	}.ABTGated())
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.severity_changed payload failed", "caseId", caseID, "error", err)
 		return
 	}
-	if err := publisher.Publish(ctx, events.TypeSeverityChanged, caseID, payload); err != nil {
+	if err := publisher.Publish(pubCtx, events.TypeSeverityChanged, caseID, payload); err != nil {
 		// Not logging err itself — see publishCaseCreatedEvent's matching
 		// log line for why.
 		slog.ErrorContext(ctx, "update case: publish case.severity_changed failed", "caseId", caseID)
@@ -2216,6 +2299,15 @@ func (s *snCaseService) AccountSRETeam(ctx context.Context, projectID string) (s
 		return "", "", nil
 	}
 	return s.pgFallback.AccountSRETeam(ctx, projectID)
+}
+
+// AccountCRETeam implements CaseService; account is Postgres-only, so it delegates to pgFallback. With none it cannot
+// tell, so known is false.
+func (s *snCaseService) AccountCRETeam(ctx context.Context, projectID string) (string, bool, error) {
+	if s.pgFallback == nil {
+		return "", false, nil
+	}
+	return s.pgFallback.AccountCRETeam(ctx, projectID)
 }
 
 // GetCaseEtaSharedOn implements CaseService. eta_shared_on is a
