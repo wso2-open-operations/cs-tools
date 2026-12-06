@@ -299,22 +299,27 @@ from SCIM) while doing nothing anyone could observe. `CreateUser`'s own `grantRo
 identical guard at the same time, for the same reason — it had none before either, despite sharing
 the exact same `GrantableRole`/SCIM mechanism.
 
-## Revoking a portal role (`DELETE /users/{id}/roles/{key}`)
+## Granting and revoking portal roles together (`PATCH /users/{id}/roles`)
 
-The counterpart of the grant above, so a role no longer has to be removed by hand in the identity
-provider. `UsersHandler.RevokeUserRole` is admin-only (`PermAdmin`), resolves the target's email via
-`entity.GetUser(id)` and refuses a non-`@wso2.com` target with a 400, exactly as `GrantUserRoles`
-does. It calls `scim.Client.RemoveRoleMembers`, which POSTs the SCIM service's
-`/organizations/internal/roles/{id}/users/remove` (a `/remove` sub-path rather than DELETE with a
-body: some proxies drop a DELETE body and the email must not go in the URL). Gateway scopes are per
-resource, so the remove resource needs its own scope on `SCIM_SCOPES`, separate from the add one.
+`POST /users/{id}/roles` above can only grant. The portal's role checkboxes need to grant and revoke in
+one save, so `UsersHandler.PatchUserRoles` takes the *changes* — `{"add": [...], "remove": [...]}`,
+portal role keys — not the full set: a role the user holds that is named in neither list is left alone.
+Same `PermAdmin` gate, same `entity.GetUser(id)` email resolution and same `@wso2.com` refusal as the
+grant. `POST` stays for existing callers. Revoking goes through `scim.Client.RemoveRoleMembers`, which
+POSTs the SCIM service's `/organizations/internal/roles/{id}/users/remove`; gateway scopes are per
+resource, so that resource needs its own scope on `SCIM_SCOPES`, separate from the add one.
 
-- **One role per call, no partial result.** The verb carries the action and the key is in the path, so
-  the answer is `204` or `502` — there is no `granted`/`failed` split like the grant's.
-- **Every real role behind the key is cleared.** `RoleIDsForKey`, not the grant's `RoleIDForKey`: the
-  read side (`csmPlatformRoles`) reports a key as held when the user holds *any* of its real roles, so
-  removing only the first would leave the key showing. All are attempted even if one fails, and any
-  failure is a 502 (a retry is safe). The upstream error is logged, never returned.
+- **Contradictions and bad keys fail before anything changes.** An unknown key in either list, a key in
+  both lists, or both lists empty is a 400, decided before the target is even looked up.
+- **Adding targets one real role, removing clears all of them.** `RoleIDForKey` for add (as the grant
+  does), `RoleIDsForKey` for remove: the read side (`csmPlatformRoles`) reports a key as held when the
+  user holds *any* of its real roles, so removing only the first would leave the key showing.
+- **Same status contract as the grant.** Every change is attempted even if one fails; `200` all made,
+  `502` none, `207` a mix. The body is `{added, removed, failed}`, where `failed` holds the keys whose
+  change was not made from either list (a key can't be in both, so which change failed is clear).
+- **A failed SCIM call logs only its status** (`scimFailureCause`). `apierror.Error`'s text carries up to
+  256 bytes of the upstream response body, which can echo the user's email; the 403/404 body on a
+  role call is the likely place for it. Don't log `err` raw on a SCIM call.
 - **Group-held roles are untouched.** A portal role granted through `ASGARDEO_ROLE_GROUP_NAMES` lives in
   the group membership, which this does not change.
 

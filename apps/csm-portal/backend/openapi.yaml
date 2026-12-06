@@ -2251,18 +2251,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
-  /users/{id}/roles/{key}:
-    delete:
-      summary: Revoke a portal permission role from an existing user.
+    patch:
+      summary: Grant and revoke portal permission roles on an existing user in one call.
       description: >
-        Admin-only. The counterpart of POST /users/{id}/roles — removes the user
-        from the role named by the key (see GET /roles/grantable for the keys this
-        deployment knows) via SCIM. A key backed by several real roles is revoked
-        from all of them, since the user is reported as holding the key while they
-        hold any one. A role held through an identity-provider group is not
-        removed by this. Only a wso2.com account has portal roles, so any other
-        target is a 400.
-      operationId: revokeUserRole
+        Admin-only. Sends the changes only — keys to add and keys to remove — so a
+        role the user holds that is named in neither is left alone. Keys are the
+        ones GET /roles/grantable reports. A key backed by several real roles is
+        removed from all of them, since the user is reported as holding the key
+        while they hold any one. A role held through an identity-provider group is
+        not removed by this. Every change is attempted even if an earlier one
+        fails; the response says which were made. Only a wso2.com account has
+        portal roles, so any other target is a 400.
+      operationId: patchUserRoles
       parameters:
         - name: id
           in: path
@@ -2270,17 +2270,29 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: key
-          in: path
-          required: true
-          description: Portal role key, as listed by GET /roles/grantable.
-          schema:
-            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchUserRolesPayload'
       responses:
-        "204":
-          description: The role was revoked.
+        "200":
+          description: Every requested change was made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchUserRolesResponse'
+        "207":
+          description: Some, but not all, requested changes were made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "400":
-          description: Bad request (malformed id, unknown role key, or a target that is not a wso2.com account).
+          description: >-
+            Bad request (malformed id, nothing to change, an unknown role key, a key in both
+            lists, or a target that is not a wso2.com account).
           content:
             application/json:
               schema:
@@ -2304,11 +2316,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "502":
-          description: The role could not be revoked (a SCIM failure). Retrying is safe.
+          description: None of the requested changes could be made (a SCIM failure). Retrying is safe.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorPayload'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "500":
           description: Internal server error.
           content:
@@ -25423,6 +25435,43 @@ components:
             Portal role keys that were requested but could not be granted (a
             SCIM failure). Omitted entirely when every requested role was
             granted.
+
+    PatchUserRolesPayload:
+      type: object
+      description: At least one of add or remove must name a role, and no key may be in both.
+      properties:
+        add:
+          type: array
+          items:
+            type: string
+          description: Portal role keys to grant.
+        remove:
+          type: array
+          items:
+            type: string
+          description: Portal role keys to revoke.
+
+    PatchUserRolesResponse:
+      type: object
+      required: [added, removed]
+      properties:
+        added:
+          type: array
+          items:
+            type: string
+          description: Portal role keys that were granted.
+        removed:
+          type: array
+          items:
+            type: string
+          description: Portal role keys that were revoked.
+        failed:
+          type: array
+          items:
+            type: string
+          description: >-
+            Portal role keys whose change was not made, from either list. Omitted
+            entirely when every requested change was made.
 
     CreateUserPayload:
       type: object

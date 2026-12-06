@@ -70,7 +70,7 @@ type scimClient interface {
 	// new platform user exists.
 	AddRoleMembers(ctx context.Context, roleID string, emails []string) error
 	// RemoveRoleMembers revokes a role from one or more users by email -- used
-	// by RevokeUserRole.
+	// by PatchUserRoles.
 	RemoveRoleMembers(ctx context.Context, roleID string, emails []string) error
 }
 
@@ -1047,29 +1047,45 @@ func (h *UsersHandler) GrantUserRoles(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// RevokeUserRole handles DELETE /users/{id}/roles/{key}: revokes one portal
-// permission role (a GrantableRole.Key, the vocabulary GET /roles/grantable
-// reports) from an existing platform user via SCIM -- the counterpart of
-// GrantUserRoles, behind the same PermAdmin gate and the same @wso2.com
-// restriction on the target (a portal role only ever exists for a wso2.com
-// account, so there is nothing to revoke on any other).
+// patchUserRolesRequest is the PATCH /users/{id}/roles request shape: the
+// changes to make to a user's portal roles, as portal role keys (the
+// vocabulary GET /roles/grantable reports). It is a delta, not the full set,
+// so a role the user holds that is named in neither list is left alone, and
+// the portal's role checkboxes can send just what was ticked and unticked.
+type patchUserRolesRequest struct {
+	Add    []string `json:"add"`
+	Remove []string `json:"remove"`
+}
+
+// patchUserRolesResponse reports which of the requested changes were made.
+// Failed lists the keys whose change was not made, from either list -- a key
+// can't be in both requests, so the caller can tell which change failed.
+// Failed is omitted entirely on full success.
+type patchUserRolesResponse struct {
+	Added   []string `json:"added"`
+	Removed []string `json:"removed"`
+	Failed  []string `json:"failed,omitempty"`
+}
+
+// PatchUserRoles handles PATCH /users/{id}/roles: grants and revokes portal
+// permission roles on an existing user in one call, via SCIM. Admin-only
+// (PermAdmin), the same gate as POST /users/{id}/roles, and refused with a 400
+// for a target that is not a @wso2.com account for the same reason.
 //
-// One role per call, with the HTTP verb carrying the action, instead of
-// GrantUserRoles' list-in-a-body: a DELETE body is dropped by some proxies,
-// and a single role has no partial result to report -- it either took
-// (204) or it didn't (502).
+// A role key can map to several real roles (RoleIDsForKey). Adding targets the
+// first, as POST /users/{id}/roles does; removing clears every one, because
+// the read side (csmPlatformRoles) reports a key as held while the user holds
+// any of them, so leaving one would keep the key showing. A role held through
+// an identity-provider group (ASGARDEO_ROLE_GROUP_NAMES) is not removed by
+// this: the membership lives in the group.
 //
-// A portal role key can map to several real roles (RoleIDsForKey: the read
-// side, csmPlatformRoles, reports a key as held when the user holds ANY of
-// them), whereas a grant only ever targets the first. A revoke therefore
-// removes the user from every real role configured for the key; leaving one
-// would keep the key showing as held. Every one is attempted even if an
-// earlier one fails, and any failure is a 502 -- a retry is safe.
+// Like POST /users/{id}/roles, every requested change is attempted even if an
+// earlier one fails, and the answer says exactly which were made: 200 if all,
+// 502 if none, 207 for a mix. A retry is safe.
 //
-// A role the user holds through an identity-provider group
-// (ASGARDEO_ROLE_GROUP_NAMES) is not removed by this: the membership lives in
-// the group, not on the role.
-func (h *UsersHandler) RevokeUserRole(w http.ResponseWriter, r *http.Request) {
+// Only a status code is logged for a failed SCIM call, never the error: its
+// text can carry the upstream response body, which may echo the user's email.
+func (h *UsersHandler) PatchUserRoles(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
@@ -1082,44 +1098,126 @@ func (h *UsersHandler) RevokeUserRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolved before the target is looked up, so an unknown key fails fast
-	// with a 400 (the same order GrantUserRoles uses).
-	key := r.PathValue("key")
-	roleIDs := RoleIDsForKey(h.grantableRoles, key)
-	if len(roleIDs) == 0 {
-		writeError(w, http.StatusBadRequest, "invalid role: "+key)
+	body, ok := readJSONBody(w, r)
+	if !ok {
 		return
+	}
+	var req patchUserRolesRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	add, remove := dedupe(req.Add), dedupe(req.Remove)
+	if len(add) == 0 && len(remove) == 0 {
+		writeError(w, http.StatusBadRequest, "add or remove must name at least one role")
+		return
+	}
+
+	// Resolved up front, before the target is looked up, so a bad key fails
+	// fast with a 400 and nothing is changed.
+	addIDs := make(map[string]string, len(add))
+	for _, key := range add {
+		roleID, ok := RoleIDForKey(h.grantableRoles, key)
+		if !ok {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("add contains invalid value: %s", key))
+			return
+		}
+		addIDs[key] = roleID
+	}
+	removeIDs := make(map[string][]string, len(remove))
+	for _, key := range remove {
+		roleIDs := RoleIDsForKey(h.grantableRoles, key)
+		if len(roleIDs) == 0 {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("remove contains invalid value: %s", key))
+			return
+		}
+		if slices.Contains(add, key) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("a role cannot be both added and removed: %s", key))
+			return
+		}
+		removeIDs[key] = roleIDs
 	}
 
 	target, err := h.entity.GetUser(r.Context(), id)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "RevokeUserRole: entity GetUser failed", "userID", user.UserID, "targetID", id, "err", err)
+		slog.ErrorContext(r.Context(), "PatchUserRoles: entity GetUser failed", "userID", user.UserID, "targetID", id, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to look up the user.")
 		return
 	}
 	var targetUser entityUserMeResponse
 	if err := json.Unmarshal(target, &targetUser); err != nil || targetUser.Email == "" {
-		slog.ErrorContext(r.Context(), "RevokeUserRole: parse target user failed", "userID", user.UserID, "targetID", id, "err", err)
+		slog.ErrorContext(r.Context(), "PatchUserRoles: parse target user failed", "userID", user.UserID, "targetID", id, "err", err)
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return
 	}
 	if !isWso2Email(targetUser.Email) {
-		writeError(w, http.StatusBadRequest, "portal roles can only be revoked from a "+wso2EmailDomain+" account")
+		writeError(w, http.StatusBadRequest, "portal roles can only be changed for a "+wso2EmailDomain+" account")
 		return
 	}
 
-	failed := false
-	for _, roleID := range roleIDs {
-		if err := h.scim.RemoveRoleMembers(r.Context(), roleID, []string{targetUser.Email}); err != nil {
-			slog.ErrorContext(r.Context(), "RevokeUserRole: scim RemoveRoleMembers failed", "userID", user.UserID, "targetID", id, "role", key, "err", err)
-			failed = true
+	// Non-nil, so json.Marshal writes [] and not null for the required arrays;
+	// failed stays nil so omitempty drops it on full success.
+	added := []string{}
+	removed := []string{}
+	var failed []string
+	for _, key := range add {
+		if err := h.scim.AddRoleMembers(r.Context(), addIDs[key], []string{targetUser.Email}); err != nil {
+			slog.ErrorContext(r.Context(), "PatchUserRoles: scim AddRoleMembers failed", "userID", user.UserID, "targetID", id, "role", key, "cause", scimFailureCause(err))
+			failed = append(failed, key)
+			continue
 		}
+		added = append(added, key)
 	}
-	if failed {
-		writeError(w, http.StatusBadGateway, "Failed to revoke the role.")
-		return
+	for _, key := range remove {
+		ok := true
+		for _, roleID := range removeIDs[key] {
+			if err := h.scim.RemoveRoleMembers(r.Context(), roleID, []string{targetUser.Email}); err != nil {
+				slog.ErrorContext(r.Context(), "PatchUserRoles: scim RemoveRoleMembers failed", "userID", user.UserID, "targetID", id, "role", key, "cause", scimFailureCause(err))
+				ok = false
+			}
+		}
+		if !ok {
+			failed = append(failed, key)
+			continue
+		}
+		removed = append(removed, key)
 	}
-	w.WriteHeader(http.StatusNoContent)
+
+	resp := patchUserRolesResponse{Added: added, Removed: removed, Failed: failed}
+	switch {
+	case len(failed) == 0:
+		writeJSONValue(w, http.StatusOK, resp)
+	case len(added)+len(removed) == 0:
+		writeJSONValue(w, http.StatusBadGateway, resp)
+	default:
+		writeJSONValue(w, http.StatusMultiStatus, resp)
+	}
+}
+
+// dedupe returns keys without repeats, keeping first-seen order, so a role
+// named twice is changed once.
+func dedupe(keys []string) []string {
+	seen := make(map[string]struct{}, len(keys))
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, key)
+	}
+	return out
+}
+
+// scimFailureCause is what may be logged about a failed SCIM call: the
+// upstream status for an HTTP error, whose text carries the response body, and
+// otherwise just the error class.
+func scimFailureCause(err error) string {
+	var apiErr *apierror.Error
+	if errors.As(err, &apiErr) {
+		return fmt.Sprintf("upstream status %d", apiErr.StatusCode)
+	}
+	return "request failed"
 }
 
 // timeCardApproversResponse is the GET /users/time-card-approvers response shape.
