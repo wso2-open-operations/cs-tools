@@ -19815,6 +19815,311 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
 
 
+  /team-schedule/abt-alerts/rules:
+    get:
+      summary: List the ABT case alert spaces.
+      operationId: listTeamScheduleABTAlertRules
+      description: >-
+        The ABT case alert spaces and the CRE ABTs a space may be for. Whoever
+        may manage the spaces (a CRE rota admin, the CRE or CS head, an admin,
+        the Team lead of any CRE ABT or of the Americas team, or the America
+        lead) sees and manages every space. A webhook URL is never returned,
+        only its hint.
+      responses:
+        "200":
+          description: >-
+            rules (each with canEdit), abtTeams and canManageEveryAbt; canView is
+            false, with empty lists, for a caller who may not manage the spaces.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertRulesResponse'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden, with entity-service's reason."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "entity-service has no such route yet (the portal deployed first); the webapp hides the section."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "entity-service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    post:
+      summary: Add an ABT case alert space.
+      operationId: createTeamScheduleABTAlertRule
+      description: "options (at least one) and webhookUrl are required, and a scope: teamKey (empty for every ABT) or noAbt true (cases with no ABT). noAbt true with a non-empty teamKey is refused with 400."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ABTAlertRuleSaveRequest'
+                - type: object
+                  description: 'A create also needs its scope: teamKey (an ABT, or "" for every ABT) or noAbt true.'
+                  required: [options, webhookUrl]
+                  anyOf:
+                    - required: [teamKey]
+                    - required: [noAbt]
+                      properties:
+                        noAbt: { enum: [true] }
+      responses:
+        "201":
+          description: The space as saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertRule'
+        "400":
+          description: "Bad request, or entity-service's reason (e.g. not an ABT, not a Google Chat webhook)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden, with entity-service's reason."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: "The body is over the size limit."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "entity-service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/abt-alerts/rules/{ruleId}:
+    patch:
+      summary: Change an ABT case alert space.
+      operationId: updateTeamScheduleABTAlertRule
+      description: "Absent fields keep their value; an absent or empty webhookUrl keeps the saved URL. noAbt true moves the space to no ABT; a teamKey moves it to that scope. noAbt true with a non-empty teamKey, or noAbt false with no teamKey, is refused with 400. With expectedUpdatedOn (the space's updatedOn as the editor opened it), a space saved by anyone since is refused with 409 and nothing is written; without it the change is merged into the space as it is."
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ABTAlertRuleSaveRequest'
+      responses:
+        "200":
+          description: The space as saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertRule'
+        "400":
+          description: "Bad request, or entity-service's reason."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden, with entity-service's reason."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "No such space."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: "expectedUpdatedOn is not the space's updatedOn: someone else saved the space after the editor opened it. Nothing is written; reopen it and make the change again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: "The body is over the size limit."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "entity-service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: Delete an ABT case alert space.
+      operationId: deleteTeamScheduleABTAlertRule
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden, with entity-service's reason."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "No such space."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "entity-service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/abt-alerts/rules/{ruleId}/test:
+    post:
+      summary: Send a test card to an ABT case alert space.
+      operationId: testTeamScheduleABTAlertRule
+      description: "Posts the card now and answers delivered or failed. One test per space every two minutes."
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The test's outcome: lastTestStatus and lastTestAt."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertTestCardResponse'
+        "400":
+          description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden, with entity-service's reason."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "No such space."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: >-
+            Three cases, each with entity-service's reason. The space has no webhook URL saved: nothing is
+            posted. Its URL changed between reading it and claiming the test: nothing is posted and no
+            two-minute wait starts, so the test can be sent again at once. Its URL changed, or another
+            test was sent, while this card was sending: the card may have reached the old URL, no result
+            is saved, and the two-minute wait applies.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: "A test card was sent less than two minutes ago."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "entity-service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /team-schedule/paging-chain:
     get:
       summary: Who is on each tier of the Case Paging chain, and what the caller may change.
@@ -26197,6 +26502,136 @@ components:
           type: integer
         limit:
           type: integer
+    ABTAlertTeam:
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string }
+        name: { type: string }
+    ABTAlertOption:
+      type: object
+      required: [kind, severities, slaLevels]
+      description: >-
+        One alert a space takes, as saved. severities apply to case_* kinds
+        only (empty is every severity); slaLevels to *_sla kinds only, one to
+        three of them, ascending.
+      properties:
+        kind:
+          type: string
+          enum: [case_new, case_wow, case_severity_changed, case_sla,
+            security_report_new, security_report_wow, security_report_sla, escalation]
+        severities:
+          type: array
+          maxItems: 5
+          items: { type: string, enum: [S0, S1, S2, S3, S4] }
+        slaLevels:
+          type: array
+          maxItems: 3
+          description: "SLA checkpoints in percent of the clock, ascending."
+          items: { type: integer, minimum: 10, maximum: 100, multipleOf: 5 }
+    ABTAlertOptionInput:
+      type: object
+      required: [kind]
+      description: >-
+        An ABTAlertOption in a request; an absent list is empty. severities
+        apply to case_* kinds only (none means every severity); slaLevels to
+        *_sla kinds, which need one to three. For any other kind slaLevels is
+        optional and empty. Duplicates in either list are dropped (severities
+        saved S0 to S4, slaLevels ascending).
+      anyOf:
+        - properties:
+            kind:
+              enum: [case_new, case_wow, case_severity_changed]
+            slaLevels: { maxItems: 0 }
+        - properties:
+            kind:
+              enum: [security_report_new, security_report_wow, escalation]
+            severities: { maxItems: 0 }
+            slaLevels: { maxItems: 0 }
+        - required: [slaLevels]
+          properties:
+            kind:
+              enum: [case_sla]
+            slaLevels: { minItems: 1, maxItems: 3 }
+        - required: [slaLevels]
+          properties:
+            kind:
+              enum: [security_report_sla]
+            severities: { maxItems: 0 }
+            slaLevels: { minItems: 1, maxItems: 3 }
+      properties:
+        kind:
+          type: string
+          enum: [case_new, case_wow, case_severity_changed, case_sla,
+            security_report_new, security_report_wow, security_report_sla, escalation]
+        severities:
+          type: array
+          maxItems: 5
+          items: { type: string, enum: [S0, S1, S2, S3, S4] }
+        slaLevels:
+          type: array
+          maxItems: 3
+          description: "SLA checkpoints in percent of the clock, ascending."
+          items: { type: integer, minimum: 10, maximum: 100, multipleOf: 5 }
+    ABTAlertRuleSaveRequest:
+      type: object
+      description: "The fields a create or change may carry; any other field is dropped before the body is forwarded."
+      properties:
+        teamKey: { type: string, maxLength: 64, description: "A CRE ABT key (may hold spaces); empty for every ABT." }
+        noAbt: { type: boolean, description: "True for a space that gets the cases with no ABT team; it has no teamKey. Every-ABT spaces do not get those cases." }
+        options:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/ABTAlertOptionInput' }
+        webhookUrl: { type: string, maxLength: 2048, writeOnly: true, description: "Write-only; never returned." }
+        expectedUpdatedOn:
+          type: string
+          format: date-time
+          description: "PATCH only (dropped on create, whatever its value). The space's updatedOn as the editor opened it, sent back unchanged (RFC 3339; on PATCH anything else is a 400). If the space was saved since, the change is refused with 409."
+    ABTAlertRule:
+      type: object
+      required: [id, team, noAbt, options, hasWebhook, updatedBy, updatedOn, canEdit]
+      properties:
+        id: { type: string, format: uuid }
+        team:
+          type: object
+          nullable: true
+          description: "The CRE ABT whose cases the space gets (as ABTAlertTeam); null for every ABT and for no ABT."
+          required: [key, name]
+          properties:
+            key: { type: string }
+            name: { type: string }
+        noAbt: { type: boolean, description: "True when the space gets the cases with no ABT team (team is then null)." }
+        options:
+          type: array
+          items: { $ref: '#/components/schemas/ABTAlertOption' }
+        hasWebhook: { type: boolean }
+        webhookHint: { type: string }
+        webhookSetAt: { type: string, format: date-time }
+        webhookSetBy: { type: string }
+        lastTestAt: { type: string, format: date-time }
+        lastTestStatus: { type: string, enum: [delivered, failed] }
+        updatedBy: { type: string }
+        updatedOn: { type: string, format: date-time }
+        canEdit: { type: boolean, description: "Whether the caller may change, remove or test the space. Always true today." }
+    ABTAlertRulesResponse:
+      type: object
+      required: [canView, rules, abtTeams, canManageEveryAbt]
+      properties:
+        canView: { type: boolean, description: "False, with empty lists, for a caller who may not manage the spaces." }
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/ABTAlertRule' }
+        abtTeams:
+          type: array
+          items: { $ref: '#/components/schemas/ABTAlertTeam' }
+        canManageEveryAbt: { type: boolean, description: "Whether the caller may add or change a space for every ABT. Always true today." }
+    ABTAlertTestCardResponse:
+      type: object
+      required: [lastTestStatus, lastTestAt]
+      properties:
+        lastTestStatus: { type: string, enum: [delivered, failed] }
+        lastTestAt: { type: string, format: date-time }
     ErrorPayload:
       type: object
       description: >-

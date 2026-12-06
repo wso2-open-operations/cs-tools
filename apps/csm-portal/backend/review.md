@@ -79,6 +79,11 @@ failure class turns up during review that isn't on this list, add it here in the
       service — not just a hand-written fake — before trusting that it actually narrows results.
       A fake proves the Go code calls the client correctly; it never proves the filter works.
 
+- [ ] A field a route ignores (`expectedUpdatedOn` on an ABT space create) is dropped before the body is validated, or a
+      garbled value 400s a request that would never use it.
+- [ ] A shape check does not borrow another route's pattern for a value with a wider source: `rotaTeamKeyRe` refused
+      ABT team keys with spaces (0152 derives `team.key` from the lower-cased name), which entity-service accepts.
+
 ## Config / vocabulary
 
 - [ ] `CSM_TEAM_REGISTRY` / `CSM_USER_ROLES` stay flat single-line strings — no nested-collection
