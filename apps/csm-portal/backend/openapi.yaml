@@ -25519,6 +25519,12 @@ components:
           type: string
         sfId:
           type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         tier:
@@ -25651,6 +25657,14 @@ components:
         id:
           type: string
           format: uuid
+        sfId:
+          type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         classification:
@@ -26193,6 +26207,12 @@ components:
               $ref: '#/components/schemas/ProjectAccountRef'
             sfId:
               type: string
+            salesforceUrl:
+              type: string
+              format: uri
+              description: >
+                Link to this record in Salesforce, built from sfId and the deployment's
+                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
             name:
               type: string
             key:

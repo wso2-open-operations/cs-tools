@@ -52,6 +52,7 @@ import {
   startDateLabel,
 } from "@features/csm-projects/utils/projectLifecycle";
 import { canRaiseServiceRequests } from "@features/csm-projects/utils/subscriptionType";
+import SalesforceIdLink from "@components/SalesforceIdLink";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useQueryParamTabs } from "@hooks/useSectionTabs";
 
@@ -437,7 +438,7 @@ export default function CsmProjectDetailPage(): JSX.Element {
               )}
             </ProjectMetaCell>
             <ProjectMetaCell label="Salesforce ID">
-              <Mono>{p.sfId || "—"}</Mono>
+              <SalesforceIdLink sfId={p.sfId} salesforceUrl={p.salesforceUrl} mono />
             </ProjectMetaCell>
             <ProjectMetaCell label="Updated on">
               <Typography variant="body2">{formatDate(p.updatedOn)}</Typography>

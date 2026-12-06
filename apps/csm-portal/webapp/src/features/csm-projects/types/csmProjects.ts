@@ -129,6 +129,8 @@ export interface ProjectDetails {
   id: string;
   account: ProjectAccountRef;
   sfId: string;
+  /** Link to the project's Salesforce record; absent when not configured. */
+  salesforceUrl?: string | null;
   name: string;
   key: string;
   subscriptionType: SubscriptionType;
