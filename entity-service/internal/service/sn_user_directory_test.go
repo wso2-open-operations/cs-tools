@@ -321,6 +321,23 @@ func TestSNUserService_SearchUsers_RejectsMalformedFilterIDs(t *testing.T) {
 	}
 }
 
+func TestSNUserService_SearchUsers_RejectsUserTypes(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/users/search", func(_ http.ResponseWriter, _ *http.Request) {
+		t.Error("upstream search called; it cannot filter by user type")
+	})
+	svc := NewServiceNowUserService(newTestSNClient(t, mux))
+
+	_, err := svc.SearchUsers(contextWithUserIDToken("token"), domain.SearchUsersRequest{
+		Pagination: domain.Pagination{Limit: 20},
+		Filters:    domain.SearchUsersFilters{UserTypes: []domain.UserType{domain.UserTypeInternal}},
+	})
+	var verr *apierror.ValidationError
+	if !asValidationError(err, &verr) {
+		t.Fatalf("err = %v, want a ValidationError", err)
+	}
+}
+
 // GetUser must not report a malformed id as a missing one: "id is required" sends the caller
 // looking for a parameter they did supply.
 func TestSNUserService_GetUser_DistinguishesEmptyFromMalformedID(t *testing.T) {
