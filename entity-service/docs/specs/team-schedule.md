@@ -884,6 +884,10 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **Catalogue says who is active (no migration).** Each catalogue `members` and
+  `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts
+  as active). Nobody is dropped, so the roster still shows somebody who left;
+  csm-scheduled-tasks leaves inactive leads off the rota-not-complete emails.
 - **0313 SME team members.** `sme_git_issue_member` (team, user, unique
   together, audited), with every existing lead added as a member. Additive and
   re-runnable.

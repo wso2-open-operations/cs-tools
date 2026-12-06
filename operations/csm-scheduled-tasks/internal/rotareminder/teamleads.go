@@ -110,24 +110,34 @@ func teamsNotMarked(ctx context.Context, rota RotaReader, cfg Config, cat teamsc
 // teamLeads is the addresses of a team's leads: its members whose role is
 // lead, then its heads (the America Team lead above the Americas team), as
 // the holiday notices address them.
-// An address that is not one plain email address (a name around it, a second
+// A lead or head marked inactive (who has left) is left out. An address that
+// is not one plain email address (a name around it, a second
 // address, a line break) is left out: it comes from an upstream record and
 // goes into a header.
 func teamLeads(t teamschedule.Team) []string {
 	var out []string
 	for _, m := range t.Members {
-		if m.Role == "lead" || m.Role == "americas_team_lead" {
+		if (m.Role == "lead" || m.Role == "americas_team_lead") && active(m) {
 			if addr := strings.TrimSpace(m.Email); ValidInviteAddress(addr) {
 				out = append(out, addr)
 			}
 		}
 	}
 	for _, h := range t.Heads {
+		if !active(h) {
+			continue
+		}
 		if addr := strings.TrimSpace(h.Email); ValidInviteAddress(addr) {
 			out = append(out, addr)
 		}
 	}
 	return out
+}
+
+// active reports whether a member may be written to: not marked as having
+// left. An entity-service that does not say counts as active.
+func active(m teamschedule.TeamMember) bool {
+	return m.IsActive == nil || *m.IsActive
 }
 
 // teamsCell is a gap's "Teams not marked" cell: "-" when no team is known.

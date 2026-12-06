@@ -181,6 +181,10 @@ type ScheduleTeam struct {
 type ScheduleTeamMember struct {
 	ScheduleEngineer
 	Role string `json:"role"`
+	// IsActive is false for somebody who has left ("user".is_active false;
+	// no recorded state counts as active). They stay listed, so the roster
+	// still shows them; a reader that writes to a team's leads leaves them out.
+	IsActive bool `json:"isActive"`
 }
 
 // ScheduleEngineer is who is working, flattened onto the assignment so a day

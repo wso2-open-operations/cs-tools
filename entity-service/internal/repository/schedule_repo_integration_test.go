@@ -627,6 +627,60 @@ func TestScheduleIntegration_CatalogueListsEachTeamsMembers(t *testing.T) {
 	t.Fatalf("catalogue has no team %s", schedTeamKey)
 }
 
+// The catalogue says whether each member and head is still active, so a
+// reader that writes to the team's leads (the rota reminders) can leave out
+// somebody who has left. Nobody is dropped: the roster still shows them. A
+// user with no recorded state counts as active, as elsewhere.
+func TestScheduleIntegration_CatalogueSaysWhoIsActive(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	// The fixture keeps users across tests, so put their state back.
+	ids := []string{schedLeadID, schedMemberID, schedOtherID}
+	was := make([]*bool, len(ids))
+	for i, id := range ids {
+		if err := pool.QueryRow(ctx, `SELECT is_active FROM "user" WHERE id = $1`, id).Scan(&was[i]); err != nil {
+			t.Fatalf("read is_active: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for i, id := range ids {
+			mustExec(t, pool, `UPDATE "user" SET is_active = $2 WHERE id = $1`, id, was[i])
+		}
+	})
+	mustExec(t, pool, `UPDATE "user" SET is_active = FALSE WHERE id IN ($1, $2)`, schedLeadID, schedOtherID)
+	mustExec(t, pool, `UPDATE "user" SET is_active = NULL WHERE id = $1`, schedMemberID)
+	// Somebody from the other team heads this one, and has left.
+	mustExec(t, pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES (gen_random_uuid(), NOW(), NOW(), 'fixture', 'fixture', $1, $2, 'americas_team_lead')`,
+		schedTeamID, schedOtherID)
+
+	cat, err := repo.Catalogue(ctx)
+	if err != nil {
+		t.Fatalf("Catalogue: %v", err)
+	}
+	for _, team := range cat.Teams {
+		if team.Key != schedTeamKey {
+			continue
+		}
+		active := map[string]bool{}
+		for _, m := range team.Members {
+			active[m.UserID] = m.IsActive
+		}
+		if got, ok := active[schedLeadID]; !ok || got {
+			t.Errorf("inactive lead: listed %v, isActive %v; want listed and false", ok, got)
+		}
+		if got, ok := active[schedMemberID]; !ok || !got {
+			t.Errorf("member with no recorded state: listed %v, isActive %v; want listed and true", ok, got)
+		}
+		if len(team.Heads) != 1 || team.Heads[0].UserID != schedOtherID || team.Heads[0].IsActive {
+			t.Errorf("heads = %+v, want the inactive head with isActive false", team.Heads)
+		}
+		return
+	}
+	t.Fatalf("catalogue has no team %s", schedTeamKey)
+}
+
 // Management is above the rota: a leadership team is no team of the
 // schedule's, and somebody holding a management role is left out of a team's
 // view of its rota -- but still sees their own, read by id.

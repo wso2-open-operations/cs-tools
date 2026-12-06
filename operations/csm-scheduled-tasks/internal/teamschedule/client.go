@@ -156,6 +156,9 @@ type TeamMember struct {
 	Name   string `json:"name"`
 	Email  string `json:"email"`
 	Role   string `json:"role"`
+	// IsActive is false for somebody who has left; nil from an entity-service
+	// that does not say, which counts as active.
+	IsActive *bool `json:"isActive,omitempty"`
 }
 
 // Catalogue is the part of GET /team-schedule/catalogue a reminder needs.

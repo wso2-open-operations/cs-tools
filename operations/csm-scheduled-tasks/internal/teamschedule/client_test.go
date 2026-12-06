@@ -81,7 +81,7 @@ func TestCatalogue_DecodesShiftsAndTeams(t *testing.T) {
 		_, _ = w.Write([]byte(`{"shifts":[{"code":"CRE_MORNING","label":"Morning 6-9am","family":"CRE",
 			"authoringTimeZone":"Asia/Colombo","sortOrder":10}],"teams":[{"key":"vega","name":"Vega","family":"CRE",
 			"members":[{"userId":"u1","name":"Lia","email":"lia@example.com","isLead":true,"role":"lead"},
-			           {"userId":"u2","name":"Eli","email":"eli@example.com","isLead":false,"role":"engineer"}],
+			           {"userId":"u2","name":"Eli","email":"eli@example.com","isLead":false,"role":"engineer","isActive":false}],
 			"heads":[{"userId":"u3","name":"Hal","email":"hal@example.com","isLead":true,"role":"americas_team_lead"}]}],"zones":[]}`))
 	}))
 	defer srv.Close()
@@ -100,5 +100,10 @@ func TestCatalogue_DecodesShiftsAndTeams(t *testing.T) {
 	if len(team.Members) != 2 || team.Members[0].Email != "lia@example.com" || team.Members[0].Role != "lead" ||
 		team.Members[1].Role != "engineer" || len(team.Heads) != 1 || team.Heads[0].Email != "hal@example.com" {
 		t.Fatalf("team = %+v", team)
+	}
+	// isActive is read when sent, and absent (nil) from an entity-service
+	// that does not send it yet.
+	if team.Members[0].IsActive != nil || team.Members[1].IsActive == nil || *team.Members[1].IsActive {
+		t.Fatalf("isActive = %v, %v; want nil and false", team.Members[0].IsActive, team.Members[1].IsActive)
 	}
 }

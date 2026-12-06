@@ -358,11 +358,12 @@ schedules assume `TZ=UTC` like every other here.
   only when something is short. A team that had somebody on the rotation then and has nobody on it
   that day is named in a "Teams not marked" column, and its leads (catalogue `members` with role
   `lead`, then its `heads`) are Cc'd after the copy lists, each address once, never anybody in To.
+  A lead or head the catalogue marks `isActive: false` (somebody who left) is not copied; an
+  entity-service that does not send the field is read as active, so either can deploy first.
   So the Evening names the ABT teams without their person, a short LK Weekend the ABT teams not on
   that day, a short Americas Weekend the Americas team. A failed read of the weeks before is logged
-  and the email goes as before, with "-" in the column and no lead copied. The catalogue does not
-  leave out inactive users, so a lead who left but is still on the team would be copied. A
-  redirected or test send copies nobody, as before.
+  and the email goes as before, with "-" in the column and no lead copied. A redirected or test
+  send copies nobody, as before.
 - **Only a fully marked weekend is announced.** `ROTA_REMINDER_WEEKEND_REQUIRED` (default
   `CRE_WEEKEND=3,CRE_WEEKEND_NIGHT=1`) is how many people each shift needs on each day; the on-call
   variant does not count. Until that holds, `rota_weekend_notice` emails the family's rota admins

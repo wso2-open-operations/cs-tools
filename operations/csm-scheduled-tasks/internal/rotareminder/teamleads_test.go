@@ -283,3 +283,28 @@ func TestTeamLeads_LeavesOutAddressesThatAreNotPlain(t *testing.T) {
 		t.Fatalf("teamLeads = %v, want %v", got, want)
 	}
 }
+
+// A lead or head who has left stays on the team in the catalogue (the roster
+// still shows them) but is marked inactive, and is not copied. An
+// entity-service that does not say yet is read as active, so either service
+// can be deployed first.
+func TestTeamLeads_LeavesOutLeadsWhoAreNotActive(t *testing.T) {
+	no, yes := false, true
+	team := teamschedule.Team{
+		Key: "alpha",
+		Members: []teamschedule.TeamMember{
+			{Email: "lead.left@example.com", Role: "lead", IsActive: &no},
+			{Email: "lead.here@example.com", Role: "lead", IsActive: &yes},
+			{Email: "lead.unsaid@example.com", Role: "lead"},
+		},
+		Heads: []teamschedule.TeamMember{
+			{Email: "head.left@example.com", IsActive: &no},
+			{Email: "head.here@example.com"},
+		},
+	}
+	got := teamLeads(team)
+	want := []string{"lead.here@example.com", "lead.unsaid@example.com", "head.here@example.com"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("teamLeads = %v, want %v", got, want)
+	}
+}

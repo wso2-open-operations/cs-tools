@@ -31682,26 +31682,39 @@ components:
           type: string
           example: SRE_SAAS
           description: The rota the team's type belongs to; absent for a team on no named rota.
+        members:
+          type: array
+          description: >-
+            Everyone on the team with their team_member role, management left
+            out. Somebody who has left stays listed with isActive false.
+          items: { $ref: '#/components/schemas/ScheduleTeamMember' }
         heads:
           type: array
           description: >-
-            The team's americas_team_lead holders (userId, name, email, isLead,
-            role). They head the team from above and hold no rota, so members
-            leaves them out; absent when the team has none.
-          items:
-            type: object
-            properties:
-              userId: { type: string, format: uuid }
-              name: { type: string }
-              email: { type: string }
-              isLead: { type: boolean }
-              role: { type: string }
+            The team's americas_team_lead holders. They head the team from
+            above and hold no rota, so members leaves them out; absent when the
+            team has none.
+          items: { $ref: '#/components/schemas/ScheduleTeamMember' }
         isAbt:
           type: boolean
           description: >-
             Whether the team is an ABT (its type ends in "abt"): the teams the
             CRE rota and its regular hours are run by, as against Americas,
             Migration and the like.
+    ScheduleTeamMember:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string }
+        isLead: { type: boolean }
+        role: { type: string }
+        isActive:
+          type: boolean
+          description: >-
+            False for somebody who has left ("user".is_active false; no
+            recorded state counts as active). A reader that writes to a team's
+            leads leaves them out.
     CreateScheduleAbsenceKindRequest:
       type: object
       required: [shortCode, label, bucket, colourToken]
