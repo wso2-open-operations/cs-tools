@@ -1101,6 +1101,14 @@ func (c *CustomerEntityClient) StartLogCollection(ctx context.Context, caseID st
 	return err
 }
 
+// PurgeLogCollection calls DELETE /cases/{id}/log-collection on the entity
+// service, which asks the log collection pipeline to delete a closed
+// Component Log Request's logs after its grace period.
+func (c *CustomerEntityClient) PurgeLogCollection(ctx context.Context, caseID string) error {
+	_, err := c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/log-collection", url.PathEscape(caseID)), nil)
+	return err
+}
+
 // SearchTags calls POST /tags/search on the entity service.
 // The request body is forwarded verbatim; the response is returned as raw JSON.
 func (c *CustomerEntityClient) SearchTags(ctx context.Context, body []byte) ([]byte, error) {

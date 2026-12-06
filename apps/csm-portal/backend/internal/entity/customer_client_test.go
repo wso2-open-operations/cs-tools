@@ -157,6 +157,42 @@ func TestStartLogCollectionSendsPostWithBody(t *testing.T) {
 	}
 }
 
+func TestPurgeLogCollectionSendsDelete(t *testing.T) {
+	t.Parallel()
+
+	var gotMethod, gotPath string
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"test-token","token_type":"Bearer","expires_in":3600}`))
+	})
+	mux.HandleFunc("/cases/", func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusAccepted)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := NewCustomerEntityClient(CustomerEntityConfig{
+		BaseURL:      srv.URL,
+		TokenURL:     srv.URL + "/token",
+		ClientID:     "test-client",
+		ClientSecret: "test-secret",
+	})
+
+	if err := client.PurgeLogCollection(context.Background(), "case-1"); err != nil {
+		t.Fatalf("PurgeLogCollection: %v", err)
+	}
+	if gotMethod != http.MethodDelete {
+		t.Errorf("method = %q, want DELETE", gotMethod)
+	}
+	if gotPath != "/cases/case-1/log-collection" {
+		t.Errorf("path = %q, want /cases/case-1/log-collection", gotPath)
+	}
+}
+
 // TestAggregateTimeCardsSendsPostWithBody pins the entity-service call shape
 // for the time card aggregate: a POST to /time-cards/aggregate carrying the
 // caller's body byte-for-byte.
