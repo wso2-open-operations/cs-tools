@@ -561,6 +561,32 @@ func TestUserService_SearchUsers_UserIDsGroupFilters_RejectsMalformedUUID(t *tes
 	}
 }
 
+func TestUserService_SearchUsers_UserTypes(t *testing.T) {
+	var got domain.SearchUsersFilters
+	repo := stubUserRepo{
+		searchUsers: func(_ context.Context, req domain.SearchUsersRequest) ([]domain.User, int, error) {
+			got = req.Filters
+			return nil, 0, nil
+		},
+	}
+	svc := NewUserService(repo, nil, "")
+
+	req := domain.SearchUsersRequest{Filters: domain.SearchUsersFilters{UserTypes: []domain.UserType{domain.UserTypeInternal}}}
+	if _, err := svc.SearchUsers(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.UserTypes) != 1 || got.UserTypes[0] != domain.UserTypeInternal {
+		t.Fatalf("repo saw UserTypes = %v, want [internal]", got.UserTypes)
+	}
+
+	req.Filters.UserTypes = []domain.UserType{domain.UserTypeExternal}
+	_, err := svc.SearchUsers(context.Background(), req)
+	var ve *apierror.ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("err = %v, want ValidationError for a type Postgres users never have", err)
+	}
+}
+
 const userDetailTestID = "11111111-1111-1111-1111-111111111111"
 
 func TestUserService_GetUser(t *testing.T) {

@@ -150,6 +150,13 @@ var userTypeFromEnum = map[string]domain.UserType{
 	"EXTERNAL": domain.UserTypeCustomer,
 }
 
+// userTypeToEnum is userTypeFromEnum reversed, for the userTypes search filter.
+var userTypeToEnum = map[domain.UserType]string{
+	domain.UserTypeSystem:   "SYSTEM",
+	domain.UserTypeInternal: "INTERNAL",
+	domain.UserTypeCustomer: "EXTERNAL",
+}
+
 func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
 	return scanUserExtra(row)
 }
@@ -319,6 +326,16 @@ func (r *userRepo) SearchUsers(ctx context.Context, req domain.SearchUsersReques
 			lowered[i] = strings.ToLower(n)
 		}
 		filterArgs = append(filterArgs, lowered)
+		argIdx++
+	}
+
+	if len(req.Filters.UserTypes) > 0 {
+		labels := make([]string, len(req.Filters.UserTypes))
+		for i, t := range req.Filters.UserTypes {
+			labels[i] = userTypeToEnum[t]
+		}
+		where += fmt.Sprintf(" AND u.user_type::TEXT = ANY($%d::text[])", argIdx)
+		filterArgs = append(filterArgs, labels)
 		argIdx++
 	}
 

@@ -24,6 +24,8 @@ import { joinStaffName, stripStaffNameMarker } from "@utils/staffNameMarker";
  * `customer` or just `external` — see `isInternalUser` in `UserProfilePage`.
  */
 export type UserType = "internal" | "external" | "customer" | "system";
+/** The user types `POST /users/search` can filter by ("external" is never stored). */
+export type SearchableUserType = Exclude<UserType, "external">;
 
 /**
  * Roles as modelled by the ServiceNow data source. `internal`/`agent`/`admin`
@@ -193,6 +195,8 @@ export interface UserSearchFilters {
   teamIds?: string[];
   userNames?: string[];
   emails?: string[];
+  /** Restrict to users of these types. Postgres data source only. */
+  userTypes?: SearchableUserType[];
   /** Backing data source only. */
   active?: boolean | null;
 }
