@@ -164,6 +164,16 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: a Component Log Request starts the log collection pipeline.
+	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
+	if err != nil {
+		slog.Error("invalid log collection configuration", "err", err)
+		os.Exit(1)
+	}
+	if logCollectionEnabled {
+		caseHandler.WithLogCollection(customerEntityClient, logCollectionCfg)
+		slog.Info("Component Log Requests start the log collection pipeline")
+	}
 	// Optional: base URL of the Salesforce org the webapp links account and
 	// project ids to. Unset keeps salesforceUrl out of the responses; a
 	// malformed value refuses to start.
@@ -1153,6 +1163,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		srvErr = err
 	}
+	// Let log collection starts still retrying finish within the shutdown window.
+	caseHandler.WaitForLogCollection(shutdownCtx)
 	if srvErr != nil {
 		slog.Error("graceful shutdown failed", "err", srvErr)
 		os.Exit(1)
