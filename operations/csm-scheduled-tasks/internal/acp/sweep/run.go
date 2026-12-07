@@ -269,6 +269,11 @@ type Options struct {
 	// internal warning for a project found past its end date and its
 	// suspension (see gateOverdueSuspension). nil is DefaultOverdueGraceDays.
 	OverdueGraceDays *int
+	// CustomerEmailMaxOverdueDays is ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS:
+	// a project more than this many days past its end date is suspended
+	// without the customer notice; 0 is no limit. nil is
+	// DefaultCustomerEmailMaxOverdueDays.
+	CustomerEmailMaxOverdueDays *int
 	// ExcludedTypes are the project types a run skips, ACP_EXCLUDED_PROJECT_TYPES
 	// (see ParseExcludedProjectTypes). nil is the default list
 	// (DefaultExcludedProjectTypes); an empty map excludes no type.
@@ -279,7 +284,10 @@ type Options struct {
 func RunWith(ctx context.Context, reader sweepReader, details DetailSource, updater projectUpdater, ntf notifier, now time.Time, projectID string, excludedProjectIDs map[string]bool, opts Options) (Result, error) {
 	limit := opts.Limit
 	var result Result
-	od := &overdueRun{GraceDays: DefaultOverdueGraceDays}
+	od := &overdueRun{GraceDays: DefaultOverdueGraceDays, CustomerEmailMaxOverdueDays: DefaultCustomerEmailMaxOverdueDays}
+	if opts.CustomerEmailMaxOverdueDays != nil {
+		od.CustomerEmailMaxOverdueDays = *opts.CustomerEmailMaxOverdueDays
+	}
 	if opts.OverdueGraceDays != nil {
 		od.GraceDays = *opts.OverdueGraceDays
 	}

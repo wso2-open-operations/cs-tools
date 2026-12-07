@@ -77,7 +77,7 @@ func TestActFunctions_NonOpenTrackDoNothing(t *testing.T) {
 	}
 	updater, ntf := &mockProjectUpdater{}, &mockNotifier{}
 	history := proj.SuspensionProcessState
-	if err := actSubscription(context.Background(), &mockEntityReader{}, updater, ntf, proj, day0, false, &history, now); err != nil {
+	if err := actSubscription(context.Background(), &mockEntityReader{}, updater, ntf, proj, day0, false, &history, now, false, nil); err != nil {
 		t.Fatalf("actSubscription: %v", err)
 	}
 	if err := actInvoice(context.Background(), &mockEntityReader{}, updater, ntf, proj, day0, dueInvoice{}, false, &history, now); err != nil {

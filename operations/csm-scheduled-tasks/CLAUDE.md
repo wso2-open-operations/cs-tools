@@ -657,6 +657,15 @@ both places.
     as before. The date field is what tells an overdue warning from a notice sent on schedule.
   - `ACP_OVERDUE_GRACE_DAYS`: non-negative integer, unset or empty is 7, anything else refuses to start.
     `0` means warn in one run and suspend in the next (a run never warns and suspends together).
+  - **Old projects are not emailed.** A project more than `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS`
+    calendar days past its end date (overdue days = `-DaysRemaining`, the value the decision used; strictly
+    more than the limit) is still suspended, with the internal suspension notice, but gets no customer notice
+    and no no-business-contact nudge (`applyCustomerEmailAgeLimit`). Unset or empty is 30, `0` is no limit,
+    a negative or non-numeric value refuses to start. The overdue warning (internal only) and the grace wait
+    come first as for any project. The notice record gains `actionSendCustomerNotification: "SKIPPED_OLD"`
+    (an optional string field readers ignore; the suspension record carries it over).
+    `Result.ProjectsCustomerEmailSkippedOld` counts these, on the "acp: finished" line; the limit is on the
+    "acp: starting" line. End-date track only.
   - A project the other track already closed gets no warning. A renewal that moves the end date past 90
     days resets the track to `open`, which clears the warning. A dry run records nothing, so it logs the
     warning again every run. The invoice track is not changed: its notices and partner grace rules differ
@@ -1347,6 +1356,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_REPAIR` / `ACP_REPAIR_MAX_EVENTS` | No (defaults `on` / `200`) | Repair of CSM's copy by synthetic Salesforce events during a live pass; `off` or `0` posts nothing; malformed refuses to start — see "ACP closure" above |
 | `ACP_DAILY_LIMIT` | No (default `0` = no cap) | Most projects one `acp_closure` run acts on, most overdue first; malformed or negative refuses to start — see "ACP closure" above |
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |
+| `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` | No (default `30`) | A project more than this many calendar days past its end date is suspended without the customer notice (internal notice only); `0` is no limit; malformed or negative refuses to start — see "Overdue warning" above |
 | `ACP_OVERDUE_GRACE_DAYS` | No (default `7`) | Calendar days between the internal overdue warning (a project found past its end date with no 7-day notice) and its suspension; `0` suspends in the next run; malformed or negative refuses to start — see "Overdue warning" above |
 | `ACP_EXCLUDED_PROJECT_TYPES` | No (unset = `evaluation_subscription,cloud_support,cloud_evaluation_support,internal`) | Project (subscription) types a run skips; set but empty excludes none; an unknown value refuses to start — see "Selection filter" above |
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |

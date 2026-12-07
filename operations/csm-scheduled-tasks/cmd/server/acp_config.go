@@ -46,6 +46,9 @@ type acpSettings struct {
 	DailyLimit string
 	// OverdueGraceDays is ACP_OVERDUE_GRACE_DAYS as set, parsed by acpConfig.
 	OverdueGraceDays string
+	// CustomerEmailMaxOverdueDays is ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS
+	// as set, parsed by acpConfig.
+	CustomerEmailMaxOverdueDays string
 	// Screening is ACP_SCREENING and FullSweepWeekday ACP_SCREENING_FULL_SWEEP_WEEKDAY
 	// as set, parsed by acpConfig.
 	Screening, FullSweepWeekday string
@@ -70,24 +73,25 @@ func readACPSettings(alertsEnabled bool, emailBaseURL string, debug []string) ac
 		ExcludedProjectTypes:    excludedTypes,
 		ExcludedProjectTypesSet: excludedTypesSet,
 		// Fails toward a dry run: unset or malformed is true.
-		DryRun:                 envBool("ACP_DRY_RUN", true),
-		EmailSendEnabled:       envBool("ACP_EMAIL_SEND_ENABLED", false),
-		AllowNonWSO2Recipients: envBool("ACP_ALLOW_NON_WSO2_RECIPIENTS", false),
-		StandingRecipients:     splitComma(os.Getenv("ACP_STANDING_CC_RECIPIENTS")),
-		TestProjectID:          strings.TrimSpace(os.Getenv("ACP_TEST_PROJECT_ID")),
-		ExcludedProjectIDs:     acp.ParseProjectIDs(os.Getenv("ACP_EXCLUDED_PROJECT_IDS")),
-		DailyLimit:             strings.TrimSpace(os.Getenv("ACP_DAILY_LIMIT")),
-		OverdueGraceDays:       strings.TrimSpace(os.Getenv("ACP_OVERDUE_GRACE_DAYS")),
-		Screening:              strings.TrimSpace(os.Getenv("ACP_SCREENING")),
-		FullSweepWeekday:       strings.TrimSpace(os.Getenv("ACP_SCREENING_FULL_SWEEP_WEEKDAY")),
-		Repair:                 strings.TrimSpace(os.Getenv("ACP_REPAIR")),
-		RepairMaxEvents:        strings.TrimSpace(os.Getenv("ACP_REPAIR_MAX_EVENTS")),
-		SalesEntityReads:       strings.TrimSpace(os.Getenv("ACP_SALES_ENTITY_READS")),
-		AlertsEnabled:          alertsEnabled,
-		EmailBaseURL:           emailBaseURL,
-		EmailFromAddress:       strings.TrimSpace(os.Getenv("EMAIL_FROM_ADDRESS")),
-		Debug:                  debug,
-		Tryout:                 strings.TrimSpace(os.Getenv("TRYOUT_TASK")) == acpTaskName,
+		DryRun:                      envBool("ACP_DRY_RUN", true),
+		EmailSendEnabled:            envBool("ACP_EMAIL_SEND_ENABLED", false),
+		AllowNonWSO2Recipients:      envBool("ACP_ALLOW_NON_WSO2_RECIPIENTS", false),
+		StandingRecipients:          splitComma(os.Getenv("ACP_STANDING_CC_RECIPIENTS")),
+		TestProjectID:               strings.TrimSpace(os.Getenv("ACP_TEST_PROJECT_ID")),
+		ExcludedProjectIDs:          acp.ParseProjectIDs(os.Getenv("ACP_EXCLUDED_PROJECT_IDS")),
+		DailyLimit:                  strings.TrimSpace(os.Getenv("ACP_DAILY_LIMIT")),
+		OverdueGraceDays:            strings.TrimSpace(os.Getenv("ACP_OVERDUE_GRACE_DAYS")),
+		CustomerEmailMaxOverdueDays: strings.TrimSpace(os.Getenv("ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS")),
+		Screening:                   strings.TrimSpace(os.Getenv("ACP_SCREENING")),
+		FullSweepWeekday:            strings.TrimSpace(os.Getenv("ACP_SCREENING_FULL_SWEEP_WEEKDAY")),
+		Repair:                      strings.TrimSpace(os.Getenv("ACP_REPAIR")),
+		RepairMaxEvents:             strings.TrimSpace(os.Getenv("ACP_REPAIR_MAX_EVENTS")),
+		SalesEntityReads:            strings.TrimSpace(os.Getenv("ACP_SALES_ENTITY_READS")),
+		AlertsEnabled:               alertsEnabled,
+		EmailBaseURL:                emailBaseURL,
+		EmailFromAddress:            strings.TrimSpace(os.Getenv("EMAIL_FROM_ADDRESS")),
+		Debug:                       debug,
+		Tryout:                      strings.TrimSpace(os.Getenv("TRYOUT_TASK")) == acpTaskName,
 	}
 }
 
@@ -149,6 +153,9 @@ func acpConfig(s acpSettings) (acp.Config, []string, error) {
 	}
 	cfg.DailyLimit = limit
 	if cfg.OverdueGraceDays, err = parseACPOverdueGraceDays(s.OverdueGraceDays); err != nil {
+		return acp.Config{}, nil, err
+	}
+	if cfg.CustomerEmailMaxOverdueDays, err = parseACPCustomerEmailMaxOverdueDays(s.CustomerEmailMaxOverdueDays); err != nil {
 		return acp.Config{}, nil, err
 	}
 	if cfg.Screening, err = parseACPScreening(s.Screening); err != nil {
@@ -230,6 +237,23 @@ func parseACPOverdueGraceDays(v string) (*int, error) {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {
 		return nil, fmt.Errorf("ACP_OVERDUE_GRACE_DAYS=%q must be a non-negative integer (default %d)", v, sweep.DefaultOverdueGraceDays)
+	}
+	return &n, nil
+}
+
+// parseACPCustomerEmailMaxOverdueDays reads
+// ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS: a project more than this many
+// calendar days past its end date is suspended without the customer notice.
+// Unset or empty is sweep.DefaultCustomerEmailMaxOverdueDays (30); 0 is no
+// limit; anything else that is not a non-negative integer is refused.
+func parseACPCustomerEmailMaxOverdueDays(v string) (*int, error) {
+	if v == "" {
+		d := sweep.DefaultCustomerEmailMaxOverdueDays
+		return &d, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return nil, fmt.Errorf("ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS=%q must be a non-negative integer (default %d, 0 = no limit)", v, sweep.DefaultCustomerEmailMaxOverdueDays)
 	}
 	return &n, nil
 }

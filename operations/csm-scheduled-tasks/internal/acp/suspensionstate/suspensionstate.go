@@ -94,6 +94,16 @@ func OverdueWarnedOn(raw json.RawMessage) (string, error) {
 	return state.WarnedOn, nil
 }
 
+// CustomerNotificationField is the field ACP adds to the day-0 notice record
+// when the customer notice was deliberately not sent, with
+// CustomerNotificationSkippedOld as its value: the end date was too far back
+// to email the customer. Absent means the customer notice was part of the
+// notice as usual. Readers that do not know it ignore it.
+const (
+	CustomerNotificationField      = "actionSendCustomerNotification"
+	CustomerNotificationSkippedOld = "SKIPPED_OLD"
+)
+
 // eventTypeToWindow maps the legacy event_type vocabulary observed in
 // based_on_subscription_end_date to closure.NoticeWindow.
 var eventTypeToWindow = map[string]closure.NoticeWindow{

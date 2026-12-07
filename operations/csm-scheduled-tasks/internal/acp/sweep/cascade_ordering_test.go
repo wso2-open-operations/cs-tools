@@ -72,7 +72,7 @@ func bothCascadesReader(t *testing.T, invoiceDueDate time.Time) *mockEntityReade
 // it must be the one and only cascade that notifies.
 func TestProcessProject_BothCascadesFireSameRun_MoreOverdueCascadeNotifiesOnly(t *testing.T) {
 	now := time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)
-	endDate := now.AddDate(0, 0, -100)       // far overdue
+	endDate := now.AddDate(0, 0, -25)        // far more overdue, within the customer-email age limit
 	invoiceDueDate := now.AddDate(0, 0, -10) // less overdue
 
 	reader := bothCascadesReader(t, invoiceDueDate)

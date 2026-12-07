@@ -296,3 +296,130 @@ func TestRunWith_CountsOverdueWarningsAndHonoursTheGraceOption(t *testing.T) {
 		}
 	}
 }
+
+func noContactReader() *mockEntityReader { return &mockEntityReader{} }
+
+// The end date of overdueProject is 2026-07-25; overdueAt is a now that many
+// days later.
+func overdueAt(days int) time.Time {
+	return time.Date(2026, 7, 25, 0, 0, 0, 0, time.UTC).AddDate(0, 0, days)
+}
+
+func TestCustomerEmailAgeLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		od          *overdueRun // nil is the default (30)
+		daysOverdue int
+		reader      *mockEntityReader
+		wantNotices int
+		wantSkipped int
+	}{
+		{name: "exactly the limit: customer notice sent", od: &overdueRun{CustomerEmailMaxOverdueDays: 30}, daysOverdue: 30, reader: businessContactReader(), wantNotices: 2},
+		{name: "one more day: internal notice only", od: &overdueRun{CustomerEmailMaxOverdueDays: 30}, daysOverdue: 31, reader: businessContactReader(), wantNotices: 1, wantSkipped: 1},
+		{name: "unset (nil) is 30: 30 days", od: nil, daysOverdue: 30, reader: businessContactReader(), wantNotices: 2},
+		{name: "unset (nil) is 30: 31 days", od: nil, daysOverdue: 31, reader: businessContactReader(), wantNotices: 1, wantSkipped: 1},
+		{name: "0 is no limit", od: &overdueRun{CustomerEmailMaxOverdueDays: 0}, daysOverdue: 400, reader: businessContactReader(), wantNotices: 2},
+		{name: "a limit of 5", od: &overdueRun{CustomerEmailMaxOverdueDays: 5}, daysOverdue: 6, reader: businessContactReader(), wantNotices: 1, wantSkipped: 1},
+		{name: "no business contact: the nudge is sent within the limit", od: &overdueRun{CustomerEmailMaxOverdueDays: 30}, daysOverdue: 30, reader: noContactReader(), wantNotices: 2},
+		{name: "no business contact: the nudge is skipped too past the limit", od: &overdueRun{CustomerEmailMaxOverdueDays: 30}, daysOverdue: 31, reader: noContactReader(), wantNotices: 1, wantSkipped: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updater, ntf := &mockProjectUpdater{}, delivering()
+			var res Result
+			if tc.od != nil {
+				tc.od.GraceDays = DefaultOverdueGraceDays
+				tc.od.result = &res
+			}
+			// An on-schedule 7-day notice: the suspension is the next step.
+			if _, err := processProject(context.Background(), tc.reader, updater, ntf, overdueAt(tc.daysOverdue), overdueProject(onSchedule7), tc.od); err != nil {
+				t.Fatalf("processProject() error = %v", err)
+			}
+			if len(ntf.sent) != tc.wantNotices {
+				t.Fatalf("sent %d notices, want %d: %+v", len(ntf.sent), tc.wantNotices, ntf.sent)
+			}
+			if !wroteField(updater.calls, "endDateClosureState") || len(updater.sfSuspendCalls) != 1 {
+				t.Errorf("suspended=%v salesforce=%d, want the suspension as always", wroteField(updater.calls, "endDateClosureState"), len(updater.sfSuspendCalls))
+			}
+			if !strings.HasPrefix(ntf.sent[0].Subject, "[ACP] Project Suspension Notice") || len(ntf.sent[0].Recipients.Customers) != 0 {
+				t.Errorf("first notice %q, want the internal suspension notice", ntf.sent[0].Subject)
+			}
+			if tc.wantNotices == 1 {
+				for _, n := range ntf.sent {
+					if len(n.Recipients.Customers) != 0 || strings.Contains(n.Subject, "No Business Contacts") {
+						t.Errorf("notice %q went out past the limit", n.Subject)
+					}
+				}
+			}
+			if tc.od != nil && res.ProjectsCustomerEmailSkippedOld != tc.wantSkipped {
+				t.Errorf("ProjectsCustomerEmailSkippedOld = %d, want %d", res.ProjectsCustomerEmailSkippedOld, tc.wantSkipped)
+			}
+			var section map[string]string
+			if err := json.Unmarshal(lastSavedState(t, updater.calls)["based_on_subscription_end_date"], &section); err != nil {
+				t.Fatal(err)
+			}
+			if got := section["actionSendCustomerNotification"]; (got == "SKIPPED_OLD") != (tc.wantSkipped == 1) {
+				t.Errorf("record %v: actionSendCustomerNotification = %q, want SKIPPED_OLD only when skipped", section, got)
+			}
+			if section["event_type"] != "suspend" {
+				t.Errorf("record %v, want the suspension recorded", section)
+			}
+		})
+	}
+}
+
+// A very old project still gets the internal warning first (no customer email
+// then either), waits the grace, and is then suspended with the internal
+// notice only.
+func TestCustomerEmailAgeLimit_OldProjectWarnsThenSuspendsInternalOnly(t *testing.T) {
+	od := &overdueRun{GraceDays: 7, CustomerEmailMaxOverdueDays: 30}
+	var res Result
+	od.result = &res
+	updater, ntf := &mockProjectUpdater{}, delivering()
+	now := overdueAt(100)
+	if _, err := processProject(context.Background(), businessContactReader(), updater, ntf, now, overdueProject(""), od); err != nil {
+		t.Fatal(err)
+	}
+	if wroteField(updater.calls, "endDateClosureState") || len(ntf.sent) != 1 || res.ProjectsOverdueWarned != 1 || res.ProjectsCustomerEmailSkippedOld != 0 {
+		t.Fatalf("warning run: suspended=%v notices=%d warned=%d skipped=%d, want one internal warning and nothing else", wroteField(updater.calls, "endDateClosureState"), len(ntf.sent), res.ProjectsOverdueWarned, res.ProjectsCustomerEmailSkippedOld)
+	}
+	saved := mustSaved(t, updater.calls)
+	// Inside the grace: nothing.
+	idle, ntfIdle := &mockProjectUpdater{}, delivering()
+	early := overdueProject("")
+	early.SuspensionProcessState = saved
+	if _, err := processProject(context.Background(), businessContactReader(), idle, ntfIdle, now.AddDate(0, 0, 3), early, od); err != nil {
+		t.Fatal(err)
+	}
+	if len(idle.calls) != 0 || len(ntfIdle.sent) != 0 {
+		t.Errorf("inside the grace: writes=%d notices=%d, want none", len(idle.calls), len(ntfIdle.sent))
+	}
+	// After the grace: suspended, internal notice only.
+	late := overdueProject("")
+	late.SuspensionProcessState = saved
+	updater3, ntf3 := &mockProjectUpdater{}, delivering()
+	if _, err := processProject(context.Background(), businessContactReader(), updater3, ntf3, now.AddDate(0, 0, 7), late, od); err != nil {
+		t.Fatal(err)
+	}
+	if !wroteField(updater3.calls, "endDateClosureState") || len(ntf3.sent) != 1 || len(ntf3.sent[0].Recipients.Customers) != 0 || res.ProjectsCustomerEmailSkippedOld != 1 {
+		t.Errorf("after the grace: suspended=%v notices=%d skipped=%d, want the suspension with the internal notice only", wroteField(updater3.calls, "endDateClosureState"), len(ntf3.sent), res.ProjectsCustomerEmailSkippedOld)
+	}
+}
+
+// The option reaches the sweep, on the single-project path too.
+func TestRunWith_CustomerEmailLimitOption(t *testing.T) {
+	// The project is 3 days past its end date and carries an on-schedule notice.
+	for _, tc := range []struct {
+		limit       *int
+		wantNotices int
+	}{{nil, 2}, {intPtr(2), 1}, {intPtr(3), 2}, {intPtr(0), 2}} {
+		reader := listedOverdue(onSchedule7)
+		ntf := delivering()
+		res, err := RunWith(context.Background(), reader, CSMDetails(reader), &mockProjectUpdater{}, ntf, day0Now, "p1", nil, Options{CustomerEmailMaxOverdueDays: tc.limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ntf.sent) != tc.wantNotices || res.ProjectsCustomerEmailSkippedOld != 2-tc.wantNotices {
+			t.Errorf("limit %v: notices=%d skipped=%d, want %d notices", tc.limit, len(ntf.sent), res.ProjectsCustomerEmailSkippedOld, tc.wantNotices)
+		}
+	}
+}

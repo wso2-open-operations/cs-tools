@@ -30,6 +30,10 @@ import (
 // DefaultOverdueGraceDays is ACP_OVERDUE_GRACE_DAYS when it is not set.
 const DefaultOverdueGraceDays = 7
 
+// DefaultCustomerEmailMaxOverdueDays is ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS
+// when it is not set.
+const DefaultCustomerEmailMaxOverdueDays = 30
+
 // overdueRun is one run's overdue-warning settings and tally. A nil
 // *overdueRun is the default grace with no tally, which is what a caller that
 // does not care (most tests) passes.
@@ -37,9 +41,22 @@ type overdueRun struct {
 	// GraceDays is ACP_OVERDUE_GRACE_DAYS: whole calendar days between the
 	// overdue warning and the suspension.
 	GraceDays int
+	// CustomerEmailMaxOverdueDays is ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS:
+	// a project more than this many calendar days past its end date is
+	// suspended without the customer notice; 0 is no limit. The zero value of
+	// an overdueRun built without it is no limit, so only RunWith and the nil
+	// default set it.
+	CustomerEmailMaxOverdueDays int
 	// result is the run's Result, whose ProjectsOverdueWarned counts the
 	// overdue warnings sent (or logged, in a dry run). nil is no tally.
 	result *Result
+}
+
+func (o *overdueRun) customerEmailMaxOverdueDays() int {
+	if o == nil {
+		return DefaultCustomerEmailMaxOverdueDays
+	}
+	return o.CustomerEmailMaxOverdueDays
 }
 
 func (o *overdueRun) graceDays() int {
@@ -195,4 +212,27 @@ func overdueWarningBody(proj project, accountOwnerName string, now time.Time, gr
 	earliest := now.In(suspensionDateZone).AddDate(0, 0, wait).Format("2006-01-02")
 	return fmt.Sprintf(overdueWarningBodyTemplate, accountOwnerName, proj.Name, proj.ProjectKey,
 		formatDate(proj.StartDate), formatDate(proj.EndDate), notify.CompanyName(), earliest)
+}
+
+// applyCustomerEmailAgeLimit makes the suspension of a project whose end date
+// is more than ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS calendar days
+// back internal-only: the internal suspension notice is sent and the project
+// is suspended as usual, but the customer is not emailed (a project that old
+// should not hear about it now), and neither is the no-business-contact nudge,
+// which exists only to chase contacts for a customer notice. The overdue days
+// are -DaysRemaining, the value the decision was made from. It touches only a
+// cascade that suspends; the overdue warning (internal only) is unaffected,
+// and so is a cascade that does not suspend.
+func applyCustomerEmailAgeLimit(reader entityReader, updater projectUpdater, ntf notifier, proj project, now time.Time, cascade *cascadeDecision, od *overdueRun) *cascadeDecision {
+	limit := od.customerEmailMaxOverdueDays()
+	if cascade == nil || !cascade.decision.ShouldSuspend || limit <= 0 || -cascade.decision.DaysRemaining <= limit {
+		return cascade
+	}
+	decision := cascade.decision
+	return &cascadeDecision{
+		decision: decision,
+		act: func(ctx context.Context, alreadyClosed bool, history *json.RawMessage) error {
+			return actSubscription(ctx, reader, updater, ntf, proj, decision, alreadyClosed, history, now, true, od)
+		},
+	}
 }

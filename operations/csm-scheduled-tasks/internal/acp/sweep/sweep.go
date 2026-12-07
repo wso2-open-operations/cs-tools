@@ -126,6 +126,7 @@ func processProject(ctx context.Context, reader entityReader, updater projectUpd
 	if err != nil {
 		return false, err
 	}
+	subCascade = applyCustomerEmailAgeLimit(reader, updater, ntf, proj, now, subCascade, od)
 	if subCascade != nil {
 		cascades = append(cascades, *subCascade)
 	}
@@ -291,7 +292,7 @@ func buildSubscriptionCascade(reader entityReader, updater projectUpdater, ntf n
 	return &cascadeDecision{
 		decision: decision,
 		act: func(ctx context.Context, alreadyClosed bool, history *json.RawMessage) error {
-			return actSubscription(ctx, reader, updater, ntf, proj, decision, alreadyClosed, history, now)
+			return actSubscription(ctx, reader, updater, ntf, proj, decision, alreadyClosed, history, now, false, nil)
 		},
 	}, nil
 }
@@ -309,7 +310,11 @@ func buildSubscriptionCascade(reader entityReader, updater projectUpdater, ntf n
 // project, say, leaving "Pending Suspended" or "Notified" behind) does
 // nothing: suspend would skip it, so a notice would tell the customer the
 // project is suspended when nothing is.
-func actSubscription(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, proj project, decision closure.Decision, alreadyClosed bool, history *json.RawMessage, now time.Time) error {
+//
+// skipCustomer (the end date is too far back for the customer to be emailed,
+// see applyCustomerEmailAgeLimit) sends the internal notice only: no customer
+// notice and no no-business-contact nudge. od, when not nil, tallies it.
+func actSubscription(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, proj project, decision closure.Decision, alreadyClosed bool, history *json.RawMessage, now time.Time, skipCustomer bool, od *overdueRun) error {
 	if !dimensionOpen(proj.EndDateClosureState) {
 		return nil
 	}
@@ -320,13 +325,20 @@ func actSubscription(ctx context.Context, reader entityReader, updater projectUp
 			if err := probeRecordWrite(ctx, updater, proj.ID, *history); err != nil {
 				return err
 			}
-			delivered, err = notifyForWindow(ctx, reader, ntf, proj, decision.Window, nil, internalNoticeBody, customerNoticeSubject, customerNoticeBody)
+			delivered, err = notifyForWindowOpts(ctx, reader, ntf, proj, decision.Window, nil, skipCustomer, internalNoticeBody, customerNoticeSubject, customerNoticeBody)
 			if err != nil {
 				return fmt.Errorf("sweep: notify project %s: %w", proj.ID, err)
 			}
 		}
-		if err := recordNoticeSent(ctx, updater, proj.ID, history, decision.Window, delivered); err != nil {
+		var extra map[string]string
+		if skipCustomer {
+			extra = map[string]string{suspensionstate.CustomerNotificationField: suspensionstate.CustomerNotificationSkippedOld}
+		}
+		if err := recordNoticeSentWith(ctx, updater, proj.ID, history, decision.Window, delivered, extra); err != nil {
 			return fmt.Errorf("sweep: record notice for project %s: %w", proj.ID, err)
+		}
+		if skipCustomer && !alreadyClosed && od != nil && od.result != nil {
+			od.result.ProjectsCustomerEmailSkippedOld++
 		}
 	}
 
@@ -583,6 +595,20 @@ func notifyForWindow(
 	buildCustomerSubject customerSubjectBuilder,
 	buildCustomerBody customerBodyBuilder,
 ) (bool, error) {
+	return notifyForWindowOpts(ctx, reader, ntf, proj, window, invoiceSfIDs, false, buildInternalBody, buildCustomerSubject, buildCustomerBody)
+}
+
+// notifyForWindowOpts is notifyForWindow with skipCustomer: send the internal
+// notice only, even for a customer-audience window (no customer notice, no
+// no-business-contact nudge, no contact lookup).
+func notifyForWindowOpts(
+	ctx context.Context, reader entityReader, ntf notifier, proj project, window closure.NoticeWindow,
+	invoiceSfIDs []string,
+	skipCustomer bool,
+	buildInternalBody internalBodyBuilder,
+	buildCustomerSubject customerSubjectBuilder,
+	buildCustomerBody customerBodyBuilder,
+) (bool, error) {
 	contacts, err := resolveAccountContacts(ctx, reader, proj.accountID())
 	if err != nil {
 		return false, fmt.Errorf("resolve account contacts: %w", err)
@@ -602,7 +628,7 @@ func notifyForWindow(
 	// customer and nudge notices never carry them.
 	internalNotice.InvoiceSfIDs = invoiceSfIDs
 
-	if !needsCustomerAudience(window) {
+	if !needsCustomerAudience(window) || skipCustomer {
 		delivered, err := ntf.Send(ctx, internalNotice)
 		if err != nil {
 			return false, fmt.Errorf("send internal notice: %w", err)
