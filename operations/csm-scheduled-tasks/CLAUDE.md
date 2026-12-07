@@ -637,8 +637,30 @@ both places.
   notice is recorded as sent; once alerts are back, the next real run sends the notice due then.
   **Notices are not caught up**: only the narrowest window reached is sent (`closure.dueWindow`),
   so after a pause longer than a window a project that crossed the 15- and 7-day windows meanwhile
-  gets neither, and one whose end date passed gets the day-0 notice and is suspended in the same
-  run. Keep a pause short, or check which projects crossed a window during it.
+  gets neither, and one whose end date passed gets the overdue warning (see "Overdue warning") and is
+  suspended a grace period later. Keep a pause short, or check which projects crossed a window during it.
+- **Overdue warning.** ACP never suspends a project on the end-date track without a notice before it
+  (`sweep.gateOverdueSuspension`, all project types, whatever `ACP_EXCLUDED_PROJECT_TYPES` says). When the
+  decision is to suspend (the day after the end date) and no notice of window 7 or narrower is recorded:
+  - **Case A (first sight, past the end date).** The run sends an internal-only warning (Account Owner,
+    Renewal Manager, Technical Owner; never the customer, subject `[ACP] Overdue Project Warning of ...`,
+    saying the project is past its end date and will be suspended on or after a date) and records it in
+    `based_on_subscription_end_date` as `7_days_notice` plus `overdue_warned_on` (YYYY-MM-DD in the
+    operations zone). It does not suspend and does not email the customer. A recorded delivery that
+    was only logged is `IGNORED`, as for every notice. `Result.ProjectsOverdueWarned` counts these; the
+    "acp: finished" line carries it.
+  - **Case B (a notice is recorded).** A `7_days_notice` carrying `overdue_warned_on` suspends only once
+    that date is at least `ACP_OVERDUE_GRACE_DAYS` calendar days ago; before that the run does nothing
+    (no repeat email). Then the existing day-0 path runs: the customer and internal suspension notices,
+    then the suspension. **Undated events are not made to wait**: a `7_days_notice` recorded on schedule
+    (before the end date, no `overdue_warned_on`) and a `suspend_notice` (a suspension being retried) behave
+    as before. The date field is what tells an overdue warning from a notice sent on schedule.
+  - `ACP_OVERDUE_GRACE_DAYS`: non-negative integer, unset or empty is 7, anything else refuses to start.
+    `0` means warn in one run and suspend in the next (a run never warns and suspends together).
+  - A project the other track already closed gets no warning. A renewal that moves the end date past 90
+    days resets the track to `open`, which clears the warning. A dry run records nothing, so it logs the
+    warning again every run. The invoice track is not changed: its notices and partner grace rules differ
+    and it still suspends from its own record.
 - **Testing.** A `debug` list for `acp_closure` in `SUB_CRON_RECIPIENTS` sends every notice there
   instead (`notify.ForReport`, `[Test copy]` subject), as for a report task. `ACP_TEST_PROJECT_ID`
   scopes a run to one CSM project. A `TRYOUT_TASK=acp_closure` is forced to a dry run unless
@@ -1319,6 +1341,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_REPAIR` / `ACP_REPAIR_MAX_EVENTS` | No (defaults `on` / `200`) | Repair of CSM's copy by synthetic Salesforce events during a live pass; `off` or `0` posts nothing; malformed refuses to start — see "ACP closure" above |
 | `ACP_DAILY_LIMIT` | No (default `0` = no cap) | Most projects one `acp_closure` run acts on, most overdue first; malformed or negative refuses to start — see "ACP closure" above |
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |
+| `ACP_OVERDUE_GRACE_DAYS` | No (default `7`) | Calendar days between the internal overdue warning (a project found past its end date with no 7-day notice) and its suspension; `0` suspends in the next run; malformed or negative refuses to start — see "Overdue warning" above |
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |
 | `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED` | No (default `false`) | Registers `acp_excluded_projects_report`, see "Weekly excluded-projects report" |
 | `ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the project links in the excluded-projects report (`<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |

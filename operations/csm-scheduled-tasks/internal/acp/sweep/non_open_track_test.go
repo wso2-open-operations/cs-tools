@@ -40,7 +40,7 @@ func TestProcessProject_NonOpenTrackDoesNothing(t *testing.T) {
 				EndDateClosureState: strPtr(state),
 			}
 			updater, ntf := &mockProjectUpdater{}, &mockNotifier{}
-			_, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now, proj)
+			_, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now, proj, nil)
 			if err != nil {
 				t.Fatalf("processProject() error = %v", err)
 			}
@@ -55,7 +55,7 @@ func TestProcessProject_NonOpenTrackDoesNothing(t *testing.T) {
 				ClosureState: strPtr("Open"), InvoiceDueDateClosureState: strPtr(state),
 			}
 			updater, ntf := &mockProjectUpdater{}, &mockNotifier{}
-			_, err := processProject(context.Background(), reader, updater, ntf, now, proj)
+			_, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil)
 			if err != nil {
 				t.Fatalf("processProject() error = %v", err)
 			}
@@ -101,7 +101,7 @@ func TestProcessProject_NonOpenEndDateTrackDoesNotSilenceInvoiceNotice(t *testin
 		EndDateClosureState: strPtr("Pending Suspended"), InvoiceDueDateClosureState: strPtr("Open"),
 	}
 	updater, ntf := &mockProjectUpdater{}, delivering()
-	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj); err != nil {
+	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil); err != nil {
 		t.Fatalf("processProject() error = %v", err)
 	}
 	if len(ntf.sent) == 0 {
@@ -125,9 +125,10 @@ func TestProcessProject_OpenTrackUnchanged(t *testing.T) {
 		proj := project{
 			ID: "p1", Name: "Example Project", Account: &projectAccountRef{ID: "a1"},
 			EndDate: &end, ClosureState: strPtr("Open"), EndDateClosureState: state,
+			SuspensionProcessState: []byte(`{"based_on_subscription_end_date":{"event_type":"7_days_notice"}}`),
 		}
 		updater, ntf := &mockProjectUpdater{}, delivering()
-		_, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now, proj)
+		_, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now, proj, nil)
 		if err != nil {
 			t.Fatalf("processProject() error = %v", err)
 		}

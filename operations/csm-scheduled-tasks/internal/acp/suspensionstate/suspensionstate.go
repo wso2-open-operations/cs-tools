@@ -56,6 +56,44 @@ const SuspendEventType = "suspend"
 // notice again and only retries the suspension. The reopen ignores it.
 const SuspendNoticeEventType = "suspend_notice"
 
+// OverdueWarnedOnField is the field ACP adds to a "7_days_notice" section when
+// the notice is the internal warning sent for a project already past its end
+// date on first sight (see sweep): the date (YYYY-MM-DD) it was sent. The
+// notice recorded on schedule, before the end date, never carries it. Readers
+// that do not know the field ignore it (the section is free-form).
+const OverdueWarnedOnField = "overdue_warned_on"
+
+// OverdueWarnedOn returns the date ACP's overdue warning was recorded in
+// based_on_subscription_end_date: OverdueWarnedOnField, read only from a
+// "7_days_notice" section. "" means the section has no such warning (none
+// recorded, another event, or a notice recorded on schedule), which callers
+// treat as a notice that needs no grace wait.
+func OverdueWarnedOn(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var blob map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &blob); err != nil {
+		return "", fmt.Errorf("suspensionstate: parse blob: %w", err)
+	}
+	section, ok := blob[subscriptionEndDateKey]
+	if !ok {
+		return "", nil
+	}
+	var state struct {
+		EventType string `json:"event_type"`
+		WarnedOn  string `json:"overdue_warned_on"`
+	}
+	if err := json.Unmarshal(section, &state); err != nil {
+		// A section whose fields are not strings is not one this package wrote.
+		return "", nil
+	}
+	if state.EventType != windowToEventType[closure.NoticeWindow7] {
+		return "", nil
+	}
+	return state.WarnedOn, nil
+}
+
 // eventTypeToWindow maps the legacy event_type vocabulary observed in
 // based_on_subscription_end_date to closure.NoticeWindow.
 var eventTypeToWindow = map[string]closure.NoticeWindow{

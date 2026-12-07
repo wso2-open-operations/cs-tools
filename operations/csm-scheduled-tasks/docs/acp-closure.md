@@ -188,6 +188,12 @@ Consequences of the order:
 | `ACP_EMAIL_SEND_ENABLED` | false | Notices are only logged |
 | `ACP_TEST_PROJECT_ID` | unset | Scope the run to one project |
 | `ACP_EXCLUDED_PROJECT_IDS` | empty | Skip listed projects entirely. For verified business exclusions only, not for data bugs |
+| `ACP_OVERDUE_GRACE_DAYS` | 7 | Calendar days between the internal warning for a project found past its end date and its suspension. 0 suspends in the next run. A malformed or negative value stops startup |
+
+A project found past its end date with no 7-day notice recorded is not suspended in that run. It gets an
+internal-only warning (never the customer), recorded as the 7-day notice with the date, and is suspended,
+with the customer notice, once that date is `ACP_OVERDUE_GRACE_DAYS` days ago. A project that got its 7-day
+notice on schedule is suspended the day after its end date as before. A renewal clears the warning.
 
 Startup refuses combinations that would harm customers:
 

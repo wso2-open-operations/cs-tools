@@ -97,6 +97,10 @@ type Config struct {
 	// recorded, or a suspension attempted), most overdue first; 0 is no cap.
 	// ACP_DAILY_LIMIT.
 	DailyLimit int
+	// OverdueGraceDays is the calendar days between the internal warning for a
+	// project found past its end date and its suspension. ACP_OVERDUE_GRACE_DAYS.
+	// nil is sweep.DefaultOverdueGraceDays.
+	OverdueGraceDays *int
 	// Screening turns on hybrid evaluation: projects CSM's copy of the
 	// Salesforce data shows cannot be acted on are skipped before any live
 	// read (sweep.screen). ACP_SCREENING, default on.
@@ -164,6 +168,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"testProjectID", cfg.TestProjectID,
 			"excludedProjectIDs", sortedKeys(cfg.ExcludedProjectIDs),
 			"dailyLimit", cfg.DailyLimit,
+			"overdueGraceDays", overdueGraceForLog(cfg.OverdueGraceDays),
 			"screening", cfg.Screening,
 			"repair", cfg.Repair && cfg.RepairMaxEvents > 0 && !cfg.NoSalesEntityReads,
 			"salesEntityReads", !cfg.NoSalesEntityReads,
@@ -228,7 +233,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 		}
 		ctx = entity.WithCorrelationID(ctx, runID)
 		result, err := sweep.RunWith(ctx, clients.CSM, details, updater, ntf, now, cfg.TestProjectID, cfg.ExcludedProjectIDs,
-			sweep.Options{Limit: cfg.DailyLimit, Screening: screening, Repair: repair})
+			sweep.Options{Limit: cfg.DailyLimit, OverdueGraceDays: cfg.OverdueGraceDays, Screening: screening, Repair: repair})
 
 		slog.InfoContext(ctx, "acp: finished",
 			"runID", runID,
@@ -239,6 +244,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"projectsActed", result.ProjectsActed,
 			"projectsScreenedOut", result.ProjectsScreenedOut,
 			"projectsNotEvaluatedByLimit", result.NotEvaluatedByLimit,
+			"projectsOverdueWarned", result.ProjectsOverdueWarned,
 			"projectsSkipped", len(result.Skipped),
 			"failureCount", len(result.Failures),
 		)
@@ -317,6 +323,14 @@ func ParseProjectIDs(v string) map[string]bool {
 		}
 	}
 	return ids
+}
+
+// overdueGraceForLog is the grace days in force, the default for nil.
+func overdueGraceForLog(n *int) int {
+	if n == nil {
+		return sweep.DefaultOverdueGraceDays
+	}
+	return *n
 }
 
 // sortedKeys returns m's keys in sorted order, so the same configuration

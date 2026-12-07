@@ -72,7 +72,7 @@ func TestProcessProject_DateMovedOutPastRecordedWindow_EndDate(t *testing.T) {
 			// A decision that notifies or suspends may also act (a hand-reopened
 			// project with the date in the past is covered by other tests); here
 			// only the reset write is judged.
-			if _, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, staleNow, proj); err != nil {
+			if _, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, staleNow, proj, nil); err != nil {
 				t.Fatalf("processProject() error = %v", err)
 			}
 			got := savedEventTypes(t, updater.calls)["based_on_subscription_end_date"] == "open"
@@ -119,7 +119,7 @@ func TestProcessProject_DateMovedOutPastRecordedWindow_Invoice(t *testing.T) {
 			proj := renewalProject(390, "open", tt.recorded)
 			proj.InvoiceDueDateClosureState = strPtr(tt.invState)
 			updater := &mockProjectUpdater{}
-			if _, err := processProject(context.Background(), invoiceDueReader(t, tt.dueInDays), updater, &mockNotifier{}, staleNow, proj); err != nil {
+			if _, err := processProject(context.Background(), invoiceDueReader(t, tt.dueInDays), updater, &mockNotifier{}, staleNow, proj, nil); err != nil {
 				t.Fatalf("processProject() error = %v", err)
 			}
 			got := savedEventTypes(t, updater.calls)["based_on_due_invoices"] == "open"

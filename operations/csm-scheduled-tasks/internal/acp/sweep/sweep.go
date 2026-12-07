@@ -115,10 +115,14 @@ type cascadeDecision struct {
 // or attempts a suspension (ACP_DAILY_LIMIT counts these, see Run). It is
 // decided from the cascades before they run, so a project whose action then
 // fails still counts.
-func processProject(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, now time.Time, proj project) (acted bool, err error) {
+func processProject(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, now time.Time, proj project, od *overdueRun) (acted bool, err error) {
 	var cascades []cascadeDecision
 
 	subCascade, err := buildSubscriptionCascade(reader, updater, ntf, proj, now)
+	if err != nil {
+		return false, err
+	}
+	subCascade, err = gateOverdueSuspension(reader, updater, ntf, proj, now, subCascade, od)
 	if err != nil {
 		return false, err
 	}
@@ -814,13 +818,21 @@ func probeRecordWrite(ctx context.Context, updater projectUpdater, projectID str
 // successful write updates, history: the run's current suspensionProcessState
 // (see processProject), never the start-of-run snapshot.
 func recordNoticeSent(ctx context.Context, updater projectUpdater, projectID string, history *json.RawMessage, window closure.NoticeWindow, delivered bool) error {
+	return recordNoticeSentWith(ctx, updater, projectID, history, window, delivered, nil)
+}
+
+// recordNoticeSentWith is recordNoticeSent with extra fields written into the
+// same section (the overdue warning's date).
+func recordNoticeSentWith(ctx context.Context, updater projectUpdater, projectID string, history *json.RawMessage, window closure.NoticeWindow, delivered bool, extra map[string]string) error {
 	action := "IGNORED"
 	if delivered {
 		action = "SUCCESSFUL"
 	}
-	newState, err := suspensionstate.WithSubscriptionEndDateState(*history, window, map[string]string{
-		"actionSendEmailNotification": action,
-	})
+	fields := map[string]string{"actionSendEmailNotification": action}
+	for k, v := range extra {
+		fields[k] = v
+	}
+	newState, err := suspensionstate.WithSubscriptionEndDateState(*history, window, fields)
 	if err != nil {
 		return fmt.Errorf("build suspensionProcessState: %w", err)
 	}

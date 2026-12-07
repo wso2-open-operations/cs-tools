@@ -357,7 +357,11 @@ type Result struct {
 	// NotEvaluatedByLimit counts listed projects left unevaluated because
 	// the limit was reached.
 	NotEvaluatedByLimit int
-	Failures            []ProjectFailure
+	// ProjectsOverdueWarned counts the internal overdue warnings sent for
+	// projects found past their end date with no 7-day notice recorded (see
+	// gateOverdueSuspension). Such a project is not suspended in that run.
+	ProjectsOverdueWarned int
+	Failures              []ProjectFailure
 	// Skipped are projects whose own record is unusable (dataError): logged
 	// and left for someone to fix, without failing the run.
 	Skipped []ProjectFailure

@@ -80,13 +80,14 @@ func TestProcessProject_BothCascadesFireSameRun_MoreOverdueCascadeNotifiesOnly(t
 	ntf := &mockNotifier{sendFn: func(ctx context.Context, n notify.Notice) (bool, error) { return true, nil }}
 
 	proj := project{
-		ID:      "p1",
-		Name:    "Test Project",
-		Account: &projectAccountRef{ID: "a1"},
-		EndDate: &endDate,
+		ID:                     "p1",
+		Name:                   "Test Project",
+		Account:                &projectAccountRef{ID: "a1"},
+		EndDate:                &endDate,
+		SuspensionProcessState: []byte(`{"based_on_subscription_end_date":{"event_type":"7_days_notice"}}`),
 	}
 
-	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj); err != nil {
+	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil); err != nil {
 		t.Fatalf("processProject() error = %v, want nil", err)
 	}
 
@@ -144,13 +145,14 @@ func TestProcessProject_BothCascadesFireSameRun_OrderingIsDynamicNotHardcoded(t 
 	ntf := &mockNotifier{sendFn: func(ctx context.Context, n notify.Notice) (bool, error) { return true, nil }}
 
 	proj := project{
-		ID:      "p1",
-		Name:    "Test Project",
-		Account: &projectAccountRef{ID: "a1"},
-		EndDate: &endDate,
+		ID:                     "p1",
+		Name:                   "Test Project",
+		Account:                &projectAccountRef{ID: "a1"},
+		EndDate:                &endDate,
+		SuspensionProcessState: []byte(`{"based_on_subscription_end_date":{"event_type":"7_days_notice"}}`),
 	}
 
-	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj); err != nil {
+	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil); err != nil {
 		t.Fatalf("processProject() error = %v, want nil", err)
 	}
 
@@ -258,7 +260,7 @@ func TestProcessProject_BothCascadesFireSameRun_HistoryWritesDoNotClobberEachOth
 				SuspensionProcessState: json.RawMessage(tt.startState),
 			}
 
-			if _, err := processProject(context.Background(), reader, updater, ntf, now, proj); err != nil {
+			if _, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil); err != nil {
 				t.Fatalf("processProject() error = %v, want nil", err)
 			}
 

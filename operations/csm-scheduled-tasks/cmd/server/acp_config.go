@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/sweep"
 )
 
 // acpSettings are what acpConfig decides from: the ACP_* settings and the
@@ -38,6 +39,8 @@ type acpSettings struct {
 	ExcludedProjectIDs     map[string]bool
 	// DailyLimit is ACP_DAILY_LIMIT as set, parsed by acpConfig.
 	DailyLimit string
+	// OverdueGraceDays is ACP_OVERDUE_GRACE_DAYS as set, parsed by acpConfig.
+	OverdueGraceDays string
 	// Screening is ACP_SCREENING and FullSweepWeekday ACP_SCREENING_FULL_SWEEP_WEEKDAY
 	// as set, parsed by acpConfig.
 	Screening, FullSweepWeekday string
@@ -66,6 +69,7 @@ func readACPSettings(alertsEnabled bool, emailBaseURL string, debug []string) ac
 		TestProjectID:          strings.TrimSpace(os.Getenv("ACP_TEST_PROJECT_ID")),
 		ExcludedProjectIDs:     acp.ParseProjectIDs(os.Getenv("ACP_EXCLUDED_PROJECT_IDS")),
 		DailyLimit:             strings.TrimSpace(os.Getenv("ACP_DAILY_LIMIT")),
+		OverdueGraceDays:       strings.TrimSpace(os.Getenv("ACP_OVERDUE_GRACE_DAYS")),
 		Screening:              strings.TrimSpace(os.Getenv("ACP_SCREENING")),
 		FullSweepWeekday:       strings.TrimSpace(os.Getenv("ACP_SCREENING_FULL_SWEEP_WEEKDAY")),
 		Repair:                 strings.TrimSpace(os.Getenv("ACP_REPAIR")),
@@ -130,6 +134,9 @@ func acpConfig(s acpSettings) (acp.Config, []string, error) {
 		return acp.Config{}, nil, err
 	}
 	cfg.DailyLimit = limit
+	if cfg.OverdueGraceDays, err = parseACPOverdueGraceDays(s.OverdueGraceDays); err != nil {
+		return acp.Config{}, nil, err
+	}
 	if cfg.Screening, err = parseACPScreening(s.Screening); err != nil {
 		return acp.Config{}, nil, err
 	}
@@ -194,6 +201,23 @@ func parseACPDailyLimit(v string) (int, error) {
 		return 0, fmt.Errorf("ACP_DAILY_LIMIT=%q must be a non-negative integer (0 = no cap)", v)
 	}
 	return n, nil
+}
+
+// parseACPOverdueGraceDays reads ACP_OVERDUE_GRACE_DAYS: the calendar days
+// between the internal warning for a project found past its end date and its
+// suspension. Unset or empty is sweep.DefaultOverdueGraceDays (7); 0 is valid
+// (warn in one run, suspend in the next); anything else that is not a
+// non-negative integer is refused.
+func parseACPOverdueGraceDays(v string) (*int, error) {
+	if v == "" {
+		d := sweep.DefaultOverdueGraceDays
+		return &d, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return nil, fmt.Errorf("ACP_OVERDUE_GRACE_DAYS=%q must be a non-negative integer (default %d)", v, sweep.DefaultOverdueGraceDays)
+	}
+	return &n, nil
 }
 
 // parseACPScreening reads ACP_SCREENING: "on" (the default, also when unset
