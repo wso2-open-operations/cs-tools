@@ -147,8 +147,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 			// Only marks where the request came from; the data scope is the user's.
 			scope.ViaCustomerPortal = true
 			if scope.Unrestricted {
-				// Staff see every project, so their scope does not say which ones
-				// they are a contact of; read that separately.
+				// A staff scope covers every project, so read their contacts separately.
 				ids, err := s.repo.RegisteredProjectIDs(ctx, id.UserEmail)
 				if err != nil {
 					return AccessScope{}, err
