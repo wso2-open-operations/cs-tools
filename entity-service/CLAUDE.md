@@ -5329,6 +5329,9 @@ the variable names (`exclusiveCount`/`combinableCount` in both files' own
   every other field in this bundle follows ServiceNow's own "a plain field
   write only returns `{id, updatedOn, updatedBy}`" contract -- the caller
   re-reads via `GetCaseByID` to see the new value.
+- **Closing a plain `case`** (state `closed` or `solution_proposed`) requires `resolutionCode`, `cause` and non-blank
+  `closeNotes` from an internal caller and refuses any of them from an external caller, before anything is written
+  (`case_service.go`; the auto-closure job sends all three). Other case-like types are not required to send them.
 - **`resolutionCode`/`cause`/`closeNotes` are deliberately NOT in either
   group above.** `sn_case_service.go`'s own UpdateCase only allows them
   alongside a `state` transition, and only to `closed` or
