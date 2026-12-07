@@ -1741,16 +1741,19 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 
 	// Closing a "case" needs WSO2's resolution classification: internal callers
 	// must send all three fields, external callers none (it is WSO2 staff
-	// vocabulary). If the type or scope lookup failed, the fields stay
-	// required. Other case-like types are exempt. Runs before the write, so a
-	// refused request changes nothing.
+	// vocabulary). The fields are required only when the state actually
+	// changes; a re-PATCH to the state the case is already in is not a close. If
+	// the current state or type could not be read, the fields stay required.
+	// Other case-like types are exempt. Runs before the write, so a refused
+	// request changes nothing.
 	if req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
+		stateUnchanged := before != nil && before.State != nil && *before.State == *req.State
 		if before == nil || before.Type == nil || *before.Type == "case" {
-			if isInternalCaller {
+			if isInternalCaller && !stateUnchanged {
 				if req.ResolutionCode == nil || req.Cause == nil || req.CloseNotes == nil || strings.TrimSpace(*req.CloseNotes) == "" {
 					return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are required when state is closed or solution_proposed"}
 				}
-			} else if req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil {
+			} else if !isInternalCaller && (req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil) {
 				return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are not allowed for external callers"}
 			}
 		}

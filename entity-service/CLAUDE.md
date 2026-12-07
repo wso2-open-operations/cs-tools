@@ -4813,7 +4813,8 @@ me" and acknowledge are plain writes. The contract was ported from the old Servi
   re-reads via `GetCaseByID` to see the new value.
 - **Closing a plain `case`** (state `closed` or `solution_proposed`) requires `resolutionCode`, `cause` and non-blank
   `closeNotes` from an internal caller and refuses any of them from an external caller, before anything is written
-  (`case_service.go`; the auto-closure job sends all three). Other case-like types are not required to send them.
+  (`case_service.go`; the auto-closure job sends all three). Other case-like types are not required to send them, and
+  neither is a request for the state the case is already in.
 - **`resolutionCode`/`cause`/`closeNotes` are deliberately NOT in either
   group above.** They are only allowed
   alongside a `state` transition, and only to `closed` or

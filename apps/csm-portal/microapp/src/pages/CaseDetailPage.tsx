@@ -318,7 +318,7 @@ function CaseDetailContent({ id }: { id: string }) {
         setResolutionTarget(null);
         invalidateCase();
       })
-      .catch(() => setMutationError("Could not update the case. Please try again."))
+      .catch((error) => setMutationError(toApiError(error, "Could not update the case. Please try again.").message))
       .finally(() => setIsMutating(false));
   };
 
