@@ -4,8 +4,7 @@ Go HTTP server (`net/http`, standard library only) that owns all core CS-platfor
 
 ## Architecture
 
-> PostgreSQL is the only data source. `DATA_SOURCE` and `SLA_DATA_SOURCE` are still read, but only
-> `postgres` is accepted. The `sn_writeback_failures` table and the `sn_*` id columns remain in the
+> PostgreSQL is the only data source; there is no `DATA_SOURCE` setting. The `sn_writeback_failures` table and the `sn_*` id columns remain in the
 > schema (migrations are forward-only); nothing writes the table.
 
 > **`cmd/` holds exactly one directory: `cmd/api`.** Never add a second
@@ -111,10 +110,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `HR_ENTITY_BASE_URL` / `HR_ENTITY_TOKEN_URL` / `HR_ENTITY_CLIENT_ID` / `HR_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection to the HR entity GraphQL service (the GraphQL endpoint URL), for each member's location. All four or none. Unset: every member falls back to their team's country |
 
 \* `DB_USER`/`DB_PASSWORD`/`DB_NAME` are all required: `Config.Validate` fails
-startup without them. PostgreSQL is the only data source. `DATA_SOURCE` and
-`SLA_DATA_SOURCE` are still read, but only `postgres` is accepted, so a
-deployment still set to a removed mode (`servicenow`, `postgres-servicenow-dual-write`)
-fails fast. (`NewRouter` still tolerates a nil pool, which tests rely on.)
+startup without them. (`NewRouter still tolerates a nil pool, which tests rely on.)
 
 `CSM_TEAM_REGISTRY` and `CSM_USER_ROLES` are **not read here**. The team registry
 and the assignable-role allow-list are organisation vocabulary and live in the CSM

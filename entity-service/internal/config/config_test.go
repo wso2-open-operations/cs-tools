@@ -30,11 +30,9 @@ import (
 // test only needs to override the field(s) under test.
 func baseValidConfig() Config {
 	return Config{
-		DataSource:    dataSourcePostgres,
-		SLADataSource: dataSourcePostgres,
-		DBUser:        "user",
-		DBPassword:    "password",
-		DBName:        "db",
+		DBUser:     "user",
+		DBPassword: "password",
+		DBName:     "db",
 		// Both ports carry their real defaults: Load always populates them,
 		// and Validate rejects the two being equal — which a zero-value
 		// Config would be.
@@ -1289,32 +1287,5 @@ func TestLoad_AuditLogEnabled(t *testing.T) {
 		if got := Load().AuditLogEnabled; got != want {
 			t.Errorf("CSM_AUDIT_LOG_ENABLED=%q -> %v, want %v", value, got, want)
 		}
-	}
-}
-
-// DATA_SOURCE and SLA_DATA_SOURCE accept only "postgres": a deployment still
-// configured for a ServiceNow mode must fail to start rather than run on
-// Postgres unnoticed.
-func TestConfig_Validate_OnlyPostgresDataSources(t *testing.T) {
-	for _, v := range []string{"servicenow", "postgres-servicenow-dual-write", "bogus", ""} {
-		c := baseValidConfig()
-		c.DataSource = v
-		if err := c.Validate(); err == nil {
-			t.Errorf("DATA_SOURCE=%q: Validate() = nil, want an error", v)
-		}
-		c = baseValidConfig()
-		c.SLADataSource = v
-		if err := c.Validate(); err == nil {
-			t.Errorf("SLA_DATA_SOURCE=%q: Validate() = nil, want an error", v)
-		}
-	}
-}
-
-func TestLoad_DataSourcesDefaultToPostgres(t *testing.T) {
-	t.Setenv("DATA_SOURCE", "")
-	t.Setenv("SLA_DATA_SOURCE", "")
-	c := Load()
-	if c.DataSource != dataSourcePostgres || c.SLADataSource != dataSourcePostgres {
-		t.Errorf("DataSource=%q SLADataSource=%q, want both %q", c.DataSource, c.SLADataSource, dataSourcePostgres)
 	}
 }

@@ -42,11 +42,10 @@ func newMembershipRegistrationRouter(t *testing.T, membershipRegistrationEnabled
 	t.Cleanup(pool.Close)
 
 	cfg := &config.Config{
-		DataSource:              "postgres",
-		SalesEntityBaseURL:      "https://example.invalid",
-		SalesEntityTokenURL:     "https://example.invalid/oauth2/token",
-		SalesEntityClientID:     "test-client",
-		SalesEntityClientSecret: "test-secret",
+		SalesEntityBaseURL:                            "https://example.invalid",
+		SalesEntityTokenURL:                           "https://example.invalid/oauth2/token",
+		SalesEntityClientID:                           "test-client",
+		SalesEntityClientSecret:                       "test-secret",
 		CSMMigrationSalesforceMembershipIngestEnabled: true,
 		CSMMigrationMembershipRegistrationEnabled:     membershipRegistrationEnabled,
 	}

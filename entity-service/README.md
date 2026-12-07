@@ -103,10 +103,9 @@ PostgreSQL is the system of record for every entity and the only supported data 
 entity is served through a service interface that `routes.go` wires to its PostgreSQL-backed
 implementation. The earlier `servicenow` and `postgres-servicenow-dual-write` modes (an external
 ticketing system reached through an integration service, with or without PostgreSQL mirroring)
-were removed. `DATA_SOURCE` and `SLA_DATA_SOURCE` are still read, but only `postgres` (the
-default) is accepted, so a deployment still configured for the old modes fails at startup instead
-of silently running on PostgreSQL. Attachments have no setting: their files are in Azure Blob
-Storage and their metadata is always read from PostgreSQL.
+were removed, along with the `DATA_SOURCE` and `SLA_DATA_SOURCE` settings; a value left in the
+environment is ignored. Attachment files are in Azure Blob Storage and their metadata is always
+read from PostgreSQL.
 
 Features that exist only in the new platform (team schedules, the event outbox, scheduled-task
 claim state, SLA status, and similar) are stored in PostgreSQL as well.
@@ -437,8 +436,6 @@ does not read.
 
 | Variable | Required | Default | Description | Example |
 | -------- | -------- | ------- | ----------- | ------- |
-| `DATA_SOURCE` | No | `postgres` | Only `postgres` is accepted; any other value fails startup. See [Data source](#data-source). | `postgres` |
-| `SLA_DATA_SOURCE` | No | `postgres` | Only `postgres` is accepted; any other value fails startup. | `postgres` |
 
 ### Authentication and caller trust
 

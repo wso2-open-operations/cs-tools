@@ -41,12 +41,6 @@ const (
 	DefaultUpstreamClientTimeout = 60 * time.Second
 )
 
-// dataSourcePostgres is the only data source this service supports. DATA_SOURCE
-// and SLA_DATA_SOURCE are still read, but only so that a deployment still
-// configured for the retired ServiceNow modes fails to start instead of
-// silently running on Postgres -- see Validate.
-const dataSourcePostgres = "postgres"
-
 // Config holds all environment-driven settings for the service.
 type Config struct {
 	DBHost string
@@ -117,19 +111,11 @@ type Config struct {
 	// the handful of routes registered on the health mux — no basePath or
 	// gateway rule stands between a misconfiguration and the whole API.
 	HealthPort string
-	// DataSource is DATA_SOURCE. Defaults to "postgres", the only value Validate
-	// accepts.
-	DataSource string
-	// SLADataSource is SLA_DATA_SOURCE. Defaults to "postgres", the only value
-	// Validate accepts.
-	SLADataSource string
 	// CSMSLAEngineEnabled gates this service's own in-process SLA clock
 	// engine (internal/service/sla_engine_service.go, source='CSM' "sla"
 	// rows -- see repository.SLAEngineRepository's own doc comment for why
 	// this engine's clocks must never carry the 'SERVICENOW' tag instead, a
-	// real external sync job's own ownership tag) -- independently of
-	// DataSource/SLADataSource, and
-	// independently of whether an external SLA engine is also tracking the
+	// real external sync job's own ownership tag) -- independently of whether an external SLA engine is also tracking the
 	// same case. Defaults to true: this engine is meant to run on every
 	// deployment regardless of data source, not just the ones that already
 	// involve the external system, which is how it used to be gated in
@@ -862,8 +848,6 @@ func Load() *Config {
 		DBPoolMaxConnIdleTime:           duration("DB_POOL_MAX_CONN_IDLE_TIME", 5*time.Minute),
 		ServerPort:                      getEnvOrDefault("SERVER_PORT", "8080"),
 		HealthPort:                      getEnvOrDefault("HEALTH_PORT", "8081"),
-		DataSource:                      getEnvOrDefault("DATA_SOURCE", dataSourcePostgres),
-		SLADataSource:                   getEnvOrDefault("SLA_DATA_SOURCE", dataSourcePostgres),
 		CSMSLAEngineEnabled:             envFlagOn("CSM_SLA_ENGINE_ENABLED"),
 		EventHubBroker:                  os.Getenv("EVENT_HUB_BROKER"),
 		EventHubConnectionString:        os.Getenv("EVENT_HUB_CONNECTION_STRING"),
@@ -1211,14 +1195,6 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("HEALTH_PORT (%s) must differ from SERVER_PORT (%s)", c.HealthPort, c.ServerPort)
 	}
 
-	// ServiceNow is no longer a data source: refuse a deployment still pointed
-	// at it rather than quietly serving from Postgres.
-	if c.DataSource != dataSourcePostgres {
-		return fmt.Errorf("invalid DATA_SOURCE %q: unset it or set it to %q", c.DataSource, dataSourcePostgres)
-	}
-	if c.SLADataSource != dataSourcePostgres {
-		return fmt.Errorf("invalid SLA_DATA_SOURCE %q: unset it or set it to %q", c.SLADataSource, dataSourcePostgres)
-	}
 	// Postgres holds every entity, so the credentials are mandatory.
 	dbComplete := c.DBUser != "" && c.DBPassword != "" && c.DBName != ""
 	if !dbComplete {

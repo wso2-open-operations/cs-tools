@@ -35,7 +35,7 @@ func newPostgresRouterForRegistry(t *testing.T) http.Handler {
 		t.Fatalf("build pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	cfg := &config.Config{DataSource: "postgres"}
+	cfg := &config.Config{}
 	withTestAuth(t, cfg)
 	router, _ := NewRouter(pool, cfg)
 	return router

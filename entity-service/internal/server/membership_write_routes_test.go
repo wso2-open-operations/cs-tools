@@ -54,7 +54,6 @@ func newPortalWriteRouter(t *testing.T, flagOn bool) http.Handler {
 	t.Cleanup(pool.Close)
 
 	cfg := &config.Config{
-		DataSource:                      "postgres",
 		DBUser:                          "unused",
 		DBPassword:                      "unused",
 		DBName:                          "unused",
@@ -121,10 +120,7 @@ func TestPortalMembershipWriteRoutesArePresentWhenTheFlagIsOn(t *testing.T) {
 // the flag alone is not enough, because half of every one of these writes
 // goes to Salesforce.
 func TestPortalMembershipWriteRoutesNeedSalesEntity(t *testing.T) {
-	cfg := &config.Config{
-		DataSource:                      "postgres",
-		CSMMigrationPortalWritesEnabled: true,
-	}
+	cfg := &config.Config{CSMMigrationPortalWritesEnabled: true}
 	if cfg.HasPortalMembershipWrites() {
 		t.Error("the writes must not be enabled without a sales-entity-service connection")
 	}

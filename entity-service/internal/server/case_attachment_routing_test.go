@@ -29,7 +29,7 @@ import (
 // routes are no longer served by any data source. Files are held by the portal
 // backends in Azure Blob Storage; entity-service only keeps their metadata.
 func TestLegacyAttachmentRoutes_AreGone(t *testing.T) {
-	cfg := &config.Config{DataSource: "postgres"}
+	cfg := &config.Config{}
 	withTestAuth(t, cfg)
 	router, _ := NewRouter(nil, cfg)
 
@@ -55,7 +55,7 @@ func TestLegacyAttachmentRoutes_AreGone(t *testing.T) {
 // TestAttachmentSearchRoute_IsStillServed pins that listing attachment metadata
 // from PostgreSQL stays registered.
 func TestAttachmentSearchRoute_IsStillServed(t *testing.T) {
-	cfg := &config.Config{DataSource: "postgres"}
+	cfg := &config.Config{}
 	withTestAuth(t, cfg)
 	router, _ := NewRouter(nil, cfg)
 
