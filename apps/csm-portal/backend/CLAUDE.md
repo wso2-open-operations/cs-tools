@@ -632,8 +632,9 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   `POST /wso2-cloud-requests/{id}/billing-account` (`billingAccountRecorder`), then updates the subscription. A
   recorded account is reused and a subscription already on the plan gets only its contract end, so a failed
   approval can be approved again. An account created but not recorded is logged at ERROR with its id; a retry finds it as the
-  organization's only wire account and reuses it. A resolve that fails after the apply is logged at ERROR ("change applied but the approval was
-  not recorded") for a person to put right; its claim is kept until it lapses. A rejection is forwarded
+  organization's only wire account and reuses it. A resolve that fails after the apply is logged at ERROR with `alert=wso2_cloud_approval_not_recorded` and ids
+  only (`wso2_cloud_alert.go`; alerts match on that key, so never rename it); its claim is kept until it lapses, and the
+  approver is told (503) to approve again in 5 minutes, which is safe. A rejection is forwarded
   straight away.
 - **Customer and internal upgrades.** An upgrade names `upgradeKind`. A customer upgrade names a Salesforce
   account with an active subscription and one of its projects, which the org is linked to (entity-service checks both

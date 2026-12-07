@@ -421,8 +421,8 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 		// from being rejected or cancelled until it lapses. Logged at ERROR so
 		// it can be put right; approving it again is safe (the plan change can
 		// be repeated and the billing account is reused).
-		slog.ErrorContext(r.Context(), "wso2 cloud: change applied but the approval was not recorded", "userID", callerID, "requestId", stored.ID, "type", stored.Type, "err", err)
-		h.writeUpstreamError(w, err, fallback)
+		alertApprovalNotRecorded(r.Context(), callerID, stored, err)
+		h.writeApprovalNotRecorded(w, err)
 		return
 	}
 	if stored.isCustomerUpgrade() && !h.isDryRun() {
