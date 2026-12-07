@@ -1125,7 +1125,7 @@ func (c *Config) HasDatabase() bool {
 
 // Validate checks that the configuration is self-consistent. It returns an
 // error if SERVER_PORT/HEALTH_PORT are unusable or resolve to the same
-// port, if DATA_SOURCE is not "postgres", if the DB variables are missing,
+// port, if the DB variables are missing,
 // if EVENT_HUB_BROKER/EVENT_HUB_CONNECTION_STRING/EVENT_HUB_TOPIC are only
 // partially set, if the SALES_ENTITY_* vars are only partially set, or if
 // SERVER_READ_TIMEOUT/SERVER_WRITE_TIMEOUT/REQUEST_TIMEOUT/

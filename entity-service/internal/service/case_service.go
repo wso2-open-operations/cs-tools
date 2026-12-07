@@ -118,8 +118,7 @@ func WithSRNotices(svc CaseService, n *SRNoticeService) CaseService {
 // CaseService. A separate wiring step rather than extending
 // NewCaseService's own signature -- those
 // constructors' doc comments already establish the precedent this follows:
-// every existing call site (every test, every other DataSource branch in
-// routes.go) keeps working completely unchanged, since this capability is
+// every existing call site (every test) keeps working completely unchanged, since this capability is
 // optional and nil-safe to omit. A no-op (returns svc unchanged) if svc is
 // not a *caseService -- defensive; every real construction path is.
 func WithProductCategoryEnforcement(svc CaseService, referenceDataRepo repository.ReferenceDataRepository, deployedProductRepo repository.DeployedProductRepository) CaseService {
@@ -138,8 +137,8 @@ func WithProductCategoryEnforcement(svc CaseService, referenceDataRepo repositor
 // events.CommentAddedPayload.IsSupportEngineerResponse both silently stay
 // unset by default. Same post-
 // construction wiring shape as WithProductCategoryEnforcement, for the same
-// reason -- NewCaseService already has 60+ call sites (every test, every
-// other DataSource branch in routes.go), and a signature change would touch
+// reason -- NewCaseService already has 60+ call sites (every test), and a
+// signature change would touch
 // all of them for a capability that's optional and nil-safe to omit.
 func WithCSEngineerRole(svc CaseService, csEngineerRole string) CaseService {
 	if cs, ok := svc.(*caseService); ok {
@@ -167,8 +166,8 @@ func WithInlineImageLinker(svc CaseService, l InlineImageLinker) CaseService {
 // severity. Same post-construction wiring shape as WithCSEngineerRole, for
 // the same reason -- optional, nil-safe to omit (every slaEngine call site in
 // this file already tolerates s.slaEngine == nil), and every existing
-// NewCaseService call site (60+, every test, every other DataSource branch
-// in routes.go) keeps working completely unchanged. slaEngine may itself be
+// NewCaseService call site (60+, every test)
+// keeps working completely unchanged. slaEngine may itself be
 // nil (config.CSMSLAEngineEnabled == false, or no database configured at
 // all) -- that's the normal "engine turned off" case, not an error.
 func WithDeletedAttachmentsForCSMPortal(svc CaseService, csmPortalClientID string) CaseService {
@@ -1155,7 +1154,7 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 		s.completeResponseSLAOnComment(ctx, req.CaseID, isSupportEngineerResponse)
 	}
 
-	// Event publishing follows the write, not DATA_SOURCE -- see
+	// Event publishing follows the write -- see
 	// publishCaseCreatedEvent's own doc comment for why. authorName reuses
 	// the actor already resolved above.
 	if s.publisher != nil {
@@ -1822,7 +1821,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		s.recordFieldChangeActivity(ctx, req.ID, "work_state", humanizeSnakeCase(string(derefWorkState(before.WorkState))), humanizeSnakeCase(string(*c.WorkState)), actorEmail)
 	}
 
-	// Event publishing follows the write, not DATA_SOURCE -- see
+	// Event publishing follows the write -- see
 	// publishCaseCreatedEvent's own doc comment for why: whatever mode
 	// actually recorded this change in Postgres is the one that should
 	// notify about it, so a future data-source change doesn't silently stop
@@ -2251,8 +2250,8 @@ func (s *caseService) updateCaseAssignee(ctx context.Context, req domain.UpdateC
 		assigneeEmail = assignee.Email
 	}
 
-	// Event publishing/activity-feed logging both follow the write, not
-	// DATA_SOURCE -- see publishCaseCreatedEvent's own doc comment for why.
+	// Event publishing/activity-feed logging both follow the write -- see
+	// publishCaseCreatedEvent's own doc comment for why.
 	if changed {
 		s.publishCaseAssigned(ctx, req.ID, assigneeName, assigneeEmail)
 		s.recordFieldChangeActivity(ctx, req.ID, "assigned_to_id", previousAssigneeName, assigneeName, actor.Email)

@@ -26,7 +26,7 @@ import (
 // These three tests cover the plain-Postgres path's SLA clock registration
 // — a real, reported gap this closes: before
 // WithSLAEngine existed, caseService.CreateCase (the NewCaseService path,
-// used for plain DATA_SOURCE=postgres with no ServiceNow mirror at all)
+// used for plain Postgres with no ServiceNow mirror at all)
 // never called RegisterCaseClocks at all, so such a case got no SLA
 // tracking whatsoever from creation onward, regardless of severity.
 // fakeSLAEngineService is shared across these tests (same

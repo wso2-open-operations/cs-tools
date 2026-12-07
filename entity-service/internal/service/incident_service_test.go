@@ -649,7 +649,7 @@ func TestIncidentService_UpdateIncident_StartProgressClaims(t *testing.T) {
 }
 
 // TestIncidentService_UpdateIncident_PlainPostgresClaimAndNote is the alert-born SRE incident on
-// DATA_SOURCE=postgres: the engineer's claim (In Progress + assignee) and a work note in one PATCH
+// The engineer's claim (In Progress + assignee) and a work note in one PATCH
 // are both written.
 func TestIncidentService_UpdateIncident_PlainPostgresClaimAndNote(t *testing.T) {
 	engineer := "88888888-8888-8888-8888-888888888888"

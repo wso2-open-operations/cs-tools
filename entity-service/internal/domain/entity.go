@@ -3433,9 +3433,8 @@ type ParsedCaseFilters struct {
 	// HasBreachedSLA filters cases to those with a currently-breached SLA
 	// against the 10 named SLA definitions, from the "slaBreached" filter
 	// field's eq value (optional; nil means no filter on this field). Wire
-	// field on the SN payload: "slaBreached". Implemented on both data
-	// sources -- same EXISTS-over-sla_live/forwarded-to-ServiceNow and
-	// SLADataSource-driven delegation as TaskSLAFilter above.
+	// field on the SN payload: "slaBreached". Same EXISTS-over-sla_live
+	// filter as TaskSLAFilter above.
 	HasBreachedSLA *bool
 	// HasActiveAccountEscalation filters cases to those whose parent ACCOUNT
 	// has an active escalation (active_account_escalation.state IN 100,101),
@@ -7025,7 +7024,7 @@ type CreateIncidentRequest struct {
 	Urgency             IncidentUrgency      `json:"urgency"`
 	// AssignmentGroupID is optional. The incident service decides the group
 	// once, before either create path runs (resolveAssignmentGroup), the same
-	// way for every caller and DATA_SOURCE:
+	// way for every caller:
 	//   - sent: used if it is an active group that is the support group of at
 	//     least one service, else 400 (blank counts as not sent);
 	//   - not sent: the service's support group;
@@ -8738,7 +8737,7 @@ type InstanceUsageStatsResponse struct {
 //
 // Unlike every other entity in this file, this has no ServiceNow equivalent
 // — it is this service's own operational bookkeeping, not platform data. It
-// is always backed by Postgres regardless of DATA_SOURCE (see
+// is always backed by Postgres (see
 // internal/db/postgres.go).
 type EventPublishFailure struct {
 	ID        string          `json:"id"`
@@ -9211,7 +9210,7 @@ type SLADurationPolicyResponse struct {
 
 // AnnouncementRequestState is the lifecycle state of an announcement_requests
 // row. Like SLAClock and EventPublishFailure, this entity has no ServiceNow
-// equivalent and is always backed by Postgres regardless of DATA_SOURCE.
+// equivalent and is always backed by Postgres.
 //
 //	draft             Editable. May have a recorded dry run (see
 //	                   AnnouncementRequest.DryRunCaseID) but nothing has been
@@ -9642,7 +9641,7 @@ type SearchAnnouncementRequestDeliveriesResponse struct {
 // independently-scheduled jobs. See that component's own CLAUDE.md for the
 // full design ("period keys", "supersede"); this service only stores the
 // result. Like SLAClock and EventPublishFailure, this has no ServiceNow
-// equivalent and is always backed by Postgres regardless of DATA_SOURCE.
+// equivalent and is always backed by Postgres.
 //
 // TaskName is a caller-defined registry key, not a fixed enum — same
 // reasoning as SLAClock.ClockType: which sub-crons exist, and on what
@@ -9958,7 +9957,7 @@ type CreateKBManagerGroupRequest struct {
 // resolved event for the same underlying condition both map onto the same
 // incident rather than each creating its own. Like SLAClock and
 // ScheduledTaskRun, this is CSM-native data with no ServiceNow equivalent
-// and is always backed by Postgres regardless of DATA_SOURCE.
+// and is always backed by Postgres.
 //
 // Source/UniqueIdentifier together identify the correlation key a caller
 // uses to find prior alerts for the same underlying condition (see
@@ -10040,7 +10039,7 @@ const (
 // the customer manually flagged an already-Closed record.
 //
 // Like EventPublishFailure/SLAClock, this has no ServiceNow equivalent and
-// is always backed by Postgres regardless of DATA_SOURCE. WorkItemID is a
+// is always backed by Postgres. WorkItemID is a
 // real foreign key into work_item(id) — every in-scope record type is a
 // work_item row (case-like types via the shared "case" extension table,
 // Change Request via its own work_item extension), so this one FK covers

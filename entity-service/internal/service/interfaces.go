@@ -1127,8 +1127,7 @@ type CommentService interface {
 // PendingVerificationService defines the operations available on the
 // pending-verifications entity -- see domain.PendingVerification's own doc
 // comment for what it's for. Like SLAClockService/EventPublishFailureService,
-// this has no ServiceNow equivalent and is always backed by Postgres
-// regardless of DATA_SOURCE.
+// this has no ServiceNow equivalent and is always backed by Postgres.
 type PendingVerificationService interface {
 	// CreatePendingVerification adds a work item to a project's Pending
 	// Verification list.

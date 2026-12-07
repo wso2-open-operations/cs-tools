@@ -23,7 +23,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// pgNotesRepo records the comments DATA_SOURCE=postgres writes for an incident update. (Creating an
+// pgNotesRepo records the comments Postgres writes for an incident update. (Creating an
 // incident on Postgres is covered by incident_create_portal_test.go.)
 type pgNotesRepo struct {
 	stubIncidentRepo

@@ -64,7 +64,7 @@ func TestProblemTransitions_MatchServiceNow(t *testing.T) {
 	}
 }
 
-// DATA_SOURCE=postgres: the move and its fields go to Postgres in one call,
+// The move and its fields go to Postgres in one call,
 // with the from-state enforced; there is no ServiceNow to call.
 func TestUpdateProblem_PlainPostgres_TransitionEnforcesFromState(t *testing.T) {
 	var gotT repository.ProblemTransition
@@ -94,7 +94,7 @@ func TestUpdateProblem_PlainPostgres_TransitionEnforcesFromState(t *testing.T) {
 	}
 }
 
-// DATA_SOURCE=postgres: plain fields (now including the assignment group)
+// Plain fields (now including the assignment group)
 // are written.
 func TestUpdateProblem_PlainPostgres_FieldsIncludingAssignmentGroup(t *testing.T) {
 	var got domain.UpdateProblemRequest

@@ -55,7 +55,7 @@ const errAssignmentGroupNotAllowed = "assignmentGroupId must be an active group 
 //
 // *** THE ONLY PLACE THE GROUP IS CHOSEN. *** Every caller -- the portal, the
 // microapp, alert-born incidents from sre-alert-core-service, any M2M client --
-// and every DATA_SOURCE goes through it, once, before any write:
+// goes through it, once, before any write:
 //
 //  1. assignmentGroupId sent: used if it is in the support-group set, else a
 //     400 (a value that is not a UUID is a 400 too). A blank value is not sent.

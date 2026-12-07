@@ -2633,7 +2633,7 @@ func TestCaseService_CreateCaseComment_DoesNotCompleteResponseSLAForNonEngineer(
 
 // TestCaseService_CreateCaseComment_PublishesCommentAdded is the regression
 // guard for a real bug: caseService.CreateCaseComment never published
-// case.comment_added at all, for any DATA_SOURCE that writes comments
+// case.comment_added at all, for any path that writes comments
 // through this repository -- the publish wiring was simply missing here. Also proves
 // the author's display name is built from the already-resolved actor
 // (FirstName/LastName), with no SearchCaseComments re-fetch needed.
@@ -2785,7 +2785,7 @@ func TestCaseService_CreateCaseComment_DoesNotPublishIsSupportEngineerResponseFo
 }
 
 // TestCaseService_CreateCaseComment_PlainNewCaseServiceNeedsWithCSEngineerRole
-// is the regression guard for the plain DATA_SOURCE=postgres wiring gap:
+// is the regression guard for the plain-Postgres wiring gap:
 // NewCaseService has no
 // csEngineerRole constructor parameter at all, so a caseService built from
 // it alone can never confirm a comment author as a support engineer, no

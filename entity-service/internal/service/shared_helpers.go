@@ -826,8 +826,8 @@ func registerIncidentSLAClocksEvent(ctx context.Context, slaEngine SLAEngineServ
 
 // publishWorkaroundProvidedEvent publishes case.workaround_provided — see
 // events.WorkaroundProvidedPayload's own doc comment for why this exists.
-// Factored out to a package-level function, same "follow the write, not
-// DATA_SOURCE" reasoning as publishSeverityChangedEvent's own doc comment,
+// Factored out to a package-level function, same "follow the write"
+// reasoning as publishSeverityChangedEvent's own doc comment,
 // so any caller can use it without duplicating it. The payload carries only the case id —
 // there's no recipient audience and no display enrichment to resolve for a
 // pure tracking signal, so this needs no CaseView at all.
@@ -924,7 +924,7 @@ const publishSeverityChangedTimeout = 5 * time.Second
 
 // publishSeverityChangedEvent is publishSeverityChanged's actual body,
 // factored out to a package-level function so caseService.UpdateCase can
-// call it too — same "follow the write, not DATA_SOURCE" reasoning as
+// call it too — same "follow the write" reasoning as
 // publishStatusChangedEvent's own doc comment. oldSeverity/newSeverity are
 // plain severity strings (either case; upper-cased here) — the caller has
 // already confirmed they actually differ, not a caller re-PATCHing the
@@ -1074,7 +1074,7 @@ func publishIncidentCreatedEvent(ctx context.Context, publisher EventPublisherSe
 
 // publishCommentAddedEvent is publishCommentAdded's actual body, factored
 // out to a package-level function so caseService.CreateCaseComment can call
-// it too — same "follow the write, not DATA_SOURCE" reasoning as
+// it too — same "follow the write" reasoning as
 // publishCaseCreatedEvent's own doc comment. authorName is the comment
 // author's already-resolved display name — see publishCommentAdded's own
 // doc comment for why resolving it stays with each caller rather than

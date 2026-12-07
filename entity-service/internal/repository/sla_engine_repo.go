@@ -383,8 +383,8 @@ type IncidentFacts struct {
 // SLAEngineRepository defines the read/write operations backing this
 // service's own in-process SLA engine (internal/service/sla_policy_resolver.go,
 // sla_engine_service.go). Every clock it writes goes into the "sla" table,
-// which this repository is now the ONLY writer of under every DATA_SOURCE
-// mode. That wasn't always true: until migration 0268, every clock this
+// which this repository is now the ONLY writer of.
+// That wasn't always true: until migration 0268, every clock this
 // engine wrote was tagged source='CSM' (migration 0134's enum) specifically
 // to keep it apart from source='SERVICENOW' rows a separate, continuously-
 // running external sync job also wrote into the same table -- the two were

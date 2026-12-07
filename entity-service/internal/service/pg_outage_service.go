@@ -34,7 +34,7 @@ import (
 // *** IT MIMICS THE SERVICENOW SERVICE, DELIBERATELY AND LITERALLY. ***
 // Same validation, same error messages, same response shapes -- the portal is
 // already built against them, and the whole point is that the Outages page
-// keeps working unchanged once DATA_SOURCE leaves "servicenow". Any difference from the
+// keeps working unchanged now that ServiceNow is gone. Any difference from the
 // original behavior is a bug unless commented.
 //
 // *** IT EXISTS BECAUSE THE PAGE WAS SIMPLY OFF WITHOUT IT. *** The outage
