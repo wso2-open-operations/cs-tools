@@ -15,18 +15,16 @@
 // under the License.
 
 /**
- * A project's onboarding package price for display, or "—" when it is not
- * known (no priced onboarding line, or a caller the backend withholds it
- * from). The amount has no currency: the stored Salesforce line carries none,
- * so no symbol or code is added here. Whole amounts show no decimals ("5,000"),
- * others two ("12,500.50"), with thousands separators in a fixed locale so the
- * overview and the Onboarding tab read the same for every viewer.
+ * A USD amount for display, such as "USD 12,500.50", or "—" when it is not
+ * known. Whole amounts show no decimals ("USD 5,000"), others two. A fixed
+ * locale keeps the thousands separators the same for every viewer.
  */
-export function formatOnboardingPackagePrice(value?: number | null): string {
+export function formatUsdAmount(value?: number | null): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const decimals = Number.isInteger(value) ? 0 : 2;
-  return new Intl.NumberFormat("en-US", {
+  const amount = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(value);
+  return `USD ${amount}`;
 }

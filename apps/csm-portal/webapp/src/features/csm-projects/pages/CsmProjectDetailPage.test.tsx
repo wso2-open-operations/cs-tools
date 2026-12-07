@@ -430,7 +430,7 @@ describe("CsmProjectDetailPage — Onboarding Package Price", () => {
     });
     renderPage();
     expect(screen.getByText("Onboarding Package Price")).toBeInTheDocument();
-    expect(screen.getByText("12,500.50")).toBeInTheDocument();
+    expect(screen.getByText("USD 12,500.50")).toBeInTheDocument();
   });
 
   it("renders the price cell with a dash when no price is known", () => {
@@ -451,7 +451,7 @@ describe("CsmProjectDetailPage — Onboarding Package Price", () => {
     });
     renderPage();
     expect(screen.queryByText("Onboarding Package Price")).not.toBeInTheDocument();
-    expect(screen.queryByText("5,000")).not.toBeInTheDocument();
+    expect(screen.queryByText("USD 5,000")).not.toBeInTheDocument();
   });
 
   it("hides the price cell when there is no onboarding engagement at all", () => {
