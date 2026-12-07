@@ -33,6 +33,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] An integration test that registers fixture cleanup with `t.Cleanup` closes its pool with
+      `t.Cleanup(pool.Close)` too, never `defer pool.Close()` — a deferred close runs before the
+      cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
+      incident project-reference test).
 
 ## API design and naming
 
@@ -111,6 +115,12 @@ failure class turns up during review that isn't on this list, add it here in the
       as "CSM portal caller") — staff using a portal had no email on their scope, so the audit log named
       the database role. A CSM portal scope already carries the person in `ViewerEmail` and leaves
       `AuditActor` empty: the audit trigger falls back to `ViewerEmail`.
+- [ ] A lookup of a team's leads, members or Rota Manager grants reads `sme_git_issue_member` /
+      `sme_git_issue_lead` (active internal users only) as well as `team_member`: Product SME leads could
+      not mark their own roster, and a member's Rota Manager grant showed inactive and wrote 403.
+- [ ] A membership check made before a write's transaction is made again, under a lock the removal also
+      takes, inside it: a turn written while the member was being removed survived the removal and kept
+      the removed person on the P0 calls (`lockSMEGitIssueMember`).
 - [ ] A customer-visible response doesn't leak an internal-only field (WSO2 team routing, Salesforce
       ids, another customer's data) — check the field against what the BFF layer is expected to
       trim, don't assume entity-service's own shape is already customer-safe.
@@ -139,3 +149,34 @@ failure class turns up during review that isn't on this list, add it here in the
       rows committed in between (Read Committed gives each statement a new snapshot) — the holiday
       tag cleanup forgot a placement whose tag it never saw, orphaning the tag; a writer acting on
       data read earlier rechecks it (and locks it) in its own transaction.
+- [ ] A state kept from webhook deliveries is ordered by the source's own timestamp, and a removal is
+      kept as a marked row, not deleted: GitHub does not deliver in order, so a late "unassigned", or a
+      board edit after the item's "deleted", would otherwise put back an old state (SME Git issue state, 0315).
+- [ ] Two webhook deliveries with an equal source timestamp are handled on purpose, not by arrival order:
+      GitHub's `updated_at` is whole seconds, so `>=` let a same-second "assigned" overwrite a later
+      "unassigned" and stop the SME calls; a tie must fail toward the safe state (0315).
+- [ ] A webhook event whose parent is not recorded yet is held and applied when the parent arrives, not
+      dropped: a board "In Progress" that came before its issue's first delivery was lost for good (0322).
+- [ ] A rule about one named field filters by that field, not by a value any field can take: "In Progress"
+      on any single-select field (a Phase field, say) would have stopped the SME calls.
+- [ ] A held webhook event has a lifetime that is enforced when it is applied, not only when rows are
+      cleaned up: an event held past its 3 days was still applied if its issue arrived before the next
+      cleanup (0322).
+- [ ] A value a later webhook can no longer see (a field renamed, a draft converted to an issue) is carried
+      over by the event that changes it: GitHub sends no rename event, and a draft's Status was lost when it
+      became an issue, so the SME calls missed the In Progress stop.
+- [ ] Anything a webhook carries over to stored rows (a field's name, a draft's conversion) is ordered like
+      the values it touches, not applied as it arrives: an unordered rename let a delayed older delivery rename
+      Status back, and an older Status edit restore a renamed field, so the SME calls missed or wrongly hit
+      the stop (0324).
+- [ ] An event held under a temporary key (a draft's `draft:<item>`) can still arrive after that key is
+      retired: the retiring event leaves the forwarding (draft to issue), or a late draft edit is held for
+      nobody (0324).
+- [ ] An event skipped because it no longer matches a rule (a field renamed away from Status) still updates,
+      in order, a value already stored or held for that rule: a value changed while the field had another name
+      stayed "In Progress" and stopped the SME calls once another item's edit named the field Status again.
+- [ ] Two write paths that lock the same rows (an advisory lock, then a row) take them in the same order: a
+      rename wrote the board field's name before the issue lock, a Status edit took them the other way round,
+      and the two could deadlock, failing the Status delivery.
+- [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
+      (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.

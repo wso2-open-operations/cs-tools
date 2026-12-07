@@ -30,8 +30,15 @@ func TestLoadCaseGitIssues_TheShippedFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCaseGitIssues: %v", err)
 	}
-	if !c.Matches("P0") || !c.Matches(" p0 ") || c.Matches("P1") || c.Matches("") {
-		t.Fatal("only P0 must start the flow")
+	// P0 to P3 can start it; which of P1-P3 actually call is the saved
+	// settings' choice (smegitissue.priorityOn), P0 always.
+	for _, p := range []string{"P0", " p0 ", "P1", "P2", "P3"} {
+		if !c.Matches(p) {
+			t.Fatalf("%q must be able to start the flow", p)
+		}
+	}
+	if c.Matches("") || c.Matches("P4") {
+		t.Fatal("only P0 to P3 may start the flow")
 	}
 	want := []time.Duration{10 * time.Minute, 20 * time.Minute, 30 * time.Minute}
 	if got := c.Schedule.CallTimes(); !slices.Equal(got, want) {
@@ -46,9 +53,10 @@ func TestLoadCaseGitIssues_RefusesUnknownKeysAndBadRules(t *testing.T) {
 	good := string(smeFlowYAML)
 	for name, raw := range map[string]string{
 		"unknown key":                  strings.Replace(good, "  caseGitIssues:\n", "  caseGitIssues:\n    surprise: true\n", 1),
-		"a priority that is not P0-P3": strings.Replace(good, "priority: [P0]", "priority: [P9]", 1),
-		"no priority":                  strings.Replace(good, "priority: [P0]", "priority: []", 1),
-		"schedule off limits":          strings.Replace(good, "rounds: 3\n", "rounds: 30\n", 1),
+		"a priority that is not P0-P3": strings.Replace(good, "priority: [P0, P1, P2, P3]", "priority: [P0, P9]", 1),
+		"no priority":                  strings.Replace(good, "priority: [P0, P1, P2, P3]", "priority: []", 1),
+		"schedule off limits":          strings.Replace(good, "interval: 10m\n", "interval: 90m\n", 1),
+		"not three levels":             strings.Replace(good, "rounds: 3\n", "rounds: 2\n", 1),
 		"channel not allowed":          strings.Replace(good, "channel: log\n", "channel: sms\n", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -64,10 +72,18 @@ func TestEffective_KeepsSavedValuesInsideTheLimitsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved := Schedule{InitialWait: Duration(5 * time.Minute), Interval: Duration(15 * time.Minute), Rounds: 2}
+	saved := Schedule{InitialWait: Duration(5 * time.Minute), Interval: Duration(15 * time.Minute), Rounds: 3}
 	got, ch, ignored := c.Effective(saved, "both")
 	if got != saved || ch != "both" || len(ignored) != 0 {
 		t.Fatalf("within limits: %+v %q %v", got, ch, ignored)
+	}
+	// Rounds is no setting: one round per level, L1, L2 and L3, whatever an
+	// older saved row (or none) says.
+	for _, rounds := range []int{0, 2, 10} {
+		got, _, ignored = c.Effective(Schedule{InitialWait: Duration(5 * time.Minute), Interval: Duration(15 * time.Minute), Rounds: rounds}, "both")
+		if got.Rounds != 3 || got.InitialWait.D() != 5*time.Minute || got.Interval.D() != 15*time.Minute || len(ignored) != 0 {
+			t.Fatalf("saved rounds %d: %+v %v", rounds, got, ignored)
+		}
 	}
 	got, ch, ignored = c.Effective(Schedule{InitialWait: Duration(2 * time.Hour), Interval: Duration(time.Minute), Rounds: 3}, "sms")
 	if got != c.Schedule || ch != c.Calls.Channel || !slices.Equal(ignored, []string{"schedule", "channel"}) {

@@ -52,7 +52,7 @@ func (e *Engine) postStopped(ctx context.Context, st LadderState, reason cancelR
 	msg.Chain = chainLabel(t)
 	msg.IncidentRef = t.caseRef()
 	msg.Title = t.Title
-	msg.Priority = t.Priority
+	msg.Priority = t.shownPriority()
 	msg.Paged = pagedList(st)
 	msg.Cancelled = unplacedCount(st)
 	msg.ThreadKey = t.chatThreadKey()

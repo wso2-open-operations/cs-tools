@@ -69,7 +69,7 @@ func TestWeekdayMarkCheck_AShortRotationTellsTheRotaAdmins(t *testing.T) {
 	}
 	for _, s := range []string{
 		"go out on Sunday, 18 October at 09:00 IST, to the people marked by then",
-		row("Monday, 19 October", "Evening Rotation", "2", "3"),
+		row("Monday, 19 October", "Evening Rotation", "2", "3", "-"),
 		"The rota admins are copied on each reminder",
 	} {
 		if !strings.Contains(got.body, s) {
@@ -105,7 +105,7 @@ func TestWeekdayMarkCheck_WednesdayChecksFridayAndCountsPeopleOnce(t *testing.T)
 	if rota.from != "2026-10-23" {
 		t.Fatalf("read %s, want Friday 2026-10-23", rota.from)
 	}
-	if len(mail.sent) != 1 || !strings.Contains(mail.sent[0].body, row("Friday, 23 October", "Evening Rotation", "2", "3")) {
+	if len(mail.sent) != 1 || !strings.Contains(mail.sent[0].body, row("Friday, 23 October", "Evening Rotation", "2", "3", "-")) {
 		t.Errorf("want one email showing 2 of 3 on Friday's Evening, got %+v", mail.sent)
 	}
 }

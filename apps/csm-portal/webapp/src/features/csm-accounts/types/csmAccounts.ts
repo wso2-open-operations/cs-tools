@@ -37,6 +37,8 @@ export interface PersonRef {
 export interface Account {
   id: string;
   sfId: string;
+  /** Link to the account's Salesforce record; absent when not configured. */
+  salesforceUrl?: string | null;
   name: string;
   // Postgres-backed accounts carry `tier`. Accounts sourced from the
   // alternate (ServiceNow-shaped) response instead carry `supportTier`,
@@ -80,6 +82,8 @@ export interface Account {
   updatedOn: string;
   /** Google Drive folder URL for the account's shared documents, when set. */
   driveLocation?: string | null;
+  /** Current ARR in USD as a decimal string. Null when not synced. */
+  arrToday?: string | null;
 }
 
 /**

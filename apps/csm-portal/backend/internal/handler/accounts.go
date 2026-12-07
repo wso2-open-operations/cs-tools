@@ -42,6 +42,14 @@ type entityAccountClient interface {
 // entity service for data access.
 type AccountHandler struct {
 	entity entityAccountClient
+	sf     salesforceLinks
+}
+
+// WithSalesforceBaseURL turns on the salesforceUrl field on account responses.
+// An empty base leaves the feature off.
+func (h *AccountHandler) WithSalesforceBaseURL(base string) *AccountHandler {
+	h.sf = newSalesforceLinks(base)
+	return h
 }
 
 // NewAccountHandler creates an AccountHandler backed by the given entity client.
@@ -70,7 +78,7 @@ func (h *AccountHandler) GetAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, h.sf.annotateObject(result, salesforceAccountObject))
 }
 
 // SearchAccounts handles POST /accounts/search.
@@ -104,7 +112,7 @@ func (h *AccountHandler) SearchAccounts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, h.sf.annotateList(result, "accounts", salesforceAccountObject))
 }
 
 // SearchAccountContacts handles POST /accounts/{id}/contacts/search.

@@ -167,6 +167,11 @@ type ScheduleTeam struct {
 	// from above, so Members leaves them out (they hold no rota); this names
 	// them for a page that shows who leads the team. Absent when it has none.
 	Heads []ScheduleTeamMember `json:"heads,omitempty"`
+	// Leads are every lead and americas_team_lead holder of the team,
+	// whatever else they hold: somebody who leads this team and holds a
+	// management role on another is in neither Members nor Heads, but is
+	// here. Always sent, empty when the team has none.
+	Leads []ScheduleTeamMember `json:"leads"`
 	// DefaultShiftCode is the standing window a member's ordinary weekday is:
 	// Americas cover for the Americas team. Absent means Regular hours.
 	DefaultShiftCode *string `json:"defaultShiftCode,omitempty"`
@@ -181,6 +186,10 @@ type ScheduleTeam struct {
 type ScheduleTeamMember struct {
 	ScheduleEngineer
 	Role string `json:"role"`
+	// IsActive is false for somebody who has left ("user".is_active false;
+	// no recorded state counts as active). They stay listed, so the roster
+	// still shows them; a reader that writes to a team's leads leaves them out.
+	IsActive bool `json:"isActive"`
 }
 
 // ScheduleEngineer is who is working, flattened onto the assignment so a day

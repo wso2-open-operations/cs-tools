@@ -45,6 +45,11 @@ type UserMeResponse struct {
 	// matrix, unaffected by this flag. The webapp hides write-path UI when
 	// this is true.
 	IsReadOnly bool `json:"isReadOnly"`
+	// WritableProjectIDs is set only for a read-only user (IsReadOnly) and lists
+	// the project ids in which they may still write: projects they are a
+	// registered contact of whose key is on the deployment's allow-list. The
+	// webapp lifts its read-only restriction inside those projects only.
+	WritableProjectIDs []string `json:"writableProjectIds,omitempty"`
 }
 
 // MapUserMe builds the portal response from entity-service's GetUserMeResponse.

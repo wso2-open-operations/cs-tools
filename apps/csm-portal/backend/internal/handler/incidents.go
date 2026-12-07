@@ -23,6 +23,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
@@ -45,6 +46,12 @@ type entityIncidentClient interface {
 	// the close-ownership guard in PatchIncident; see resolveCurrentUserID
 	// (cases.go), shared with CaseHandler's own identical use.
 	GetUserMe(ctx context.Context) ([]byte, error)
+	// CreateUser calls POST /users on the entity service — used alongside
+	// GetUserMe by ensureUserProvisioned (see that function's own doc
+	// comment) to provision a product_team-only caller who has no
+	// "user" row yet, the same gap CreateCaseComment's worknote-only branch
+	// already closes for cases.
+	CreateUser(ctx context.Context, body []byte) ([]byte, error)
 }
 
 // searchIncidentsRequest mirrors the enum/format-constrained fields of the documented
@@ -370,8 +377,19 @@ type IncidentHandler struct {
 	entity entityIncidentClient
 	// access backs the inline-image redaction in every read response — see
 	// WithAccessGuard and CaseHandler's own field of the same name/reasoning.
-	// nil fails that check closed (redacts), never open.
+	// nil fails that check closed (redacts), never open. Also backs the
+	// product_team project restriction in CreateIncidentComment (see
+	// restrictedProjectTypes below).
 	access *AccessGuard
+	// restrictedProjectTypes is the configured PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES
+	// set (project.subscriptionType values -- entity-service's
+	// IncidentProjectRef.SubscriptionType, derived from project_type.name;
+	// see that repo's own CLAUDE.md) — a product_team-only caller (one
+	// without full PermWrite) is refused POST /incidents/{id}/comments on an
+	// incident whose project's subscription type is in this set. Empty/nil
+	// means nobody is restricted, the default, opt-in state. A cs_engineer/
+	// admin caller is never affected, regardless of this set.
+	restrictedProjectTypes map[string]struct{}
 }
 
 // NewIncidentHandler creates an IncidentHandler backed by the given entity client.
@@ -386,6 +404,22 @@ func NewIncidentHandler(entity entityIncidentClient) *IncidentHandler {
 // site.
 func (h *IncidentHandler) WithAccessGuard(g *AccessGuard) *IncidentHandler {
 	h.access = g
+	return h
+}
+
+// WithRestrictedProductTeamProjectTypes wires the
+// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES allow-list into this
+// handler — see restrictedProjectTypes' own doc comment. Returns h for
+// chaining at the construction site.
+func (h *IncidentHandler) WithRestrictedProductTeamProjectTypes(types []string) *IncidentHandler {
+	if len(types) == 0 {
+		return h
+	}
+	set := make(map[string]struct{}, len(types))
+	for _, t := range types {
+		set[t] = struct{}{}
+	}
+	h.restrictedProjectTypes = set
 	return h
 }
 
@@ -598,6 +632,15 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// A caller without full PermWrite (product_team) reached this route through
+	// PermAssignIncident's wider floor: it may only assign the incident to
+	// itself, and not on a restricted project type.
+	if !(h.access != nil && h.access.Permits(PermWrite, user.Roles)) {
+		if !h.authorizeAssignToSelf(w, r, user, id, body) {
+			return
+		}
+	}
+
 	// Validate the state transition and (for a close) ownership before
 	// forwarding to the entity service — mirrors PatchCase's own shape in
 	// cases.go. One fetch of the current incident serves both checks.
@@ -655,7 +698,155 @@ func (h *IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// A product_team caller (no PermDownloadAttachment) now reaches this response,
+	// and it carries the full incident, description included.
+	if shouldRedactInlineImages(h.access, user.Roles) {
+		result = redactRawBase64Images(result)
+	}
+
 	writeJSON(w, http.StatusOK, result)
+}
+
+// productTeamPatch classifies the body of a PATCH from a caller without full
+// PermWrite (product_team). The only keys allowed are assignedEngineerId (which
+// must be the caller's own id: claiming the incident), state, and the
+// resolutionCode / resolutionNotes that go with a state change, and the body
+// must claim or change state. Keys are matched case-insensitively (the upstream
+// decoder does), and any other key, including a second spelling of one of
+// these, makes the body disallowed. Whether the incident may be changed at all
+// is decided against the incident itself, in authorizeAssignToSelf.
+func productTeamPatch(body []byte, selfID string) (allowed, changesState, claims bool) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil || len(fields) == 0 || len(fields) > 4 {
+		return false, false, false
+	}
+	var hasResolution bool
+	// A second spelling of a key (state and STATE) would be read by the upstream
+	// decoder as the last one reached, so each is allowed once, by the name it
+	// folds to (the same folding the decoder uses).
+	seen := make(map[string]bool, 4)
+	for key, raw := range fields {
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return false, false, false
+		}
+		var name string
+		switch {
+		case strings.EqualFold(key, "assignedEngineerId"):
+			name = "assignedEngineerId"
+		case strings.EqualFold(key, "state"):
+			name = "state"
+		case strings.EqualFold(key, "resolutionCode"):
+			name = "resolutionCode"
+		case strings.EqualFold(key, "resolutionNotes"):
+			name = "resolutionNotes"
+		default:
+			return false, false, false
+		}
+		if seen[name] {
+			return false, false, false
+		}
+		seen[name] = true
+		switch name {
+		case "assignedEngineerId":
+			if v == "" || v != selfID {
+				return false, false, false
+			}
+			claims = true
+		case "state":
+			if v == "" {
+				return false, false, false
+			}
+			changesState = true
+		default:
+			hasResolution = true
+		}
+	}
+	if hasResolution && !changesState {
+		return false, false, false
+	}
+	if !claims && !changesState {
+		return false, false, false
+	}
+	return true, changesState, claims
+}
+
+// authorizeAssignToSelf is the PatchIncident check for a caller without full
+// PermWrite. It writes the refusal and returns false unless the body is one
+// productTeamPatch allows for the caller's own platform user, the incident's
+// project type is not restricted, and, for a state change, the incident is the
+// caller's own (assigned to them) or unassigned and claimed in the same patch.
+func (h *IncidentHandler) authorizeAssignToSelf(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, id string, body []byte) bool {
+	ensureUserProvisioned(r.Context(), h.entity, user)
+	me, err := h.entity.GetUserMe(r.Context())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity GetUserMe failed during assign guard", "userID", user.UserID, "incidentID", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to update incident.")
+		return false
+	}
+	var self struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(me, &self); err != nil || self.ID == "" {
+		slog.ErrorContext(r.Context(), "entity GetUserMe returned no usable id during assign guard", "userID", user.UserID, "incidentID", id)
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return false
+	}
+	allowed, changesState, claims := productTeamPatch(body, self.ID)
+	if !allowed {
+		writeError(w, http.StatusForbidden, "You can only assign an incident to yourself or change the state of your own incident.")
+		return false
+	}
+	if len(h.restrictedProjectTypes) > 0 || changesState {
+		incidentBody, err := h.entity.GetIncident(r.Context(), id)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "entity GetIncident failed during assign guard", "userID", user.UserID, "incidentID", id, "err", err)
+			mapUpstreamErrorGeneric(w, err, "Failed to update incident.")
+			return false
+		}
+		if len(h.restrictedProjectTypes) > 0 && incidentTargetsRestrictedProject(incidentBody, h.restrictedProjectTypes) {
+			writeError(w, http.StatusForbidden, "incident changes on this project are restricted")
+			return false
+		}
+		if changesState {
+			var current struct {
+				AssignedTo *struct {
+					ID string `json:"id"`
+				} `json:"assignedTo"`
+			}
+			if err := json.Unmarshal(incidentBody, &current); err != nil {
+				slog.ErrorContext(r.Context(), "failed to parse the incident during assign guard", "userID", user.UserID, "incidentID", id, "err", err)
+				writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+				return false
+			}
+			ownIncident := current.AssignedTo != nil && current.AssignedTo.ID == self.ID
+			unassigned := current.AssignedTo == nil || current.AssignedTo.ID == ""
+			if !ownIncident && !(unassigned && claims) {
+				writeError(w, http.StatusForbidden, "You can only change the state of an incident assigned to you, or claim an unassigned one as you do.")
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// incidentTargetsRestrictedProject reports whether the raw GetIncident
+// response names a project whose subscriptionType is in restrictedTypes. A
+// malformed body or an incident with no project linked is never restricted (a
+// nil access guard elsewhere in this codebase fails closed; here there is
+// nothing to restrict against, so the narrower, non-blocking read is
+// correct).
+func incidentTargetsRestrictedProject(incidentBody []byte, restrictedTypes map[string]struct{}) bool {
+	var parsed struct {
+		Project *struct {
+			SubscriptionType string `json:"subscriptionType"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(incidentBody, &parsed); err != nil || parsed.Project == nil {
+		return false
+	}
+	_, restricted := restrictedTypes[parsed.Project.SubscriptionType]
+	return restricted
 }
 
 // CreateIncidentComment handles POST /incidents/{id}/comments.
@@ -691,10 +882,23 @@ func (h *IncidentHandler) CreateIncidentComment(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if _, err := h.entity.GetIncident(r.Context(), id); err != nil {
+	incidentBody, err := h.entity.GetIncident(r.Context(), id)
+	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetIncident failed during comment guard", "userID", user.UserID, "incidentID", id, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to create incident comment.")
 		return
+	}
+
+	// A product_team-only caller (no full PermWrite) is refused on a
+	// restricted project; a cs_engineer/admin is never restricted. See
+	// restrictedProjectTypes' own doc comment.
+	hasFullWrite := h.access != nil && h.access.Permits(PermWrite, user.Roles)
+	if !hasFullWrite {
+		if len(h.restrictedProjectTypes) > 0 && incidentTargetsRestrictedProject(incidentBody, h.restrictedProjectTypes) {
+			writeError(w, http.StatusForbidden, "incident comments on this project are restricted")
+			return
+		}
+		ensureUserProvisioned(r.Context(), h.entity, user)
 	}
 
 	newBody, err := injectReferenceFields(body, id, "incident")

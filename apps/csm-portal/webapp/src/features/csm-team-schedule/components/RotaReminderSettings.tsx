@@ -222,7 +222,7 @@ function buildBody(
 }
 
 /**
- * The CRE rota reminders card on the Rota Access tab: whether the weekday and
+ * The CRE rota reminders card on the Rota Settings tab: whether the weekday and
  * weekend reminder emails and the calendar invitations go out, how many people
  * a weekend rotation needs before it is announced, the hours of the Americas
  * Weekend and Americas On-call rotations, and who is copied on the reminder

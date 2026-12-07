@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: csm-notification-service
+endpoints:
+- name: csm-notification-service-api
+  displayName: CSM Notification Service API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - namespace
+  schemaFile: openapi.yaml

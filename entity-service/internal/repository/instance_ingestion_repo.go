@@ -97,12 +97,18 @@ func deploymentNodeLockKey(nodeID string) string {
 	return "deployment-node:" + nodeID
 }
 
-// resolveProductVersionIDTx maps a product name or code and a version to a
-// product_version id. An exact code match wins over an exact name match, which
-// wins over a name containing the product (the reported value is sometimes a
-// shortened name); among the contained-name matches the shortest name wins, so
-// "API Manager" picks "WSO2 API Manager" over "WSO2 API Manager Analytics".
-// The remaining ties are broken by id, so the answer never depends on the plan.
+// resolveProductVersionIDTx maps a reported product and a version to a
+// product_version id. An exact match on the version row's public abbreviation
+// wins first: that is how a deployment profile reported on its own (a profile
+// id of a larger product) reaches its row. Then an exact code match, then an
+// exact name match, then a name containing the product (the reported value is
+// sometimes a shortened name); among the contained-name matches the shortest
+// name wins, so "API Manager" picks "WSO2 API Manager" over "WSO2 API Manager
+// Analytics". The same order (shortest name, then name, then product id) picks
+// between products when one abbreviation is shared by several of them. Among
+// rows of the same product the "All In One" profile comes first, so a plain
+// product id lands on its complete deployment. The last tie is the version id,
+// so the answer never depends on the plan.
 func resolveProductVersionIDTx(ctx context.Context, q querier, productName, version string) (*string, error) {
 	product := strings.TrimSpace(productName)
 	ver := strings.TrimSpace(version)
@@ -115,15 +121,19 @@ func resolveProductVersionIDTx(ctx context.Context, q querier, productName, vers
 		FROM product_version pv
 		JOIN product p ON p.id = pv.product_id
 		WHERE pv.version = $2
-		  AND (LOWER(p.code) = LOWER($1)
+		  AND (LOWER(pv.public_abbreviation) = LOWER($1)
+		       OR LOWER(p.code) = LOWER($1)
 		       OR LOWER(p.name) = LOWER($1)
 		       OR LOWER(p.name) LIKE '%' || LOWER($3) || '%' ESCAPE '\')
 		ORDER BY CASE
-		           WHEN LOWER(p.code) = LOWER($1) THEN 0
-		           WHEN LOWER(p.name) = LOWER($1) THEN 1
-		           ELSE 2
+		           WHEN LOWER(pv.public_abbreviation) = LOWER($1) THEN 0
+		           WHEN LOWER(p.code) = LOWER($1) THEN 1
+		           WHEN LOWER(p.name) = LOWER($1) THEN 2
+		           ELSE 3
 		         END,
-		         LENGTH(p.name), p.name, p.id, pv.id
+		         LENGTH(p.name), p.name, p.id,
+		         (pv.deployment_profile IS NOT DISTINCT FROM 'All In One') DESC,
+		         pv.id
 		LIMIT 1`
 
 	var id string

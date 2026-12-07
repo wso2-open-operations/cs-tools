@@ -62,7 +62,6 @@ import {
   NON_BILLABLE_SEVERITIES,
   WORK_LOG_MAX,
   emptyBreakdown,
-  isFocPaymentType,
   timeCardDraftErrors,
   totalMinutes,
 } from "@utils/timecard";
@@ -153,10 +152,8 @@ interface LogTimeCardDialogProps {
    * non-billable severity, since only "low" (S4) is ever left editable. */
   caseSeverity: CaseSeverity | null;
   /** Engagements carry no severity, so they're exempt from the rule above: their time defaults to
-   * non-billable but stays editable, unless `engagementPaymentType` marks them FOC (locked). */
+   * non-billable but stays editable, whatever their payment type. */
   caseType: CaseType | null;
-  /** The engagement's payment type display label — see isFocPaymentType. */
-  engagementPaymentType: string | null;
   projectId: string;
   projectName: string;
   /** True while the create mutation is in flight. */
@@ -178,7 +175,6 @@ export function LogTimeCardDialog({
   caseNumber,
   caseSeverity,
   caseType,
-  engagementPaymentType,
   projectId,
   projectName,
   isSubmitting,
@@ -189,9 +185,8 @@ export function LogTimeCardDialog({
   const me = useUserStore((s) => s.user);
 
   const isEngagement = caseType === "engagement";
-  const isFocEngagement = isEngagement && isFocPaymentType(engagementPaymentType);
   const isAlwaysNonBillable = isEngagement
-    ? isFocEngagement
+    ? false
     : !caseSeverity || NON_BILLABLE_SEVERITIES.includes(caseSeverity);
 
   const [date, setDate] = useState(todayIso());
@@ -383,9 +378,7 @@ export function LogTimeCardDialog({
               />
               {isAlwaysNonBillable && (
                 <Typography variant="caption" color="text.secondary" sx={{ textAlign: "right" }}>
-                  {isFocEngagement
-                    ? "Always non-billable for FOC engagements."
-                    : `Always non-billable${caseSeverity ? ` for ${SEVERITY_LABELS[caseSeverity]} cases` : ""}.`}
+                  {`Always non-billable${caseSeverity ? ` for ${SEVERITY_LABELS[caseSeverity]} cases` : ""}.`}
                 </Typography>
               )}
             </Stack>

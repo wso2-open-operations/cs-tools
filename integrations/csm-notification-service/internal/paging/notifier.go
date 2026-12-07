@@ -316,7 +316,7 @@ func (n chatNotifier) Deliver(ctx context.Context, plan Plan, call PlannedCall) 
 		FirstRung:     call.Level == Level0,
 		RungRole:      rungRole(call.Level, t.Routing),
 		Attempt:       call.Ordinal,
-		Priority:      t.Priority,
+		Priority:      t.shownPriority(),
 		IncidentRef:   t.caseRef(),
 		Title:         t.Title,
 		RecipientName: call.Recipient.Name,

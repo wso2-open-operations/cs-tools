@@ -253,6 +253,36 @@ type CachedRoleResolver struct {
 	// internalWriteGroups is set via WithInternalWriteGroups; see
 	// IsInternalWriteBlocked.
 	internalWriteGroups []string
+	// writeProjectKeys and projects are set via WithInternalWriteProjectKeys;
+	// see WritableProjects.
+	writeProjectKeys []string
+	projects         ProjectSearcher
+	writableMu       sync.RWMutex
+	writable         map[string]writableEntry
+}
+
+// writableProjectPageSize and maxWritableProjectPages bound the project search
+// WritableProjects runs per configured key.
+const (
+	writableProjectPageSize = 50
+	maxWritableProjectPages = 20
+)
+
+// ProjectSearcher is the slice of the entity client WritableProjects needs.
+type ProjectSearcher interface {
+	SearchProjects(ctx context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error)
+}
+
+// WritableProject is a project in which a read-only internal user may still
+// write: they are a registered contact of it and its key is configured.
+type WritableProject struct {
+	ID  string
+	Key string
+}
+
+type writableEntry struct {
+	projects  []WritableProject
+	expiresAt time.Time
 }
 
 // NewCachedRoleResolver creates a CachedRoleResolver backed by the given entity client and TTL.
@@ -277,6 +307,17 @@ func NewCachedRoleResolver(client EntityUserClient, ttl time.Duration) *CachedRo
 // exactly as it always has.
 func (r *CachedRoleResolver) WithInternalWriteGroups(groups []string) *CachedRoleResolver {
 	r.internalWriteGroups = groups
+	return r
+}
+
+// WithInternalWriteProjectKeys sets the project keys in which a read-only
+// internal user (see IsReadOnlyInternal) may write when they are also a
+// registered contact of the project. Returns r for chaining. Unset/empty
+// leaves the gate exactly as it was: a read-only internal user cannot write
+// anywhere.
+func (r *CachedRoleResolver) WithInternalWriteProjectKeys(keys []string, projects ProjectSearcher) *CachedRoleResolver {
+	r.writeProjectKeys = keys
+	r.projects = projects
 	return r
 }
 
@@ -358,6 +399,24 @@ func (r *CachedRoleResolver) GetRoles(ctx context.Context) ([]CanonicalRole, err
 // genuine customer/partner) is never blocked by this gate -- their write
 // access is governed entirely by permissionMatrix, unaffected.
 func (r *CachedRoleResolver) IsInternalWriteBlocked(ctx context.Context) (bool, error) {
+	readOnly, err := r.IsReadOnlyInternal(ctx)
+	if err != nil || !readOnly {
+		return false, err
+	}
+	writable, err := r.WritableProjects(ctx)
+	if err != nil {
+		return false, err
+	}
+	// A read-only internal user who is a contact of a configured project may
+	// write; the entity-service membership scope (see ScopeInternalReadOnly)
+	// keeps those writes inside the projects they are a contact of.
+	return len(writable) == 0, nil
+}
+
+// IsReadOnlyInternal reports whether the caller is an INTERNAL-type user who
+// belongs to none of the configured internalWriteGroups. It is false whenever
+// the gate is not configured and always false for a customer or partner.
+func (r *CachedRoleResolver) IsReadOnlyInternal(ctx context.Context) (bool, error) {
 	if len(r.internalWriteGroups) == 0 {
 		return false, nil
 	}
@@ -380,6 +439,76 @@ func (r *CachedRoleResolver) IsInternalWriteBlocked(ctx context.Context) (bool, 
 		}
 	}
 	return true, nil
+}
+
+// WritableProjects returns the configured projects the caller is a registered
+// contact of, for a read-only internal user; nil for everyone else and when no
+// keys are configured. The lookup is a project search under the membership
+// scope, so it can only return projects the caller is a contact of. Cached
+// per user for the resolver's TTL.
+func (r *CachedRoleResolver) WritableProjects(ctx context.Context) ([]WritableProject, error) {
+	if len(r.writeProjectKeys) == 0 || r.projects == nil {
+		return nil, nil
+	}
+	readOnly, err := r.IsReadOnlyInternal(ctx)
+	if err != nil || !readOnly {
+		return nil, err
+	}
+	user := UserInfoFromContext(ctx)
+	if user == nil || user.UserID == "" {
+		return nil, nil
+	}
+
+	r.writableMu.RLock()
+	cached, found := r.writable[user.UserID]
+	r.writableMu.RUnlock()
+	if found && time.Now().Before(cached.expiresAt) {
+		return cached.projects, nil
+	}
+
+	scoped := entity.WithScopeToMemberships(ctx)
+	var out []WritableProject
+	seen := make(map[string]struct{})
+	for _, key := range r.writeProjectKeys {
+		// The search is a substring match on name and key, so the exact key can
+		// sit beyond the first page; read every page (bounded) before judging.
+		for page := 0; page < maxWritableProjectPages; page++ {
+			resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
+				Pagination:  entity.Pagination{Limit: writableProjectPageSize, Offset: page * writableProjectPageSize},
+				SearchQuery: key,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("rbac: failed to resolve the caller's writable projects: %w", err)
+			}
+			for _, p := range resp.Projects {
+				if p.Key != key {
+					continue
+				}
+				if _, dup := seen[p.ID]; dup {
+					continue
+				}
+				seen[p.ID] = struct{}{}
+				out = append(out, WritableProject{ID: p.ID, Key: p.Key})
+			}
+			if len(resp.Projects) < writableProjectPageSize {
+				break
+			}
+		}
+	}
+
+	r.writableMu.Lock()
+	if r.writable == nil {
+		r.writable = make(map[string]writableEntry)
+	}
+	now := time.Now()
+	for uid, e := range r.writable {
+		if now.After(e.expiresAt) {
+			delete(r.writable, uid)
+		}
+	}
+	r.writable[user.UserID] = writableEntry{projects: out, expiresAt: now.Add(r.ttl)}
+	r.writableMu.Unlock()
+	return out, nil
 }
 
 // WriteAccessResolver is the optional extension of RoleResolver that backs

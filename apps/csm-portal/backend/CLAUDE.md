@@ -26,7 +26,8 @@ Go HTTP server (`net/http`, Go 1.26+) that acts as a backend-for-frontend (BFF) 
 - **`PermCreateAnnouncement` narrows `PermWrite`, it does not replace it.** Creating and sending a customer announcement needs the `announcement_creator` role (`AUTH_ANNOUNCEMENT_CREATOR_ROLES`) or `admin`, **in addition to** the caller's own `PermWrite`: a `cs_engineer` without the role keeps every other write and loses this one, and a holder of the role who cannot write still cannot send anything. The role implies nothing else, not even view (same shape as `worknote_creator`). Two mechanisms, because the feature is not backed by routes of its own: (1) every write on `/announcement-requests` (create, edit, dry run, submit, schedule, publish, add an update, record deliveries) is registered with `routeAll(pattern, handler, handler.PermWrite, handler.PermCreateAnnouncement)`, which goes through `AccessGuard.RequireAll` (every permission must be held, an empty list denies); the request LIST (`POST /announcement-requests/search`, the webapp's Requests tab: drafts and requests awaiting approval) is the creators' workspace and is registered the same way, while reading ONE request and its updates and deliveries stays `PermView` because a published announcement in the main list opens the same request dialog; (2) `POST /cases` is the one generic create route and makes an announcement (the dry-run case and every per-project case of a publish) as readily as a support case, so `CaseHandler.CreateCase` additionally requires `PermCreateAnnouncement` when the body asks for `type: announcement` (`caseCreateTargetsAnnouncement`, a token scan of the top-level keys so every spelling and every repeat of `type` is judged; a nil guard fails closed, like the Security Center check). **Approving a request ("Mark as approved") is deliberately not gated**: it only records a decision taken over email and may be recorded by someone other than the creator. An unset `AUTH_ANNOUNCEMENT_CREATOR_ROLES` means only `admin` can create announcements, so startup warns about it and it must be set (to the Asgardeo role the announcement creators hold) before this ships to an environment. `cmd/server/announcement_routes_test.go` pins how each `/announcement-requests` route is registered, and `openapi_routes_test.go` reads `routeAll` registrations too. Not covered here: posting an update as ordinary case comments (`POST /cases/{id}/comments`) is the normal comment route and unchanged.
 - **`PermUpdateDeleteComment` widens the `PATCH`/`DELETE /comments/{id}` route floor, it does not narrow it.** Unlike `PermCreateAnnouncement`, which removes an ability from `cs_engineer` by requiring a second permission alongside `PermWrite`, this is the same shape as `PermCreateWorkNote`: `comment_updater` (`AUTH_COMMENT_UPDATER_ROLES`) is a new, additional way to reach the handler, on top of `cs_engineer`/`admin`'s existing access — a `cs_engineer` keeps editing/deleting comments exactly as before. This permission only decides who may reach the handler at all; it says nothing about which specific comment they may act on — that finer-grained decision is `PermUpdateDeleteAnyComment`, below. An unset `AUTH_COMMENT_UPDATER_ROLES` is a normal, supported state (same as `AUTH_WORKNOTE_CREATOR_ROLES`): `cs_engineer`/`admin` already hold this permission regardless, so leaving it empty just means the role isn't provisioned yet, never a lockout.
 - **`PermUpdateDeleteAnyComment` is the in-handler check that decides whether THIS caller may act on a comment they did not author — entirely inside this backend, nothing forwarded to or re-checked by entity-service.** Held by `admin` and `comment_updater` ONLY — deliberately NOT `cs_engineer`, unlike `PermUpdateDeleteComment` above. `CommentHandler.authorizeCommentActor` (called from both `UpdateComment` and `DeleteComment`) calls `entityCommentClient.GetComment` first, purely to learn the comment's author, then allows the request through when either the caller's own email matches that author (case-insensitively) or `h.access.Permits(PermUpdateDeleteAnyComment, user.Roles)` is true — otherwise it writes a 403 itself and never calls entity-service's `UpdateComment`/`DeleteComment` at all. entity-service's `comment_service.go` performs **no author or role check of its own** on `GetComment`/`UpdateComment`/`DeleteComment`/`GetCommentEditHistory` any more — not even its own former Postgres `admin`-role lookup, dropped as redundant with (and a source of confusion against) this backend's own Asgardeo roles, which is the only caller of this path. Net effect: a `cs_engineer` can still only successfully edit/delete a comment they themselves authored; `comment_updater`/`admin` can act on any comment, decided once, here.
-- **`PermManageOnboarding` is checked in-handler on `PATCH /projects/{id}`, behind a wider route floor, `PermUpdateProject`.** Held by `onboarding_lead` (`AUTH_ONBOARDING_LEAD_ROLES`) and `admin` ONLY, not `cs_engineer`. `PermUpdateProject` (`cs_engineer` ∪ `admin` ∪ `onboarding_lead`) only lets an `onboarding_lead` reach the handler; `ProjectHandler.UpdateProject` then reads the body's keys (case-insensitively, like the `closureState` check) and requires `PermManageOnboarding` for `onboardingStatus`, `onboardingOwner` and the five onboarding dates (`onboardingStartDate`, `onboardingGoLivePlanDate`, `onboardingGoLiveDate`, `onboardingExpiryDate`, `onboardingProductionReadinessCompletionDate`; the `projectOnboardingKeys` set) and `PermWrite` for any other field, so an `onboarding_lead` alone can never edit anything else and a `cs_engineer` alone can never set the onboarding fields or dates. `closureState` and `suspensionProcessOverridden` stay `PermAdmin`-only. The role is config-only and grants no read permission. A nil guard fails closed. An unset variable is a normal state (admin still holds the permission), so startup does not warn.
+- **`PermManageOnboarding` is checked in-handler on `PATCH /projects/{id}`, behind a wider route floor, `PermUpdateProject`.** Held by `onboarding_lead` (`AUTH_ONBOARDING_LEAD_ROLES`) and `admin` ONLY, not `cs_engineer`. `PermUpdateProject` (`cs_engineer` ∪ `admin` ∪ `onboarding_lead`) only lets an `onboarding_lead` reach the handler; `ProjectHandler.UpdateProject` then reads the body's keys (case-insensitively, like the `closureState` check) and requires `PermManageOnboarding` for `onboardingStatus`, `onboardingOwner` and the five onboarding dates (`onboardingStartDate`, `onboardingGoLivePlanDate`, `onboardingGoLiveDate`, `onboardingExpiryDate`, `onboardingProductionReadinessCompletionDate`; the `projectOnboardingKeys` set) and `PermWrite` for any other field, so an `onboarding_lead` alone can never edit anything else and a `cs_engineer` alone can never set the onboarding fields or dates. `suspensionProcessOverridden` stays `PermAdmin`-only, and `closureState` is `PermManageProjectClosureState` (below). The role is config-only and grants no read permission. A nil guard fails closed. An unset variable is a normal state (admin still holds the permission), so startup does not warn.
+- **`PermManageProjectClosureState` is checked in-handler on `PATCH /projects/{id}` for `closureState` only, behind the same `PermUpdateProject` route floor (now also `project_state_manager`).** Held by `project_state_manager` (`AUTH_PROJECT_STATE_MANAGER_ROLES`) and `admin` ONLY, not `cs_engineer`. It is the suspend / reactivate action (and the other closure states); `ProjectHandler.UpdateProject` matches the key case-insensitively (`projectClosureStateKey`, presence alone, even a null) and `projectUpdateTargets` leaves it out of the `PermWrite` "other fields" check, so a `project_state_manager` alone can set `closureState` and nothing else (any other field is still `PermWrite`, onboarding fields `PermManageOnboarding`). `suspensionProcessOverridden` is deliberately not part of it and stays `PermAdmin`-only (`projectAdminOnlyKeys`). Config-only like `onboarding_lead`: no read permission, an unset variable is a normal state (admin still holds it) so startup does not warn, and it is a `ResolveGrantableRoles` candidate so it appears in the Grant role dialog once `AUTH_PROJECT_STATE_MANAGER_ROLES` and its `ASGARDEO_ROLE_IDS` entry are set.
 - **`PermManageProductCatalog` gates the catalogue writes of entity-service's products API**: `POST /products`, `PATCH /products/{id}`, `POST /products/{id}/versions` (a version with all its profiles, one call), `PATCH /product-versions/{id}` (listing fields apply to every profile), `POST /product-versions/{id}/retire` (the whole listing), and `POST`/`PATCH`/`retire` on `/release-lines`. Held by `product_catalog_manager` (`AUTH_PRODUCT_CATALOG_MANAGER_ROLES`) and `admin` ONLY, not `cs_engineer`. The catalogue reads (`GET /products/{id}`, `POST /product-versions/search`, `GET /product-versions/{id}`, `GET /release-lines`, `GET /carbon-platform-history`, `GET /carbon-kernel-releases`) stay `PermView`, as do the existing `POST /products/search` and `POST /products/{id}/versions/search`. The role is config-only and grants no read permission (same shape as `onboarding_lead`); an unset variable is a normal state (admin still holds the permission), so startup does not warn. This is the only role check: entity-service accepts catalogue writes only from this backend's client id (`CSM_PORTAL_BACKEND_CLIENT_ID`) for a signed-in person, as it does for banners, so the variable is set on this service only. Writes apply immediately upstream — there is no draft or publish step. `ProductCatalogHandler` (`internal/handler/product_catalog.go`) proxies these under the same paths: it checks `{id}` is a UUID and a body is one JSON object, and leaves the fields and rules to entity-service; writes use `mapUpstreamError` so entity-service's 400/409 reason (an unknown field, an EOL date before the release date) reaches the UI, while reads use `mapUpstreamErrorGeneric`.
 - **PLG's routes go through this guard too, and through a second one of their own.** `internal/plg/plg.go` registers all 28 as `accessGuard.Require(perm, identity(fn))` — the guard OUTSIDE PLG's `identity` middleware, deliberately, because the guard is a set lookup while `identity` is an entity-service round trip, so a denied caller costs nothing upstream. Three permissions: `PermViewPlgOverview` (every `PermView` holder, so any internal portal role) for the one route `GET /plg/analytics/dashboard`, the Overview's counts-only charts, still behind `identity` (active INTERNAL staff only); `PermUsePlg` (CS engineer and admin) for 23 routes (the reveal, `POST /plg/organizations/{organizationId}/reveal`, among them: one organisation per call, `Cache-Control: no-store`, limited per user by `PLG_REVEAL_LIMIT_PER_MINUTE` / `PLG_REVEAL_LIMIT_PER_DAY`; the limiter is `csmhandler.NewGenerateRateLimiter`, a type built for dashboard generation and reused as is, and it is in memory per instance, so with N replicas the effective cap is N times the configured one; organisation search matches only STORED values: Cloud organisations store no name or email, so the `query` filter is the Cloud organisation id only; names and emails are matched through `organizationName` / `registeredEmail`) and `PermManagePlaybooks` (admin only) for the four that author a playbook template. `PermUsePlg` is narrower than `PermView` on purpose — every portal role holds `PermView`, but PLG is a worklist staff act on, and a view-only role that could open it would meet a 403 on every control; so the web app offers those roles the Overview alone (`canViewPlgOverview`, `requires` on the PLG section, with every other PLG page naming `canUsePlg`), and `TestRoutes_ViewOnlyRolesReachOnlyTheOverview` pins it. Reading a playbook (`GET /plg/playbooks`, `GET /plg/playbooks/{id}`) and assigning one to a pairing (`POST .../playbook-runs`) are `PermUsePlg`, NOT `PermManagePlaybooks`: running a template and writing one are different jobs, so gating on the `/plg/playbooks` path prefix would be wrong. `PermManagePlaybooks` is kept separate from `PermAdmin`, which it currently matches exactly, so granting playbook authoring to a future PLG-admin role does not also hand out platform-user creation. `identity` still runs and is not redundant: it resolves the `"user".id` every PLG write records as `actorId`, and refuses anyone who is not ACTIVE INTERNAL staff — a roles claim cannot tell you somebody was offboarded this morning. `internal/plg/routes_access_test.go` pins every route's permission and the middleware ordering.
 - **The reveal picks the Cloud by the organisation's region.** entity-service's identity read carries the organisation's signup region (`us`, `eu`: its earliest registration that has one), and `cloudclient.Regional` sends both Directory calls (organisation, owner email) to that region's Cloud. The `CLOUD_API_*` settings are the **US** Cloud and the default, used for an organisation with no region or one that is neither; the **EU** Cloud has its own `CLOUD_API_EU_BASE_URL`, `CLOUD_API_EU_TOKEN_URL` and `CLOUD_API_EU_CLIENT_SECRET` (client id, scopes and paths shared). The three come together or the backend refuses to start, and they need the US ones set (its fallback and client id); with none, a startup warning says EU organisations are looked up on the US Cloud. The EU secret is redacted in the logged config like the others.
@@ -265,39 +266,44 @@ is really a deployment misconfiguration. `GetTimeCardApprovers` checks for those
 and reports a sanitized 502 instead; every other SCIM failure status still goes through the normal
 `mapUpstreamErrorGeneric` mapping.
 
-## Granting a portal role to an existing user (`POST /users/{id}/roles`)
+## Changing a portal role on an existing user (`PATCH /users/{id}/roles`)
 
-`grantRoles` above only ever fires at the moment a new platform user is created — there was no
-way to put an *existing* user into a portal role afterward without an admin doing it by hand,
-outside the portal. `UsersHandler.GrantUserRoles` (`internal/handler/users.go`) closes that gap:
-admin-only, same `PermAdmin` gate as `POST /users` and `GET /roles/grantable`, and reuses the
-identical `handler.GrantableRole`/`RoleIDForKey` resolution `CreateUser`'s own grant step uses —
-the request body is `{"roles": ["cs_engineer", ...]}`, the same portal role key vocabulary `GET
-/roles/grantable` reports.
+`grantRoles` above only ever fires at the moment a new platform user is created — there was no way
+to change an *existing* user's portal roles afterward without an admin doing it by hand in the
+identity provider. `UsersHandler.PatchUserRoles` (`internal/handler/users.go`) closes that gap, and
+grants and revokes in one call because the portal edits roles with checkboxes: the body is the
+*changes* — `{"add": [...], "remove": [...]}`, portal role keys from `GET /roles/grantable` — not the
+full set, so a role the user holds that is named in neither list is left alone. Admin-only, same
+`PermAdmin` gate as `POST /users` and `GET /roles/grantable`. It replaced an earlier grant-only
+`POST /users/{id}/roles`; one route does both, so don't add a second.
 
-**Unlike `CreateUser`'s grant step, a SCIM failure here is not best-effort.** `CreateUser` can
-treat a failed grant as recoverable because the platform user it just created is the actual point
-of that call — granting a role is a bonus on top. Here, granting the role *is* the entire point of
-the call, so swallowing a SCIM failure as a logged warning (as `CreateUser` does) would return a
-200 to an admin who just watched nothing happen. Every requested role is still attempted
-independently — one bad/unreachable role never blocks the others — and the response reports
-exactly which roles were granted and which weren't (`grantUserRolesResponse{Granted, Failed}`):
-`200` when every role succeeded, `502` when none did, `207 Multi-Status` for a mixed result.
-
-**The target's email is resolved via `entity.GetUser(id)`, not taken from the caller.** SCIM's
-`AddRoleMembers` grants by email, not platform user id, so the handler looks the target up by the
-`{id}` path segment first (the same identity resolution `PATCH /users/{id}` already does) and uses
-whatever email entity-service's own `UserDetail.Email` returns — a caller cannot grant a role to an
-email of their own choosing that doesn't match the `{id}` they named.
-
-**Refused with a 400 when the target isn't a `@wso2.com` account** (`isWso2Email`,
-`internal/handler/user_external_account.go`) — a portal role only ever resolves back to anything on
-the read side for a wso2.com account (`withPortalRoles`' own identical gate), so granting one to any
-other target would silently add them to a SCIM role in the wrong org with no way for this portal to
-ever display or act on it again; a mistaken grant like that would have looked like it worked (a 200
-from SCIM) while doing nothing anyone could observe. `CreateUser`'s own `grantRoles` field got the
-identical guard at the same time, for the same reason — it had none before either, despite sharing
-the exact same `GrantableRole`/SCIM mechanism.
+- **A SCIM failure is not best-effort.** `CreateUser` treats a failed grant as recoverable because the
+  platform user it just created is the point of that call. Here the role change *is* the point, so
+  swallowing a failure would return a 200 to an admin who just watched nothing happen. Every change is
+  attempted independently — one bad role never blocks the others — and the answer is `200` all made,
+  `502` none, `207` a mix, with `{added, removed, failed}` (`failed` holds the keys whose change was
+  not made, from either list; a key can't be in both, so which change failed is clear).
+- **The target's email is resolved via `entity.GetUser(id)`, not taken from the caller.** SCIM changes
+  roles by email, not platform user id, so a caller cannot change a role for an email that doesn't
+  match the `{id}` they named.
+- **Refused with a 400 when the target isn't a `@wso2.com` account** (`isWso2Email`,
+  `internal/handler/user_external_account.go`) — a portal role only ever resolves on the read side for a
+  wso2.com account (`withPortalRoles`' own gate), so a change for any other target would silently edit
+  a SCIM role in the wrong org, looking like it worked (a 200 from SCIM) while doing nothing anyone
+  could observe. `CreateUser`'s `grantRoles` has the identical guard.
+- **Contradictions and bad keys fail before anything changes.** An unknown key in either list, a key in
+  both lists, or both lists empty is a 400, decided before the target is even looked up.
+- **Adding targets one real role, removing clears all of them.** `RoleIDForKey` for add (as `CreateUser`
+  does), `RoleIDsForKey` for remove: the read side (`csmPlatformRoles`) reports a key as held when the
+  user holds *any* of its real roles, so removing only the first would leave the key showing.
+- **Removing goes through the SCIM service's own resource.** `scim.Client.RemoveRoleMembers` POSTs
+  `/organizations/internal/roles/{id}/users/remove`; gateway scopes are per resource, so it needs its
+  own scope on `SCIM_SCOPES`, separate from the add one.
+- **A failed SCIM call logs only its status** (`scimFailureCause`). `apierror.Error`'s text carries up to
+  256 bytes of the upstream response body, which can echo the user's email; the 403/404 body on a
+  role call is the likely place for it. Don't log `err` raw on a SCIM call.
+- **Group-held roles are untouched.** A portal role granted through `ASGARDEO_ROLE_GROUP_NAMES` lives in
+  the group membership, which this does not change.
 
 ## Flipping an existing user to internal (`PATCH /users/{id}`'s `makeInternal` field)
 
@@ -321,8 +327,8 @@ entity-service's own `PATCH /users/{id}` with `{"makeInternal": true}` (see that
 `CLAUDE.md`), which does the actual grant (`internal`) and revoke
 (`external`/`customer`/`partner`/`customer_admin`/`partner_admin`) in one transaction.
 
-**Same `@wso2.com` pre-check as `GrantUserRoles`, for the same reason.** The target's email is
-resolved via `entity.GetUser(id)` first (identical identity-resolution step `GrantUserRoles` already
+**Same `@wso2.com` pre-check as `PatchUserRoles`, for the same reason.** The target's email is
+resolved via `entity.GetUser(id)` first (identical identity-resolution step `PatchUserRoles` already
 takes), and a non-`@wso2.com` address is refused with a 400 before entity-service is ever called —
 a fast, friendly failure. This is **not** the real enforcement boundary: entity-service's own
 `userService.UpdateUser` runs the identical restriction on `req.MakeInternal` and is what actually
@@ -340,30 +346,101 @@ The response is passed through untouched — `userType` rides along inside the s
 `PatchUserMeResponse` shape (`{"id", "updatedBy", "updatedOn", "userType": "internal", ...}`), set
 only when this request's `makeInternal` was true.
 
+## `product_team`: viewing incidents and commenting, except on restricted projects
+
+A role for internal product-team members who need to see Incidents and comment on them, but
+nothing else in the Operations area (change requests, problems, incident tasks, outages,
+alerts) — and who may be blocked from commenting on a configured set of projects.
+
+**Named for the audience, not the capability — a deliberate departure from `worknote_creator`/
+`comment_updater`'s own naming convention.** Those two are named for the one ability they add
+(`PermCreateWorkNote`/`PermUpdateDeleteComment`) because that is genuinely all they ever grant.
+`product_team` is named for *who holds it* instead, the same way `security_team` is: it is meant to
+be a reusable audience bucket for this specific group of internal staff, one that is expected to
+gain further capabilities later (e.g. viewing service requests) without needing a second role or a
+rename — "incident commenter" would have been accurate only for what this role grants *today*, and
+would have stopped describing the role the moment anything else was added to it. If a future
+capability for this audience doesn't fit the existing `PermViewIncidents`/`PermCreateIncidentComment`
+pair, add a new permission and widen this role's own allowed-set in `NewAccessGuard`, the same way
+`security_team` already composes several permissions under one audience name — don't invent a second,
+narrower role for the same people.
+
+- **Two new permissions, same route-floor-widening shape `worknote_creator`/`PermCreateWorkNote`
+  already establishes.** `PermViewIncidents` (`access.go`) is registered in place of
+  `PermViewOperations` on exactly the incident-specific read routes — `POST /incidents/search`,
+  `POST /incidents/aggregate`, `GET /incidents/create-defaults`, `GET /incidents/{id}`,
+  `POST /incidents/{id}/comments/search`, `POST /incidents/{id}/activities/search` — and is held
+  by `cs_engineer`/`admin`/`security_team` (the identical set `PermViewOperations` grants) plus
+  `product_team`. Every other Operations-area route stays on `PermViewOperations`, which is
+  what keeps this capability pair scoped to incidents alone, today. `PermCreateIncidentComment`
+  is registered on `POST /incidents/{id}/comments` in place of `PermWrite`, held by `product_team`
+  ∪ `cs_engineer` ∪ `admin`.
+- **The project restriction is in-handler, not a permission, and is keyed by project *type*, not
+  project key.** `IncidentHandler.CreateIncidentComment` computes `hasFullWrite :=
+  h.access.Permits(PermWrite, user.Roles)` (the same shape `CreateCaseComment`'s own worknote-only
+  branch uses) and, only when `!hasFullWrite`, parses `project.subscriptionType` out of the
+  `GetIncident` response it already fetched for the existence check and refuses (403) when that
+  value is in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` (comma-separated `subscriptionType`
+  values -- entity-service's `IncidentProjectRef.SubscriptionType`, itself derived from
+  `project_type.name`; see that repo's own `CLAUDE.md` for the mapping -- loaded by
+  `loadProductTeamRestrictedProjectTypes` in `main.go`, same shape/no-committed-default posture as
+  `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS`). A `cs_engineer`/`admin` caller (`hasFullWrite`) is never
+  restricted, whatever this list contains. Unset/empty means nobody is restricted — the opt-in
+  default, not a lockout. **The real-world value this is configured with today is
+  `managed_cloud_subscription`** (Managed Cloud Subscription projects) — not hardcoded anywhere in
+  this codebase, purely a deployment's own `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` value, same
+  as every other project named here is config-driven, never code-driven. This is why
+  `IncidentView`/`project.subscriptionType` had to be added to entity-service's own response first
+  (see that repo's own `CLAUDE.md`). An incident with no linked project, or one whose project
+  carries no `subscriptionType`, has no type to match and is deliberately **not** restricted.
+- **The restriction is only as good as the id the forwarded body carries, so `injectReferenceFields`
+  (`cases.go`) drops every caller spelling of `referenceId`/`referenceType` before injecting the
+  URL's own.** Go marshals a map's keys sorted and entity-service's decoder lets the last
+  case-insensitive match win, so a body with `"referenceid": "<other incident>"` used to sort after
+  the injected `referenceId` and override it upstream — a `product_team` caller could pass the
+  check against an unrestricted incident's URL while the comment landed on a restricted one. Caught
+  in review; `inject_reference_fields_test.go` pins it for every caller of the helper.
+- **Beyond comments, `product_team` may also assign an incident to itself and attach files to incidents -- nothing else.** `PermAssignIncident` is the route floor of `PATCH /incidents/{id}` (`product_team` ∪ `cs_engineer` ∪ `admin`); `IncidentHandler.authorizeAssignToSelf` narrows a caller without full `PermWrite` (`productTeamPatch`) to bodies made only of `assignedEngineerId` (the caller's own platform user id, i.e. claiming), `state` and the `resolutionCode`/`resolutionNotes` that go with it, matched case-insensitively with each key allowed once (a second spelling or any other field is a 403), and carrying at least a claim or a state. A state change is allowed only on an incident already assigned to the caller, or an unassigned one claimed in the same patch (the incident page's In Progress button sends `{state, assignedEngineerId}`); the existing state-transition table and the close-only-by-assignee rule still apply after it, so it is the same Change state menu a CS engineer has. `ensureUserProvisioned` runs first, and every form is refused on a restricted project type. Creating an incident (`POST /incidents`) and every other edit stay `PermWrite`. `PermUploadAttachment` is the route floor of the upload initiate/chunks/confirm routes (`PermWrite`'s holders plus `product_team`); `StoredAttachmentHandler.InitiateUpload` narrows a caller without full `PermWrite` to a `parentId` that `GetIncident` resolves (so only incidents; a draft upload with `projectId` is refused), outside the restricted types, and a nil guard fails closed. The chunk and confirm routes are keyed by the upload id initiate created and authorized by entity-service for the caller, so they need no narrowing here. Deleting an attachment stays `PermWrite`.
+- **`AUTH_PRODUCT_TEAM_ROLES`** follows the same unconfigured-is-normal posture as
+  `worknote_creator`/`comment_updater`: `cs_engineer`/`admin` already hold both permissions
+  regardless, so an unset variable is not a lockout and startup does not warn about it.
+- **Grantable via the existing "Grant role" admin feature, no new UI.** `product_team` is a
+  candidate in `ResolveGrantableRoles` (`grantable_roles.go`), so once `AUTH_PRODUCT_TEAM_ROLES`
+  and its entry in `ASGARDEO_ROLE_IDS` are configured, it appears in `GET /roles/grantable` and the
+  webapp's Grant role dialog like any other role — no dedicated route or dialog was added for this.
+- **Known gap: incident tasks are not covered.** `IncidentTaskHandler`'s own routes (`/incident-tasks*`)
+  stay on `PermViewOperations`, unchanged — widening them to `PermViewIncidents` too was out of scope for
+  this role's first cut, since they're a separate handler/route group from the incident routes themselves.
+  A `product_team` caller may therefore see a 403 on an incident-task read even while the rest of
+  an incident's detail page loads fine (see `apps/csm-portal/webapp`'s own `CLAUDE.md` for the webapp-side
+  note on this same gap).
+
 ## Provisioning a "user" row on demand (`ensureUserProvisioned`)
 
-A `worknote_creator`- or `escalator`-only caller reaches `POST /cases/{id}/comments`
-(the `!hasFullWrite` branch) or `POST /cases/{id}/escalations` purely on the strength
-of an Asgardeo role grant — unlike the admin-only "Add User" flow above, neither
-`AUTH_WORKNOTE_CREATOR_ROLES` nor `AUTH_ESCALATOR_ROLES` provisions a `"user"` row
-anywhere. Without one, entity-service's own identity resolution for the write
+A `worknote_creator`-, `escalator`- or `product_team`-only caller reaches
+`POST /cases/{id}/comments` (the `!hasFullWrite` branch), `POST /cases/{id}/escalations`
+or `POST /incidents/{id}/comments` (its own `!hasFullWrite` branch) purely on the strength
+of an Asgardeo role grant — unlike the admin-only "Add User" flow above, none of
+`AUTH_WORKNOTE_CREATOR_ROLES`, `AUTH_ESCALATOR_ROLES` or `AUTH_PRODUCT_TEAM_ROLES`
+provisions a `"user"` row anywhere. Without one, entity-service's own identity resolution for the write
 (`emailFromJWT` → `GetUserByEmail`) fails it outright — a real gap for a caller whose
-only path onto the portal is one of these two narrow roles, since neither is routed
+only path onto the portal is one of these narrow roles, since none of them is routed
 through the entity-service-backed Salesforce membership ingest or the admin `POST
 /users` flow.
 
 `ensureUserProvisioned` (`internal/handler/ensure_user.go`) closes this: called
-immediately before the entity-service write in both `CreateCaseComment`'s
-worknote-only branch and `CreateCaseEscalation`, it calls `GetUserMe` first and, only
+immediately before the entity-service write in `CreateCaseComment`'s worknote-only
+branch, `CreateCaseEscalation` and `CreateIncidentComment`'s own `!hasFullWrite`
+branch, it calls `GetUserMe` first and, only
 on a `404` (no row at all — any other failure is logged and treated as best-effort,
 same posture as `caseIsClosed`'s own fail-open guard elsewhere in `cases.go`), creates
 one via `POST /users` using `FirstName`/`LastName`/`Email` straight off the caller's
 own validated token (`middleware.UserInfo`, which now also decodes `given_name`/
-`family_name` — see that struct's own doc comment) and `roles: ["internal"]`. Both
-work-note creation and escalation are internal-staff-only actions by construction
-(their own `AUTH_<ROLE>_ROLES` grants are organisation-internal role names), so
-`"internal"` is never a guess the way `CreateUser`'s admin-facing "User type" selector
-has to make.
+`family_name` — see that struct's own doc comment) and `roles: ["internal"]`. Work-note
+creation, escalation and incident commenting are all internal-staff-only actions by
+construction (their own `AUTH_<ROLE>_ROLES` grants are organisation-internal role
+names), so `"internal"` is never a guess the way `CreateUser`'s admin-facing "User type"
+selector has to make.
 
 **The create body also sends `systemProvisioned: true`.** Before this, the request
 forwarded the caller's own `x-user-id-token` as-is (the same one `Auth` attached for
@@ -467,7 +544,7 @@ two different mechanisms, because the feature isn't backed by its own exclusive 
   still fetch it directly by `GET /cases/{id}`. Closing either gap fully needs entity-service itself to
   resolve and enforce it (it has reliable type data on either data source), not this BFF layer.
 
-## PATCH /projects/{id}: closureState and suspensionProcessOverridden require PermAdmin, the onboarding fields PermManageOnboarding, every other field PermWrite
+## PATCH /projects/{id}: suspensionProcessOverridden requires PermAdmin, closureState PermManageProjectClosureState, the onboarding fields PermManageOnboarding, every other field PermWrite
 
 Same mechanism as `caseSearchTargetsSecurityReports` above, applied to a write instead of a search:
 `PATCH /projects/{id}` is registered at the `PermUpdateProject` route floor (`cs_engineer` ∪ `admin` ∪
@@ -477,8 +554,8 @@ three closure sub-state fields, `suspensionProcessState`) needs `PermWrite`, whi
 `cs_engineer` territory — re-gating the whole route to `PermAdmin` would lock `cs_engineer` out of
 fields nobody asked to restrict. `closureState`
 (entity-service's direct, Postgres-only override of a project's overall closure status — see that
-repo's own `CLAUDE.md`, "PATCH /projects/{id}: closureState is a direct admin override") is the one
-field that needs the narrower bar: an admin can set a project to OPEN/READ_ONLY/CLOSED/RESTRICTED/
+repo's own `CLAUDE.md`, "PATCH /projects/{id}: closureState is a direct admin override") needs the narrower
+`PermManageProjectClosureState` (admin or the `project_state_manager` role; see the bullet under "Access control"): an admin or that role can set a project to OPEN/READ_ONLY/CLOSED/RESTRICTED/
 SUSPENDED directly, bypassing the usual derivation from the three sub-state fields, and that's an
 admin-only action by product decision, not something every `cs_engineer` should be able to flip.
 
@@ -525,10 +602,10 @@ this process only: it is never put in a response, a header or a log.** The modul
 
 | Route | Permission | Does |
 |---|---|---|
-| `POST /attachments/upload` `{type, parentId \| projectId, name, contentType?, sizeBytes}` | `PermWrite` | relayed untouched; no upload link comes back, only `attachmentId` and `maxBytes`. For `type: "comment"` exactly one of `parentId` (an existing work item) or `projectId` (a UUID; a draft description image uploaded before the case exists, linked at create) is required, else 400; a `work_item` upload may also carry `projectId` (a draft security report file, linked by `attachmentIds` on create; entity-service validates it) |
-| `PUT /attachments/upload/{id}/chunks/{index}?type=` | `PermWrite` | authorize, then Put Block (<= 8 MiB, index within the size limit) |
-| `GET /attachments/upload/{id}/chunks?type=` | `PermWrite` | the stored chunks, to resume |
-| `POST /attachments/upload/{id}/confirm` `{type, chunks}` | `PermWrite` | authorize, commit, read the stored size, ask entity-service to confirm; a refusal (4xx but 401, 408, 409, 429) deletes the file |
+| `POST /attachments/upload` `{type, parentId \| projectId, name, contentType?, sizeBytes}` | `PermUploadAttachment` (full `PermWrite`, or `product_team` onto an incident only) | relayed untouched; no upload link comes back, only `attachmentId` and `maxBytes`. For `type: "comment"` exactly one of `parentId` (an existing work item) or `projectId` (a UUID; a draft description image uploaded before the case exists, linked at create) is required, else 400; a `work_item` upload may also carry `projectId` (a draft security report file, linked by `attachmentIds` on create; entity-service validates it) |
+| `PUT /attachments/upload/{id}/chunks/{index}?type=` | `PermUploadAttachment` | authorize, then Put Block (<= 8 MiB, index within the size limit) |
+| `GET /attachments/upload/{id}/chunks?type=` | `PermUploadAttachment` | the stored chunks, to resume |
+| `POST /attachments/upload/{id}/confirm` `{type, chunks}` | `PermUploadAttachment` | authorize, commit, read the stored size, ask entity-service to confirm; a refusal (4xx but 401, 408, 409, 429) deletes the file |
 | `GET /attachments/download/{id}/content?type=` | `PermDownloadAttachment` | locate, then stream, single `Range` supported, always `attachment` + `application/octet-stream` |
 | `GET /attachments/inline/{id}/content` | `PermDownloadAttachment` | locate, then stream; only four image types are shown inline A description image still in the project's drafts folder comes back with `relocateTo`: the first read after its case exists copies the file to the work item's `inline_attachments` folder, calls entity-service `POST /attachments/inline/{id}/relocated`, then removes the draft copy (`relocateInlineImage`); on any failure the draft file is read instead and nothing is lost. |
 | `POST /attachments/delete` | `PermWrite` | locate, entity-service deletes the row (the uploader, or a portal admin), then the file is removed best effort. The backend rebuilds the body for entity-service (`withAdminDelete`): it drops any `asAdmin` key the browser sent, under any spelling, and sets `asAdmin: true` only when the caller's token roles give `PermAdmin` (`AccessGuard.Permits`). Entity-service honours the flag only from this backend's client id, so a forged flag does nothing; locate gets the browser's body unchanged because its decoder knows no `asAdmin` |
@@ -1228,6 +1305,10 @@ The server auto-loads `.env` from the working directory at startup (silently ign
 `cp .env.example .env` is enough to start: `DASHBOARDS_DIR` points at the committed `dashboards.example/` (a missing directory is fatal). For a real dashboard set, `cp -r dashboards.example dashboards` and repoint it — `./dashboards` is gitignored.
 
 `CSM_TEAM_REGISTRY` (team vocabulary: `teamKey|Display Name|FAMILY|groupId` rows, comma separated) and `CSM_USER_ROLES` (assignable-role allow-list) are read **here**, not in `entity-service` — they moved. Both are resolved once at startup into `internal/directory`, so `POST /roles/search` makes no upstream call. `POST /teams/search` lists the entity service's `team` table (`ReferenceHandler.WithEntityClient`) and swaps each team whose name matches a registry row for that row's entry (registry key as `id`, family, group ids) — consumers resolve a team id by key, so a matched team must keep it; an unmatched team is listed by its `team` id and name alone. A request with a `family` filter, or a handler with no entity client, is answered from the registry alone, because family lives only there. A malformed row, an unknown family, or a duplicate team key/display name is fatal at startup, naming the row. Both are flat single-line strings on purpose: the deployment platform's configuration UI is one-dimensional and stringifies nested collections, so a structured registry cannot be deployed at all. Do not introduce nested-collection configuration.
+
+## Salesforce record links: `SALESFORCE_WEB_BASE_URL`
+
+Optional. An absolute https base URL of the Salesforce org (e.g. `https://example.lightning.force.com`; trailing slash trimmed; no userinfo, query or fragment). `loadSalesforceBaseURL` (`cmd/server/salesforce_config.go`) validates it at startup: empty means off, a malformed value refuses to start. When set, `AccountHandler` and `ProjectHandler` (`WithSalesforceBaseURL`, `internal/handler/salesforce_links.go`) add an optional `salesforceUrl` string to `GET /accounts/{id}`, each row of `POST /accounts/search` and `GET /projects/{id}`, built from the record's `sfId`: `<base>/lightning/r/Account/<id>/view` and `<base>/lightning/r/Project__c/<id>/view`, id path-escaped. It is omitted when the base is unset, the record has no `sfId`, or the body is not a JSON object. Project search rows carry no `sfId`, so they get no link. The base URL lives here, never in the webapp.
 
 ## Feature flags: `CSM_MIGRATION_*`
 

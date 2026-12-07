@@ -11,14 +11,18 @@ info:
     |---|---|---|
     | (any authenticated caller) | `GET`/`PATCH /users/me` | none needed |
     | `view` | every other `GET`, `*/search` and `*/aggregate` | any role below |
-    | `view_operations` | the same reads under `/incidents`, `/change-requests`, `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` | cs-engineer, admin |
+    | `view_operations` | the same reads under `/change-requests`, `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` (`/incidents` reads are `view_incidents` instead, see below) | cs-engineer, admin |
+    | `view_incidents` | `POST /incidents/search`, `POST /incidents/aggregate`, `GET /incidents/create-defaults`, `GET /incidents/{id}`, `POST /incidents/{id}/comments/search`, `POST /incidents/{id}/activities/search` — the identical set `view_operations` grants, plus product-team | cs-engineer, admin, security-team, product-team |
     | `time_cards_and_updates` | every `/time-cards` route and `GET /updates/product-update-levels`, `POST /updates/levels/search` | cs-engineer, time-card-approver, admin |
     | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state` (approve/reject) | time-card-approver, admin |
     | `escalate` | `POST /cases/{id}/escalations` | cs_engineer, escalator, admin (de-escalating also requires being one of the case's ABT team leads) |
     | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content` | attachment-downloader, cs-engineer, admin |
     | `create_work_note` | `POST /cases/{id}/comments` with `type=work_note` (internal note) — and nothing else | worknote-creator, cs-engineer, admin |
+    | `assign_incident` | `PATCH /incidents/{id}` — a product-team-only caller may only assign the incident to themselves and change the state of an incident assigned to them (or an unassigned one they claim in the same patch), and not on a restricted project | product-team, cs-engineer, admin |
+    | `upload_attachment` | `POST /attachments/upload` and its chunk/confirm routes — a product-team-only caller may only upload onto an incident, and not on a restricted project | product-team, cs-engineer, admin |
+    | `create_incident_comment` | `POST /incidents/{id}/comments` — a product-team-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | product-team, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
-    | `write` | every other `POST`/`PATCH`/`DELETE`, including incident and change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
+    | `write` | every other `POST`/`PATCH`/`DELETE`, including change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
     | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
     | `security_center` | `POST /products/vulnerabilities/search`, `GET /products/vulnerabilities/{id}`, `GET /products/vulnerabilities/meta`, and a `POST /cases/search`/`GET /cases/{id}` naming case type security_report_analysis | cs-engineer, admin |
 security:
@@ -2173,17 +2177,18 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
 
   /users/{id}/roles:
-    post:
-      summary: Grant one or more portal permission roles to an existing user.
+    patch:
+      summary: Grant and revoke portal permission roles on an existing user in one call.
       description: >
-        Admin-only. The post-creation counterpart to POST /users' own grantRoles
-        field — grants a portal permission role (see GET /roles/grantable for the
-        exact set this deployment can grant) to a user who already exists via
-        SCIM, rather than only at the moment a new one is created. Every
-        requested role is attempted even if an earlier one fails to grant, so
-        one bad role never blocks the rest; the response reports exactly which
-        roles were granted and which were not.
-      operationId: grantUserRoles
+        Admin-only. Sends the changes only — keys to add and keys to remove — so a
+        role the user holds that is named in neither is left alone. Keys are the
+        ones GET /roles/grantable reports. A key backed by several real roles is
+        removed from all of them, since the user is reported as holding the key
+        while they hold any one. A role held through an identity-provider group is
+        not removed by this. Every change is attempted even if an earlier one
+        fails; the response says which were made. Only a wso2.com account has
+        portal roles, so any other target is a 400.
+      operationId: patchUserRoles
       parameters:
         - name: id
           in: path
@@ -2196,22 +2201,24 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GrantUserRolesPayload'
+              $ref: '#/components/schemas/PatchUserRolesPayload'
       responses:
         "200":
-          description: Every requested role was granted.
+          description: Every requested change was made.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "207":
-          description: Some, but not all, requested roles were granted.
+          description: Some, but not all, requested changes were made.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "400":
-          description: Bad request (malformed id, empty roles, or an unknown role key).
+          description: >-
+            Bad request (malformed id, nothing to change, an unknown role key, a key in both
+            lists, or a target that is not a wso2.com account).
           content:
             application/json:
               schema:
@@ -2235,11 +2242,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "502":
-          description: None of the requested roles could be granted (a SCIM failure).
+          description: None of the requested changes could be made (a SCIM failure). Retrying is safe.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "500":
           description: Internal server error.
           content:
@@ -3266,15 +3273,15 @@ paths:
         Request body is forwarded to the integration service as-is and the
         response is returned verbatim. At least one field must be provided;
         the integration service validates this and rejects an empty update.
-        Reachable by cs_engineer, onboarding_lead and admin; which fields a
+        Reachable by cs_engineer, onboarding_lead, project_state_manager and admin; which fields a
         caller may set is then decided per field. onboardingStatus and
         onboardingOwner and the five onboarding dates (onboardingStartDate,
         onboardingGoLivePlanDate, onboardingGoLiveDate, onboardingExpiryDate,
         onboardingProductionReadinessCompletionDate)
         need onboarding_lead or admin (a cs_engineer alone gets 403); every other field needs cs_engineer or admin (an onboarding_lead
-        alone gets 403); closureState and suspensionProcessOverridden need admin. A body mixing fields needs
+        alone gets 403); closureState needs project_state_manager or admin, and suspensionProcessOverridden needs admin. A body mixing fields needs
         every permission the fields it sets require. The caller also needs
-        read access to the project separately: onboarding_lead grants none.
+        read access to the project separately: onboarding_lead and project_state_manager grant none.
       operationId: patchProjectsId
       parameters:
         - name: id
@@ -16322,6 +16329,12 @@ paths:
                 initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
                 intervalMinutes: {type: integer, minimum: 1, maximum: 30}
                 rounds: {type: integer, minimum: 1, maximum: 10}
+                priorities:
+                  type: array
+                  items: {type: string, enum: [P0, P1, P2, P3]}
+                  description: >
+                    The Git issue priorities that call the SME roster: P0 always, P1-P3 when listed.
+                    Absent keeps the stored ones. Passed through to the entity service.
                 expectedUpdatedOn:
                   type: string
                   format: date-time
@@ -25323,37 +25336,42 @@ components:
             A stable portal role key (e.g. "cs_engineer", "escalator") — pass this
             value, not a display name, in CreateUserPayload.grantRoles.
 
-    GrantUserRolesPayload:
+    PatchUserRolesPayload:
       type: object
-      required: [roles]
+      description: At least one of add or remove must name a role, and no key may be in both.
       properties:
-        roles:
+        add:
           type: array
-          minItems: 1
           items:
             type: string
-          description: >-
-            Portal role keys to grant via SCIM to the user named in the path —
-            see GET /roles/grantable for the exact set this deployment can
-            grant. At least one is required; an unknown key is a 400.
+          description: Portal role keys to grant.
+        remove:
+          type: array
+          items:
+            type: string
+          description: Portal role keys to revoke.
 
-    GrantUserRolesResponse:
+    PatchUserRolesResponse:
       type: object
-      required: [granted]
+      required: [added, removed]
       properties:
-        granted:
+        added:
           type: array
           items:
             type: string
-          description: Portal role keys that were successfully granted.
+          description: Portal role keys that were granted.
+        removed:
+          type: array
+          items:
+            type: string
+          description: Portal role keys that were revoked.
         failed:
           type: array
           items:
             type: string
           description: >-
-            Portal role keys that were requested but could not be granted (a
-            SCIM failure). Omitted entirely when every requested role was
-            granted.
+            Portal role keys whose change was not made, from either list. Omitted
+            entirely when every requested change was made.
 
     CreateUserPayload:
       type: object
@@ -25507,6 +25525,12 @@ components:
           type: string
         sfId:
           type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         tier:
@@ -25639,6 +25663,14 @@ components:
         id:
           type: string
           format: uuid
+        sfId:
+          type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         classification:
@@ -25660,6 +25692,12 @@ components:
         arrToday:
           type: string
           nullable: true
+          description: >-
+            The account's current annual recurring revenue in USD (Salesforce
+            Account.ARR_TODAY__c, converted by Salesforce) as a decimal string, as
+            last synced. Internal callers on an internal portal only (null for a
+            customer, WSO2 staff reading through the customer portal, and machine
+            clients); null until synced.
         accountManager:
           nullable: true
           allOf:
@@ -26181,6 +26219,12 @@ components:
               $ref: '#/components/schemas/ProjectAccountRef'
             sfId:
               type: string
+            salesforceUrl:
+              type: string
+              format: uri
+              description: >
+                Link to this record in Salesforce, built from sfId and the deployment's
+                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
             name:
               type: string
             key:
@@ -26244,6 +26288,16 @@ components:
                 The WSO2 staff member assigned to lead this project's onboarding. Null
                 when no owner is assigned (most projects, since it is only set for
                 onboarding-enabled projects).
+            onboardingPackagePrice:
+              type: number
+              nullable: true
+              description: >
+                What the customer paid for the project's onboarding (the total price
+                of its "WSO2 Onboarding Services" opportunity line), passed through
+                from the entity service, which sends it to internal callers only. The
+                amount is in USD (converted by Salesforce). Null when no priced
+                onboarding line is linked to the project. Only meaningful when
+                onboardingStatus indicates onboarding is enabled.
             onboardingStartDate:
               type: string
               format: date-time
@@ -26312,7 +26366,7 @@ components:
         At least one field must be provided. hasAgent and hasKbReferences are
         simple toggles; the closure-state fields track sub-states of an
         Account Closure Process and are only applicable to projects sourced
-        from the backing data source. closureState requires the admin role;
+        from the backing data source. closureState requires the project_state_manager or admin role;
         suspensionProcessOverridden requires the admin role;
         onboardingStatus, onboardingOwner and the five onboarding dates
         require the onboarding_lead or admin role; every other field requires the ordinary write permission
@@ -26391,8 +26445,9 @@ components:
           description: >
             Directly overrides the project's overall closure status, bypassing
             the usual derivation from the three closure-state fields above.
-            Admin only — a caller holding only the ordinary write permission
-            gets a 403 if this field is present at all. A later request that
+            Requires the project_state_manager or admin role — a caller holding
+            only the ordinary write permission gets a 403 if this field is
+            present at all. A later request that
             sets any of the three fields above recomputes the overall status
             from them again, silently overwriting a manual override.
         suspensionProcessState:
@@ -30096,6 +30151,31 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/EntityRef'
+        project:
+          description: >-
+            The incident's linked project, resolved via work_item.project_id.
+            Null when the incident has no project linked.
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+              nullable: true
+              description: Null when the project has no name recorded.
+            key:
+              type: string
+            subscriptionType:
+              type: string
+              nullable: true
+              description: >-
+                The project's type as a snake_case value derived from the
+                project type name; known values include
+                managed_cloud_subscription, and an unrecognized type passes
+                through as its derived string. Null when the project has no
+                type. The value PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES is
+                matched against; null is never restricted.
         contactType:
           description: >-
             How the incident was reported. Shown as "Channel" in the CSM portal

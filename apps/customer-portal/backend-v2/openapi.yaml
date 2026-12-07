@@ -6659,6 +6659,16 @@ components:
             The webapp hides write-path UI when this is true; the backend
             also enforces it on every write route independently, so this is
             a UI hint, not the security boundary.
+        writableProjectIds:
+          type: array
+          items:
+            type: string
+          description: >-
+            Present only when isReadOnly is true: the ids of the projects in
+            which this user may still write (they are a registered contact of
+            the project and its key is in AUTH_INTERNAL_WRITE_PROJECT_KEYS).
+            The webapp lifts its read-only restriction inside those projects
+            only.
 
     UserUpdateRequest:
       type: object

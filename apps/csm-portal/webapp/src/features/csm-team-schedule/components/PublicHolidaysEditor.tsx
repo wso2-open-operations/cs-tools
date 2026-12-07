@@ -43,7 +43,7 @@ function weekday(date: string): string {
 }
 
 /**
- * Public holidays, added by hand (Rota Access). Where no calendar connection
+ * Public holidays, added by hand (Rota Settings). Where no calendar connection
  * is configured the holidays come only from here: a portal or rota admin picks
  * a country and pastes its days, one per line. The section renders only for
  * someone the server says may edit (`canEdit`), so it is not offered to leads

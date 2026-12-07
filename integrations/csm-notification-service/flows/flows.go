@@ -90,7 +90,8 @@ type When struct {
 }
 
 // Schedule is when each round fires: initialWait after the trigger, then
-// every interval, rounds times in all.
+// every interval, rounds times in all. For caseGitIssues a round is a level
+// of the SME roster (L1, L2, L3), so rounds is fixed at 3 and no setting.
 type Schedule struct {
 	InitialWait Duration `yaml:"initialWait"`
 	Interval    Duration `yaml:"interval"`
@@ -125,7 +126,9 @@ type Settings struct {
 	Channel     *ChannelSetting `yaml:"channel"`
 	InitialWait *DurationLimit  `yaml:"schedule.initialWait"`
 	Interval    *DurationLimit  `yaml:"schedule.interval"`
-	Rounds      *IntLimit       `yaml:"schedule.rounds"`
+	// Rounds is unused by caseGitIssues (one round per level); kept so a
+	// flow with a rounds limit still decodes.
+	Rounds *IntLimit `yaml:"schedule.rounds"`
 }
 
 // EnabledSetting is the on/off default.
@@ -163,6 +166,10 @@ func decode(raw []byte) (File, error) {
 // CaseGitIssues is the SME flow for a Git issue opened from a CRE case.
 type CaseGitIssues struct{ Flow }
 
+// CaseGitIssueLevels is how many rounds a case Git issue's calls have: one
+// per level of the SME roster, L1, L2 and L3.
+const CaseGitIssueLevels = 3
+
 // LoadCaseGitIssues reads sme.flow.yaml's caseGitIssues flow and checks it.
 func LoadCaseGitIssues() (CaseGitIssues, error) {
 	return loadCaseGitIssues(smeFlowYAML)
@@ -194,8 +201,12 @@ func (c CaseGitIssues) validate() error {
 		return fmt.Errorf("flows: caseGitIssues.trigger.event must be case.github_issue_opened")
 	case len(c.Trigger.When.Priority) == 0:
 		return fmt.Errorf("flows: caseGitIssues.trigger.when.priority must name at least one priority")
-	case s.InitialWait == nil || s.Interval == nil || s.Rounds == nil || s.Channel == nil:
+	case s.InitialWait == nil || s.Interval == nil || s.Channel == nil:
 		return fmt.Errorf("flows: caseGitIssues.settings must give limits for the timing and the channels")
+	case s.Rounds != nil:
+		return fmt.Errorf("flows: caseGitIssues.settings must not give schedule.rounds: one round per level, L1-L3")
+	case c.Schedule.Rounds != CaseGitIssueLevels:
+		return fmt.Errorf("flows: caseGitIssues.schedule.rounds must be %d, one per level (L1, L2, L3)", CaseGitIssueLevels)
 	case c.Observe.CheckEvery.D() < time.Second:
 		return fmt.Errorf("flows: caseGitIssues.observe.checkEvery must be at least 1s")
 	}
@@ -222,15 +233,16 @@ func (c CaseGitIssues) withinLimits(s Schedule) bool {
 	in := func(v, lo, hi time.Duration) bool { return v >= lo && v <= hi }
 	l := c.Settings
 	return in(s.InitialWait.D(), l.InitialWait.Min.D(), l.InitialWait.Max.D()) &&
-		in(s.Interval.D(), l.Interval.Min.D(), l.Interval.Max.D()) &&
-		s.Rounds >= l.Rounds.Min && s.Rounds <= l.Rounds.Max
+		in(s.Interval.D(), l.Interval.Min.D(), l.Interval.Max.D())
 }
 
 // Effective is the schedule and channel to use: the saved values when they
 // are within the file's limits, else the file's own (a value outside them is
-// reported, never used).
+// reported, never used). Rounds is always the file's, one per level: a saved
+// value (from before it stopped being a setting) is not read.
 func (c CaseGitIssues) Effective(saved Schedule, channel string) (Schedule, string, []string) {
 	var ignored []string
+	saved.Rounds = c.Schedule.Rounds
 	out := saved
 	if !c.withinLimits(saved) {
 		out = c.Schedule
@@ -242,6 +254,17 @@ func (c CaseGitIssues) Effective(saved Schedule, channel string) (Schedule, stri
 		ignored = append(ignored, "channel")
 	}
 	return out, ch, ignored
+}
+
+// StopsWhen reports whether observe.stopWhen lists the plain condition name
+// (issueClosed, caseResolved); an allOf entry is not a plain condition.
+func (c CaseGitIssues) StopsWhen(name string) bool {
+	for _, n := range c.Observe.StopWhen {
+		if n.Kind == yaml.ScalarNode && n.Value == name {
+			return true
+		}
+	}
+	return false
 }
 
 // CallTimes are the offsets from the trigger at which the rounds fire.

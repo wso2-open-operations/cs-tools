@@ -316,22 +316,42 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	}
 	teamRows.Close()
 
-	// Each team's members, with their role. Reads team_member.role and
-	// nothing newer, which every deployed schema has, so a database without
-	// the later team_member columns still serves the catalogue.
+	// Each team's members, with their role and whether they are active.
+	// Reads team_member.role and "user".is_active and nothing newer, which
+	// every deployed schema has, so a database without the later team_member
+	// columns still serves the catalogue.
 	byKey := make(map[string]int, len(cat.Teams))
 	for i := range cat.Teams {
 		cat.Teams[i].Members = []domain.ScheduleTeamMember{}
+		cat.Teams[i].Leads = []domain.ScheduleTeamMember{}
 		byKey[cat.Teams[i].Key] = i
 	}
+	//
+	// An SME Git issue team keeps its people in sme_git_issue_member, not
+	// team_member (worklogs, CR approvals and profiles read team_member and
+	// must not see them), so they are read from there: a lead in
+	// sme_git_issue_lead is a lead here. Only active internal users: the
+	// rows stay when someone leaves or becomes external (so one who comes
+	// back is a member again), but such a person is never put on the roster.
 	memberRows, err := r.db.Query(ctx, `
-		SELECT t.key, u.id::text, `+engineerName+`, COALESCE(u.email, ''), tm.role
+		SELECT t.key, u.id::text, `+engineerName+` AS name, COALESCE(u.email, ''), tm.role, COALESCE(u.is_active, TRUE)
 		  FROM team_member tm
 		  JOIN team t ON t.id = tm.team_id
 		  JOIN "user" u ON u.id = tm.user_id
 		 WHERE t.key IS NOT NULL
 		   AND `+fmt.Sprintf(notManagement, "tm.user_id")+`
-		 ORDER BY t.key, 3`)
+		UNION ALL
+		SELECT t.key, u.id::text, `+engineerName+`, COALESCE(u.email, ''),
+		       CASE WHEN EXISTS (SELECT 1 FROM sme_git_issue_lead gl
+		                          WHERE gl.team_id = gm.team_id AND gl.user_id = gm.user_id)
+		            THEN 'lead' ELSE 'engineer' END,
+		       COALESCE(u.is_active, TRUE)
+		  FROM sme_git_issue_member gm
+		  JOIN team t ON t.id = gm.team_id
+		  JOIN "user" u ON u.id = gm.user_id
+		 WHERE t.key IS NOT NULL
+		   AND u.is_active AND u.user_type = 'INTERNAL'::user_type_enum
+		 ORDER BY 1, 3`)
 	if err != nil {
 		return cat, fmt.Errorf("query schedule team members: %w", err)
 	}
@@ -339,7 +359,7 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	for memberRows.Next() {
 		var key string
 		var m domain.ScheduleTeamMember
-		if err := memberRows.Scan(&key, &m.UserID, &m.Name, &m.Email, &m.Role); err != nil {
+		if err := memberRows.Scan(&key, &m.UserID, &m.Name, &m.Email, &m.Role, &m.IsActive); err != nil {
 			return cat, fmt.Errorf("scan schedule team member: %w", err)
 		}
 		m.IsLead = m.Role == "lead" || m.Role == "americas_team_lead"
@@ -355,7 +375,7 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	// out of Members above. Read only to name them; nothing about the rota
 	// changes. team_member can repeat a person on a team, hence DISTINCT ON.
 	headRows, err := r.db.Query(ctx, `
-		SELECT DISTINCT ON (t.key, u.id) t.key, u.id::text, `+engineerName+`, COALESCE(u.email, ''), tm.role
+		SELECT DISTINCT ON (t.key, u.id) t.key, u.id::text, `+engineerName+`, COALESCE(u.email, ''), tm.role, COALESCE(u.is_active, TRUE)
 		  FROM team_member tm
 		  JOIN team t ON t.id = tm.team_id
 		  JOIN "user" u ON u.id = tm.user_id
@@ -369,7 +389,7 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	for headRows.Next() {
 		var key string
 		var m domain.ScheduleTeamMember
-		if err := headRows.Scan(&key, &m.UserID, &m.Name, &m.Email, &m.Role); err != nil {
+		if err := headRows.Scan(&key, &m.UserID, &m.Name, &m.Email, &m.Role, &m.IsActive); err != nil {
 			return cat, fmt.Errorf("scan schedule team head: %w", err)
 		}
 		m.IsLead = true
@@ -379,6 +399,42 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	}
 	if err := headRows.Err(); err != nil {
 		return cat, fmt.Errorf("query schedule team heads: %w", err)
+	}
+	headRows.Close()
+
+	// Each team's leads: every lead and americas_team_lead holder, with no
+	// notManagement filter. Somebody who leads this team and heads another
+	// is in neither its Members nor its Heads; a reader that writes to a
+	// team's leads (the rota-not-complete warning) reads them here. One row
+	// a person, preferring lead, ordered by name.
+	leadRows, err := r.db.Query(ctx, `
+		SELECT key, id, name, email, role, active FROM (
+			SELECT DISTINCT ON (t.key, u.id) t.key, u.id::text AS id, `+engineerName+` AS name,
+			       COALESCE(u.email, '') AS email, tm.role, COALESCE(u.is_active, TRUE) AS active
+			  FROM team_member tm
+			  JOIN team t ON t.id = tm.team_id
+			  JOIN "user" u ON u.id = tm.user_id
+			 WHERE t.key IS NOT NULL
+			   AND tm.role IN ('lead', 'americas_team_lead')
+			 ORDER BY t.key, u.id, tm.role DESC) l
+		 ORDER BY key, name, id`)
+	if err != nil {
+		return cat, fmt.Errorf("query schedule team leads: %w", err)
+	}
+	defer leadRows.Close()
+	for leadRows.Next() {
+		var key string
+		var m domain.ScheduleTeamMember
+		if err := leadRows.Scan(&key, &m.UserID, &m.Name, &m.Email, &m.Role, &m.IsActive); err != nil {
+			return cat, fmt.Errorf("scan schedule team lead: %w", err)
+		}
+		m.IsLead = true
+		if i, ok := byKey[key]; ok {
+			cat.Teams[i].Leads = append(cat.Teams[i].Leads, m)
+		}
+	}
+	if err := leadRows.Err(); err != nil {
+		return cat, fmt.Errorf("query schedule team leads: %w", err)
 	}
 
 	zoneRows, err := r.db.Query(ctx, `
@@ -718,7 +774,9 @@ func (r *scheduleRepository) AssignmentByID(ctx context.Context, id string) (dom
 	return out[0], nil
 }
 
-// LeadsTeam reports whether the caller leads the given team.
+// LeadsTeam reports whether the caller leads the given team. A Product SME
+// team's leads are in sme_git_issue_lead (active internal users only), not
+// team_member.
 //
 // Matched on email rather than id because that is what a verified identity
 // carries, and lowercased on both sides: an identity provider is free to return
@@ -735,6 +793,14 @@ func (r *scheduleRepository) LeadsTeam(ctx context.Context, userEmail, teamKey s
 		   WHERE lower(u.email) = lower($1)
 		     AND tm.role IN ('lead', 'americas_team_lead')
 		     AND t.key = lower($2)
+		) OR EXISTS (
+		  SELECT 1
+		    FROM sme_git_issue_lead gl
+		    JOIN "user" u ON u.id = gl.user_id
+		    JOIN team t    ON t.id = gl.team_id
+		   WHERE lower(u.email) = lower($1)
+		     AND `+smeGitIssueActiveInternal+`
+		     AND t.key = lower($2)
 		)`, userEmail, teamKey).Scan(&ok)
 	if err != nil {
 		return false, fmt.Errorf("check team lead: %w", err)
@@ -742,7 +808,14 @@ func (r *scheduleRepository) LeadsTeam(ctx context.Context, userEmail, teamKey s
 	return ok, nil
 }
 
-// UserInTeam implements ScheduleRepository.
+// smeGitIssueActiveInternal is who counts among a Product SME team's people
+// (sme_git_issue_member / _lead, user u): an active internal user. The rows
+// stay when someone leaves, so one who comes back counts again.
+const smeGitIssueActiveInternal = `u.is_active AND u.user_type = 'INTERNAL'::user_type_enum`
+
+// UserInTeam implements ScheduleRepository. An SME Git issue team's people
+// are in sme_git_issue_member, so membership there counts too, for an active
+// internal user only.
 func (r *scheduleRepository) UserInTeam(ctx context.Context, userID, teamKey string) (bool, error) {
 	var ok bool
 	err := r.db.QueryRow(ctx, `
@@ -751,6 +824,14 @@ func (r *scheduleRepository) UserInTeam(ctx context.Context, userID, teamKey str
 			  FROM team_member tm
 			  JOIN team t ON t.id = tm.team_id
 			 WHERE tm.user_id = $1::uuid
+			   AND t.key = lower($2))
+		    OR EXISTS (
+			SELECT 1
+			  FROM sme_git_issue_member gm
+			  JOIN team t ON t.id = gm.team_id
+			  JOIN "user" u ON u.id = gm.user_id
+			 WHERE gm.user_id = $1::uuid
+			   AND `+smeGitIssueActiveInternal+`
 			   AND t.key = lower($2))`, userID, teamKey).Scan(&ok)
 	if err != nil {
 		return false, fmt.Errorf("check team membership: %w", err)
@@ -798,6 +879,42 @@ func lockPersonDay(ctx context.Context, tx pgx.Tx, userID, isoDate string) error
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0::bigint))`,
 		"team-schedule-person-day:"+userID+":"+isoDate); err != nil {
 		return fmt.Errorf("lock the rota day %s: %w", isoDate, err)
+	}
+	return nil
+}
+
+// lockSMEGitIssueMember holds a Product SME team member's row (KEY SHARE) for
+// a write that gives them a turn on that team, and refuses the write when they
+// are no longer an active internal member. DeleteMember deletes that row and
+// then takes the person's upcoming turns off in one transaction, so the two
+// wait on each other: a turn written first is taken off by the removal, and a
+// turn written after it finds no member. The service's earlier membership
+// check alone left a window between the two. Any other team needs nothing.
+// Taken before lockPersonDay, the order every write uses.
+func lockSMEGitIssueMember(ctx context.Context, tx pgx.Tx, userID, teamKey string) error {
+	var sme bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sme_git_issue_team g JOIN team t ON t.id = g.team_id
+		                WHERE t.key = lower($1))`, teamKey).Scan(&sme); err != nil {
+		return fmt.Errorf("check SME team: %w", err)
+	}
+	if !sme {
+		return nil
+	}
+	var id string
+	err := tx.QueryRow(ctx, `
+		SELECT gm.id::text
+		  FROM sme_git_issue_member gm
+		  JOIN team t   ON t.id = gm.team_id
+		  JOIN "user" u ON u.id = gm.user_id
+		 WHERE t.key = lower($1) AND gm.user_id = $2::uuid
+		   AND `+smeGitIssueActiveInternal+`
+		   FOR KEY SHARE OF gm`, teamKey, userID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &apierror.ConflictError{Msg: "this person is no longer a member of the SME team", Code: "sme_team_not_member"}
+	}
+	if err != nil {
+		return fmt.Errorf("lock SME team member: %w", err)
 	}
 	return nil
 }
@@ -1210,6 +1327,9 @@ func (r *scheduleRepository) CreateAssignment(ctx context.Context, req domain.Cr
 		return domain.ScheduleAssignment{}, err
 	}
 
+	if err := lockSMEGitIssueMember(ctx, tx, req.UserID, req.TeamKey); err != nil {
+		return domain.ScheduleAssignment{}, err
+	}
 	if err := lockPersonDay(ctx, tx, req.UserID, req.RotaDate); err != nil {
 		return domain.ScheduleAssignment{}, err
 	}
@@ -1305,6 +1425,9 @@ func (r *scheduleRepository) UpdateAssignment(ctx context.Context, id string, re
 	source := "MANUAL"
 	if req.UserID != nil && *req.UserID != before.Engineer.UserID {
 		source = "SWAP"
+		if err := lockSMEGitIssueMember(ctx, tx, *req.UserID, before.TeamKey); err != nil {
+			return domain.ScheduleAssignment{}, err
+		}
 	}
 
 	_, err = tx.Exec(ctx, `
@@ -1449,7 +1572,8 @@ func (r *scheduleRepository) ActivityForTeam(ctx context.Context, teamKey, from,
 	return out, rows.Err()
 }
 
-// LeadFamiliesFor implements ScheduleRepository.
+// LeadFamiliesFor implements ScheduleRepository. A Product SME team's
+// leads (sme_git_issue_lead) count, as in LeadsTeam.
 func (r *scheduleRepository) LeadFamiliesFor(ctx context.Context, userEmail string) ([]string, error) {
 	return r.distinctStrings(ctx, `
 		SELECT DISTINCT `+teamFamilyExpr+`
@@ -1458,10 +1582,19 @@ func (r *scheduleRepository) LeadFamiliesFor(ctx context.Context, userEmail stri
 		  JOIN team t    ON t.id = tm.team_id
 		 WHERE lower(u.email) = lower($1)
 		   AND tm.role IN ('lead', 'americas_team_lead')
+		   AND `+rosteredTeamWhere+`
+		UNION
+		SELECT DISTINCT `+teamFamilyExpr+`
+		  FROM sme_git_issue_lead gl
+		  JOIN "user" u ON u.id = gl.user_id
+		  JOIN team t    ON t.id = gl.team_id
+		 WHERE lower(u.email) = lower($1)
+		   AND `+smeGitIssueActiveInternal+`
 		   AND `+rosteredTeamWhere, userEmail)
 }
 
-// LeadTeamsFor returns the registry keys of every team this caller leads.
+// LeadTeamsFor returns the registry keys of every team this caller leads,
+// Product SME teams (sme_git_issue_lead) included, as in LeadsTeam.
 //
 // team.name is the display name the registry maps a key onto, so it is
 // lowercased here to give the frontend the same key it filters by everywhere
@@ -1474,6 +1607,13 @@ func (r *scheduleRepository) LeadTeamsFor(ctx context.Context, userEmail string)
 		  JOIN team t    ON t.id = tm.team_id
 		 WHERE lower(u.email) = lower($1)
 		   AND tm.role IN ('lead', 'americas_team_lead')
+		UNION
+		SELECT t.key
+		  FROM sme_git_issue_lead gl
+		  JOIN "user" u ON u.id = gl.user_id
+		  JOIN team t    ON t.id = gl.team_id
+		 WHERE lower(u.email) = lower($1)
+		   AND `+smeGitIssueActiveInternal+`
 		 ORDER BY 1`, userEmail)
 	if err != nil {
 		return nil, fmt.Errorf("query lead teams: %w", err)
@@ -1630,7 +1770,8 @@ func (r *scheduleRepository) IsPortalAdmin(ctx context.Context, userEmail string
 // internal staff. Both are asked here rather than enforced by removing the
 // grant: the ServiceNow sync moves people between teams without knowing a
 // grant exists, and a leaver's grant should stop working the moment they
-// leave, not when somebody notices it on the Rota access tab.
+// leave, not when somebody notices it on the Rota access tab. A Product SME
+// team's members are in sme_git_issue_member.
 func (r *scheduleRepository) RotaMarkerTeamsFor(ctx context.Context, userEmail string) ([]string, error) {
 	out, err := r.distinctStrings(ctx, `
 		SELECT DISTINCT m.team_key
@@ -1639,8 +1780,10 @@ func (r *scheduleRepository) RotaMarkerTeamsFor(ctx context.Context, userEmail s
 		  JOIN team t    ON t.key = m.team_key
 		 WHERE lower(u.email) = lower($1)
 		   AND u.user_type = 'INTERNAL'::user_type_enum
-		   AND EXISTS (SELECT 1 FROM team_member tm
-		                WHERE tm.team_id = t.id AND tm.user_id = u.id)
+		   AND (EXISTS (SELECT 1 FROM team_member tm
+		                 WHERE tm.team_id = t.id AND tm.user_id = u.id)
+		        OR (u.is_active AND EXISTS (SELECT 1 FROM sme_git_issue_member gm
+		                                     WHERE gm.team_id = t.id AND gm.user_id = u.id)))
 		 ORDER BY 1`, userEmail)
 	if err != nil {
 		return nil, fmt.Errorf("rota marker teams: %w", err)
@@ -1740,6 +1883,11 @@ func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeR
 	// clear option. There is no window to check a day against, so no day is
 	// skipped: every day in the range is cleared.
 	clearing := req.ShiftCode == ""
+	if !clearing {
+		if err := lockSMEGitIssueMember(ctx, tx, req.UserID, req.TeamKey); err != nil {
+			return out, err
+		}
+	}
 
 	// The window's own day scope decides which days it can be worked.
 	var scope string

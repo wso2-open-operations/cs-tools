@@ -685,6 +685,27 @@ Ballerina backend's own JWT payload type (`modules/authorization/types.bal`) onl
   call site is covered with no changes elsewhere. **This is a UI hint, not the security boundary** —
   the backend gate above is what actually matters; the frontend flag only decides what gets shown.
 
+**Project-contact exception for a read-only internal user** (`AUTH_INTERNAL_WRITE_PROJECT_KEYS`,
+comma-separated project keys, optional; only meaningful with `AUTH_INTERNAL_WRITE_GROUPS`). Unset
+changes nothing. When the gate is on, a read-only internal user (`CachedRoleResolver.IsReadOnlyInternal`)
+is treated in three ways:
+
+- **Scoped to their own projects.** `middleware.ScopeInternalReadOnly` (right after `Auth`) marks the
+  request so the entity client sends `x-scope-to-memberships: true` on every call; entity-service then
+  scopes this INTERNAL user to the projects they are a registered contact of, like an external user
+  (it honours the header only from this backend's client id and it only ever narrows). `GetMe` itself
+  is never scoped (`entity.Client.GetMe` strips the marker). A resolve failure in the middleware is
+  logged and the request is marked anyway, so a failure can only narrow a read, never widen it.
+- **Writes unblocked per user.** `IsInternalWriteBlocked` returns false when `WritableProjects` is
+  non-empty: the configured keys the caller is a contact of, found with a member-scoped
+  `POST /projects/search` per key (exact key match, cached for the resolver TTL). A failed lookup is an
+  error (502), never an unblock. This is a per-user check, not per-request: the member scope is what
+  keeps the writes inside projects they are a contact of.
+- **Told to the webapp per project.** `GET /users/me` adds `writableProjectIds` (only when
+  `isReadOnly`), and the webapp lifts its read-only restriction only inside those projects.
+
+A customer, a partner and an internal user in a write group are untouched by all of this.
+
 **Known gap, not covered by this change**: a handful of write-shaped routes are registered as bare
 `mux.HandleFunc` with no `RequirePermission`/`RequirePermissionOneOf`/`RequireRoles` wrapper at all
 today — `POST`/`PATCH /projects/{id}/conversations*`, `PATCH /conversations/{id}`,

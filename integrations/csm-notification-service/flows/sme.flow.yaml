@@ -16,41 +16,61 @@ workbookTab: SME page
 
 flows:
   caseGitIssues:
-    title: CRE case Git issue -> SME leads
+    title: CRE case Git issue -> SME roster L1, L2, L3
     owner: SME rota admin
 
     trigger:
       event: case.github_issue_opened
       topic: sre-events
       when:
-        # Only P0 issues call. Not a setting: P1-P3 issues are recorded on
-        # the case and call nobody.
-        priority: [P0]
+        # The priorities that can call. P0 always does; P1, P2 and P3 call
+        # only when switched on in the Alert Settings SME tab (the saved
+        # settings' priorities), with the same timing, roster and stop rule.
+        # An issue whose priority is off is recorded on the case and calls
+        # nobody.
+        priority: [P0, P1, P2, P3]
       dedupBy: issue
 
-    # The defaults; the Alert Settings SME tab overrides them within the
-    # limits under `settings`.
+    # The defaults; the Alert Settings SME tab overrides the timing within
+    # the limits under `settings`. One round per level of the team's SME
+    # roster: L1 at initialWait, L2 one interval later, L3 one more. Fixed
+    # at 3, not a setting.
     schedule:
       initialWait: 10m
       interval: 10m
       rounds: 3
 
     calls:
-      who: smeLeads
-      # The team that owns the issue's repository (Alert Settings, saved by
-      # migration 0311); then the leads named for the issue's product, else
-      # the team's all-products leads, else nobody.
+      who: smeRoster
+      # The team that owns the issue's repository (Rota Access, saved by
+      # migration 0311). Each round calls whoever holds its level on the
+      # team's SME roster (Day 09:30-18:30, Night 18:30-09:30 IST) at that
+      # moment. The team's leads are called instead when nobody holds any
+      # level, or nobody holds L3; an empty L1 or L2 is skipped while
+      # someone else is rostered.
       team: byRepository
-      resolve: [productLeads, teamLeads]
+      resolve: [rosterTier, productLeads, teamLeads]
       ifNone: noCall
       together: true
+      # call: phone calls only; both: the calls and a Chat card per round in
+      # the team's own space (its Chat webhook, set on the team); log: nobody
+      # is called, each round is only recorded.
       channel: log
 
+    # The issue's state is read from entity-service (GET
+    # /sme-git-issues/status), which keeps what GitHub's webhooks said about
+    # it: each SME repository's webhook (Issues) and the organization's
+    # webhook (Projects v2 items: the issue's Status on a project board).
+    # issueInProgress is a Status of "In Progress" on any board the issue is
+    # on. caseResolved is the issue's case (once it has one) closed, or with a
+    # solution proposed, read from entity-service (GET /cases/{id}). A failed
+    # read never stops the calls.
     observe:
       checkEvery: 1m
       stopWhen:
-        - allOf: [issueAssigned, humanComment]
+        - allOf: [issueAssigned, issueInProgress]
         - issueClosed
+        - caseResolved
       afterLastRound: summaryNote
 
     records:
@@ -61,4 +81,3 @@ flows:
       channel: {allowed: [call, both, log]}
       schedule.initialWait: {min: 0m, max: 60m}
       schedule.interval: {min: 1m, max: 30m}
-      schedule.rounds: {min: 1, max: 10}

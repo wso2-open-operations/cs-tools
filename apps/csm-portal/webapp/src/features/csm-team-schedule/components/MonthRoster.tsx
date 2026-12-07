@@ -934,6 +934,12 @@ export default function MonthRoster({
     const put = (it: LegendItem): void => {
       if (!out.has(it.key)) out.set(it.key, it);
     };
+    // SME always has three levels: all are listed, on screen or not, ahead of the rest.
+    if (family === "SME") {
+      for (const tier of ["L1", "L2", "L3"] as const) {
+        put({ key: `t|${tier}`, group: "Rota", code: tier, token: tier, label: `${tier} level` });
+      }
+    }
     const fromCell = (c: Cell, iso: string): void => {
       if (c.quiet) return;
       const kind = c.absenceKindCode ? kindByCode.get(c.absenceKindCode) : undefined;
@@ -953,7 +959,7 @@ export default function MonthRoster({
         return;
       }
       if (c.tier) {
-        put({ key: `t|${c.tier}`, group: "Rota", code: c.tier, token: c.token, label: `${c.tier} escalation tier` });
+        put({ key: `t|${c.tier}`, group: "Rota", code: c.tier, token: c.token, label: family === "SME" ? `${c.tier} level` : `${c.tier} escalation tier` });
         return;
       }
       const code = chipCodeOn(c, iso, zoneChipsFrom);

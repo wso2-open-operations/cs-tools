@@ -25,6 +25,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
 // UpdateIncidentLifecycle's record fields against a real database: the
@@ -219,5 +220,107 @@ func TestIncidentUpdateIntegration_DetailReadsWatchList(t *testing.T) {
 	}
 	if v, err = repo.GetIncidentByID(ctx, iuIncidentID); err != nil || len(v.WatchList) != 0 {
 		t.Errorf("watch list after clearing = %#v (err %v), want empty", v.WatchList, err)
+	}
+}
+
+// An incident's detail round-trips its linked project's id/name/key, sourced
+// via work_item.project_id (the same column every other work_item type
+// already carries) -- not persisted on the incident table itself. An
+// incident with no project linked gets a nil Project, a valid pre-existing
+// state (same as CaseView.ProjectDetails).
+func TestIncidentDetailIntegration_RoundTripsProjectReference(t *testing.T) {
+	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ENTITY_TEST_DATABASE_URL is not set; skipping the live-database tests")
+	}
+	ctx := WithSystemIdentity(context.Background())
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	// t.Cleanup, not defer: the fixture cleanup registered below also runs
+	// via t.Cleanup, and t.Cleanup functions run LIFO after the test body
+	// returns -- a deferred Close would already have closed the pool by then.
+	t.Cleanup(pool.Close)
+
+	const (
+		projectID        = "48888888-0000-0000-0000-000000000010"
+		incidentID       = "48888888-0000-0000-0000-000000000011"
+		incidentNoProjID = "48888888-0000-0000-0000-000000000012"
+	)
+	cleanup := func() {
+		mustExec(t, pool, `DELETE FROM work_item WHERE id = ANY($1::uuid[])`, []string{incidentID, incidentNoProjID})
+		mustExec(t, pool, `DELETE FROM project WHERE id = $1`, projectID)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	// project_type.name is UNIQUE and is reference data this test must not
+	// collide with (a real "Managed Cloud Subscription" row may already
+	// exist) -- upsert by name instead of inserting blind, and never delete
+	// this row in cleanup, since it may have pre-existed this test.
+	var projectTypeID string
+	if err := pool.QueryRow(context.Background(), `INSERT INTO project_type (id, created_on, updated_on, created_by, updated_by, name)
+		VALUES (gen_random_uuid(), NOW(), NOW(), 't', 't', 'Managed Cloud Subscription')
+		ON CONFLICT (name) DO UPDATE SET updated_on = NOW()
+		RETURNING id`).Scan(&projectTypeID); err != nil {
+		t.Fatalf("upsert project_type: %v", err)
+	}
+
+	mustExec(t, pool, `INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, project_type_id)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'PROJ-EXAMPLE', 'sf-proj-example', 'Example Project', $2)`, projectID, projectTypeID)
+	mustExec(t, pool, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type, project_id)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'INC-PROJ-1', 'with project', 'INCIDENT', $2)`, incidentID, projectID)
+	mustExec(t, pool, `INSERT INTO incident (id, category, impact, urgency, priority)
+		VALUES ($1, 'NETWORK', 'LOW', 'LOW', 'PLANNING')`, incidentID)
+	mustExec(t, pool, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'INC-PROJ-2', 'without project', 'INCIDENT')`, incidentNoProjID)
+	mustExec(t, pool, `INSERT INTO incident (id, category, impact, urgency, priority)
+		VALUES ($1, 'NETWORK', 'LOW', 'LOW', 'PLANNING')`, incidentNoProjID)
+
+	repo := NewIncidentRepository(NewScoped(pool))
+
+	v, err := repo.GetIncidentByID(ctx, incidentID)
+	if err != nil {
+		t.Fatalf("GetIncidentByID: %v", err)
+	}
+	if v.Project == nil || v.Project.ID != projectID || v.Project.Key != "PROJ-EXAMPLE" {
+		t.Fatalf("Project = %#v, want id=%s key=PROJ-EXAMPLE", v.Project, projectID)
+	}
+	if v.Project.Name == nil || *v.Project.Name != "Example Project" {
+		t.Errorf("Project.Name = %v, want \"Example Project\"", v.Project.Name)
+	}
+	if v.Project.SubscriptionType == nil || *v.Project.SubscriptionType != domain.SubscriptionTypeManagedCloudSubscription {
+		t.Errorf("Project.SubscriptionType = %v, want %q", v.Project.SubscriptionType, domain.SubscriptionTypeManagedCloudSubscription)
+	}
+
+	// A linked project with no project type serialises subscriptionType as
+	// null, not as an empty string.
+	const untypedProjectID = "48888888-0000-0000-0000-000000000013"
+	const untypedIncidentID = "48888888-0000-0000-0000-000000000014"
+	t.Cleanup(func() {
+		mustExec(t, pool, `DELETE FROM work_item WHERE id = $1`, untypedIncidentID)
+		mustExec(t, pool, `DELETE FROM project WHERE id = $1`, untypedProjectID)
+	})
+	mustExec(t, pool, `INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'PROJ-EXAMPLE-UNTYPED', 'sf-proj-example-untyped', 'Untyped Project')`, untypedProjectID)
+	mustExec(t, pool, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type, project_id)
+		VALUES ($1, NOW(), NOW(), 't', 't', 'INC-PROJ-3', 'untyped project', 'INCIDENT', $2)`, untypedIncidentID, untypedProjectID)
+	mustExec(t, pool, `INSERT INTO incident (id, category, impact, urgency, priority)
+		VALUES ($1, 'NETWORK', 'LOW', 'LOW', 'PLANNING')`, untypedIncidentID)
+	vu, err := repo.GetIncidentByID(ctx, untypedIncidentID)
+	if err != nil {
+		t.Fatalf("GetIncidentByID (untyped): %v", err)
+	}
+	if vu.Project == nil || vu.Project.SubscriptionType != nil {
+		t.Errorf("untyped project = %#v, want a project with nil SubscriptionType", vu.Project)
+	}
+
+	v2, err := repo.GetIncidentByID(ctx, incidentNoProjID)
+	if err != nil {
+		t.Fatalf("GetIncidentByID (no project): %v", err)
+	}
+	if v2.Project != nil {
+		t.Errorf("Project = %#v, want nil for an incident with no project linked", v2.Project)
 	}
 }

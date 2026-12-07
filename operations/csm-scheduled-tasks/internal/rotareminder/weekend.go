@@ -123,6 +123,10 @@ type gap struct {
 	day        time.Time
 	base       string
 	have, need int
+	// teams are the names of the teams that take the rotation and have
+	// nobody on it that day (teamsNotMarked, the weekday Evening only);
+	// empty when not known.
+	teams []string
 }
 
 // missingSlots is every required weekend shift, on every day, marked by fewer

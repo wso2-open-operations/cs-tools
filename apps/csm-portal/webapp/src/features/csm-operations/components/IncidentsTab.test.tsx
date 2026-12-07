@@ -27,7 +27,7 @@ import type { BeIncident } from "@api/backend/types";
 // The bulk actions' requests, and whether the signed-in user may write.
 const { apiMock, access } = vi.hoisted(() => ({
   apiMock: { post: vi.fn(), get: vi.fn(), patch: vi.fn() },
-  access: { canWrite: false },
+  access: { canWrite: false, canAssignIncidentToSelf: false },
 }));
 
 // The backend client reads runtime config at module load, which isn't present
@@ -43,7 +43,7 @@ vi.mock("@api/backend/client", () => ({
   useBackendApi: () => apiMock,
 }));
 vi.mock("@context/current-user/usePortalAccess", () => ({
-  usePortalAccess: () => ({ canWrite: access.canWrite }),
+  usePortalAccess: () => ({ canWrite: access.canWrite, canAssignIncidentToSelf: access.canAssignIncidentToSelf }),
 }));
 // The bulk edit dialog's pickers.
 vi.mock("@api/useSearchUsersByName", () => ({
@@ -152,6 +152,7 @@ beforeEach(() => {
   apiMock.patch.mockReset();
   apiMock.get.mockReset();
   access.canWrite = false;
+  access.canAssignIncidentToSelf = false;
   window.localStorage?.clear();
 });
 
@@ -288,6 +289,7 @@ describe("IncidentsTab — bulk selection", () => {
 
   it("selects the open incidents of the page, never a closed one", () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     showRows([INCIDENT, INCIDENT_NEW, INCIDENT_CLOSED]);
     render(<IncidentsTab />);
 
@@ -303,9 +305,32 @@ describe("IncidentsTab — bulk selection", () => {
   });
 });
 
+describe("IncidentsTab — assign-only caller (no write)", () => {
+  it("hides Create incident and offers Assign to me without Edit", () => {
+    access.canAssignIncidentToSelf = true;
+    showRows([INCIDENT, INCIDENT_NEW]);
+    render(<IncidentsTab />);
+
+    expect(screen.queryByRole("button", { name: "Create incident" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all incidents on this page" }));
+    const bar = screen.getByRole("region", { name: "Selected rows" });
+    expect(within(bar).getByRole("button", { name: "Assign to me (2)" })).toBeEnabled();
+    expect(within(bar).queryByRole("button", { name: /^Edit/ })).not.toBeInTheDocument();
+  });
+
+  it("shows Create incident for a write caller", () => {
+    access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
+    showRows([INCIDENT]);
+    render(<IncidentsTab />);
+    expect(screen.getByRole("button", { name: "Create incident" })).toBeInTheDocument();
+  });
+});
+
 describe("IncidentsTab — Assign to me", () => {
   it("assigns every selected incident to the signed-in user", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -320,6 +345,7 @@ describe("IncidentsTab — Assign to me", () => {
 
   it("reports an incident the backend refuses, in its words, and updates the rest", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     const { BackendApiError } = await import("@api/backend/client");
     apiMock.patch.mockImplementation((path: string) =>
       path.endsWith("inc-2")
@@ -345,6 +371,7 @@ describe("IncidentsTab — Assign to me", () => {
 describe("IncidentsTab — bulk edit", { timeout: 20_000 }, () => {
   it("applies only the changed fields to every selected incident", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -417,6 +444,7 @@ describe("IncidentsTab — export", () => {
 describe("IncidentsTab — bulk runs follow the incident as it is now", { timeout: 20_000 }, () => {
   it("skips an incident already assigned to the user, and one closed since it was picked, saying why", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     const mine = { ...INCIDENT_NEW, id: "inc-4", number: "INC0000004", assignedTo: { id: "user-1", name: "Me" } };
     showRows([INCIDENT, INCIDENT_NEW, mine]);
@@ -445,6 +473,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 
   it("leaves an incident closed since it was picked out of the states the dialog offers", () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     showRows([INCIDENT, INCIDENT_NEW]);
     const view = render(<IncidentsTab />);
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all incidents on this page" }));
@@ -470,6 +499,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 
   it("refreshes each incident's detail and tasks the way a single edit does", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -493,6 +523,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 
   it("refreshes each incident's comments and activity when the edit writes a note", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -517,6 +548,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 describe("IncidentsTab — bulk watch list", { timeout: 20_000 }, () => {
   it("adds a person to each selected incident by naming only that person, reading no list first", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);

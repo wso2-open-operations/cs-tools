@@ -14,18 +14,24 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { describe, expect, it } from "vitest";
-import { isFocPaymentType } from "./timecard";
+package repository
 
-describe("isFocPaymentType", () => {
-  it.each(["FOC", "foc", "Free of Charge", "free of charge", "FOC (Free of Charge)"])(
-    "treats %s as free of charge",
-    (label) => {
-      expect(isFocPaymentType(label)).toBe(true);
-    },
-  );
+import (
+	"strings"
+	"testing"
+)
 
-  it.each(["Paid", "paid", "", null, undefined])("treats %s as not free of charge", (label) => {
-    expect(isFocPaymentType(label)).toBe(false);
-  });
-});
+// Every ACP project read skips a soft-deleted project.
+func TestACPProjectSelectionsSkipInactiveProjects(t *testing.T) {
+	for name, q := range map[string]string{
+		"daily check listing":     listACPNotedProjectsQuery,
+		"invoice track pre-check": acpInvoiceTrackSuspended,
+	} {
+		if !strings.Contains(q, acpProjectActive) {
+			t.Errorf("%s does not filter on %q:\n%s", name, acpProjectActive, q)
+		}
+	}
+	if acpProjectActive != "p.is_active IS DISTINCT FROM FALSE" {
+		t.Errorf("acpProjectActive = %q: a NULL is_active must count as active", acpProjectActive)
+	}
+}

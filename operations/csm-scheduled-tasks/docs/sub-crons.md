@@ -79,7 +79,7 @@ Colombo is UTC+5:30 with no daylight saving.
 | `plg_moesif_sync` | `*/15 * * * *` | `PLG_MOESIF_SYNC_ENABLED=true` | Sync PLG signups from Moesif |
 | `plg_product_activation` | `0 3 * * 1` | `PLG_MOESIF_SYNC_ENABLED=true` and `PLG_MOESIF_SYNC_ACTIVATION_ENABLED=true` | Add a product to an organisation the first time its console is opened |
 | `plg_registration_validation` | `20 * * * *` | `PLG_REGISTRATION_VALIDATION_ENABLED=true` | Fill registration playbooks from Moesif activity |
-| `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Access switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
+| `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Settings switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
 | `rota_weekend_notice` | `30 3 * * 1-4` | Same | Announce the coming weekend once it is fully marked |
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` | Same | Tell the rota admins, the evening before, about a weekday rotation not fully marked |
 | `rota_weekend_reminder` | `30 3 * * 5` | Same | Friday re-send of the weekend summary, with updates and cancellations |
@@ -275,7 +275,7 @@ component holds no database credentials.
 Five tasks email the people rostered on a Team Schedule rotation, with calendar
 invitations for their window. They are registered whenever `EMAIL_BASE_URL` is set,
 but **nothing in this component's configuration turns them on**: scheduled sends
-follow the switches saved on the Rota Access card in the portal. A family that has
+follow the switches saved on the Rota Settings tab in the portal. A family that has
 never saved the card gets no scheduled reminder.
 
 | Task | Default schedule (UTC) | Colombo | Announces |
@@ -294,6 +294,7 @@ never saved the card gets no scheduled reminder.
   - A weekend is announced only when every shift has its minimum people each day (`ROTA_REMINDER_WEEKEND_REQUIRED`). The notice is sent once and recorded; Friday compares its invitations with the recorded ones and cancels anybody taken off a window.
   - A window that has already started is not sent (a late retry).
   - Weekday reminders are never held back for an incomplete rota. The evening before, `rota_weekday_mark_check` tells the rota admins what is short (`ROTA_REMINDER_WEEKDAY_REQUIRED`); the reminders then go to whoever is marked, Cc the rota admins (never guests of the invitation), so they can add or remove people afterwards.
+  - The weekday rota check's email to the rota admins has a "Teams not marked" column and, for a short Evening only, copies those teams' leads: the teams that took the Evening in the eight weeks before and have nobody on it that day. Leads come from the catalogue's `leads` (a lead who also holds a management role on another team included; from an older entity-service, members with role `lead` and the team's heads); one marked `isActive: false` (who left) is not copied. The Morning rows and the weekend emails to the rota admins name no team and copy no lead.
 - **Failure and idempotency:** the run fails only when no email went out, which repeats nothing. When some windows went out and others failed, the run succeeds and the handler itself emails the task's alert audience a "partly failed" notice, because the handler keeps no record of weekday sends and a retry would re-send every window. A failed settings read fails the run, so a reminder is never sent with settings somebody turned off. A manual request claimed but never reported is claimable again after 2 hours, so a crash can send its emails twice.
 - **Config:** `ROTA_REMINDER_FAMILY`, `ROTA_REMINDER_WEEKDAY_SHIFTS`, `ROTA_REMINDER_WEEKEND_SHIFTS`, `ROTA_REMINDER_WEEKEND_REQUIRED`, `ROTA_REMINDER_WEEKDAY_REQUIRED`, `ROTA_REMINDER_WINDOWS`, `ROTA_REMINDER_TIME_ZONE`, `ROTA_REMINDER_INVITES_ENABLED` (needs `EMAIL_FROM_ADDRESS` as the organizer), `ROTA_REMINDER_SCHEDULE_URL`, `ROTA_REMINDER_COPY_TASK_RECIPIENTS`, `ROTA_REMINDER_REDIRECT_TO` (sends every reminder to a test inbox instead). A task's `SUB_CRON_RECIPIENTS` get its failure alerts, and are copied on emails only with the copy flag.
 - **Detail:** `CLAUDE.md` "Rota reminders", `internal/rotareminder/`, `internal/teamschedule/`.

@@ -140,7 +140,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 			if id.UserEmail == "" {
 				return AccessScope{}, &apierror.UnauthorizedError{Msg: "a user token (x-user-id-token) is required for this client"}
 			}
-			scope, err := s.scopeForUser(ctx, id.UserEmail)
+			scope, err := s.scopeForUser(ctx, id.UserEmail, id.ScopeToMemberships)
 			if err != nil {
 				return AccessScope{}, err
 			}
@@ -162,7 +162,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 	if id.UserEmail == "" {
 		return AccessScope{}, &apierror.UnauthorizedError{Msg: "a user token (x-user-id-token) or an authorized internal client credential is required"}
 	}
-	return s.scopeForUser(ctx, id.UserEmail)
+	return s.scopeForUser(ctx, id.UserEmail, false)
 }
 
 // isCSMPortalUserDomain reports whether email ends in
@@ -184,7 +184,7 @@ func (s *accessService) isCSMPortalUserDomain(email string) bool {
 // is ambiguous. An email with no row at all is refused: unlike an internal
 // caller (see ResolveScope), a non-internal caller gets no benefit of the
 // doubt for an unknown user.
-func (s *accessService) scopeForUser(ctx context.Context, email string) (AccessScope, error) {
+func (s *accessService) scopeForUser(ctx context.Context, email string, scopeToMemberships bool) (AccessScope, error) {
 	users, err := s.repo.UsersByEmail(ctx, email)
 	if err != nil {
 		return AccessScope{}, err
@@ -217,6 +217,16 @@ func (s *accessService) scopeForUser(ctx context.Context, email string) (AccessS
 		// genuinely WSO2 staff; see AccessScope.HasInternalAccess's own doc
 		// comment for why that distinction has to survive this branch.
 		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: internal}, nil
+	case internal && !other && scopeToMemberships:
+		// Opt-in by the customer portal backend (the only caller that reaches
+		// here with the flag; see ResolveScope): an INTERNAL user scoped like
+		// an external one, to the projects they are a registered contact of.
+		// This only narrows what the unrestricted branch below would return.
+		ids, err := s.repo.RegisteredProjectIDs(ctx, email)
+		if err != nil {
+			return AccessScope{}, err
+		}
+		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: true, AuditActor: email}, nil
 	case internal && !other:
 		// AuditActor, not ViewerEmail (which also marks a CSM portal caller, see
 		// user_service.go): staff using a portal are still named in the audit log.

@@ -1,0 +1,20 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: customer-entity-service
+endpoints:
+- name: entity-service-api
+  displayName: Entity Service API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - namespace
+  schemaFile: openapi.yaml
+- name: entity-service-health
+  displayName: Entity Service Health
+  port: 8081
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: health-openapi.yaml
