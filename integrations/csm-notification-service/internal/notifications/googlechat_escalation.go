@@ -316,7 +316,8 @@ func rungVerb(a EscalationAlert) string {
 // of every incident shouted, none of them would.
 func escalationSeverityMark(priority string) string {
 	switch strings.ToUpper(strings.TrimSpace(priority)) {
-	case "P0", "P1", "CATASTROPHIC", "CRITICAL":
+	// A security report is paged on S1's timing, so it is marked as S1 is.
+	case "P0", "P1", "CATASTROPHIC", "CRITICAL", strings.ToUpper(SecurityReportAnalysisLabel):
 		return "\U0001F534" // red circle
 	default:
 		return "\U0001F7E0" // orange circle
