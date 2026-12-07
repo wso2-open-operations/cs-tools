@@ -487,6 +487,9 @@ span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
   hold for their whole write; an import also carries the span its file was
   checked against and is refused (409) if the stored one differs once it holds
   the lock.
+- **The portal names a special day's zones as at a weekend** (TZ1+2, TZ3), not
+  "Day" / "Night": those are IaaS's own zones (`IAAS_D`, `IAAS_N`), shown on the
+  same SRE roster, so a second "Day" would read as one crew.
 - **Clear in the roster is decided per day**: over a span, a day its standing
   window is worked on goes back to it and any other day (a weekend, a special
   day for a zoned window) is emptied, written a run of days at a time.
