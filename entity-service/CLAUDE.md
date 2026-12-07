@@ -129,14 +129,30 @@ Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE cas
 Two choices to keep:
 
 - **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
-  to the CRE case flow, not the SRE -> SME incident page. The two reads that list SME teams by
-  `type LIKE 'sme%'` without needing a rota (`routeGroupWhere`: Alert Settings route and room
-  options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
-  never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
-  A new reader of SME teams by type must leave them out the same way.
+  to the CRE case flow, not the SRE -> SME incident page. `routeGroupWhere` (Alert Settings route
+  and room options) leaves out every team in `sme_git_issue_team`; a new reader of SME teams for
+  the incident flow must leave them out the same way. Since 0321 each has an SME roster (its own
+  rota, Day and Night windows, L1-L3 turns), so the Roster, the catalogue and the paging
+  readiness SME teams include them. The catalogue reads their members from `sme_git_issue_member`
+  (lead from `sme_git_issue_lead`), active internal users only (`smeGitIssueActiveInternal`), and so
+  do `UserInTeam`, the lead lookups (`LeadsTeam`, `LeadTeamsFor`, `LeadFamiliesFor`) and the Rota
+  Manager checks (`RotaMarkerTeamsFor`, `ListRotaMarkers`). Removing a member also removes
+  their upcoming turns on the team (`DeleteMember`, one transaction), and a turn write that puts
+  someone on the team holds that member's row (`lockSMEGitIssueMember`, `FOR KEY SHARE`, 409
+  `sme_team_not_member`) so it and a removal serialize: a new turn (`CreateAssignment`), a turn given
+  to another person (`UpdateAssignment`'s swap) and a range apply. An edit that keeps the same person
+  and a window clear put nobody new on the team and take no lock. The ordinary `team_member` writes refuse these teams (409 `sme_git_issue_team`), and a
+  new team whose `sme-<key>` type is taken is a 409 (one rota per type, so it would share one), and the worklog report's
+  rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
+  transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
+  Settings `priorities` (0323, `TEXT[]`, default `{P0}`, a check keeps it within P0-P3 and with
+  P0) is which Git issue priorities call: P0 always, P1-P3 when switched on. A save without it keeps
+  the stored set (`COALESCE`), so an older page cannot reset it; `canonicalSMEPriorities` adds P0
+  and orders the rest, and refuses anything else with a 400.
 - **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
   by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
-  one of these teams must not appear in any of them. A lead must be a member, and the database holds
+  one of these teams must not appear in any of them through `team_member`. Their own team's SME
+  roster (0321, above) is the one rota they do appear on, read from `sme_git_issue_member`. A lead must be a member, and the database holds
   it: `sme_git_issue_lead (team_id, user_id)` references the member row (0313), so a racing lead
   write and member delete can't both commit (the delete answers "is a lead", the lead write "not a
   member"). Re-pointing a team's repository is refused (409 `sme_team_scoped_leads`) while a lead is
@@ -154,9 +170,12 @@ Two choices to keep:
   `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
   the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
   own `entity_type`, so a new type there needs its own drainer and nothing else.
-- **A P0 issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
-  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
-  label, or adds one, in a repository in `sme_git_issue_team` queues the same event
+- **An issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a
+  priority label (P0-P3, the highest when there are several), or adds one, in a repository in
+  `sme_git_issue_team` queues the same event with that priority. Every priority is queued:
+  csm-notification-service calls only those switched on (P0 always), and keeps nothing for one that
+  is off, so a P2 seen while P2 is off does not stop the issue calling once it is raised to P0
   (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
   because the sync skips unmapped repositories and our own account's issues. If the event cannot be
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
@@ -178,11 +197,28 @@ Two choices to keep:
   commit after its issue already took the held ones. A failed write fails the delivery before the
   trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
   `updated_at`; it is whole seconds, so an issue snapshot with an equal one keeps
-  only the assignees both name and is closed only when both are (a tie never stops
-  the calls). A deleted or archived item is kept, marked removed, and an edit never
+  only what both say (the assignees both name; closed only when both are). Board
+  events at an equal second likewise never depend on arrival order: removed if
+  either says so, a value kept only if both agree (else cleared). A held event
+  past 3 days is never applied. A deleted or archived item is kept, marked removed, and an edit never
   brings it back. Only the board field named "Status" counts (recorder and `Status()`,
-  ignoring case and spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
-  the issue, and another field with an "In Progress" option does not.
+  ignoring case and leading or trailing spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
+  the issue, and another field with an "In Progress" option does not. Another field's
+  edit is passed as `RenameOnly` and records that field's name (GitHub sends no
+  rename event, so a renamed Status field stops counting at its next edit) and its
+  value, in order: for a recorded issue it is stored like a Status edit, so an
+  older "In Progress" delivered after it never comes back once another item's edit
+  names the field Status again; for an issue not recorded yet only a held value is
+  updated (`recordRenameOnly`, which takes the issue locks before the field-name
+  row, in `RecordBoard`'s order). A field's
+  name is kept per field (`sme_git_issue_board_field`, 0324), ordered by `updated_at`
+  like a value: a delayed older delivery never renames it back, a Status edit made
+  before a rename never brings the old name back, and two at one second stay Status
+  only if both say Status, whichever arrives first. `Status()` reads that name (the
+  value's own copy only for rows from before 0324). A draft item's Status edits are
+  held under `draft:<item>` and move to the issue on `converted`; the conversion is
+  remembered for 3 days (`sme_git_issue_board_conversion`, 0324), so a draft edit
+  delivered after it goes to the issue instead of being held for nobody.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`

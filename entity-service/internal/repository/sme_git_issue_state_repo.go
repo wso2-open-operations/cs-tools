@@ -57,6 +57,12 @@ type SMEGitIssueBoardObservation struct {
 	UpdatedAt time.Time
 	// Field is the single-select field the delivery changed, if any.
 	Field *SMEGitIssueBoardFieldChange
+	// Draft is true for a draft item (no issue yet): IssueNodeID is empty and
+	// the event is held under the item until the draft is converted.
+	Draft bool
+	// Converted is true when the delivery converted a draft item into the
+	// issue IssueNodeID: what was held for the draft moves to the issue.
+	Converted bool
 }
 
 // SMEGitIssueBoardFieldChange is a single-select field's new value: the
@@ -65,6 +71,11 @@ type SMEGitIssueBoardFieldChange struct {
 	FieldNodeID string
 	FieldName   string
 	Value       string
+	// RenameOnly is set for an edit to a field not named Status: it records
+	// the field's name as of the delivery (a renamed Status field stops
+	// counting) and creates no value, but orders its value into one the item
+	// already has for the field (recordRenameOnly).
+	RenameOnly bool
 }
 
 // smeGitIssueInProgress is the board option that, with an assignee, takes
@@ -77,13 +88,17 @@ const smeGitIssueInProgress = "in progress"
 const smeGitIssueStatusField = "status"
 
 // smeGitIssueBoardPendingTTL is how long a board event for an issue not yet
-// recorded is held: GitHub's redelivery window, after which nothing more
-// about the issue can be on its way late.
+// recorded (or a draft not yet converted) is held: GitHub's redelivery
+// window, after which nothing more about the issue can be on its way late.
+// A held event older than this is never applied.
 const smeGitIssueBoardPendingTTL = "3 days"
+
+// smeGitIssueDraftKey is the pending key of a draft item's held events.
+func smeGitIssueDraftKey(itemNodeID string) string { return "draft:" + itemNodeID }
 
 // SMEGitIssueStateRepository keeps what GitHub's webhooks told us about the
 // issues in SME teams' repositories and their project board items
-// (migrations 0315, 0322).
+// (migrations 0315, 0322, 0324).
 type SMEGitIssueStateRepository interface {
 	// Record stores the observation when an SME team owns the repository;
 	// owned is false, and nothing is written, when none does. A newer
@@ -97,9 +112,18 @@ type SMEGitIssueStateRepository interface {
 	// stored. Otherwise known is false and the observation is only held,
 	// for Record to apply if the issue arrives (GitHub does not deliver in
 	// order; the organization webhook sends every board's events); held
-	// rows older than GitHub's redelivery window are deleted. Removal and
-	// each field's value are replaced only when UpdatedAt is not older than
-	// the stored one.
+	// rows older than GitHub's redelivery window are deleted and never
+	// applied. Removal and each field's value are replaced by a newer
+	// UpdatedAt; an equal one cannot be ordered, so the item stays removed if
+	// either says removed, and a value stays only if both agree (else it is
+	// cleared): a tie never stops the calls. A field's name is the field's,
+	// not a value's: every delivery that names it (a RenameOnly one too) is
+	// ordered by its UpdatedAt in the same way, and at one second it stays
+	// Status only when both say Status. A RenameOnly delivery also updates a
+	// value the item already has for the field, stored or held, and never
+	// creates one. A draft's events are held under the
+	// item and move to the issue when it is converted; one delivered after
+	// the conversion goes to the issue.
 	RecordBoard(ctx context.Context, b SMEGitIssueBoardObservation) (known bool, err error)
 	// Status reads one issue; Found is false when the webhook never told us
 	// about it.
@@ -191,17 +215,20 @@ func (r *smeGitIssueStateRepository) Record(ctx context.Context, o SMEGitIssueOb
 }
 
 // adoptPendingBoard applies the board events held for the issue, in the order
-// they arrived, and deletes them.
+// they arrived, and deletes them. One held past its lifetime is deleted and
+// not applied: what it said may long since have changed.
 func adoptPendingBoard(ctx context.Context, tx pgx.Tx, nodeID string) error {
 	rows, err := tx.Query(ctx, `
 		DELETE FROM sme_git_issue_board_pending WHERE issue_node_id = $1
-		RETURNING id, item_node_id, project_node_id, removed, field_node_id, field_name, value, observed_updated_at`, nodeID)
+		RETURNING id, item_node_id, project_node_id, removed, field_node_id, field_name, value, observed_updated_at,
+		          created_on >= NOW() - $2::interval`, nodeID, smeGitIssueBoardPendingTTL)
 	if err != nil {
 		return err
 	}
 	type held struct {
-		id int64
-		b  SMEGitIssueBoardObservation
+		id    int64
+		fresh bool
+		b     SMEGitIssueBoardObservation
 	}
 	pending, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (held, error) {
 		var (
@@ -211,7 +238,7 @@ func adoptPendingBoard(ctx context.Context, tx pgx.Tx, nodeID string) error {
 			value   string
 			at      *time.Time
 		)
-		if err := row.Scan(&h.id, &h.b.ItemNodeID, &h.b.ProjectNodeID, &h.b.Removed, &fieldID, &name, &value, &at); err != nil {
+		if err := row.Scan(&h.id, &h.b.ItemNodeID, &h.b.ProjectNodeID, &h.b.Removed, &fieldID, &name, &value, &at, &h.fresh); err != nil {
 			return h, err
 		}
 		h.b.IssueNodeID = nodeID
@@ -229,6 +256,9 @@ func adoptPendingBoard(ctx context.Context, tx pgx.Tx, nodeID string) error {
 	// DELETE ... RETURNING has no order.
 	sort.Slice(pending, func(i, j int) bool { return pending[i].id < pending[j].id })
 	for _, h := range pending {
+		if !h.fresh {
+			continue
+		}
 		if err := applyBoard(ctx, tx, h.b); err != nil {
 			return err
 		}
@@ -240,20 +270,200 @@ func adoptPendingBoard(ctx context.Context, tx pgx.Tx, nodeID string) error {
 func (r *smeGitIssueStateRepository) RecordBoard(ctx context.Context, b SMEGitIssueBoardObservation) (bool, error) {
 	known := false
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+		if f := b.Field; f != nil && f.RenameOnly {
+			return recordRenameOnly(ctx, tx, b)
+		}
+		if b.Draft {
+			// A draft has no issue yet; hold its event under the item, unless
+			// the item was converted already (GitHub does not deliver in
+			// order): then it goes to the issue. The draft key is locked
+			// first, as the conversion locks it, so the two never cross.
+			key := smeGitIssueDraftKey(b.ItemNodeID)
+			if err := lockIssueNode(ctx, tx, key); err != nil {
+				return err
+			}
+			issue, err := convertedIssue(ctx, tx, b.ItemNodeID)
+			if err != nil {
+				return err
+			}
+			if issue == "" {
+				b.IssueNodeID = key
+				return holdBoard(ctx, tx, b)
+			}
+			b.IssueNodeID, b.Draft = issue, false
+		}
+		if b.Converted {
+			// Lock the draft's key first, as a draft event does, so a draft
+			// event still in flight either moves with the rest or comes after.
+			if err := lockIssueNode(ctx, tx, smeGitIssueDraftKey(b.ItemNodeID)); err != nil {
+				return err
+			}
+		}
 		if err := lockIssueNode(ctx, tx, b.IssueNodeID); err != nil {
 			return err
+		}
+		if b.Converted {
+			if _, err := tx.Exec(ctx,
+				`UPDATE sme_git_issue_board_pending SET issue_node_id = $2 WHERE issue_node_id = $1`,
+				smeGitIssueDraftKey(b.ItemNodeID), b.IssueNodeID); err != nil {
+				return err
+			}
+			if err := rememberConversion(ctx, tx, b.ItemNodeID, b.IssueNodeID); err != nil {
+				return err
+			}
 		}
 		if err := tx.QueryRow(ctx,
 			`SELECT EXISTS (SELECT 1 FROM sme_git_issue_state WHERE node_id = $1)`,
 			b.IssueNodeID).Scan(&known); err != nil {
 			return err
 		}
-		if known {
-			return applyBoard(ctx, tx, b)
+		if !known {
+			return holdBoard(ctx, tx, b)
 		}
-		return holdBoard(ctx, tx, b)
+		if b.Converted {
+			// The draft's held events come before the conversion itself.
+			if err := adoptPendingBoard(ctx, tx, b.IssueNodeID); err != nil {
+				return err
+			}
+		}
+		return applyBoard(ctx, tx, b)
 	})
 	return known, err
+}
+
+// recordFieldName records a field's name as one delivery showed it. GitHub
+// sends no event when a field is renamed, only the current name on the
+// field's next edit, so a Status field renamed to something else stops
+// counting from then on. Ordered by the delivery's updated_at, so a delayed
+// older delivery never renames the field back, and a Status edit made before
+// a rename never brings the old name back. Two at one second cannot be
+// ordered: the name stays Status only when both say Status, so a tie never
+// stops the calls, whichever arrives first (a field with nothing stored yet
+// keeps its name too). One with no updated_at names a field never seen, and
+// replaces nothing.
+func recordFieldName(ctx context.Context, tx pgx.Tx, f *SMEGitIssueBoardFieldChange, at time.Time) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO sme_git_issue_board_field AS s (field_node_id, field_name, name_updated_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (field_node_id) DO UPDATE SET
+			field_name      = CASE
+			                    WHEN s.name_updated_at IS NULL OR EXCLUDED.name_updated_at > s.name_updated_at
+			                      OR lower(btrim(s.field_name)) = $4 THEN EXCLUDED.field_name
+			                    ELSE s.field_name END,
+			name_updated_at = EXCLUDED.name_updated_at,
+			updated_on      = NOW()
+		WHERE EXCLUDED.name_updated_at IS NOT NULL
+		  AND (s.name_updated_at IS NULL OR EXCLUDED.name_updated_at >= s.name_updated_at)`,
+		f.FieldNodeID, f.FieldName, orderedAt(at), smeGitIssueStatusField)
+	return err
+}
+
+// recordRenameOnly records an edit to a field not named Status: the field's
+// name, and the new value ordered in as applyBoard does, so a value set while
+// the field had another name is not read as the old "In Progress" once the
+// field is named Status again (by another item's edit). For a recorded issue
+// the value is written as applyBoard writes it, so an older Status edit
+// delivered after it cannot put "In Progress" back. For an issue or draft not
+// recorded yet, only a value the item already has (held) is updated, so the
+// organization's other boards hold nothing new. The locks come first, in
+// RecordBoard's order (draft key, then issue), before the field-name row:
+// taken the other way round, a Status edit and a rename on one field and
+// issue could each wait for the other.
+func recordRenameOnly(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) error {
+	f := b.Field
+	key := b.IssueNodeID
+	if b.Draft {
+		key = smeGitIssueDraftKey(b.ItemNodeID)
+		if err := lockIssueNode(ctx, tx, key); err != nil {
+			return err
+		}
+		issue, err := convertedIssue(ctx, tx, b.ItemNodeID)
+		if err != nil {
+			return err
+		}
+		if issue != "" {
+			key = issue
+		}
+	}
+	if key != "" && key != smeGitIssueDraftKey(b.ItemNodeID) {
+		if err := lockIssueNode(ctx, tx, key); err != nil {
+			return err
+		}
+		var known bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM sme_git_issue_state WHERE node_id = $1)`, key).Scan(&known); err != nil {
+			return err
+		}
+		if known {
+			b.IssueNodeID, b.Draft = key, false
+			return applyBoard(ctx, tx, b) // records the field's name too
+		}
+	}
+	if err := recordFieldName(ctx, tx, f, b.UpdatedAt); err != nil {
+		return err
+	}
+	if key == "" {
+		return nil
+	}
+	at := orderedAt(b.UpdatedAt)
+	if _, err := tx.Exec(ctx, `
+		UPDATE sme_git_issue_board_value AS s SET
+			value            = CASE
+			                     WHEN s.value_updated_at IS NULL OR $4 > s.value_updated_at THEN $3
+			                     WHEN lower(btrim(s.value)) = lower(btrim($3)) THEN s.value
+			                     ELSE '' END,
+			value_updated_at = $4,
+			updated_on       = NOW()
+		WHERE s.item_node_id = $1 AND s.field_node_id = $2
+		  AND $4::timestamptz IS NOT NULL
+		  AND (s.value_updated_at IS NULL OR $4 >= s.value_updated_at)`,
+		b.ItemNodeID, f.FieldNodeID, f.Value, at); err != nil {
+		return err
+	}
+	// A value still held for this item and field is applied when its issue
+	// arrives: hold this change behind it, so it is ordered in then too.
+	var held bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sme_git_issue_board_pending
+		                WHERE issue_node_id = $1 AND item_node_id = $2 AND field_node_id = $3
+		                  AND created_on >= NOW() - $4::interval)`,
+		key, b.ItemNodeID, f.FieldNodeID, smeGitIssueBoardPendingTTL).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return nil
+	}
+	b.IssueNodeID = key
+	return holdBoard(ctx, tx, b)
+}
+
+// convertedIssue is the issue a draft item became, or "" when it has not been
+// converted (within GitHub's redelivery window).
+func convertedIssue(ctx context.Context, tx pgx.Tx, itemNodeID string) (string, error) {
+	var issue string
+	err := tx.QueryRow(ctx, `
+		SELECT issue_node_id FROM sme_git_issue_board_conversion
+		 WHERE item_node_id = $1 AND created_on >= NOW() - $2::interval`,
+		itemNodeID, smeGitIssueBoardPendingTTL).Scan(&issue)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return issue, err
+}
+
+// rememberConversion keeps which issue a draft item became, so the draft's
+// edits delivered later go to the issue, and deletes conversions past
+// GitHub's redelivery window.
+func rememberConversion(ctx context.Context, tx pgx.Tx, itemNodeID, issueNodeID string) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO sme_git_issue_board_conversion (item_node_id, issue_node_id) VALUES ($1, $2)
+		ON CONFLICT (item_node_id) DO UPDATE SET issue_node_id = EXCLUDED.issue_node_id, created_on = NOW()`,
+		itemNodeID, issueNodeID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx,
+		`DELETE FROM sme_git_issue_board_conversion WHERE created_on < NOW() - $1::interval`, smeGitIssueBoardPendingTTL)
+	return err
 }
 
 // holdBoard keeps a board event whose issue is not recorded yet, and deletes
@@ -282,17 +492,20 @@ func applyBoard(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) e
 	at := orderedAt(b.UpdatedAt)
 	if b.Removed != nil {
 		// Ordered among removals and restores only: an edit never puts
-		// back an item a later deletion took off.
+		// back an item a later deletion took off. Two at one second cannot
+		// be ordered, so the item stays removed if either says so.
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO sme_git_issue_board_item (item_node_id, issue_node_id, project_node_id, removed, removed_updated_at)
+			INSERT INTO sme_git_issue_board_item AS s (item_node_id, issue_node_id, project_node_id, removed, removed_updated_at)
 			VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (item_node_id) DO UPDATE SET
-				removed            = EXCLUDED.removed,
+				removed            = CASE
+				                       WHEN s.removed_updated_at IS NULL OR EXCLUDED.removed_updated_at > s.removed_updated_at
+				                       THEN EXCLUDED.removed
+				                       ELSE s.removed OR EXCLUDED.removed END,
 				removed_updated_at = EXCLUDED.removed_updated_at,
 				updated_on         = NOW()
 			WHERE EXCLUDED.removed_updated_at IS NOT NULL
-			  AND (sme_git_issue_board_item.removed_updated_at IS NULL
-			       OR EXCLUDED.removed_updated_at >= sme_git_issue_board_item.removed_updated_at)`,
+			  AND (s.removed_updated_at IS NULL OR EXCLUDED.removed_updated_at >= s.removed_updated_at)`,
 			b.ItemNodeID, b.IssueNodeID, b.ProjectNodeID, *b.Removed, at); err != nil {
 			return err
 		}
@@ -307,24 +520,38 @@ func applyBoard(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) e
 	if f == nil {
 		return nil
 	}
+	if err := recordFieldName(ctx, tx, f, b.UpdatedAt); err != nil {
+		return err
+	}
+	// A newer edit replaces the value; the name that counts is the field's
+	// own (recordFieldName), this copy only reads when that has none. Two at one second cannot be ordered:
+	// the value stays only when both agree, else it is cleared, and the name
+	// stays Status only when both say Status, so a tie never stops the calls.
 	_, err := tx.Exec(ctx, `
-		INSERT INTO sme_git_issue_board_value (item_node_id, field_node_id, field_name, value, value_updated_at)
+		INSERT INTO sme_git_issue_board_value AS s (item_node_id, field_node_id, field_name, value, value_updated_at)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (item_node_id, field_node_id) DO UPDATE SET
-			field_name       = EXCLUDED.field_name,
-			value            = EXCLUDED.value,
+			field_name       = CASE
+			                     WHEN s.value_updated_at IS NULL OR EXCLUDED.value_updated_at > s.value_updated_at
+			                       OR lower(btrim(s.field_name)) = $6 THEN EXCLUDED.field_name
+			                     ELSE s.field_name END,
+			value            = CASE
+			                     WHEN s.value_updated_at IS NULL OR EXCLUDED.value_updated_at > s.value_updated_at THEN EXCLUDED.value
+			                     WHEN lower(btrim(s.value)) = lower(btrim(EXCLUDED.value)) THEN s.value
+			                     ELSE '' END,
 			value_updated_at = EXCLUDED.value_updated_at,
 			updated_on       = NOW()
 		WHERE EXCLUDED.value_updated_at IS NOT NULL
-		  AND (sme_git_issue_board_value.value_updated_at IS NULL
-		       OR EXCLUDED.value_updated_at >= sme_git_issue_board_value.value_updated_at)`,
-		b.ItemNodeID, f.FieldNodeID, f.FieldName, f.Value, at)
+		  AND (s.value_updated_at IS NULL OR EXCLUDED.value_updated_at >= s.value_updated_at)`,
+		b.ItemNodeID, f.FieldNodeID, f.FieldName, f.Value, at, smeGitIssueStatusField)
 	return err
 }
 
 // Status implements SMEGitIssueStateRepository. The issue is In Progress when
 // an item of it still on its board has its Status field set to "In Progress",
-// and taken when it is also assigned; TakenBy is its first assignee.
+// and taken when it is also assigned; TakenBy is its first assignee. A field
+// is Status by its recorded name (sme_git_issue_board_field), else by the name
+// stored with the value (rows from before 0324).
 func (r *smeGitIssueStateRepository) Status(ctx context.Context, repository string, number int) (domain.SMEGitIssueStatus, error) {
 	var (
 		st        domain.SMEGitIssueStatus
@@ -335,8 +562,9 @@ func (r *smeGitIssueStateRepository) Status(ctx context.Context, repository stri
 		SELECT s.state, s.assignees, s.updated_on,
 		       EXISTS (SELECT 1 FROM sme_git_issue_board_item i
 		                 JOIN sme_git_issue_board_value v ON v.item_node_id = i.item_node_id
+		                 LEFT JOIN sme_git_issue_board_field f ON f.field_node_id = v.field_node_id
 		                WHERE i.issue_node_id = s.node_id AND NOT i.removed
-		                  AND lower(btrim(v.field_name)) = $4
+		                  AND lower(btrim(COALESCE(f.field_name, v.field_name))) = $4
 		                  AND lower(btrim(v.value)) = $3)
 		  FROM sme_git_issue_state s
 		 WHERE s.repository = lower($1) AND s.issue_number = $2`,

@@ -206,9 +206,9 @@ emails" below.
 ## Rota reminders
 
 `internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_weekend_notice`**,
-**`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Access card's "Send now" and
+**`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Settings tab's "Send now" and
 "Send a test to me"), emails the people rostered on a rotation shift in the Team Schedule, with a
-calendar invitation for their window. **Turned on and off only on the Rota Access tab** (the
+calendar invitation for their window. **Turned on and off only on the Rota Settings tab** (the
 "CRE rota reminders" card): nothing in this component's configuration switches them on. The tasks
 are registered whenever `EMAIL_BASE_URL` is set, so Send now and "Send a test to me" work without
 a redeploy; a family that has never saved the card gets no scheduled reminder
@@ -221,7 +221,7 @@ a redeploy; a family that has never saved the card gets no scheduled reminder
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` (17:00 Colombo, Sat–Wed) | nothing to the rota: the evening before each `rota_weekday_reminder` run, tells the rota admins when a weekday rotation of the day that run will announce is short (see "Weekday rota check" below) |
 | `rota_weekend_notice` | `30 3 * * 1-4` (09:00 Colombo, Mon–Thu) | the coming weekend (`CRE_WEEKEND`, `CRE_WEEKEND_NIGHT`, `CRE_WEEKEND_NIGHT_OC`), **once it is fully marked**: the summary and the invitations, sent once (on Monday when it is already marked); until then the rota admins are asked every morning |
 | `rota_weekend_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | this weekend again: the summary, the invitations as updates, cancellations, gaps listed |
-| `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Access card since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
+| `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Settings tab since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
 
 The schedule decides only *when* a task runs. Which days it announces comes from the day it runs
 (`NextWorkingDay`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
@@ -278,7 +278,7 @@ schedules assume `TZ=UTC` like every other here.
   toward the weekend minimums, get no invitation or cancellation, and are not in the weekend
   record; IaaS and PaaS turns are not listed. The SRE read happens only when the summary is
   being sent, and a failed read is logged and the summary goes without the SRE column.
-- **Settings saved on the Rota Access tab win.** Every run first reads
+- **Settings saved on the Rota Settings tab win.** Every run first reads
   `GET /team-schedule/reminder-settings/{family}` (entity-service, migration 0242; the
   "CRE rota reminders" card, editable by a CSM admin or the CRE rota admin). When something
   is saved: `weekdayEnabled` / `weekendEnabled` turn that task off (the run succeeds and

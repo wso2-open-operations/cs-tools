@@ -478,11 +478,16 @@ func (r *worklogReportRepo) TeamContacts(ctx context.Context, teamTypes, exclude
 	return out, nil
 }
 
+// An SME Git issue team's turns (the P0 Git issue calls' L1-L3, migration
+// 0321) are left out of all three: those SMEs are not worklog people, and
+// a turn there must not make anyone weekend crew or keep them in a daily.
 const worklogRosteredQuery = `
 SELECT DISTINCT a.user_id::text
   FROM team_schedule_assignment a
  WHERE a.rota_date >= $1
-   AND a.rota_date <= $2`
+   AND a.rota_date <= $2
+   AND NOT EXISTS (SELECT 1 FROM sme_git_issue_team g JOIN team gt ON gt.id = g.team_id
+                    WHERE gt.key = a.team_key)`
 
 // The weekend variant. day_scope lives on the shift, not the assignment,
 // so this has to join -- and the join is the point: filtering on the
@@ -494,7 +499,9 @@ SELECT DISTINCT a.user_id::text
   JOIN team_schedule_shift s ON s.id = a.shift_id
  WHERE a.rota_date >= $1
    AND a.rota_date <= $2
-   AND s.day_scope IN ('WEEKEND', 'ANY')`
+   AND s.day_scope IN ('WEEKEND', 'ANY')
+   AND NOT EXISTS (SELECT 1 FROM sme_git_issue_team g JOIN team gt ON gt.id = g.team_id
+                    WHERE gt.key = a.team_key)`
 
 // is_rotation is the window's own flag, copied onto the assignment by
 // trigger (0153), so no join is needed.
@@ -503,7 +510,9 @@ SELECT DISTINCT a.user_id::text
   FROM team_schedule_assignment a
  WHERE a.is_rotation
    AND a.rota_date >= $1
-   AND a.rota_date <= $2`
+   AND a.rota_date <= $2
+   AND NOT EXISTS (SELECT 1 FROM sme_git_issue_team g JOIN team gt ON gt.id = g.team_id
+                    WHERE gt.key = a.team_key)`
 
 func (r *worklogReportRepo) RotationTurnUserIDs(ctx context.Context, from, to time.Time) ([]string, error) {
 	return r.rotaUserIDs(ctx, worklogRotationTurnQuery, from, to)

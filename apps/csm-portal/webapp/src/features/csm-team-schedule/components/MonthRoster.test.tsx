@@ -495,6 +495,19 @@ describe("MonthRoster: an SME rotation", () => {
     expect(heads.length).toBeGreaterThanOrEqual(14);
   });
 
+  it("lists L1, L2 and L3 in the legend as levels, even when none is on screen", () => {
+    const { container } = renderRoster({ ...smeProps, assignments: [] });
+    const legend = container.querySelector(".rlegend") as HTMLElement;
+    for (const t of ["L1 level", "L2 level", "L3 level"]) expect(within(legend).getByText(t)).toBeInTheDocument();
+    expect(legend.textContent).not.toContain("escalation tier");
+  });
+
+  it("does not list SME levels in a CRE legend", () => {
+    const { container } = renderRoster({});
+    const legend = container.querySelector(".rlegend") as HTMLElement;
+    expect(legend.textContent).not.toMatch(/L1 level|L2 level|L3 level/);
+  });
+
   it("does not split a CRE day even when an SME window is in the catalogue", () => {
     const { container } = renderRoster({ shifts: shiftMap(REGULAR, EVENING, MOE_DAY, MOE_NIGHT) });
     expect(container.querySelector("tr.zrow")).toBeNull();

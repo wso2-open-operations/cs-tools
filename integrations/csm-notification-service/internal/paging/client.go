@@ -363,6 +363,13 @@ type catalogueTeam struct {
 	// named rota (every CRE team), and on an entity-service that predates
 	// rotas.
 	RotaCode *string `json:"rotaCode,omitempty"`
+	// Members are the team's current people (for a Product SME team, its
+	// active internal members); nil when the catalogue did not send them.
+	Members *[]catalogueMember `json:"members,omitempty"`
+}
+
+type catalogueMember struct {
+	Email string `json:"email"`
 }
 
 type catalogueShift struct {

@@ -156,20 +156,30 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 
 ### SME calls for a P0 Git issue from a case (`case.github_issue_opened`)
 
-`internal/smegitissue` calls the SME leads of a product team when a CRE engineer opens a **P0** Git issue
-from a case. Separate from `internal/paging` and `internal/mailpaging`; it shares the Twilio client and
-`paging.EntityClient` (`DialNumbers`, `AppendCaseWorkNote`, and `SMEGitIssueAlerts`, added for it).
+`internal/smegitissue` calls a product team's **SME roster** (L1, then L2, then L3) when a CRE engineer opens a
+**P0** Git issue from a case, and the team's SME leads when the roster has nobody to call. Separate from
+`internal/paging` and `internal/mailpaging`; it shares the Twilio client and `paging.EntityClient`
+(`DialNumbers`, `AppendCaseWorkNote`, and `SMEGitIssueAlerts` and `SMETierHolders`, added for it).
 
 - **Rules from a flow file.** `flows/sme.flow.yaml` (package `flows`, embedded, decoded with unknown keys
   refused, documented by `flows/alert-flow.schema.json`, which `flows_test.go` keeps in step with the
-  decoder) holds the trigger (only P0 calls: a rule, not a setting), the default schedule (first call at
-  10 min, then every 10 min, 3 rounds), the stop rule and the limits the saved settings must keep within.
+  decoder) holds the trigger (P0 to P3 can call; P0 always does, P1-P3 only when the saved settings'
+  `priorities` list them, `priorityOn`, else the event is recorded only and nothing is stored, so the
+  same issue raised to a priority that is on is scheduled then; a schedule already running for the
+  issue keeps going, nothing restarts, and a case event for it still adopts the case, with that case's
+  product leads (`teamLeads`), even when its priority has been switched off since, `adoptIntoRunning`), the default schedule (first call at
+  10 min, then every 10 min), the stop rule and the limits the saved settings must keep within. There are
+  always 3 rounds, one per roster level (`calls.who: smeRoster`, `resolve: [rosterTier, productLeads,
+  teamLeads]`): a saved `rounds` is ignored, and the Alert Settings SME tab no longer offers it.
   A saved value outside them is ignored with a WARN and the file's value used (`CaseGitIssues.Effective`).
   A broken file turns the flow off at startup (logged), never the service.
 - **Teams, leads, settings from entity-service** (`GET /team-schedule/sme-git-issue-alerts`, read on
-  every event, the Alert Settings SME tab): the team is the one whose `repository` is the issue's; the
-  leads are those named for the issue's product, else the team's all-products leads. Off unless the saved
-  `enabled` is on. No team: a `NO_SME_TEAM` work note; no lead: a work note; nobody is called either way.
+  every event; teams, members and leads are kept on the portal's Rota Settings tab, the settings on the Alert
+  Settings SME tab): the team is the one whose `repository` is the issue's; the leads (the roster's
+  fallback) are those named for the issue's product, else the team's all-products leads. The portal now
+  makes every lead an all-products lead; a product-scoped lead saved before still counts. Off unless the
+  saved `enabled` is on. No team: a `NO_SME_TEAM` work note and nobody is called. A team with no lead still
+  calls its roster; only a level that would fall back to the leads calls nobody.
 - **Schedule** (Redis): `{smegi}:page:<repo>#<n>` (7 days) so a repeated event schedules once;
   `{smegi}:state:<id>` (the schedule as JSON, 48 h) and one sorted set `{smegi}:wake`. Every SME key
   carries the `{smegi}` hash tag, so all of them share one cluster slot: the production Redis is
@@ -186,6 +196,9 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   recovery never rings it twice and never drops the rounds after it (`pager_recovery_test.go`).
 - **Stop check** every `observe.checkEvery` (1 min): closed stops it; so does an assignee plus a
   Status of "In Progress" on a project board the issue is on (`allOf: [issueAssigned, issueInProgress]`).
+  With `caseResolved` in `stopWhen`, a linked case that is closed or has a solution proposed stops it too
+  (`WithCaseState`, `paging.EntityClient.CaseState`: `GET /cases/{id}`, its `state` only; checked after the
+  GitHub check, only when the schedule has a case). A case read that fails is logged and the calls go on.
   A failed check never stops the calls. The one source is entity-service (`EntityIssueChecker`, no GitHub
   token): `GET /sme-git-issues/status` (`paging.EntityClient.SMEGitIssueStatus`, a service credential:
   this service's client id must be in entity-service's `M2M_CLIENT_IDS`), which entity-service builds
@@ -198,9 +211,24 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   unreadable answer is an error: the calls go on. Deploy entity-service first; the other order is safe
   too, the calls just keep ringing. `SME_GIT_ISSUE_GITHUB_TOKEN` (the old GitHub check by an assignee
   plus a comment) is no longer read; a deployment that still sets it logs a warning at startup.
-- **Calls**: each round calls every matched lead (their CSM number from `DialNumbers`); `channel: log`
-  or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls; the Chat card
-  is not built yet. The case gets a work note when calls are scheduled and a summary when they end.
+- **Who each round calls** (`pager_rota_test.go`): round N is level LN. At the round's own time
+  `SMETierHolders` reads who is on duty on the team's SME roster (its Day 09:30-18:30 and Night
+  18:30-09:30 IST windows, entity-service migration 0321; people on leave left out, and anyone the
+  catalogue no longer lists among the team's members, who are its active internal members) and calls
+  everyone holding that level. An empty L1 or L2 is skipped while someone holds another level; nobody rostered at
+  all, nobody holding L3, or a roster that cannot be read calls the leads in that round instead, so a P0
+  level is never silenced. A team with no lead still calls its roster. A schedule stored before the roster
+  (no `teamKey`) keeps calling its own leads. The case notes say who was called at each level, and the
+  call names the issue's priority ("A P two GitHub issue", `spokenPriority`; P0 for an older schedule)
+  and asks the SME to assign the issue and set it to In Progress.
+- **Calls**: each round calls everyone resolved for it (their CSM number from `DialNumbers`); `channel: log`
+  or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls and posts a
+  Chat card per round (who was reached, never someone with no number or whose call failed, or why
+  nobody was, and how to stop the calls) and one when the calls
+  end, to the SME team's own space (the team's name as the audience: `team.chat_webhook_url`), all in one
+  thread per issue (`WithChat`, `notifications/googlechat_sme.go`; names only, no email or number). A card
+  that fails is logged (WARN `Chat card not posted`) and never stops or repeats a call; a team with no space
+  posts nothing. The case gets a work note when calls are scheduled and a summary when they end.
 - **Issues with no case.** entity-service also sends the event for a P0 issue seen on GitHub in an SME
   team's repository, case or no case. With no case, `caseId`/`caseNumber` are empty (validation lets
   them be, and then does not match the entity id), the call names the issue number instead of a case,
@@ -213,7 +241,7 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
   ended schedule can't be adopted; a case whose event finds no lead but whose issue already has a
   running schedule adopts it instead of getting a "nobody is called" note; and the link is re-read
   after the GitHub check, so a case adopted meanwhile is used in that very round.
-- **Each round re-reads the leads** (`stillLeads`): a scheduled lead who is no longer listed (removed,
+- **Each round that falls back re-reads the leads** (`stillLeads`): a scheduled lead who is no longer listed (removed,
   left, or no longer an active internal user, which the entity service leaves out) is not called. A
   failed read keeps the scheduled leads, so a missed read never silences a P0 round.
 - **Ending the calls is one Lua step** (`finishScript`): it reads the case link and removes the
@@ -225,16 +253,22 @@ from a case. Separate from `internal/paging` and `internal/mailpaging`; it share
 - **Logs** carry case id, repository, issue number, counts, never emails or numbers. A failure is logged
   by `errAttrs` (an upstream's status, else the error's kind), never its text: the number lookup's
   transport error carries the leads' emails in its URL, and Twilio's or entity-service's answer can name
-  a number or echo a body.
-- **Not covered yet**: a closed or resolved case does not stop the calls (only the issue's own state does).
+  a number or echo a body. **A round that calls nobody is always logged**: WARN `nobody called this
+  round` (with `reason` and `lastRound`) when there was nobody to call, nobody it meant to call had a
+  number, or every call failed, INFO `round skipped` for an empty L1/L2 while
+  someone else is rostered. The round's text otherwise lives only in the schedule, which is
+  deleted at the end, so for an issue with no case the log is the only record
+  (`pager_skip_log_test.go`).
 - **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the
   entity-service that publishes it (`HandleShared` would otherwise skip an unknown type on sre-events,
   so a P0 issue filed in between calls nobody).
 - Tests: one per scenario (`TestScenario_*`, `TestEntityScenario_*`, `TestCaseGitIssueScenario_*`):
-  `internal/smegitissue/pager_test.go`, `pager_scenarios_test.go` and `pager_recovery_test.go` (miniredis;
+  `internal/smegitissue/pager_test.go`, `pager_scenarios_test.go`, `pager_chat_case_test.go` (the Chat
+  cards and the case stop) and `pager_recovery_test.go` (miniredis;
   stop rules, channels, failures, retries, two replicas, crash and lease recovery),
   `entity_scenarios_test.go` (the entity-service check), `internal/dispatch/case_github_issue_test.go`, `flows/flows_test.go`,
-  `internal/events/case_github_issue_test.go`. A new rule gets its scenario test first.
+  `internal/events/case_github_issue_test.go`, `internal/notifications/googlechat_sme_test.go`,
+  `internal/paging/case_state_test.go`. A new rule gets its scenario test first.
 
 ### Alert-email phone escalation (`mail.alert.received`)
 

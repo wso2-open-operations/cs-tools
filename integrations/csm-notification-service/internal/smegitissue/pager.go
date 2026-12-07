@@ -14,11 +14,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package smegitissue calls the SME leads of a product team when a CRE
-// engineer opens a P0 Git issue from a case: the rules come from
+// Package smegitissue calls an SME team when a CRE engineer opens a P0 Git
+// issue from a case: L1, L2 and L3 of the team's SME roster, one level a
+// round, with the team's leads as the fallback. The rules come from
 // flows/sme.flow.yaml, the teams, leads and saved settings from entity-service
-// (the Alert Settings SME tab), and the calls stop once the issue is taken on
-// GitHub. Separate from internal/paging, whose ladders are driven by cases and
+// (Rota Access and the Alert Settings SME tab), the roster from the Team
+// Schedule, and the calls stop once the issue is taken on GitHub. Separate from internal/paging, whose ladders are driven by cases and
 // incidents; what it shares is the Twilio client and entity-service's numbers.
 package smegitissue
 
@@ -44,6 +45,9 @@ import (
 // Entity is what this package needs from entity-service.
 type Entity interface {
 	SMEGitIssueAlerts(ctx context.Context) ([]byte, error)
+	// SMETierHolders is who holds L1, L2 and L3 on the team's SME roster at
+	// that instant.
+	SMETierHolders(ctx context.Context, at time.Time, teamKey string) (map[string][]paging.TierHolder, error)
 	DialNumbers(ctx context.Context, emails []string) (map[string]paging.DialNumber, error)
 	AppendCaseWorkNote(ctx context.Context, caseID, note string) error
 }
@@ -51,6 +55,19 @@ type Entity interface {
 // Caller places a voice call.
 type Caller interface {
 	MakeCall(ctx context.Context, to, message string) (notifications.Call, error)
+}
+
+// ChatSender posts the SME calls' Chat cards (channel "both") to a team's
+// space, the team's name being the audience.
+type ChatSender interface {
+	SendSMEGitIssueRoundAlert(ctx context.Context, audience string, a notifications.SMEGitIssueRoundAlert) error
+	SendSMEGitIssueEndedAlert(ctx context.Context, audience string, a notifications.SMEGitIssueEndedAlert) error
+}
+
+// CaseStateReader reads a case's state ("closed", "solution_proposed", ...)
+// for the caseResolved stop rule.
+type CaseStateReader interface {
+	CaseState(ctx context.Context, caseID string) (string, error)
 }
 
 // Pager schedules and places the calls.
@@ -62,11 +79,31 @@ type Pager struct {
 	flow    flows.CaseGitIssues
 	sending bool // CALL_SENDING_ENABLED
 	now     func() time.Time
+	// chat posts the "both" channel's cards; nil posts none. caseLink builds
+	// a case's portal link for them.
+	chat     ChatSender
+	caseLink func(caseID string) string
+	// cases reads the case for the caseResolved stop rule; nil reads none.
+	cases CaseStateReader
 }
 
 // New builds a Pager. github may be nil (no token configured).
 func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, flow flows.CaseGitIssues, callSending bool) *Pager {
 	return &Pager{rdb: rdb, entity: entity, caller: caller, github: github, flow: flow, sending: callSending, now: time.Now}
+}
+
+// WithChat makes the "both" channel post a Chat card per round, and one when
+// the calls end, to the team's own space. caseLink may be nil (no case link).
+func (p *Pager) WithChat(chat ChatSender, caseLink func(caseID string) string) *Pager {
+	p.chat, p.caseLink = chat, caseLink
+	return p
+}
+
+// WithCaseState turns on the caseResolved stop rule (when the flow file lists
+// it): a schedule whose case is closed, or has a solution proposed, ends.
+func (p *Pager) WithCaseState(cases CaseStateReader) *Pager {
+	p.cases = cases
+	return p
 }
 
 // TickInterval is how often RunTicker looks for due schedules. It only decides
@@ -143,6 +180,30 @@ if s and tonumber(s) <= tonumber(ARGV[2]) then
 end
 return 0`)
 
+// issuePriority is the event's priority, upper case; empty (an older
+// publisher, or a schedule stored before P1-P3 could call) is P0.
+func issuePriority(p string) string {
+	if p = strings.ToUpper(strings.TrimSpace(p)); p == "" {
+		return "P0"
+	}
+	return p
+}
+
+// priorityOn reports whether an issue of this priority calls: P0 always,
+// P1-P3 only when switched on in the saved settings.
+func priorityOn(on []string, p string) bool {
+	p = issuePriority(p)
+	if p == "P0" {
+		return true
+	}
+	for _, x := range on {
+		if strings.EqualFold(strings.TrimSpace(x), p) {
+			return true
+		}
+	}
+	return false
+}
+
 func ladderID(repository string, number int) string {
 	return fmt.Sprintf("%s#%d", strings.ToLower(repository), number)
 }
@@ -155,20 +216,29 @@ type lead struct {
 
 // ladder is one issue's schedule, kept in Redis.
 type ladder struct {
-	ID          string        `json:"id"`
-	CaseID      string        `json:"caseId"`
-	CaseNumber  string        `json:"caseNumber"`
-	Repository  string        `json:"repository"`
-	IssueNumber int           `json:"issueNumber"`
-	IssueURL    string        `json:"issueUrl"`
-	Team        string        `json:"team"`
-	Leads       []lead        `json:"leads"`
-	Channel     string        `json:"channel"`
-	OpenedOn    time.Time     `json:"openedOn"`
-	Times       []int64       `json:"times"` // seconds after OpenedOn
-	Round       int           `json:"round"` // the next round to call
-	Log         []string      `json:"log"`
-	CheckEvery  time.Duration `json:"checkEvery"`
+	ID          string `json:"id"`
+	CaseID      string `json:"caseId"`
+	CaseNumber  string `json:"caseNumber"`
+	Repository  string `json:"repository"`
+	IssueNumber int    `json:"issueNumber"`
+	IssueURL    string `json:"issueUrl"`
+	// Priority is the issue's priority when scheduled, for the notes. Empty
+	// on a schedule stored before P1-P3 could call: it was a P0.
+	Priority string `json:"priority,omitempty"`
+	Team     string `json:"team"`
+	// TeamKey is the team's key, whose SME roster each round reads: round
+	// n calls whoever holds Ln. Empty on a schedule stored before the
+	// roster, which calls its Leads every round as it did then.
+	TeamKey string `json:"teamKey,omitempty"`
+	// Leads are the team's leads for the issue's product: the fallback when
+	// nobody is rostered, or nobody holds L3.
+	Leads      []lead        `json:"leads"`
+	Channel    string        `json:"channel"`
+	OpenedOn   time.Time     `json:"openedOn"`
+	Times      []int64       `json:"times"` // seconds after OpenedOn
+	Round      int           `json:"round"` // the next round to call
+	Log        []string      `json:"log"`
+	CheckEvery time.Duration `json:"checkEvery"`
 }
 
 // The saved Alert Settings, as entity-service returns them.
@@ -190,6 +260,9 @@ type savedAlerts struct {
 		InitialWaitMinutes int    `json:"initialWaitMinutes"`
 		IntervalMinutes    int    `json:"intervalMinutes"`
 		Rounds             int    `json:"rounds"`
+		// Priorities are those switched on: P0 always calls, P1-P3 only when
+		// listed here. Absent (an older entity-service) means P0 only.
+		Priorities []string `json:"priorities"`
 	} `json:"settings"`
 }
 
@@ -215,6 +288,25 @@ func leadsFor(product string, leads []lead, products [][]string) []lead {
 	return all
 }
 
+// teamLeads is the event's team (the one owning its repository) and that
+// team's leads for the event's product (leadsFor); found is false when no
+// team owns the repository.
+func teamLeads(saved savedAlerts, ev events.CaseGitHubIssueOpenedPayload) (name, key string, leads []lead, found bool) {
+	for _, t := range saved.Teams {
+		if !strings.EqualFold(t.Repository, ev.Repository) {
+			continue
+		}
+		var all []lead
+		var prods [][]string
+		for _, x := range t.Leads {
+			all = append(all, lead{Name: x.Name, Email: strings.ToLower(strings.TrimSpace(x.Email))})
+			prods = append(prods, x.Products)
+		}
+		name, key, leads, found = t.Name, strings.ToLower(strings.TrimSpace(t.Key)), leadsFor(ev.ProductName, all, prods), true
+	}
+	return name, key, leads, found
+}
+
 // HandleOpened starts the calls for a P0 issue. An error is retried (the
 // record redelivered); a reason not to call is logged and acknowledged.
 func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpenedPayload) error {
@@ -235,10 +327,22 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		slog.InfoContext(ctx, "sme git issue: calls for case Git issues are switched off", logAttrs...)
 		return nil
 	}
+	// Nothing is stored for a priority that is off, so the same issue raised
+	// to a priority that is on is scheduled then. The switch only decides
+	// whether calls start: a schedule already running for the issue (its
+	// priority switched off since) still adopts the case, so the case gets
+	// its notes, and its product's leads as with the priority on.
+	if !priorityOn(saved.Settings.Priorities, ev.Priority) {
+		_, _, leads, _ := teamLeads(saved, ev)
+		if adopted, err := p.adoptIntoRunning(ctx, ev, leads); adopted || err != nil {
+			return err
+		}
+		slog.InfoContext(ctx, "sme git issue: calls for this priority are switched off; recorded only", append(logAttrs, "priority", issuePriority(ev.Priority))...)
+		return nil
+	}
 	sched, channel, ignored := p.flow.Effective(flows.Schedule{
 		InitialWait: flows.Duration(time.Duration(saved.Settings.InitialWaitMinutes) * time.Minute),
 		Interval:    flows.Duration(time.Duration(saved.Settings.IntervalMinutes) * time.Minute),
-		Rounds:      saved.Settings.Rounds,
 	}, saved.Settings.Channel)
 	if len(ignored) > 0 {
 		slog.WarnContext(ctx, "sme git issue: saved settings outside the flow file's limits; the file's are used", append(logAttrs, "ignored", ignored)...)
@@ -250,37 +354,19 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 
 	id := ladderID(ev.Repository, ev.IssueNumber)
 	l := ladder{ID: id, CaseID: ev.CaseID, CaseNumber: ev.CaseNumber, Repository: ev.Repository,
-		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Channel: channel, OpenedOn: opened,
+		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Priority: issuePriority(ev.Priority), Channel: channel, OpenedOn: opened,
 		CheckEvery: p.flow.Observe.CheckEvery.D()}
 	for _, t := range sched.CallTimes() {
 		l.Times = append(l.Times, int64(t/time.Second))
 	}
-	found := false
-	for _, t := range saved.Teams {
-		if !strings.EqualFold(t.Repository, ev.Repository) {
-			continue
-		}
-		found, l.Team = true, t.Name
-		var all []lead
-		var prods [][]string
-		for _, x := range t.Leads {
-			all = append(all, lead{Name: x.Name, Email: strings.ToLower(strings.TrimSpace(x.Email))})
-			prods = append(prods, x.Products)
-		}
-		l.Leads = leadsFor(ev.ProductName, all, prods)
-	}
-	if !found || len(l.Leads) == 0 {
+	var found bool
+	l.Team, l.TeamKey, l.Leads, found = teamLeads(saved, ev)
+	if !found {
 		// Calls already scheduled for this issue (from its GitHub event) go
-		// on with their own leads: the case is adopted, not told nobody is
-		// called.
-		if ev.CaseID != "" {
-			n, err := p.rdb.Exists(ctx, statePrefix+id).Result()
-			if err != nil {
-				return fmt.Errorf("sme git issue: look for a schedule: %w", err)
-			}
-			if n > 0 {
-				return p.adoptCase(ctx, id, ev, nil)
-			}
+		// on: the case is adopted, not told nobody is called. A team with no
+		// lead is still scheduled: its roster may have someone on.
+		if adopted, err := p.adoptIntoRunning(ctx, ev, nil); adopted || err != nil {
+			return err
 		}
 		// Nobody to call: the note is written once per issue and case.
 		first, err := p.rdb.SetNX(ctx, nonePrefix+id+"|"+ev.CaseID, "1", pageTTL).Result()
@@ -291,13 +377,8 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 			slog.InfoContext(ctx, "sme git issue: already handled this issue; ignoring the repeat", logAttrs...)
 			return nil
 		}
-		if !found {
-			slog.InfoContext(ctx, "sme git issue: no SME team owns the repository; nobody called", logAttrs...)
-			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for P0 Git issue %s (NO_SME_TEAM).", ev.Repository, ev.IssueURL))
-		} else {
-			slog.InfoContext(ctx, "sme git issue: the team has no SME lead for the product; nobody called", append(logAttrs, "team", l.Team)...)
-			p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: %s has no SME lead for %s, so nobody is called for P0 Git issue %s.", l.Team, productOr(ev.ProductName), ev.IssueURL))
-		}
+		slog.InfoContext(ctx, "sme git issue: no SME team owns the repository; nobody called", logAttrs...)
+		p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts: no SME team owns %s, so nobody is called for %s Git issue %s (NO_SME_TEAM).", ev.Repository, issuePriority(ev.Priority), ev.IssueURL))
 		return nil
 	}
 	state, err := json.Marshal(l)
@@ -317,17 +398,92 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 		}
 		return nil
 	}
-	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for P0 Git issue %s: %s lead(s) %s, at %s after it was opened (%s). They stop when the issue has an assignee and a comment from someone other than its author, or is closed.",
-		ev.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), channel))
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts scheduled for %s Git issue %s: %s, after it was opened (%s). %s",
+		l.Priority, ev.IssueURL, whoAndWhen(l), channel, p.stopRule()))
 	slog.InfoContext(ctx, "sme git issue: calls scheduled", append(logAttrs, "team", l.Team, "leads", len(l.Leads), "rounds", len(l.Times))...)
 	return nil
 }
 
-func productOr(p string) string {
-	if strings.TrimSpace(p) == "" {
-		return "this product"
+// adoptIntoRunning adopts the event's case into the schedule already stored
+// for its issue, with leads as the case's product leads (adoptCase); adopted
+// is false when the event has no case or the issue has no schedule.
+func (p *Pager) adoptIntoRunning(ctx context.Context, ev events.CaseGitHubIssueOpenedPayload, leads []lead) (bool, error) {
+	if ev.CaseID == "" {
+		return false, nil
+	}
+	id := ladderID(ev.Repository, ev.IssueNumber)
+	n, err := p.rdb.Exists(ctx, statePrefix+id).Result()
+	if err != nil {
+		return false, fmt.Errorf("sme git issue: look for a schedule: %w", err)
+	}
+	if n == 0 {
+		return false, nil
+	}
+	return true, p.adoptCase(ctx, id, ev, leads)
+}
+
+// spokenPriority is the priority as the call says it: "P two" for P2.
+func spokenPriority(p string) string {
+	p = issuePriority(p)
+	words := map[string]string{"P0": "P zero", "P1": "P one", "P2": "P two", "P3": "P three"}
+	if w, ok := words[p]; ok {
+		return w
 	}
 	return p
+}
+
+// stopRuleText is what ends the calls, as the case notes say it.
+const stopRuleText = "They stop when the issue is assigned and In Progress on its project board, or is closed."
+
+// caseStopText is added to stopRuleText while the caseResolved rule is on.
+const caseStopText = " They also stop when the case is closed or a solution is proposed on it."
+
+// stopRule is the stop rule as the notes state it.
+func (p *Pager) stopRule() string {
+	if p.casesStop() {
+		return stopRuleText + caseStopText
+	}
+	return stopRuleText
+}
+
+// casesStop reports whether the caseResolved stop rule is on: the flow file
+// lists it and a case reader is wired.
+func (p *Pager) casesStop() bool {
+	return p.cases != nil && p.flow.StopsWhen("caseResolved")
+}
+
+// caseResolvedReason is why a case in this state ends the calls; empty when
+// it does not. entity-service sends the state in snake case ("closed",
+// "solution_proposed"); a label ("Solution Proposed") is read the same way.
+func caseResolvedReason(state string) string {
+	switch strings.ReplaceAll(strings.ToLower(strings.TrimSpace(state)), " ", "_") {
+	case "closed":
+		return "the case was closed"
+	case "solution_proposed":
+		return "a solution was proposed on the case"
+	}
+	return ""
+}
+
+// whoAndWhen says who each round calls and when: for a roster schedule, the
+// level holders and the leads as the fallback; for an older one, its leads.
+func whoAndWhen(l ladder) string {
+	if l.TeamKey == "" {
+		return fmt.Sprintf("%s lead(s) %s, at %s", l.Team, names(l.Leads), minutesList(l.Times))
+	}
+	levels := make([]string, 0, len(l.Times))
+	for i, t := range l.Times {
+		levels = append(levels, fmt.Sprintf("L%d at %d min", i+1, t/60))
+	}
+	when := strings.Join(levels, ", ")
+	if i := strings.LastIndex(when, ", "); i >= 0 {
+		when = when[:i] + " and " + when[i+2:]
+	}
+	fallback := "lead(s) " + names(l.Leads) + " when nobody is rostered or nobody holds L3"
+	if len(l.Leads) == 0 {
+		fallback = "no SME lead to fall back on when nobody is rostered or nobody holds L3"
+	}
+	return fmt.Sprintf("the %s SME roster, whoever holds the level then, %s; %s", l.Team, when, fallback)
 }
 
 func names(ls []lead) string {
@@ -414,8 +570,8 @@ func (p *Pager) adoptCase(ctx context.Context, id string, ev events.CaseGitHubIs
 		// Already adopted, or the schedule ended meanwhile: nothing to promise.
 		return nil
 	}
-	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for P0 Git issue %s, seen on GitHub: %s lead(s) %s, at %s after it was seen (%s). The summary will be written here when they end.",
-		l.IssueURL, l.Team, names(l.Leads), minutesList(l.Times), l.Channel))
+	p.note(ctx, ev.CaseID, fmt.Sprintf("SME call alerts were already scheduled for %s Git issue %s, seen on GitHub: %s, after it was seen (%s). The summary will be written here when they end.",
+		issuePriority(l.Priority), l.IssueURL, whoAndWhen(l), l.Channel))
 	slog.InfoContext(ctx, "sme git issue: schedule adopted the case", "ladder", id, "caseId", ev.CaseID)
 	return nil
 }
@@ -564,6 +720,16 @@ func (p *Pager) step(ctx context.Context, id string) {
 			return
 		}
 	}
+	if p.casesStop() && l.CaseID != "" {
+		state, err := p.cases.CaseState(ctx, l.CaseID)
+		if err != nil {
+			// A failed read never stops the calls; it is tried again.
+			slog.WarnContext(ctx, "sme git issue: case check failed; carrying on", append([]any{"ladder", id, "caseId", l.CaseID}, errAttrs(err)...)...)
+		} else if why := caseResolvedReason(state); why != "" {
+			p.finish(ctx, l, why)
+			return
+		}
+	}
 	if !p.now().Before(l.OpenedOn.Add(time.Duration(l.Times[l.Round]) * time.Second)) {
 		round := l.Round + 1
 		// Marked placed before anyone is rung: if the result below cannot
@@ -587,53 +753,188 @@ func (p *Pager) step(ctx context.Context, id string) {
 	}
 }
 
-// callRound rings the leads for the round after l.Round and returns its log line.
+// callRound rings the round after l.Round, posts its Chat card (channel
+// "both"), and returns its log line.
 func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	round := l.Round + 1
-	l.Leads = p.stillLeads(ctx, l)
-	if len(l.Leads) == 0 {
-		return fmt.Sprintf("round %d: none of the leads is a lead any more; nobody called", round)
+	label, who, skip, planned := p.roundTargets(ctx, l)
+	line, skip, reached := p.ringRound(ctx, l, round, label, who, skip, planned)
+	p.postRound(ctx, l, round, label, reached, skip)
+	return line
+}
+
+// postsChat reports whether the schedule posts Chat cards: channel "both",
+// with a sender wired and a team to post to.
+func (p *Pager) postsChat(l ladder) bool {
+	return l.Channel == "both" && p.chat != nil && strings.TrimSpace(l.Team) != ""
+}
+
+func (p *Pager) linkOf(caseID string) string {
+	if caseID == "" || p.caseLink == nil {
+		return ""
 	}
-	emails := make([]string, 0, len(l.Leads))
-	for _, x := range l.Leads {
+	return p.caseLink(caseID)
+}
+
+// postRound posts the round's card to the team's space, naming the people
+// reached (rung, or logged when nobody is rung). A card that cannot be posted
+// is logged and changes nothing: the calls are the alert.
+func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string, reached []lead, skip string) {
+	if !p.postsChat(l) {
+		return
+	}
+	a := notifications.SMEGitIssueRoundAlert{Repository: l.Repository, IssueNumber: l.IssueNumber, IssueURL: l.IssueURL,
+		Priority: issuePriority(l.Priority), Team: l.Team, CaseNumber: l.CaseNumber, CaseLink: p.linkOf(l.CaseID),
+		Round: round, Rounds: len(l.Times), Level: label, Skipped: skip}
+	if skip == "" {
+		for _, x := range reached {
+			name := strings.TrimSpace(x.Name)
+			if name == "" {
+				name = "someone with no name"
+			}
+			a.Called = append(a.Called, name)
+		}
+	}
+	if err := p.chat.SendSMEGitIssueRoundAlert(ctx, l.Team, a); err != nil {
+		slog.WarnContext(ctx, "sme git issue: Chat card not posted", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
+	}
+}
+
+// ringRound calls the round's people and returns its log line, why it called
+// nobody when that turned out only now (the numbers could not be read, nobody
+// has one, every call failed), and the people reached: rung, or logged when
+// nobody is rung.
+func (p *Pager) ringRound(ctx context.Context, l ladder, round int, label string, who []lead, skip string, planned bool) (string, string, []lead) {
+	head := fmt.Sprintf("round %d (%s) at %s", round, label, p.now().UTC().Format("15:04 UTC"))
+	if l.TeamKey == "" {
+		head = fmt.Sprintf("round %d at %s", round, p.now().UTC().Format("15:04 UTC"))
+	}
+	// Logged, not only kept in the schedule: the schedule is deleted when the
+	// calls end, so for an issue with no case this line is the only record
+	// that a P0 round called nobody, and why.
+	nobody := func(reason string) {
+		attrs := []any{"ladder", l.ID, "case", l.CaseID, "repository", l.Repository, "issue", l.IssueNumber,
+			"round", round, "rounds", len(l.Times), "lastRound", round >= len(l.Times), "reason", reason}
+		if planned {
+			slog.InfoContext(ctx, "sme git issue: round skipped", attrs...)
+		} else {
+			slog.WarnContext(ctx, "sme git issue: nobody called this round", attrs...)
+		}
+	}
+	if skip != "" {
+		nobody(skip)
+		return head + ": " + skip, skip, nil
+	}
+	emails := make([]string, 0, len(who))
+	for _, x := range who {
 		emails = append(emails, x.Email)
 	}
 	numbers, err := p.entity.DialNumbers(ctx, emails)
 	if err != nil {
 		slog.WarnContext(ctx, "sme git issue: number lookup failed; nobody called this round", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
-		return fmt.Sprintf("round %d: numbers could not be read; nobody called", round)
+		return fmt.Sprintf("round %d: numbers could not be read; nobody called", round), "the phone numbers could not be read; nobody called", nil
 	}
 	from := "from case " + l.CaseNumber
 	if l.CaseNumber == "" {
 		from = fmt.Sprintf("on GitHub, issue number %d", l.IssueNumber)
 	}
-	msg := fmt.Sprintf("%s Support Alert. A P zero GitHub issue was opened for the %s team %s. Please assign the issue to yourself and comment on it to stop these calls.",
-		notifications.CompanyName(), l.Team, from)
-	called, missing, failed := 0, 0, 0
-	for _, x := range l.Leads {
+	msg := fmt.Sprintf("%s Support Alert. A %s GitHub issue was opened for the %s team %s. Please assign the issue to yourself and set it to In Progress to stop these calls.",
+		notifications.CompanyName(), spokenPriority(l.Priority), l.Team, from)
+	var reached []lead
+	missing, failed := 0, 0
+	for _, x := range who {
 		n, ok := numbers[x.Email]
 		switch {
 		case !ok || n.Number == "":
 			missing++
 		case l.Channel == "log" || !p.sending || p.caller == nil:
 			// log channel, or sending switched off: nobody is rung.
-			called++
+			reached = append(reached, x)
 		default:
 			if _, err := p.caller.MakeCall(ctx, n.Number, msg); err != nil {
 				failed++
 				slog.WarnContext(ctx, "sme git issue: call failed", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
 			} else {
-				called++
+				reached = append(reached, x)
 			}
 		}
 	}
+	called := len(reached)
 	verb := "called"
 	if l.Channel == "log" || !p.sending {
 		verb = "logged (no call placed)"
 	}
 	slog.InfoContext(ctx, "sme git issue: round placed", "ladder", l.ID, "round", round, "called", called, "noNumber", missing, "failed", failed, "channel", l.Channel)
-	return fmt.Sprintf("round %d at %s: %d %s, %d with no number, %d failed",
-		round, p.now().UTC().Format("15:04 UTC"), called, verb, missing, failed)
+	line := fmt.Sprintf("%s: %d %s, %d with no number, %d failed", head, called, verb, missing, failed)
+	if called > 0 || len(who) == 0 {
+		return line, "", reached
+	}
+	var why string
+	switch {
+	case failed == 0:
+		why = "no phone number for anyone at this level; nobody called"
+	case missing == 0:
+		why = "every call failed; nobody called"
+	default:
+		why = fmt.Sprintf("%d with no phone number and %d calls failed; nobody called", missing, failed)
+	}
+	planned = false // people were meant to be called
+	nobody(why)
+	return line, why, nil
+}
+
+// roundTargets is who the round after l.Round calls, and how the log names
+// them. Round n is level Ln of the team's SME roster, read now: everyone
+// holding it is called. The leads are called instead when nobody holds any
+// level, when nobody holds the last level (L3), or when the roster can't be
+// read (a failed read must not silence a P0 level); an empty L1 or L2 while
+// someone else is rostered is skipped. skip, when set, is why nobody is
+// called; planned marks that skip of an empty L1 or L2, the one case where
+// calling nobody is intended rather than a gap. A schedule from before the
+// roster (no TeamKey) calls its leads.
+func (p *Pager) roundTargets(ctx context.Context, l ladder) (label string, who []lead, skip string, planned bool) {
+	round := l.Round + 1
+	level := fmt.Sprintf("L%d", round)
+	leads := func(why string, nobodyRostered bool) (string, []lead, string, bool) {
+		kept := p.stillLeads(ctx, l)
+		switch {
+		case len(kept) > 0:
+			return why, kept, "", false
+		case len(l.Leads) == 0 && nobodyRostered:
+			return level, nil, "nobody is rostered and the team has no SME lead; nobody called", false
+		case len(l.Leads) == 0:
+			return why, nil, "the team has no SME lead; nobody called", false
+		default:
+			return why, nil, "none of the leads is a lead any more; nobody called", false
+		}
+	}
+	if l.TeamKey == "" {
+		return leads("leads", false)
+	}
+	holders, err := p.entity.SMETierHolders(ctx, p.now(), l.TeamKey)
+	if err != nil {
+		slog.WarnContext(ctx, "sme git issue: could not read the SME roster; calling the leads", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
+		return leads(level+", the roster could not be read: the leads", false)
+	}
+	if on := holders[level]; len(on) > 0 {
+		out := make([]lead, 0, len(on))
+		for _, h := range on {
+			out = append(out, lead{Name: h.Name, Email: strings.ToLower(strings.TrimSpace(h.Email))})
+		}
+		return level, out, "", false
+	}
+	rostered := false
+	for _, on := range holders {
+		rostered = rostered || len(on) > 0
+	}
+	switch {
+	case !rostered:
+		return leads(level+", nobody is rostered: the leads", true)
+	case round >= len(l.Times):
+		return leads(level+", nobody holds "+level+": the leads", false)
+	default:
+		return level, nil, "nobody holds " + level + "; skipped", true
+	}
 }
 
 // stillLeads keeps the schedule's leads who are leads of the team now: one
@@ -723,6 +1024,13 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 	if len(l.Log) > 0 {
 		summary = strings.Join(l.Log, "; ")
 	}
-	p.note(ctx, l.CaseID, fmt.Sprintf("SME call alerts ended for P0 Git issue %s: %s. %s.", l.IssueURL, why, summary))
+	p.note(ctx, l.CaseID, fmt.Sprintf("SME call alerts ended for %s Git issue %s: %s. %s.", issuePriority(l.Priority), l.IssueURL, why, summary))
+	if p.postsChat(l) {
+		if err := p.chat.SendSMEGitIssueEndedAlert(context.WithoutCancel(ctx), l.Team, notifications.SMEGitIssueEndedAlert{
+			Repository: l.Repository, IssueNumber: l.IssueNumber, IssueURL: l.IssueURL, Priority: issuePriority(l.Priority),
+			Team: l.Team, CaseNumber: l.CaseNumber, CaseLink: p.linkOf(l.CaseID), Reason: why}); err != nil {
+			slog.WarnContext(ctx, "sme git issue: Chat card not posted", append([]any{"ladder", l.ID, "ended", true}, errAttrs(err)...)...)
+		}
+	}
 	slog.InfoContext(ctx, "sme git issue: calls ended", "ladder", l.ID, "rounds", l.Round, "reason", why)
 }

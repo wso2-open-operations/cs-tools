@@ -166,7 +166,9 @@ func TestScenario_RepositoryAndProductMatchIgnoringCase(t *testing.T) {
 	}
 }
 
-// Scenario: saved settings inside the file's limits are the schedule.
+// Scenario: saved timing inside the file's limits is the schedule; a saved
+// rounds value (from before it stopped being a setting) is not: there is
+// always one round per level, L1, L2 and L3.
 func TestScenario_SavedScheduleWithinLimitsIsUsed(t *testing.T) {
 	p, ent, call, clk := setup(t, nil)
 	ent.saved = strings.Replace(savedJSON, `"initialWaitMinutes":10,"intervalMinutes":10,"rounds":3`,
@@ -179,7 +181,7 @@ func TestScenario_SavedScheduleWithinLimitsIsUsed(t *testing.T) {
 		t.Fatalf("calls at 5 min = %d, want 1", call.calls)
 	}
 	advance(t, p, clk, 31*time.Minute)
-	if call.calls != 2 || !strings.Contains(lastNote(t, ent), "all 2 rounds") {
+	if call.calls != 3 || !strings.Contains(lastNote(t, ent), "all 3 rounds") {
 		t.Fatalf("calls %d, summary %q", call.calls, lastNote(t, ent))
 	}
 }

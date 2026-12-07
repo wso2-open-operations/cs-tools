@@ -44,16 +44,53 @@ type fakeEntity struct {
 	saved  string
 	notes  []string
 	dialed [][]string
+	// holders is the team's SME roster by tier; nil is nobody rostered.
+	holders    map[string][]paging.TierHolder
+	holdersErr error
+	// rotaReads records each roster read's team and instant.
+	rotaReads []string
+	// noNumber are the emails DialNumbers has no number for.
+	noNumber map[string]bool
 }
 
 func (f *fakeEntity) SMEGitIssueAlerts(context.Context) ([]byte, error) { return []byte(f.saved), nil }
+func (f *fakeEntity) SMETierHolders(_ context.Context, at time.Time, teamKey string) (map[string][]paging.TierHolder, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rotaReads = append(f.rotaReads, teamKey+"@"+at.UTC().Format("15:04"))
+	if f.holdersErr != nil {
+		return nil, f.holdersErr
+	}
+	out := map[string][]paging.TierHolder{}
+	for k, v := range f.holders {
+		out[k] = append([]paging.TierHolder(nil), v...)
+	}
+	return out, nil
+}
+
+// roster sets who holds each tier, as "L1=a@example.com,b@example.com".
+func (f *fakeEntity) roster(tiers ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holders = map[string][]paging.TierHolder{}
+	for _, t := range tiers {
+		tier, people, _ := strings.Cut(t, "=")
+		for _, e := range strings.Split(people, ",") {
+			if e != "" {
+				f.holders[tier] = append(f.holders[tier], paging.TierHolder{Name: strings.Split(e, "@")[0], Email: e})
+			}
+		}
+	}
+}
 func (f *fakeEntity) DialNumbers(_ context.Context, emails []string) (map[string]paging.DialNumber, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dialed = append(f.dialed, emails)
 	out := map[string]paging.DialNumber{}
 	for _, e := range emails {
-		out[e] = paging.DialNumber{Number: "+15550000001"}
+		if !f.noNumber[e] {
+			out[e] = paging.DialNumber{Number: "+15550000001"}
+		}
 	}
 	return out, nil
 }
@@ -203,10 +240,26 @@ func TestPager_NothingForP1_SwitchedOff_UnknownRepoOrNoLead(t *testing.T) {
 		t.Fatalf("unknown repo: %v %v", err, ent.notes)
 	}
 
-	p, ent, _, _ = setup(t, nil)
+}
+
+// Scenario: a team with no lead for the product is still scheduled, because
+// its roster may have someone on; with nobody rostered either, each round
+// calls nobody and says so, and the summary records it.
+func TestPager_NoLeadAndNobodyRosteredCallsNobody(t *testing.T) {
+	p, ent, call, clk := setup(t, nil)
 	ent.saved = strings.Replace(savedJSON, `{"name":"Lead All","email":"all@example.com","products":[]},`, "", 1)
-	if err := p.HandleOpened(ctx, p0("Product A")); err != nil || len(ent.notes) != 1 || !strings.Contains(ent.notes[0], "no SME lead") {
-		t.Fatalf("no lead: %v %v", err, ent.notes)
+	if err := p.HandleOpened(context.Background(), p0("Product A")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ent.notes) != 1 || !strings.Contains(ent.notes[0], "no SME lead to fall back on") {
+		t.Fatalf("start note = %v", ent.notes)
+	}
+	advance(t, p, clk, 31*time.Minute)
+	if call.calls != 0 {
+		t.Fatalf("calls = %d, want none", call.calls)
+	}
+	if end := lastNote(t, ent); !strings.Contains(end, "round 1 (L1)") || !strings.Contains(end, "nobody is rostered and the team has no SME lead; nobody called") {
+		t.Fatalf("summary = %q", end)
 	}
 }
 
