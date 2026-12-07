@@ -113,7 +113,7 @@ func LoadSharedSections(path string) (map[string]SharedSection, error) {
 	if strings.TrimSpace(path) == "" {
 		return map[string]SharedSection{}, nil
 	}
-	raw, err := os.ReadFile(path) //nolint:gosec // path is deployment configuration, not user input
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is deployment configuration, not user input
 	if err != nil {
 		return nil, fmt.Errorf("dashboard sections: read %q: %w", path, err)
 	}
