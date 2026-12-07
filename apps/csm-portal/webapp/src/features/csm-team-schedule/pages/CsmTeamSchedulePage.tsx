@@ -683,7 +683,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
   const [specialOpen, setSpecialOpen] = useState(false);
   const scopeRotaRow = (catalogue.data?.rotas ?? []).find((r) => r.code === scopeRota);
   const specialDay = useCallback((iso: string) => specialOn(scopeRotaRow, iso), [scopeRotaRow]);
-  // An SRE rota's "Import rota", on its roster, to a reader who may edit one of its teams; the server checks every entry again.
+  // An SRE or SME rota's "Import rota", on its roster, to a reader who may edit one of its teams; the server checks every entry again.
   const [importOpen, setImportOpen] = useState(false);
   const canImportRota =
     view === "roster" &&
