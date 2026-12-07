@@ -1,0 +1,81 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package service
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+)
+
+// Closing a case needs resolutionCode, cause and closeNotes from an internal
+// caller, and none of them from an external one.
+
+func TestCaseService_UpdateCase_CloseResolutionFields(t *testing.T) {
+	code := domain.CaseResolutionCodeAbruptlyClosedDueToNonResponsiveness
+	cause := domain.CaseCauseUnknown
+	closed := domain.CaseStateClosed
+	solutionProposed := domain.CaseStateSolutionProposed
+	fixed, blank := "fixed", "   "
+
+	tests := []struct {
+		name    string
+		access  AccessService
+		typ     string
+		from    domain.CaseState
+		req     domain.UpdateCaseRequest
+		wantErr string // substring; empty means success
+	}{
+		{"internal closes with all three", autoclosureMachineAccess, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code, Cause: &cause, CloseNotes: &fixed}, ""},
+		{"internal solution_proposed with all three", autoclosureMachineAccess, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &solutionProposed, ResolutionCode: &code, Cause: &cause, CloseNotes: &fixed}, ""},
+		{"internal closes with none", autoclosureMachineAccess, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, "are required when state is closed or solution_proposed"},
+		{"internal closes without cause", autoclosureMachineAccess, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code, CloseNotes: &fixed}, "are required when state is closed or solution_proposed"},
+		{"internal closes with blank notes", autoclosureMachineAccess, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code, Cause: &cause, CloseNotes: &blank}, "are required when state is closed or solution_proposed"},
+		{"internal closes a service request with none", autoclosureMachineAccess, "service_request", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
+		{"external closes with none", customerReplyExternalAccess, "case", domain.CaseStateSolutionProposed,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
+		{"external closes with a resolution code", customerReplyExternalAccess, "case", domain.CaseStateSolutionProposed,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code}, "are not allowed for external callers"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCustomerReplyFixture(tc.typ, tc.from)
+			svc := NewCaseService(f.repo, f.userRepo, nil, tc.access, nil)
+			_, err := svc.UpdateCase(context.Background(), tc.req)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("UpdateCase: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("UpdateCase error = %v, want one containing %q", err, tc.wantErr)
+			}
+			if moves := f.movesTo(); len(moves) != 0 {
+				t.Fatalf("a refused close wrote a state move: %v", moves)
+			}
+		})
+	}
+}

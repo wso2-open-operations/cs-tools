@@ -1739,6 +1739,23 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 	}
 
+	// Closing a "case" needs WSO2's resolution classification: internal callers
+	// must send all three fields, external callers none (it is WSO2 staff
+	// vocabulary). If the type or scope lookup failed, the fields stay
+	// required. Other case-like types are exempt. Runs before the write, so a
+	// refused request changes nothing.
+	if req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
+		if before == nil || before.Type == nil || *before.Type == "case" {
+			if isInternalCaller {
+				if req.ResolutionCode == nil || req.Cause == nil || req.CloseNotes == nil || strings.TrimSpace(*req.CloseNotes) == "" {
+					return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are required when state is closed or solution_proposed"}
+				}
+			} else if req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil {
+				return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are not allowed for external callers"}
+			}
+		}
+	}
+
 	// actorEmail/actorID are resolved best-effort, not required, since this
 	// branch has never required an authenticated caller before now (no
 	// permission model exists for Postgres-side case mutations yet -- see

@@ -26699,8 +26699,11 @@ components:
         exclusive fields above, though.
         The combinable group is supported only for the ServiceNow data source. `watchList`,
         `assigneeEmail`, and `acknowledge` are supported by every data source.
-        `resolutionCode`, `cause`, and `closeNotes` are optional and may only be provided alongside
-        `state` when the state is `closed` or `solution_proposed`.
+        `resolutionCode`, `cause`, and `closeNotes` may only be provided alongside `state` when the
+        state is `closed` or `solution_proposed`. When a case of type `case` is moved to one of
+        those states, an internal caller must send all three (`closeNotes` not blank) and an
+        external caller must send none of them; otherwise the request is refused with 400 and
+        nothing is written.
         `type` transfers the case to another type and is supported by every data source, for
         internal callers only (403 otherwise). On the Postgres data sources the old type's
         extension row is replaced by one of the new type in one transaction, and under
