@@ -748,6 +748,16 @@ func saasCrewFromMoves(members []saasRotaMember, nightTeam map[string]map[string
 // hand (same team, day, shift and tier -- any team on TZ3, which is one crew
 // for the whole rota), or the person already holds a turn by hand that
 // overlaps it.
+// saasSpecialWeekday is a Monday to Friday of the special rotation: the days
+// it changes (a weekend already runs Day and Night).
+func saasSpecialWeekday(special map[string]bool, iso string) bool {
+	if !special[iso] {
+		return false
+	}
+	d, err := time.Parse(time.DateOnly, iso)
+	return err == nil && saasDow(d) < 5
+}
+
 // saasIsDayZoneShift is a weekday turn of TZ1 or TZ2, the zones the Day crew
 // covers on a special rotation day.
 func saasIsDayZoneShift(code string) bool {
@@ -782,12 +792,14 @@ func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, 
 			return true
 		}
 		// The Day crew (SRE_WE_TZ1) stands in for TZ1 and TZ2 on a special
-		// rotation day only: there, a TZ1 or TZ2 turn a lead set by hand -- kept
-		// through the regenerate -- already fills its team's slot for that tier,
-		// so nobody is generated on top of it. The lead keeps or clears it. On an
-		// ordinary weekend such a row (an assignment can be stored on any day)
-		// covers only its own hours, and the weekend crew is still generated.
-		if special[t.RotaDate] && t.ShiftCode == saasShiftWeekend && a.TeamKey == t.TeamKey && saasIsDayZoneShift(a.ShiftCode) &&
+		// rotation weekday only: there, a TZ1 or TZ2 turn a lead set by hand --
+		// kept through the regenerate -- already fills its team's slot for that
+		// tier, so nobody is generated on top of it. The lead keeps or clears it.
+		// On a weekend, special or not, such a row (an assignment can be stored
+		// on any day) covers only its own hours and the weekend crew is still
+		// generated -- that crew's on-call also earns lieu leave, which a turn
+		// dropped here would leave behind. A special weekday earns none.
+		if saasSpecialWeekday(special, t.RotaDate) && t.ShiftCode == saasShiftWeekend && a.TeamKey == t.TeamKey && saasIsDayZoneShift(a.ShiftCode) &&
 			saasTierOf(a.ShiftCode, tier) == t.Tier {
 			return true
 		}
