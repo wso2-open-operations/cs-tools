@@ -494,36 +494,24 @@ func RequirePermission(resolver RoleResolver, module Module, action Action) func
 	}
 }
 
-// internalWriteBlockedKey is the context key under which
-// RequirePermissionDeferringInternalWrite records that the caller is blocked by
-// the internal-write-role gate.
 type internalWriteBlockedKey struct{}
 
-// InternalWriteBlockedFromContext reports whether the request got past
-// RequirePermissionDeferringInternalWrite only because the route defers the
-// internal-write-role gate to its handler. A handler behind that middleware must
-// refuse anything it does not explicitly allow when this is true, and must treat
-// "not present" as not blocked only because the middleware always sets it.
+// InternalWriteBlockedFromContext reports whether the caller is blocked by the
+// internal-write-role gate. Only set behind RequirePermissionDeferringInternalWrite.
 func InternalWriteBlockedFromContext(ctx context.Context) bool {
 	blocked, _ := ctx.Value(internalWriteBlockedKey{}).(bool)
 	return blocked
 }
 
-// WithInternalWriteBlocked returns a copy of ctx recording whether the caller is
-// blocked by the internal-write-role gate. RequirePermissionDeferringInternalWrite
-// is the only production caller; it is exported so handler tests can put a
-// request in either state without building the middleware chain.
+// WithInternalWriteBlocked records whether the caller is blocked by the
+// internal-write-role gate. Exported so handler tests can set it.
 func WithInternalWriteBlocked(ctx context.Context, blocked bool) context.Context {
 	return context.WithValue(ctx, internalWriteBlockedKey{}, blocked)
 }
 
 // RequirePermissionDeferringInternalWrite is RequirePermission for a route whose
-// handler decides what a caller blocked by the internal-write-role gate may still
-// do. The role check is unchanged. For a write action, a blocked caller is not
-// refused here: the request goes on with InternalWriteBlockedFromContext true, and
-// the handler must refuse whatever that caller may not do. Use it only when the
-// handler's own check is unconditional on that path; otherwise this lets a blocked
-// caller write.
+// handler decides what a blocked caller may still do. A blocked caller is not
+// refused here; the handler must refuse anything it does not allow.
 func RequirePermissionDeferringInternalWrite(resolver RoleResolver, module Module, action Action) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -535,6 +523,7 @@ func RequirePermissionDeferringInternalWrite(resolver RoleResolver, module Modul
 				writeForbiddenError(w, "You do not have permission to perform this action.")
 				return
 			}
+
 			blocked := false
 			if action != ActionRead {
 				var err error
