@@ -72,7 +72,7 @@ func bothCascadesReader(t *testing.T, invoiceDueDate time.Time) *mockEntityReade
 // it must be the one and only cascade that notifies.
 func TestProcessProject_BothCascadesFireSameRun_MoreOverdueCascadeNotifiesOnly(t *testing.T) {
 	now := time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)
-	endDate := now.AddDate(0, 0, -100)       // far overdue
+	endDate := now.AddDate(0, 0, -25)        // far more overdue, within the customer-email age limit
 	invoiceDueDate := now.AddDate(0, 0, -10) // less overdue
 
 	reader := bothCascadesReader(t, invoiceDueDate)
@@ -80,13 +80,14 @@ func TestProcessProject_BothCascadesFireSameRun_MoreOverdueCascadeNotifiesOnly(t
 	ntf := &mockNotifier{sendFn: func(ctx context.Context, n notify.Notice) (bool, error) { return true, nil }}
 
 	proj := project{
-		ID:      "p1",
-		Name:    "Test Project",
-		Account: &projectAccountRef{ID: "a1"},
-		EndDate: &endDate,
+		ID:                     "p1",
+		Name:                   "Test Project",
+		Account:                &projectAccountRef{ID: "a1"},
+		EndDate:                &endDate,
+		SuspensionProcessState: []byte(`{"based_on_subscription_end_date":{"event_type":"7_days_notice"}}`),
 	}
 
-	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj); err != nil {
+	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil); err != nil {
 		t.Fatalf("processProject() error = %v, want nil", err)
 	}
 
@@ -144,13 +145,14 @@ func TestProcessProject_BothCascadesFireSameRun_OrderingIsDynamicNotHardcoded(t 
 	ntf := &mockNotifier{sendFn: func(ctx context.Context, n notify.Notice) (bool, error) { return true, nil }}
 
 	proj := project{
-		ID:      "p1",
-		Name:    "Test Project",
-		Account: &projectAccountRef{ID: "a1"},
-		EndDate: &endDate,
+		ID:                     "p1",
+		Name:                   "Test Project",
+		Account:                &projectAccountRef{ID: "a1"},
+		EndDate:                &endDate,
+		SuspensionProcessState: []byte(`{"based_on_subscription_end_date":{"event_type":"7_days_notice"}}`),
 	}
 
-	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj); err != nil {
+	if _, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil); err != nil {
 		t.Fatalf("processProject() error = %v, want nil", err)
 	}
 
@@ -258,7 +260,7 @@ func TestProcessProject_BothCascadesFireSameRun_HistoryWritesDoNotClobberEachOth
 				SuspensionProcessState: json.RawMessage(tt.startState),
 			}
 
-			if _, err := processProject(context.Background(), reader, updater, ntf, now, proj); err != nil {
+			if _, err := processProject(context.Background(), reader, updater, ntf, now, proj, nil); err != nil {
 				t.Fatalf("processProject() error = %v, want nil", err)
 			}
 

@@ -101,6 +101,15 @@ type Config struct {
 	// recorded, or a suspension attempted), most overdue first; 0 is no cap.
 	// ACP_DAILY_LIMIT.
 	DailyLimit int
+	// OverdueGraceDays is the calendar days between the internal warning for a
+	// project found past its end date and its suspension. ACP_OVERDUE_GRACE_DAYS.
+	// nil is sweep.DefaultOverdueGraceDays.
+	OverdueGraceDays *int
+	// CustomerEmailMaxOverdueDays: a project more than this many days past its
+	// end date is suspended without the customer notice; 0 is no limit.
+	// ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS. nil is
+	// sweep.DefaultCustomerEmailMaxOverdueDays.
+	CustomerEmailMaxOverdueDays *int
 	// Screening turns on hybrid evaluation: projects CSM's copy of the
 	// Salesforce data shows cannot be acted on are skipped before any live
 	// read (sweep.screen). ACP_SCREENING, default on.
@@ -169,6 +178,8 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"excludedProjectIDs", sortedKeys(cfg.ExcludedProjectIDs),
 			"excludedProjectTypes", excludedTypesForLog(cfg.ExcludedProjectTypes),
 			"dailyLimit", cfg.DailyLimit,
+			"overdueGraceDays", overdueGraceForLog(cfg.OverdueGraceDays),
+			"customerEmailMaxOverdueDays", customerEmailMaxForLog(cfg.CustomerEmailMaxOverdueDays),
 			"screening", cfg.Screening,
 			"repair", cfg.Repair && cfg.RepairMaxEvents > 0 && !cfg.NoSalesEntityReads,
 			"salesEntityReads", !cfg.NoSalesEntityReads,
@@ -233,7 +244,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 		}
 		ctx = entity.WithCorrelationID(ctx, runID)
 		result, err := sweep.RunWith(ctx, clients.CSM, details, updater, ntf, now, cfg.TestProjectID, cfg.ExcludedProjectIDs,
-			sweep.Options{Limit: cfg.DailyLimit, ExcludedTypes: cfg.ExcludedProjectTypes, Screening: screening, Repair: repair})
+			sweep.Options{Limit: cfg.DailyLimit, ExcludedTypes: cfg.ExcludedProjectTypes, OverdueGraceDays: cfg.OverdueGraceDays, CustomerEmailMaxOverdueDays: cfg.CustomerEmailMaxOverdueDays, Screening: screening, Repair: repair})
 
 		slog.InfoContext(ctx, "acp: finished",
 			"runID", runID,
@@ -244,6 +255,9 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"projectsActed", result.ProjectsActed,
 			"projectsScreenedOut", result.ProjectsScreenedOut,
 			"projectsNotEvaluatedByLimit", result.NotEvaluatedByLimit,
+			"projectsOverdueWarned", result.ProjectsOverdueWarned,
+			"projectsOverdueWarningUndelivered", result.ProjectsOverdueWarningUndelivered,
+			"projectsCustomerEmailSkippedOld", result.ProjectsCustomerEmailSkippedOld,
 			"projectsSkipped", len(result.Skipped),
 			"failureCount", len(result.Failures),
 		)
@@ -322,6 +336,23 @@ func ParseProjectIDs(v string) map[string]bool {
 		}
 	}
 	return ids
+}
+
+// customerEmailMaxForLog is the customer-email age limit in force (0 is no
+// limit), the default for nil.
+func customerEmailMaxForLog(n *int) int {
+	if n == nil {
+		return sweep.DefaultCustomerEmailMaxOverdueDays
+	}
+	return *n
+}
+
+// overdueGraceForLog is the grace days in force, the default for nil.
+func overdueGraceForLog(n *int) int {
+	if n == nil {
+		return sweep.DefaultOverdueGraceDays
+	}
+	return *n
 }
 
 // excludedTypesForLog is the sorted excluded project types, the default list

@@ -202,3 +202,73 @@ func TestReadACPSettingsExcludedProjectTypesPresence(t *testing.T) {
 		t.Errorf("empty variable: set=%v value=%q, want true and empty", s.ExcludedProjectTypesSet, s.ExcludedProjectTypes)
 	}
 }
+
+// ACP_OVERDUE_GRACE_DAYS: unset or empty is 7, 0 is valid, anything else that
+// is not a non-negative integer stops startup naming the variable.
+func TestACPConfigOverdueGraceDays(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		want    int
+		wantErr bool
+	}{
+		{name: "unset is 7", value: "", want: 7},
+		{name: "zero", value: "0", want: 0},
+		{name: "a number", value: "14", want: 14},
+		{name: "negative", value: "-1", wantErr: true},
+		{name: "not a number", value: "seven", wantErr: true},
+		{name: "a fraction", value: "1.5", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := acpSettings{DryRun: true, AlertsEnabled: true, OverdueGraceDays: tc.value}
+			cfg, _, err := acpConfig(s)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "ACP_OVERDUE_GRACE_DAYS") {
+					t.Fatalf("err = %v, want one naming ACP_OVERDUE_GRACE_DAYS", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if cfg.OverdueGraceDays == nil || *cfg.OverdueGraceDays != tc.want {
+				t.Errorf("OverdueGraceDays = %v, want %d", cfg.OverdueGraceDays, tc.want)
+			}
+		})
+	}
+}
+
+// ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS: unset or empty is 30, 0 is
+// no limit, anything else that is not a non-negative integer stops startup
+// naming the variable.
+func TestACPConfigCustomerEmailMaxOverdueDays(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		want    int
+		wantErr bool
+	}{
+		{name: "unset is 30", value: "", want: 30},
+		{name: "zero is no limit", value: "0", want: 0},
+		{name: "a number", value: "45", want: 45},
+		{name: "negative", value: "-1", wantErr: true},
+		{name: "not a number", value: "month", wantErr: true},
+		{name: "a fraction", value: "1.5", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _, err := acpConfig(acpSettings{DryRun: true, AlertsEnabled: true, CustomerEmailMaxOverdueDays: tc.value})
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS") {
+					t.Fatalf("err = %v, want one naming ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if cfg.CustomerEmailMaxOverdueDays == nil || *cfg.CustomerEmailMaxOverdueDays != tc.want {
+				t.Errorf("CustomerEmailMaxOverdueDays = %v, want %d", cfg.CustomerEmailMaxOverdueDays, tc.want)
+			}
+		})
+	}
+}
