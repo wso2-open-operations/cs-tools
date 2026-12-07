@@ -53,8 +53,9 @@ func srCommentExtra(commentType, tags string) string {
 	return `"commentId":"C-2","commentType":"` + commentType + `","content":"Any update?","authorEmail":"jane@acme.com","authorName":"Jane Doe","tags":` + tags + `,"createdOn":"2026-10-07T10:05:00Z"`
 }
 
-// newSRTestDispatcher's default spaces: the test team's team-name space and
-// both of its SRE_EVENTS_WEBHOOK spaces.
+// newSRTestDispatcher's default spaces: both of the test team's
+// SRE_EVENTS_WEBHOOK spaces, plus a space named after the team, which SR
+// alerts must never use.
 func newSRTestDispatcher(chat *mockGoogleChatSender, links *mockLinkResolver) *Dispatcher {
 	if chat.hasAudienceSpace == nil {
 		chat.hasAudienceSpace = func(a string) bool {
@@ -145,21 +146,25 @@ func TestDispatcher_Handle_SR_NoSpaceIsANoOp(t *testing.T) {
 	}
 }
 
-// TestDispatcher_Handle_SR_FallsBackToTeamNameSpace: a team with no
-// SRE_EVENTS_WEBHOOK SR space (not onboarded, or an event without a team key)
-// still gets its SR cards in its team-name space, as before.
-func TestDispatcher_Handle_SR_FallsBackToTeamNameSpace(t *testing.T) {
+// TestDispatcher_Handle_SR_NeverUsesTeamNameSpace: SRE_EVENTS_WEBHOOK is the
+// only route. A team with no SR space there (not onboarded, or an event
+// without a team key) gets no SR card, even though a space named after the
+// team (GOOGLE_CHAT_SPACES / team.chat_webhook_url) is configured.
+func TestDispatcher_Handle_SR_NeverUsesTeamNameSpace(t *testing.T) {
 	for _, typ := range []string{"sr.created", "sr.acknowledged"} {
 		extra := map[string]string{"sr.created": srCreatedExtra, "sr.acknowledged": srAckExtra}[typ]
 		for _, key := range []string{"", "not_onboarded"} {
 			t.Run(fmt.Sprintf("%s key=%q", typ, key), func(t *testing.T) {
 				chat := &mockGoogleChatSender{}
 				d := newSRTestDispatcher(chat, &mockLinkResolver{})
-				if err := d.Handle(context.Background(), srRecord(typ, srTestTeam, key, extra)); err != nil {
-					t.Fatalf("Handle() error = %v", err)
+				if !chat.hasAudienceSpace(srTestTeam) {
+					t.Fatal("test setup: the team-name space must be configured")
 				}
-				if len(chat.srCalls) != 1 || chat.srCalls[0].audience != srTestTeam {
-					t.Errorf("SR chat sends = %+v, want one to %q", chat.srCalls, srTestTeam)
+				if err := d.Handle(context.Background(), srRecord(typ, srTestTeam, key, extra)); err != nil {
+					t.Fatalf("Handle() error = %v, want nil", err)
+				}
+				if chat.srStarted.Load() != 0 {
+					t.Errorf("SR chat sends = %+v, want none", chat.srCalls)
 				}
 			})
 		}
