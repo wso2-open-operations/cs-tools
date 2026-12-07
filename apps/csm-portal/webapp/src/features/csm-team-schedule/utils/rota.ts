@@ -507,7 +507,6 @@ export function escalationGrid(shifts: ScheduleShift[], iso: string, special = f
       // the weekend crew's own name where it has one ("TZ1+2"), else the
       // zone with its rotation ("Moesif Day"; SRE's zones keep their codes)
       label: (() => {
-        if (special) return zoneLabelOn(shifts, zoneCode, weekend, true);
         const crew = zoneLabelOn(shifts, zoneCode, weekend);
         return crew !== zoneDisplayName(zoneCode) ? crew : rotaZoneName(shifts, zoneCode);
       })(),

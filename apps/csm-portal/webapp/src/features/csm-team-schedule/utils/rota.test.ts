@@ -317,13 +317,17 @@ describe("special rotation", () => {
     expect(specialOn({ ...rota, specialStartsOn: "2026-12-20" }, "2027-06-01")).toBe(true);
     expect(specialOn(rota, "2026-12-20")).toBe(false);
   });
-  it("names the zones Day and Night", () => {
-    expect(zoneLabelOn([TZ1, WE_TZ12, TZ3], "TZ1", false, true)).toBe("Day");
-    expect(zoneLabelOn([TZ1, WE_TZ12, TZ3], "TZ3", false, true)).toBe("Night");
+  it("names the zones as at a weekend, never Day and Night, which are IaaS's own zones", () => {
+    const IAAS_DAY = fixtureShift({ code: "SRE_IAAS_DAY", family: "SRE", zoneCode: "IAAS_D", dayScope: "ANY", isEscalation: true, shortCode: "Day" });
+    const all = [TZ1, WE_TZ12, TZ3, IAAS_DAY];
+    expect(zoneLabelOn(all, "TZ1", false, true)).toBe("TZ1+2");
+    expect(zoneLabelOn(all, "TZ3", false, true)).toBe("TZ3");
+    expect(zoneLabelOn(all, "TZ2", false, true)).toBe("TZ2");
+    expect(zoneLabelOn(all, "IAAS_D", false, true)).toBe("Day");
   });
-  it("offers the weekend grid on a special weekday", () => {
+  it("offers the weekend grid on a special weekday, each crew named once", () => {
     const zones = escalationGrid([TZ1, TZ2, WE_TZ12, { ...TZ3, dayScope: "ANY" }], "2026-12-21", true).map((r) => r.label);
-    expect(zones).toEqual(["Day", "Night"]);
+    expect(zones).toEqual(["TZ1+2", "TZ3"]);
   });
 });
 

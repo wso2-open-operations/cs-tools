@@ -1403,7 +1403,8 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const special = specialDay(anchorIso);
     const weekendDay = anchor.getDay() === 0 || anchor.getDay() === 6 || special;
     return zonesOnDay.map((z) => {
-      // At the weekend the TZ1 lane is TZ1 and TZ2 together; Day and Night on a special day.
+      // At the weekend, and on a special rotation day, the TZ1 lane is TZ1 and
+      // TZ2 together (TZ1+2, the Day crew).
       const name = zoneLabelOn(shifts, z.code, weekendDay, special);
       // A zone whose tiers are one crew for every team (SaaS TZ3) is the
       // night cover, whichever team each of its people is on.
@@ -1412,7 +1413,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         name,
         sub: shared
           ? `${z.label} · night cover, one crew for every team`
-          : name === zoneLabelOn(shifts, z.code, false) ? z.label : "Weekend crew",
+          : name === zoneLabelOn(shifts, z.code, false)
+            ? z.label
+            : special
+              ? "Special rotation · Day crew"
+              : "Weekend crew",
         shared,
         colour: zoneColour(z.code),
         // The same resolution the month roster uses: an assignment's own zone,
