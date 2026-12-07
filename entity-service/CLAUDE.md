@@ -5334,7 +5334,7 @@ the variable names (`exclusiveCount`/`combinableCount` in both files' own
   (`case_service.go`; the auto-closure job sends all three). Other case-like types are not required to send them, and
   neither is a request for the state the case is already in. **WSO2 staff who are a registered project contact of the case's
   project and call through the customer portal (`scope.ViaCustomerPortal`, `scope.ContactProjectIDs`) are treated as the
-  customer:** the customer's transitions, none of the three fields. Staff who are not a contact of that project keep the staff rules.
+  customer:** the customer's transitions, none of the three fields. Staff who are not a contact of that project keep the staff rules, and through the customer portal they are refused a close with a 403 (they close from the CSM portal).
 - **`resolutionCode`/`cause`/`closeNotes` are deliberately NOT in either
   group above.** `sn_case_service.go`'s own UpdateCase only allows them
   alongside a `state` transition, and only to `closed` or

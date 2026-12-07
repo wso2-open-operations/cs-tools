@@ -30854,7 +30854,7 @@ components:
         state is `closed` or `solution_proposed`. When a case of type `case` is moved to one of
         those states, an internal caller must send all three (`closeNotes` not blank) and an
         external caller must send none of them; otherwise the request is refused with 400 and
-        nothing is written. A request for the state the case is already in needs none of them. WSO2 staff acting through the customer portal as a registered contact of the case's project are treated as the customer: none of them is sent.
+        nothing is written. A request for the state the case is already in needs none of them. WSO2 staff acting through the customer portal as a registered contact of the case's project are treated as the customer: none of them is sent. Staff acting through the customer portal who are not a contact of the project are refused a close with 403.
         `type` transfers the case to another type and is supported by every data source, for
         internal callers only (403 otherwise). On the Postgres data sources the old type's
         extension row is replaced by one of the new type in one transaction, and under

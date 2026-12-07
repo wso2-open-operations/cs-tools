@@ -2258,15 +2258,22 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// against the internal table. A request that is changing state returns
 	// the scope error directly instead of guessing.
 	isInternalCaller := true
+	// staffNotContactViaPortal: WSO2 staff through the customer portal who are
+	// not a registered contact of this case's project. They close from the CSM
+	// portal, not here.
+	staffNotContactViaPortal := false
 	if scope, err := s.access.ResolveScope(ctx); err == nil {
 		isInternalCaller = scope.Unrestricted || scope.HasInternalAccess
 		// A WSO2 staff member who is a registered contact of the case's project
 		// and acts through the customer portal is that project's customer there:
 		// the customer's transitions and no resolution fields, as for any contact.
 		// Staff who are not a contact of the project keep the staff rules.
-		if isInternalCaller && scope.ViaCustomerPortal && before != nil &&
-			before.ProjectDetails != nil && slices.Contains(scope.ContactProjectIDs, before.ProjectDetails.ID) {
-			isInternalCaller = false
+		if isInternalCaller && scope.ViaCustomerPortal {
+			if before != nil && before.ProjectDetails != nil && slices.Contains(scope.ContactProjectIDs, before.ProjectDetails.ID) {
+				isInternalCaller = false
+			} else {
+				staffNotContactViaPortal = true
+			}
 		}
 	} else if req.State != nil {
 		return domain.UpdateCaseResponse{}, err
@@ -2359,6 +2366,11 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 				Code: "case_invalid_state_transition",
 			}
 		}
+	}
+
+	if staffNotContactViaPortal && req.State != nil && *req.State == domain.CaseStateClosed &&
+		(before == nil || before.State == nil || *before.State != domain.CaseStateClosed) {
+		return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "WSO2 staff close cases from the CSM portal unless they are a contact of the case's project"}
 	}
 
 	// Closing a "case" needs WSO2's resolution classification: internal callers
