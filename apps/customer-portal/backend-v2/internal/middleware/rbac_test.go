@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -877,7 +878,19 @@ func (f *fakeProjectSearcher) SearchProjects(ctx context.Context, req entity.Sea
 	if f.err != nil {
 		return entity.SearchProjectsResponse{}, f.err
 	}
-	return entity.SearchProjectsResponse{Projects: f.byQuery[req.SearchQuery]}, nil
+	all := f.byQuery[req.SearchQuery]
+	if req.Pagination.Limit > 0 {
+		start := req.Pagination.Offset
+		if start > len(all) {
+			start = len(all)
+		}
+		end := start + req.Pagination.Limit
+		if end > len(all) {
+			end = len(all)
+		}
+		return entity.SearchProjectsResponse{Projects: all[start:end]}, nil
+	}
+	return entity.SearchProjectsResponse{Projects: all}, nil
 }
 
 // TestReadOnlyInternalWriteProjects pins the per-project exception: a read-only
@@ -941,6 +954,22 @@ func TestReadOnlyInternalWriteProjects(t *testing.T) {
 		r, ctx := newResolver(entity.UserTypeInternal, []string{"KEYA"}, &fakeProjectSearcher{err: errors.New("boom")})
 		if blocked, err := r.IsInternalWriteBlocked(ctx); err == nil || blocked {
 			t.Errorf("blocked=%v err=%v, want an error", blocked, err)
+		}
+	})
+	t.Run("finds an exact key beyond the first page of matches", func(t *testing.T) {
+		many := make([]entity.ProjectView, 0, 60)
+		for i := 0; i < 55; i++ {
+			many = append(many, entity.ProjectView{ID: fmt.Sprintf("other-%d", i), Key: fmt.Sprintf("KEYA-%d", i)})
+		}
+		many = append(many, entity.ProjectView{ID: "p-late", Key: "KEYA"})
+		s := &fakeProjectSearcher{byQuery: map[string][]entity.ProjectView{"KEYA": many}}
+		r, ctx := newResolver(entity.UserTypeInternal, []string{"KEYA"}, s)
+		got, err := r.WritableProjects(ctx)
+		if err != nil || len(got) != 1 || got[0].ID != "p-late" {
+			t.Errorf("writable = %+v err=%v, want only p-late", got, err)
+		}
+		if s.calls < 2 {
+			t.Errorf("calls = %d, want the later page read too", s.calls)
 		}
 	})
 	t.Run("the answer is cached per user", func(t *testing.T) {

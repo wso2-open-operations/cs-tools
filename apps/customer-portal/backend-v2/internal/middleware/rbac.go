@@ -261,6 +261,13 @@ type CachedRoleResolver struct {
 	writable         map[string]writableEntry
 }
 
+// writableProjectPageSize and maxWritableProjectPages bound the project search
+// WritableProjects runs per configured key.
+const (
+	writableProjectPageSize = 50
+	maxWritableProjectPages = 20
+)
+
 // ProjectSearcher is the slice of the entity client WritableProjects needs.
 type ProjectSearcher interface {
 	SearchProjects(ctx context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error)
@@ -463,22 +470,29 @@ func (r *CachedRoleResolver) WritableProjects(ctx context.Context) ([]WritablePr
 	var out []WritableProject
 	seen := make(map[string]struct{})
 	for _, key := range r.writeProjectKeys {
-		resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
-			Pagination:  entity.Pagination{Limit: 50},
-			SearchQuery: key,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("rbac: failed to resolve the caller's writable projects: %w", err)
-		}
-		for _, p := range resp.Projects {
-			if p.Key != key {
-				continue
+		// The search is a substring match on name and key, so the exact key can
+		// sit beyond the first page; read every page (bounded) before judging.
+		for page := 0; page < maxWritableProjectPages; page++ {
+			resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
+				Pagination:  entity.Pagination{Limit: writableProjectPageSize, Offset: page * writableProjectPageSize},
+				SearchQuery: key,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("rbac: failed to resolve the caller's writable projects: %w", err)
 			}
-			if _, dup := seen[p.ID]; dup {
-				continue
+			for _, p := range resp.Projects {
+				if p.Key != key {
+					continue
+				}
+				if _, dup := seen[p.ID]; dup {
+					continue
+				}
+				seen[p.ID] = struct{}{}
+				out = append(out, WritableProject{ID: p.ID, Key: p.Key})
 			}
-			seen[p.ID] = struct{}{}
-			out = append(out, WritableProject{ID: p.ID, Key: p.Key})
+			if len(resp.Projects) < writableProjectPageSize {
+				break
+			}
 		}
 	}
 
