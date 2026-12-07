@@ -25,6 +25,39 @@ export function isInternalUserRoles(roles: readonly string[] | undefined): boole
 }
 
 /**
+ * A customer or partner persona: holds one of the roles ServiceNow or the platform gives a
+ * project contact. Mirrors the external roles the webapp's `normalizeCustomerRoles` maps to
+ * customer_user, customer_admin, partner_user and partner_admin.
+ */
+export function isExternalUserRoles(roles: readonly string[] | undefined): boolean {
+  const external = [
+    "customer_admin",
+    "sn_customerservice.customer_admin",
+    "customer_user",
+    "customer",
+    "sn_customerservice.customer",
+    "snc_external",
+    "external",
+    "partner_admin",
+    "sn_customerservice.partner_admin",
+    "partner_user",
+    "partner",
+    "sn_customerservice.partner",
+  ];
+  return (roles ?? []).some((role) => external.includes(role.trim()));
+}
+
+/**
+ * Whether the user may close a case from the customer portal. WSO2 staff close from the CSM portal,
+ * where the resolution details are collected, unless they are also a project contact (they then hold
+ * a customer or partner role and close as the customer). Mirrors the webapp, which blocks staff
+ * unless they are known to be external.
+ */
+export function canCloseFromCustomerPortal(roles: readonly string[] | undefined): boolean {
+  return !isInternalUserRoles(roles) || isExternalUserRoles(roles);
+}
+
+/**
  * The case menu entry that sends a case back to WSO2 ("Waiting On WSO2"), if the user gets one.
  * On a Solution Proposed case it is "Reject Solution" for everyone. On an Awaiting Info case it is
  * "Wait on WSO2", and only staff get it: handing a case back to WSO2 is a staff action, so

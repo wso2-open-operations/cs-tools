@@ -31,7 +31,7 @@ import { useLayout } from "@context/layout";
 import { cases } from "@src/services/cases";
 import { CASE_STATE_IDS } from "@src/config/constants";
 import { useMe } from "@context/me";
-import { getSendBackToWso2Action } from "@src/utils/caseActions";
+import { canCloseFromCustomerPortal, getSendBackToWso2Action } from "@src/utils/caseActions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { Comment } from "@components/features/detail";
@@ -91,7 +91,7 @@ export default function CaseDetailPage() {
     onError: () => notify.error("Failed to update case. Please try again."),
   });
 
-  const { isInternalUser } = useMe();
+  const { isInternalUser, roles } = useMe();
 
   const closedStateKey = CASE_STATE_IDS.CLOSED;
   const waitingOnWso2StateKey = CASE_STATE_IDS.WAITING_ON_WSO2;
@@ -114,6 +114,7 @@ export default function CaseDetailPage() {
   const menuOptions = data
     ? getCaseMenuOptions(data.statusId, {
         isInternalUser,
+        canClose: canCloseFromCustomerPortal(roles),
         stateKeys: {
           closed: closedStateKey,
           waitingOnWso2: waitingOnWso2StateKey,
@@ -180,7 +181,7 @@ export default function CaseDetailPage() {
     return () => {
       layout.setEndSlotOverride(undefined);
     };
-  }, [data, isInternalUser]);
+  }, [data, isInternalUser, roles]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -421,6 +422,7 @@ function getCaseMenuOptions(
   statusId: string | undefined,
   context: {
     isInternalUser: boolean;
+    canClose: boolean;
     stateKeys: Partial<{
       closed: number;
       waitingOnWso2: number;
@@ -434,7 +436,7 @@ function getCaseMenuOptions(
     onCreateRelated: () => void;
   }>,
 ): MenuOptionProps[] {
-  const { stateKeys, isInternalUser, ...actions } = context;
+  const { stateKeys, isInternalUser, canClose, ...actions } = context;
   const currentStatusId = statusId ? Number(statusId) : undefined;
   const isSolutionProposed = currentStatusId === stateKeys.solutionProposed;
   const isClosed = currentStatusId === stateKeys.closed;
@@ -447,8 +449,9 @@ function getCaseMenuOptions(
       color: "success",
       icon: <CheckIcon />,
       // Both close the case. WSO2 staff close from the CSM portal, where the
-      // resolution details the backend requires are collected.
-      hidden: !hasKnownStatus || isClosed || isInternalUser,
+      // resolution details the backend requires are collected, unless they are
+      // also a project contact and so hold a customer or partner role.
+      hidden: !hasKnownStatus || isClosed || !canClose,
       onClick: isSolutionProposed ? actions?.onAcceptSolution : actions?.onResolve,
     },
     {
