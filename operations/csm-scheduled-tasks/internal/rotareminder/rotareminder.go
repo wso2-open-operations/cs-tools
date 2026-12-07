@@ -64,6 +64,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/schedule"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/teamschedule"
 )
 
@@ -170,7 +171,8 @@ type Config struct {
 	// Now returns the current time; injected so tests are deterministic.
 	Now func() time.Time
 	// Anchor returns the scheduled firing time of the run being made (its
-	// ledger period key). The rota days are counted from it, not from Now: a
+	// ledger period key), used when the run's context carries no claimed
+	// period (schedule.PeriodFromContext). The rota days are counted from it, not from Now: a
 	// failed run is retried every tick until its next period, so a retry of
 	// Thursday's run on Friday must still announce Friday, and one of
 	// Friday's weekend notice on Saturday this weekend, not the next. Nil
@@ -196,7 +198,7 @@ func WeekdayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx co
 		if err != nil || !on {
 			return err
 		}
-		day := dayOf(cfg.anchor(), cfg.Zone)
+		day := dayOf(cfg.anchor(ctx), cfg.Zone)
 		return announce(ctx, rota, email, cfg, []time.Time{NextWorkingDay(day)})
 	}
 }
@@ -216,7 +218,7 @@ func MondayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx con
 		if err != nil || !on {
 			return err
 		}
-		day := dayOf(cfg.anchor(), cfg.Zone)
+		day := dayOf(cfg.anchor(ctx), cfg.Zone)
 		return announce(ctx, rota, email, cfg, []time.Time{ComingMonday(day)})
 	}
 }
@@ -231,8 +233,15 @@ func ComingMonday(today time.Time) time.Time {
 	return today.AddDate(0, 0, ahead)
 }
 
-// anchor is the moment the run's rota days are counted from (Config.Anchor).
-func (cfg Config) anchor() time.Time {
+// anchor is the moment the run's rota days are counted from: the period the
+// engine claimed for this run, when there is one, since re-deriving it from
+// the clock (Config.Anchor) after slow earlier tasks in the same tick can
+// already give the next period and announce the wrong days under this
+// claim. Outside the engine (run-now, a tryout) it is Config.Anchor, then Now.
+func (cfg Config) anchor(ctx context.Context) time.Time {
+	if p, ok := schedule.PeriodFromContext(ctx); ok {
+		return p
+	}
 	if cfg.Anchor != nil {
 		return cfg.Anchor()
 	}

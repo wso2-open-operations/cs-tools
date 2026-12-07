@@ -368,10 +368,14 @@ schedules assume `TZ=UTC` like every other here.
   (`[CRE] Weekend Rotation – …`; a test adds `[Test] ` in front).
 - **A retry announces what its scheduled run would have.** The engine retries a failed run every
   tick until the next period, which for `rota_weekend_notice` is days later. So the rota days are
-  counted from the run's period key (`Config.Anchor`, from `schedule.PeriodKey`), not the clock:
+  counted from the period the engine claimed (`schedule.PeriodFromContext`; `Config.Anchor`, from
+  `schedule.PeriodKey`, only outside the engine), not the clock:
   Thursday's run retried after midnight still announces Friday, not Monday, and Friday's weekend
   notice retried on Saturday announces this weekend, not the next. "Tomorrow" / "today" in the text
   are from the clock, as the reader sees them.
+- **A tryout of a rota task reaches only its `debug` list** (`rotaRedirect` in `main.go`): with
+  `TRYOUT_TASK` naming a rota task (or `holiday_availability_reminder`), that task's `RedirectTo` is
+  its `debug` list, so every reminder goes there, listing who it was meant for.
 - **A window that has started is not sent** (a late retry); it is logged. A weekend email
   retried on Saturday goes to the people on the windows still to come.
 - **The run fails only when no email went out.** The handler keeps no record of what it sent, so

@@ -1609,7 +1609,7 @@ func main() {
 				Family:         family,
 				Rotations:      rotations,
 				Copy:           copied,
-				RedirectTo:     splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
+				RedirectTo:     rotaRedirect(task, os.Getenv("TRYOUT_TASK"), debugFor(recipientOverrides, task), splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))),
 				ScheduleURL:    scheduleURL,
 				Invites:        invites,
 				OrganizerEmail: organizer,
@@ -1694,7 +1694,7 @@ func main() {
 			Schedule: holidayReminderSchedule,
 			Handler: holidayreminder.Run(teamScheduleClient, emailClient, holidayreminder.Config{
 				ScheduleURL:   scheduleURL,
-				RedirectTo:    splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
+				RedirectTo:    rotaRedirect(holidayReminderTaskName, os.Getenv("TRYOUT_TASK"), debugFor(recipientOverrides, holidayReminderTaskName), splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))),
 				EmailsEnabled: alertsEnabled,
 				Zone:          rotaZone,
 				Anchor:        periodStart(holidayReminderSchedule),
@@ -2353,6 +2353,18 @@ func debugFor(overrides map[string]subCronRecipients, taskName string) []string 
 		}
 	}
 	return out
+}
+
+// rotaRedirect is where a rota task's emails go instead of their real
+// recipients (rotareminder.Config.RedirectTo): the task's debug list when this
+// process is a tryout of that task, since the rota handlers get the raw email
+// client and a tryout must not reach the real rota; otherwise
+// ROTA_REMINDER_REDIRECT_TO (configured), which is empty in production.
+func rotaRedirect(task, tryout string, debug, configured []string) []string {
+	if strings.TrimSpace(tryout) == task {
+		return debug
+	}
+	return configured
 }
 
 // tasksWithDebugRecipients names every task whose SUB_CRON_RECIPIENTS entry

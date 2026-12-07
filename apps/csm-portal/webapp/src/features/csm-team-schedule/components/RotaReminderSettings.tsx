@@ -355,7 +355,7 @@ export default function RotaReminderSettings(): JSX.Element {
                   <p className="cp-help" id={id("weekday-help")}>
                     Morning and Evening rotations. Each person gets one email at 09:00 IST the day before (Sunday to
                     Thursday; on Sunday for Monday), with a calendar invitation unless invitations are turned off below.
-                    Monday&apos;s people also get an advance notice at 09:00 IST on the Friday before.
+                    Monday&apos;s people also get an advance notice on the Friday before, at 09:00 IST by default.
                   </p>
                 </div>
                 <div>

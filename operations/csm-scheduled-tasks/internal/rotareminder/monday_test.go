@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/schedule"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/teamschedule"
 )
 
@@ -148,5 +149,41 @@ func TestMondayReminder_NobodyRostered(t *testing.T) {
 	mail := &fakeEmail{}
 	if err := MondayReminder(&fakeRota{}, mail, config("2026-10-16 09:00", weekdayRotations))(context.Background()); err != nil || len(mail.sent) != 0 {
 		t.Fatalf("err %v, sent %+v; want nothing", err, mail.sent)
+	}
+}
+
+// Under the engine the day is counted from the period it claimed, not from
+// the clock-derived Anchor: a tick that claimed last Friday's period but ran
+// the handler after this Friday's 03:30 UTC must still announce last
+// Friday's Monday, or the next claim would send the next Monday twice.
+func TestMondayReminder_UsesTheClaimedPeriod(t *testing.T) {
+	rota := mondayRota()
+	mail := &fakeEmail{}
+	cfg := config("2026-10-16 09:05", weekdayRotations)
+	cfg.Anchor = func() time.Time { return at("2026-10-23 09:00") } // the clock's newer period
+	ctx := schedule.WithPeriod(context.Background(), at("2026-10-16 09:00"))
+	if err := MondayReminder(rota, mail, cfg)(ctx); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if rota.from != "2026-10-19" || len(mail.sent) != 2 {
+		t.Fatalf("read %s, sent %d; want Monday 2026-10-19 from the claimed period, two emails", rota.from, len(mail.sent))
+	}
+}
+
+// The same holds for the weekday reminder: a claimed Thursday announces
+// Friday even when the clock's period is already Friday's.
+func TestWeekdayReminder_UsesTheClaimedPeriod(t *testing.T) {
+	rota := &fakeRota{assignments: []teamschedule.Assignment{
+		assignment("Dee", "dee@example.com", "nova", "CRE_EVENING", "2026-10-16", "2026-10-16 18:00", "2026-10-16 21:00"),
+	}}
+	mail := &fakeEmail{}
+	cfg := config("2026-10-15 09:05", weekdayRotations)
+	cfg.Anchor = func() time.Time { return at("2026-10-16 09:00") }
+	ctx := schedule.WithPeriod(context.Background(), at("2026-10-15 09:00"))
+	if err := WeekdayReminder(rota, mail, cfg)(ctx); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if rota.from != "2026-10-16" || len(mail.sent) != 1 {
+		t.Fatalf("read %s, sent %d; want Friday 2026-10-16 from the claimed Thursday", rota.from, len(mail.sent))
 	}
 }

@@ -127,7 +127,7 @@ audience sees it:
 - `TRYOUT_TASK=<task name>` runs that one task's handler once, right now, and exits. The schedule
   is ignored, the ledger is not touched (the run is neither recorded nor retried), and the engine
   never ticks. It refuses to start unless that task has a `debug` list: a tryout is for checking,
-  and checking should not reach the real audience. The `debug` list covers the report tasks and `acp_closure` only: the rota handlers use the raw email client, so a rota tryout without `ROTA_REMINDER_REDIRECT_TO` can reach the real audience, and tasks that write elsewhere really write. The task names are the ones in the table above.
+  and checking should not reach the real audience. The `debug` list covers the report tasks, `acp_closure` and the rota tasks (a rota tryout sends every reminder to the `debug` list instead of the rota); tasks that write elsewhere really write. The task names are the ones in the table above.
 
 The intended routine in Choreo: add the task's `debug` list, set `TRYOUT_TASK`, run the scheduled
 task once by hand, confirm the mail in the debug inbox, then remove both. Leaving a `debug` list in
