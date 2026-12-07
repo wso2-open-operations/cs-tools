@@ -24650,7 +24650,14 @@ components:
         arrToday:
           type: string
           nullable: true
-          description: ServiceNow data source only.
+          description: >-
+            The account's current annual recurring revenue as a decimal string.
+            On Postgres it is Salesforce Account.ARR_TODAY__c ("Current ARR [On
+            Prem]") converted to USD by Salesforce, as last synced; it is returned
+            to internal callers on an internal portal only (null for a customer,
+            WSO2 staff reading through the customer portal, and machine clients)
+            and is null until synced. On the ServiceNow data source it is the
+            account record's own value and this API does not define its currency.
         technicalOwner:
           nullable: true
           allOf:

@@ -727,6 +727,9 @@ type AccountDetail struct {
 	City                   *string           `json:"city"`
 	DriveLocation          *string           `json:"driveLocation"`
 	SupportTier            *SNSupportTierRef `json:"supportTier"`
+	// ArrToday is the account's current ARR (Salesforce Account.ARR_TODAY__c,
+	// converted to USD) as a decimal string. On Postgres: set only for internal callers on
+	// an internal portal, null for everyone else and until synced.
 	ArrToday               *string           `json:"arrToday"`
 	TechnicalOwner         *PersonRef        `json:"technicalOwner"`
 	AccountManager         *PersonRef        `json:"accountManager"`
@@ -887,6 +890,9 @@ type SalesforceAccountUpsert struct {
 	AccountVertical             *string
 	LostReasonCategory          *string
 	DeactivationDate            *time.Time
+	// ArrToday is the account's current ARR in USD (Account.ARR_TODAY__c as
+	// converted by Salesforce, Sales Entity `arrTodayInUsd`); nil clears it.
+	ArrToday *float64
 }
 
 // Salesforce Project_Contact__c states, as stored in Salesforce State__c and
