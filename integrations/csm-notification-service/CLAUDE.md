@@ -225,10 +225,17 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls and posts a
   Chat card per round (who was reached, never someone with no number or whose call failed, or why
   nobody was, and how to stop the calls) and one when the calls
-  end, to the SME team's own space (the team's name as the audience: `team.chat_webhook_url`), all in one
-  thread per issue (`WithChat`, `notifications/googlechat_sme.go`; names only, no email or number). A card
-  that fails is logged (WARN `Chat card not posted`) and never stops or repeats a call; a team with no space
-  posts nothing. The case gets a work note when calls are scheduled and a summary when they end.
+  end, to the SME team's Chat room, all in one thread per issue (`WithRooms`, `notifications/googlechat_sme.go`;
+  names only, no email or number). The room is the one saved for the team's key on the portal's Alert
+  Settings SME tab (an SME room, `sme.teamChats`): once the paging config loads, `paging.SMETeamRooms` turns
+  every SME room whose space resolves into a client and audience, and `main.go` hands them to the pager's
+  `smegitissue.Rooms` (`WithRooms`, set late and swapped whole, since the consumers start first). **A team's
+  cards go only to its own room**: a team with no room, and a schedule stored before `teamKey`, post no card
+  (the calls still go out). There is no fallback to `team.chat_webhook_url`, `sme.chat` or Incident Monitor,
+  so one team's cards never mix with another's; a `sme.teamChats` file entry naming neither `webhookUrlEnv`
+  nor `audience` (which would resolve to Incident Monitor) is left out too. A room saved later applies from
+  the next start. A card that fails is logged (WARN `Chat card not posted`) and never stops or repeats a call
+  (`pager_chat_room_test.go`, `paging/sme_team_rooms_test.go`). The case gets a work note when calls are scheduled and a summary when they end.
 - **Issues with no case.** entity-service also sends the event for a P0 issue seen on GitHub in an SME
   team's repository, case or no case. With no case, `caseId`/`caseNumber` are empty (validation lets
   them be, and then does not match the entity id), the call names the issue number instead of a case,

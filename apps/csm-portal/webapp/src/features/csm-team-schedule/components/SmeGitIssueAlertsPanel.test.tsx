@@ -63,6 +63,14 @@ const apiPut = vi.fn();
 vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ get: apiGet, put: apiPut, del: vi.fn() }),
 }));
+// The Chat rooms table has its own tests; here only what the panel passes it.
+const chatRooms = vi.fn();
+vi.mock("./SmeGitIssueChatRooms", () => ({
+  default: (props: { teams: SmeGitIssueTeam[]; channel: string }) => {
+    chatRooms(props);
+    return null;
+  },
+}));
 vi.mock("../api/useSmeGitIssueAlerts", async () => {
   const { useState, useEffect } = await import("react");
   const actual = await vi.importActual<typeof import("../api/useSmeGitIssueAlerts")>("../api/useSmeGitIssueAlerts");
@@ -206,6 +214,13 @@ describe("the SME levels' call times", () => {
     expect(SME_LEVELS).toBe(3);
     expect(levelTimes({ initialWaitMinutes: 10, intervalMinutes: 10 })).toEqual([10, 20, 30]);
     expect(levelTimes({ initialWaitMinutes: 0, intervalMinutes: 5 })).toEqual([0, 5, 10]);
+  });
+});
+
+describe("SmeGitIssueAlertsPanel: each team's Chat room", () => {
+  it("shows the Chat rooms table with the teams and the saved channel", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    expect(chatRooms).toHaveBeenLastCalledWith({ teams: data!.teams, channel: data!.settings.channel });
   });
 });
 
@@ -407,7 +422,7 @@ describe("SmeGitIssueAlertsPanel layout", () => {
     const on = screen.getByRole("radio", { name: "On" });
     const first = within(region).getAllByRole("radio")[0];
     expect(first).toBe(on);
-    expect(screen.getByText("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space.")).toBeInTheDocument();
+    expect(screen.getByText("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat room (below).")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(screen.getByText("Off: new Git issues call nobody. Calls already running go on until they end.")).toBeInTheDocument();
   });
@@ -415,7 +430,7 @@ describe("SmeGitIssueAlertsPanel layout", () => {
   it("says nobody is called when the calls are on but set to Log only", () => {
     render(<SmeGitIssueAlertsPanel />);
     fireEvent.click(screen.getByRole("radio", { name: "Log only (calls nobody)" }));
-    expect(screen.queryByText("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space.")).not.toBeInTheDocument();
+    expect(screen.queryByText("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat room (below).")).not.toBeInTheDocument();
     expect(screen.getByText("On, Log only: nobody is called. Each round is only recorded on the case.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(screen.getByText("Off: new Git issues call nobody. Calls already running go on until they end.")).toBeInTheDocument();
@@ -426,7 +441,7 @@ describe("SmeGitIssueAlertsPanel layout", () => {
     const onOff = screen.getByRole("radiogroup", { name: "Calls for Git issues" });
     expect(within(onOff).getByRole("radio", { name: "On" })).toBeChecked();
     expect(within(onOff).getByRole("radio", { name: "Off" })).not.toBeChecked();
-    expect(onOff).toHaveAccessibleDescription("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space.");
+    expect(onOff).toHaveAccessibleDescription("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat room (below).");
     const channel = screen.getByRole("radiogroup", { name: "How people are told" });
     expect(within(channel).getByRole("radio", { name: "Call" })).toBeInTheDocument();
     const also = screen.getByRole("group", { name: "Also call for" });

@@ -29,6 +29,7 @@ import {
   type SmeGitIssueSettings,
 } from "../utils/smeGitIssueAlerts";
 import ScheduleSkeleton from "./ScheduleSkeleton";
+import SmeGitIssueChatRooms from "./SmeGitIssueChatRooms";
 
 /** The editable settings; the saved row's audit fields and the fixed `rounds` are not part of a draft. */
 type SettingsDraft = Pick<SmeGitIssueSettings, "enabled" | "channel" | "initialWaitMinutes" | "intervalMinutes" | "priorities">;
@@ -99,7 +100,8 @@ export function useSmeSettingsState(enabled = true): SmeSettingsState {
  * issue is opened in an SME team's repository, from a case or directly on
  * GitHub. Who is called comes from each team's SME roster (L1-L3, the Roster
  * tab) and its leads; the teams and their people are kept on the Rota Settings
- * tab. P0 always calls and P1-P3 only when switched on here; the three
+ * tab. Each team's Chat room for the "both" channel is saved here too.
+ * P0 always calls and P1-P3 only when switched on here; the three
  * levels and what stops the calls are fixed rules, not settings. The entity service decides who may change what.
  */
 export default function SmeGitIssueAlertsPanel({
@@ -133,11 +135,12 @@ export default function SmeGitIssueAlertsPanel({
         reloading={reloading}
         onReload={reload}
       />
+      <SmeGitIssueChatRooms teams={q.data.teams} channel={q.data.settings.channel} />
     </>
   );
 }
 
-// "both" places the calls and posts a card at each level in the team's Chat space (the team's own Chat space link).
+// "both" places the calls and posts a card at each level in the team's Chat room, saved below (SmeGitIssueChatRooms).
 const CHANNELS: { value: SmeGitIssueChannel; label: string }[] = [
   { value: "call", label: "Call" },
   { value: "both", label: "Call and Chat card" },
@@ -227,7 +230,7 @@ function SmeSettings({
               : draft.channel === "log"
                 ? "On, Log only: nobody is called. Each round is only recorded on the case."
                 : draft.channel === "both"
-                  ? "On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space."
+                  ? "On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat room (below)."
                   : "On: Git issues call the team's SME roster."}
           </div>
         </div>

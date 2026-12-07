@@ -17,7 +17,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { rotaGroupOf, rotaPickerMatters } from "./rotaGroups";
+import { isProductSmeRota, rotaGroupOf, rotaPickerMatters } from "./rotaGroups";
 
 describe("rotaGroupOf", () => {
   it("groups SME rotas by SMEG_ prefix and leaves other families ungrouped", () => {
@@ -25,6 +25,14 @@ describe("rotaGroupOf", () => {
     expect(rotaGroupOf("SME", "SMEG_INTEGRATION")).toBe("Product SMEs");
     expect(rotaGroupOf("SRE", "SRE_SAAS")).toBeUndefined();
     expect(rotaGroupOf("CRE", "CRE_X")).toBeUndefined();
+  });
+});
+
+describe("isProductSmeRota", () => {
+  it("is true only for a Product SME team's SMEG_ rota", () => {
+    expect(isProductSmeRota("SMEG_1A2B")).toBe(true);
+    expect(isProductSmeRota("SME_CLOUD")).toBe(false);
+    expect(isProductSmeRota(undefined)).toBe(false);
   });
 });
 

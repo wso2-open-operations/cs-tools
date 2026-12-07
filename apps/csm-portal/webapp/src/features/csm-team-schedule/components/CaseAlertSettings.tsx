@@ -67,6 +67,7 @@ import {
   type LadderKeyGroup,
 } from "../utils/caseAlertLadderKeys";
 import { sreGroupDestination, type GroupDestination } from "../utils/caseAlertGroupRouting";
+import { isProductSmeRota } from "../utils/rotaGroups";
 import { GroupChatSpaces, SpecialistChatSpaces } from "./CaseAlertChatSpaces";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
 import { CreTimingTable, LadderAdvanced, LadderValueGroup, LadderValueKeys } from "./CaseAlertLadderSettings";
@@ -181,7 +182,7 @@ interface Props {
   chain?: PagingChainCode;
   /** The Team Schedule's teams (the catalogue): where an SME room's team is
    *  picked from, since the route options hold CRE and SRE teams only. */
-  teams?: readonly Pick<ScheduleTeam, "key" | "name" | "family">[];
+  teams?: readonly Pick<ScheduleTeam, "key" | "name" | "family" | "rotaCode">[];
   /** Teams people are only moved onto (Migration, SaaS Night cover): they
    *  are never alerted as themselves, so they get no chat space or redirect. */
   moveTargetKeys?: readonly string[];
@@ -251,7 +252,9 @@ function SettingsPanel({
       ...(routeOptions?.teams ?? []).filter((t) => t.family !== "SME" && ladders.includes(t.family)),
       ...(ladders.includes("SME")
         ? teams
-            .filter((t) => t.family === "SME")
+            // Cloud SMEs only: a Product SME team is never escalated to from
+            // an incident, and its room is on the Alert Settings SME tab.
+            .filter((t) => t.family === "SME" && !isProductSmeRota(t.rotaCode))
             .map((t) => ({ key: t.key, name: t.name, family: "SME" as const }))
             .filter(alerted)
         : []),
@@ -265,6 +268,13 @@ function SettingsPanel({
   const byGroup = family === "SRE";
   const groupRooms = rooms.filter((r) => r.groupId);
   const smeTeams = roomOptions.teams.filter((t) => t.family === "SME");
+  // A Product SME team's room is set and counted on the Alert Settings SME tab.
+  const productSmeKeys = new Set(
+    teams.filter((t) => t.family === "SME" && isProductSmeRota(t.rotaCode)).map((t) => t.key.toLowerCase()),
+  );
+  const cloudSmeRooms = rooms.filter(
+    (r) => r.ladder === "SME" && !productSmeKeys.has((r.teamKey ?? "").toLowerCase()),
+  );
   const teamRooms = rooms.filter((r) => !r.groupId && (!byGroup || r.ladder !== "SME"));
   // Seeing a family's part and changing it go together: the server sends
   // nobody the rooms of a ladder they may not change.
@@ -418,8 +428,7 @@ function SettingsPanel({
             ? summaryOf(
                 "Where alerts go",
                 groupRooms.length > 0 && plural(groupRooms.length, "group space") + " saved here",
-                rooms.some((r) => r.ladder === "SME") &&
-                  plural(rooms.filter((r) => r.ladder === "SME").length, "SME space") + " saved here",
+                cloudSmeRooms.length > 0 && plural(cloudSmeRooms.length, "SME space") + " saved here",
               )
             : summaryOf(
                 "Where alerts go",

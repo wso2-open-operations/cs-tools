@@ -972,6 +972,9 @@ func main() {
 	// CUSTOMER_ENTITY_BASE_URL; otherwise the event is logged and acknowledged.
 	// The stop check reads entity-service. Wired before the consumers start,
 	// like mail paging.
+	// Each SME team's Chat room saved on the Alert Settings SME tab, filled
+	// below once the paging configuration (saved rooms included) is loaded.
+	smeGitIssueRooms := smegitissue.NewRooms()
 	if redisClient != nil && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
 		if flow, err := flows.LoadCaseGitIssues(); err != nil {
 			slog.Error("invalid flows/sme.flow.yaml; SME calls for case Git issues are off", "err", err)
@@ -992,11 +995,13 @@ func main() {
 				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is no longer read; the SME stop check reads entity-service")
 			}
 			checker := smegitissue.NewEntityIssueChecker(smeEntity)
-			// Channel "both" posts a Chat card per round to the SME team's own
-			// space (its team.chat_webhook_url, refreshed with the other team
-			// spaces); the case check stops the calls on a closed or solved case.
+			// Channel "both" posts a Chat card per round to the room the SME
+			// rota admin saved for the team on the Alert Settings SME tab; a
+			// team with no room gets no card (its calls still go out). The
+			// case check stops the calls on a closed or solved case.
 			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled).
-				WithChat(googleChatClient, linkResolver.CSMLink).
+				WithCaseLink(linkResolver.CSMLink).
+				WithRooms(smeGitIssueRooms).
 				WithCaseState(smeEntity)
 			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
 			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
@@ -1117,6 +1122,13 @@ func main() {
 			if mode := caseAlertSettingsMode(os.Getenv("PAGING_CONFIG_SOURCE")); mode != caseAlertSourceOff {
 				escalationCfg = applyCaseAlertSettings(ctx, mode, escalationCfg, caseAlertSettingsEntity(), os.Setenv, caseAlertStartFor(redisClient))
 			}
+			rooms := paging.SMETeamRooms(escalationCfg, googleChatClient, os.Getenv)
+			byKey := make(map[string]smegitissue.Room, len(rooms))
+			for key, r := range rooms {
+				byKey[key] = smegitissue.Room{Chat: r.Chat, Audience: r.Audience}
+			}
+			smeGitIssueRooms.Set(byKey)
+			slog.Info("SME calls for case Git issues: teams with a Chat room of their own", "teams", len(byKey))
 		}
 		creCfg, creRunning := escalationCfg.For(paging.LadderKeyCRE)
 		sreCfg, sreRunning := escalationCfg.For(paging.LadderKeySRE)

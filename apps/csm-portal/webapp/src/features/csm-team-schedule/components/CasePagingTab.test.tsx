@@ -321,18 +321,55 @@ describe("CasePagingTab", () => {
     render(
       <CasePagingTab
         onOpenRota={vi.fn()}
-        teams={[{ key: "asgardeo", name: "Asgardeo", family: "SME" }]}
+        teams={[
+          { key: "asgardeo", name: "Asgardeo", family: "SME", rotaCode: "SME_CLOUD" },
+          // A Product SME team (Git issues from CRE cases): never escalated to
+          // from an incident; its room is on the Alert Settings SME tab.
+          { key: "integration", name: "Integration", family: "SME", rotaCode: "SMEG_1A2B" },
+        ]}
         moveTargetKeys={["saas-night-cover"]}
       />,
     );
     const after = screen.getByRole("group", { name: "After escalation" });
     expect(within(after).getByText("Asgardeo")).toBeInTheDocument();
+    expect(within(after).queryByText("Integration")).not.toBeInTheDocument();
     expect(within(after).queryByText("SaaS Night cover")).not.toBeInTheDocument();
     // The SRE teams' own spaces and the redirects are in the full layout only:
     // the tab shows each ladder's switch, the important settings and where
     // alerts go.
     expect(screen.queryByRole("region", { name: "Advanced" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Add chat space" })).not.toBeInTheDocument();
+  });
+
+  it("counts only the Cloud SME spaces under Where alerts go, never a Product SME team's room", () => {
+    const smeRoom = (id: string, teamKey: string) => ({
+      id,
+      ladder: "SME" as const,
+      teamKey,
+      label: `${teamKey} SME`,
+      enabled: true,
+      teamless: false,
+      hasWebhook: true,
+      webhookHint: "…/spaces/AAA",
+      updatedBy: "admin@example.com",
+      updatedOn: "2026-12-07T08:00:00Z",
+    });
+    alertSettings.data = {
+      ...rights("SRE", "SME"),
+      // The Product SME team's room is set on the Alert Settings SME tab.
+      rooms: [smeRoom("r1", "asgardeo"), smeRoom("r2", "integration")],
+    };
+    window.localStorage.setItem(VIEW_KEY, "settings");
+    render(
+      <CasePagingTab
+        onOpenRota={vi.fn()}
+        teams={[
+          { key: "asgardeo", name: "Asgardeo", family: "SME", rotaCode: "SME_CLOUD" },
+          { key: "integration", name: "Integration", family: "SME", rotaCode: "SMEG_1A2B" },
+        ]}
+      />,
+    );
+    expect(screen.getByText(/· 1 SME space saved here/)).toBeInTheDocument();
   });
 
   it("keeps a family's changes while the other family is on screen", () => {
