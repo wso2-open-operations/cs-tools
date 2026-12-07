@@ -116,12 +116,8 @@ func TestProjectConsumptionGroup(t *testing.T) {
 		wantYes   string
 		wantNoSQL string
 	}{
-		{"licence, no window", domain.ProjectGroupByLicenseDownloaded, domain.SearchProjectsRequest{}, []any{"x"},
+		{"licence", domain.ProjectGroupByLicenseDownloaded, domain.SearchProjectsRequest{}, []any{"x"},
 			"p.consumption_tracking_file_generated_on IS NOT NULL", []any{"x"}, "License downloaded", "License not downloaded"},
-		{"licence in a window", domain.ProjectGroupByLicenseDownloaded,
-			domain.SearchProjectsRequest{LicenseDownloadedFrom: "2026-01-01", LicenseDownloadedTo: "2026-06-30"}, []any{"x"},
-			"p.consumption_tracking_file_generated_on IS NOT NULL AND " + licenseDay + " >= $2::date AND " + licenseDay + " <= $3::date",
-			[]any{"x", "2026-01-01", "2026-06-30"}, "License downloaded", "License not downloaded"},
 		{"usage, no window", domain.ProjectGroupByUsagePublished, domain.SearchProjectsRequest{}, nil,
 			usageExistsHead + ")", nil, "Usage published", "No usage published"},
 		{"usage in a window from one source", domain.ProjectGroupByUsagePublished,
@@ -151,33 +147,28 @@ func TestProjectConsumptionGroup(t *testing.T) {
 	}
 }
 
-// A consumption grouping takes its own dimension's filters out of the WHERE
-// clause, so "downloaded vs not" in a window shows both buckets; every other
-// filter and every other grouping is untouched.
+// The usage grouping takes its window and source out of the WHERE clause, so
+// "published vs not" in a window shows both groups; every other filter and every
+// other grouping is untouched.
 func TestProjectGroupingFilters(t *testing.T) {
 	all := domain.SearchProjectsRequest{
 		ClosureStatus:     "Open",
 		LicenseDownloaded: boolPtr(true), LicenseDownloadedFrom: "2026-01-01", LicenseDownloadedTo: "2026-06-30",
-		UsagePublished: boolPtr(true), UsagePublishedFrom: "2026-09-21", UsagePublishedTo: "2026-10-21", UsageSource: domain.UsageSourceAPICall,
+		UsagePublishedFrom: "2026-09-21", UsagePublishedTo: "2026-10-21", UsageSource: domain.UsageSourceAPICall,
 	}
-	got := projectGroupingFilters(domain.ProjectGroupByLicenseDownloaded, all)
-	if got.LicenseDownloaded != nil || got.LicenseDownloadedFrom != "" || got.LicenseDownloadedTo != "" {
-		t.Errorf("licence filters survived: %+v", got)
-	}
-	if got.ClosureStatus != "Open" || got.UsagePublished == nil || got.UsagePublishedFrom == "" || got.UsageSource == "" {
-		t.Errorf("another dimension's filters were cleared: %+v", got)
-	}
-	got = projectGroupingFilters(domain.ProjectGroupByUsagePublished, all)
-	if got.UsagePublished != nil || got.UsagePublishedFrom != "" || got.UsagePublishedTo != "" || got.UsageSource != "" {
-		t.Errorf("usage filters survived: %+v", got)
+	got := projectGroupingFilters(domain.ProjectGroupByUsagePublished, all)
+	if got.UsagePublishedFrom != "" || got.UsagePublishedTo != "" || got.UsageSource != "" {
+		t.Errorf("usage window and source survived: %+v", got)
 	}
 	if got.ClosureStatus != "Open" || got.LicenseDownloaded == nil || got.LicenseDownloadedFrom == "" {
-		t.Errorf("another dimension's filters were cleared: %+v", got)
+		t.Errorf("another filter was cleared: %+v", got)
 	}
-	if got := projectGroupingFilters(domain.ProjectGroupByRegion, all); !reflect.DeepEqual(got, all) {
-		t.Errorf("an ordinary grouping changed the filters: %+v", got)
+	for _, groupBy := range []string{domain.ProjectGroupByLicenseDownloaded, domain.ProjectGroupByRegion} {
+		if got := projectGroupingFilters(groupBy, all); !reflect.DeepEqual(got, all) {
+			t.Errorf("%s changed the filters: %+v", groupBy, got)
+		}
 	}
-	if all.LicenseDownloaded == nil || all.UsagePublished == nil {
+	if all.UsagePublishedFrom == "" {
 		t.Error("the caller's request was modified")
 	}
 }

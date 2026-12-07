@@ -452,13 +452,16 @@ values are case-sensitive exactly as written.
 | `licenseDownloaded` | `true`: the projects whose license (tracking) file has been downloaded; `false`: the ones that never downloaded it |
 | `licenseDownloadedFrom`, `licenseDownloadedTo` | the day the license file was downloaded, from / to (inclusive): one date (section 5). Never together with `"licenseDownloaded": false` (a project that never downloaded has no day) |
 | `usagePublished` | `true`: the projects that have published usage data; `false`: the ones that have none. Counted inside `usagePublishedFrom` / `usagePublishedTo` and of `usageSource` when those are set |
-| `usagePublishedFrom`, `usagePublishedTo` | the days the usage must have been published on, from / to (inclusive): one date (section 5). Either one alone reads as `usagePublished: true` |
+| `usagePublishedFrom`, `usagePublishedTo` | the **usage days**, from / to (inclusive): one date (section 5). It is the day the usage counts are for, not the day they were uploaded (a file uploaded today can hold usage for an earlier day). Either one alone reads as `usagePublished: true` |
 | `usageSource` | one of `"API_CALL"` (usage reported live by the product) or `"FILE_UPLOAD"` (an uploaded offline report); counts only usage supplied that way |
 
 Each From / To pair is optional on either side (a missing side is open-ended), and the date filters, the
 closure keys, `onboardingStatus`, `regions`, the onboarding owner keys and the license and usage keys combine in one widget (all must
-hold). A project with no value for a date never matches that date's filter. The license and usage keys are **yes / no on a project**, never amounts:
-"how much usage" or "how many transactions" is not expressible (the widgets count projects).
+hold). A project with no value for a date never matches that date's filter, except `usagePublished: false`, which a project with no usage in the window
+matches. The license and usage keys are **yes / no on a project**, never amounts:
+"how much usage" or "how many transactions" is not expressible (the widgets count projects). A widget grouped by `licenseDownloaded` sets none of
+`licenseDownloaded`, `licenseDownloadedFrom` or `licenseDownloadedTo`, and one grouped by `usagePublished` sets no `usagePublished` (its
+`usagePublishedFrom` / `usagePublishedTo` and `usageSource` stay): the grouping already splits the projects by it, so the filter would be refused.
 
 ```json
 { "resourceType": "account", "shape": "count", "query": { "abtTeam": "rigel", "healthStatus": "at_risk" } }
@@ -470,9 +473,9 @@ sort only by `endDate`, `goLivePlanDate`, `goLiveDate`, `onboardingExpiryDate` o
 flat too), e.g. one slice per risk or per onboarding status. A **project** `pie`/`bar` may instead group on the server with
 `groupBy` `{"field": ...}`: `onboardingOwner` (one bar per owner, "by onboarding owner", "per owner"), `onboardingStatus` or
 `region`, `maxGroups` at most 50; a project with no owner, status or region counts in "Others". Two more give exactly two
-groups, "yes" and "no": `licenseDownloaded` ("license downloaded vs not"; no `licenseDownloadedFrom` / `To` in that widget) and `usagePublished`
+groups, "yes" and "no": `licenseDownloaded` ("license downloaded vs not") and `usagePublished`
 ("published usage vs not", within the widget's own `usagePublishedFrom` / `usagePublishedTo` and `usageSource`); a `pie` or `bar`, never a count.
-The usage window and source decide which group a project is in; they do not leave the other group out. Accounts never take `groupBy`.
+The usage window and source decide which group a project is in; they do not leave the other group out. A group with no projects is not drawn. Accounts never take `groupBy`.
 
 ```json
 { "resourceType": "project", "shape": "bar", "gridWidth": 6,
@@ -482,7 +485,7 @@ The usage window and source decide which group a project is in; they do not leav
 
 ```json
 { "resourceType": "project", "shape": "count", "gridWidth": 3,
-  "query": { "usagePublished": true, "usagePublishedFrom": "__daysAgo:30__", "usagePublishedTo": "__today__" } }
+  "query": { "usagePublished": true, "usagePublishedFrom": "__daysAgo:29__", "usagePublishedTo": "__today__" } }
 ```
 
 ```json
@@ -492,7 +495,7 @@ The usage window and source decide which group a project is in; they do not leav
 
 ```json
 { "resourceType": "project", "shape": "pie", "gridWidth": 4,
-  "query": { "usagePublishedFrom": "__daysAgo:30__" },
+  "query": { "usagePublishedFrom": "__daysAgo:29__", "usagePublishedTo": "__today__" },
   "groupBy": { "field": "usagePublished" } }
 ```
 
@@ -893,8 +896,9 @@ Never set both `slices` and `groupBy`.
 | "onboarding expiring soon / this month" | `onboardingExpiryDateFrom` `__today__` and `onboardingExpiryDateTo` with the period's end token; a list sorted by `onboardingExpiryDate` `asc`; add `onboardingStatus ["In-Progress"]` when asked for projects still in onboarding |
 | "production readiness completed last month" | `productionReadinessCompletionDateFrom` / `productionReadinessCompletionDateTo` with `__startOfMonth:-1__` / `__endOfMonth:-1__`; "onboarding started in ..." likewise with `onboardingStartDateFrom` / `onboardingStartDateTo` |
 | "projects that downloaded the license", "license downloaded" / "not downloaded" | project `licenseDownloaded` `true` / `false`; "downloaded last month" adds `licenseDownloadedFrom` / `licenseDownloadedTo` with the month tokens (never with `false`); a pie / bar "license downloaded vs not" is `groupBy` `licenseDownloaded` |
-| "projects that published usage in the last 30 days", "projects reporting usage", "active usage" | project `usagePublishedFrom` `__daysAgo:30__` and `usagePublishedTo` `__today__` (with `usagePublished` `true`, or alone); "usage published vs not" on a pie / bar is `groupBy` `usagePublished` with that window |
-| "projects that stopped reporting", "no usage in the last 30 days", "usage not published" | `usagePublished` `false` with `usagePublishedFrom` `__daysAgo:30__`; with no window it means none ever |
+| "projects that published usage in the last 30 days", "projects reporting usage", "active usage" | project `usagePublishedFrom` `__daysAgo:29__` and `usagePublishedTo` `__today__` (30 days, both ends counted; with `usagePublished` `true`, or alone); "usage published vs not" on a pie / bar is `groupBy` `usagePublished` with that window |
+| "projects with no usage in the last 30 days", "usage not published" | `usagePublished` `false` with `usagePublishedFrom` `__daysAgo:29__` **and** `usagePublishedTo` `__today__` (a project with no usage matches; without the upper bound a usage row dated later would exclude it); with no window it means none ever. It includes projects that never reported |
+| "projects that stopped reporting", "went quiet", "used to report" | **not expressible exactly**: no widget can require earlier usage and none recently. The closest is the row above, which also includes projects that never reported, with a `note` saying so |
 | "downloaded the license but never published usage" | one widget with `licenseDownloaded` `true` and `usagePublished` `false` |
 | "usage sent by file upload / offline", "reported live / by API call" | `usageSource` `"FILE_UPLOAD"` / `"API_CALL"` with a usage window or `usagePublished` |
 | "how much usage", "transactions", "TPS", "user counts", "usage per project" | **not expressible** (the widgets count projects, not usage amounts): the closest is the projects that published usage, with a `note` saying so |

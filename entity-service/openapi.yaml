@@ -5451,6 +5451,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: >-
+            The caller is not internal and used a license download or usage
+            filter, or grouped by licenseDownloaded or usagePublished.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -5493,7 +5501,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: On the Postgres data source, the caller's x-user-id-token resolves to a real but insufficient user (inactive, unknown to this data source, or not a customer/internal person).
+          description: On the Postgres data source, the caller's x-user-id-token resolves to a real but insufficient user (inactive, unknown to this data source, or not a customer/internal person), or the caller is not internal and used a license download or usage filter (licenseDownloaded, licenseDownloadedFrom/To, usagePublished, usagePublishedFrom/To, usageSource).
           content:
             application/json:
               schema:
@@ -24845,12 +24853,16 @@ components:
             else email); onboardingStatus by the status label; region by the
             account region, ignoring case and surrounding spaces.
             licenseDownloaded and usagePublished each give two buckets, keys
-            "true" and "false". Each owns the filters of its own dimension:
-            licenseDownloaded counts "true" within licenseDownloadedFrom/To and
-            usagePublished within usagePublishedFrom/To and usageSource, and those
-            filters define the buckets instead of narrowing the projects counted,
-            so a window never hides the "false" bucket. Internal callers only
-            (403 otherwise).
+            "true" and "false"; only a group that has projects is returned, so
+            there are one or two, and maxGroups folds a smaller one into
+            othersCount as for any grouping. licenseDownloaded takes no
+            licenseDownloaded, licenseDownloadedFrom or licenseDownloadedTo filter
+            and usagePublished no usagePublished filter (400): the grouping already
+            splits the projects by it. A usagePublished grouping is defined by the
+            filters' usagePublishedFrom/To and usageSource, which define its groups
+            instead of narrowing the projects counted, so a window never hides the
+            "false" group; a group's own filter (usagePublished true or false plus
+            the same window) opens it. Internal callers only (403 otherwise).
         maxGroups:
           type: integer
           minimum: 0

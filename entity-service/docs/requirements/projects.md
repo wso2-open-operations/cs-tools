@@ -261,9 +261,11 @@ see 12.7 for who may read this.
 region, licence download or published usage, applying the same filters and the same visibility
 as the project search. The result shows the largest groups first (default 10, at most 50), and
 the rest and any project with no value are summed as "others". The licence download and usage
-groupings have exactly two groups, "true" and "false", and never an "others"; each owns the
-filters of its own dimension (its window and source define the groups and do not narrow the
-projects counted), so a window never hides the "false" group.
+groupings have up to two groups, "true" and "false" (only a group that has projects is returned,
+and `maxGroups` folds the smaller into "others" as for any grouping). A grouping shall refuse
+the filters it already splits the projects by (400): licence download takes no `licenseDownloaded`
+or download window, usage takes no `usagePublished`. The usage window and source define the usage
+groups and do not narrow the projects counted, so a window never hides the "false" group.
 
 **PRJ-101** The product consumption settings of a project (application, status, client keys
 and licence secrets) can be read and changed **only by internal callers**. The response
@@ -288,8 +290,10 @@ its licence file (`licenseDownloaded`, and `licenseDownloadedFrom`/`To` for the 
 whether it published usage (`usagePublished`, `usagePublishedFrom`/`To` for the UTC days and
 `usageSource` `API_CALL` or `FILE_UPLOAD`). A usage window or source alone shall read as "has
 usage there"; `usagePublished` false shall read as "none there". A project's usage is that of
-the nodes that report its key (`deployment_node.project_key`); the deployment and deployed
-product are not needed. `licenseDownloaded` false with a download window shall be refused (400),
+the nodes that report its key (`deployment_node.project_key`, matched exactly: a node reporting
+the key in another case, or a key no project has, is not counted, and its project reads as having
+published no usage); the deployment and deployed product are not needed. The usage days are the
+days the counts are for, not the days they were uploaded. `licenseDownloaded` false with a download window shall be refused (400),
 as no project without a download time can match.
 
 **PRJ-107** These filters and the two groupings shall be **internal callers only**: any other

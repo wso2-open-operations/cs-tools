@@ -1912,18 +1912,20 @@ const (
 	ProjectGroupByOnboardingOwner  = "onboardingOwner"
 	ProjectGroupByOnboardingStatus = "onboardingStatus"
 	ProjectGroupByRegion           = "region"
-	// ProjectGroupByLicenseDownloaded splits the projects into two buckets,
-	// keys "true" (licence downloaded, within the request's own
-	// LicenseDownloadedFrom/To when set) and "false" (not). Internal callers only.
+	// ProjectGroupByLicenseDownloaded splits the projects into up to two
+	// buckets, keys "true" (licence downloaded) and "false" (not); a bucket with
+	// no projects is absent. It takes no LicenseDownloaded or LicenseDownloadedFrom/To
+	// filter (400): the grouping already splits the projects by it, and a "not
+	// downloaded" group inside a download window would mean "never, or outside
+	// it", which no search reproduces. Internal callers only.
 	ProjectGroupByLicenseDownloaded = "licenseDownloaded"
-	// ProjectGroupByUsagePublished splits the projects into two buckets, keys
-	// "true" and "false", by whether they have published usage, within the
-	// request's own UsagePublishedFrom/To window and UsageSource. Internal
-	// callers only.
-	//
-	// Each of the two groupings owns the filters of its own dimension: they
-	// define its buckets and do not also narrow the projects counted, so a
-	// window never hides the "false" bucket. Every other filter still narrows.
+	// ProjectGroupByUsagePublished splits the projects into up to two buckets,
+	// keys "true" and "false", by whether they have published usage within the
+	// request's own UsagePublishedFrom/To window and UsageSource, which define
+	// the buckets instead of narrowing the projects counted (so a window never
+	// hides the "false" bucket; a bucket's own filter, UsagePublished true or
+	// false plus the same window, opens it). It takes no UsagePublished filter
+	// (400). Internal callers only.
 	ProjectGroupByUsagePublished = "usagePublished"
 )
 

@@ -32,8 +32,21 @@ const projectLicenseDownloadedDay = "(p.consumption_tracking_file_generated_on A
 // (project): a daily_usage_summary row for one of its nodes, inside
 // req.UsagePublishedFrom/To and of req.UsageSource when those are set. A node
 // belongs to a project by its reported project key; there is no foreign key,
-// so a node whose key matches no project never counts for any. It appends the
-// bound arguments after args and returns the next free placeholder index.
+// so a node whose key matches no project never counts for any.
+//
+// The match is exact, as every other read of nodes by project here is (the
+// instance listing, the secret-key lookup). The ingest trims the key but keeps
+// its case, so a node that reports a key in another case, or a key that is not
+// a project's, is not found, and its project reads as "No usage published" with
+// nothing marking it as a data problem. The unresolved-products report does not
+// cover it either (it lists nodes by product, not by project). The check is
+// whether nodes exist whose key matches no project:
+//
+//	SELECT DISTINCT project_key FROM deployment_node n
+//	WHERE NOT EXISTS (SELECT 1 FROM project p WHERE p.key = n.project_key)
+//
+// It appends the bound arguments after args and returns the next free
+// placeholder index.
 //
 // The EXISTS form never fans the project row out per usage row, so the count
 // and the page of a search stay one row per project.
@@ -110,26 +123,18 @@ func appendProjectConsumptionFilters(where string, args []any, argIdx int, req d
 // ProjectGroupByUsagePublished), with their bound arguments appended to args.
 // ok is false for any other grouping.
 //
-// A consumption grouping owns the filters of its own dimension: the groups are
-// "downloaded (in the window, when there is one)" and "not", never a set the
-// same window already narrowed to one side, so AggregateProjects takes those
-// filters out of the WHERE clause (projectGroupingFilters) and they only define
-// the buckets. The key is the text "true" or "false" and the label is the one
-// the webapp shows.
+// The groups are "yes" and "no", keys "true" and "false", and the label is the
+// one the webapp shows. The licence grouping takes no filter of its own
+// (the service refuses licenseDownloaded and a download window beside it). The
+// usage grouping is defined by the request's usage window and source, which
+// projectGroupingFilters takes out of the WHERE clause so they define the
+// groups instead of also narrowing the projects counted; a group's own filter
+// (usagePublished true or false plus the same window) reproduces it.
 func projectConsumptionGroup(groupBy string, req domain.SearchProjectsRequest, args []any, argIdx int) (key, label string, outArgs []any, ok bool) {
 	var cond, yes, no string
 	switch groupBy {
 	case domain.ProjectGroupByLicenseDownloaded:
 		cond = "p.consumption_tracking_file_generated_on IS NOT NULL"
-		if req.LicenseDownloadedFrom != "" {
-			cond += fmt.Sprintf(" AND %s >= $%d::date", projectLicenseDownloadedDay, argIdx)
-			args = append(args, req.LicenseDownloadedFrom)
-			argIdx++
-		}
-		if req.LicenseDownloadedTo != "" {
-			cond += fmt.Sprintf(" AND %s <= $%d::date", projectLicenseDownloadedDay, argIdx)
-			args = append(args, req.LicenseDownloadedTo)
-		}
 		yes, no = "License downloaded", "License not downloaded"
 	case domain.ProjectGroupByUsagePublished:
 		cond, args, _ = projectUsageExistsSQL(req, args, argIdx)
@@ -140,15 +145,12 @@ func projectConsumptionGroup(groupBy string, req domain.SearchProjectsRequest, a
 	return "((" + cond + "))::TEXT", "MIN(CASE WHEN " + cond + " THEN '" + yes + "' ELSE '" + no + "' END)", args, true
 }
 
-// projectGroupingFilters returns req with the filters a consumption grouping
-// owns (see projectConsumptionGroup) cleared, so they define its buckets
-// instead of also narrowing the projects counted. Any other grouping keeps all.
+// projectGroupingFilters returns req with the filters the usage grouping is
+// defined by (its window and source) cleared, so they define its groups instead
+// of also narrowing the projects counted. Any other grouping keeps all.
 func projectGroupingFilters(groupBy string, req domain.SearchProjectsRequest) domain.SearchProjectsRequest {
-	switch groupBy {
-	case domain.ProjectGroupByLicenseDownloaded:
-		req.LicenseDownloaded, req.LicenseDownloadedFrom, req.LicenseDownloadedTo = nil, "", ""
-	case domain.ProjectGroupByUsagePublished:
-		req.UsagePublished, req.UsagePublishedFrom, req.UsagePublishedTo, req.UsageSource = nil, "", "", ""
+	if groupBy == domain.ProjectGroupByUsagePublished {
+		req.UsagePublishedFrom, req.UsagePublishedTo, req.UsageSource = "", "", ""
 	}
 	return req
 }

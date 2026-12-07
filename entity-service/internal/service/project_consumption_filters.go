@@ -67,3 +67,26 @@ func rejectPostgresOnlyProjectConsumptionSearch(req domain.SearchProjectsRequest
 	}
 	return nil
 }
+
+// validateProjectConsumptionGrouping refuses a consumption grouping beside the
+// filters it already splits the projects by: a groupBy of licenseDownloaded
+// beside licenseDownloaded (or a download window), or of usagePublished beside
+// usagePublished. The count would drop the filter without saying so (a tile
+// meant as "downloaded projects, by license" would show both groups), and a
+// "not downloaded" group inside a download window means "never downloaded or
+// downloaded outside it", which no search can reproduce. The usage window and
+// source stay allowed: they define the usagePublished groups, and a group's
+// own filter ("usagePublished": false plus the same window) reproduces it.
+func validateProjectConsumptionGrouping(groupBy string, f domain.SearchProjectsRequest) error {
+	switch groupBy {
+	case domain.ProjectGroupByLicenseDownloaded:
+		if f.LicenseDownloaded != nil || f.LicenseDownloadedFrom != "" || f.LicenseDownloadedTo != "" {
+			return &apierror.ValidationError{Msg: "groupBy licenseDownloaded cannot be combined with licenseDownloaded, licenseDownloadedFrom or licenseDownloadedTo: the grouping already splits the projects by it"}
+		}
+	case domain.ProjectGroupByUsagePublished:
+		if f.UsagePublished != nil {
+			return &apierror.ValidationError{Msg: "groupBy usagePublished cannot be combined with usagePublished: the grouping already splits the projects by it (usagePublishedFrom/To and usageSource stay allowed)"}
+		}
+	}
+	return nil
+}

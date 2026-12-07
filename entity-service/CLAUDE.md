@@ -10552,14 +10552,21 @@ signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).
   portal's dashboards, `projects.md` PRJ-106/107). `POST /projects/search` and `/projects/aggregate`
   take `licenseDownloaded` (`project.consumption_tracking_file_generated_on` set or not),
   `licenseDownloadedFrom`/`To`, `usagePublished`, `usagePublishedFrom`/`To` and `usageSource`; the
-  aggregate also groups by `licenseDownloaded` and `usagePublished` (two buckets, keys `true` /
-  `false`; each grouping **owns the filters of its own dimension**, `projectGroupingFilters`: its window and
-  source define the buckets and are taken out of the WHERE clause, or a window would hide the `false` bucket
-  and leave one). Usage is an `EXISTS` over `daily_usage_summary` joined to `deployment_node` **by
+  aggregate also groups by `licenseDownloaded` and `usagePublished` (one or two buckets, keys `true` /
+  `false`, only those that have projects, and `maxGroups` folds the smaller into `othersCount`). A grouping
+  refuses the filters it already splits the projects by (400: `licenseDownloaded` takes no `licenseDownloaded`
+  or download window, `usagePublished` no `usagePublished`), because a dropped filter would draw both groups
+  for a tile meant to show one, and "not downloaded" inside a window (never, or outside it) is not
+  reproducible by a search. The usage grouping's window and source define its groups and are taken out of the
+  WHERE clause (`projectGroupingFilters`), or a window would hide the `false` bucket. Usage is an `EXISTS` over `daily_usage_summary` joined to `deployment_node` **by
   `project_key = project.key`**, never through `deployment` or `deployed_product` (a node that
   matches a project but no deployment still counts, which is most of them on staging); it is
   `daily_usage_summary`, not hourly, because only the daily table holds uploaded (`FILE_UPLOAD`)
-  days. All of it is days in UTC. Internal callers only (403 otherwise, checked in the service
+  days. All of it is days in UTC (the usage day, `summary_date`, not the upload day: a file uploaded today can
+  hold earlier days). The key match is exact: the ingest trims `project_key` but keeps its case, so a node
+  reporting a key in another case, or one that is not a project's, is not found and its project reads as "No
+  usage published" with nothing marking a data problem (the instance listing matches the same way;
+  `projectUsageExistsSQL` has the query that lists such nodes). Internal callers only (403 otherwise, checked in the service
   before the repository), and refused on the legacy data source. These filters never add a column
   to the project row, so nothing about a project's secrets or an uploader's email can leak through them.
 - **A retried report is stored once.** `hourly_usage_summary` has no unique key, and counters are

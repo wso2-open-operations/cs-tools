@@ -1024,7 +1024,7 @@ Separately, `CsmProjectsPage.tsx`'s `onboardingStatus` used to be seeded from th
 single-valued ones and turns the two flags back into booleans after the preview page's URL round trip (a flag that
 reads as neither true nor false is dropped), for the search and the aggregate alike. The four date keys are flat
 date keys (`FLAT_DATE_FILTER_KEYS`) resolved against the **UTC** date (`UTC_DATE_FILTER_KEYS`), since the usage rows
-and the download time are kept by UTC day: "last 30 days" is `__daysAgo:30__` to `__today__` in any local timezone.
+and the download time are kept by UTC day: "last 30 days" is `__daysAgo:29__` to `__today__` (both ends count, so 30 days) in any local timezone.
 The projects list has no control for them, so a tile that sets one (`false` counts as set) opens the preview page,
 which `buildHref` does through `hasFiltersBeyond`; do not add them to `PROJECT_LIST_FILTER_KEYS` without a control.
 A `licenseDownloaded` / `usagePublished` bucket opens `{licenseDownloaded|usagePublished: key === "true"}`, merged

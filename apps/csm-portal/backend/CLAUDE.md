@@ -1138,15 +1138,18 @@ dashboard it would quietly count nothing, so the model is taught to name the tea
 
 **Projects by licence download and usage.** A generated project widget may hold `licenseDownloaded` and
 `usagePublished` (JSON booleans), `licenseDownloadedFrom` / `To` and `usagePublishedFrom` / `To` (a date or a
-relative date, UTC days) and `usageSource` (`API_CALL` or `FILE_UPLOAD`), and may group on the server by
-`licenseDownloaded` or `usagePublished` (two groups, yes and no, on a pie or bar; the grouping's own window and
-source define the groups, they do not narrow the projects). They are forwarded as they
-are to `POST /projects/search` and `/projects/aggregate`, which answer them for internal callers only
-(entity-service's `CLAUDE.md` has the semantics: usage is matched by the node's project key, a window or source
-alone reads as "has usage there", `usagePublished` false as "none there"). `checkLicenseWindow`
-(`internal/dashboard/generated_resources.go`) refuses `"licenseDownloaded": false` beside a download window, in a
-widget's query or a slice's, at generation, because no project that never downloaded has a download day and
-entity-service answers 400; for the same reason a widget grouped by `licenseDownloaded` takes no download window. The widgets count **projects**, never usage amounts, so "how much usage" is not
+relative date, UTC days; "the last 30 days" is `__daysAgo:29__` to `__today__`, both ends count) and `usageSource`
+(`API_CALL` or `FILE_UPLOAD`), and may group on the server by `licenseDownloaded` or `usagePublished` (up to two
+groups, yes and no, on a pie or bar; a usage grouping's window and source define the groups, they do not narrow the
+projects). They are forwarded as they are to `POST /projects/search` and `/projects/aggregate`, which answer them
+for internal callers only (entity-service's `CLAUDE.md` has the semantics: usage is matched by the node's project
+key, a window or source alone reads as "has usage there", `usagePublished` false as "none there").
+`projectConsumptionConflict` (`internal/dashboard/generated_resources.go`) refuses, for generated widgets **and**
+file-loaded definitions (`validateWidgets`), what entity-service answers 400 or would count differently from what
+was asked: `"licenseDownloaded": false` beside a download window (the effective flag, a slice's winning over the
+widget's, as the webapp merges them), and a grouping beside the filters it already splits the projects by
+(`licenseDownloaded` takes no `licenseDownloaded` or download window, `usagePublished` no `usagePublished`; the
+usage window and source stay). The widgets count **projects**, never usage amounts, so "how much usage" is not
 expressible. Deploy entity-service (which must accept the fields) before this backend, and this backend before
 the catalogue that teaches them. `generated_project_consumption_test.go` pins the rules, and the catalogue's
 section 5c examples run through `ParseGenerated`.

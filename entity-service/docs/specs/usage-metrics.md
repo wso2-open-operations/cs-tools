@@ -183,4 +183,7 @@ did any node report usage under this project's key, in a window. That uses
 `deployment_node.project_key` and `daily_usage_summary` only, so a node that
 matches a project but no deployment, or a deployment with no product reference,
 still counts. The daily table is used because it is the only one that also holds
-uploaded days; the hourly table has no rows for them.
+uploaded days; the hourly table has no rows for them. The key match is exact (the ingest
+trims the key but keeps its case), so a node reporting a key in another case, or one that no
+project has, counts for no project and the project reads as having published no usage. The days
+are the usage days (`summary_date`), not the days the data was uploaded.

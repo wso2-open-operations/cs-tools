@@ -431,15 +431,6 @@ func checkGeneratedResourceWidget(i int, w WidgetTemplate, rules resourceRules) 
 		if rules.maxGroups > 0 && (w.GroupBy.MaxGroups < 0 || w.GroupBy.MaxGroups > rules.maxGroups) {
 			return fmt.Errorf("%w: %s.groupBy.maxGroups is %d; it must be between 1 and %d (or omitted for the default)", ErrGeneratedInvalid, at, w.GroupBy.MaxGroups, rules.maxGroups)
 		}
-		// "Not downloaded" has no download day, so the bucket's click-through (the
-		// widget's own window plus licenseDownloaded false) could never match.
-		if w.ResourceType == ResourceProject && w.GroupBy.Field == "licenseDownloaded" {
-			for _, k := range []string{"licenseDownloadedFrom", "licenseDownloadedTo"} {
-				if _, has := w.Query[k]; has {
-					return fmt.Errorf("%w: %s.groupBy: grouping by licenseDownloaded cannot take query.%s (a project that never downloaded has no download date)", ErrGeneratedInvalid, at, k)
-				}
-			}
-		}
 		if w.GroupBy.Field == "day" && rules.dayWindow != nil {
 			if err := checkDayWindow(at, w.Query, *rules.dayWindow); err != nil {
 				return err
@@ -492,8 +483,8 @@ func checkGeneratedResourceWidget(i int, w WidgetTemplate, rules resourceRules) 
 		return err
 	}
 	if w.ResourceType == ResourceProject {
-		if err := checkLicenseWindow(at+".query", w.Query, nil); err != nil {
-			return err
+		if why := projectConsumptionConflict(w.Query, nil, w.GroupBy); why != "" {
+			return fmt.Errorf("%w: %s.query: %s", ErrGeneratedInvalid, at, why)
 		}
 	}
 	for j, sl := range w.Slices {
@@ -508,8 +499,8 @@ func checkGeneratedResourceWidget(i int, w WidgetTemplate, rules resourceRules) 
 			return err
 		}
 		if w.ResourceType == ResourceProject {
-			if err := checkLicenseWindow(sat, w.Query, sl.Query); err != nil {
-				return err
+			if why := projectConsumptionConflict(w.Query, sl.Query, nil); why != "" {
+				return fmt.Errorf("%w: %s: %s", ErrGeneratedInvalid, sat, why)
 			}
 		}
 	}
@@ -541,22 +532,52 @@ func checkExclusive(at string, query, slice map[string]any, rules resourceRules)
 	return nil
 }
 
-// checkLicenseWindow refuses a project query (the widget's, with a slice's added
-// when slice is set) that asks for projects that never downloaded their licence
-// ("licenseDownloaded": false) within a download window: such a project has no
-// download day, so no project could match and entity-service answers 400.
-func checkLicenseWindow(at string, query, slice map[string]any) error {
-	if query["licenseDownloaded"] != false && slice["licenseDownloaded"] != false {
-		return nil
+// projectConsumptionConflict says why a project widget's licence download and
+// usage keys cannot run together, or "" when they can. query is the widget's own
+// query, slice a slice's query to add to it (nil for the widget itself; a slice's
+// key wins over the widget's, as the webapp merges them), groupBy the widget's
+// grouping (nil for a slice). Two rules, both for a combination entity-service
+// refuses with a 400 or would count differently from what was asked:
+//
+//   - A project that never downloaded has no download day, so
+//     "licenseDownloaded": false cannot sit beside licenseDownloadedFrom/To. The
+//     flag is the effective one, the slice's when it sets one.
+//   - A grouping by licenseDownloaded already splits the projects by it, so the
+//     widget's query takes no licenseDownloaded or download window, and a grouping
+//     by usagePublished takes no usagePublished (the usage window and source stay:
+//     they define its groups). Dropping such a filter silently would draw both
+//     groups for a tile meant to show one, and the "not downloaded" group inside a
+//     window ("never, or outside it") cannot be opened from a bucket click.
+func projectConsumptionConflict(query, slice map[string]any, groupBy *GroupByConfig) string {
+	effective := query["licenseDownloaded"]
+	if v, ok := slice["licenseDownloaded"]; ok {
+		effective = v
 	}
-	for _, k := range []string{"licenseDownloadedFrom", "licenseDownloadedTo"} {
-		_, inQuery := query[k]
-		_, inSlice := slice[k]
-		if inQuery || inSlice {
-			return fmt.Errorf("%w: %s: \"licenseDownloaded\": false cannot be combined with %q (a project that never downloaded has no download date; with a slice's, the widget's own query counts too)", ErrGeneratedInvalid, at, k)
+	if effective == false {
+		for _, k := range []string{"licenseDownloadedFrom", "licenseDownloadedTo"} {
+			_, inQuery := query[k]
+			_, inSlice := slice[k]
+			if inQuery || inSlice {
+				return fmt.Sprintf("\"licenseDownloaded\": false cannot be combined with %q (a project that never downloaded has no download date; a slice's value wins over the widget's)", k)
+			}
 		}
 	}
-	return nil
+	if groupBy == nil {
+		return ""
+	}
+	var own []string
+	switch groupBy.Field {
+	case "licenseDownloaded":
+		own = []string{"licenseDownloaded", "licenseDownloadedFrom", "licenseDownloadedTo"}
+	case "usagePublished":
+		own = []string{"usagePublished"}
+	}
+	for _, k := range own {
+		if _, has := query[k]; has {
+			return fmt.Sprintf("grouping by %s cannot take query.%s (the grouping already splits the projects by it, so the filter would be dropped from the count)", groupBy.Field, k)
+		}
+	}
+	return ""
 }
 
 // checkNeeds refuses a query (the widget's, with a slice's added when slice

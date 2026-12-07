@@ -3410,10 +3410,13 @@ paths:
                   type: string
                   enum: [onboardingOwner, onboardingStatus, region, licenseDownloaded, usagePublished]
                   description: >
-                    licenseDownloaded and usagePublished give two buckets, keys
-                    "true" and "false". Each owns the filters of its own
-                    dimension (the download or usage window and usageSource): they
-                    define the buckets and do not narrow the projects counted.
+                    licenseDownloaded and usagePublished give up to two buckets, keys
+                    "true" and "false" (only a bucket that has projects is returned).
+                    licenseDownloaded takes no licenseDownloaded or download window
+                    and usagePublished no usagePublished filter (400): the grouping
+                    already splits the projects by it. A usagePublished grouping's
+                    usagePublishedFrom/To and usageSource define its buckets and do
+                    not narrow the projects counted.
                 maxGroups:
                   type: integer
                   minimum: 0

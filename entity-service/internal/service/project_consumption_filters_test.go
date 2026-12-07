@@ -143,6 +143,48 @@ func TestAggregateProjects_ConsumptionGroupings(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a grouping beside its own dimension's filter is refused, so the count never drops one", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			groupBy string
+			filters domain.SearchProjectsRequest
+			want    string
+		}{
+			"licence flag":           {domain.ProjectGroupByLicenseDownloaded, domain.SearchProjectsRequest{LicenseDownloaded: ptrBool(true)}, "groupBy licenseDownloaded cannot be combined with licenseDownloaded"},
+			"licence flag false":     {domain.ProjectGroupByLicenseDownloaded, domain.SearchProjectsRequest{LicenseDownloaded: ptrBool(false)}, "groupBy licenseDownloaded cannot be combined"},
+			"licence download from":  {domain.ProjectGroupByLicenseDownloaded, domain.SearchProjectsRequest{LicenseDownloadedFrom: "2026-01-01"}, "groupBy licenseDownloaded cannot be combined"},
+			"licence download to":    {domain.ProjectGroupByLicenseDownloaded, domain.SearchProjectsRequest{LicenseDownloadedTo: "2026-06-30"}, "groupBy licenseDownloaded cannot be combined"},
+			"usage flag":             {domain.ProjectGroupByUsagePublished, domain.SearchProjectsRequest{UsagePublished: ptrBool(true)}, "groupBy usagePublished cannot be combined with usagePublished"},
+			"usage flag with window": {domain.ProjectGroupByUsagePublished, domain.SearchProjectsRequest{UsagePublished: ptrBool(false), UsagePublishedFrom: "2026-09-21"}, "groupBy usagePublished cannot be combined"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				repo := &fakeProjectAggregateRepo{}
+				_, err := NewProjectAggregateService(repo, alwaysUnrestrictedAccess{}).
+					AggregateProjects(t.Context(), domain.AggregateProjectsRequest{GroupBy: tc.groupBy, Filters: tc.filters})
+				var ve *apierror.ValidationError
+				if !errors.As(err, &ve) || !strings.Contains(ve.Msg, tc.want) || repo.called {
+					t.Fatalf("err = %v, called = %v, want 400 containing %q and no repository call", err, repo.called, tc.want)
+				}
+			})
+		}
+	})
+	t.Run("what still goes with a consumption grouping", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			groupBy string
+			filters domain.SearchProjectsRequest
+		}{
+			"usage window and source define the usage groups": {domain.ProjectGroupByUsagePublished, domain.SearchProjectsRequest{UsagePublishedFrom: "2026-09-21", UsagePublishedTo: "2026-10-21", UsageSource: domain.UsageSourceAPICall}},
+			"the other dimension narrows the usage groups":    {domain.ProjectGroupByUsagePublished, domain.SearchProjectsRequest{LicenseDownloaded: ptrBool(true)}},
+			"usage narrows the licence groups":                {domain.ProjectGroupByLicenseDownloaded, domain.SearchProjectsRequest{UsagePublished: ptrBool(true), UsagePublishedFrom: "2026-09-21"}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				repo := &fakeProjectAggregateRepo{}
+				if _, err := NewProjectAggregateService(repo, alwaysUnrestrictedAccess{}).
+					AggregateProjects(t.Context(), domain.AggregateProjectsRequest{GroupBy: tc.groupBy, Filters: tc.filters}); err != nil || !repo.called {
+					t.Fatalf("err = %v, called = %v, want it answered", err, repo.called)
+				}
+			})
+		}
+	})
 	t.Run("a consumption filter on an ordinary grouping is refused for anyone else", func(t *testing.T) {
 		repo := &fakeProjectAggregateRepo{}
 		_, err := NewProjectAggregateService(repo, restrictedAccess{}).AggregateProjects(t.Context(),

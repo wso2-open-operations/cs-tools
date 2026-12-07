@@ -49,7 +49,7 @@ const ASK_ABOUT: { title: string; detail: string }[] = [
   {
     title: "Customers and projects",
     detail:
-      "customers by lifecycle, health, risks and team; projects by onboarding status, onboarding owner, the owner's team and region, and grouped by owner, status or region",
+      "customers by lifecycle, health, risks and team; projects by onboarding status, onboarding owner, the owner's team and region, license download and published usage, and grouped by owner, status, region, license download or usage",
   },
   { title: "Customer satisfaction", detail: "ratings and CSAT" },
   { title: "MTTR", detail: "mean time to resolution by severity (S1-S4), over the last 1, 3, 6 or 12 months, by team" },

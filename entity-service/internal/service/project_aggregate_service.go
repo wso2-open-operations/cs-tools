@@ -85,6 +85,9 @@ func (s *projectAggregateService) AggregateProjects(ctx context.Context, req dom
 	if err := validateProjectSearchFilters(f); err != nil {
 		return domain.AggregateResponse{}, err
 	}
+	if err := validateProjectConsumptionGrouping(req.GroupBy, f); err != nil {
+		return domain.AggregateResponse{}, err
+	}
 	if f.ArrTodayGte != "" {
 		return domain.AggregateResponse{}, &apierror.ValidationError{Msg: errArrTodayGteUnsupported}
 	}
