@@ -164,7 +164,7 @@ const REQUEST_STATE_ROLE: Record<AnnouncementRequestState, SemanticRole> = {
 };
 
 const PENDING_ROWS_PER_PAGE = 10;
-const PENDING_COLUMN_COUNT = 6;
+const PENDING_COLUMN_COUNT = 8;
 
 /** Empty-table copy for the Requests tab, worded for however many states are selected. */
 function emptyRequestsMessage(states: AnnouncementRequestState[]): string {
@@ -620,7 +620,9 @@ export default function CsmAnnouncementsPage(): JSX.Element {
                     <TableCell sx={{ width: "36%" }}>Subject</TableCell>
                     <TableCell>Kind</TableCell>
                     <TableCell>State</TableCell>
-                    <TableCell>Created by</TableCell>
+                    <TableCell>Drafted by</TableCell>
+                    <TableCell>Approved by</TableCell>
+                    <TableCell>Published by</TableCell>
                     <TableCell>Created</TableCell>
                     <TableCell>Updated</TableCell>
                   </TableRow>
@@ -708,6 +710,8 @@ export default function CsmAnnouncementsPage(): JSX.Element {
                           />
                         </TableCell>
                         <TableCell>{r.createdByEmail || r.createdBy || "—"}</TableCell>
+                        <TableCell>{r.approvedByEmail || r.approvedBy || "—"}</TableCell>
+                        <TableCell>{r.publishedByEmail || r.publishedBy || "—"}</TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>{formatDate(r.createdAt)}</TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>{formatDate(r.updatedAt)}</TableCell>
                       </TableRow>

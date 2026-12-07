@@ -506,6 +506,45 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     expect(screen.getAllByText("Security")).toHaveLength(1);
   });
 
+  it("shows who drafted, approved and published each request, with a dash for a step not taken yet", () => {
+    mockResult({
+      data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false },
+    });
+    mockedUseSearchRequests.mockReturnValue({
+      data: {
+        requests: [
+          {
+            ...PENDING_REQUEST,
+            id: "req-pub",
+            state: "published",
+            approvedByEmail: "approver@example.com",
+            publishedByEmail: "publisher@example.com",
+          },
+          { ...PENDING_REQUEST, id: "req-draft", state: "draft" },
+        ],
+        total: 2,
+        limit: 10,
+        offset: 0,
+        hasMore: false,
+      },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
+    render(<CsmAnnouncementsPage />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+
+    expect(screen.getByRole("columnheader", { name: "Drafted by" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Approved by" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Published by" })).toBeInTheDocument();
+    expect(screen.getByText("approver@example.com")).toBeInTheDocument();
+    expect(screen.getByText("publisher@example.com")).toBeInTheDocument();
+    // The draft has neither an approver nor a publisher.
+    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(2);
+  });
+
   it("opens the request dialog with the clicked row's id", () => {
     mockResult({
       data: { rows: [BATCH_ROW], total: 1, limit: 20, offset: 0, hasMore: false },
