@@ -78,9 +78,9 @@ jobs:
                 test: f => f.startsWith(prefix),
               })),
               { label: 'Area/Backend',        test: f => /^apps\/[^/]+\/backend(-v2)?\//.test(f) },
-              { label: 'Area/Frontend',       test: f => /^apps\/[^/]+\/webapp\//.test(f) },
+              { label: 'Area/Frontend',       test: f => /^apps\/([^/]+\/webapp|git-internals-dashboard)\//.test(f) },
               { label: 'Platform/Microapp',   test: f => /^apps\/[^/]+\/microapp\//.test(f) },
-              { label: 'Platform/Web',        test: f => /^apps\/[^/]+\/webapp\//.test(f) },
+              { label: 'Platform/Web',        test: f => /^apps\/([^/]+\/webapp|git-internals-dashboard)\//.test(f) },
             ];
 
             const labelsToApply = [...new Set(
