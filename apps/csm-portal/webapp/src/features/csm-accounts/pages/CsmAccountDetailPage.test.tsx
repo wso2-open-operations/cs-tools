@@ -159,6 +159,11 @@ describe("CsmAccountDetailPage", () => {
     unmount();
 
     mockAccount({ data: { ...BASE_ACCOUNT, arrToday: null } });
+    const second = renderPage(<CsmAccountDetailPage />);
+    expect(screen.getByText("Account ARR").parentElement).toHaveTextContent("—");
+    second.unmount();
+
+    mockAccount({ data: { ...BASE_ACCOUNT, arrToday: "0.00" } });
     renderPage(<CsmAccountDetailPage />);
     expect(screen.getByText("Account ARR").parentElement).toHaveTextContent("—");
   });

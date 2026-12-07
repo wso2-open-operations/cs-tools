@@ -16,11 +16,11 @@
 
 /**
  * A USD amount for display, such as "USD 12,500.50", or "—" when it is not
- * known. Whole amounts show no decimals ("USD 5,000"), others two. A fixed
+ * known or zero (Salesforce stores 0 for "no amount"). Whole amounts show no decimals ("USD 5,000"), others two. A fixed
  * locale keeps the thousands separators the same for every viewer.
  */
 export function formatUsdAmount(value?: number | null): string {
-  if (value == null || !Number.isFinite(value)) return "—";
+  if (value == null || !Number.isFinite(value) || value === 0) return "—";
   const decimals = Number.isInteger(value) ? 0 : 2;
   const amount = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: decimals,

@@ -165,9 +165,9 @@ describe("ProjectOnboardingTab", () => {
       expect(screen.queryByText(/\d,\d{3}/)).not.toBeInTheDocument();
     });
 
-    it("keeps a real zero visible instead of a dash", () => {
+    it("shows a dash for a zero price", () => {
       show({ ...PROJECT, onboardingPackagePrice: 0 } as unknown as ProjectDetails);
-      expect(screen.getByText("USD 0")).toBeInTheDocument();
+      expect(screen.queryByText("USD 0")).not.toBeInTheDocument();
     });
 
     it.each(["Not-Applicable", undefined, null])(
