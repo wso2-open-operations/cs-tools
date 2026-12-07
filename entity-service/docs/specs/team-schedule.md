@@ -534,7 +534,13 @@ span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
   hours and no lieu leave.
 - **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
   the Day and Night windows are paged as they are at a weekend.
-- Switching does not change turns already set: regenerate the month.
+- Switching does not change turns already set: regenerate every month the span
+  touches.
+- **Everything that asks "is this window worked today" agrees**: the rota
+  import's overlap check (`worksOn`) and its leave cutting
+  (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
+  never cuts leave for a turn `ApplyRange` then skips. A move's rows are
+  removed from a day its window stops being worked.
 
 ## Who may read and change each family
 

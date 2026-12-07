@@ -40,6 +40,10 @@ failure class turns up during review that isn't on this list, add it here in the
       cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
       incident project-reference test).
 
+- [ ] A change to which days a Team Schedule window is worked (the special rotation) reaches every place that asks: `applyRangeTx`, the
+      import's overlap check (`worksOn`) and leave cut (`cutLeaveUnderAssignment`), move rows (`team_schedule_shift_works_on`), readiness
+      and the portal's grid; the import once cut leave from special days that `applyRangeTx` then skipped, so the leave was lost.
+
 ## API design and naming
 
 - [ ] New endpoint: name/shape checked against GitHub's REST API conventions

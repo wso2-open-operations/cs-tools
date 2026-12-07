@@ -11524,10 +11524,13 @@ paths:
       summary: Switch a rota's special rotation on or off.
       description: >
         While on, every day runs like a weekend: Day (SRE_WE_TZ1, 06:00-21:00)
-        and Night (SRE_TZ3) instead of TZ1, TZ2 and TZ3. A null endsOn keeps it
-        on until switched off; a null startsOn switches it off. Turns already
-        set are not changed; regenerate the month. Only SRE_SAAS. A lead of one
-        of its teams or an SRE rota admin, with a user token.
+        and Night (SRE_TZ3) instead of TZ1, TZ2 and TZ3. The body replaces the
+        stored span. A null or missing startsOn switches it off (an endsOn
+        without one is a 400); with a startsOn, a null or missing endsOn keeps
+        it on until switched off. Turns already set are not changed: regenerate
+        every month the span touches (a span from 2026-12-20 to 2027-01-05
+        needs December and January). Only SRE_SAAS. A lead of one of its teams
+        or an SRE rota admin, with a user token.
       operationId: setRotaSpecialRotation
       parameters:
         - name: code
@@ -11542,6 +11545,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 startsOn: { type: string, format: date, nullable: true, example: "2026-12-20" }
                 endsOn: { type: string, format: date, nullable: true, example: "2027-01-05" }

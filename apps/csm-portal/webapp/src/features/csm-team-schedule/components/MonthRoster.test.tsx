@@ -20,6 +20,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import MonthRoster from "./MonthRoster";
+import { SpecialDayContext } from "../utils/specialDayContext";
 import type { EngagementAllocation } from "../types";
 import {
   ANNUAL_LEAVE,
@@ -1770,5 +1771,60 @@ describe("MonthRoster: days left on a team the person is not on", () => {
       teamMembers: { bravo: [] },
     });
     expect(container.querySelectorAll("td.editable")).toHaveLength(0);
+  });
+});
+
+describe("MonthRoster: a special rotation day", () => {
+  const SPECIAL = "2026-09-21";
+  // As the catalogue has it: TZ1 and TZ2 on weekdays, one weekend Day window
+  // in TZ1, and the Night (TZ3) every day.
+  const shifts = shiftMap(TZ1, TZ2, { ...TZ3, family: "SRE", dayScope: "ANY" }, TZ1_WE);
+  function renderSpecial(assignments: ReturnType<typeof assignment>[]) {
+    const props = {
+      month: MONDAY,
+      monthCount: 1,
+      assignments,
+      absences: [],
+      shifts,
+      absenceKinds: [ANNUAL_LEAVE],
+      selectedIso: SPECIAL,
+      zoneChipsFrom: "2000-01-01",
+      ...scopeControls(),
+      family: "SRE" as const,
+    } as React.ComponentProps<typeof MonthRoster>;
+    return render(
+      <SpecialDayContext.Provider value={(iso) => iso === SPECIAL}>
+        <MonthRoster {...props} />
+      </SpecialDayContext.Provider>,
+    );
+  }
+  /** The zone headers under one day: walk the day row's colspans. */
+  function zonesUnder(container: HTMLElement, dayOfMonth: number): string[] {
+    const dayHeaders = [...container.querySelectorAll("thead th.day")];
+    const zoneRow = [...container.querySelectorAll("thead th.zc")];
+    let offset = 0;
+    for (let i = 0; i < dayHeaders.length; i++) {
+      const span = Number(dayHeaders[i].getAttribute("colspan") ?? 1);
+      if (i === dayOfMonth - 1) return zoneRow.slice(offset, offset + span).map((z) => z.textContent ?? "");
+      offset += span;
+    }
+    return [];
+  }
+
+  it("keeps a weekday zone's column while a turn is still in it, so it can be seen and cleared", () => {
+    const { container } = renderSpecial([
+      assignment({ name: "Apollo01", rotaDate: SPECIAL, shiftCode: TZ2.code, zoneCode: "TZ2", teamKey: "delta" }),
+    ]);
+    expect(zonesUnder(container, 21)).toEqual(["Day", "TZ2", "Night"]);
+    expect(container.querySelector('thead th.zc[title^="TZ2: a turn set before the special rotation"]')).not.toBeNull();
+    // An ordinary weekday keeps its three zones.
+    expect(zonesUnder(container, 22)).toEqual(["TZ1", "TZ2", "TZ3"]);
+  });
+
+  it("has only Day and Night when no weekday zone holds a turn", () => {
+    const { container } = renderSpecial([
+      assignment({ name: "Apollo01", rotaDate: SPECIAL, shiftCode: TZ1_WE.code, zoneCode: "TZ1", teamKey: "delta" }),
+    ]);
+    expect(zonesUnder(container, 21)).toEqual(["Day", "Night"]);
   });
 });

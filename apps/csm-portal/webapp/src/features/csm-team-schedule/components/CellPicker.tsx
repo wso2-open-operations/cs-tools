@@ -495,8 +495,14 @@ export default function CellPicker({
   }, [target.anchor]);
 
   /** What clearing means here. A weekend has no standing window to fall back
-   *  to, so clearing it genuinely empties the day. */
-  const backTo = onWeekend ? "" : (target.baseShiftCode ?? "");
+   *  to, so clearing it genuinely empties the day. Nor does a day the standing
+   *  window is not worked on: on a special rotation day a zoned weekday window
+   *  (SRE regular hours) is skipped by the server, so naming it would leave
+   *  the turn in place; a window with no zone (CRE regular hours) still
+   *  applies there and is kept. */
+  const baseShift = target.baseShiftCode ? shifts.find((s) => s.code === target.baseShiftCode) : undefined;
+  const backTo =
+    onWeekend || (baseShift && !allowedOn(baseShift, firstDay, specialFirstDay)) ? "" : (target.baseShiftCode ?? "");
 
   const when = new Date(`${target.rotaDate}T00:00:00`).toLocaleDateString("en-GB", {
     weekday: "short",

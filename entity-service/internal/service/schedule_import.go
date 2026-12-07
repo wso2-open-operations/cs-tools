@@ -369,7 +369,7 @@ func planRotaImport(cat domain.ScheduleCatalogue, rotaCode string, req domain.Im
 
 	// Entries that would replace one another are only looked for once every entry reads cleanly on its own.
 	if len(problems) == 0 {
-		problems = append(problems, assignmentOverlaps(plan.write.Assignments, shifts)...)
+		problems = append(problems, assignmentOverlaps(plan.write.Assignments, shifts, *rota)...)
 		problems = append(problems, absenceOverlaps(plan.write.Absences, kinds)...)
 	}
 	if len(problems) > 0 {
@@ -383,9 +383,10 @@ func planRotaImport(cat domain.ScheduleCatalogue, rotaCode string, req domain.Im
 	return plan, nil
 }
 
-// worksOn says whether a window is worked on a day, by its day scope.
-func worksOn(sh domain.ScheduleShift, d time.Time) bool {
-	weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday
+// worksOn says whether a window is worked on a day, by its day scope; a day
+// of the rota's special rotation counts as a weekend, as applyRangeTx reads it.
+func worksOn(sh domain.ScheduleShift, d time.Time, special bool) bool {
+	weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || special
 	switch sh.DayScope {
 	case "WEEKDAY":
 		return !weekend
@@ -408,7 +409,7 @@ func displaces(a, b domain.ScheduleShift) bool {
 }
 
 // assignmentOverlaps names every pair of entries where a later one would silently replace an earlier one for the same person and team, with the first day it happens.
-func assignmentOverlaps(entries []domain.ApplyScheduleRangeRequest, shifts map[string]domain.ScheduleShift) []string {
+func assignmentOverlaps(entries []domain.ApplyScheduleRangeRequest, shifts map[string]domain.ScheduleShift, rota domain.ScheduleRota) []string {
 	byDay := map[string][]int{}
 	for i, e := range entries {
 		f, t, err := parseImportSpan(e.From, e.To)
@@ -416,7 +417,7 @@ func assignmentOverlaps(entries []domain.ApplyScheduleRangeRequest, shifts map[s
 			continue
 		}
 		for d := f; !d.After(t); d = d.AddDate(0, 0, 1) {
-			if worksOn(shifts[e.ShiftCode], d) {
+			if worksOn(shifts[e.ShiftCode], d, rota.SpecialOn(d.Format(time.DateOnly))) {
 				key := e.UserID + "|" + strings.ToLower(e.TeamKey) + "|" + d.Format(time.DateOnly)
 				byDay[key] = append(byDay[key], i)
 			}

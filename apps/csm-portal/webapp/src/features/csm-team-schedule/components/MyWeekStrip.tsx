@@ -318,9 +318,19 @@ function PeekRows({
         zoneCols.push({ zoneCode: row.zoneCode, label: row.label, tiers });
       }
     }
+    // Only a turn whose window is worked on this kind of day fills the grid:
+    // a weekday turn kept on a special rotation day (set before it was
+    // switched on) sits in TZ1's zone too, and would otherwise be counted as
+    // the Day crew. It gets its own card below instead.
+    const day = new Date(`${iso}T00:00:00`).getDay();
+    const crewDay = day === 0 || day === 6 || specialDay(iso);
+    const workedToday = (code: string): boolean => {
+      const scope = shifts.get(code)?.dayScope;
+      return scope === "ANY" || scope === undefined || (scope === "WEEKEND") === crewDay;
+    };
     const others: ScheduleAssignment[] = [];
     for (const r of rows) {
-      const turn = escalationTurnOf(r, shifts);
+      const turn = workedToday(r.shiftCode) ? escalationTurnOf(r, shifts) : undefined;
       const g = turn ? byTurn.get(`esc:${turn.zoneCode}|${turn.tier}`) : undefined;
       if (g) g.list.push(r);
       else others.push(r);
