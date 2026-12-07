@@ -17,6 +17,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -127,5 +128,77 @@ func TestACPConfig(t *testing.T) {
 				t.Errorf("warnings = %q, want one containing %q", joined, tc.wantWarning)
 			}
 		})
+	}
+}
+
+// ACP_EXCLUDED_PROJECT_TYPES: unset keeps the default list (nil), set but
+// empty excludes no type, a list is normalised, and an unknown value stops
+// startup by naming it.
+func TestACPConfigExcludedProjectTypes(t *testing.T) {
+	base := func() acpSettings {
+		return acpSettings{DryRun: true, AlertsEnabled: true}
+	}
+	for _, tc := range []struct {
+		name    string
+		set     bool
+		value   string
+		wantNil bool
+		want    []string
+		wantErr string
+	}{
+		{name: "unset is the default list", wantNil: true},
+		{name: "set but empty excludes none", set: true, value: ""},
+		{name: "only separators excludes none", set: true, value: " , ,"},
+		{name: "a list is normalised", set: true, value: " Evaluation_Subscription ,, internal", want: []string{"evaluation_subscription", "internal"}},
+		{name: "unknown value is refused", set: true, value: "internal,not_a_type", wantErr: "not_a_type"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := base()
+			s.ExcludedProjectTypes, s.ExcludedProjectTypesSet = tc.value, tc.set
+			cfg, _, err := acpConfig(s)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "ACP_EXCLUDED_PROJECT_TYPES") {
+					t.Fatalf("err = %v, want one naming ACP_EXCLUDED_PROJECT_TYPES and %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if tc.wantNil != (cfg.ExcludedProjectTypes == nil) {
+				t.Fatalf("ExcludedProjectTypes = %v, nil want %v", cfg.ExcludedProjectTypes, tc.wantNil)
+			}
+			if len(cfg.ExcludedProjectTypes) != len(tc.want) {
+				t.Errorf("got %v, want %v", cfg.ExcludedProjectTypes, tc.want)
+			}
+			for _, w := range tc.want {
+				if !cfg.ExcludedProjectTypes[w] {
+					t.Errorf("%q missing from %v", w, cfg.ExcludedProjectTypes)
+				}
+			}
+		})
+	}
+}
+
+// readACPSettings must tell an unset variable from an empty one.
+func TestReadACPSettingsExcludedProjectTypesPresence(t *testing.T) {
+	// Start from a known-absent state whatever the test process inherited,
+	// and restore exactly what it had.
+	const key = "ACP_EXCLUDED_PROJECT_TYPES"
+	orig, wasSet := os.LookupEnv(key)
+	t.Cleanup(func() {
+		if wasSet {
+			os.Setenv(key, orig)
+		} else {
+			os.Unsetenv(key)
+		}
+	})
+	os.Unsetenv(key)
+	if s := readACPSettings(true, "", nil); s.ExcludedProjectTypesSet {
+		t.Error("unset variable reported as set")
+	}
+	t.Setenv("ACP_EXCLUDED_PROJECT_TYPES", "")
+	if s := readACPSettings(true, "", nil); !s.ExcludedProjectTypesSet || s.ExcludedProjectTypes != "" {
+		t.Errorf("empty variable: set=%v value=%q, want true and empty", s.ExcludedProjectTypesSet, s.ExcludedProjectTypes)
 	}
 }

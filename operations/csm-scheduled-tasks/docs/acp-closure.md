@@ -188,6 +188,7 @@ Consequences of the order:
 | `ACP_EMAIL_SEND_ENABLED` | false | Notices are only logged |
 | `ACP_TEST_PROJECT_ID` | unset | Scope the run to one project |
 | `ACP_EXCLUDED_PROJECT_IDS` | empty | Skip listed projects entirely. For verified business exclusions only, not for data bugs |
+| `ACP_EXCLUDED_PROJECT_TYPES` | unset = `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support`, `internal` | Project types skipped. Set but empty skips no type; an unknown value stops startup |
 
 Startup refuses combinations that would harm customers:
 
