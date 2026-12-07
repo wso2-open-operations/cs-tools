@@ -17,6 +17,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -181,6 +182,18 @@ func TestACPConfigExcludedProjectTypes(t *testing.T) {
 
 // readACPSettings must tell an unset variable from an empty one.
 func TestReadACPSettingsExcludedProjectTypesPresence(t *testing.T) {
+	// Start from a known-absent state whatever the test process inherited,
+	// and restore exactly what it had.
+	const key = "ACP_EXCLUDED_PROJECT_TYPES"
+	orig, wasSet := os.LookupEnv(key)
+	t.Cleanup(func() {
+		if wasSet {
+			os.Setenv(key, orig)
+		} else {
+			os.Unsetenv(key)
+		}
+	})
+	os.Unsetenv(key)
 	if s := readACPSettings(true, "", nil); s.ExcludedProjectTypesSet {
 		t.Error("unset variable reported as set")
 	}
