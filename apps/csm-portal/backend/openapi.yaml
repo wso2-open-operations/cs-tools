@@ -26993,6 +26993,12 @@ components:
         content:
           type: string
           description: Comment text
+        asSystem:
+          type: boolean
+          description: >-
+            Show the comment as written by "system". Only the announcement-update
+            fan-out sends it; entity-service honours it only for an announcement and
+            ignores it on any other case.
 
     RequestCaseUpdatePayload:
       type: object

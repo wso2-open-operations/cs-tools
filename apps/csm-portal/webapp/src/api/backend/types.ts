@@ -1395,6 +1395,12 @@ export interface BeCaseCommentCreatePayload {
   type: BeCreatableCommentType;
   /** Rich-text HTML body. */
   content: string;
+  /**
+   * Author the comment as "system" instead of the signed-in user. Only the
+   * announcement-update fan-out sets it; the backend honours it only on an
+   * announcement and ignores it anywhere else.
+   */
+  asSystem?: boolean;
 }
 
 export interface BeCaseCommentSearchPayload {

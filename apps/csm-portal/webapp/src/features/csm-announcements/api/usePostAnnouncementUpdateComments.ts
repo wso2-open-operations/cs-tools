@@ -86,7 +86,7 @@ export function usePostAnnouncementUpdateComments(): UsePostAnnouncementUpdateCo
     const results = await settleWithConcurrencyLimit(
       pending,
       ANNOUNCEMENT_CASE_CREATE_CONCURRENCY_LIMIT,
-      (caseId) => postComment.mutateAsync({ caseId, bodyHtml: contentHtml, authorName }),
+      (caseId) => postComment.mutateAsync({ caseId, bodyHtml: contentHtml, authorName, asSystem: true }),
       (completed, total) => setProgress({ completed, total }),
     );
 
