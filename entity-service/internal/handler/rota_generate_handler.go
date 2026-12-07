@@ -62,3 +62,18 @@ func (h *RotaGenerateHandler) GetRotaNightCrew(w http.ResponseWriter, r *http.Re
 	}
 	writeScheduleJSON(w, http.StatusOK, res)
 }
+
+// SetRotaSpecialRotation handles PUT /team-schedule/rotas/{code}/special-rotation.
+func (h *RotaGenerateHandler) SetRotaSpecialRotation(w http.ResponseWriter, r *http.Request) {
+	var req domain.SetRotaSpecialRotationRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	req.RotaCode = r.PathValue("code")
+	res, err := h.svc.SetSpecialRotation(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeScheduleJSON(w, http.StatusOK, res)
+}

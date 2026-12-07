@@ -129,6 +129,9 @@ type saasRotaInput struct {
 	NightTeam map[string]map[string]string
 	// Windows is shift code -> [start, end) minute of the day, from the catalogue.
 	Windows map[string][2]int
+	// Special is ISO date -> true for a day of the special rotation: a weekday
+	// then runs like a weekend, a Day crew (SRE_WE_TZ1) and the Night (SRE_TZ3).
+	Special map[string]bool
 }
 
 // saasPlannedTurn is one turn the month should hold.
@@ -308,6 +311,8 @@ func (g *saasGenerator) run() {
 		wi := saasWeek(d)
 		if dow := saasDow(d); dow >= 5 {
 			g.weekend(d, emit)
+		} else if g.in.Special[saasISO(d)] {
+			g.specialDay(d, wi, dow, emit)
 		} else {
 			g.weekday(d, wi, dow, emit)
 		}
@@ -390,6 +395,66 @@ func (g *saasGenerator) weekday(d time.Time, wi, dow int, emit bool) {
 		}
 	}
 
+	g.nights(d, wi, dow, dayTaken, zoneOf, emit)
+	if !emit {
+		return
+	}
+	for _, team := range g.teams {
+		wp := g.planForWeek(team, wi)
+		g.l3(team, []saasL3Zone{
+			{saasShiftTZ1, "TZ1", wp.pools["TZ1"]},
+			{saasShiftTZ2, "TZ2", wp.pools["TZ2"]},
+		}, g.nightPool(wi), wi+dow, iso, dayTaken, zoneOf)
+	}
+	g.regularHours(wi, iso, zoneOf)
+}
+
+// specialDay is a weekday of the special rotation, run like a weekend: each
+// team's Day on-call and escalation on SRE_WE_TZ1, the shared Night on TZ3 and
+// the L3s. No TZ1/TZ2 turns, no regular hours and no lieu.
+func (g *saasGenerator) specialDay(d time.Time, wi, dow int, emit bool) {
+	iso := saasISO(d)
+	dayTaken := map[string]bool{}
+	zoneOf := map[string]string{}
+	for _, team := range g.teams {
+		var avail, leads []string
+		for _, p := range g.dayPool(team, wi) {
+			if g.offFor(p, iso, "TZ1+2") {
+				continue
+			}
+			if g.byID[p].IsLead {
+				leads = append(leads, p)
+			} else {
+				avail = append(avail, p)
+			}
+		}
+		seq := append(saasRotate(avail, wi+dow), saasRotate(leads, wi+dow)...)
+		oncall, esc := saasAt(seq, 0), saasAt(seq, 1)
+		for _, p := range []string{oncall, esc} {
+			if p != "" {
+				dayTaken[p] = true
+				zoneOf[p] = "TZ1+2"
+			}
+		}
+		if emit {
+			g.turn(oncall, team, saasShiftWeekend, saasTierL1, iso, fmt.Sprintf("%s Day on-call", team))
+			g.turn(esc, team, saasShiftWeekend, saasTierL2, iso, fmt.Sprintf("%s Day escalation", team))
+		}
+	}
+	g.nights(d, wi, dow, dayTaken, zoneOf, emit)
+	if !emit {
+		return
+	}
+	for _, team := range g.teams {
+		g.l3(team, []saasL3Zone{
+			{saasShiftWeekend, "TZ1+2", g.dayPool(team, wi)},
+		}, g.nightPool(wi), wi+dow, iso, dayTaken, zoneOf)
+	}
+}
+
+// nights is a weekday's TZ3 L1, L2 and L3, one crew for every team.
+func (g *saasGenerator) nights(d time.Time, wi, dow int, dayTaken map[string]bool, zoneOf map[string]string, emit bool) {
+	iso := saasISO(d)
 	// TZ3, one crew for every team: the night people go round L1, L2 and L3
 	// one step a night, so each of them takes every tier in turn.
 	crew := len(g.crew) > 0
@@ -421,17 +486,6 @@ func (g *saasGenerator) weekday(d time.Time, wi, dow int, emit bool) {
 			g.turn(p, "", saasShiftTZ3, tier, iso, g.nightSlot("TZ3 "+tier))
 		}
 	}
-	if !emit {
-		return
-	}
-	for _, team := range g.teams {
-		wp := g.planForWeek(team, wi)
-		g.l3(team, []saasL3Zone{
-			{saasShiftTZ1, "TZ1", wp.pools["TZ1"]},
-			{saasShiftTZ2, "TZ2", wp.pools["TZ2"]},
-		}, g.nightPool(wi), wi+dow, iso, dayTaken, zoneOf)
-	}
-	g.regularHours(wi, iso, zoneOf)
 }
 
 // regularHours is the SUP of everyone not away on a weekday: the regular

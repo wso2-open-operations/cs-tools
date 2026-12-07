@@ -572,3 +572,57 @@ func TestImportRota_AsksTheWriterRuleOncePerTeamAndPerson(t *testing.T) {
 		t.Errorf("52 entries asked LeadsTeam %d and UserInTeam %d times, want once per team and once per person (2 and 2)", repo.leadsTeam, repo.inTeam)
 	}
 }
+
+// On a special rotation day a weekend window is worked, so two weekend
+// turns for one person in one zone replace one another and are refused; a
+// weekday window is not worked, so it overlaps nothing.
+func TestImportRota_SpecialRotationDaysCountAsWeekend(t *testing.T) {
+	special := func(repo *fakeScheduleRepo) ScheduleService {
+		svc := newImportService(repo)
+		start, end := "2026-11-02", "2026-11-03"
+		repo.catalogue.Rotas[0].SpecialStartsOn, repo.catalogue.Rotas[0].SpecialEndsOn = &start, &end
+		return svc
+	}
+	refusal := func(assignments []domain.ImportRotaAssignment) string {
+		repo := &fakeScheduleRepo{}
+		_, err := special(repo).ImportRota(leadCtx("lead@example.com"), "SRE_SAAS", importOverlapFile(assignments, nil), false)
+		if err == nil {
+			return ""
+		}
+		return err.Error()
+	}
+
+	weekendPair := []domain.ImportRotaAssignment{
+		{Email: "user1@example.com", TeamKey: "apollo", ShiftCode: "SRE_WE_TZ1", Tier: importStr("L1"), From: "2026-11-02", To: "2026-11-02"},
+		{Email: "user1@example.com", TeamKey: "apollo", ShiftCode: "SRE_WE_TZ1", Tier: importStr("L2"), From: "2026-11-02", To: "2026-11-02"},
+	}
+	if msg := refusal(weekendPair); !strings.Contains(msg, "assignments[1] overlaps assignments[0]: the same person on SRE_WE_TZ1 and SRE_WE_TZ1 on 2026-11-02") {
+		t.Fatalf("two weekend turns on a special Monday: got %q", msg)
+	}
+
+	weekdayPair := []domain.ImportRotaAssignment{
+		{Email: "user1@example.com", TeamKey: "apollo", ShiftCode: "SRE_TZ1_L1", From: "2026-11-02", To: "2026-11-03"},
+		{Email: "user1@example.com", TeamKey: "apollo", ShiftCode: "SRE_TZ1", Tier: importStr("L2"), From: "2026-11-02", To: "2026-11-03"},
+	}
+	if msg := refusal(weekdayPair); msg != "" {
+		t.Fatalf("weekday turns on special days are not worked, so they overlap nothing: got %q", msg)
+	}
+}
+
+// The repository rechecks the span under the rota's lock, so the plan hands
+// it the span the overlap check read.
+func TestImportRota_CarriesTheSpecialRotationItWasCheckedAgainst(t *testing.T) {
+	repo := &fakeScheduleRepo{}
+	svc := newImportService(repo)
+	start := "2026-11-02"
+	repo.catalogue.Rotas[0].SpecialStartsOn = &start
+	if _, err := svc.ImportRota(leadCtx("lead@example.com"), "SRE_SAAS", importFile(), false); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if repo.gotImport == nil {
+		t.Fatal("nothing reached the repository")
+	}
+	if got := repo.gotImport.SpecialStartsOn; got == nil || *got != start || repo.gotImport.SpecialEndsOn != nil {
+		t.Fatalf("span handed on: %v / %v, want %s / nil", got, repo.gotImport.SpecialEndsOn, start)
+	}
+}

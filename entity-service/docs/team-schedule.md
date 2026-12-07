@@ -455,6 +455,42 @@ leave a lead marks does, and regenerating without that lieu joins the move up
 again. The portal's Generate month dialog no longer picks TZ3 people: it lists
 who is on the Night cover that month.
 
+## Special rotation (0322)
+
+A lead (or the SRE rota admin) can switch `SRE_SAAS` to a special rotation for a
+span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
+06:00–21:00) and **Night** (`SRE_TZ3`) instead of TZ1, TZ2 and TZ3.
+
+- **Stored on the rota**, no new table: `team_schedule_rota.special_starts_on` /
+  `special_ends_on` (a NULL end runs until switched off). Served on the
+  catalogue as `specialStartsOn` / `specialEndsOn`; set with
+  `PUT /team-schedule/rotas/{code}/special-rotation {startsOn, endsOn}` (null
+  `startsOn` switches it off).
+- **A special day is a weekend for the rota's zoned windows**: `ApplyRange`
+  skips a WEEKDAY window on it and accepts a WEEKEND one, the move
+  materialisation uses `team_schedule_shift_works_on(shift, day)`, and paging
+  readiness reads it the same way.
+- **Generate month** gives a special weekday each team's Day L1/L2 on
+  `SRE_WE_TZ1`, the shared Night crew and the L3s; no TZ1/TZ2 turns, no regular
+  hours and no lieu leave.
+- **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
+  the Day and Night windows are paged as they are at a weekend.
+- Switching does not change turns already set: regenerate every month the span
+  touches.
+- **Everything that asks "is this window worked today" agrees**: the rota
+  import's overlap check (`worksOn`) and its leave cutting
+  (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
+  never cuts leave for a turn `ApplyRange` then skips. A move's rows are
+  removed from a day its window stops being worked.
+- **The span cannot move under an import.** Switching it takes the rota's
+  generator lock (`RotaGeneratorOwner`), which an import and Generate month
+  hold for their whole write; an import also carries the span its file was
+  checked against and is refused (409) if the stored one differs once it holds
+  the lock.
+- **Clear in the roster is decided per day**: over a span, a day its standing
+  window is worked on goes back to it and any other day (a weekend, a special
+  day for a zoned window) is emptied, written a run of days at a time.
+
 ## Who may read and change each family
 
 There are three rota admins, one per family: `cre_rota_admin`, `sre_rota_admin`

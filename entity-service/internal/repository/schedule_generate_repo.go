@@ -43,6 +43,9 @@ type RotaGenerateRepository interface {
 	// NightCrew is the TZ3 people chosen for each month of the rota in
 	// fromMonth..toMonth (first days of months), in month order.
 	NightCrew(ctx context.Context, rotaCode, fromMonth, toMonth string) ([]RotaNightCrewRow, error)
+	// SetSpecialRotation sets the rota's special rotation days; a nil start
+	// switches it off. False when no active rota has the code.
+	SetSpecialRotation(ctx context.Context, rotaCode string, startsOn, endsOn *string, actorEmail string) (bool, error)
 }
 
 // RotaNightCrewRow is one person chosen for a month's TZ3 night crew.
@@ -119,6 +122,36 @@ type rotaGenerateRepository struct{ db *pgxpool.Pool }
 // NewRotaGenerateRepository constructs a RotaGenerateRepository over the pool.
 func NewRotaGenerateRepository(db *pgxpool.Pool) RotaGenerateRepository {
 	return &rotaGenerateRepository{db: db}
+}
+
+func (r *rotaGenerateRepository) SetSpecialRotation(ctx context.Context, rotaCode string, startsOn, endsOn *string, actorEmail string) (bool, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin special rotation: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The lock an import and a Generate month of this rota hold, so the span
+	// never changes in the middle of one: an import checks it once it holds
+	// the lock and writes by it until it commits.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, RotaGeneratorOwner(rotaCode)); err != nil {
+		return false, fmt.Errorf("lock special rotation: %w", err)
+	}
+	if err := nameTheActor(ctx, tx, actorEmail); err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE team_schedule_rota
+		   SET special_starts_on = $2::date, special_ends_on = $3::date,
+		       updated_on = now(), updated_by = $4
+		 WHERE upper(code) = upper($1) AND is_active`,
+		rotaCode, startsOn, endsOn, actorEmail)
+	if err != nil {
+		return false, fmt.Errorf("set special rotation: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit special rotation: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // ReplaceGeneratedMonth swaps a month's generated turns for new ones, in one

@@ -19,6 +19,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScheduleAssignment, ScheduleShift } from "../types";
 import { MOE_DAY, MOE_NIGHT, TZ1, TZ1_L1, TZ1_WE, TZ2, TZ2_WE, TZ3, REGULAR, shift as fixtureShift } from "../test/fixtures";
+import { clearRuns, specialOn, windowWorkedOn } from "./rota";
 import { escalationGrid, familiesRun, kindsOfferedOn, monthPieces, moveKindFor, movesOfferedOn, narrowsToOneRota, readerFamily, rotationHostOf, rotasForReader, rosterRange, rotaZoneName, todayClockOptions, utcOffsetMinutes, zoneColumnOf, zoneDisplayName, zoneLabelOn } from "./rota";
 import {
   dayLabel,
@@ -273,6 +274,27 @@ describe("zoneLabelOn", () => {
   it("is the zone's own code on a weekday, and for a zone with no weekend window of its own", () => {
     expect(zoneLabelOn([TZ1, WE_TZ12, TZ3], "TZ1", false)).toBe("TZ1");
     expect(zoneLabelOn([TZ1, WE_TZ12, TZ3], "TZ3", true)).toBe("TZ3");
+  });
+});
+
+describe("special rotation", () => {
+  const WE_TZ12 = { ...TZ1_WE, shortCode: "TZ1+2", label: "Weekend TZ1 + TZ2" };
+  const rota = { code: "SRE_SAAS", label: "SaaS", family: "SRE" as const, rotates: "IRREGULAR" as const, sortOrder: 0 };
+  it("covers its days only, and runs on with no end", () => {
+    const on = { ...rota, specialStartsOn: "2026-12-20", specialEndsOn: "2026-12-22" };
+    expect(specialOn(on, "2026-12-19")).toBe(false);
+    expect(specialOn(on, "2026-12-20")).toBe(true);
+    expect(specialOn(on, "2026-12-23")).toBe(false);
+    expect(specialOn({ ...rota, specialStartsOn: "2026-12-20" }, "2027-06-01")).toBe(true);
+    expect(specialOn(rota, "2026-12-20")).toBe(false);
+  });
+  it("names the zones Day and Night", () => {
+    expect(zoneLabelOn([TZ1, WE_TZ12, TZ3], "TZ1", false, true)).toBe("Day");
+    expect(zoneLabelOn([TZ1, WE_TZ12, TZ3], "TZ3", false, true)).toBe("Night");
+  });
+  it("offers the weekend grid on a special weekday", () => {
+    const zones = escalationGrid([TZ1, TZ2, WE_TZ12, { ...TZ3, dayScope: "ANY" }], "2026-12-21", true).map((r) => r.label);
+    expect(zones).toEqual(["Day", "Night"]);
   });
 });
 
@@ -565,5 +587,45 @@ describe("rotationHostOf", () => {
 
   it("does not match a rotation that is not worked on that kind of day", () => {
     expect(rotationHostOf(aest, [{ ...morning, dayScope: "WEEKDAY" }], true)).toBeUndefined();
+  });
+});
+
+describe("clearRuns: what Clear writes over a span", () => {
+  // Zoned weekday window (SRE regular hours), and one with no zone (CRE's).
+  const SRE_REG = fixtureShift({ code: "SRE_TZ1_REGULAR", family: "SRE", zoneCode: "TZ1", isRotation: false, dayScope: "WEEKDAY" });
+  const CRE_REG = fixtureShift({ code: "CRE_REGULAR", isRotation: false, dayScope: "WEEKDAY" });
+  const tuesdaySpecial = (iso: string) => iso === "2026-09-22";
+
+  it("goes back to the standing window on its days and empties a special day, split into runs", () => {
+    // Monday to Thursday, Tuesday special.
+    expect(clearRuns(SRE_REG.code, SRE_REG, "2026-09-21", "2026-09-24", tuesdaySpecial)).toEqual([
+      { code: SRE_REG.code, from: "2026-09-21", to: "2026-09-21" },
+      { code: "", from: "2026-09-22", to: "2026-09-22" },
+      { code: SRE_REG.code, from: "2026-09-23", to: "2026-09-24" },
+    ]);
+  });
+
+  it("empties the weekend inside a span", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-25", "2026-09-28", () => false)).toEqual([
+      { code: CRE_REG.code, from: "2026-09-25", to: "2026-09-25" },
+      { code: "", from: "2026-09-26", to: "2026-09-27" },
+      { code: CRE_REG.code, from: "2026-09-28", to: "2026-09-28" },
+    ]);
+  });
+
+  it("keeps a window with no zone on a special day, where the server still applies it", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-21", "2026-09-23", tuesdaySpecial)).toEqual([
+      { code: CRE_REG.code, from: "2026-09-21", to: "2026-09-23" },
+    ]);
+  });
+
+  it("is one run when there is no standing window to go back to", () => {
+    expect(clearRuns("", undefined, "2026-09-21", "2026-09-27", tuesdaySpecial)).toEqual([{ code: "", from: "2026-09-21", to: "2026-09-27" }]);
+  });
+
+  it("counts a special day as a weekend for zoned windows only", () => {
+    expect(windowWorkedOn(SRE_REG, "2026-09-22", true)).toBe(false);
+    expect(windowWorkedOn(CRE_REG, "2026-09-22", true)).toBe(true);
+    expect(windowWorkedOn({ ...SRE_REG, dayScope: "WEEKEND" }, "2026-09-22", true)).toBe(true);
   });
 });
