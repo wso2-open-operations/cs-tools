@@ -10567,6 +10567,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /sme-git-issues/status:
+    get:
+      summary: What GitHub's webhooks last said about an issue in an SME team's repository (service credential only).
+      description: >
+        csm-notification-service's stop check for the P0 Git issue calls. Built from the deliveries
+        on `POST /github/deliveries`: `issues` / `issue_comment` for repositories in
+        `sme_git_issue_team`, and the organization webhook's `projects_v2_item` for those issues'
+        project board items. `inProgress` is an item still on its board with its field named "Status"
+        set to "In Progress" (another field's option of that name does not count); `taken` is that plus an assignee. An issue with no recorded
+        delivery is `found: false`.
+      operationId: getSMEGitIssueStatus
+      parameters:
+        - name: repository
+          in: query
+          required: true
+          description: '"owner/name", any letter case.'
+          schema: { type: string, maxLength: 255 }
+        - name: number
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The issue's recorded state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [found, closed, inProgress, taken, assignees]
+                properties:
+                  found: { type: boolean }
+                  closed: { type: boolean }
+                  inProgress: { type: boolean, description: An item of the issue still on its board has its Status field set to "In Progress". }
+                  taken: { type: boolean, description: Assigned and In Progress. }
+                  takenBy: { type: string, description: "The issue's first assignee, when taken." }
+                  assignees: { type: array, items: { type: string } }
+                  updatedOn: { type: string, format: date-time, description: When the stored state last changed. }
+        "400":
+          description: The repository is not owner/name, or the number is not a positive integer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not a service credential (a user token, internal or not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/public-holidays/refresh:
     post:
       summary: Start a public holiday refresh now (service credential only).

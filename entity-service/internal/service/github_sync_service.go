@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -25,6 +26,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -79,6 +81,11 @@ type IssuePayload struct {
 			Name string `json:"name"`
 		} `json:"labels"`
 		User github.User `json:"user"`
+		// NodeID, Assignees and UpdatedAt are read by the SME Git issue
+		// state recorder (WithSMEGitIssueStateRecorder) only.
+		NodeID    string        `json:"node_id"`
+		Assignees []github.User `json:"assignees"`
+		UpdatedAt time.Time     `json:"updated_at"`
 	} `json:"issue"`
 	Label *struct {
 		Name string `json:"name"`
@@ -95,6 +102,40 @@ type IssuePayload struct {
 		} `json:"owner"`
 	} `json:"repository"`
 	Sender github.User `json:"sender"`
+	// ProjectsV2Item and Changes are an organization webhook's
+	// projects_v2_item delivery (an item on a project board added, edited,
+	// archived, restored or deleted), read by the SME Git issue state
+	// recorder only.
+	ProjectsV2Item *ProjectsV2Item `json:"projects_v2_item"`
+	Changes        *PayloadChanges `json:"changes"`
+}
+
+// ProjectsV2Item is the board item of a projects_v2_item delivery.
+// ContentNodeID is the issue's node_id when ContentType is "Issue".
+type ProjectsV2Item struct {
+	NodeID        string    `json:"node_id"`
+	ProjectNodeID string    `json:"project_node_id"`
+	ContentNodeID string    `json:"content_node_id"`
+	ContentType   string    `json:"content_type"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// PayloadChanges is the part of a delivery's "changes" read here: on a
+// projects_v2_item "edited", the board field that changed. Other keys
+// (an issue's title or body) are ignored.
+type PayloadChanges struct {
+	FieldValue *ProjectsV2FieldValueChange `json:"field_value"`
+}
+
+// ProjectsV2FieldValueChange is one board field's change. From and To are
+// kept raw: a single select's value is an option object ({"name": ...}),
+// other field types are plain values, and a cleared field is null.
+type ProjectsV2FieldValueChange struct {
+	FieldNodeID string          `json:"field_node_id"`
+	FieldType   string          `json:"field_type"`
+	FieldName   string          `json:"field_name"`
+	From        json.RawMessage `json:"from"`
+	To          json.RawMessage `json:"to"`
 }
 
 // LabelNames flattens the issue's labels.
