@@ -1097,6 +1097,8 @@ func main() {
 
 	const rotaWeekdayTaskName = "rota_weekday_reminder"
 	rotaWeekdayTo, rotaWeekdayCc := recipientsFor(recipientOverrides, rotaWeekdayTaskName)
+	const rotaMondayTaskName = "rota_monday_reminder"
+	rotaMondayTo, rotaMondayCc := recipientsFor(recipientOverrides, rotaMondayTaskName)
 	const rotaWeekendTaskName = "rota_weekend_notice"
 	rotaWeekendTo, rotaWeekendCc := recipientsFor(recipientOverrides, rotaWeekendTaskName)
 	const rotaWeekendReminderTaskName = "rota_weekend_reminder"
@@ -1543,13 +1545,16 @@ func main() {
 		})
 	}
 
-	// The three rota reminder tasks, on the days and times the rota's owners
+	// The rota reminder tasks, on the days and times the rota's owners
 	// asked for, all at 03:30 UTC = 09:00 Colombo (Colombo has no DST;
 	// TZ=UTC-dependent like every schedule here, see
 	// internal/schedule.PeriodKey):
 	//   - rota_weekday_reminder, Sun-Thu: the next working day's windows, the
 	//     day before each (Sunday announces Monday), one email each with its
 	//     calendar invitation;
+	//   - rota_monday_reminder, Fri: the coming Monday's windows again, an
+	//     advance notice before the weekend on top of Sunday's (same
+	//     invitations, so Sunday's arrive as updates);
 	//   - rota_weekend_notice, Mon-Thu: once the coming weekend is fully
 	//     marked, its summary and one invitation per team per day, sent once
 	//     (on Monday when it is already marked); until then the rota admins
@@ -1626,6 +1631,7 @@ func main() {
 		weekendRotations := parseRotations("ROTA_REMINDER_WEEKEND_SHIFTS",
 			envString("ROTA_REMINDER_WEEKEND_SHIFTS", "CRE_WEEKEND=LK Weekend,CRE_WEEKEND_NIGHT=Americas Weekend,CRE_WEEKEND_NIGHT_OC=Americas On-call"))
 		rotaWeekdaySchedule := scheduleFor(scheduleOverrides, rotaWeekdayTaskName, "30 3 * * 0-4")
+		rotaMondaySchedule := scheduleFor(scheduleOverrides, rotaMondayTaskName, "30 3 * * 5")
 		rotaWeekendSchedule := scheduleFor(scheduleOverrides, rotaWeekendTaskName, "30 3 * * 1-4")
 		rotaWeekendReminderSchedule := scheduleFor(scheduleOverrides, rotaWeekendReminderTaskName, "30 3 * * 5")
 		// "Send now" requests are picked up at every run: the schedule is finer
@@ -1639,6 +1645,14 @@ func main() {
 					rotaConfig(rotaWeekdayTaskName, rotaWeekdaySchedule, weekdayRotations, rotaWeekdayTo, rotaWeekdayCc)),
 				To: rotaWeekdayTo,
 				Cc: rotaWeekdayCc,
+			},
+			registry.Task{
+				Name:     rotaMondayTaskName,
+				Schedule: rotaMondaySchedule,
+				Handler: rotareminder.MondayReminder(teamScheduleClient, emailClient,
+					rotaConfig(rotaMondayTaskName, rotaMondaySchedule, weekdayRotations, rotaMondayTo, rotaMondayCc)),
+				To: rotaMondayTo,
+				Cc: rotaMondayCc,
 			},
 			registry.Task{
 				Name:     rotaWeekendTaskName,

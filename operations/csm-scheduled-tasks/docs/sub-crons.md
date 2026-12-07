@@ -74,6 +74,7 @@ Colombo is UTC+5:30 with no daylight saving.
 | `usage_rollup_daily` | `30 0 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild recent daily usage rows |
 | `usage_rollup_monthly` | `30 1 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild last and current month usage rows |
 | `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Access switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
+| `rota_monday_reminder` | `30 3 * * 5` | Same | Extra Friday reminder for the coming Monday's Morning and Evening people, on top of Sunday's |
 | `rota_weekend_notice` | `30 3 * * 1-4` | Same | Announce the coming weekend once it is fully marked |
 | `rota_weekend_reminder` | `30 3 * * 5` | Same | Friday re-send of the weekend summary, with updates and cancellations |
 | `rota_manual_reminder` | `*/5 * * * *` | Same | Fulfil "Send now" and "Send a test to me" requests |
@@ -86,7 +87,7 @@ Colombo is UTC+5:30 with no daylight saving.
 | `product_discussion_monthly_report` | `30 3 1 * *` | `PRODUCT_DISCUSSION_REPORTS_ENABLED=true` | The same report for the previous month |
 | `acp_closure` | `0 4 * * 1-5` | `ACP_ENABLED=true` | Account Closure Process: notices and suspension |
 
-That is 39 registered names in code when every enable flag is on (this table lists 31 of them: the SLA breach, EOL usage, deprecated usage, PLG, holiday reminder and incident autoclose tasks are not in it). Task names are API contracts: a rename orphans the
+That is 40 registered names in code when every enable flag is on (this table lists 32 of them: the SLA breach, EOL usage, deprecated usage, PLG, holiday reminder and incident autoclose tasks are not in it). Task names are API contracts: a rename orphans the
 task's ledger history and stops matching any schedule or recipient override.
 
 ### Who gets what
@@ -268,7 +269,7 @@ component holds no database credentials.
 
 ## 11. Rota reminders
 
-Four tasks email the people rostered on a Team Schedule rotation, with calendar
+Five tasks email the people rostered on a Team Schedule rotation, with calendar
 invitations for their window. They are registered whenever `EMAIL_BASE_URL` is set,
 but **nothing in this component's configuration turns them on**: scheduled sends
 follow the switches saved on the Rota Access card in the portal. A family that has
@@ -277,6 +278,7 @@ never saved the card gets no scheduled reminder.
 | Task | Default schedule (UTC) | Colombo | Announces |
 |---|---|---|---|
 | `rota_weekday_reminder` | `30 3 * * 0-4` | 09:00, Sun to Thu | The next working day's weekday rotations, the day before. Sunday announces Monday |
+| `rota_monday_reminder` | `30 3 * * 5` | 09:00, Fri | The coming Monday's weekday rotations again, before the weekend, as an advance notice. Same invitations as Sunday's, which then arrive as updates. Follows the card's weekday switch |
 | `rota_weekend_notice` | `30 3 * * 1-4` | 09:00, Mon to Thu | The coming weekend, once every shift meets its minimum (Monday when it already does). Until then the rota admins are asked each morning |
 | `rota_weekend_reminder` | `30 3 * * 5` | 09:00, Fri | The weekend again: summary, invitations as updates, cancellations, gaps listed |
 | `rota_manual_reminder` | `*/5 * * * *` | every tick | Requests queued by the card's "Send now" and "Send a test to me" |

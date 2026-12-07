@@ -199,7 +199,7 @@ this component's own "Per-task report emails" below. `--run-now=open_cases_repor
 
 ## Rota reminders
 
-`internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_weekend_notice`**,
+`internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_monday_reminder`**, **`rota_weekend_notice`**,
 **`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Access card's "Send now" and
 "Send a test to me"), emails the people rostered on a rotation shift in the Team Schedule, with a
 calendar invitation for their window. **Turned on and off only on the Rota Access tab** (the
@@ -212,12 +212,13 @@ a redeploy; a family that has never saved the card gets no scheduled reminder
 | Task | Default schedule | Announces |
 |---|---|---|
 | `rota_weekday_reminder` | `30 3 * * 0-4` (09:00 Colombo, Sun–Thu) | the next working day's weekday rotations (`CRE_MORNING`, `CRE_MORNING_OC`, `CRE_EVENING`): always tomorrow, so **Monday from Sunday** |
+| `rota_monday_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | the coming Monday's weekday rotations again (`ComingMonday`), on top of Sunday's: an extra reminder before the weekend, worded as an advance notice. Same emails and invitations as Sunday's (same event ids, so Sunday's arrive as updates); follows the card's **weekday** switch |
 | `rota_weekend_notice` | `30 3 * * 1-4` (09:00 Colombo, Mon–Thu) | the coming weekend (`CRE_WEEKEND`, `CRE_WEEKEND_NIGHT`, `CRE_WEEKEND_NIGHT_OC`), **once it is fully marked**: the summary and the invitations, sent once (on Monday when it is already marked); until then the rota admins are asked every morning |
 | `rota_weekend_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | this weekend again: the summary, the invitations as updates, cancellations, gaps listed |
 | `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Access card since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
 
 The schedule decides only *when* a task runs. Which days it announces comes from the day it runs
-(`NextWorkingDay`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
+(`NextWorkingDay`, `ComingMonday`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
 `Asia/Colombo`), so a schedule moved by `SUB_CRON_SCHEDULES` still announces sensible days. The
 schedules assume `TZ=UTC` like every other here.
 
@@ -1119,7 +1120,7 @@ reading the handlers' code and doc comments (a judgement, not a test):
   `unresolved_products_digest` also mails every run it finds anything.
 - **Not verified (handler not read for this):** `availability_recalculation` (a recompute sweep, likely safe, not
   confirmed), `query_hours_usage_notifications` (mails crossings it derives in process; whether a repeat re-sends
-  depends on stored state), `rota_weekday_reminder`, `rota_weekend_notice`, `rota_weekend_reminder` (the weekend
+  depends on stored state), `rota_weekday_reminder`, `rota_monday_reminder`, `rota_weekend_notice`, `rota_weekend_reminder` (the weekend
   notice records its send in entity-service, the weekday reminder was not checked for a repeat guard).
 
 When unsure, treat it as not idempotent.

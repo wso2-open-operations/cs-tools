@@ -22,6 +22,9 @@
 //     person) and Evening windows, one email per window carrying its
 //     invitation. Runs Sunday to Thursday, so a Monday is announced on the
 //     Sunday before it.
+//   - MondayReminder: the coming Monday's windows again, on the Friday
+//     before, so a Monday is announced before the weekend as well as on the
+//     Sunday.
 //   - WeekendNotice: runs every morning from Monday to Thursday for the coming
 //     weekend. Once the weekend is fully marked (Config.Required: by default
 //     3 on LK Weekend and 1 on Americas Weekend, each day) it sends one summary
@@ -196,6 +199,36 @@ func WeekdayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx co
 		day := dayOf(cfg.anchor(), cfg.Zone)
 		return announce(ctx, rota, email, cfg, []time.Time{NextWorkingDay(day)})
 	}
+}
+
+// MondayReminder returns the handler that emails the coming Monday's weekday
+// windows ahead of the weekend: an extra reminder on top of Sunday's, which
+// WeekdayReminder still sends. It runs on Friday, so the email reads as an
+// advance notice; its invitation is the same event as Sunday's, which then
+// arrives as an update. The weekday switch on the Rota Access card turns it on
+// and off, as it does Sunday's.
+func MondayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		if !cfg.EmailsEnabled {
+			return nil
+		}
+		cfg, on, err := withSettings(ctx, cfg, false)
+		if err != nil || !on {
+			return err
+		}
+		day := dayOf(cfg.anchor(), cfg.Zone)
+		return announce(ctx, rota, email, cfg, []time.Time{ComingMonday(day)})
+	}
+}
+
+// ComingMonday is the first Monday after today: from Friday three days on.
+// From a Monday it is next week's, since this one is already under way.
+func ComingMonday(today time.Time) time.Time {
+	ahead := (int(time.Monday) - int(today.Weekday()) + 7) % 7
+	if ahead == 0 {
+		ahead = 7
+	}
+	return today.AddDate(0, 0, ahead)
 }
 
 // anchor is the moment the run's rota days are counted from (Config.Anchor).
