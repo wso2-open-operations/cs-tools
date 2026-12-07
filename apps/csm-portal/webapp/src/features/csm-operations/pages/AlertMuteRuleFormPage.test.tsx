@@ -60,6 +60,14 @@ describe("AlertMuteRuleFormPage", () => {
   });
   afterEach(() => clearUserPreferredTimeZone());
 
+  it("lets every optional condition be added, then disables Add condition instead of crashing", () => {
+    renderAt("/operations/alert-mute-rules/new");
+    const add = (): HTMLElement => screen.getByRole("button", { name: /add condition/i });
+    for (let i = 0; i < 5; i++) fireEvent.click(add());
+    expect(screen.getByRole("heading", { name: "What to mute" })).toBeInTheDocument();
+    expect(add()).toBeDisabled();
+  }, 30_000);
+
   it("is laid out like a mute rule: details, schedule and what to mute, with no recurrence or target alarms", () => {
     renderAt("/operations/alert-mute-rules/new");
     expect(screen.getByRole("heading", { name: "Alert mute rule details" })).toBeInTheDocument();

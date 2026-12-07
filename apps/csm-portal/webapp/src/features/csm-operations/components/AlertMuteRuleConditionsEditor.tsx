@@ -120,6 +120,8 @@ export default function AlertMuteRuleConditionsEditor({
 }: AlertMuteRuleConditionsEditorProps): JSX.Element {
   const used = new Set(conditions.map((c) => c.field));
   const unused = ALERT_MUTE_RULE_FIELDS.filter((f) => !used.has(f.value));
+  // Read once and optional: with every field already added there is none left, and the render must not throw.
+  const nextField = unused[0]?.value;
   const indexOf = (field: AlertMuteRuleField): number => conditions.findIndex((c) => c.field === field);
 
   const update = (index: number, change: Partial<AlertMuteRuleCondition>): void =>
@@ -218,8 +220,8 @@ export default function AlertMuteRuleConditionsEditor({
           size="small"
           variant="outlined"
           startIcon={<Plus size={16} />}
-          disabled={unused.length === 0}
-          onClick={() => onChange([...conditions, { field: unused[0].value, value: "" }])}
+          disabled={!nextField}
+          onClick={() => nextField && onChange([...conditions, { field: nextField, value: "" }])}
         >
           Add condition
         </Button>
