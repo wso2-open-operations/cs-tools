@@ -97,7 +97,7 @@ export interface PostCsmCaseCommentInput {
   authorName: string;
   /** If true, the entry is an internal work note (not customer-visible). */
   internal?: boolean;
-  /** Show the comment as written by "system" (announcement updates only). */
+  /** Post as "system". Announcement updates only. */
   asSystem?: boolean;
 }
 
@@ -120,7 +120,7 @@ export function usePostCsmCaseComment(): UseMutationResult<
         type: commentTypeFromInternal(input.internal ?? false),
         // BE stores rich-text HTML; send the editor output as-is.
         content: input.bodyHtml,
-        ...(input.asSystem ? { asSystem: true } : {}),
+        asSystem: input.asSystem,
       };
       const created = await api.post<
         BeCaseCommentCreatePayload,
