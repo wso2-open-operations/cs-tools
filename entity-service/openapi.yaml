@@ -8759,6 +8759,120 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /cases/{id}/log-collection:
+    post:
+      summary: Start collecting the logs a Component Log Request asks for.
+      description: >-
+        Sends a request_logs repository dispatch to LOG_COLLECTION_REPO. The
+        pipeline runs after this returns and posts its result on the case as a
+        work note. The requester sent to the pipeline is the signed-in user.
+        Only the CSM portal backend, calling for a signed-in person, may use
+        this route, and only for an open service request created in the last
+        10 minutes.
+      operationId: startLogCollection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Service request UUID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartLogCollectionRequest'
+      responses:
+        "202":
+          description: Dispatch sent.
+        "400":
+          description: Bad request, or a required answer is missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Caller is not the CSM portal backend calling for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >-
+            The case is not a service request, is closed, or was created more
+            than 10 minutes ago.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: >-
+            LOG_COLLECTION_REPO is not configured, or GitHub did not accept the
+            dispatch. Safe to retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Ask the log collection pipeline to delete a closed request's logs.
+      description: >-
+        Sends a purge_case repository dispatch to LOG_COLLECTION_REPO. The
+        pipeline keeps the logs for its grace period, then deletes them. Only
+        the CSM portal backend, calling for a signed-in person, may use this
+        route, and only for a case tagged component-log-request.
+      operationId: purgeLogCollection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Service request UUID.
+      responses:
+        "202":
+          description: Dispatch sent.
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Caller is not the CSM portal backend calling for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The case is not tagged component-log-request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: >-
+            LOG_COLLECTION_REPO is not configured, or GitHub did not accept the
+            dispatch. Safe to retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /comments:
     post:
       summary: Create a comment on any supported reference entity.
@@ -23651,97 +23765,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
-  /audit-log/tables/{table}:
-    put:
-      summary: Start auditing a table, or change what is logged for it (CSM portal backend only).
+  /audit-log/requests:
+    post:
+      summary: Ask for a change to what is audited (CSM portal backend only).
       description: |
-        Registered only when CSM_AUDIT_LOG_ENABLED=true. Registers the table and creates its audit trigger in one
-        transaction; updates and deletes are logged from then on, never earlier changes. Calling it again with other
-        columns rebuilds the trigger. `excludedColumns` are never logged and `maskedColumns` are logged as changed
-        with the value hidden; neither may include a key column, and binary columns are never logged. A logged value
-        cannot be taken back, so choose the columns before the first call. `keyColumns` defaults to the primary key.
-
-        Creating the trigger locks the table against writes, so it gives up after 2 seconds with a 503; try again.
-        Audited: the change to the registry is logged under the person.
-      operationId: registerAuditTable
-      parameters:
-        - name: table
-          in: path
-          required: true
-          schema:
-            type: string
-          description: A table of the audit schema, as GET /audit-log/tables lists it.
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterAuditTableRequest'
-      responses:
-        "204":
-          description: Done.
-        "400":
-          description: A listed column does not exist, a key column is excluded, masked or binary, or the table has no primary key and no keyColumns.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "401":
-          description: No valid token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "403":
-          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "500":
-          description: Unexpected error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "503":
-          description: The table was busy; try again.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-    patch:
-      summary: Stop auditing a table, or start it again (CSM portal backend only).
-      description: |
-        Registered only when CSM_AUDIT_LOG_ENABLED=true. `enabled: false` drops the trigger and records the reason
-        (required); the old log rows stay until the retention period ends. `enabled: true` turns a stopped table on
-        again with the settings it had (a table that was never audited is chosen with PUT first). Repeating a change
-        is not an error.
-      operationId: updateAuditTable
-      parameters:
-        - name: table
-          in: path
-          required: true
-          schema:
-            type: string
-          description: A table of the audit schema, as GET /audit-log/tables lists it.
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Nothing changes until another admin approves the request.
+        `action` fits the table's state: START for a table never audited, EDIT or STOP for an audited one, RESUME for a
+        stopped one. START and EDIT carry the columns to leave out (`excludedColumns`, never logged) and hide
+        (`maskedColumns`, logged as changed with the value hidden); neither may include a key column, and binary
+        columns are never logged. A logged value cannot be taken back, so choose the columns before asking. STOP needs a
+        `reason`. RESUME takes nothing: the table comes back with the settings it has when it is approved. A table has one
+        open request at a time, and an open request expires after 7 days.
+      operationId: createAuditChangeRequest
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateAuditTableRequest'
+              $ref: '#/components/schemas/CreateAuditChangeRequest'
       responses:
-        "204":
-          description: Done.
+        "201":
+          description: The request, waiting for approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
         "400":
-          description: enabled is missing, stopping has no reason, or the table was never audited.
+          description: The request is not valid.
           content:
             application/json:
               schema:
@@ -23753,13 +23803,136 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
-          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The table already has a request waiting, the request is already decided, or the table changed since it was made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    get:
+      summary: The requests to change what is audited, newest first (CSM portal backend only).
+      description: Registered only when CSM_AUDIT_LOG_ENABLED=true. At most 200. `status` filters by state; the default is every state.
+      operationId: listAuditChangeRequests
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ALL, PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED]
+          description: One state, or ALL.
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequestsResponse'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/requests/{id}/approve:
+    post:
+      summary: Approve a request, which makes the change (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Any admin except the person who asked. The table is checked again first:
+        if it changed since the request was made the answer is 409 and nothing is changed. The change and the approval commit
+        together. Creating or dropping the trigger locks the table against writes, so it gives up after 2 seconds with a 503;
+        the request stays open, try again. The change to the registry is logged under the approver.
+      operationId: approveAuditChangeRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideAuditChangeRequest'
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer open (already decided or expired), or the table changed since it was made so the change no longer fits.
           content:
             application/json:
               schema:
@@ -23776,6 +23949,135 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/requests/{id}/reject:
+    post:
+      summary: Turn a request down (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Any admin except the person who asked, who cancels instead. A note is required.
+      operationId: rejectAuditChangeRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectAuditChangeRequest'
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer open (already approved, rejected or cancelled, or expired).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/requests/{id}/cancel:
+    post:
+      summary: Withdraw a request (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Only the person who asked.
+      operationId: cancelAuditChangeRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideAuditChangeRequest'
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer open (already approved, rejected or cancelled, or expired).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 
   /instances/usage-rollups/daily:
     post:
@@ -28460,6 +28762,13 @@ components:
             caller's team registry is keyed by group name: group ids differ between
             environments while the names do not, and a configured team may carry no id at
             all. ServiceNow data source only.
+        userTypes:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            enum: [internal, customer, system]
+          description: Filter by one or more user types. PostgreSQL data source only; refused with a 400 on ServiceNow.
         active:
           type: boolean
           nullable: true
@@ -29233,11 +29542,11 @@ components:
           nullable: true
           description: >-
             The account's current annual recurring revenue (Salesforce
-            Account.ARR_Now__c) as a decimal string, as last synced. On Postgres it
+            Account.ARR_TODAY__c, "Current ARR [On Prem]", converted to USD by
+            Salesforce) as a decimal string, as last synced. On Postgres it
             is returned to internal callers on an internal portal only (null for a
             customer, WSO2 staff reading through the customer portal, and machine
-            clients) and is null until synced. A bare number: its currency is not
-            yet confirmed.
+            clients) and is null until synced. The value is in USD.
         technicalOwner:
           nullable: true
           allOf:
@@ -42770,19 +43079,54 @@ components:
           items:
             $ref: '#/components/schemas/AuditTableColumn'
 
-    RegisterAuditTableRequest:
+    CreateAuditChangeRequest:
       type: object
+      required: [tableName, action]
       properties:
-        keyColumns: {type: array, items: {type: string}, description: Default is the primary key.}
-        excludedColumns: {type: array, items: {type: string}, description: Never logged.}
-        maskedColumns: {type: array, items: {type: string}, description: "Logged as changed, value hidden."}
+        tableName: {type: string}
+        action: {type: string, enum: [START, EDIT, STOP, RESUME]}
+        keyColumns: {type: array, items: {type: string}, description: "START and EDIT: default is the primary key."}
+        excludedColumns: {type: array, items: {type: string}, description: "START and EDIT: never logged."}
+        maskedColumns: {type: array, items: {type: string}, description: "START and EDIT: logged as changed, value hidden."}
+        reason: {type: string, maxLength: 500, description: "STOP: why auditing is stopped. Required then."}
 
-    UpdateAuditTableRequest:
+    DecideAuditChangeRequest:
       type: object
-      required: [enabled]
       properties:
-        enabled: {type: boolean}
-        reason: {type: string, maxLength: 500, description: Required when enabled is false.}
+        note: {type: string, maxLength: 500, description: An optional note.}
+
+    RejectAuditChangeRequest:
+      type: object
+      required: [note]
+      properties:
+        note: {type: string, minLength: 1, maxLength: 500, pattern: '\S', description: Why the request is turned down; not blank. Shown to the person who asked.}
+
+    AuditChangeRequest:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tableName: {type: string}
+        action: {type: string, enum: [START, EDIT, STOP, RESUME]}
+        keyColumns: {type: array, items: {type: string}}
+        excludedColumns: {type: array, items: {type: string}}
+        maskedColumns: {type: array, items: {type: string}}
+        reason: {type: string, nullable: true}
+        requestedBy: {type: string}
+        requestedOn: {type: string, format: date-time}
+        expiresOn: {type: string, format: date-time}
+        status: {type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED]}
+        decidedBy: {type: string, nullable: true}
+        decidedOn: {type: string, format: date-time, nullable: true}
+        decisionNote: {type: string, nullable: true}
+
+    AuditChangeRequestsResponse:
+      type: object
+      properties:
+        truncated: {type: boolean, description: "True when there were more than 200 requests and older ones were left out: choose a status to narrow the list."}
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditChangeRequest'
 
     AuditLogMaintenanceResponse:
       type: object
@@ -49749,6 +50093,38 @@ components:
             Tickets this stage left out because they failed it repeatedly (3
             FAILED events in 7 days). Due, but not retried until those failures
             age out.
+    StartLogCollectionRequest:
+      type: object
+      description: A Component Log Request's form answers.
+      required: [cluster, environment, podName, startTime, endTime, namedEmails]
+      additionalProperties: false
+      properties:
+        cluster:
+          type: string
+          pattern: '\S'
+        environment:
+          type: string
+          pattern: '\S'
+        podName:
+          type: string
+          pattern: '\S'
+        startTime:
+          type: string
+          pattern: '\S'
+        endTime:
+          type: string
+          pattern: '\S'
+        namedEmails:
+          type: string
+          pattern: '\S'
+          description: Comma-separated emails of the people given access to the logs.
+        namespace:
+          type: string
+        component:
+          type: string
+        query:
+          type: string
+          description: The request's search text.
     AutoclosureAdvanceRequest:
       type: object
       required: [stage]

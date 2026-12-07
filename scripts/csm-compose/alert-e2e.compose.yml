@@ -57,7 +57,8 @@ services:
       EVENT_HUB_BROKER: kafka:9094
       EVENT_HUB_CONNECTION_STRING: local-dev-shared-secret
       EVENT_HUB_TOPIC: case-events
-      EVENT_PUBLISHING_ENABLED: "true"
+      # incident.created goes to the base stack's Kafka when it runs; the alert flow itself needs no Kafka (alert-e2e.sh).
+      EVENT_PUBLISHING_ENABLED: "${ALERT_E2E_EVENT_PUBLISHING:-true}"
       SRE_EVENT_HUB_TOPIC: sre-events
       CR_STRICT_VISIBILITY_FROM: "2000-01-01T00:00:00Z"
       SSL_CERT_FILE: /certs/ca.crt

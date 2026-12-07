@@ -105,9 +105,10 @@ type Customer struct {
 	LostReasonCategory      *string       `json:"lostReasonCategory"`
 	DeactivationDate        *string       `json:"deactivationDate"`
 	IsPartner               *bool         `json:"isPartner"`
-	// ArrNow is Account.ARR_Now__c, the account's current annual recurring
-	// revenue, unconverted; only the realtime path returns it.
-	ArrNow *float64 `json:"arrNow"`
+	// ArrTodayInUsd is Account.ARR_TODAY__c ("Current ARR [On Prem]") converted
+	// to USD by Salesforce (convertCurrency); only the realtime path returns it.
+	// The raw, record-currency value is `arrToday`, which is deliberately not read.
+	ArrTodayInUsd *float64 `json:"arrTodayInUsd"`
 	// PrimaryPartnerAccountID is the account's primary partner, if any. The
 	// ACP reopen check reads it: a primary partner gives an invoice the
 	// 60-day grace period, as in acp-closure-service.

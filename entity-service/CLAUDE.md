@@ -250,13 +250,13 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
 
 ### The admin screen (CSM portal)
 
-Migration `0318` adds three `SECURITY DEFINER` readers, so the application role reads the log without any privilege on the tables: `audit_log_search` (one page, newest first, keyset cursor, a window of at most 366 days, 30 by default, so Postgres skips the partitions outside it), `audit_table_overview` (every table of the schema as `AUDITED`, `NOT_AUDITED` or `UNREGISTERED`) and `audit_table_columns`. Code: `service/audit_log_admin_service.go`, `repository/audit_log_admin_repo.go`, `handler/audit_log_admin_handler.go`; routes behind `CSM_AUDIT_LOG_ENABLED`.
+Migration `0318` adds three `SECURITY DEFINER` readers (`0320` adds the change-request functions below), so the application role reads the log without any privilege on the tables: `audit_log_search` (one page, newest first, keyset cursor, a window of at most 366 days, 30 by default, so Postgres skips the partitions outside it), `audit_table_overview` (every table of the schema as `AUDITED`, `NOT_AUDITED` or `UNREGISTERED`) and `audit_table_columns`. Code: `service/audit_log_admin_service.go`, `repository/audit_log_admin_repo.go`, `handler/audit_log_admin_handler.go`; routes behind `CSM_AUDIT_LOG_ENABLED`.
 
 - **`audit_table_columns` marks only the primary key's key columns** (`0319`), not columns that ride along in its `INCLUDE` list, the same as `register_audit` chooses its default key.
 - **Only csm-portal-backend, for a signed-in internal person**, as for the de-escalators: whether they are an admin is that backend's own check, not a role list here. Responses carry `Cache-Control: no-store` because rows hold old and new values.
-- `POST /audit-log/search` (filters are exact matches: table, record id, field, action, actor, window), `GET /audit-log/tables`, `GET /audit-log/tables/{table}/columns`.
-- **Turning auditing on is `PUT /audit-log/tables/{table}`** with the excluded and masked columns, which calls `register_audit`: the registry row and the trigger in one transaction, from then on, never for earlier changes. The service checks the columns first (they must exist, a key cannot be excluded, masked or binary) and sets a 2 s `lock_timeout`, since `CREATE TRIGGER` blocks writers; a busy table is a 503 to retry. **A logged value cannot be taken back**, so the screen asks for exclusions before the first save.
-- **`PATCH /audit-log/tables/{table}` `{enabled, reason}`** stops auditing (a reason is required; the trigger goes, the old rows stay until retention) or starts it again with the stored settings. Repeating a change is a 204.
+- `POST /audit-log/search` (filters are exact matches: table, record id, field, action, actor, window), `GET /audit-log/tables`, `GET /audit-log/tables/{table}/columns`, and the change requests below.
+- **Changing what is audited needs a second admin** (migration `0320`, table `audit_change_request`). There is no route that registers or stops a table directly. An admin asks with `POST /audit-log/requests` `{tableName, action}`: `START` a table never audited, `EDIT` or `STOP` an audited one (a reason is required), `RESUME` a stopped one (it comes back with the settings it has when approved). START and EDIT carry the excluded and masked columns, checked now against the table (they must exist, a key cannot be excluded, masked or binary, a column is not both). Another admin then calls `POST /audit-log/requests/{id}/approve`; `reject` needs a note; only the asker can `cancel`. The asker approving or rejecting their own request is a 403 (compared by email, ignoring case): this rule is here, not only in the screen, because it is the whole point. A table has one open request (a second is a 409, from a unique index) and an open request expires after 7 days (`audit_request_expire`, run by every list, create and take, so there is no job to schedule). `GET /audit-log/requests?status=` lists them, newest first, 200 at most; `truncated: true` says older ones were left out and the status filter narrows the list. Resuming checks the stored settings against the table again at approval, like a start or edit (a dropped column is a 409). `audit_request_take` reads the clock again once the row is locked and closes a request that ran out while it waited as expired, so an expired request is never applied.
+- **An approval is one transaction**: the request row is locked (`audit_request_take`, `FOR UPDATE`, so two admins deciding at once cannot both win), the rules run on it as it is now, the table is checked again (a change in its state or columns since the request is a 409 and nothing happens), `register_audit` / `unregister_audit` run with a 2 s `lock_timeout` (a busy table is a 503 and the request stays open, try again), and `audit_request_finish` closes it. The change to `audit_config` and to the request are logged under the approver; the asker is in `requested_by`. **A logged value cannot be taken back**, so the screen asks for exclusions before the first request.
 - The call runs with the person as the audit actor, so the change to `audit_config` is itself logged under them.
 
 ### Retention: 18 months, set in configuration
@@ -270,7 +270,7 @@ Migration `0318` adds three `SECURITY DEFINER` readers, so the application role 
 
 ### Operating it
 
-- **Grants.** The application role needs `EXECUTE` on `audit_create_partitions(int)`, `audit_partition_health(int)`, `audit_reconcile(boolean)`, `audit_delete_expired_partitions(int, text)` and `audit_delete_expired_default_rows(int, text)`, and nothing on the audit tables. The admin screen (below) also needs `EXECUTE` on `register_audit(text, text, text[], text[], text[])`, `unregister_audit(text, text, text)`, `audit_log_search(text, text, text, text, text, timestamptz, timestamptz, timestamptz, uuid, int)`, `audit_table_overview()` and `audit_table_columns(text)`. The functions are `SECURITY DEFINER` and revoked from `PUBLIC`, as is the trigger function `audit_log_row_change()` (a trigger needs no grant to run). The role must not own the audit tables, or it could drop the trigger or insert rows. Without the grants the daily run fails and mails every day. Re-running `0295` drops a function whose name or signature changed, and its grant goes with it.
+- **Grants.** The application role needs `EXECUTE` on `audit_create_partitions(int)`, `audit_partition_health(int)`, `audit_reconcile(boolean)`, `audit_delete_expired_partitions(int, text)` and `audit_delete_expired_default_rows(int, text)`, and nothing on the audit tables. The admin screen (below) also needs `EXECUTE` on `register_audit(text, text, text[], text[], text[])`, `unregister_audit(text, text, text)`, `audit_request_create(text, text, text[], text[], text[], text, text, int)`, `audit_request_list(text, int)`, `audit_request_take(uuid)`, `audit_request_finish(uuid, text, text, text)`, `audit_request_expire()`, `audit_log_search(text, text, text, text, text, timestamptz, timestamptz, timestamptz, uuid, int)`, `audit_table_overview()` and `audit_table_columns(text)`. The functions are `SECURITY DEFINER` and revoked from `PUBLIC`, as is the trigger function `audit_log_row_change()` (a trigger needs no grant to run). The role must not own the audit tables, or it could drop the trigger or insert rows. Without the grants the daily run fails and mails every day. Re-running `0295` drops a function whose name or signature changed, and its grant goes with it.
 - **Who may read the log.** It holds old and new field values, so `0295` revokes everything on `csm_audit_log` and `audit_config` from `PUBLIC` and grants `SELECT` on `csm_audit_log` only to the login-less role `csm_audit_reader`. It creates that role only when the migration role has `CREATEROLE`; otherwise it prints a notice and nobody but the owner can read. In prod a DBA runs this, adding only named people, never the application role or `PUBLIC`:
 
   ```sql
@@ -552,21 +552,17 @@ Tests: `alert_consumer_test.go` (decide before complete, retries, redelivery, de
 `config/alerting_test.go`, and against real Postgres (skipped without `ENTITY_TEST_DATABASE_URL`; run as a role
 without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go`.
 
-**End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` (repo root; needs the base stack's `postgres` and
-`kafka` running). It builds this service, copies `csm_platform` to a throwaway `csm_alert_e2e` with the alert
-migrations, starts LocalStack SQS and the Azure Service Bus emulator (`alert-e2e.compose.yml`; the emulator and its SQL
-Edge start with `ACCEPT_EULA=Y`), runs the build as `alert-entity-service` with short windows, and runs
-`internal/server/alert_e2e_harness_test.go` (`TestServeAlertE2EHarness`, skipped unless `ALERT_E2E=1`): in `v2` E1
-every source on both clouds and tiers (raw body byte for byte, one incident each), E2 duplicates and a resolve with a
-work note each and three unreadable messages dead-lettered, E3 the related incident window, E4 a 440-alert storm
-(priority p95 under 5 s);
-then in `hybrid` E11 (stored, nothing linked, no incident or note; the script checks the logged shadow decisions).
-Every message carries a `delivery_id`, and every check is SQL against the alert, incident and comment tables or a
-look at the queues. It sends the
-samples in `internal/alertsource/testdata/samples` (one per source, `e2e-svc` replaced per message), which
-`samples_test.go` keeps valid in the ordinary test run. `ALERT_E2E_KEEP=1` leaves everything up; `alert-e2e.sh down`
-removes it. Not covered yet: a crash between commit and publish, a crash mid-decision, a database outage, two
-replicas, graceful shutdown mid-burst (plan E6-E10, E12).
+**End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
+`internal/server/alert_e2e_harness_test.go` (S1-S15, narrated step by step) through the three flow diagrams: alerts are
+POSTed to the Alert Edge (locally a stand-in, `alert_e2e_edge_test.go`, since the real edge is Cloudflare and gateway
+configuration outside cs-tools), queued, stored by the consumer and decided by the processor up to the incident. It runs
+locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as
+`alert-entity-service`), in CI (`ci`, the "SRE Alerts v2 End to End" workflow, on demand, with a database built from
+every migration) or against the dev environment (`dev`, its own edge via `ALERT_E2E_EDGE_URL`, queues and database, safe
+scenarios only, after `ALERT_E2E_DEV_CONFIRM=yes`). `alert-e2e.sh observe` sends nothing: it traces the real alerts
+an environment received, each to its incident, from the database alone. Scenarios,
+settings and what is not covered: `docs/specs/sre-alerts-v2-e2e.md`. A new behaviour of the pipeline gets a scenario
+there.
 
 ## Service request events (`sr.*`)
 
@@ -874,14 +870,14 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. Also `arr_today` (`arrNow`, Account.ARR_Now__c,
-  migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
-  (`writeAccountArrQuery`), so the shared column lists stay as they are. `arrNow`
-  is unconverted and its currency is unconfirmed, so it is read as a bare number.
-  It is realtime-only
+  `deactivation_date`. Also `arr_today` (`arrTodayInUsd`, Account.ARR_TODAY__c
+  converted to USD by Salesforce, migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
+  (`writeAccountArrQuery`), so the shared column lists stay as they are. Only
+  `arrTodayInUsd` is read, never the record-currency `arrToday` (the org is
+  multi-currency) nor `arrNow`. It is realtime-only
   in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
   roll-up it fires no event and the duplicate guard skips an unmoved
-  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`.
+  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`. Migration 0321 cleared the values stored before the USD switch (they were `ARR_Now__c` in the record's currency); each account fills in again on its next event or refresh.
   It is returned as `arrToday` (a decimal string) on `GET /accounts/{id}` only, never on a project
   (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
   A NULL cleared in Salesforce clears the column. For the
@@ -5770,6 +5766,34 @@ Tests: `autoclosure_repo_integration_test.go` (repository: selection matrix, cla
 audit count; `CASE_STATS_TEST_DSN`), `autoclosure_integration_test.go` (service end to end over the real case
 service, lifecycle through to the closed row; `ENTITY_TEST_DATABASE_URL`; run as `csm_app` so row-level
 security is in force), `autoclosure_service_test.go` / `autoclosure_close_test.go` (units).
+
+## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
+
+The CSM portal backend calls `POST` right after a Component Log Request (a service request
+from that catalog item) is created, and `DELETE` when one it started is closed.
+`LogCollectionService` (`internal/service/log_collection_service.go`) sends a GitHub
+repository dispatch to `LOG_COLLECTION_REPO`: `request_logs` with the form answers, or
+`purge_case` with the case id. The workflows there collect the logs, post the result on the
+case as a work note, and delete the logs a grace period after the close.
+
+The caller chooses nothing but the case and the answers:
+
+- **Repository and event type** come from config and the route. The router has no fallback
+  token: only a `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (or its owner) may send
+  them, and `Config.Validate` refuses to start without one.
+- **Requester** (`requested_by`, shown on the SRE team's Chat alert) is the signed-in user
+  from the token, never the body. The body refuses unknown fields.
+- **Caller**: internal, the CSM portal backend's client id, and a signed-in person, as
+  `PortalBannerService` checks. The catalog item is not stored on a service request, so the
+  backend's check at creation is the only one; other callers would bypass it.
+- **Case**: `POST` needs an open service request created in the last 10 minutes (the backend
+  retries for up to 2); `DELETE` needs the `component-log-request` tag the backend adds once
+  collection starts. Otherwise 409. A tag lookup that fails reads as no tag (see
+  `CaseView.Tags`), so that close's logs go at the end of the pipeline's retention instead.
+
+A failed dispatch is a 503, which the backend retries. Tests:
+`log_collection_service_test.go`, `log_collection_handler_test.go`, and
+`TestConfig_Validate_LogCollectionRepo`.
 
 ## Incident auto-close (`POST /incidents/autoclose`)
 

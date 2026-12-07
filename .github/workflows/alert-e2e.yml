@@ -1,0 +1,37 @@
+name: SRE Alerts v2 End to End
+
+# Runs the SRE alert pipeline's end-to-end suite (scripts/csm-compose/alert-e2e.sh ci) on demand: sample alerts of
+# every source go through an Alert Edge stand-in, LocalStack SQS and the Azure Service Bus emulator, the CSM consumer
+# and the alert processor to incidents, and every step is checked and narrated in the job log. Nothing outside the runner is touched. The Service Bus emulator and SQL Edge start with
+# ACCEPT_EULA=Y, which accepts Microsoft's license terms for them.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: Alert to incident, end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: entity-service/go.mod
+          cache-dependency-path: entity-service/go.sum
+
+      - name: Run the suite (v2, then hybrid)
+        run: scripts/csm-compose/alert-e2e.sh ci

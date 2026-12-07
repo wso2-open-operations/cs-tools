@@ -42,6 +42,18 @@ func TestAuditLogMaintenanceRouteIsOffByDefaultAndServiceOnly(t *testing.T) {
 // screen is registered only with the upkeep, behind CSM_AUDIT_LOG_ENABLED, and that
 // none of its routes is open to a service credential alone (the service accepts only
 // csm-portal-backend acting for a person, so they are not wrapped in serviceOnly).
+// What is audited changes only through a request a second admin approves, so there is no
+// route that registers or stops a table directly.
+func TestAuditLogHasNoDirectRouteToChangeATable(t *testing.T) {
+	src, err := os.ReadFile("routes.go")
+	if err != nil {
+		t.Fatalf("read routes.go: %v", err)
+	}
+	if regexp.MustCompile(`HandleFunc\("(PUT|PATCH|POST|DELETE) /audit-log/tables`).Match(src) {
+		t.Error("a route changes an audited table directly; it must go through /audit-log/requests")
+	}
+}
+
 func TestAuditLogAdminRoutesAreBehindTheSameFlag(t *testing.T) {
 	src, err := os.ReadFile("routes.go")
 	if err != nil {
@@ -61,8 +73,11 @@ func TestAuditLogAdminRoutesAreBehindTheSameFlag(t *testing.T) {
 		`POST /audit-log/search`,
 		`GET /audit-log/tables`,
 		`GET /audit-log/tables/{table}/columns`,
-		`PUT /audit-log/tables/{table}`,
-		`PATCH /audit-log/tables/{table}`,
+		`POST /audit-log/requests`,
+		`GET /audit-log/requests`,
+		`POST /audit-log/requests/{id}/approve`,
+		`POST /audit-log/requests/{id}/reject`,
+		`POST /audit-log/requests/{id}/cancel`,
 	} {
 		line := regexp.MustCompile(`HandleFunc\("` + regexp.QuoteMeta(route) + `",\s*auditLogAdminHandler\.`)
 		if !line.MatchString(block) {

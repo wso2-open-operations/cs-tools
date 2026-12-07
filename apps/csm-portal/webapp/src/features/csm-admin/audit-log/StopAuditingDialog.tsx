@@ -16,33 +16,43 @@
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
 import type { BeAuditTable } from "@api/backend/types";
-import { useUpdateAuditTable } from "@features/csm-admin/audit-log/useAuditLog";
+import { useCreateAuditChangeRequest } from "@features/csm-admin/audit-log/useAuditLog";
 
 const MAX_REASON = 500;
 
 interface StopAuditingDialogProps {
   table: BeAuditTable;
   onClose: () => void;
+  /** Called once the request is sent, so the page can say another admin has to approve it. */
+  onRequested: (message: string) => void;
 }
 
-/** Stops auditing a table. A reason is required, and is kept with the table. */
-export default function StopAuditingDialog({ table, onClose }: StopAuditingDialogProps): JSX.Element {
-  const update = useUpdateAuditTable();
+/** Asks to stop auditing a table. A reason is required and is kept with the table once another admin approves. */
+export default function StopAuditingDialog({ table, onClose, onRequested }: StopAuditingDialogProps): JSX.Element {
+  const update = useCreateAuditChangeRequest();
   const [reason, setReason] = useState("");
   const trimmed = reason.trim();
 
   const submit = (): void => {
     if (!trimmed) return;
-    update.mutate({ table: table.tableName, payload: { enabled: false, reason: trimmed } }, { onSuccess: onClose });
+    update.mutate(
+      { tableName: table.tableName, action: "STOP", reason: trimmed },
+      {
+        onSuccess: () => {
+          onRequested(`Your request to stop auditing ${table.tableName} was sent. Another admin has to approve it before anything changes.`);
+          onClose();
+        },
+      },
+    );
   };
 
   return (
     <Dialog open onClose={update.isPending ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Stop auditing {table.tableName}?</DialogTitle>
+      <DialogTitle>Request to stop auditing {table.tableName}</DialogTitle>
       <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {update.isError && <Alert severity="error">{update.error.message}</Alert>}
         <Typography variant="body2">
-          Changes to this table are no longer recorded, so anything changed from now on cannot be traced. What was already
+          Nothing changes until another admin approves this request. Then, changes to this table are no longer recorded, so anything changed from now on cannot be traced. What was already
           logged stays until it is deleted after the retention period.
         </Typography>
         <TextField
@@ -60,7 +70,7 @@ export default function StopAuditingDialog({ table, onClose }: StopAuditingDialo
           Cancel
         </Button>
         <Button color="error" variant="contained" onClick={submit} disabled={!trimmed || update.isPending}>
-          {update.isPending ? "Stopping…" : "Stop auditing"}
+          {update.isPending ? "Sending…" : "Request to stop"}
         </Button>
       </DialogActions>
     </Dialog>

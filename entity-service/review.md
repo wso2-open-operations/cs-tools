@@ -15,6 +15,7 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No secret, token, webhook URL, or `.env`/`Config.toml` staged in the diff.
 - [ ] No PII (customer/user email, name, phone) in a log line — IDs and sanitized summaries only.
 - [ ] A warning raised from a SQL trigger or function names SQLSTATE, never `SQLERRM`: some errors quote the value that was refused, and the server log has more readers than the table it guards (found reviewing the fail-open audit trigger).
+- [ ] An approval rule (a second person, only the owner may cancel) is checked in the service on the row as it is under its lock, never only by hiding a button, and an approval re-checks what it applies: the target may have changed since the request (found building the audit change requests).
 - [ ] No raw upstream error body / driver error (`pgErr.Detail`, a raw `err.Error()`) echoed to a
       caller — it can leak schema internals or an upstream's internal message.
 - [ ] Every SQL value is parameterized — never string-interpolated, even for a value that "can't"
@@ -41,6 +42,9 @@ failure class turns up during review that isn't on this list, add it here in the
       to look them up each time; WSO2 Cloud requests once kept `target_label` (dropped by 0314).
 - [ ] No person's email in an apierror message: `writeServiceError` logs ValidationError and ConflictError
       messages (a WSO2 Cloud claim conflict once named the approver). Put who on the record, not in the message.
+- [ ] An HTTP client error is not printed whole when its URL may carry a key (a query token, a user in the URL): a
+      `*url.Error`'s text includes the full URL, so show its cause and the host only (found in the alert e2e suite's
+      `ALERT_E2E_EDGE_URL` diagnostics).
 - [ ] A per-request context deadline longer than `REQUEST_TIMEOUT` / `SERVER_WRITE_TIMEOUT` (60 s by
       default) never takes effect — the middleware and the server cut the request first; size it under them
       (found reviewing the GitHub asset proxy).

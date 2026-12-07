@@ -117,11 +117,10 @@ gateways ──► priority queues (Service Bus, SQS) ─┐
 
 ## Testing before staging
 
-`scripts/csm-compose/alert-e2e.sh` runs the whole flow on the local stack: sample alerts of every source go to SQS
-(LocalStack) and Service Bus (the emulator), and the harness checks in the database and the queues that each one was
-stored with its raw body and linked to the right incident with the right work notes, or dead-lettered, in `v2` and in
-`hybrid`. Scenarios and
-what is not covered yet: `entity-service/CLAUDE.md`, "SRE alert pipeline (v2)".
+`scripts/csm-compose/alert-e2e.sh` runs the whole flow automatically: sample alerts of every source are POSTed to the
+Alert Edge (a stand-in locally and in CI), which queues them on SQS and Service Bus, and the suite checks in the database and the queues that each one was stored with its raw body and linked
+to the right incident with the right work notes, or dead-lettered, in `v2` and in `hybrid`, locally, in CI or against the
+dev environment. Scenarios and how to run it: `sre-alerts-v2-e2e.md`.
 
 ## Phase 2 (before v2 replaces v1)
 

@@ -15,6 +15,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -23,7 +24,8 @@ import (
 )
 
 // AuditLogAdminHandler serves the CSM portal's audit log screen: searching the log
-// and choosing which tables are audited. The service decides who may.
+// and asking for, approving or turning down changes to which tables are audited. The
+// service decides who may.
 type AuditLogAdminHandler struct {
 	svc service.AuditLogAdminService
 }
@@ -75,28 +77,58 @@ func (h *AuditLogAdminHandler) ListColumns(w http.ResponseWriter, r *http.Reques
 	writeAuditJSON(w, resp)
 }
 
-// RegisterTable handles PUT /audit-log/tables/{table}.
-func (h *AuditLogAdminHandler) RegisterTable(w http.ResponseWriter, r *http.Request) {
-	var req domain.RegisterAuditTableRequest
-	if !decodeOptionalRequest(w, r, &req) {
-		return
-	}
-	h.done(w, r, h.svc.RegisterTable(r.Context(), r.PathValue("table"), req))
-}
-
-// UpdateTable handles PATCH /audit-log/tables/{table}.
-func (h *AuditLogAdminHandler) UpdateTable(w http.ResponseWriter, r *http.Request) {
-	var req domain.UpdateAuditTableRequest
+// CreateRequest handles POST /audit-log/requests.
+func (h *AuditLogAdminHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
+	var req domain.CreateAuditChangeRequest
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	h.done(w, r, h.svc.UpdateTable(r.Context(), r.PathValue("table"), req))
-}
-
-func (h *AuditLogAdminHandler) done(w http.ResponseWriter, r *http.Request, err error) {
+	resp, err := h.svc.CreateChangeRequest(r.Context(), req)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// ListRequests handles GET /audit-log/requests.
+func (h *AuditLogAdminHandler) ListRequests(w http.ResponseWriter, r *http.Request) {
+	resp, err := h.svc.ListChangeRequests(r.Context(), r.URL.Query().Get("status"))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAuditJSON(w, resp)
+}
+
+// Approve handles POST /audit-log/requests/{id}/approve.
+func (h *AuditLogAdminHandler) Approve(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, h.svc.ApproveChangeRequest)
+}
+
+// Reject handles POST /audit-log/requests/{id}/reject.
+func (h *AuditLogAdminHandler) Reject(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, h.svc.RejectChangeRequest)
+}
+
+// Cancel handles POST /audit-log/requests/{id}/cancel.
+func (h *AuditLogAdminHandler) Cancel(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, h.svc.CancelChangeRequest)
+}
+
+func (h *AuditLogAdminHandler) decide(w http.ResponseWriter, r *http.Request,
+	call func(ctx context.Context, id, note string) (domain.AuditChangeRequest, error)) {
+	var body domain.DecideAuditChangeRequest
+	if !decodeOptionalRequest(w, r, &body) {
+		return
+	}
+	resp, err := call(r.Context(), r.PathValue("id"), body.Note)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAuditJSON(w, resp)
 }

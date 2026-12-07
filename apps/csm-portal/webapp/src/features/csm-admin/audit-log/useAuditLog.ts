@@ -24,14 +24,17 @@ import {
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
 import type {
+  BeAuditChangeRequest,
+  BeAuditChangeRequestsResponse,
+  BeAuditRequestStatus,
+  BeCreateAuditChangeRequestPayload,
+  BeDecideAuditChangeRequestPayload,
   BeAuditLogSearchRequest,
   BeAuditLogSearchResponse,
   BeAuditTable,
   BeAuditTableColumn,
   BeAuditTableColumnsResponse,
   BeAuditTablesResponse,
-  BeRegisterAuditTablePayload,
-  BeUpdateAuditTablePayload,
 } from "@api/backend/types";
 
 const PATH = "/audit-log";
@@ -96,46 +99,65 @@ export function useGetAuditTableColumns(
   });
 }
 
-interface SaveAuditTableVariables {
-  table: string;
-  payload: BeRegisterAuditTablePayload;
-}
-
 /**
- * Starts auditing a table, or changes what is logged for it
- * (`PUT /audit-log/tables/{table}`), then refreshes the table list. From the
- * moment it succeeds, updates and deletes of the table are logged.
+ * Asks for a change to what is audited (`POST /audit-log/requests`). Nothing changes
+ * until another admin approves it, so only the list of requests is refreshed.
  */
-export function useSaveAuditTable(): UseMutationResult<void, Error, SaveAuditTableVariables> {
+export function useCreateAuditChangeRequest(): UseMutationResult<BeAuditChangeRequest, Error, BeCreateAuditChangeRequestPayload> {
   const api = useBackendApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, SaveAuditTableVariables>({
-    mutationFn: async ({ table, payload }): Promise<void> => {
-      await api.put<BeRegisterAuditTablePayload, void>(`${PATH}/tables/${encodeURIComponent(table)}`, payload);
+  return useMutation<BeAuditChangeRequest, Error, BeCreateAuditChangeRequestPayload>({
+    mutationFn: async (payload): Promise<BeAuditChangeRequest> => {
+      const created = await api.post<BeCreateAuditChangeRequestPayload, BeAuditChangeRequest>(`${PATH}/requests`, payload);
+      if (!created) throw new Error("The request could not be sent.");
+      return created;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.CSM_ADMIN_AUDIT_TABLES] });
+      void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.CSM_ADMIN_AUDIT_REQUESTS] });
     },
   });
 }
 
-interface UpdateAuditTableVariables {
-  table: string;
-  payload: BeUpdateAuditTablePayload;
+/** The requests, newest first (200 at most; `truncated` says older ones were left out). `status` is one state or "ALL". */
+export function useGetAuditChangeRequests(status: BeAuditRequestStatus | "ALL"): UseQueryResult<BeAuditChangeRequestsResponse, Error> {
+  const api = useBackendApi();
+  return useQuery<BeAuditChangeRequestsResponse, Error>({
+    queryKey: [ApiQueryKeys.CSM_ADMIN_AUDIT_REQUESTS, status],
+    queryFn: async (): Promise<BeAuditChangeRequestsResponse> => {
+      const response = await api.get<BeAuditChangeRequestsResponse>(`${PATH}/requests?status=${status}`);
+      // No body is a failure, not "no requests": an empty list reads as nothing waiting.
+      if (!response) throw new Error("The requests could not be read.");
+      return { requests: response.requests ?? [], truncated: response.truncated === true };
+    },
+    staleTime: 15_000,
+  });
+}
+
+interface DecideAuditChangeRequestVariables {
+  id: string;
+  decision: "approve" | "reject" | "cancel";
+  note?: string;
 }
 
 /**
- * Stops auditing a table (a reason is required) or starts it again with the
- * settings it had (`PATCH /audit-log/tables/{table}`), then refreshes the list.
+ * Approves, rejects or cancels a request (`POST /audit-log/requests/{id}/{decision}`).
+ * An approval changes what is audited, so the tables are refreshed with the requests.
  */
-export function useUpdateAuditTable(): UseMutationResult<void, Error, UpdateAuditTableVariables> {
+export function useDecideAuditChangeRequest(): UseMutationResult<BeAuditChangeRequest, Error, DecideAuditChangeRequestVariables> {
   const api = useBackendApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, UpdateAuditTableVariables>({
-    mutationFn: async ({ table, payload }): Promise<void> => {
-      await api.patch<BeUpdateAuditTablePayload, void>(`${PATH}/tables/${encodeURIComponent(table)}`, payload);
+  return useMutation<BeAuditChangeRequest, Error, DecideAuditChangeRequestVariables>({
+    mutationFn: async ({ id, decision, note }): Promise<BeAuditChangeRequest> => {
+      const body: BeDecideAuditChangeRequestPayload = note ? { note } : {};
+      const decided = await api.post<BeDecideAuditChangeRequestPayload, BeAuditChangeRequest>(
+        `${PATH}/requests/${encodeURIComponent(id)}/${decision}`,
+        body,
+      );
+      if (!decided) throw new Error("The decision could not be recorded.");
+      return decided;
     },
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.CSM_ADMIN_AUDIT_REQUESTS] });
       void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.CSM_ADMIN_AUDIT_TABLES] });
     },
   });

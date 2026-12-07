@@ -196,6 +196,16 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: a Component Log Request starts the log collection pipeline.
+	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
+	if err != nil {
+		slog.Error("invalid log collection configuration", "err", err)
+		os.Exit(1)
+	}
+	if logCollectionEnabled {
+		caseHandler.WithLogCollection(customerEntityClient, logCollectionCfg)
+		slog.Info("Component Log Requests start the log collection pipeline")
+	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient)
 	projectHandler := handler.NewProjectHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
@@ -701,13 +711,17 @@ func main() {
 	route("PUT /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.PutDeescalator)
 	route("DELETE /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.DeleteDeescalator)
 	// Admin-only: the audit log screen (Admin > Audit log): search the log, see which
-	// tables are audited, start or stop auditing one. entity-service accepts only this
+	// tables are audited, and ask for a change to that (another admin approves it). entity-service accepts only this
 	// backend's client id acting for the signed-in person.
 	route("POST /audit-log/search", handler.PermAdmin, auditLogAdminHandler.Search)
 	route("GET /audit-log/tables", handler.PermAdmin, auditLogAdminHandler.ListTables)
 	route("GET /audit-log/tables/{table}/columns", handler.PermAdmin, auditLogAdminHandler.ListColumns)
-	route("PUT /audit-log/tables/{table}", handler.PermAdmin, auditLogAdminHandler.PutTable)
-	route("PATCH /audit-log/tables/{table}", handler.PermAdmin, auditLogAdminHandler.PatchTable)
+	// What is audited changes only through a request that a second admin approves.
+	route("POST /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.CreateRequest)
+	route("GET /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.ListRequests)
+	route("POST /audit-log/requests/{id}/approve", handler.PermAdmin, auditLogAdminHandler.Approve)
+	route("POST /audit-log/requests/{id}/reject", handler.PermAdmin, auditLogAdminHandler.Reject)
+	route("POST /audit-log/requests/{id}/cancel", handler.PermAdmin, auditLogAdminHandler.Cancel)
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
 	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
@@ -1265,6 +1279,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		srvErr = err
 	}
+	// Let log collection starts still retrying finish within the shutdown window.
+	caseHandler.WaitForLogCollection(shutdownCtx)
 	if srvErr != nil {
 		slog.Error("graceful shutdown failed", "err", srvErr)
 		os.Exit(1)

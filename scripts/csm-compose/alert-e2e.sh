@@ -15,24 +15,36 @@
 # specific language governing permissions and limitations
 # under the License.
 #
-# The SRE alert pipeline (v2) end to end, on the local stack, before staging.
+# The SRE alert pipeline (v2) end to end: the automated suite that shows the whole flow working, through its three
+# diagrams (Alert Edge -> queue -> CSM consumer -> alert processor -> incident), and fails if any step does not.
 #
-# Sends real (scrubbed) sample alerts of every source to AWS SQS (LocalStack) and Azure Service Bus (the emulator),
-# lets the entity-service build under test store and decide them, and checks every
-# step in the database and the queues: the raw body as sent, the canonical alert, the incident each alert is linked
-# to, a work note per repeat, one request sent twice stored once, unreadable messages dead-lettered, the queues left
-# empty; in hybrid, the logged shadow
-# decisions. The scenarios are in entity-service/internal/server/alert_e2e_harness_test.go.
-#
-# Needs the base stack's postgres and kafka running and migrated (docker compose up -d postgres kafka; the base
-# database is only copied, never changed). The Service Bus emulator and SQL Edge start with ACCEPT_EULA=Y: running
-# this accepts Microsoft's license terms for them, for local use.
+# POSTs real (scrubbed) sample alerts of every source to the Alert Edge (locally a stand-in), which queues them on AWS
+# SQS and Azure Service Bus, lets entity-service store and decide them, and checks every step in the database and the
+# queues, narrating each one: the gateway that took it, the raw body as sent, the incident each alert raised or joined,
+# a work note per repeat, one request sent twice stored once, unreadable messages dead-lettered, a database outage
+# survived, the edge's failover, retries and Chat fallback, hybrid raising nothing. The scenarios (S1-S15) are in
+# entity-service/internal/server/alert_e2e_*_test.go and entity-service/docs/specs/sre-alerts-v2-e2e.md.
 #
 # Usage:
-#   alert-e2e.sh            up, run, then down (ALERT_E2E_KEEP=1 keeps everything for a look afterwards)
-#   alert-e2e.sh up         build entity-service, copy the database, start the queues and the service
-#   alert-e2e.sh run        run the harness: v2 (E1-E4, E6), then hybrid (E11)
-#   alert-e2e.sh down       remove the containers, the database and the topic
+#   alert-e2e.sh            local: up, run, then down (ALERT_E2E_KEEP=1 keeps everything for a look afterwards)
+#   alert-e2e.sh ci         the same on a bare machine (GitHub Actions): starts postgres itself and builds the database
+#                           from every migration instead of copying the local csm_platform
+#   alert-e2e.sh dev        against the dev environment's edge, queues and database; no containers. Needs the ALERT_E2E_*
+#                           settings below and ALERT_E2E_DEV_CONFIRM=yes: it raises real incidents there
+#   alert-e2e.sh observe    sends nothing: traces the real alerts an environment received (ALERT_E2E_DATABASE_URL, read
+#                           access), each through gateway, tier, stored and incident. ALERT_E2E_OBSERVE_SINCE (default
+#                           30m), ALERT_E2E_OBSERVE_FOLLOW=10m keeps watching while you fire a test alert at a source
+#   alert-e2e.sh up | run | down   the local steps one at a time
+#
+# Local needs the base stack's postgres (docker compose up -d postgres); with its kafka running too, incident.created
+# is published as in a real deployment. The Service Bus emulator and SQL Edge start with ACCEPT_EULA=Y: running this
+# accepts Microsoft's license terms for them, for local use.
+#
+# dev settings: ALERT_E2E_DATABASE_URL (read access is enough), ALERT_E2E_EDGE_URL (the real edge, with {source} and
+# {tier}; optional ALERT_E2E_EDGE_HEADER "Name: value"), and SQS (ALERT_E2E_SQS_PRIORITY_URL,
+# ALERT_E2E_SQS_STANDARD_URL, optional ALERT_E2E_SQS_ACCESS_KEY_ID / _SECRET_ACCESS_KEY / _REGION) or Service Bus
+# (ALERT_E2E_SERVICEBUS with Send rights, ALERT_E2E_SB_PRIORITY, ALERT_E2E_SB_STANDARD), or both. Dev runs v2 only
+# (hybrid's S12 is local and CI only); ALERT_E2E_SOURCES picks the sources (default prometheus).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -48,11 +60,65 @@ psql_db() { "${COMPOSE[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres
 log() { printf '\n== %s\n' "$*"; }
 
 require_base() {
-  for s in postgres kafka; do
-    if ! "${COMPOSE[@]}" ps --status running --services | grep -qx "$s"; then
-      echo "the base stack's $s is not running: docker compose up -d postgres kafka" >&2
-      exit 1
+  if ! "${COMPOSE[@]}" ps --status running --services | grep -qx postgres; then
+    echo "the base stack's postgres is not running: docker compose up -d postgres" >&2
+    exit 1
+  fi
+  # incident.created is published only when the base stack's Kafka is there; nothing in the alert flow needs it.
+  if "${COMPOSE[@]}" ps --status running --services | grep -qx kafka; then
+    export ALERT_E2E_EVENT_PUBLISHING=true
+  else
+    export ALERT_E2E_EVENT_PUBLISHING=false
+  fi
+}
+
+# fresh_db builds the database from every migration, in the order make migrate applies them, and seeds the one user and
+# service incidents need: a bare machine (CI) has no csm_platform to copy.
+fresh_db() {
+  log "building $DB from every migration"
+  psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"
+  psql_db -d postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'csm_app') THEN
+    CREATE ROLE csm_app LOGIN PASSWORD 'devpassword'; END IF; END \$\$"
+  # Some migrations backfill data an empty database does not have (seeded project types and the like) and fail here, as
+  # they do in the pre-commit check's apply from empty. They are listed and skipped; any that the alert flow needs
+  # (the alert, incident, work item and comment migrations) failing stops the run.
+  local f n=0 failed=""
+  for f in $(cd entity-service/migrations && { ls [0-9][0-9][0-9][0-9]_*.sql | sort; ls 1[0-9][0-9][0-9][0-9][0-9]_*.sql | sort;
+             ls 0[0-9][0-9][0-9][0-9][0-9]_*.up.sql 2>/dev/null | sort || true; }); do
+    if psql_db -d "$DB" < "entity-service/migrations/$f" >/dev/null 2>"$WORK/migrate.err"; then
+      n=$((n + 1))
+      continue
     fi
+    failed="$failed $f"
+    case "$f" in
+      *alert*|*incident*|*work_item*|*comment*|*_user*|*service_table*|*group_table*)
+        echo "migration $f failed, and the alert flow needs it:" >&2
+        cat "$WORK/migrate.err" >&2
+        exit 1 ;;
+    esac
+  done
+  echo "$n migrations applied"
+  [ -z "$failed" ] || echo "skipped (data backfills an empty database cannot take):$failed"
+  psql_db -d "$DB" <<'SQL'
+INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
+VALUES ('00000000-0000-4000-8000-00000000e2e1', now(), now(), 'alert-e2e-caller', 'alert-e2e-caller@example.com', true)
+ON CONFLICT DO NOTHING;
+INSERT INTO service (id, created_on, updated_on, created_by, updated_by, name, number)
+VALUES ('00000000-0000-4000-8000-00000000e2e2', now(), now(), 'alert-e2e', 'alert-e2e', 'Alert e2e service', 'SVC-E2E-1')
+ON CONFLICT DO NOTHING;
+SQL
+}
+
+# copy_db copies the local csm_platform (its users and services) and applies the alert migrations on top.
+copy_db() {
+  log "copying csm_platform to $DB and applying the alert migrations"
+  psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"
+  "${COMPOSE[@]}" exec -T postgres sh -c "pg_dump -U postgres --no-owner --no-privileges csm_platform | psql -q -U postgres -d $DB" >/dev/null 2>&1
+  psql_db -d "$DB" -c "DROP TABLE IF EXISTS sre_alert CASCADE" -c "DROP SEQUENCE IF EXISTS sre_alert_seq" \
+    -c "DROP TABLE IF EXISTS alert CASCADE" -c "DROP SEQUENCE IF EXISTS alert_seq"
+  for f in 0306_alert.sql 0308_alert_columns.sql 0309_alert_drop_unused_columns.sql 0309_incident_open_alert_correlation_idx.sql \
+    0310_incident_resolved_alert_correlation_idx.sql 0315_alert_pipeline.sql 0316_alert_trim_pipeline_columns.sql 0317_alert_rename_columns.sql 100029_alert_rls.sql; do
+    psql_db -d "$DB" < "entity-service/migrations/$f" 2>&1 | grep -v 'NOTICE' || true
   done
 }
 
@@ -92,15 +158,7 @@ up() {
   (cd entity-service && GOOS=linux GOARCH="$(docker version --format '{{.Server.Arch}}')" CGO_ENABLED=0 \
     go build -o "$ALERT_E2E_BIN_DIR/entity-service" ./cmd/api)
 
-  log "copying csm_platform to $DB and applying the alert migrations"
-  psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"
-  "${COMPOSE[@]}" exec -T postgres sh -c "pg_dump -U postgres --no-owner --no-privileges csm_platform | psql -q -U postgres -d $DB" >/dev/null 2>&1
-  psql_db -d "$DB" -c "DROP TABLE IF EXISTS sre_alert CASCADE" -c "DROP SEQUENCE IF EXISTS sre_alert_seq" \
-    -c "DROP TABLE IF EXISTS alert CASCADE" -c "DROP SEQUENCE IF EXISTS alert_seq"
-  for f in 0306_alert.sql 0308_alert_columns.sql 0309_alert_drop_unused_columns.sql 0309_incident_open_alert_correlation_idx.sql \
-    0310_incident_resolved_alert_correlation_idx.sql 0315_alert_pipeline.sql 0316_alert_trim_pipeline_columns.sql 0317_alert_rename_columns.sql 100029_alert_rls.sql; do
-    psql_db -d "$DB" < "entity-service/migrations/$f" 2>&1 | grep -v 'NOTICE' || true
-  done
+  if [ "${ALERT_E2E_FRESH_DB:-}" = 1 ]; then fresh_db; else copy_db; fi
   psql_db -d "$DB" -c "GRANT USAGE ON SCHEMA public TO csm_app" -c "GRANT ALL ON ALL TABLES IN SCHEMA public TO csm_app" \
     -c "GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO csm_app" -c "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO csm_app"
   ALERT_E2E_SERVICE_ID=$(psql_db -d "$DB" -Atc "SELECT id FROM service ORDER BY support_group_id IS NULL, created_on LIMIT 1")
@@ -137,7 +195,9 @@ run_mode() { # mode
   start_service "$1"
   log "harness: $1"
   local rc=0
-  (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE="$1" \
+  local pg
+  pg=$("${COMPOSE[@]}" ps -q postgres)
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE="$1" ALERT_E2E_TARGET=local ALERT_E2E_POSTGRES_CONTAINER="$pg" \
     ALERT_E2E_DATABASE_URL="postgres://postgres:devpassword@127.0.0.1:5433/$DB?sslmode=disable" \
     AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=us-east-1 \
     ALERT_E2E_SQS_PRIORITY_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-priority-e2e \
@@ -166,6 +226,39 @@ run() {
   log "all scenarios passed"
 }
 
+dev() {
+  : "${ALERT_E2E_DATABASE_URL:?set ALERT_E2E_DATABASE_URL to the dev database; read access is enough}"
+  if [ "${ALERT_E2E_DEV_CONFIRM:-}" != yes ]; then
+    echo "The dev target sends real alerts to the dev queues and raises real incidents there (services named e2e-...)," >&2
+    echo "which may page whoever the dev environment pages. Set ALERT_E2E_DEV_CONFIRM=yes to run it." >&2
+    exit 2
+  fi
+  if [ "${ALERT_E2E_MODE:-v2}" != v2 ]; then
+    echo "The dev target runs v2 only: hybrid's scenario (S12) runs locally and in CI only. Unset ALERT_E2E_MODE." >&2
+    exit 2
+  fi
+  export ALERT_E2E_RUN="${ALERT_E2E_RUN:-dev$(date +%s)}"
+  log "harness against the dev environment (v2)"
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_TARGET=dev ALERT_E2E_MODE=v2 \
+    go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 15m)
+}
+
+observe() {
+  : "${ALERT_E2E_DATABASE_URL:?set ALERT_E2E_DATABASE_URL to the database to read the alerts from; read access is enough}"
+  log "real alerts received (read only, nothing is sent)"
+  (cd entity-service && ALERT_E2E_OBSERVE=1 go test ./internal/server/ -run 'TestServeAlertObserve' -count=1 -v -timeout 2h)
+}
+
+ci() {
+  export ALERT_E2E_FRESH_DB=1
+  log "starting postgres"
+  "${COMPOSE[@]}" up -d postgres >/dev/null
+  wait_for 90 "postgres" sh -c "${COMPOSE[*]} exec -T postgres pg_isready -U postgres"
+  trap down EXIT
+  up
+  run
+}
+
 down() {
   "${COMPOSE[@]}" rm -sfv alert-entity-service alert-servicebus alert-sqledge alert-localstack >/dev/null 2>&1 || true
   psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" >/dev/null 2>&1 || true
@@ -177,10 +270,13 @@ case "${1:-all}" in
   up) up ;;
   run) run ;;
   down) down ;;
+  dev) dev ;;
+  observe) observe ;;
+  ci) ci ;;
   all)
     if [ "${ALERT_E2E_KEEP:-}" != 1 ]; then trap down EXIT; fi
     up
     run
     ;;
-  *) sed -n '18,36p' "$0"; exit 2 ;;
+  *) sed -n '18,47p' "$0"; exit 2 ;;
 esac

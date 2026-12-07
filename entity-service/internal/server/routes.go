@@ -1634,6 +1634,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 	autoclosureHandler := handler.NewAutoclosureHandler(autoclosureSvc)
 
+	// Log collection for a Component Log Request. The router has no fallback
+	// token: only a token GITHUB_REPO_TOKENS lists for LOG_COLLECTION_REPO may
+	// send its dispatches (Config.Validate checks there is one).
+	logCollectionTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
+	if tokErr != nil {
+		log.Fatalf("invalid GitHub tokens: %v", tokErr)
+	}
+	logCollectionHandler := handler.NewLogCollectionHandler(service.NewLogCollectionService(
+		activeCaseSvc, accessSvc,
+		github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, "", logCollectionTokens),
+		cfg.LogCollectionRepo, cfg.CSMPortalBackendClientID))
+
 	// Case feedback (CSAT submissions): the ServiceNow data source reads it
 	// from the backing system; both Postgres data sources read
 	// work_item_feedback (migration 0102). Dual write deliberately does NOT
@@ -2898,6 +2910,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /cases/{id}/feedback", guardCaseID(caseHandler.SubmitCaseFeedback))
 	mux.HandleFunc("POST /cases/{id}/tags", guardCaseID(caseHandler.AddCaseTag))
 	mux.HandleFunc("DELETE /cases/{id}/tags/{tagId}", guardCaseID(caseHandler.RemoveCaseTag))
+	// Internal callers through the CSM portal backend only: checked by
+	// LogCollectionService, as CaseSLARecalcService does for its route.
+	mux.HandleFunc("POST /cases/{id}/log-collection", guardCaseID(logCollectionHandler.Start))
+	mux.HandleFunc("DELETE /cases/{id}/log-collection", guardCaseID(logCollectionHandler.Purge))
 	mux.HandleFunc("POST /tags/search", caseHandler.SearchTags)
 	// Deprecated: the query-parameter form of tag search, kept for one release
 	// so callers can be rolled out independently of this service. Remove it
@@ -3310,8 +3326,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			service.NewAuditLogMaintenanceService(repository.NewAuditLogRepository(repository.NewScoped(db)), cfg.AuditLogMonthsAhead, cfg.AuditLogRetentionMonths))
 		mux.HandleFunc("POST /audit-log/maintenance", serviceOnly(accessSvc, auditLogMaintenanceHandler.Run))
 
-		// The CSM portal's audit log screen (migration 0318): read the log, choose which
-		// tables are audited. The service accepts only csm-portal-backend acting for a
+		// The CSM portal's audit log screen (migrations 0318, 0320): read the log, and ask
+		// for changes to which tables are audited. The service accepts only csm-portal-backend acting for a
 		// signed-in internal person, after its own admin check.
 		auditLogAdminHandler := handler.NewAuditLogAdminHandler(service.NewAuditLogAdminService(
 			repository.NewAuditLogAdminRepository(repository.NewScoped(db)),
@@ -3319,8 +3335,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /audit-log/search", auditLogAdminHandler.Search)
 		mux.HandleFunc("GET /audit-log/tables", auditLogAdminHandler.ListTables)
 		mux.HandleFunc("GET /audit-log/tables/{table}/columns", auditLogAdminHandler.ListColumns)
-		mux.HandleFunc("PUT /audit-log/tables/{table}", auditLogAdminHandler.RegisterTable)
-		mux.HandleFunc("PATCH /audit-log/tables/{table}", auditLogAdminHandler.UpdateTable)
+		// What is audited changes only through a request that a second admin approves.
+		mux.HandleFunc("POST /audit-log/requests", auditLogAdminHandler.CreateRequest)
+		mux.HandleFunc("GET /audit-log/requests", auditLogAdminHandler.ListRequests)
+		mux.HandleFunc("POST /audit-log/requests/{id}/approve", auditLogAdminHandler.Approve)
+		mux.HandleFunc("POST /audit-log/requests/{id}/reject", auditLogAdminHandler.Reject)
+		mux.HandleFunc("POST /audit-log/requests/{id}/cancel", auditLogAdminHandler.Cancel)
 	}
 
 	// PLG Customer Success Portal. Every repository, service, handler and route
