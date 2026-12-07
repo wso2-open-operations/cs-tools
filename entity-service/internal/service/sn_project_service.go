@@ -795,8 +795,9 @@ type projectDateRange struct {
 	name, from, to string
 }
 
-// projectDateRanges lists the onboarding date range filters of req, by the
-// request field prefix ("onboardingStartDate" for onboardingStartDateFrom/To).
+// projectDateRanges lists the date range filters of req (the onboarding dates
+// and the licence download and usage days), by the request field prefix
+// ("onboardingStartDate" for onboardingStartDateFrom/To).
 func projectDateRanges(req domain.SearchProjectsRequest) []projectDateRange {
 	return []projectDateRange{
 		{"onboardingStartDate", req.OnboardingStartDateFrom, req.OnboardingStartDateTo},
@@ -804,6 +805,8 @@ func projectDateRanges(req domain.SearchProjectsRequest) []projectDateRange {
 		{"goLiveDate", req.GoLiveDateFrom, req.GoLiveDateTo},
 		{"onboardingExpiryDate", req.OnboardingExpiryDateFrom, req.OnboardingExpiryDateTo},
 		{"productionReadinessCompletionDate", req.ProductionReadinessCompletionDateFrom, req.ProductionReadinessCompletionDateTo},
+		{"licenseDownloaded", req.LicenseDownloadedFrom, req.LicenseDownloadedTo},
+		{"usagePublished", req.UsagePublishedFrom, req.UsagePublishedTo},
 	}
 }
 
@@ -856,6 +859,9 @@ func rejectPostgresOnlyProjectSearch(req domain.SearchProjectsRequest) error {
 		if r.from != "" || r.to != "" {
 			return &apierror.ValidationError{Msg: errProjectSearchUnsupported(r.name + "From/" + r.name + "To")}
 		}
+	}
+	if err := rejectPostgresOnlyProjectConsumptionSearch(req); err != nil {
+		return err
 	}
 	if req.SortBy != "" && req.SortBy != "endDate" {
 		return &apierror.ValidationError{Msg: errProjectSearchUnsupported("sortBy " + strconv.Quote(req.SortBy))}
@@ -988,6 +994,9 @@ func validateProjectSearchFilters(req domain.SearchProjectsRequest) error {
 		if strings.ContainsRune(r, 0) {
 			return &apierror.ValidationError{Msg: "regions must not contain NUL characters"}
 		}
+	}
+	if err := validateProjectConsumptionFilters(req); err != nil {
+		return err
 	}
 	// The repository binds these as uuid[], so a non-UUID would be a 500.
 	if err := validateUUIDs("onboardingOwnerIds", req.OnboardingOwnerIDs); err != nil {

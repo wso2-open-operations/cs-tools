@@ -363,6 +363,10 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		argIdx++
 	}
 
+	// Licence download and published usage (internal callers; the service has
+	// already refused anyone else).
+	where, filterArgs, argIdx = appendProjectConsumptionFilters(where, filterArgs, argIdx, req)
+
 	return where, filterArgs, argIdx, nil
 }
 

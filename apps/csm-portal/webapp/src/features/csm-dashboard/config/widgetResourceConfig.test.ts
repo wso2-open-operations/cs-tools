@@ -659,9 +659,87 @@ describe("WIDGET_RESOURCE_CONFIG.project.buildSearchRequestBody", () => {
 
     expect(body.pagination).toEqual({ offset: 0, limit: 5 });
   });
+
+  it("sends the licence download and usage filters flat, the flags as JSON booleans", () => {
+    const body = build({
+      filters: {
+        licenseDownloaded: true,
+        usagePublished: false,
+        usagePublishedFrom: "2026-09-21",
+        usagePublishedTo: "2026-10-21",
+        usageSource: "API_CALL",
+      },
+      offset: 0,
+      limit: 10,
+    });
+
+    expect(body).toEqual({
+      licenseDownloaded: true,
+      usagePublished: false,
+      usagePublishedFrom: "2026-09-21",
+      usagePublishedTo: "2026-10-21",
+      usageSource: "API_CALL",
+      pagination: { offset: 0, limit: 10 },
+    });
+  });
+
+  it("turns the preview URL round trip's string lists back into scalars and booleans", () => {
+    const body = build({
+      filters: {
+        licenseDownloaded: ["false"],
+        usagePublished: ["true"],
+        licenseDownloadedFrom: ["2026-01-01"],
+        licenseDownloadedTo: ["2026-06-30"],
+        usageSource: ["FILE_UPLOAD"],
+      },
+      offset: 0,
+      limit: 10,
+    });
+
+    expect(body).toEqual({
+      licenseDownloaded: false,
+      usagePublished: true,
+      licenseDownloadedFrom: "2026-01-01",
+      licenseDownloadedTo: "2026-06-30",
+      usageSource: "FILE_UPLOAD",
+      pagination: { offset: 0, limit: 10 },
+    });
+  });
+
+  it("drops a consumption flag that reads as neither true nor false rather than sending it to be rejected", () => {
+    const body = build({ filters: { licenseDownloaded: "maybe", usagePublished: [] }, offset: 0, limit: 10 });
+
+    expect(body).toEqual({ pagination: { offset: 0, limit: 10 } });
+  });
+
+  it("sends the same flat filters, flags included, under `filters` for the aggregate", () => {
+    const aggregate = WIDGET_RESOURCE_CONFIG.project.buildGroupByBody!;
+
+    expect(aggregate({ usagePublished: ["true"], usagePublishedFrom: ["2026-09-21"] })).toEqual({
+      filters: { usagePublished: true, usagePublishedFrom: "2026-09-21" },
+    });
+  });
 });
 
 describe("WIDGET_RESOURCE_CONFIG.project.buildHref", () => {
+  // The projects list has no control for the licence download and usage
+  // filters, so a tile that sets one must open the preview page: the list
+  // would otherwise show every project, not the ones the tile counted.
+  it("sends a licence download or usage filter to the preview page, false and a window included", () => {
+    for (const filters of [
+      { licenseDownloaded: true },
+      { licenseDownloaded: false },
+      { usagePublished: false },
+      { usagePublishedFrom: "2026-09-21" },
+      { licenseDownloadedTo: "2026-06-30" },
+      { usageSource: "API_CALL" },
+      { onboardingStatus: ["In-Progress"], usagePublished: true },
+    ]) {
+      const href = WIDGET_RESOURCE_CONFIG.project.buildHref(filters as Record<string, unknown>);
+      expect(href.startsWith("/customers/projects")).toBe(false);
+    }
+  });
+
   // Used to unconditionally return the bare path and ignore `filters`
   // entirely — reported live: clicking a tile like "Active Onboarding"
   // (`query: {onboardingStatus: ["In-Progress"]}`) landed on the plain,

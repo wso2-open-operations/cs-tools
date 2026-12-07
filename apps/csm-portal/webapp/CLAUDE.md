@@ -1019,6 +1019,17 @@ Four of the five shapes do the same thing — issue that `resourceType`'s own `P
 
 Separately, `CsmProjectsPage.tsx`'s `onboardingStatus` used to be seeded from the URL **only in a `useState` initializer**, which only ever runs once on mount — so a URL change that doesn't remount the page (the route stays `/customers/projects`, only the query string differs: browser back/forward across two different dashboard-tile click-throughs, or any other same-route navigation) left the filter control and the search request showing the first click's status instead of the URL's current one. Fixed by dropping the separate state entirely: `onboardingStatus` is now derived straight from `searchParams.get("onboardingStatus")` on every render (`useMemo`, keyed on that string so the array reference stays stable across unrelated re-renders), and `handleOnboardingStatusChange` writes directly to the URL instead of to local state — one source of truth, nothing to go stale. Pagination still needs resetting whenever the param changes, including from an external navigation `handleOnboardingStatusChange` didn't cause (and so didn't already reset itself for) — a small `useEffect` keyed on the param handles that one piece, with the same `eslint-disable-next-line react-hooks/set-state-in-effect` escape hatch (and the same justification: syncing state to an external source) `QuickNav.tsx`'s own initial-`q`/`goto`-param sync already uses.
 
+**`project` widgets by licence download and usage.** `licenseDownloaded` / `usagePublished` (JSON booleans),
+`licenseDownloadedFrom` / `To`, `usagePublishedFrom` / `To` and `usageSource`. `projectSearchFilters` unwraps the
+single-valued ones and turns the two flags back into booleans after the preview page's URL round trip (a flag that
+reads as neither true nor false is dropped), for the search and the aggregate alike. The four date keys are flat
+date keys (`FLAT_DATE_FILTER_KEYS`) resolved against the **UTC** date (`UTC_DATE_FILTER_KEYS`), since the usage rows
+and the download time are kept by UTC day: "last 30 days" is `__daysAgo:29__` to `__today__` (both ends count, so 30 days) in any local timezone.
+The projects list has no control for them, so a tile that sets one (`false` counts as set) opens the preview page,
+which `buildHref` does through `hasFiltersBeyond`; do not add them to `PROJECT_LIST_FILTER_KEYS` without a control.
+A `licenseDownloaded` / `usagePublished` bucket opens `{licenseDownloaded|usagePublished: key === "true"}`, merged
+with the widget's own window and source, which the bucket's count used.
+
 **PLG widgets (`plg_organization`, `plg_registration`).** Count, list, pie and bar, and a registration
 line. A list row shows the company id and a masked email (`CompanyName`, `MaskedEmail`), as the PLG
 pages do; the organisation page reveals them. Both searches take the same `filters` (`OrganizationSearchFilters`), so `plgSearchFilters` cleans

@@ -385,6 +385,10 @@ describe("useWidgetGroupByData", () => {
   it.each([
     ["onboardingStatus", "In-Progress", { onboardingStatus: ["In-Progress"] }],
     ["region", "apac", { regions: ["apac"] }],
+    ["licenseDownloaded", "true", { licenseDownloaded: true }],
+    ["licenseDownloaded", "false", { licenseDownloaded: false }],
+    ["usagePublished", "true", { usagePublished: true }],
+    ["usagePublished", "false", { usagePublished: false }],
   ] as const)("opens the projects of a %s bucket", async (field, key, want) => {
     postMock.mockResolvedValue({ groups: [{ key, label: key, count: 1 }], othersCount: 0, totalRecords: 1 });
     const { result } = renderHook(() => useWidgetGroupByData("w", "project", {}, { field }), { wrapper });

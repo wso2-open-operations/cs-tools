@@ -5418,8 +5418,8 @@ paths:
   /projects/aggregate:
     post:
       summary: >-
-        Count projects per onboarding owner, onboarding status or region
-        (Postgres data sources only).
+        Count projects per onboarding owner, onboarding status, region, licence
+        download or published usage (Postgres data sources only).
       description: >-
         Counts exactly the projects POST /projects/search matches for the same
         filters, scoped to the caller the same way. A project with no value for
@@ -5447,6 +5447,14 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: >-
+            The caller is not internal and used a license download or usage
+            filter, or grouped by licenseDownloaded or usagePublished.
           content:
             application/json:
               schema:
@@ -5493,7 +5501,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: On the Postgres data source, the caller's x-user-id-token resolves to a real but insufficient user (inactive, unknown to this data source, or not a customer/internal person).
+          description: On the Postgres data source, the caller's x-user-id-token resolves to a real but insufficient user (inactive, unknown to this data source, or not a customer/internal person), or the caller is not internal and used a license download or usage filter (licenseDownloaded, licenseDownloadedFrom/To, usagePublished, usagePublishedFrom/To, usageSource).
           content:
             application/json:
               schema:
@@ -24839,11 +24847,22 @@ components:
             - $ref: '#/components/schemas/SearchProjectsRequest'
         groupBy:
           type: string
-          enum: [onboardingOwner, onboardingStatus, region]
+          enum: [onboardingOwner, onboardingStatus, region, licenseDownloaded, usagePublished]
           description: >-
             onboardingOwner buckets by the owner's user id (label: their name,
             else email); onboardingStatus by the status label; region by the
             account region, ignoring case and surrounding spaces.
+            licenseDownloaded and usagePublished each give two buckets, keys
+            "true" and "false"; only a group that has projects is returned, so
+            there are one or two, and maxGroups folds a smaller one into
+            othersCount as for any grouping. licenseDownloaded takes no
+            licenseDownloaded, licenseDownloadedFrom or licenseDownloadedTo filter
+            and usagePublished no usagePublished filter (400): the grouping already
+            splits the projects by it. A usagePublished grouping is defined by the
+            filters' usagePublishedFrom/To and usageSource, which define its groups
+            instead of narrowing the projects counted, so a window never hides the
+            "false" group; a group's own filter (usagePublished true or false plus
+            the same window) opens it. Internal callers only (403 otherwise).
         maxGroups:
           type: integer
           minimum: 0
@@ -25053,6 +25072,60 @@ components:
             inclusive); a project with no such date never matches. Must not be
             before the matching From bound. Postgres only; a 400 on any other data
             source.
+        licenseDownloaded:
+          type: boolean
+          description: >-
+            true keeps projects whose licence (tracking) file has been generated
+            (project.consumption_tracking_file_generated_on is set), false the
+            ones that never were; absent applies no filter. false with
+            licenseDownloadedFrom/To is a 400 (a project with no download time
+            has no day). Internal callers only (403 otherwise); Postgres only,
+            a 400 on any other data source.
+        licenseDownloadedFrom:
+          type: string
+          format: date
+          description: >-
+            Only projects whose licence file was generated on or after this UTC
+            day (yyyy-MM-dd, inclusive); a project never downloaded never
+            matches. Must not be after licenseDownloadedTo. Same restrictions
+            as licenseDownloaded.
+        licenseDownloadedTo:
+          type: string
+          format: date
+          description: >-
+            Only projects whose licence file was generated on or before this
+            UTC day (yyyy-MM-dd, inclusive). Same restrictions as
+            licenseDownloaded.
+        usagePublished:
+          type: boolean
+          description: >-
+            true keeps projects that have published usage (a daily_usage_summary
+            row for one of their nodes, matched by the node's reported project
+            key), false the ones that have none, counting only rows inside
+            usagePublishedFrom/To and of usageSource when those are set. A
+            window or source without usagePublished reads as true. Internal
+            callers only (403 otherwise); Postgres only, a 400 on any other
+            data source.
+        usagePublishedFrom:
+          type: string
+          format: date
+          description: >-
+            Counts only usage rows on or after this UTC day (yyyy-MM-dd,
+            inclusive). Must not be after usagePublishedTo. Same restrictions as
+            usagePublished.
+        usagePublishedTo:
+          type: string
+          format: date
+          description: >-
+            Counts only usage rows on or before this UTC day (yyyy-MM-dd,
+            inclusive). Same restrictions as usagePublished.
+        usageSource:
+          type: string
+          enum: [API_CALL, FILE_UPLOAD]
+          description: >-
+            Counts only usage rows supplied this way: API_CALL (reported live)
+            or FILE_UPLOAD (an uploaded offline report). Same restrictions as
+            usagePublished.
         closureStates:
           type: array
           items:
