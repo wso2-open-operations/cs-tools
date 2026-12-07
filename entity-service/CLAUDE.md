@@ -455,6 +455,19 @@ so an alert-born incident is exactly the entity the `incident.*` events
 describe. csm-notification-service's call-escalation ladder escalates it like
 any other.
 
+**`IncidentView` carries the incident's linked project (`project.id`/`name`/`key`/`subscriptionType`),
+sourced via `work_item.project_id`** — the same column every other `work_item` type already carries,
+incident included (`incident.id = work_item.id`), but one the `incident` table and `IncidentView`
+never surfaced on their own before. `subscriptionType` is the project's `project_type.name`
+(`project.project_type_id`) run through the same `projectTypeNameToSubscriptionType` mapping
+`ProjectView.SubscriptionType` already uses — not re-derived, the one function reused. Nil/zero
+when the incident has no project linked (a valid, pre-existing state, the same as
+`CaseView.ProjectDetails`); `name` is `null` (a `*string`) for a linked project with no name,
+since `project.name` is nullable, unlike `project.key`; `subscriptionType` is likewise `null` (a `*SubscriptionType`) when the project has no project type, and an unrecognized type name passes through as its derived string (the schema is a plain string, not a closed enum). Only `GetIncidentByID` (the detail read) populates it today;
+`SearchIncidents`/`SearchIncidentView` do not carry it yet. Added so a consumer can match an
+incident to its project's `key`/`subscriptionType` without a second lookup — see
+`apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
+
 ## Event Hub publishing
 
 `internal/eventbus` (a minimal Kafka producer for Azure Event Hub's
@@ -793,7 +806,17 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. A NULL cleared in Salesforce clears the column. For the
+  `deactivation_date`. Also `arr_today` (`arrTodayInUsd`, Account.ARR_TODAY__c
+  converted to USD by Salesforce, migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
+  (`writeAccountArrQuery`), so the shared column lists stay as they are. Only
+  `arrTodayInUsd` is read, never the record-currency `arrToday` (the org is
+  multi-currency) nor `arrNow`. It is realtime-only
+  in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
+  roll-up it fires no event and the duplicate guard skips an unmoved
+  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`. Migration 0321 cleared the values stored before the USD switch (they were `ARR_Now__c` in the record's currency); each account fills in again on its next event or refresh.
+  It is returned as `arrToday` (a decimal string) on `GET /accounts/{id}` only, never on a project
+  (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
+  A NULL cleared in Salesforce clears the column. For the
   three person columns only, an empty email clears but an email CSM cannot resolve
   to a user (no match, provisioning off or failed) keeps the stored value
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.
@@ -1359,6 +1382,14 @@ reopen logs a WARN at every start as the reminder.
   not link the invoice to a project yet (the invoice, its opportunity or the link is missing), it falls
   back to "does any project have one", so the local tables can only narrow the check. A `Project__c` event costs one database read when the project
   is not ACP-suspended.
+- **Inactive projects are skipped.** A project soft-deleted by a DELETED event (`is_active = FALSE`;
+  NULL counts as active) is not listed by the daily check and not counted by the invoice pre-check:
+  the data source no longer returns it, so checking it would fail every day. The event path still
+  reads it (`GetProjectBySfID`): a Salesforce event names a record that exists, and a RESTORED event
+  must reach the check even with the Project ingest off, which is what reactivates the row. A RESTORED
+  event or a later upsert sets it active again and daily scanning resumes (with the Project ingest
+  off, the row stays inactive until it is turned on, so only the event path reopens it). A scanned
+  project that errors still fails the check: only this filter is quiet.
 - **Suspension process overridden (`project.suspension_process_overridden`, migration 0281).** A
   CSM-owned `BOOLEAN NOT NULL DEFAULT FALSE`: when true, ACP must not evaluate the project. Exposed as
   `suspensionProcessOverridden` (always present, `false` by default) on `GET /projects/{id}` and

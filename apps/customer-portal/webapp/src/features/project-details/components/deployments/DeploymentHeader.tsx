@@ -28,6 +28,7 @@ import type { DeploymentHeaderProps } from "@features/project-details/types/proj
 export default function DeploymentHeader({
   count = 0,
   onAddClick,
+  canAdd = true,
   isLoading = false,
 }: DeploymentHeaderProps): JSX.Element {
   return (
@@ -51,17 +52,19 @@ export default function DeploymentHeader({
           {count} deployment environment{count !== 1 ? "s" : ""}
         </Typography>
       )}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <Button
-          variant="outlined"
-          color="primary"
-          startIcon={<Plus />}
-          size="small"
-          onClick={onAddClick}
-        >
-          Add Deployment
-        </Button>
-      </Box>
+      {canAdd && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Button
+            variant="outlined"
+            color="primary"
+            startIcon={<Plus />}
+            size="small"
+            onClick={onAddClick}
+          >
+            Add Deployment
+          </Button>
+        </Box>
+      )}
     </Box>
   );
 }

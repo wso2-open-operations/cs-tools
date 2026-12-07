@@ -1714,17 +1714,22 @@ export interface BeGrantableRolesResponse {
   roles: BeGrantableRole[];
 }
 
-/** `POST /users/{id}/roles` request body — grant one or more portal role keys
- * (see `GET /roles/grantable`) to an already-existing user via SCIM. */
-export interface BeGrantUserRolesPayload {
-  roles: string[];
+/** `PATCH /users/{id}/roles` request body — the changes to make to an
+ * already-existing user's portal roles, as role keys (see `GET
+ * /roles/grantable`). A role named in neither list is left alone; at least one
+ * key is required overall, and none may be in both lists. */
+export interface BePatchUserRolesPayload {
+  add?: string[];
+  remove?: string[];
 }
 
-/** `POST /users/{id}/roles` response. `granted` is always present (an empty
- * array, never `null`, on total failure); `failed` is omitted entirely on
- * full success rather than sent as an empty array. */
-export interface BeGrantUserRolesResponse {
-  granted: string[];
+/** `PATCH /users/{id}/roles` response. `added` and `removed` are always
+ * present (empty arrays, never `null`); `failed` lists the keys whose change
+ * was not made, from either list, and is omitted entirely on full success
+ * rather than sent as an empty array. */
+export interface BePatchUserRolesResponse {
+  added: string[];
+  removed: string[];
   failed?: string[];
 }
 

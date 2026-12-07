@@ -18,6 +18,7 @@ import { Box, Button, Paper, Typography } from "@wso2/oxygen-ui";
 import { Bot } from "@wso2/oxygen-ui-icons-react";
 import { type JSX } from "react";
 import { useNavigate } from "react-router";
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 
 /**
  * NoveraChatBanner component to display a "Start New Chat" card.
@@ -26,6 +27,10 @@ import { useNavigate } from "react-router";
  */
 export default function NoveraChatBanner(): JSX.Element {
   const navigate = useNavigate();
+  const { canCreateCase } = useCustomerPermissions();
+
+  // Starting a chat leads to creating a case, so a read-only user is not offered it.
+  if (!canCreateCase) return <></>;
 
   return (
     <Paper

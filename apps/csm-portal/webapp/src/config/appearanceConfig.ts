@@ -29,15 +29,36 @@ function optionalString(value: unknown): string | undefined {
 }
 
 /**
- * Anchors a bare configured logo path ("logos/acme.svg") to the site root so
- * it resolves the same way on every route, not relative to whatever page
- * happens to be open. A path that already starts with "/" or carries a
+ * Puts the portal's own origin in front of a root path ("/logo-dark.svg").
+ *
+ * A root path is resolved against the page's address, and inside a host
+ * application the page is the host's, so "/logo-dark.svg" would be asked of
+ * the host's site and come back missing. `base` is the address of the code
+ * that is running, which is always on the portal's own site. When that is not
+ * an http(s) address (under tests it is a file path) the path is returned as
+ * it is, which is what a page on the portal's own site needs anyway.
+ *
+ * @param path - A path starting with "/".
+ * @param base - Where the running code was loaded from.
+ * @returns The path on the portal's own site.
+ */
+export function onOwnSite(path: string, base: string = import.meta.url): string {
+  if (!path.startsWith("/") || path.startsWith("//")) return path;
+  const origin = new URL(base);
+  if (origin.protocol !== "http:" && origin.protocol !== "https:") return path;
+  return `${origin.origin}${path}`;
+}
+
+/**
+ * Anchors a configured logo path to the portal's own site root, so it resolves
+ * the same way on every route, and inside a host application as well as on its
+ * own. A bare path ("logos/acme.svg") is first made a root path. A value with a
  * scheme ("https:", "data:", ...) is returned unchanged.
  */
 function resolveLogoUrl(url: string | undefined): string | undefined {
   if (!url) return url;
-  if (url.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
-  return `/${url.replace(/^\.\//, "")}`;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
+  return onOwnSite(url.startsWith("/") ? url : `/${url.replace(/^\.\//, "")}`);
 }
 
 /**
@@ -69,7 +90,7 @@ export function companyName(): string {
 export function logoLightModeUrl(): string {
   return (
     resolveLogoUrl(optionalString(window.config?.CSM_PORTAL_LOGO_LIGHT_MODE_URL)) ??
-    DEFAULT_LOGO_LIGHT_MODE_URL
+    onOwnSite(DEFAULT_LOGO_LIGHT_MODE_URL)
   );
 }
 
@@ -84,6 +105,6 @@ export function logoDarkModeUrl(): string {
   return (
     resolveLogoUrl(optionalString(window.config?.CSM_PORTAL_LOGO_DARK_MODE_URL)) ??
     resolveLogoUrl(optionalString(window.config?.CSM_PORTAL_LOGO_LIGHT_MODE_URL)) ??
-    DEFAULT_LOGO_DARK_MODE_URL
+    onOwnSite(DEFAULT_LOGO_DARK_MODE_URL)
   );
 }

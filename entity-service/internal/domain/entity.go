@@ -667,22 +667,25 @@ type SupportTierRef struct {
 // sources for GET /accounts/{id}. SupportTier is returned as an {id, label}
 // object. Fields not available from a given data source are left nil.
 type AccountDetail struct {
-	ID                     string          `json:"id"`
-	Name                   string          `json:"name"`
-	Number                 string          `json:"number"`
-	Classification         string          `json:"classification"`
-	Pod                    *string         `json:"pod"`
-	SfID                   *string         `json:"sfId"`
-	Region                 *string         `json:"region"`
-	Country                *string         `json:"country"`
-	City                   *string         `json:"city"`
-	DriveLocation          *string         `json:"driveLocation"`
-	SupportTier            *SupportTierRef `json:"supportTier"`
-	ArrToday               *string         `json:"arrToday"`
-	TechnicalOwner         *PersonRef      `json:"technicalOwner"`
-	AccountManager         *PersonRef      `json:"accountManager"`
-	RenewalAccountManager  *PersonRef      `json:"renewalAccountManager"`
-	CustomerSuccessManager *PersonRef      `json:"customerSuccessManager"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Number         string          `json:"number"`
+	Classification string          `json:"classification"`
+	Pod            *string         `json:"pod"`
+	SfID           *string         `json:"sfId"`
+	Region         *string         `json:"region"`
+	Country        *string         `json:"country"`
+	City           *string         `json:"city"`
+	DriveLocation  *string         `json:"driveLocation"`
+	SupportTier    *SupportTierRef `json:"supportTier"`
+	// ArrToday is the account's current ARR (Salesforce Account.ARR_TODAY__c,
+	// converted to USD) as a decimal string. On Postgres: set only for internal callers on
+	// an internal portal, null for everyone else and until synced.
+	ArrToday               *string    `json:"arrToday"`
+	TechnicalOwner         *PersonRef `json:"technicalOwner"`
+	AccountManager         *PersonRef `json:"accountManager"`
+	RenewalAccountManager  *PersonRef `json:"renewalAccountManager"`
+	CustomerSuccessManager *PersonRef `json:"customerSuccessManager"`
 	// CreTeam is the account's CRE (customer relationship engineering) team,
 	// resolved to a named group reference -- account.cre_team_id (migration
 	// 000074) on the Postgres data source. Mirrors AccountRef.CreTeam.
@@ -838,6 +841,9 @@ type SalesforceAccountUpsert struct {
 	AccountVertical             *string
 	LostReasonCategory          *string
 	DeactivationDate            *time.Time
+	// ArrToday is the account's current ARR in USD (Account.ARR_TODAY__c as
+	// converted by Salesforce, Sales Entity `arrTodayInUsd`); nil clears it.
+	ArrToday *float64
 }
 
 // Salesforce Project_Contact__c states, as stored in Salesforce State__c and
@@ -7142,24 +7148,55 @@ type IncidentWatchListItem struct {
 	Email string `json:"email"`
 }
 
+// IncidentProjectRef is an incident's linked project: EntityRef's id/name plus
+// the project's own `key` column and its derived SubscriptionType (see that
+// type's own doc comment -- the same project_type.name -> SubscriptionType
+// mapping ProjectView.SubscriptionType already uses, via the repository's own
+// projectTypeNameToSubscriptionType). CaseView.ProjectDetails (a plain
+// EntityRef) carries only id/name because nothing downstream of it needs
+// either; this one does -- see IncidentView.Project's own doc comment.
+//
+// Name is a pointer because project.name is nullable in the schema (unlike
+// project.key, which is NOT NULL UNIQUE): a linked project with no name
+// serialises as `"name": null` rather than an empty string that looks like
+// a real, blank name.
+type IncidentProjectRef struct {
+	ID   string  `json:"id"`
+	Name *string `json:"name"`
+	Key  string  `json:"key"`
+	// SubscriptionType is nil (JSON null) when the project has no project
+	// type recorded (project.project_type_id is nullable), so "no type" is
+	// not collapsed into an empty string.
+	SubscriptionType *SubscriptionType `json:"subscriptionType"`
+}
+
 // IncidentView is the full detail representation returned by GET /incidents/{id}.
 type IncidentView struct {
-	ID                 *string                 `json:"id"`
-	Number             *string                 `json:"number"`
-	OpenedOn           *string                 `json:"openedOn"`
-	Subject            *string                 `json:"subject"`
-	Caller             *EntityRef              `json:"caller"`
-	Priority           *string                 `json:"priority"`
-	State              *string                 `json:"state"`
-	Category           *string                 `json:"category"`
-	Subcategory        *string                 `json:"subcategory"`
-	Parent             *EntityRef              `json:"parent"`
-	ParentIncident     *EntityRef              `json:"parentIncident"`
-	AssignmentGroup    *EntityRef              `json:"assignmentGroup"`
-	AssignedTo         *EntityRef              `json:"assignedTo"`
-	Service            *EntityRef              `json:"service"`
-	ServiceOffering    *EntityRef              `json:"serviceOffering"`
-	ConfigurationItem  *EntityRef              `json:"configurationItem"`
+	ID                *string    `json:"id"`
+	Number            *string    `json:"number"`
+	OpenedOn          *string    `json:"openedOn"`
+	Subject           *string    `json:"subject"`
+	Caller            *EntityRef `json:"caller"`
+	Priority          *string    `json:"priority"`
+	State             *string    `json:"state"`
+	Category          *string    `json:"category"`
+	Subcategory       *string    `json:"subcategory"`
+	Parent            *EntityRef `json:"parent"`
+	ParentIncident    *EntityRef `json:"parentIncident"`
+	AssignmentGroup   *EntityRef `json:"assignmentGroup"`
+	AssignedTo        *EntityRef `json:"assignedTo"`
+	Service           *EntityRef `json:"service"`
+	ServiceOffering   *EntityRef `json:"serviceOffering"`
+	ConfigurationItem *EntityRef `json:"configurationItem"`
+	// Project is the incident's linked project (id, name, key), resolved via
+	// work_item.project_id -- the same column every other work_item type
+	// already carries, incident included (incident.id = work_item.id). Nil
+	// when the incident has no project linked, a valid pre-existing state
+	// (same as CaseView.ProjectDetails). Added so apps/csm-portal/backend's
+	// project-scoped incident-comment restriction can match an incident to
+	// its project's key without a second lookup -- see that repo's own
+	// CLAUDE.md for the consumer side.
+	Project            *IncidentProjectRef     `json:"project"`
 	ContactType        *string                 `json:"contactType"`
 	Impact             *string                 `json:"impact"`
 	Urgency            *string                 `json:"urgency"`

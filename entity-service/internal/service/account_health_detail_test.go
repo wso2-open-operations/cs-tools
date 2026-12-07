@@ -45,7 +45,7 @@ const healthDetailAccountID = "00000000-0000-0000-0000-000000000001"
 
 func TestGetAccountHealthDetail_RejectsMalformedID(t *testing.T) {
 	repo := &healthDetailRepo{}
-	_, err := NewAccountService(repo).GetAccountHealthDetail(context.Background(), "not-a-uuid")
+	_, err := NewAccountService(repo, nil).GetAccountHealthDetail(context.Background(), "not-a-uuid")
 	var verr *apierror.ValidationError
 	if !errors.As(err, &verr) || repo.got != "" {
 		t.Fatalf("err = %v (repo called with %q), want ValidationError before any query", err, repo.got)
@@ -54,7 +54,7 @@ func TestGetAccountHealthDetail_RejectsMalformedID(t *testing.T) {
 
 func TestGetAccountHealthDetail_PassesNotFoundThrough(t *testing.T) {
 	repo := &healthDetailRepo{err: &apierror.NotFoundError{Msg: "account not found"}}
-	_, err := NewAccountService(repo).GetAccountHealthDetail(context.Background(), healthDetailAccountID)
+	_, err := NewAccountService(repo, nil).GetAccountHealthDetail(context.Background(), healthDetailAccountID)
 	var nf *apierror.NotFoundError
 	if !errors.As(err, &nf) {
 		t.Fatalf("err = %v, want NotFoundError", err)
@@ -74,7 +74,7 @@ func TestGetAccountHealthDetail_BuildsGoLiveStatusPerProject(t *testing.T) {
 			{GoLiveState: "failure", Detail: domain.ProjectHealthDetail{ID: "p3", Name: "Three"}},
 		},
 	}}
-	got, err := NewAccountService(repo).GetAccountHealthDetail(context.Background(), healthDetailAccountID)
+	got, err := NewAccountService(repo, nil).GetAccountHealthDetail(context.Background(), healthDetailAccountID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestGetAccountHealthDetail_BuildsGoLiveStatusPerProject(t *testing.T) {
 
 func TestGetAccountHealthDetail_NoProjectsIsAnEmptyArray(t *testing.T) {
 	repo := &healthDetailRepo{row: repository.AccountHealthDetailRow{AccountName: "Bare"}}
-	got, err := NewAccountService(repo).GetAccountHealthDetail(context.Background(), healthDetailAccountID)
+	got, err := NewAccountService(repo, nil).GetAccountHealthDetail(context.Background(), healthDetailAccountID)
 	if err != nil {
 		t.Fatal(err)
 	}

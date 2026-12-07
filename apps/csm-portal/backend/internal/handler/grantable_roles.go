@@ -73,6 +73,8 @@ func ResolveGrantableRoles(cfg AccessConfig, idsByRoleName map[string]string) []
 		{"sales_solutions", cfg.SalesSolutions},
 		{"worknote_creator", cfg.WorknoteCreator},
 		{"announcement_creator", cfg.AnnouncementCreator},
+		{"product_team", cfg.ProductTeam},
+		{"project_state_manager", cfg.ProjectStateManager},
 	}
 
 	resolved := make([]GrantableRole, 0, len(candidates))

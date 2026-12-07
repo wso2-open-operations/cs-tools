@@ -23,6 +23,8 @@ import {
   firstEnabledPathTab,
   useFirstEnabledTabHref,
 } from "@hooks/useSectionTabs";
+import { useFeaturePreviewOverrides } from "@config/featurePreview";
+import { usePortalAccess, useSafeCurrentUserId } from "@context/current-user/usePortalAccess";
 
 interface SectionTabsProps extends SectionTabsState {
   /** Accessible name for the strip, e.g. "Operations tabs". */
@@ -195,10 +197,16 @@ export function LegacyQueryTabRedirect({
   basePath: string;
 }): JSX.Element {
   const location = useLocation();
+  // The caller's own access, not just the deployment's flags: Operations has
+  // `requires`-gated child tabs, and a legacy `/operations?tab=service_requests`
+  // link (or the bare `/operations`) must land a product_team-only caller on
+  // Incidents, not on a tab the route guard then bounces them off.
+  const access = usePortalAccess();
+  const { overrides: previewOverrides } = useFeaturePreviewOverrides(useSafeCurrentUserId());
   const params = new URLSearchParams(location.search);
   const legacyTab = params.get("tab");
   const requestedKey = legacyTab ? legacyTab.replace(/_/g, "-") : undefined;
-  const enabledKeys = enabledPathTabKeys(sectionId);
+  const enabledKeys = enabledPathTabKeys(sectionId, access, previewOverrides);
   // Only honour the requested key when it names a tab this deployment
   // actually offers — a restricted or unknown legacy `?tab=` value falls
   // through to the same first-usable-tab default the bare-path case uses,
@@ -207,7 +215,7 @@ export function LegacyQueryTabRedirect({
   const targetKey =
     requestedKey && enabledKeys.includes(requestedKey)
       ? requestedKey
-      : (firstEnabledPathTab(sectionId) ?? undefined);
+      : (firstEnabledPathTab(sectionId, access, previewOverrides) ?? undefined);
 
   params.delete("tab");
   const rest = params.toString();

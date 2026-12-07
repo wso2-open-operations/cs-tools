@@ -33,6 +33,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] An integration test that registers fixture cleanup with `t.Cleanup` closes its pool with
+      `t.Cleanup(pool.Close)` too, never `defer pool.Close()` — a deferred close runs before the
+      cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
+      incident project-reference test).
 
 ## API design and naming
 

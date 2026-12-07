@@ -351,7 +351,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
   const currentUserEmail = useIdTokenClaims()?.email;
   // UX only — the backend 403s attachment downloads the same regardless of
   // this flag, so hiding the control here is never the enforcement.
-  const { canDownloadAttachment, isAdmin } = usePortalAccess();
+  const { canDownloadAttachment, isAdmin, canWrite, canAssignIncidentToSelf } = usePortalAccess();
 
   const {
     data: comments,
@@ -796,6 +796,21 @@ export default function CsmIncidentDetailPage(): JSX.Element {
           </Box>
           <Box sx={{ flexShrink: 0, alignSelf: { xs: "stretch", md: "flex-start" } }}>
             <Box className="csm-print-hide" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              {/* A caller without full write access (product_team) gets the same
+                  lifecycle actions (Change state) on an incident that is theirs:
+                  unassigned (In Progress claims it in the same patch) or assigned
+                  to them. The backend allows exactly that and refuses the rest. */}
+              {!canWrite &&
+                canAssignIncidentToSelf &&
+                (!incident.assignedTo || incident.assignedTo.id === currentUser?.id) && (
+                  <IncidentActionBar
+                    incident={incident}
+                    isPending={patchIncident.isPending}
+                    onAction={onIncidentAction}
+                  />
+                )}
+              {canWrite && (
+                <>
               <IncidentActionBar
                 incident={incident}
                 isPending={patchIncident.isPending}
@@ -929,6 +944,8 @@ export default function CsmIncidentDetailPage(): JSX.Element {
               >
                 Edit
               </Button>
+                </>
+              )}
             </Box>
           </Box>
         </Box>
@@ -1266,7 +1283,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
 
       {attachmentDeletion.dialog}
 
-      {editOpen && (
+      {canWrite && editOpen && (
         <EditIncidentDialog
           incident={incident}
           isSaving={patchIncident.isPending}

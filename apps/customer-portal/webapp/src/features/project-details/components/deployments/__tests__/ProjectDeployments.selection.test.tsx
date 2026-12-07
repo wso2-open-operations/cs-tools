@@ -29,6 +29,14 @@ afterEach(() => {
   state.navigate.mockClear();
 });
 
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => true,
+    canCreateCase: true,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
   return { ...actual, useNavigate: () => state.navigate };

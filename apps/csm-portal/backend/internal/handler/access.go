@@ -313,14 +313,23 @@ const (
 	// see which fields the body targets, and it does not grant any read access:
 	// a holder needs a viewing role separately to see the project at all.
 	PermManageOnboarding
+	// PermManageProjectClosureState is setting a project's overall closure
+	// state (suspend, reactivate and the other states) -- the closureState
+	// field of PATCH /projects/{id}. Held ONLY by the project_state_manager role
+	// and admin; the CS engineer does not hold it. Checked in-handler
+	// (ProjectHandler.UpdateProject), like PermManageOnboarding, and it grants
+	// no read access. The sibling admin-only field, suspensionProcessOverridden,
+	// stays on PermAdmin: this permission covers closureState and nothing else.
+	PermManageProjectClosureState
 	// PermUpdateProject is the route-level floor for PATCH /projects/{id} --
-	// CsEngineer ∪ Admin ∪ OnboardingLead, the same "specialised role, or a
-	// role that already dominates it" shape as PermCreateWorkNote, so an
-	// onboarding_lead-only caller can reach the handler at all. It decides who
-	// may REACH the handler, nothing more: ProjectHandler.UpdateProject then
-	// requires PermManageOnboarding for the onboarding fields and PermWrite for
-	// every other field, so an onboarding_lead-only caller can still never edit
-	// anything but the two onboarding fields.
+	// CsEngineer ∪ Admin ∪ OnboardingLead ∪ ProjectStateManager, the same
+	// "specialised role, or a role that already dominates it" shape as
+	// PermCreateWorkNote, so an onboarding_lead-only or project_state_manager-only
+	// caller can reach the handler at all. It decides who may REACH the handler,
+	// nothing more: ProjectHandler.UpdateProject then requires
+	// PermManageOnboarding for the onboarding fields, PermManageProjectClosureState
+	// for closureState and PermWrite for every other field, so such a caller can
+	// still never edit anything but its own fields.
 	PermUpdateProject
 	// PermViewTimeCardTotals is POST /time-cards/aggregate: time card counts
 	// and logged hours per state, user, project or day. Held by the CS
@@ -338,6 +347,43 @@ const (
 	// viewing role separately to see the catalogue at all. This is the only
 	// role check: entity-service does not check it again.
 	PermManageProductCatalog
+	// PermViewIncidents is reading incidents specifically: POST /incidents/search,
+	// POST /incidents/aggregate, GET /incidents/create-defaults, GET /incidents/{id},
+	// POST /incidents/{id}/comments/search and POST /incidents/{id}/activities/search.
+	// Its allowed set is identical to PermViewOperations' own (cs_engineer, admin,
+	// security_team) PLUS product_team -- a strict superset for these six
+	// routes only. Every other Operations-area route (change requests, problems,
+	// incident tasks, outages, alerts) stays on PermViewOperations alone, which is
+	// what keeps product_team scoped to incidents, not the whole area.
+	PermViewIncidents
+	// PermCreateIncidentComment is the route-level floor for POST
+	// /incidents/{id}/comments -- ProductTeam ∪ CsEngineer ∪ Admin, the
+	// same "specialised role, or a CS Portal role that already dominates it"
+	// shape as PermCreateWorkNote, so a product_team-only caller can
+	// reach the handler at all. Unlike PermCreateWorkNote there is no further
+	// in-handler type narrowing (an incident comment has no work_note/
+	// customer-reply split): IncidentHandler.CreateIncidentComment instead
+	// refuses a product_team-only caller (one without full PermWrite)
+	// on a project whose subscription type is named in
+	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES -- see
+	// IncidentHandler.restrictedProjectTypes' own doc comment.
+	PermCreateIncidentComment
+	// PermAssignIncident is the route-level floor for PATCH /incidents/{id} --
+	// ProductTeam ∪ CsEngineer ∪ Admin. A product_team-only caller (one without
+	// full PermWrite) reaches the handler but is narrowed there to exactly one
+	// edit: a body of {assignedEngineerId: <their own user id>}, i.e. "Assign
+	// to me". Any other field, or another user's id, is a 403 -- see
+	// IncidentHandler.PatchIncident. cs_engineer/admin are unaffected.
+	PermAssignIncident
+	// PermUploadAttachment is the route-level floor for the attachment upload
+	// routes (initiate, chunks, confirm) -- PermWrite's holders plus
+	// ProductTeam. A product_team-only caller may only start an upload whose
+	// parentId is an incident (and not on a restricted project type); see
+	// StoredAttachmentHandler.InitiateUpload. The chunk and confirm routes are
+	// keyed by the upload id that initiate created, which entity-service
+	// authorizes for the caller, so they need no further narrowing here.
+	// Deleting an attachment stays on PermWrite.
+	PermUploadAttachment
 )
 
 // AccessConfig names, per portal role, the role names on the token that grant
@@ -395,6 +441,12 @@ type AccessConfig struct {
 	// and no other write. Like comment_updater, an unset variable is not a
 	// lockout: admin already holds PermManageOnboarding regardless.
 	OnboardingLead []string
+	// ProjectStateManager grants PermManageProjectClosureState (see that
+	// permission's own doc comment) -- suspending and reactivating a project
+	// (its closureState) -- and reaching PATCH /projects/{id} at all, but
+	// nothing else: no read access and no other write. An unset variable is not
+	// a lockout: admin already holds the permission regardless.
+	ProjectStateManager []string
 	// ProductCatalogManager grants PermManageProductCatalog (see that
 	// permission's own doc comment) -- editing the product catalogue -- and
 	// nothing else: no read access and no other write. Like
@@ -414,6 +466,23 @@ type AccessConfig struct {
 	// from cs_engineer/admin (full access) -- this role's whole purpose is
 	// "read-only, Operations and Security Center only."
 	SecurityTeam []string
+	// ProductTeam grants PermViewIncidents and PermCreateIncidentComment
+	// (see each permission's own doc comment) -- viewing incidents specifically
+	// (not the rest of the Operations area) and commenting on them, except on a
+	// project whose subscription type is named in
+	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES. Like
+	// worknote_creator/comment_updater, an unset variable is a normal,
+	// supported state, not a lockout: this role only ADDS access cs_engineer/
+	// admin already have.
+	//
+	// Named for the audience (this specific group of internal staff), not the
+	// capability -- unlike worknote_creator/comment_updater, which are each
+	// named for the one ability they add. See this repo's own CLAUDE.md,
+	// "product_team: viewing incidents and commenting, except on restricted
+	// projects", for why: this role is meant to compose further capabilities
+	// for the same audience later, the same way security_team already does,
+	// rather than needing a new, differently-named role each time.
+	ProductTeam []string
 }
 
 // AccessGuard authorises a request from the roles on the caller's validated
@@ -500,7 +569,10 @@ type portalRole struct {
 // PermManageOnboarding and the PermUpdateProject route floor -- no View, no
 // PermWrite -- and admin alone also holds PermManageOnboarding; cs_engineer
 // deliberately does not. product_catalog_manager is the same shape: it implies
-// only PermManageProductCatalog, which admin alone also holds.
+// only PermManageProductCatalog, which admin alone also holds. product_team
+// is narrower again, in a different direction: it implies PermViewIncidents (not
+// the broader PermViewOperations -- see that permission's own doc comment) and
+// PermCreateIncidentComment, same route-floor-widening shape as worknote_creator.
 func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 	build := func(lists ...[]string) map[string]struct{} {
 		set := make(map[string]struct{})
@@ -526,8 +598,10 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "announcement_creator", names: build(cfg.AnnouncementCreator)},
 			{key: "comment_updater", names: build(cfg.CommentUpdater)},
 			{key: "onboarding_lead", names: build(cfg.OnboardingLead)},
+			{key: "project_state_manager", names: build(cfg.ProjectStateManager)},
 			{key: "product_catalog_manager", names: build(cfg.ProductCatalogManager)},
 			{key: "security_team", names: build(cfg.SecurityTeam)},
+			{key: "product_team", names: build(cfg.ProductTeam)},
 		},
 		allowed: map[Permission]map[string]struct{}{
 			PermView: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
@@ -596,15 +670,29 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// onboarding_lead and admin only -- cs_engineer deliberately does
 			// NOT hold it. See PermManageOnboarding's own doc comment.
 			PermManageOnboarding: build(cfg.OnboardingLead, cfg.Admin),
+			// project_state_manager and admin only -- see
+			// PermManageProjectClosureState's own doc comment.
+			PermManageProjectClosureState: build(cfg.ProjectStateManager, cfg.Admin),
 			// The route-level floor for PATCH /projects/{id} -- see
 			// PermUpdateProject's own doc comment for the in-handler checks
 			// that narrow what each holder may actually set.
-			PermUpdateProject:      build(cfg.CsEngineer, cfg.Admin, cfg.OnboardingLead),
+			PermUpdateProject:      build(cfg.CsEngineer, cfg.Admin, cfg.OnboardingLead, cfg.ProjectStateManager),
 			PermViewTimeCardTotals: build(cfg.CsEngineer, cfg.Admin),
 			// product_catalog_manager and admin only -- cs_engineer
 			// deliberately does NOT hold it. See PermManageProductCatalog's
 			// own doc comment.
 			PermManageProductCatalog: build(cfg.ProductCatalogManager, cfg.Admin),
+			// Identical to PermViewOperations' own set, plus product_team --
+			// see PermViewIncidents' own doc comment.
+			PermViewIncidents: build(cfg.CsEngineer, cfg.Admin, cfg.SecurityTeam, cfg.ProductTeam),
+			// The route-level floor for POST /incidents/{id}/comments -- see
+			// PermCreateIncidentComment's own doc comment.
+			PermCreateIncidentComment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			// Route floors for PATCH /incidents/{id} and the attachment upload
+			// routes -- see PermAssignIncident's and PermUploadAttachment's own
+			// doc comments for the in-handler narrowing for product_team.
+			PermAssignIncident:   build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			PermUploadAttachment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
 		},
 	}
 }

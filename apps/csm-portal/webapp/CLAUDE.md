@@ -43,11 +43,12 @@ specific reason (as here) to also hide it.
 
 **Editing a project's closure state** (`CsmProjectDetailPage.tsx`'s pencil icon next to the "State"
 chip, `EditProjectClosureStateDialog.tsx`) is a third such exception, gated on
-`usePortalAccess().canUpdateProjectClosureState` — `admin` only, same shape as `canCreateUser`. The
-backend genuinely enforces it too: `PATCH /projects/{id}` narrows its `closureState` field to
-`PermAdmin` in-handler while every other field on the same route stays at the ordinary write
+`usePortalAccess().canUpdateProjectClosureState` — `admin` or the `project_state_manager` role (which
+grants nothing else and no read access, so it is left out of the roles that let someone into the
+portal). The backend genuinely enforces it too: `PATCH /projects/{id}` narrows its `closureState` field to
+`PermManageProjectClosureState` in-handler while every other field on the same route stays at the ordinary write
 permission (see `apps/csm-portal/backend`'s own `CLAUDE.md`, "PATCH /projects/{id}: closureState
-requires PermAdmin") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
+requires PermManageProjectClosureState") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
 would 403 for them.
 
 **Escalation access** (Settings > User management > Escalation access, `CsmEscalationAccessPage`) is admin only,
@@ -135,23 +136,26 @@ only ever renders inside `AddUserDialog`, which `CsmUsersPage.tsx`'s own `canCre
 keeps out of a non-admin's reach entirely (see the "Add User" exception at the top of this section) —
 no second, redundant permission check was added inside the dialog itself.
 
-**Granting a portal role to an already-existing user** (`UserProfilePage.tsx`'s pencil icon button next
-to "CSM Platform roles" — a plain `aria-label="Grant role"` icon button, `<Pencil size={14} />`, not a
-text-labeled `Button` any more — `GrantUserRoleDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal
-roles" machinery (`useGetGrantableRoles`, `grantableRoleLabel`) against `POST /users/{id}/roles`
-(`usePostGrantUserRoles.ts`) instead of duplicating it — the backend's own `GrantableRole`/SCIM
-mechanism (see `apps/csm-portal/backend`'s `CLAUDE.md`) is shared between the two. Unlike `AddUserDialog`,
-this icon is **shown unconditionally** rather than gated behind `usePortalAccess()` — the
-default "show the action, let the backend reject" norm from the top of this section, not a deliberate
-hide-it exception: there's no reported reason yet to hide it from a non-admin the way
-`canCreateUser`/`canUpdateProjectClosureState` are. A role the target already holds
-(`user.csmPlatformRoles`) is rendered checked-and-disabled rather than left off the list, so an admin
-can see at a glance what's already granted instead of risking a duplicate grant. The backend reports
-per-role success (`granted`/`failed`, HTTP 200 or 207 — both resolve as an ordinary success response, the
-dialog reads the body to tell a partial failure from a full one), so a partial failure leaves the
-failed role(s) still checked for a quick retry rather than clearing the whole form. This section only
-ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform roles"
-itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
+**Editing an existing user's portal roles** (`UserProfilePage.tsx`'s pencil icon button next to "CSM
+Platform roles" — a plain `aria-label="Edit roles"` icon button, `<Pencil size={14} />` —
+`EditUserRolesDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal roles" machinery
+(`useGetGrantableRoles`, `grantableRoleLabel`) against `PATCH /users/{id}/roles`
+(`usePatchUserRoles.ts`) instead of duplicating it — the backend's own `GrantableRole`/SCIM mechanism
+(see `apps/csm-portal/backend`'s `CLAUDE.md`) is shared between the two. The boxes start ticked for the
+roles the user holds (`user.csmPlatformRoles`) and stay editable: ticking an unheld role grants it,
+unticking a held one revokes it, and one Save sends both. **Only what changed is sent** — newly ticked keys
+as `add`, newly unticked as `remove` — so a held role the dialog can't list (not in `GET /roles/grantable`)
+is never touched. The dialog keeps only the boxes the admin toggled (`desired`) and reads every other box
+from the profile query, so it follows the refresh a save triggers. Unlike `AddUserDialog`, this icon is
+**shown unconditionally** rather than gated behind `usePortalAccess()` — the default "show the action,
+let the backend reject" norm from the top of this section, not a deliberate hide-it exception: there's
+no reported reason yet to hide it from a non-admin the way `canCreateUser`/
+`canUpdateProjectClosureState` are. The backend reports per-role success (`added`/`removed`/`failed`,
+HTTP 200 or 207 — both resolve as an ordinary success response, the dialog reads the body to tell a
+partial failure from a full one), so a partial failure drops only the changes that went through and
+leaves the failed box(es) toggled for a quick retry rather than clearing the whole form. This section
+only ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform
+roles" itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
 
 **Making an existing user internal** (`UserProfilePage.tsx`'s pencil icon button next to "Customer
 Portal roles"/"Platform roles", `aria-label="Make user internal"`, `MakeUserInternalDialog.tsx`) is a
@@ -172,7 +176,7 @@ already has to work around, see above). On success, invalidates the profile quer
 Portal roles" chips refresh (Internal, External/Customer/Partner gone) without a manual reload.
 
 **`PermissionsCard` (the component that owns `makeInternalDialogOpen` and renders both
-`MakeUserInternalDialog`/`GrantUserRoleDialog`) is keyed by `user.id`** in `UserProfilePage.tsx` —
+`MakeUserInternalDialog`/`EditUserRolesDialog`) is keyed by `user.id`** in `UserProfilePage.tsx` —
 found on review: the `people/:id` route doesn't remount on a param change alone, so without the key,
 navigating from one user's profile straight to another's (the cached-data case, no loading state in
 between) kept the previous user's dialog-open flag and mutation result. A success message could then
@@ -238,11 +242,15 @@ also exposes `isPreviewedOnly` (`featureFlags.ts`) so each resolved `SectionTab`
 `CsmDashboardsLayout.tsx` was simplified in the same change — its own post-filter re-deriving `activeKey` is
 now redundant, since `useRouteTabs` already returns the fully-resolved, capability-and-preview-aware list.
 
-**Deliberately scoped to `useRouteTabs` only** — `useQueryTabs`/`usePathSectionTabs` (Operations, Security
-Center) still resolve tabs from `CSM_PORTAL_FEATURE_OVERRIDES` alone, with no `access`/preview wiring, same as
-before this fix. Operations/Security Center have no `requires`-gated child tabs today, so this wasn't a live
-bug there yet — widening it to those two flavours too, if they ever need it, is a separate, deliberate change,
-not an oversight.
+**`usePathSectionTabs` (Operations, Security Center) now reads access/preview the same way, and so do its two
+plain helpers `firstEnabledPathTab`/`enabledPathTabKeys` (both take optional `access`/`previewOverrides`,
+which `LegacyQueryTabRedirect` in `SectionTabs.tsx` supplies from `usePortalAccess()`).** This was originally
+scoped to `useRouteTabs` alone because Operations/Security Center had no `requires`-gated child tabs — that
+stopped being true once the `product_team` role gave Operations tabs their own `canUseOperations` `requires`
+(see "`canViewIncidents`" below): without it, the bare `/operations` and a legacy `/operations?tab=service_requests`
+link both resolved the first tab in nav order for a product_team-only caller, who the route guard then bounced
+straight off it. Only `useQueryTabs` still resolves from `CSM_PORTAL_FEATURE_OVERRIDES` alone — nothing it
+backs has a `requires`-gated child tab, so widening it too remains a separate, deliberate change.
 
 **A tab visible only via an admin's own Feature Preview toggle now gets a distinct, filled "Preview" chip**
 (`SectionTabs.tsx`, `tab.previewedOnly`) — solid, in the theme's own primary (button) colour
@@ -316,6 +324,41 @@ interchangeable:
 Every new section/control these flags gate must default to visible for anyone who isn't newly excluded
 — the standing constraint on this whole consolidation is that admin/cs_engineer's existing pages stay
 byte-identical to before it.
+
+## `canViewIncidents`: a narrower sibling of `canUseOperations`, for the `product_team` role
+
+A dedicated role (`PORTAL_ROLE.productTeam`, `portalAccess.ts`) for internal product-team members
+who need to see the Incidents tab and comment on incidents, but nothing else under Operations (change
+requests, problems, outages, service requests, runbooks) — mirrors the backend's `PermViewIncidents`/
+`PermCreateIncidentComment` (see `apps/csm-portal/backend`'s own `CLAUDE.md`).
+
+- **`canViewIncidents`** is the identical set `canUseOperations` grants (full-access roles,
+  `security_team`), plus `product_team`. The Operations section's own `requires` was widened from
+  `canUseOperations` to this broader flag (`csmNavItems.ts`) so the section becomes reachable for an
+  `product_team`-only caller — but every other child under it (`operations.service-requests`,
+  `operations.change-requests`, `operations.problems`, `operations.outages`, `operations.runbooks`) now
+  names its own, narrower `requires: "canUseOperations"` explicitly, so none of them inherit the wider
+  section-level gate. `operations.incidents` has no override of its own and inherits the section's
+  `canViewIncidents` directly. A `cs_engineer`/`admin`/`security_team` caller is unaffected either way —
+  they already hold `canUseOperations`, which is narrower than (and therefore satisfies) nothing new being
+  required of them.
+- **Every gated child must also declare its `routes`, or its `requires` never reaches the route guard.**
+  `FeatureRouteGuard` resolves a path's gate from the single most-specific matching node; a child with no
+  `routes` contributes no path prefix, so its page falls through to the section's own wider gate.
+  `operations.runbooks` was exactly that (found on review): `/operations/runbooks` matched only the
+  section, whose `canViewIncidents` let a product_team-only caller onto a tab the node's own
+  `canUseOperations` denies. It now lists `routes: ["/operations/runbooks"]` like its siblings;
+  `featureFlags.access.test.ts` pins the product_team/cs_engineer split for it.
+- **The section's own landing redirect and tab strip honour the caller's access too** — see
+  "`useRouteTabs`: must read `PortalAccess`/Feature Preview itself" above for why `usePathSectionTabs` and
+  `LegacyQueryTabRedirect` had to be widened once this role gave Operations `requires`-gated tabs.
+- **A `product_team`-only user (no `canWrite`) sees none of the incident write controls**: no Create incident button or `/operations/incidents/new` (route-guarded), no specialist escalation, Create menu or Edit on the detail page, and no bulk Edit. They keep comments, attachment upload, the list's bulk "Assign to me" (`canAssignIncidentToSelf`) and, on the detail page, the same action bar (Change state, In Progress) a CS engineer has, shown only on an incident that is theirs: unassigned (In Progress claims it in the same patch) or assigned to them. The backend allows only those patches (see its `CLAUDE.md`).
+- **Known gap: the incident detail page's own `/operations/incident-tasks` route and any inline
+  incident-task widget stay on the backend's `PermViewOperations` (unchanged)**, not the narrower
+  `PermViewIncidents` this role grants — widening incident tasks too was out of scope for this role's
+  first cut (incident tasks are a separate handler/route group on the backend). A `product_team`
+  caller viewing an incident whose detail page surfaces its own tasks inline may see that one widget
+  403 even though the rest of the page loads. Revisit if this role's audience turns out to need that too.
 
 ## Routing (`src/App.tsx`)
 

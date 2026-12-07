@@ -24559,7 +24559,14 @@ components:
         arrToday:
           type: string
           nullable: true
-          description: ServiceNow data source only.
+          description: >-
+            The account's current annual recurring revenue as a decimal string.
+            On Postgres it is Salesforce Account.ARR_TODAY__c ("Current ARR [On
+            Prem]") converted to USD by Salesforce, as last synced; it is returned
+            to internal callers on an internal portal only (null for a customer,
+            WSO2 staff reading through the customer portal, and machine clients)
+            and is null until synced. On the ServiceNow data source it is the
+            account record's own value and this API does not define its currency.
         technicalOwner:
           nullable: true
           allOf:
@@ -36592,6 +36599,31 @@ components:
         configurationItem:
           $ref: '#/components/schemas/EntityRef'
           nullable: true
+        project:
+          description: >-
+            The incident's linked project, resolved via work_item.project_id.
+            Null when the incident has no project linked.
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+              nullable: true
+              description: Null when the project has no name recorded (project.name is nullable).
+            key:
+              type: string
+            subscriptionType:
+              type: string
+              nullable: true
+              description: >-
+                The project's type as a snake_case value derived from the
+                project type name (lower-cased, spaces to underscores). Known
+                values include managed_cloud_subscription; a type with no
+                known mapping passes through as its derived string. Null when
+                the project has no project type.
+          required: [id, name, key]
         contactType:
           description: >-
             How the incident was reported. Shown as "Channel" in the CSM portal

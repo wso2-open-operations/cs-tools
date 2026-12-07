@@ -460,6 +460,34 @@ func TestACPReopenRepoIntegration_SuspendedListings(t *testing.T) {
 		t.Error("an ACP-suspended project is not listed for the daily check")
 	}
 
+	// A soft-deleted project is not listed, not read by Salesforce id and does
+	// not count for the invoice pre-check; restoring it brings it back.
+	setActive := func(v string) {
+		if _, err := pool.Exec(ctx, `UPDATE project SET is_active = `+v+` WHERE id = $1`, acpReopenTestProjectID); err != nil {
+			t.Fatalf("set is_active: %v", err)
+		}
+	}
+	setActive("FALSE")
+	if listed() {
+		t.Error("an inactive project is listed")
+	}
+	// The event path still reads it: a RESTORED event must reach the check
+	// even when the Project ingest, which reactivates the row, is off.
+	if p, err := repo.GetProjectBySfID(ctx, acpReopenTestSfID); err != nil || p == nil {
+		t.Errorf("GetProjectBySfID(inactive) = %v, %v, want the project", p, err)
+	}
+	if found, err := repo.ACPSuspendedInvoiceTrackFor(ctx, acpReopenTestInvoiceSfID); err != nil || found {
+		t.Errorf("ACPSuspendedInvoiceTrackFor(inactive project) = %v, %v, want false", found, err)
+	}
+	setActive("TRUE")
+	if !listed() {
+		t.Error("a restored project is not listed")
+	}
+	setActive("NULL")
+	if !listed() {
+		t.Error("a project with NULL is_active is not listed")
+	}
+
 	// Suspended by hand: no ACP record, so not listed.
 	seedACPReopenProject(t, pool, "OPEN", "SUSPENDED", `{"based_on_due_invoices": {"event_type": "7_days_notice"}}`)
 	if listed() {

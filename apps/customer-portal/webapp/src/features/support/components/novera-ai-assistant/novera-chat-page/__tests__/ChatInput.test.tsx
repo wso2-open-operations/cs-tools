@@ -19,6 +19,16 @@ import { describe, expect, it, vi } from "vitest";
 import { ThemeProvider, createTheme } from "@wso2/oxygen-ui";
 import ChatInput from "@features/support/components/novera-ai-assistant/novera-chat-page/ChatInput";
 
+const permissionsMock = vi.hoisted(() => ({ canCreateCase: true }));
+
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => permissionsMock.canCreateCase,
+    canCreateCase: permissionsMock.canCreateCase,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@features/support/utils/richTextEditor", () => ({
   htmlToPlainText: (html: string) => html || "",
 }));

@@ -435,7 +435,8 @@ func main() {
 	caseHandler = caseHandler.WithAccessGuard(accessGuard)
 	projectHandler = projectHandler.WithAccessGuard(accessGuard)
 	timeCardHandler = timeCardHandler.WithAccessGuard(accessGuard)
-	incidentHandler = incidentHandler.WithAccessGuard(accessGuard)
+	incidentHandler = incidentHandler.WithAccessGuard(accessGuard).
+		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
 	changeRequestHandler = changeRequestHandler.WithAccessGuard(accessGuard)
 	commentHandler = commentHandler.WithAccessGuard(accessGuard)
 	teamHandler = teamHandler.WithAccessGuard(accessGuard)
@@ -503,12 +504,14 @@ func main() {
 	// moves the bytes: an upload arrives in chunks, a download and a comment's
 	// inline image are streamed through it (so they are PermDownloadAttachment);
 	// upload, confirm and delete are PermWrite.
-	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient)
+	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient).
+		WithAccessGuard(accessGuard).
+		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
 	blobAttachmentHandler := handler.NewBlobAttachmentHandler(customerEntityClient, attachmentStore).WithAccessGuard(accessGuard)
-	route("POST /attachments/upload", handler.PermWrite, storedAttachmentHandler.InitiateUpload)
-	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermWrite, blobAttachmentHandler.PutChunk)
-	route("GET /attachments/upload/{id}/chunks", handler.PermWrite, blobAttachmentHandler.ListChunks)
-	route("POST /attachments/upload/{id}/confirm", handler.PermWrite, blobAttachmentHandler.ConfirmUpload)
+	route("POST /attachments/upload", handler.PermUploadAttachment, storedAttachmentHandler.InitiateUpload)
+	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermUploadAttachment, blobAttachmentHandler.PutChunk)
+	route("GET /attachments/upload/{id}/chunks", handler.PermUploadAttachment, blobAttachmentHandler.ListChunks)
+	route("POST /attachments/upload/{id}/confirm", handler.PermUploadAttachment, blobAttachmentHandler.ConfirmUpload)
 	route("POST /attachments/delete", handler.PermWrite, blobAttachmentHandler.DeleteAttachment)
 	route("GET /attachments/download/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.Download)
 	route("GET /attachments/inline/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.InlineImage)
@@ -596,9 +599,10 @@ func main() {
 	route("PATCH /users/{id}", handler.PermWrite, usersHandler.UpdateUser)
 	// Admin-only, like POST /users' own grantRoles field (the same
 	// grantableRoles resolution and the same GET /roles/grantable vocabulary)
-	// -- grants a portal permission role to a user who already exists,
-	// instead of only at the moment a new one is created.
-	route("POST /users/{id}/roles", handler.PermAdmin, usersHandler.GrantUserRoles)
+	// -- grants and revokes portal permission roles on a user who already
+	// exists (the portal's role checkboxes), instead of only at the moment a
+	// new one is created.
+	route("PATCH /users/{id}/roles", handler.PermAdmin, usersHandler.PatchUserRoles)
 	// Registered unconditionally, even when timecardApproverRoleIDs is empty:
 	// GetTimeCardApprovers itself returns 404 when disabled. Registering it
 	// only when configured would instead let the request fall through to the
@@ -932,15 +936,15 @@ func main() {
 	route("GET /tasks/{id}", handler.PermView, taskHandler.GetTask)
 	route("POST /cases/{caseId}/tasks", handler.PermWrite, taskHandler.CreateCaseTask)
 	route("PATCH /tasks/{id}", handler.PermWrite, taskHandler.UpdateTask)
-	route("POST /incidents/search", handler.PermViewOperations, incidentHandler.SearchIncidents)
-	route("POST /incidents/aggregate", handler.PermViewOperations, incidentHandler.AggregateIncidents)
+	route("POST /incidents/search", handler.PermViewIncidents, incidentHandler.SearchIncidents)
+	route("POST /incidents/aggregate", handler.PermViewIncidents, incidentHandler.AggregateIncidents)
 	route("POST /incidents", handler.PermWrite, incidentHandler.CreateIncident)
-	route("GET /incidents/create-defaults", handler.PermViewOperations, incidentHandler.GetIncidentCreateDefaults)
-	route("GET /incidents/{id}", handler.PermViewOperations, incidentHandler.GetIncident)
-	route("PATCH /incidents/{id}", handler.PermWrite, incidentHandler.PatchIncident)
-	route("POST /incidents/{id}/comments", handler.PermWrite, incidentHandler.CreateIncidentComment)
-	route("POST /incidents/{id}/comments/search", handler.PermViewOperations, incidentHandler.SearchIncidentComments)
-	route("POST /incidents/{id}/activities/search", handler.PermViewOperations, incidentHandler.SearchIncidentActivities)
+	route("GET /incidents/create-defaults", handler.PermViewIncidents, incidentHandler.GetIncidentCreateDefaults)
+	route("GET /incidents/{id}", handler.PermViewIncidents, incidentHandler.GetIncident)
+	route("PATCH /incidents/{id}", handler.PermAssignIncident, incidentHandler.PatchIncident)
+	route("POST /incidents/{id}/comments", handler.PermCreateIncidentComment, incidentHandler.CreateIncidentComment)
+	route("POST /incidents/{id}/comments/search", handler.PermViewIncidents, incidentHandler.SearchIncidentComments)
+	route("POST /incidents/{id}/activities/search", handler.PermViewIncidents, incidentHandler.SearchIncidentActivities)
 	route("POST /incidents/{id}/specialist-handoffs", handler.PermWrite, incidentHandler.HandOffIncidentToSpecialist)
 	route("GET /specialist-handoff-teams", handler.PermViewOperations, incidentHandler.ListSpecialistHandoffTeams)
 	route("GET /alerts/{id}", handler.PermViewOperations, alertHandler.GetAlert)
@@ -1261,7 +1265,8 @@ func loadDirectory() *directory.Directory {
 //	AUTH_SUPPORT_ENGINEER_ROLES, AUTH_ADMIN_ROLES, AUTH_TIMECARD_APPROVER_ROLES,
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES
+//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES, AUTH_PRODUCT_TEAM_ROLES,
+//	AUTH_PROJECT_STATE_MANAGER_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1272,9 +1277,10 @@ func loadDirectory() *directory.Directory {
 // nobody can use the portal.
 //
 // AUTH_SALES_SOLUTIONS_ROLES, AUTH_WORKNOTE_CREATOR_ROLES,
-// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES and
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES are unlike the rest:
-// leaving any of them unset
+// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
+// AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_PRODUCT_TEAM_ROLES and
+// AUTH_PROJECT_STATE_MANAGER_ROLES are
+// unlike the rest: leaving any of them unset
 // does not warn. sales_solutions is a normal, expected unconfigured state (CS
 // Portal alone still works fine) rather than a misconfiguration nobody can
 // use the portal at all without — see AccessConfig.SalesSolutions's own doc
@@ -1284,8 +1290,11 @@ func loadDirectory() *directory.Directory {
 // AccessConfig.WorknoteCreator's/CommentUpdater's own doc comments), so
 // leaving either empty is purely "this extra role isn't provisioned yet,"
 // never a state that locks anyone out. onboarding_lead is the same: admin
-// already holds PermManageOnboarding regardless; and product_catalog_manager:
-// admin already holds PermManageProductCatalog regardless.
+// already holds PermManageOnboarding regardless; product_catalog_manager:
+// admin already holds PermManageProductCatalog regardless; and
+// product_team: cs_engineer/admin already hold PermViewIncidents/
+// PermCreateIncidentComment regardless (see AccessConfig.ProductTeam's
+// own doc comment).
 func loadAccessConfig() handler.AccessConfig {
 	var unset []string
 	roles := func(name string) []string {
@@ -1328,6 +1337,9 @@ func loadAccessConfig() handler.AccessConfig {
 		CommentUpdater:        splitComma(os.Getenv("AUTH_COMMENT_UPDATER_ROLES")),
 		OnboardingLead:        splitComma(os.Getenv("AUTH_ONBOARDING_LEAD_ROLES")),
 		ProductCatalogManager: splitComma(os.Getenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES")),
+		ProductTeam:           splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
+		// Unset is normal for this one too: admin already holds the permission.
+		ProjectStateManager: splitComma(os.Getenv("AUTH_PROJECT_STATE_MANAGER_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)
@@ -1363,6 +1375,34 @@ func loadAnnouncementExcludedProjectKeys() []string {
 	keys := splitComma(os.Getenv("CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS"))
 	slog.Info("resolved announcement excluded-project-key list", "count", len(keys))
 	return keys
+}
+
+// loadProductTeamRestrictedProjectTypes resolves the product_team
+// role's opt-in write restriction:
+//
+//	PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES  A comma-separated list of
+//	                                             project subscriptionType
+//	                                             values (entity-service's
+//	                                             IncidentProjectRef.SubscriptionType,
+//	                                             e.g. "managed_cloud_subscription"),
+//	                                             whitespace around each entry
+//	                                             trimmed. A product_team-only
+//	                                             caller (without full
+//	                                             PermWrite) is refused
+//	                                             POST /incidents/{id}/comments
+//	                                             on an incident whose
+//	                                             project's subscription type
+//	                                             is in this list.
+//
+// Same no-committed-default reasoning as loadAnnouncementExcludedProjectKeys
+// above: even though subscription types are a fixed, known enum (unlike
+// project keys), which ones are restricted is still a deployment-specific
+// product decision, not something to hardcode. Unset or empty means nobody is
+// restricted — the opt-in default, not a lockout.
+func loadProductTeamRestrictedProjectTypes() []string {
+	types := splitComma(os.Getenv("PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES"))
+	slog.Info("resolved product_team restricted-project-type list", "count", len(types))
+	return types
 }
 
 // customerEntityDataSourcePostgres and customerEntityDataSourceServiceNow
