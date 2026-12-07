@@ -541,6 +541,14 @@ span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
   (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
   never cuts leave for a turn `ApplyRange` then skips. A move's rows are
   removed from a day its window stops being worked.
+- **The span cannot move under an import.** Switching it takes the rota's
+  generator lock (`RotaGeneratorOwner`), which an import and Generate month
+  hold for their whole write; an import also carries the span its file was
+  checked against and is refused (409) if the stored one differs once it holds
+  the lock.
+- **Clear in the roster is decided per day**: over a span, a day its standing
+  window is worked on goes back to it and any other day (a weekend, a special
+  day for a zoned window) is emptied, written a run of days at a time.
 
 ## Who may read and change each family
 

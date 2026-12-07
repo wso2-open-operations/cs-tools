@@ -98,6 +98,8 @@ import {
   zoneAbbreviation,
   zoneLabelOn,
   specialOn,
+  clearRuns,
+  type ClearRun,
   zoneColumnOf,
 } from "../utils/rota";
 import { isSettled, sitsAboveTeamLeads } from "../utils/myWeek";
@@ -1253,7 +1255,56 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       );
       return;
     }
-    applyToCell(shiftCode, from, to);
+    // A day the standing window is worked on goes back to it; any other day
+    // (a weekend, a special rotation day for a zoned window) is emptied. One
+    // code cannot say both, so a span that needs both is written a run of
+    // days at a time.
+    const runs = clearRuns(shiftCode, shifts.get(shiftCode), from, to, specialDay);
+    if (runs.length <= 1) {
+      applyToCell(runs[0]?.code ?? shiftCode, from, to);
+      return;
+    }
+    void clearInRuns(picker, runs, from, to, shifts.get(shiftCode)?.label ?? shiftCode);
+  };
+
+  /** Clear a span whose days need different writes, one run after another.
+   *  One change is recorded for the span, and its undo puts back every run. */
+  const clearInRuns = async (
+    target: CellPickerTarget,
+    runs: ClearRun[],
+    from: string,
+    to: string,
+    baseLabel: string,
+  ): Promise<void> => {
+    const reverts = runs.map((r) => rotaRevert(target.userId, target.teamKey, r.from, r.to, r.code));
+    const undo = reverts.every((u) => u !== undefined)
+      ? async () => {
+          for (const u of reverts) await u!();
+        }
+      : undefined;
+    let done = 0;
+    try {
+      for (const r of runs) {
+        await applyRange.mutateAsync({
+          userId: target.userId,
+          teamKey: target.teamKey,
+          shiftCode: r.code,
+          from: r.from,
+          to: r.to,
+          note: "set from the roster",
+        });
+        done++;
+      }
+      recordChange(target, from, to, `cleared, back to ${baseLabel} on the days it is worked`, undo);
+    } catch (err) {
+      const what =
+        done === 0
+          ? "That change to the rota was not saved."
+          : `The rota was cleared up to ${fmtRange(runs[0].from, runs[done - 1].to)}; the rest was not saved.`;
+      showError(notSaved(what, err), err);
+    } finally {
+      setPicker(null);
+    }
   };
 
   // SRE works in time zones, so its day is a lane per zone. CRE runs on one

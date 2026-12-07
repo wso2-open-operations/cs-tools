@@ -385,6 +385,8 @@ func TestScheduleIntegration_ImportRotaReplaceKeepsLeaveOnSpecialDays(t *testing
 	w := importWeek("SRE_TZ1_REGULAR") // zoned (TZ1 of SRE_SAAS), weekdays only
 	w.Absences = nil
 	w.Assignments[0].To = friday
+	starts, ends := schedMonday, "2026-09-22"
+	w.SpecialStartsOn, w.SpecialEndsOn = &starts, &ends // as the file was checked
 	res, err := repo.ImportRota(ctx, w, schedLeadEmail)
 	if err != nil {
 		t.Fatalf("replace over leave: %v", err)
@@ -403,5 +405,37 @@ func TestScheduleIntegration_ImportRotaReplaceKeepsLeaveOnSpecialDays(t *testing
 	}
 	if n := assignmentsOn(t, pool, schedMemberID, schedTeamKey, "2026-09-23", friday); n != 3 {
 		t.Errorf("%d assignments Wednesday to Friday, want 3", n)
+	}
+}
+
+// The overlap check ran against the span the file carries; if the stored span
+// has moved since, the import writes nothing rather than cutting leave and
+// placing turns by a span it was not checked against.
+func TestScheduleIntegration_ImportRotaRefusesWhenTheSpecialRotationChanged(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `UPDATE team_schedule_rota SET special_starts_on = NULL, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
+	})
+	if _, err := pool.Exec(ctx, `UPDATE team_schedule_rota SET special_starts_on = $1::date WHERE code = 'SRE_SAAS'`, schedMonday); err != nil {
+		t.Fatalf("special rotation: %v", err)
+	}
+
+	w := importWeek("SRE_TZ1_REGULAR")
+	w.Absences = nil // checked with the rotation off
+	_, err := repo.ImportRota(ctx, w, schedLeadEmail)
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) || !strings.Contains(conflict.Msg, "special rotation changed") {
+		t.Fatalf("want a ConflictError naming the special rotation, got %v", err)
+	}
+	if n := assignmentsOn(t, pool, schedMemberID, schedTeamKey, schedMonday, importSunday); n != 0 {
+		t.Errorf("%d assignments written by a refused import", n)
+	}
+
+	// Checked against the span as stored, the same file goes through.
+	starts := schedMonday
+	w.SpecialStartsOn = &starts
+	if _, err := repo.ImportRota(ctx, w, schedLeadEmail); err != nil {
+		t.Fatalf("import checked against the stored span: %v", err)
 	}
 }

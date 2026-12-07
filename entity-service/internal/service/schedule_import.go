@@ -308,6 +308,10 @@ func planRotaImport(cat domain.ScheduleCatalogue, rotaCode string, req domain.Im
 		From:     from.Format(time.DateOnly),
 		To:       to.Format(time.DateOnly),
 		Replace:  mode == domain.RotaImportReplace,
+		// The span the overlap check below reads; the import refuses to
+		// write if it has changed by then.
+		SpecialStartsOn: rota.SpecialStartsOn,
+		SpecialEndsOn:   rota.SpecialEndsOn,
 	}
 
 	for i, a := range req.Assignments {
