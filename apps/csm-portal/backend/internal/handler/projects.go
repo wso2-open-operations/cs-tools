@@ -45,6 +45,14 @@ type entityProjectClient interface {
 type ProjectHandler struct {
 	entity entityProjectClient
 	access *AccessGuard
+	sf     salesforceLinks
+}
+
+// WithSalesforceBaseURL turns on the salesforceUrl field on the project detail
+// response. An empty base leaves the feature off.
+func (h *ProjectHandler) WithSalesforceBaseURL(base string) *ProjectHandler {
+	h.sf = newSalesforceLinks(base)
+	return h
 }
 
 // NewProjectHandler creates a ProjectHandler backed by the given entity client.
@@ -176,7 +184,7 @@ func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, h.sf.annotateObject(result, salesforceProjectObject))
 }
 
 // GetProjectMetadata handles GET /projects/{id}/metadata.

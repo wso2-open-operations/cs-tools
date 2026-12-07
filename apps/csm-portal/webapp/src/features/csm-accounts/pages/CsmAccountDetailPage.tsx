@@ -45,6 +45,8 @@ import {
 } from "@features/csm-accounts/types/csmAccounts";
 import DirectoryEntityChip from "@features/csm-admin/components/DirectoryEntityChip";
 import QueryErrorState from "@components/QueryErrorState";
+import SalesforceIdLink from "@components/SalesforceIdLink";
+import ClosureStateChip from "@features/csm-projects/components/ClosureStateChip";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 // Unused while EscalationsSection below is commented out — see that
@@ -101,14 +103,6 @@ function MetaCell({
   );
 }
 
-function Mono({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
-      {children}
-    </Typography>
-  );
-}
-
 function BackButton({ onClick }: { onClick: () => void }): JSX.Element {
   return (
     <Button
@@ -143,6 +137,7 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
               <TableCell>Project key</TableCell>
               <TableCell>Subscription</TableCell>
               <TableCell>End date</TableCell>
+              <TableCell>State</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -153,11 +148,12 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
                   <TableCell><Skeleton variant="rounded" width="50%" height={18} /></TableCell>
                   <TableCell><Skeleton variant="rounded" width={90} height={22} /></TableCell>
                   <TableCell><Skeleton variant="rounded" width={80} height={18} /></TableCell>
+                  <TableCell><Skeleton variant="rounded" width={70} height={22} /></TableCell>
                 </TableRow>
               ))
             ) : isError ? (
               <TableRow>
-                <TableCell colSpan={4} align="center">
+                <TableCell colSpan={5} align="center">
                   <QueryErrorState
                     message={error instanceof Error && error.message.trim() ? error.message : "Failed to load projects."}
                     error={error}
@@ -166,7 +162,7 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
               </TableRow>
             ) : projects.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} align="center" sx={{ py: 4 }}>
+                <TableCell colSpan={5} align="center" sx={{ py: 4 }}>
                   <Typography variant="body2" color="text.secondary">
                     No projects found for this account.
                   </Typography>
@@ -202,6 +198,9 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
                     />
                   </TableCell>
                   <TableCell>{formatDate(p.endDate)}</TableCell>
+                  <TableCell>
+                    <ClosureStateChip closureState={p.closureState} emptyFallback="—" />
+                  </TableCell>
                 </TableRow>
               ))
             )}
@@ -410,9 +409,6 @@ export default function CsmAccountDetailPage(): JSX.Element {
             variant="outlined"
           />
         )}
-        {deactivationState === "past" && (
-          <Chip size="small" label="Deactivated" color="default" variant="outlined" />
-        )}
       </Box>
 
       <Card sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -440,7 +436,7 @@ export default function CsmAccountDetailPage(): JSX.Element {
             <Typography variant="body2">{a.country || "—"}</Typography>
           </MetaCell>
           <MetaCell label="Salesforce ID">
-            <Mono>{a.sfId || "—"}</Mono>
+            <SalesforceIdLink sfId={a.sfId} salesforceUrl={a.salesforceUrl} mono />
           </MetaCell>
           <MetaCell label="Account Manager">
             <Typography variant="body2">{a.accountManager?.name ?? "—"}</Typography>

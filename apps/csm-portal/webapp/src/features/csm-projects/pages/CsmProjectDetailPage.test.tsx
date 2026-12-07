@@ -229,6 +229,25 @@ describe("CsmProjectDetailPage — tab state", () => {
     expect(screen.queryByText("Work items for proj-1")).not.toBeInTheDocument();
   });
 
+  it("links the Salesforce ID to its record in a new tab when a URL is present", () => {
+    mockUseGetProject.mockReturnValue({
+      data: { ...PROJECT, salesforceUrl: "https://crm.example.test/rec/SF-1" },
+      isLoading: false,
+      isError: false,
+    });
+    renderPage();
+    const link = screen.getByRole("link", { name: /SF-1/ });
+    expect(link).toHaveAttribute("href", "https://crm.example.test/rec/SF-1");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("renders the Salesforce ID as plain text when there is no URL", () => {
+    renderPage();
+    expect(screen.getByText("SF-1")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /SF-1/ })).not.toBeInTheDocument();
+  });
+
   it("renders the tab named in the URL's ?tab= param, not always Overview", () => {
     renderPage("/customers/projects/proj-1?tab=workItems");
     expect(screen.getByText("Work items for proj-1")).toBeInTheDocument();

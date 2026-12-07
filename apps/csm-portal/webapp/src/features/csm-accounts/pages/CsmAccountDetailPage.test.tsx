@@ -55,9 +55,10 @@ vi.mock("@api/backend/client", () => ({
 vi.mock("@features/csm-accounts/api/useGetAccount", () => ({
   useGetAccount: () => useGetAccountMock(),
 }));
+let accountProjects: unknown[] = [];
 vi.mock("@features/csm-accounts/api/useAccountProjects", () => ({
   useAccountProjects: () => ({
-    data: { projects: [] },
+    data: { projects: accountProjects },
     isLoading: false,
     isError: false,
     error: null,
@@ -149,6 +150,7 @@ describe("CsmAccountDetailPage", () => {
     patchIsPending = false;
     patchIsError = false;
     patchError = null;
+    accountProjects = [];
   });
 
   it("shows the account ARR in USD, and a dash when it is not known", () => {
@@ -202,6 +204,58 @@ describe("CsmAccountDetailPage", () => {
     expect(screen.getByTestId("location-probe")).toHaveTextContent(
       "/admin/teams/team-cre-1",
     );
+  });
+
+  it("links the Salesforce ID to its record in a new tab when a URL is present", () => {
+    mockAccount({ data: { ...BASE_ACCOUNT, salesforceUrl: "https://crm.example.test/rec/sf-1" } });
+    renderPage(<CsmAccountDetailPage />);
+
+    const link = screen.getByRole("link", { name: /sf-1/ });
+    expect(link).toHaveAttribute("href", "https://crm.example.test/rec/sf-1");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("renders the Salesforce ID as plain text when there is no URL", () => {
+    mockAccount({ data: BASE_ACCOUNT });
+    renderPage(<CsmAccountDetailPage />);
+
+    expect(screen.getByText("sf-1")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /sf-1/ })).not.toBeInTheDocument();
+  });
+
+  it("does not show a Deactivated chip for a past deactivation date, but keeps the date cell", () => {
+    mockAccount({ data: { ...BASE_ACCOUNT, deactivationDate: "2020-01-01T00:00:00Z" } });
+    renderPage(<CsmAccountDetailPage />);
+
+    expect(screen.queryByText("Deactivated")).not.toBeInTheDocument();
+    expect(screen.getByText("Deactivated on")).toBeInTheDocument();
+  });
+
+  it("shows each project's closure state in the Projects table", () => {
+    accountProjects = [
+      {
+        id: "proj-1",
+        name: "Acme Subscription",
+        key: "ACME",
+        subscriptionType: "subscription",
+        endDate: null,
+        closureState: "suspended",
+      },
+      {
+        id: "proj-2",
+        name: "Acme Evaluation",
+        key: "ACME-2",
+        subscriptionType: "subscription",
+        endDate: null,
+        closureState: null,
+      },
+    ];
+    mockAccount({ data: BASE_ACCOUNT });
+    renderPage(<CsmAccountDetailPage />);
+
+    expect(screen.getByRole("columnheader", { name: "State" })).toBeInTheDocument();
+    expect(screen.getByText("Suspended")).toBeInTheDocument();
   });
 
   it("shows the account's country beside its region in the Overview", () => {
