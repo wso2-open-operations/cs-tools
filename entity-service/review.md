@@ -66,6 +66,12 @@ failure class turns up during review that isn't on this list, add it here in the
       so the write commits and the call still returns an error (and a retried create inserts a
       second row). Caught in review on the knowledge base public-flag change.
 
+## Filters and groupings
+
+- [ ] A server-side grouping defined by a filter (yes / no within a window) takes that filter out of the
+      WHERE clause and uses it only for the buckets: applying it to both left one bucket and hid the
+      "no" group (licence download and usage groupings, caught running the repository against real data).
+
 ## Joins
 
 - [ ] A join onto an optional relationship (deployment, project, account, a second extension table)

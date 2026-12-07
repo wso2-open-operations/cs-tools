@@ -257,10 +257,13 @@ see 12.7 for who may read this.
 
 ## 11. Counts and consumption
 
-**PRJ-100** The service shall count projects grouped by onboarding owner, onboarding status
-or region, applying the same filters and the same visibility as the project search. The
-result shows the largest groups first (default 10, at most 50), and the rest and any
-project with no value are summed as "others".
+**PRJ-100** The service shall count projects grouped by onboarding owner, onboarding status,
+region, licence download or published usage, applying the same filters and the same visibility
+as the project search. The result shows the largest groups first (default 10, at most 50), and
+the rest and any project with no value are summed as "others". The licence download and usage
+groupings have exactly two groups, "true" and "false", and never an "others"; each owns the
+filters of its own dimension (its window and source define the groups and do not narrow the
+projects counted), so a window never hides the "false" group.
 
 **PRJ-101** The product consumption settings of a project (application, status, client keys
 and licence secrets) can be read and changed **only by internal callers**. The response
@@ -279,6 +282,19 @@ refreshed.
 
 **PRJ-105** A consumption change shall be attributed to the signed-in person, else the
 calling service, else the subscription service by default.
+
+**PRJ-106** The project search and counts shall accept filters on whether a project downloaded
+its licence file (`licenseDownloaded`, and `licenseDownloadedFrom`/`To` for the UTC day) and on
+whether it published usage (`usagePublished`, `usagePublishedFrom`/`To` for the UTC days and
+`usageSource` `API_CALL` or `FILE_UPLOAD`). A usage window or source alone shall read as "has
+usage there"; `usagePublished` false shall read as "none there". A project's usage is that of
+the nodes that report its key (`deployment_node.project_key`); the deployment and deployed
+product are not needed. `licenseDownloaded` false with a download window shall be refused (400),
+as no project without a download time can match.
+
+**PRJ-107** These filters and the two groupings shall be **internal callers only**: any other
+caller gets 403 before the repository is reached, and the legacy data source refuses them with
+a 400 instead of ignoring them. No secret and no uploader address is ever returned by them.
 
 ## 12. Open questions for the product owner
 
@@ -311,8 +327,9 @@ calling service, else the subscription service by default.
 | Visibility check | `internal/service/access_service.go` (`authorizeProject`) |
 | Onboarding date rules | `internal/repository/project_onboarding_dates.go` |
 | Counts by group | `internal/service/project_aggregate_service.go`, `internal/repository/project_aggregate_repo.go` |
+| Licence download and usage filters | `internal/service/project_consumption_filters.go`, `internal/repository/project_consumption_repo.go` |
 | Health indicator and counts | `internal/service/project_stats_service.go`, `internal/repository/project_stats_repo.go` |
 | Metadata and feature flags | `internal/service/project_metadata_service.go`, `internal/repository/reference_data_repo.go` |
 | Consumption | `internal/handler/project_consumption.go`, `internal/repository/project_repo.go` |
 | Routes | `GET /projects/{id}`, `POST /projects/search`, `POST /projects/aggregate`, `PATCH /projects/{id}`, `GET /projects/{id}/metadata`, `GET /projects/{id}/stats`, `GET`/`POST /projects/{id}/consumption/status`, `PATCH`/`POST /projects/{id}/consumption` |
-| Tests | `project_service_test.go`, `project_update_service_test.go`, `project_search_filters_test.go`, `project_onboarding_*_test.go`, `project_metadata_service_test.go`, `project_stats_service_test.go`, `project_aggregate_service_test.go`, `project_consumption_test.go` |
+| Tests | `project_service_test.go`, `project_update_service_test.go`, `project_search_filters_test.go`, `project_onboarding_*_test.go`, `project_metadata_service_test.go`, `project_stats_service_test.go`, `project_aggregate_service_test.go`, `project_consumption_test.go`, `project_consumption_filters_test.go`, `project_consumption_repo_test.go` |

@@ -5418,8 +5418,8 @@ paths:
   /projects/aggregate:
     post:
       summary: >-
-        Count projects per onboarding owner, onboarding status or region
-        (Postgres data sources only).
+        Count projects per onboarding owner, onboarding status, region, licence
+        download or published usage (Postgres data sources only).
       description: >-
         Counts exactly the projects POST /projects/search matches for the same
         filters, scoped to the caller the same way. A project with no value for
@@ -24839,11 +24839,18 @@ components:
             - $ref: '#/components/schemas/SearchProjectsRequest'
         groupBy:
           type: string
-          enum: [onboardingOwner, onboardingStatus, region]
+          enum: [onboardingOwner, onboardingStatus, region, licenseDownloaded, usagePublished]
           description: >-
             onboardingOwner buckets by the owner's user id (label: their name,
             else email); onboardingStatus by the status label; region by the
             account region, ignoring case and surrounding spaces.
+            licenseDownloaded and usagePublished each give two buckets, keys
+            "true" and "false". Each owns the filters of its own dimension:
+            licenseDownloaded counts "true" within licenseDownloadedFrom/To and
+            usagePublished within usagePublishedFrom/To and usageSource, and those
+            filters define the buckets instead of narrowing the projects counted,
+            so a window never hides the "false" bucket. Internal callers only
+            (403 otherwise).
         maxGroups:
           type: integer
           minimum: 0
@@ -25053,6 +25060,60 @@ components:
             inclusive); a project with no such date never matches. Must not be
             before the matching From bound. Postgres only; a 400 on any other data
             source.
+        licenseDownloaded:
+          type: boolean
+          description: >-
+            true keeps projects whose licence (tracking) file has been generated
+            (project.consumption_tracking_file_generated_on is set), false the
+            ones that never were; absent applies no filter. false with
+            licenseDownloadedFrom/To is a 400 (a project with no download time
+            has no day). Internal callers only (403 otherwise); Postgres only,
+            a 400 on any other data source.
+        licenseDownloadedFrom:
+          type: string
+          format: date
+          description: >-
+            Only projects whose licence file was generated on or after this UTC
+            day (yyyy-MM-dd, inclusive); a project never downloaded never
+            matches. Must not be after licenseDownloadedTo. Same restrictions
+            as licenseDownloaded.
+        licenseDownloadedTo:
+          type: string
+          format: date
+          description: >-
+            Only projects whose licence file was generated on or before this
+            UTC day (yyyy-MM-dd, inclusive). Same restrictions as
+            licenseDownloaded.
+        usagePublished:
+          type: boolean
+          description: >-
+            true keeps projects that have published usage (a daily_usage_summary
+            row for one of their nodes, matched by the node's reported project
+            key), false the ones that have none, counting only rows inside
+            usagePublishedFrom/To and of usageSource when those are set. A
+            window or source without usagePublished reads as true. Internal
+            callers only (403 otherwise); Postgres only, a 400 on any other
+            data source.
+        usagePublishedFrom:
+          type: string
+          format: date
+          description: >-
+            Counts only usage rows on or after this UTC day (yyyy-MM-dd,
+            inclusive). Must not be after usagePublishedTo. Same restrictions as
+            usagePublished.
+        usagePublishedTo:
+          type: string
+          format: date
+          description: >-
+            Counts only usage rows on or before this UTC day (yyyy-MM-dd,
+            inclusive). Same restrictions as usagePublished.
+        usageSource:
+          type: string
+          enum: [API_CALL, FILE_UPLOAD]
+          description: >-
+            Counts only usage rows supplied this way: API_CALL (reported live)
+            or FILE_UPLOAD (an uploaded offline report). Same restrictions as
+            usagePublished.
         closureStates:
           type: array
           items:

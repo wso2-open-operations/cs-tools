@@ -196,8 +196,9 @@ var generatedResourceRules = map[ResourceType]resourceRules{
 		noun:   "project",
 		shapes: opsShapes,
 		// POST /projects/aggregate groups on the server; a project with no
-		// owner, status or region counts in "others".
-		groupBy:   []string{"onboardingOwner", "onboardingStatus", "region"},
+		// owner, status or region counts in "others". licenseDownloaded and
+		// usagePublished give two groups each (yes / no), never "others".
+		groupBy:   []string{"onboardingOwner", "onboardingStatus", "region", "licenseDownloaded", "usagePublished"},
 		groupByOn: []Shape{ShapePie, ShapeBar},
 		maxGroups: 50,
 		flat: map[string]valueRule{
@@ -221,8 +222,18 @@ var generatedResourceRules = map[ResourceType]resourceRules{
 			"onboardingExpiryDateTo":                aDate,
 			"productionReadinessCompletionDateFrom": aDate,
 			"productionReadinessCompletionDateTo":   aDate,
+			// Product consumption (internal callers; the webapp's project
+			// search takes them flat like the rest). The usage window is in
+			// UTC days, and usagePublished false means "none in the window".
+			"licenseDownloaded":     {kind: valuesJSONBool},
+			"licenseDownloadedFrom": aDate,
+			"licenseDownloadedTo":   aDate,
+			"usagePublished":        {kind: valuesJSONBool},
+			"usagePublishedFrom":    aDate,
+			"usagePublishedTo":      aDate,
+			"usageSource":           {kind: valuesScalarEnum, values: []string{"API_CALL", "FILE_UPLOAD"}},
 		},
-		dateKeys:   map[string]bool{"endDateFrom": true, "endDateTo": true, "onboardingStartDateFrom": true, "onboardingStartDateTo": true, "goLivePlanDateFrom": true, "goLivePlanDateTo": true, "goLiveDateFrom": true, "goLiveDateTo": true, "onboardingExpiryDateFrom": true, "onboardingExpiryDateTo": true, "productionReadinessCompletionDateFrom": true, "productionReadinessCompletionDateTo": true},
+		dateKeys:   map[string]bool{"licenseDownloadedFrom": true, "licenseDownloadedTo": true, "usagePublishedFrom": true, "usagePublishedTo": true, "endDateFrom": true, "endDateTo": true, "onboardingStartDateFrom": true, "onboardingStartDateTo": true, "goLivePlanDateFrom": true, "goLivePlanDateTo": true, "goLiveDateFrom": true, "goLiveDateTo": true, "onboardingExpiryDateFrom": true, "onboardingExpiryDateTo": true, "productionReadinessCompletionDateFrom": true, "productionReadinessCompletionDateTo": true},
 		sortBy:     []string{"endDate", "goLivePlanDate", "goLiveDate", "onboardingExpiryDate", "productionReadinessCompletionDate"},
 		plainDates: true,
 		slicesVia:  "group with slices",
@@ -420,6 +431,15 @@ func checkGeneratedResourceWidget(i int, w WidgetTemplate, rules resourceRules) 
 		if rules.maxGroups > 0 && (w.GroupBy.MaxGroups < 0 || w.GroupBy.MaxGroups > rules.maxGroups) {
 			return fmt.Errorf("%w: %s.groupBy.maxGroups is %d; it must be between 1 and %d (or omitted for the default)", ErrGeneratedInvalid, at, w.GroupBy.MaxGroups, rules.maxGroups)
 		}
+		// "Not downloaded" has no download day, so the bucket's click-through (the
+		// widget's own window plus licenseDownloaded false) could never match.
+		if w.ResourceType == ResourceProject && w.GroupBy.Field == "licenseDownloaded" {
+			for _, k := range []string{"licenseDownloadedFrom", "licenseDownloadedTo"} {
+				if _, has := w.Query[k]; has {
+					return fmt.Errorf("%w: %s.groupBy: grouping by licenseDownloaded cannot take query.%s (a project that never downloaded has no download date)", ErrGeneratedInvalid, at, k)
+				}
+			}
+		}
 		if w.GroupBy.Field == "day" && rules.dayWindow != nil {
 			if err := checkDayWindow(at, w.Query, *rules.dayWindow); err != nil {
 				return err
@@ -471,6 +491,11 @@ func checkGeneratedResourceWidget(i int, w WidgetTemplate, rules resourceRules) 
 	if err := checkNeeds(at+".query", w.Query, nil, rules); err != nil {
 		return err
 	}
+	if w.ResourceType == ResourceProject {
+		if err := checkLicenseWindow(at+".query", w.Query, nil); err != nil {
+			return err
+		}
+	}
 	for j, sl := range w.Slices {
 		sat := fmt.Sprintf("%s.slices[%d].query", at, j)
 		if err := checkGeneratedQuery(sat, sl.Query, rules); err != nil {
@@ -481,6 +506,11 @@ func checkGeneratedResourceWidget(i int, w WidgetTemplate, rules resourceRules) 
 		}
 		if err := checkNeeds(sat, w.Query, sl.Query, rules); err != nil {
 			return err
+		}
+		if w.ResourceType == ResourceProject {
+			if err := checkLicenseWindow(sat, w.Query, sl.Query); err != nil {
+				return err
+			}
 		}
 	}
 	if len(w.SortBy) > 0 {
@@ -506,6 +536,24 @@ func checkExclusive(at string, query, slice map[string]any, rules resourceRules)
 		on := query[pair[1]] == true || slice[pair[1]] == true
 		if (inQuery || inSlice) && on {
 			return fmt.Errorf("%w: %s: %q and %q cannot be combined (with a slice's, the widget's own query counts too)", ErrGeneratedInvalid, at, pair[0], pair[1])
+		}
+	}
+	return nil
+}
+
+// checkLicenseWindow refuses a project query (the widget's, with a slice's added
+// when slice is set) that asks for projects that never downloaded their licence
+// ("licenseDownloaded": false) within a download window: such a project has no
+// download day, so no project could match and entity-service answers 400.
+func checkLicenseWindow(at string, query, slice map[string]any) error {
+	if query["licenseDownloaded"] != false && slice["licenseDownloaded"] != false {
+		return nil
+	}
+	for _, k := range []string{"licenseDownloadedFrom", "licenseDownloadedTo"} {
+		_, inQuery := query[k]
+		_, inSlice := slice[k]
+		if inQuery || inSlice {
+			return fmt.Errorf("%w: %s: \"licenseDownloaded\": false cannot be combined with %q (a project that never downloaded has no download date; with a slice's, the widget's own query counts too)", ErrGeneratedInvalid, at, k)
 		}
 	}
 	return nil

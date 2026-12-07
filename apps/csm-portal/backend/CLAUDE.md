@@ -1136,6 +1136,21 @@ matches the owner through `team_member`) and may group on the server (`groupBy.f
 there (`errDashboardTeam`): it resolves only on a team-based dashboard with a team picker, and on a personal
 dashboard it would quietly count nothing, so the model is taught to name the team.
 
+**Projects by licence download and usage.** A generated project widget may hold `licenseDownloaded` and
+`usagePublished` (JSON booleans), `licenseDownloadedFrom` / `To` and `usagePublishedFrom` / `To` (a date or a
+relative date, UTC days) and `usageSource` (`API_CALL` or `FILE_UPLOAD`), and may group on the server by
+`licenseDownloaded` or `usagePublished` (two groups, yes and no, on a pie or bar; the grouping's own window and
+source define the groups, they do not narrow the projects). They are forwarded as they
+are to `POST /projects/search` and `/projects/aggregate`, which answer them for internal callers only
+(entity-service's `CLAUDE.md` has the semantics: usage is matched by the node's project key, a window or source
+alone reads as "has usage there", `usagePublished` false as "none there"). `checkLicenseWindow`
+(`internal/dashboard/generated_resources.go`) refuses `"licenseDownloaded": false` beside a download window, in a
+widget's query or a slice's, at generation, because no project that never downloaded has a download day and
+entity-service answers 400; for the same reason a widget grouped by `licenseDownloaded` takes no download window. The widgets count **projects**, never usage amounts, so "how much usage" is not
+expressible. Deploy entity-service (which must accept the fields) before this backend, and this backend before
+the catalogue that teaches them. `generated_project_consumption_test.go` pins the rules, and the catalogue's
+section 5c examples run through `ParseGenerated`.
+
 **Line widgets: `series`.** A `line` widget may set `series` to `["opened"]` or `["closed"]` to draw only
 that line ("new cases per day", "cases closed per day", or an Edit with AI request such as "remove the closed
 line"); without it both lines are drawn. `validateLineSeries` (`internal/dashboard/registry.go`) refuses an

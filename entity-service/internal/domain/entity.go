@@ -1870,13 +1870,61 @@ type SearchProjectsRequest struct {
 	OnboardingExpiryDateTo                string `json:"onboardingExpiryDateTo"`
 	ProductionReadinessCompletionDateFrom string `json:"productionReadinessCompletionDateFrom"`
 	ProductionReadinessCompletionDateTo   string `json:"productionReadinessCompletionDateTo"`
+	// LicenseDownloaded keeps projects whose licence (tracking) file has been
+	// generated (true: project.consumption_tracking_file_generated_on is set)
+	// or never was (false). Nil applies no filter; false cannot be combined
+	// with a LicenseDownloadedFrom/To window (a project with no download time
+	// has no date to be in it). Internal callers only; Postgres data sources
+	// only, rejected on the legacy data source.
+	LicenseDownloaded *bool `json:"licenseDownloaded,omitempty"`
+	// LicenseDownloadedFrom/To bound the day the licence file was generated,
+	// as inclusive yyyy-MM-dd UTC days; a project with no download time never
+	// matches a bound, and From must not be after To. Same restrictions as
+	// LicenseDownloaded.
+	LicenseDownloadedFrom string `json:"licenseDownloadedFrom,omitempty"`
+	LicenseDownloadedTo   string `json:"licenseDownloadedTo,omitempty"`
+	// UsagePublished keeps projects that have published usage data (true: at
+	// least one daily_usage_summary row for one of its nodes) or have none
+	// (false), counting only rows inside UsagePublishedFrom/To and of
+	// UsageSource when those are set. Setting a window or a source without it
+	// reads as true. A node belongs to a project by its reported project key
+	// (deployment_node.project_key). Same restrictions as LicenseDownloaded.
+	UsagePublished *bool `json:"usagePublished,omitempty"`
+	// UsagePublishedFrom/To bound the summary_date (UTC day) of the usage rows
+	// that count, inclusive yyyy-MM-dd; From must not be after To.
+	UsagePublishedFrom string `json:"usagePublishedFrom,omitempty"`
+	UsagePublishedTo   string `json:"usagePublishedTo,omitempty"`
+	// UsageSource limits the usage rows that count to one supply tag:
+	// UsageSourceAPICall (reported live) or UsageSourceFileUpload (an uploaded
+	// offline report).
+	UsageSource string `json:"usageSource,omitempty"`
 }
+
+// Values of SearchProjectsRequest.UsageSource, the daily_usage_summary
+// data_source tags.
+const (
+	UsageSourceAPICall    = "API_CALL"
+	UsageSourceFileUpload = "FILE_UPLOAD"
+)
 
 // Project aggregate groupings (AggregateProjectsRequest.GroupBy).
 const (
 	ProjectGroupByOnboardingOwner  = "onboardingOwner"
 	ProjectGroupByOnboardingStatus = "onboardingStatus"
 	ProjectGroupByRegion           = "region"
+	// ProjectGroupByLicenseDownloaded splits the projects into two buckets,
+	// keys "true" (licence downloaded, within the request's own
+	// LicenseDownloadedFrom/To when set) and "false" (not). Internal callers only.
+	ProjectGroupByLicenseDownloaded = "licenseDownloaded"
+	// ProjectGroupByUsagePublished splits the projects into two buckets, keys
+	// "true" and "false", by whether they have published usage, within the
+	// request's own UsagePublishedFrom/To window and UsageSource. Internal
+	// callers only.
+	//
+	// Each of the two groupings owns the filters of its own dimension: they
+	// define its buckets and do not also narrow the projects counted, so a
+	// window never hides the "false" bucket. Every other filter still narrows.
+	ProjectGroupByUsagePublished = "usagePublished"
 )
 
 // AggregateProjectsRequest is the input for POST /projects/aggregate: the

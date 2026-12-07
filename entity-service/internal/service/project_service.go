@@ -63,6 +63,9 @@ func (s *projectService) SearchProjects(ctx context.Context, req domain.SearchPr
 	if err != nil {
 		return domain.SearchProjectsResponse{}, err
 	}
+	if usesProjectConsumptionFilters(req) && !scope.Unrestricted {
+		return domain.SearchProjectsResponse{}, &apierror.ForbiddenError{Msg: errProjectConsumptionInternalOnly}
+	}
 
 	projects, total, err := s.repo.SearchProjects(ctx, req, scope)
 	if err != nil {

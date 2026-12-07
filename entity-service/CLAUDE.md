@@ -10548,6 +10548,20 @@ signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).
   transaction so a busy day never holds thousands of advisory locks at once; the monthly one
   serialises runs of the same month (`monthly_usage_summary` has no unique key). Keep
   `usage_count_type_is_counter` in step with the Go counter rule.
+- **Projects can be searched and counted by licence download and published usage** (for the CSM
+  portal's dashboards, `projects.md` PRJ-106/107). `POST /projects/search` and `/projects/aggregate`
+  take `licenseDownloaded` (`project.consumption_tracking_file_generated_on` set or not),
+  `licenseDownloadedFrom`/`To`, `usagePublished`, `usagePublishedFrom`/`To` and `usageSource`; the
+  aggregate also groups by `licenseDownloaded` and `usagePublished` (two buckets, keys `true` /
+  `false`; each grouping **owns the filters of its own dimension**, `projectGroupingFilters`: its window and
+  source define the buckets and are taken out of the WHERE clause, or a window would hide the `false` bucket
+  and leave one). Usage is an `EXISTS` over `daily_usage_summary` joined to `deployment_node` **by
+  `project_key = project.key`**, never through `deployment` or `deployed_product` (a node that
+  matches a project but no deployment still counts, which is most of them on staging); it is
+  `daily_usage_summary`, not hourly, because only the daily table holds uploaded (`FILE_UPLOAD`)
+  days. All of it is days in UTC. Internal callers only (403 otherwise, checked in the service
+  before the repository), and refused on the legacy data source. These filters never add a column
+  to the project row, so nothing about a project's secrets or an uploader's email can leak through them.
 - **A retried report is stored once.** `hourly_usage_summary` has no unique key, and counters are
   summed, so `InsertUsageStats` skips a row whose node, count type and `counted_on` are already
   there (under the node lock, so it cannot race). Both sums (the live recompute and
