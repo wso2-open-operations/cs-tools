@@ -56,9 +56,8 @@ const onboardingPackagePriceQuery = `
 	LIMIT 1`
 
 // readOnboardingPackagePrice returns the onboarding package price of one
-// project, nil when no priced onboarding line is linked to it. The price has
-// no stored currency: the Salesforce line item carries one but the ingest does
-// not keep it, so callers must not attach a currency symbol of their own.
+// project, nil when no priced onboarding line is linked to it. The price is in
+// USD: Sales Entity asks Salesforce to convert each line's total price.
 func readOnboardingPackagePrice(ctx context.Context, q querier, projectID string) (*float64, error) {
 	var price *float64
 	err := q.QueryRow(ctx, onboardingPackagePriceQuery, projectID).Scan(&price)

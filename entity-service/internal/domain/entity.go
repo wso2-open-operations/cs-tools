@@ -1600,8 +1600,8 @@ type ProjectDetailsView struct {
 	// OnboardingPackagePrice is what the customer paid for the project's
 	// onboarding (the total price of its "WSO2 Onboarding Services" opportunity
 	// line). Internal callers only: it is nil for a customer, and for a project
-	// with no priced onboarding line. It is a bare number because the stored
-	// line has no currency. Postgres data sources only; nil on ServiceNow.
+	// with no priced onboarding line. The amount is in USD (Salesforce converts
+	// it when the line is synced). Postgres data sources only; nil on ServiceNow.
 	OnboardingPackagePrice *float64 `json:"onboardingPackagePrice"`
 	// VerificationEnabled gates the Pending Verification feature for this
 	// project -- see domain.Project.VerificationEnabled's own doc comment.
