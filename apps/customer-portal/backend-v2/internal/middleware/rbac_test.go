@@ -863,3 +863,48 @@ func TestProjectsUpdateOnlyCustomerAdmin(t *testing.T) {
 		})
 	}
 }
+
+// RequirePermissionDeferringInternalWrite lets a caller blocked by the gate through, marked as
+// blocked, so the handler decides; the role check and an unblocked caller are unchanged.
+func TestRequirePermissionDeferringInternalWrite(t *testing.T) {
+	var seenBlocked bool
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenBlocked = InternalWriteBlockedFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	resolverFor := func(roles []string) *CachedRoleResolver {
+		client := &mockEntityUserClient{
+			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+				return entity.GetUserMeResponse{ID: "usr-1", UserType: entity.UserTypeInternal, Roles: roles}, nil
+			},
+		}
+		return NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"account_manager"})
+	}
+	serve := func(resolver *CachedRoleResolver, groups []string) *httptest.ResponseRecorder {
+		seenBlocked = false
+		req := httptest.NewRequest(http.MethodPatch, "/cases/1", nil)
+		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
+		rr := httptest.NewRecorder()
+		RequirePermissionDeferringInternalWrite(resolver, ModuleCases, ActionUpdate)(next).ServeHTTP(rr, req)
+		return rr
+	}
+
+	t.Run("a blocked caller reaches the handler, marked as blocked", func(t *testing.T) {
+		rr := serve(resolverFor([]string{"internal", "customer"}), []string{"not-the-write-group"})
+		if rr.Code != http.StatusOK || !seenBlocked {
+			t.Fatalf("status = %d, blocked = %v, want 200 and blocked", rr.Code, seenBlocked)
+		}
+	})
+	t.Run("a caller in the write group is not marked", func(t *testing.T) {
+		rr := serve(resolverFor([]string{"internal", "customer"}), []string{"account_manager"})
+		if rr.Code != http.StatusOK || seenBlocked {
+			t.Fatalf("status = %d, blocked = %v, want 200 and not blocked", rr.Code, seenBlocked)
+		}
+	})
+	t.Run("a caller without the role is refused", func(t *testing.T) {
+		rr := serve(resolverFor(nil), []string{"account_manager"})
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rr.Code)
+		}
+	})
+}

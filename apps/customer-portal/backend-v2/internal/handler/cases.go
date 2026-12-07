@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -397,6 +398,17 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 	}
 	if primaryFieldsSet != 1 {
 		writeError(w, http.StatusBadRequest, "Exactly one of stateKey or watchList must be provided.")
+		return
+	}
+
+	// A WSO2 staff caller outside the configured write groups is blocked from
+	// writing in this portal (middleware.IsInternalWriteBlocked). The one thing
+	// they may still ask for is to close a case: entity-service lets that through
+	// only when they are a registered contact of the case's project, and refuses
+	// it otherwise. Anything else stays blocked.
+	if middleware.InternalWriteBlockedFromContext(r.Context()) &&
+		!(req.StateKey != nil && dto.IsCaseStateClosed(strconv.Itoa(*req.StateKey))) {
+		writeError(w, http.StatusForbidden, "You do not have permission to perform this action.")
 		return
 	}
 
