@@ -1,0 +1,32 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: sre-alert-core-service
+endpoints:
+- name: alertz
+  displayName: Alertz
+  port: 8080
+  type: HTTP
+  basePath: /alertz
+  visibility:
+  - project
+- name: healthz
+  displayName: Alert Healthz
+  port: 8080
+  type: HTTP
+  basePath: /healthz
+  visibility:
+  - external
+- name: livez
+  displayName: Alert Livez
+  port: 8080
+  type: HTTP
+  basePath: /livez
+  visibility:
+  - project
+- name: dbz
+  displayName: Alert DB Health
+  port: 8080
+  type: HTTP
+  basePath: /dbz
+  visibility:
+  - external
