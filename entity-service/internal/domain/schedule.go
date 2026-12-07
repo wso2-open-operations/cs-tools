@@ -50,6 +50,26 @@ type ScheduleRota struct {
 	EscalationMinutes *int16  `json:"escalationMinutes,omitempty"`
 	SourceSheet       *string `json:"sourceSheet,omitempty"`
 	SortOrder         int     `json:"sortOrder"`
+	// The special rotation's days (YYYY-MM-DD), when it is on: every day runs
+	// like a weekend. A nil end keeps it on until it is switched off.
+	SpecialStartsOn *string `json:"specialStartsOn,omitempty"`
+	SpecialEndsOn   *string `json:"specialEndsOn,omitempty"`
+}
+
+// SpecialOn reports whether the special rotation covers day (YYYY-MM-DD).
+func (r ScheduleRota) SpecialOn(day string) bool {
+	if r.SpecialStartsOn == nil || day < *r.SpecialStartsOn {
+		return false
+	}
+	return r.SpecialEndsOn == nil || day <= *r.SpecialEndsOn
+}
+
+// SetRotaSpecialRotationRequest switches a rota's special rotation on (a
+// start, and an optional end) or off (no start).
+type SetRotaSpecialRotationRequest struct {
+	RotaCode string  `json:"-"`
+	StartsOn *string `json:"startsOn"`
+	EndsOn   *string `json:"endsOn"`
 }
 
 // ScheduleShift is a named window of the working day. StartMinute and

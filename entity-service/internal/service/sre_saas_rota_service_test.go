@@ -39,6 +39,7 @@ type fakeRotaWriter struct {
 	// crew is what NightCrew answers; crewAsked is what it was asked for.
 	crew      []repository.RotaNightCrewRow
 	crewAsked [3]string
+	special   [2]*string
 }
 
 func (f *fakeRotaWriter) GeneratedRows(_ context.Context, owner string, _ []string, _, _ string) (repository.GeneratedRowIDs, error) {
@@ -56,6 +57,11 @@ func (f *fakeRotaWriter) GeneratedRows(_ context.Context, owner string, _ []stri
 func (f *fakeRotaWriter) NightCrew(_ context.Context, rotaCode, from, to string) ([]repository.RotaNightCrewRow, error) {
 	f.crewAsked = [3]string{rotaCode, from, to}
 	return f.crew, nil
+}
+
+func (f *fakeRotaWriter) SetSpecialRotation(_ context.Context, _ string, startsOn, endsOn *string, _ string) (bool, error) {
+	f.special = [2]*string{startsOn, endsOn}
+	return true, nil
 }
 
 func (f *fakeRotaWriter) ReplaceGeneratedMonth(_ context.Context, w repository.RotaMonthWrite) (repository.RotaMonthWriteResult, error) {
@@ -675,5 +681,67 @@ func TestGenerateMonth_TheNightCoverIsTheMonthsTZ3Crew(t *testing.T) {
 	}
 	if fmt.Sprint(writer.got.NightCrew) != fmt.Sprint(want) {
 		t.Fatalf("night crew recorded: got %+v, want %+v", writer.got.NightCrew, want)
+	}
+}
+
+func TestSetSpecialRotation(t *testing.T) {
+	s := func(v string) *string { return &v }
+	cases := []struct {
+		name         string
+		ctx          context.Context
+		starts, ends *string
+		want         any
+	}{
+		{"on with an end", leadCtx("apollo.lead@example.com"), s("2026-12-20"), s("2027-01-05"), nil},
+		{"on until switched off", leadCtx("apollo.lead@example.com"), s("2026-12-20"), nil, nil},
+		{"off", leadCtx("apollo.lead@example.com"), nil, nil, nil},
+		{"end before start", leadCtx("apollo.lead@example.com"), s("2026-12-20"), s("2026-12-01"), &apierror.ValidationError{}},
+		{"end without start", leadCtx("apollo.lead@example.com"), nil, s("2026-12-01"), &apierror.ValidationError{}},
+		{"not a date", leadCtx("apollo.lead@example.com"), s("20-12-2026"), nil, &apierror.ValidationError{}},
+		{"an engineer", leadCtx("apollo.eng01@example.com"), s("2026-12-20"), nil, &apierror.ForbiddenError{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeScheduleRepo{}
+			if tc.want == nil {
+				repo.ledTeams = []string{"apollo"}
+			}
+			writer := &fakeRotaWriter{}
+			svc := newTestRotaService(repo, writer, saasTestNow)
+			got, err := svc.SetSpecialRotation(tc.ctx, domain.SetRotaSpecialRotationRequest{RotaCode: "sre_saas", StartsOn: tc.starts, EndsOn: tc.ends})
+			switch want := tc.want.(type) {
+			case nil:
+				if err != nil {
+					t.Fatalf("want ok, got %v", err)
+				}
+				if got.SpecialStartsOn != writer.special[0] || got.SpecialEndsOn != writer.special[1] {
+					t.Fatalf("answer %v/%v differs from what was written", got.SpecialStartsOn, got.SpecialEndsOn)
+				}
+			case *apierror.ValidationError:
+				if !errors.As(err, &want) {
+					t.Fatalf("want 400, got %v", err)
+				}
+			case *apierror.ForbiddenError:
+				if !errors.As(err, &want) {
+					t.Fatalf("want 403, got %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestScheduleRota_SpecialOn(t *testing.T) {
+	s := func(v string) *string { return &v }
+	r := domain.ScheduleRota{SpecialStartsOn: s("2026-12-20"), SpecialEndsOn: s("2026-12-22")}
+	for day, want := range map[string]bool{"2026-12-19": false, "2026-12-20": true, "2026-12-22": true, "2026-12-23": false} {
+		if r.SpecialOn(day) != want {
+			t.Errorf("%s: want %v", day, want)
+		}
+	}
+	if (domain.ScheduleRota{}).SpecialOn("2026-12-20") {
+		t.Error("off, yet on")
+	}
+	if !(domain.ScheduleRota{SpecialStartsOn: s("2026-12-20")}).SpecialOn("2027-06-01") {
+		t.Error("open-ended span ended")
 	}
 }

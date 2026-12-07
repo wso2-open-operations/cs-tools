@@ -46,6 +46,7 @@ import {
 import { ordinaryDayCode, REGULAR_HOURS_CODE } from "../utils/standingDay";
 import { holidaysByPersonAndDay, PUBLIC_HOLIDAY_KIND, withHolidayNote } from "../utils/publicHolidays";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
+import { useSpecialDay } from "../utils/specialDayContext";
 import { OFF_TIMESHEET_NOTE, tagHoverText, tagSideText } from "../utils/tagHover";
 
 /** A tag's legend line: its name, and when its days take people off the
@@ -329,6 +330,7 @@ export default function MonthRoster({
   onEditCell,
 }: MonthRosterProps): JSX.Element {
   const teamColourOf = useTeamColour();
+  const specialDay = useSpecialDay();
   const teamNameOf = useTeamName();
   const [query, setQuery] = useState("");
   /** Fade everything that is not a turn on the rota.
@@ -1448,14 +1450,16 @@ export default function MonthRoster({
             );
           }
 
-          const zones = zonesOn(weekend);
+          // A special rotation day has the weekend's Day and Night columns.
+          const crewDay = weekend || specialDay(iso);
+          const zones = zonesOn(crewDay);
 
           // Leave belongs to the day, not to a zone: somebody away is
           // away from all of them, so it spans rather than picking one
           // arbitrarily. So does an unmarked weekday -- a working day,
           // in no zone yet -- which reads as one LK, not three blanks.
           const unmarked =
-            !cell && !alloc && !weekend && zones.every((z) => !row.zoned.has(`${iso}|${z}`));
+            !cell && !alloc && !crewDay && zones.every((z) => !row.zoned.has(`${iso}|${z}`));
           const whole = cell ?? (unmarked ? defaultFor(row, iso) : undefined);
           if (whole) {
             const editable = canEdit(row, iso);
@@ -1687,7 +1691,7 @@ export default function MonthRoster({
                 return (
                   <th
                     key={iso}
-                    colSpan={split ? zonesOn(weekend).length : undefined}
+                    colSpan={split ? zonesOn(weekend || specialDay(iso)).length : undefined}
                     className={`day ${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""} ${
                       iso === selectedIso ? "sel" : ""
                     } ${d.getDay() === 1 ? "wkstart" : ""}${opensMonth(d) ? " mstart" : ""}${weekMarks(iso)}`}
@@ -1715,17 +1719,18 @@ export default function MonthRoster({
                 {days.map((d) => {
                   const iso = toIsoDate(d);
                   const weekend = d.getDay() === 0 || d.getDay() === 6;
-                  return zonesOn(weekend).map((z, i) => (
+                  const special = specialDay(iso);
+                  return zonesOn(weekend || special).map((z, i) => (
                     <th
                       key={`${iso}|${z}`}
                       className={`zc ${i === 0 ? "zfirst" : ""} ${weekend ? "wknd" : ""}${
                         i === 0 && opensMonth(d) ? " mstart" : ""
                       }${toIsoDate(d) === todayIso ? " today" : ""}${toIsoDate(d) === selectedIso ? " sel" : ""}`}
                       scope="col"
-                      title={zoneLabelOn(shifts, z, weekend) === zoneLabelOn(shifts, z, false) ? undefined : `${zoneLabelOn(shifts, z, weekend)}: TZ1 and TZ2 are one crew at the weekend`}
+                      title={special ? "Special rotation" : zoneLabelOn(shifts, z, weekend) === zoneLabelOn(shifts, z, false) ? undefined : `${zoneLabelOn(shifts, z, weekend)}: TZ1 and TZ2 are one crew at the weekend`}
                     >
-                      {/* "TZ1+2" at the weekend, when TZ1 and TZ2 are one crew. */}
-                      {zoneLabelOn(shifts, z, weekend)}
+                      {/* "TZ1+2" at the weekend, when TZ1 and TZ2 are one crew; Day and Night on a special day. */}
+                      {zoneLabelOn(shifts, z, weekend, special)}
                     </th>
                   ));
                 })}

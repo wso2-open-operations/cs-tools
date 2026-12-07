@@ -384,9 +384,10 @@ func onLeaveGaps(positions []crePosition, absences []repository.PagingReadinessA
 	return gaps
 }
 
-// appliesOn reports whether a window with dayScope is worked on date.
-func appliesOn(dayScope string, date time.Time) bool {
-	weekend := date.Weekday() == time.Saturday || date.Weekday() == time.Sunday
+// appliesOn reports whether a window with dayScope is worked on date; a
+// special rotation day counts as a weekend.
+func appliesOn(dayScope string, date time.Time, special bool) bool {
+	weekend := date.Weekday() == time.Saturday || date.Weekday() == time.Sunday || special
 	switch dayScope {
 	case "ANY":
 		return true
@@ -394,6 +395,16 @@ func appliesOn(dayScope string, date time.Time) bool {
 		return !weekend
 	case "WEEKEND":
 		return weekend
+	}
+	return false
+}
+
+// specialOn reports whether the rota runs its special rotation on day.
+func specialOn(f repository.PagingReadinessFacts, code, day string) bool {
+	for _, r := range f.Rotas {
+		if r.Code == code {
+			return r.SpecialStartsOn != "" && day >= r.SpecialStartsOn && (r.SpecialEndsOn == "" || day <= r.SpecialEndsOn)
+		}
 	}
 	return false
 }
@@ -463,7 +474,7 @@ func sreReadiness(f repository.PagingReadinessFacts, rotaCode, label string, dat
 		day := d.Format(time.DateOnly)
 		zones := map[string]zone{}
 		for _, w := range windows {
-			if appliesOn(w.DayScope, d) {
+			if appliesOn(w.DayScope, d, specialOn(f, w.RotaCode, day)) {
 				zones[w.ZoneCode] = zone{w.ZoneCode, w.ZoneLabel, w.ZoneSortOrder}
 			}
 		}
@@ -563,7 +574,7 @@ func smeReadiness(f repository.PagingReadinessFacts, handoff *SpecialistHandoffC
 		for _, d := range dates {
 			day := d.Format(time.DateOnly)
 			for _, w := range f.Windows {
-				if w.RotaCode != t.RotaCode || !appliesOn(w.DayScope, d) {
+				if w.RotaCode != t.RotaCode || !appliesOn(w.DayScope, d, specialOn(f, w.RotaCode, day)) {
 					continue
 				}
 				for _, tier := range []string{"L1", "L2", "L3"} {
