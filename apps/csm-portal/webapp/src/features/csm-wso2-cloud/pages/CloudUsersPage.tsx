@@ -34,7 +34,6 @@ import { useSearchCloudUsers } from "@features/csm-wso2-cloud/api/useSearchCloud
 import CloudSearchBar from "@features/csm-wso2-cloud/components/CloudSearchBar";
 import UserStatusChip from "@features/csm-wso2-cloud/components/UserStatusChip";
 import {
-  SampleDataNotice,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
@@ -60,7 +59,6 @@ export default function CloudUsersPage(): JSX.Element {
           Find a WSO2 Cloud user to lock, disable or delete their account.
         </Typography>
       </Box>
-      <SampleDataNotice />
 
       <CloudSearchBar
         key={query}

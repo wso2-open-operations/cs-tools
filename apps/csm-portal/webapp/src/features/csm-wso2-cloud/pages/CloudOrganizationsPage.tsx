@@ -32,7 +32,6 @@ import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchCloudOrganizations } from "@features/csm-wso2-cloud/api/useSearchCloudOrganizations";
 import CloudSearchBar from "@features/csm-wso2-cloud/components/CloudSearchBar";
 import {
-  SampleDataNotice,
   TierChip,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
@@ -97,7 +96,6 @@ export default function CloudOrganizationsPage(): JSX.Element {
           Find a WSO2 Cloud organisation to view, upgrade or delete it.
         </Typography>
       </Box>
-      <SampleDataNotice />
 
       <CloudSearchBar
         key={query}

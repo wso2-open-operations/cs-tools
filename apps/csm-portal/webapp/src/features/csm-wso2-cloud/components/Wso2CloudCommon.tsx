@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Alert, Box, Button, Card, Chip, Typography } from "@wso2/oxygen-ui";
+import { Box, Button, Card, Chip, Typography } from "@wso2/oxygen-ui";
 import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
 import type { JSX, ReactNode } from "react";
 import {
@@ -22,22 +22,6 @@ import {
   type CloudRequestStatus,
   type CloudTier,
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
-
-/**
- * Shown at the top of every WSO2 Cloud page while the organisation and user
- * hooks serve sample data (`api/sampleData.ts`). Requests are real, but only
- * an Enterprise upgrade is carried out. Remove it together with that file.
- */
-export function SampleDataNotice(): JSX.Element {
-  return (
-    <Alert severity="info" variant="outlined">
-      Organizations and users are sample data until WSO2 Cloud&apos;s API is connected, so they
-      don&apos;t change after an approval. Requests are saved; only Enterprise upgrades are sent to
-      WSO2 Cloud&apos;s billing API, and lock, disable, delete and their undo can&apos;t be carried out
-      yet.
-    </Alert>
-  );
-}
 
 /**
  * Said on a request that is not an Enterprise upgrade. Nothing can carry it

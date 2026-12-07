@@ -1086,7 +1086,7 @@ sharing by link"); the webapp only shows them.
 
 - **Organizations and users are sample data** (`api/sampleData.ts`) until WSO2 Cloud shares its org and
   user API. Only their hooks' `queryFn` read it, so connecting the real API means changing those hooks and
-  deleting the file. `SampleDataNotice` sits on every page of the tab and goes with that file.
+  deleting the file. The pages carry no notice saying so (removed on request).
 - **Requests are real** (`api/cloudRequestsApi.ts`, stored by entity-service), but only an Enterprise upgrade
   is carried out (through the billing API of the org's region). Lock, unlock, disable, enable and delete
   have nothing to carry them out yet: the backend refuses their approval (the request stays pending), and

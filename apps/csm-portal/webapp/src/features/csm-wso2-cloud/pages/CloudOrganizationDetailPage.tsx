@@ -29,7 +29,6 @@ import {
   MetaCell,
   MetaGrid,
   NOT_CARRIED_OUT_PENDING,
-  SampleDataNotice,
   SectionCard,
   TierChip,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
@@ -104,7 +103,6 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       {back}
-      <SampleDataNotice />
 
       <Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>

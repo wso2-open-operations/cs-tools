@@ -41,7 +41,6 @@ import CancelRequestDialog from "@features/csm-wso2-cloud/components/CancelReque
 import RejectRequestDialog from "@features/csm-wso2-cloud/components/RejectRequestDialog";
 import {
   RequestStatusChip,
-  SampleDataNotice,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
@@ -116,7 +115,6 @@ export default function CloudRequestsPage(): JSX.Element {
           Changes take effect only once approved. Only Enterprise upgrades are applied for now.
         </Typography>
       </Box>
-      <SampleDataNotice />
 
       <Tabs value={tab} onChange={(_, value: RequestsTab) => setSearchParams({ tab: value })}>
         {TABS.map((t) => {

@@ -28,7 +28,6 @@ import {
   MetaCell,
   MetaGrid,
   NOT_CARRIED_OUT_PENDING,
-  SampleDataNotice,
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
@@ -119,7 +118,6 @@ export default function CloudUserDetailPage(): JSX.Element {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       {back}
-      <SampleDataNotice />
 
       <Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>

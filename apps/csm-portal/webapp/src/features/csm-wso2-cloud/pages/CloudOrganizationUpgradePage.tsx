@@ -38,7 +38,6 @@ import SalesforceUpgradeSection from "@features/csm-wso2-cloud/components/Salesf
 import { usePostCloudRequest } from "@features/csm-wso2-cloud/api/usePostCloudRequest";
 import {
   BackButton,
-  SampleDataNotice,
   SectionCard,
   TierChip,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
@@ -261,7 +260,6 @@ function UpgradeForm({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, maxWidth: 880 }}>
       {back}
-      <SampleDataNotice />
 
       <Box>
         <Typography variant="h5">Upgrade {org.handle}</Typography>

@@ -46,7 +46,6 @@ import {
   NOT_CARRIED_OUT_APPROVED,
   NOT_CARRIED_OUT_PENDING,
   RequestStatusChip,
-  SampleDataNotice,
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { formatDate, formatDateTime } from "@features/csm-wso2-cloud/utils/format";
@@ -129,7 +128,6 @@ export default function CloudRequestDetailPage(): JSX.Element {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       {back}
-      <SampleDataNotice />
 
       <Box
         sx={{
