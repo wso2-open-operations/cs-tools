@@ -38,6 +38,7 @@ import {
 } from "../utils/rota";
 import { accentOf } from "../utils/rotaHues";
 import { useTeamColour } from "../utils/teamColourContext";
+import { useSpecialDay } from "../utils/specialDayContext";
 
 interface MyWeekStripProps {
   weekStart: Date;
@@ -290,6 +291,7 @@ function PeekRows({
   iso: string;
 }): JSX.Element {
   const teamColourOf = useTeamColour();
+  const specialDay = useSpecialDay();
 
   /** SRE escalation as a column per zone -- TZ1, TZ2, TZ3 across, and in
    *  each, L1, L2 and L3 support down -- so "who is L2 in TZ2" is read off
@@ -307,7 +309,7 @@ function PeekRows({
     const zoned = rows.map((r) => shifts.get(r.shiftCode)).find((sh) => sh?.zoneCode && sh.family !== "CRE");
     if (zoned) {
       const zonedShifts = [...shifts.values()].filter((sh) => sh.family === zoned.family);
-      for (const row of escalationGrid(zonedShifts, iso)) {
+      for (const row of escalationGrid(zonedShifts, iso, specialDay(iso))) {
         const tiers = row.tiers.map(({ tier }, ti) => {
           const g: Group = { key: `esc:${row.zoneCode}|${tier}`, label: `${tier} support`, token: tier, list: [], sort: ti };
           byTurn.set(g.key, g);
@@ -330,7 +332,7 @@ function PeekRows({
       })
       .sort((x, y) => x.sort - y.sort);
     return { zones: zoneCols, rest: restGroups };
-  }, [rows, shifts, iso]);
+  }, [rows, shifts, iso, specialDay]);
 
   if (rows.length === 0) {
     return <div className="offnone">Nobody is on the rota that day.</div>;

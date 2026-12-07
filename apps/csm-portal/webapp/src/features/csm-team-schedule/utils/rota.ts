@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import type { RotaFamily, ScheduleAbsenceKind, ScheduleAssignment, ScheduleShift, ScheduleTier } from "../types";
+import type { RotaFamily, ScheduleAbsenceKind, ScheduleAssignment, ScheduleRota, ScheduleShift, ScheduleTier } from "../types";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
 
 
@@ -198,6 +198,12 @@ export function mondayOf(d: Date): Date {
 
 export function isWeekend(d: Date): boolean {
   return d.getDay() === 0 || d.getDay() === 6;
+}
+
+/** Whether the rota runs its special rotation (Day/Night, as at a weekend) on iso. */
+export function specialOn(rota: ScheduleRota | undefined, iso: string): boolean {
+  const from = rota?.specialStartsOn;
+  return Boolean(from && iso >= from && (!rota?.specialEndsOn || iso <= rota.specialEndsOn));
 }
 
 const DOW_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -441,9 +447,9 @@ const ESCALATION_TIERS: ScheduleTier[] = ["L1", "L2", "L3"];
  * tier to the person (SRE_TZ1, SRE_TZ3). A tier with neither is left without
  * a window, and the picker shows it unavailable rather than guessing one.
  */
-export function escalationGrid(shifts: ScheduleShift[], iso: string): EscalationRow[] {
+export function escalationGrid(shifts: ScheduleShift[], iso: string, special = false): EscalationRow[] {
   const d = new Date(`${iso}T00:00:00`);
-  const weekend = d.getDay() === 0 || d.getDay() === 6;
+  const weekend = d.getDay() === 0 || d.getDay() === 6 || special;
   const worked = (s: ScheduleShift) =>
     s.dayScope === "ANY" || (s.dayScope === "WEEKEND") === weekend;
   const esc = shifts.filter((s) => s.isEscalation && s.zoneCode && worked(s));
@@ -455,6 +461,7 @@ export function escalationGrid(shifts: ScheduleShift[], iso: string): Escalation
       // the weekend crew's own name where it has one ("TZ1+2"), else the
       // zone with its rotation ("Moesif Day"; SRE's zones keep their codes)
       label: (() => {
+        if (special) return zoneLabelOn(shifts, zoneCode, weekend, true);
         const crew = zoneLabelOn(shifts, zoneCode, weekend);
         return crew !== zoneDisplayName(zoneCode) ? crew : rotaZoneName(shifts, zoneCode);
       })(),
@@ -549,8 +556,11 @@ export function zoneLabelOn(
   shifts: ScheduleShift[] | Map<string, ScheduleShift>,
   zoneCode: string,
   weekend: boolean,
+  special = false,
 ): string {
-  if (!weekend) return zoneDisplayName(zoneCode);
+  // A special rotation day is named as a weekend is: "TZ1+2" / "TZ3" on the
+  // TZ weekend, "Day" / "Night" once SaaS SRE's weekend is Day/Night.
+  if (!weekend && !special) return zoneDisplayName(zoneCode);
   const own = weekendWindowOf(shifts, zoneCode);
   // Only a short code that extends the zone's own ("TZ1" -> "TZ1+2"), or a
   // weekend crew's Day / Night, names the crew; anything else ("L1") is the

@@ -51,6 +51,9 @@ type RotaGenerateService interface {
 	// NightCrew is the TZ3 people chosen for each month fromMonth..toMonth
 	// (YYYY-MM), as the months' last real generations recorded them.
 	NightCrew(ctx context.Context, rotaCode, fromMonth, toMonth string) (domain.RotaNightCrewResponse, error)
+	// SetSpecialRotation switches the rota's special rotation (Day/Night
+	// every day, as at a weekend) on for a span, or off.
+	SetSpecialRotation(ctx context.Context, req domain.SetRotaSpecialRotationRequest) (domain.ScheduleRota, error)
 }
 
 // rotaNightCrewMaxMonths bounds a night crew read: the roster shows six
@@ -296,11 +299,23 @@ func (s *rotaGenerateService) GenerateMonth(ctx context.Context, req domain.Gene
 		byHand = append(byHand, a)
 	}
 
+	special := map[string]bool{}
+	for _, ro := range cat.Rotas {
+		if !strings.EqualFold(ro.Code, RotaSRESaaS) {
+			continue
+		}
+		for d := readFrom; !d.After(readTo); d = d.AddDate(0, 0, 1) {
+			if ro.SpecialOn(saasISO(d)) {
+				special[saasISO(d)] = true
+			}
+		}
+	}
 	plan := generateSRESaaSRota(saasRotaInput{
 		Month: monthStart, From: from, Members: members,
 		Unavailable: unavailable, NightOn: nightOn, Pinned: pinned, NightCrew: crew, Windows: windows,
 		WeekendDayNight: dayNight,
 		NightTeam:       nightTeam,
+		Special:         special,
 	})
 
 	// A slot a lead filled by hand, or a turn that would overlap one the
@@ -409,6 +424,67 @@ func (s *rotaGenerateService) GenerateMonth(ctx context.Context, req domain.Gene
 	out.Summary.Replaced = res.Replaced
 	out.Summary.LieuWritten = res.LieuWritten
 	return out, nil
+}
+
+// SetSpecialRotation implements RotaGenerateService. Who may: as for
+// GenerateMonth.
+func (s *rotaGenerateService) SetSpecialRotation(ctx context.Context, req domain.SetRotaSpecialRotationRequest) (domain.ScheduleRota, error) {
+	var out domain.ScheduleRota
+	if err := RequireInternalCaller(ctx, s.access, "the team schedule is only available to internal staff"); err != nil {
+		return out, err
+	}
+	actor := auth.IdentityFromContext(ctx).UserEmail
+	if actor == "" {
+		return out, &apierror.ForbiddenError{Msg: "switching the special rotation needs a user token, not a service credential"}
+	}
+	if !strings.EqualFold(req.RotaCode, RotaSRESaaS) {
+		return out, &apierror.NotFoundError{Msg: fmt.Sprintf("rota %q has no special rotation; only %s has", req.RotaCode, RotaSRESaaS)}
+	}
+	starts, ends := trimDate(req.StartsOn), trimDate(req.EndsOn)
+	if starts == nil && ends != nil {
+		return out, &apierror.ValidationError{Msg: "endsOn needs a startsOn"}
+	}
+	for _, d := range []*string{starts, ends} {
+		if d == nil {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", *d); err != nil {
+			return out, &apierror.ValidationError{Msg: "startsOn and endsOn must be YYYY-MM-DD"}
+		}
+	}
+	if starts != nil && ends != nil && *ends < *starts {
+		return out, &apierror.ValidationError{Msg: "endsOn is before startsOn"}
+	}
+	cat, err := s.schedule.Catalogue(ctx)
+	if err != nil {
+		return out, err
+	}
+	teams, _ := saasRotaTeams(cat)
+	if err := s.requireGenerator(ctx, actor, teams); err != nil {
+		return out, err
+	}
+	ok, err := s.writer.SetSpecialRotation(ctx, RotaSRESaaS, starts, ends, actor)
+	if err != nil {
+		return out, err
+	}
+	if !ok {
+		return out, &apierror.NotFoundError{Msg: fmt.Sprintf("rota %s is not active", RotaSRESaaS)}
+	}
+	for _, ro := range cat.Rotas {
+		if strings.EqualFold(ro.Code, RotaSRESaaS) {
+			out = ro
+		}
+	}
+	out.SpecialStartsOn, out.SpecialEndsOn = starts, ends
+	return out, nil
+}
+
+func trimDate(s *string) *string {
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return nil
+	}
+	v := strings.TrimSpace(*s)
+	return &v
 }
 
 // NightCrew implements RotaGenerateService. Anyone on the team schedule may

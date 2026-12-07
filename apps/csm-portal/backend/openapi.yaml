@@ -18511,6 +18511,44 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /team-schedule/rotas/{code}/special-rotation:
+    put:
+      summary: Switch a rota's special rotation (Day/Night every day, as at a weekend) on or off.
+      description: >
+        Proxied to entity-service. A null endsOn keeps it on until switched
+        off; a null startsOn switches it off. Only SRE_SAAS. Entity-service
+        decides who may: a lead of one of the rota's teams, or an SRE rota admin.
+      operationId: setTeamScheduleRotaSpecialRotation
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: Rota code
+          schema:
+            type: string
+            example: SRE_SAAS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startsOn: { type: string, format: date, nullable: true, example: "2026-12-20" }
+                endsOn: { type: string, format: date, nullable: true, example: "2027-01-05" }
+      responses:
+        "200":
+          description: The rota as it now stands, with specialStartsOn and specialEndsOn.
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: A bad date, an end before the start, or an end with no start.
+        "403":
+          description: Not a lead of the rota's teams nor an SRE rota admin.
+        "404":
+          description: Not a rota with a special rotation.
   /team-schedule/rotas/{code}/generate:
     post:
       summary: Generate (or preview) a month of a rota from the availability marked on it.

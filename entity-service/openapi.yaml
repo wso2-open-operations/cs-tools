@@ -11519,6 +11519,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /team-schedule/rotas/{code}/special-rotation:
+    put:
+      summary: Switch a rota's special rotation on or off.
+      description: >
+        While on, every day runs like a weekend: Day (SRE_WE_TZ1, 06:00-21:00)
+        and Night (SRE_TZ3) instead of TZ1, TZ2 and TZ3. A null endsOn keeps it
+        on until switched off; a null startsOn switches it off. Turns already
+        set are not changed; regenerate the month. Only SRE_SAAS. A lead of one
+        of its teams or an SRE rota admin, with a user token.
+      operationId: setRotaSpecialRotation
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            example: SRE_SAAS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startsOn: { type: string, format: date, nullable: true, example: "2026-12-20" }
+                endsOn: { type: string, format: date, nullable: true, example: "2027-01-05" }
+      responses:
+        "200":
+          description: The rota as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleRota'
+        "400":
+          description: A bad date, an end before the start, or an end with no start.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not a lead of the rota's teams nor an SRE rota admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not a rota with a special rotation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/rotas/{code}/night-crew:
     get:
       summary: The TZ3 people each month of a rota was generated with.
@@ -31705,6 +31756,14 @@ components:
             escalation ladder keeps its own timing.
         sourceSheet: { type: string }
         sortOrder: { type: integer }
+        specialStartsOn:
+          type: string
+          format: date
+          description: First day of the special rotation (Day/Night every day); absent when off.
+        specialEndsOn:
+          type: string
+          format: date
+          description: Last day of the special rotation; absent when it runs until switched off.
     ScheduleShift:
       type: object
       description: >

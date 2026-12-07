@@ -487,7 +487,8 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	// The named rotations inside each family (SRE's SaaS and IaaS, SME's
 	// products), with the rules their sheets state.
 	rotaRows, err := r.db.Query(ctx, `
-		SELECT code, label, family::text, rotates, escalation_minutes, source_sheet, sort_order
+		SELECT code, label, family::text, rotates, escalation_minutes, source_sheet, sort_order,
+		       special_starts_on::text, special_ends_on::text
 		FROM team_schedule_rota WHERE is_active ORDER BY family, sort_order, code`)
 	if err != nil {
 		return cat, fmt.Errorf("query schedule rotas: %w", err)
@@ -495,7 +496,8 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	defer rotaRows.Close()
 	for rotaRows.Next() {
 		var ro domain.ScheduleRota
-		if err := rotaRows.Scan(&ro.Code, &ro.Label, &ro.Family, &ro.Rotates, &ro.EscalationMinutes, &ro.SourceSheet, &ro.SortOrder); err != nil {
+		if err := rotaRows.Scan(&ro.Code, &ro.Label, &ro.Family, &ro.Rotates, &ro.EscalationMinutes, &ro.SourceSheet, &ro.SortOrder,
+			&ro.SpecialStartsOn, &ro.SpecialEndsOn); err != nil {
 			return cat, fmt.Errorf("scan schedule rota: %w", err)
 		}
 		cat.Rotas = append(cat.Rotas, ro)
@@ -1121,9 +1123,7 @@ func syncMoveShifts(ctx context.Context, tx pgx.Tx, userID, from, to, actorEmail
 		   AND k.works_rota_there
 		   AND k.moves_to_team_key IS NOT NULL
 		   AND lower(ab.team_key) = lower(k.moves_to_team_key)
-		   AND (s.day_scope = 'ANY'
-		        OR (s.day_scope = 'WEEKDAY' AND extract(isodow FROM d) < 6)
-		        OR (s.day_scope = 'WEEKEND' AND extract(isodow FROM d) >= 6))
+		   AND team_schedule_shift_works_on(s.id, d::date)
 		ON CONFLICT DO NOTHING`,
 		userID, from, to, actorEmail); err != nil {
 		return fmt.Errorf("write move shifts: %w", err)
@@ -1860,6 +1860,40 @@ func (r *scheduleRepository) ApplyRange(ctx context.Context, req domain.ApplySch
 	return out, nil
 }
 
+// specialSpan is a rota's special rotation days; on is false when it is off.
+type specialSpan struct {
+	on       bool
+	from, to time.Time // to is zero when open-ended
+}
+
+func (s specialSpan) covers(d time.Time) bool {
+	return s.on && !d.Before(s.from) && (s.to.IsZero() || !d.After(s.to))
+}
+
+// rotaSpecialSpan reads the special rotation of the zone's rota.
+func rotaSpecialSpan(ctx context.Context, tx pgx.Tx, zoneID *string) (specialSpan, error) {
+	if zoneID == nil {
+		return specialSpan{}, nil
+	}
+	var from, to *time.Time
+	err := tx.QueryRow(ctx, `
+		SELECT ro.special_starts_on, ro.special_ends_on
+		  FROM team_schedule_zone z
+		  JOIN team_schedule_rota ro ON ro.id = z.rota_id
+		 WHERE z.id = $1::uuid`, *zoneID).Scan(&from, &to)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && from == nil) {
+		return specialSpan{}, nil
+	}
+	if err != nil {
+		return specialSpan{}, fmt.Errorf("read special rotation: %w", err)
+	}
+	sp := specialSpan{on: true, from: *from}
+	if to != nil {
+		sp.to = *to
+	}
+	return sp, nil
+}
+
 // applyRangeTx is ApplyRange inside the caller's transaction.
 func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeRequest, actorEmail string) (domain.ApplyScheduleRangeResponse, error) {
 	out := domain.ApplyScheduleRangeResponse{SkippedDates: []string{}}
@@ -1990,8 +2024,12 @@ func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeR
 		}
 	}
 
+	special, err := rotaSpecialSpan(ctx, tx, zoneID)
+	if err != nil {
+		return out, err
+	}
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
-		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday
+		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || special.covers(d)
 		if (scope == "WEEKDAY" && weekend) || (scope == "WEEKEND" && !weekend) {
 			out.Skipped++
 			out.SkippedDates = append(out.SkippedDates, d.Format("2006-01-02"))
