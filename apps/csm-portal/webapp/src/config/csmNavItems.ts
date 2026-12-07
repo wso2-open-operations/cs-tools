@@ -113,6 +113,13 @@ export interface CsmNavNode {
    */
   shortcutTo?: string;
   /**
+   * Sidebar placement only: the id of a sibling tab this node is listed under, indented one level
+   * (Operations > Incidents > Alert mute rules). It must follow its parent in `children`. The node is
+   * still an ordinary tab of its section: its route, tab strip entry, feature flag and Quick-nav entry
+   * are unchanged.
+   */
+  railParent?: string;
+  /**
    * Named places inside this node's page that a query parameter selects, as
    * opposed to filters of it: the parameter, and each value's label. "Pin this
    * page" and Recent name such a URL after the place ("Standard changes"), not
@@ -325,6 +332,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=alert_mute_rules",
         tab: "alert_mute_rules",
         routes: ["/operations/alert-mute-rules"],
+        railParent: "operations.incidents",
         icon: BellOff,
       },
       {

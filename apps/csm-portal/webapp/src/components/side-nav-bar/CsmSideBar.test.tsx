@@ -227,8 +227,26 @@ describe("CsmSideBar — Operations/Security Center submenu", () => {
   });
 
   it("highlights the active child tab, not just the owning section, on a fresh load", () => {
+    renderAt("/operations/problems");
+    expect(lastActiveItem()).toBe("operations.problems");
+  });
+
+  // Alert mute rules is listed under Incidents (`railParent`) as a plain, always-shown entry.
+  it("lists Alert mute rules right after Incidents, with no group to open", () => {
+    renderAt("/dashboard");
+    const labels = screen.getAllByText(/^(Incidents|Alert mute rules|Problem management)$/).map((e) => e.textContent);
+    expect(labels).toEqual(["Incidents", "Alert mute rules", "Problem management"]);
+    expect(lastSidebarProps().expandedMenus?.["operations.incidents"]).toBeUndefined();
+  });
+
+  it("highlights Incidents on the incident list and Alert mute rules on a rule's page", () => {
     renderAt("/operations/incidents");
     expect(lastActiveItem()).toBe("operations.incidents");
+  });
+
+  it("highlights Alert mute rules on a rule's page", () => {
+    renderAt("/operations/alert-mute-rules/abc");
+    expect(lastActiveItem()).toBe("operations.alert-mute-rules");
   });
 
   it("auto-expands Operations on a fresh load when one of its children is active", () => {
