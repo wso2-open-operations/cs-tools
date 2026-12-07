@@ -414,6 +414,56 @@ func TestGenerateMonth_SlotsFilledByHandAreLeftAlone(t *testing.T) {
 	}
 }
 
+// On a special rotation day the Day crew replaces TZ1 and TZ2. A TZ1 or TZ2
+// turn a lead set by hand before it was switched on is kept, and fills its
+// team's Day slot for that tier: nobody is generated on top of it, while the
+// tiers it does not hold are still generated.
+func TestGenerateMonth_AHandSetTurnFillsTheDaySlotOnASpecialDay(t *testing.T) {
+	const day = "2026-11-04" // a Wednesday
+	l1, l2 := "L1", "L2"
+	repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}, assignments: []domain.ScheduleAssignment{
+		// TZ1 L1 on its own window, with no tier on the row: the window fixes it.
+		{Engineer: domain.ScheduleEngineer{UserID: "apollo-05"}, TeamKey: "apollo", ShiftCode: saasShiftTZ1L1, RotaDate: day, Source: "MANUAL"},
+		// Artemis's L2, set on TZ2.
+		{Engineer: domain.ScheduleEngineer{UserID: "artemis-05"}, TeamKey: "artemis", ShiftCode: saasShiftTZ2, Tier: &l2, RotaDate: day, Source: "MANUAL"},
+	}}
+	writer := &fakeRotaWriter{}
+	svc := newTestRotaService(repo, writer, saasTestNow)
+	start, end := day, day
+	repo.catalogue.Rotas = append(repo.catalogue.Rotas,
+		domain.ScheduleRota{Code: "SRE_SAAS", Family: "SRE", SpecialStartsOn: &start, SpecialEndsOn: &end})
+	res, err := svc.GenerateMonth(leadCtx("apollo.lead@example.com"), generateReq("2026-11"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Summary.KeptByHand < 2 {
+		t.Fatalf("keptByHand %d, want both hand-set turns counted", res.Summary.KeptByHand)
+	}
+	day1 := map[string]int{}
+	for _, turn := range writer.got.Turns {
+		if turn.RotaDate != day {
+			continue
+		}
+		if turn.ShiftCode == saasShiftTZ1L1 || turn.ShiftCode == saasShiftTZ1 || turn.ShiftCode == saasShiftTZ2L1 || turn.ShiftCode == saasShiftTZ2 {
+			t.Fatalf("generated a weekday turn on the special day: %+v", turn)
+		}
+		if turn.ShiftCode == saasShiftWeekend {
+			day1[turn.TeamKey+"|"+turn.Tier]++
+		}
+	}
+	if day1["apollo|"+l1] != 0 {
+		t.Errorf("generated an Apollo Day L1 on top of the lead's TZ1 L1")
+	}
+	if day1["artemis|"+l2] != 0 {
+		t.Errorf("generated an Artemis Day L2 on top of the lead's TZ2 L2")
+	}
+	for _, slot := range []string{"apollo|L2", "apollo|L3", "artemis|L1", "artemis|L3"} {
+		if day1[slot] != 1 {
+			t.Errorf("Day %s: %d turns, want 1 (only the hand-filled tiers are left out)", slot, day1[slot])
+		}
+	}
+}
+
 // TZ3 is one crew for the whole rota: an Artemis engineer a lead put on TZ3
 // L1 by hand holds that night's L1 for Apollo too, so nobody is generated
 // onto it from either team.
