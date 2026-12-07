@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: legacy-product-api
+endpoints:
+- name: legacy-product-api
+  displayName: Legacy Product API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
