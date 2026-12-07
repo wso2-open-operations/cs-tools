@@ -38,7 +38,8 @@ import (
 //     itself follows;
 //  3. among ended lines the latest end, so a finished onboarding still shows
 //     what was paid for the most recent one;
-//  4. the line id, so the answer does not depend on ingest order.
+//  4. the line id (also the tie-break among live lines, as in the derivation),
+//     so the answer does not depend on ingest order.
 //
 // A line with no price is ignored rather than shown as zero: an unpriced line
 // is "not recorded", and a zero would claim the onboarding was free.
@@ -51,7 +52,7 @@ const onboardingPackagePriceQuery = `
 	  AND op.total_price IS NOT NULL
 	ORDER BY (op.service_end_date >= CURRENT_DATE) DESC NULLS LAST,
 	         CASE WHEN op.service_end_date >= CURRENT_DATE THEN op.service_start_date END ASC NULLS LAST,
-	         op.service_end_date DESC NULLS LAST,
+	         CASE WHEN op.service_end_date >= CURRENT_DATE THEN NULL ELSE op.service_end_date END DESC NULLS LAST,
 	         op.id
 	LIMIT 1`
 
