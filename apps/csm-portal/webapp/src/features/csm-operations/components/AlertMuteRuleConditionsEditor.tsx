@@ -48,6 +48,8 @@ interface ValueFieldProps {
   onChange: (value: string) => void;
   /** Shown as the field's label; the key/value rows use "Value". */
   label?: string;
+  /** The input's accessible name when its visible label ("Value") doesn't say which field it is for. */
+  ariaLabel?: string;
   required?: boolean;
   sx?: object;
 }
@@ -57,7 +59,7 @@ interface ValueFieldProps {
  * the alerting service), then the usual ones for the field. A rule matches the
  * alert's own text, so a CSM service name would not match anything.
  */
-function ValueField({ field, value, error, onChange, label, required = true, sx }: ValueFieldProps): JSX.Element {
+function ValueField({ field, value, error, onChange, label, ariaLabel, required = true, sx }: ValueFieldProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const query = useDebouncedValue(value, 300);
   const seen = useAlertFieldValues(field, query, open);
@@ -89,11 +91,27 @@ function ValueField({ field, value, error, onChange, label, required = true, sx 
             htmlInput: {
               ...params.inputProps,
               maxLength: MAX_ALERT_MUTE_RULE_CONDITION_VALUE,
-              ...(label ? {} : { "aria-label": `${field} value` }),
+              ...(ariaLabel ? { "aria-label": ariaLabel } : label ? {} : { "aria-label": `${field} value` }),
             },
           }}
         />
       )}
+    />
+  );
+}
+
+const ROW_SX = { display: "flex", gap: 1.5, alignItems: "flex-start", flexWrap: "wrap" } as const;
+/** Keeps the fixed rows' value column the same width as a row that has a remove button. */
+const REMOVE_SLOT_SX = { width: 40, flex: "0 0 auto" } as const;
+
+/** The name of a condition that every rule has: shown like an optional row's field picker, but fixed. */
+function FixedFieldName({ name }: { name: string }): JSX.Element {
+  return (
+    <TextField
+      size="small"
+      value={name}
+      slotProps={{ htmlInput: { readOnly: true, "aria-label": `${name} condition field` } }}
+      sx={{ flex: "0 1 220px", minWidth: 180 }}
     />
   );
 }
@@ -144,27 +162,36 @@ export default function AlertMuteRuleConditionsEditor({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
+      {/* Service and Environment are fixed rows laid out like the optional rows below: the field's name on
+          the left (not editable), the value to match on the right. */}
+      <Box sx={ROW_SX}>
+        <FixedFieldName name="Service" />
         <ValueField
           field="service"
-          label="Service"
+          label="Value"
+          ariaLabel="Service"
           value={service}
           onChange={(next) => setRequired("service", next)}
           error={serviceIndex >= 0 ? rowErrors?.[serviceIndex] : undefined}
-          sx={{ flex: "1 1 320px" }}
         />
+        <Box sx={REMOVE_SLOT_SX} />
+      </Box>
+      <Box sx={ROW_SX}>
+        <FixedFieldName name="Environment" />
         <FormControl
           size="small"
           required
           error={environmentIndex >= 0 && !!rowErrors?.[environmentIndex]}
-          sx={{ flex: "1 1 220px" }}
+          sx={{ flex: "1 1 260px" }}
         >
-          <InputLabel id="alert-mute-rule-environment-label">Environment</InputLabel>
+          <InputLabel id="alert-mute-rule-environment-label">Value</InputLabel>
           <Select
             labelId="alert-mute-rule-environment-label"
-            label="Environment"
+            label="Value"
             value={environment}
             onChange={(e) => setRequired("environment", String(e.target.value))}
+            // The visible label says only "Value"; name the control by its field.
+            SelectDisplayProps={{ "aria-labelledby": undefined, "aria-label": "Environment" }}
           >
             {environmentOptions.map((o) => (
               <MenuItem key={o.value} value={o.value}>
@@ -178,10 +205,11 @@ export default function AlertMuteRuleConditionsEditor({
             environmentAliasText(environment) && <FormHelperText>{environmentAliasText(environment)}</FormHelperText>
           )}
         </FormControl>
+        <Box sx={REMOVE_SLOT_SX} />
       </Box>
 
       {extras.map(({ condition, index }) => (
-        <Box key={`${condition.field}-${index}`} sx={{ display: "flex", gap: 1.5, alignItems: "flex-start", flexWrap: "wrap" }}>
+        <Box key={`${condition.field}-${index}`} sx={ROW_SX}>
           <Select
             size="small"
             value={condition.field}
