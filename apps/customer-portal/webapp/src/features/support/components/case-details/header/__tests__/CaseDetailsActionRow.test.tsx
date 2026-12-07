@@ -78,6 +78,7 @@ const useCustomerPermissionsMock = vi.fn(
   (): {
     isExternalUser: boolean;
     isInternalUser?: boolean;
+    isReadOnly?: boolean;
     canCreateCase: boolean;
     canUpdateCase: boolean;
   } => ({
@@ -422,6 +423,38 @@ describe("CaseDetailsActionRow", () => {
       expect(
         screen.getByLabelText("Reason for rejecting the solution"),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("read-only staff who are also a customer or partner contact", () => {
+    beforeEach(() => {
+      useCustomerPermissionsMock.mockReturnValue({
+        isExternalUser: true,
+        isInternalUser: true,
+        isReadOnly: true,
+        canCreateCase: false,
+        canUpdateCase: false,
+      });
+    });
+
+    it("can still close a case, with no resolution fields", () => {
+      renderActionRow({ statusLabel: "Open" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+      expect(mutateMock).toHaveBeenCalledTimes(1);
+      expect(mutateMock.mock.calls[0]![0]).toEqual({ stateKey: 3 });
+    });
+
+    it("gets no other state-change or escalation action", () => {
+      renderActionRow({
+        statusLabel: "Awaiting Info",
+        escalationLevelId: "0",
+        isCurrentUserLead: true,
+      });
+      expect(screen.queryByRole("button", { name: "Wait on WSO2" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Escalate Case" })).not.toBeInTheDocument();
     });
   });
 

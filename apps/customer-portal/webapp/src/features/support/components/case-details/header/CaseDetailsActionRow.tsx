@@ -116,7 +116,7 @@ export default function CaseDetailsActionRow({
   const theme = useTheme();
   const { data: filterMetadata } = useGetProjectFilters(projectId);
   const caseStates = filterMetadata?.caseStates;
-  const { isExternalUser, isInternalUser, canCreateCase, canUpdateCase } =
+  const { isExternalUser, isInternalUser, isReadOnly, canCreateCase, canUpdateCase } =
     useCustomerPermissions();
 
   const { showSuccess } = useSuccessBanner();
@@ -143,6 +143,11 @@ export default function CaseDetailsActionRow({
   // cases.create and cases.update to the identical role set today, so
   // combining them is both correct and conservative if that ever changes.
   const canManageCase = canCreateCase && canUpdateCase;
+  // WSO2 staff outside the configured write groups are read-only here, except
+  // that one who is also a customer or partner contact may still close a case.
+  // Which projects that covers is decided by the backend, which refuses a close
+  // for a project they are no contact of.
+  const canOnlyCloseAsContact = !canManageCase && isReadOnly && isExternalUser;
   const showEscalateButton =
     canManageCase &&
     resolvedEscalationLevelId != null &&
@@ -234,7 +239,14 @@ export default function CaseDetailsActionRow({
         justifyContent: "flex-end",
       }}
     >
-      {(canManageCase ? CASE_STATUS_ACTIONS : []).filter((action) =>
+      {(canManageCase
+        ? CASE_STATUS_ACTIONS
+        : canOnlyCloseAsContact
+          ? CASE_STATUS_ACTIONS.filter((action) =>
+              INTERNAL_CLOSE_BLOCKED_LABELS.has(action.label),
+            )
+          : []
+      ).filter((action) =>
         availableActions.includes(action.label),
       ).map(({ label, Icon, paletteIntent }) => {
         const stateKey = resolveActionStateKey(label, caseStates);
