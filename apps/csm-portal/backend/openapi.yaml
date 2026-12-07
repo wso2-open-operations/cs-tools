@@ -25673,11 +25673,11 @@ components:
           type: string
           nullable: true
           description: >-
-            The account's current annual recurring revenue (Salesforce
-            Account.ARR_Now__c) as a decimal string, as last synced. Internal callers
-            on an internal portal only (null for a customer, WSO2 staff reading
-            through the customer portal, and machine clients); null until synced. A
-            bare number: its currency is not yet confirmed.
+            The account's current annual recurring revenue in USD (Salesforce
+            Account.ARR_TODAY__c, converted by Salesforce) as a decimal string, as
+            last synced. Internal callers on an internal portal only (null for a
+            customer, WSO2 staff reading through the customer portal, and machine
+            clients); null until synced.
         accountManager:
           nullable: true
           allOf:
@@ -26268,8 +26268,8 @@ components:
               description: >
                 What the customer paid for the project's onboarding (the total price
                 of its "WSO2 Onboarding Services" opportunity line), passed through
-                from the entity service, which sends it to internal callers only. A
-                bare number: the stored line carries no currency. Null when no priced
+                from the entity service, which sends it to internal callers only. The
+                amount is in USD (converted by Salesforce). Null when no priced
                 onboarding line is linked to the project. Only meaningful when
                 onboardingStatus indicates onboarding is enabled.
             onboardingStartDate:
