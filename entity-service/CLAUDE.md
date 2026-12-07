@@ -121,6 +121,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_PROCESSOR_CALLER_ID` | v2 | none | The `"user"` UUID alert-born incidents are raised by (alert-core's `CALLER_ID`) |
 | `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `10m` | One incident per fingerprint for this window: an open incident created within it takes new alerts of its fingerprint; after it a firing alert raises a new incident; a resolving alert reaches the open incident whatever its age; `0` is no limit |
 | `ALERT_RELATED_INCIDENT_WINDOW` | no | `2m` | How long after an incident of a fingerprint is resolved (or closed) a firing alert of it opens a new incident linked to it as its parent; it pages like any other. `0` links nothing; at most 7 days; a value that does not parse keeps the default |
+| `ALERT_SMART_GROUP_WINDOW` | no | `2m` | How far either side of an incident's first alert its deployment panel (`GET /incidents/{id}/deployment-alerts`) looks for other alerts of the same service and environment. At most 1h; a value that does not parse keeps the default. Read only, so it applies under every `ALERTING_VERSION`. See "Smart incidents, slice 1" in `docs/specs/sre-alerts-v2.md` |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
 | `CR_STRICT_VISIBILITY_FROM` | no | — | RFC 3339 instant **with a zone**: change requests created at or after it are visible to a customer only when designated to them; earlier ones are "legacy" and keep today's visibility. Unset/empty = no cutover, every change request is legacy (the safe default and the rollback; a WARN is logged at startup). An unparsable value refuses to start. Set once per environment at release and never move it — see "Customer visibility and the cutover" |
 | `MIGRATION_CASE_REPORT_HOLD_TAG` | no | `s_mig_hold` | Tag (ignoring case) for the weekly migration scan's "customer requested to hold" table |
@@ -545,12 +546,16 @@ from `routes.go` after the incident service is fully built, and stopped first in
   consumer, which retries and then gives the queue message back (see above); an alert that is not stored, or a create
   refused as invalid, is logged at ERROR and not retried. No mute rules yet.
 - **Not audited.** 0315 excludes `alert` from the audit log.
+- **Deployment panel** (`GET /incidents/{id}/deployment-alerts`, `SreAlertRepository.DeploymentAlerts`): other alerts of
+  the incident's first alert's service and environment (lower case, trimmed) within `ALERT_SMART_GROUP_WINDOW` of it.
+  Read only; the deployment key is computed in that query alone. See `docs/specs/sre-alerts-v2.md`.
 
 Tests: `alert_consumer_test.go` (decide before complete, retries, redelivery, dead-lettering, the breaker),
 `alert_processor_test.go` (service, fakes),
 `internal/alertqueue/*/queue_test.go`, `internal/alertsource/...` (the ported transform tests),
 `config/alerting_test.go`, and against real Postgres (skipped without `ENTITY_TEST_DATABASE_URL`; run as a role
-without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go` and `alert_processor_repo_integration_test.go`.
+without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go`, `alert_processor_repo_integration_test.go` and
+`sre_alert_deployment_integration_test.go` (the deployment panel).
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
 `internal/server/alert_e2e_harness_test.go` (S1-S15, narrated step by step) through the three flow diagrams: alerts are

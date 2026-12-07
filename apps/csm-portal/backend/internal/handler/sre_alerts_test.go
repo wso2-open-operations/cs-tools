@@ -270,3 +270,82 @@ func TestGetSreAlertFacets(t *testing.T) {
 		}
 	})
 }
+
+func TestGetIncidentDeploymentAlerts(t *testing.T) {
+	const incidentID = "11111111-1111-4111-8111-111111111111"
+
+	t.Run("requires authenticated user", func(t *testing.T) {
+		h := NewSreAlertHandler(&mockEntitySreAlertClient{})
+		r := httptest.NewRequest(http.MethodGet, "/incidents/"+incidentID+"/deployment-alerts", nil)
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.GetIncidentDeploymentAlerts(w, r)
+		assertStatus(t, w, http.StatusUnauthorized)
+		assertErrorMessage(t, w, ErrMsgUnauthorized)
+	})
+
+	t.Run("forwards the incident id and returns the upstream response", func(t *testing.T) {
+		var captured string
+		client := &mockEntitySreAlertClient{
+			deployFn: func(_ context.Context, id string) ([]byte, error) {
+				captured = id
+				return []byte(`{"status":"listed","service":"svc-a","environment":"prod","alerts":[{"number":"` + testSreAlertNumber + `"}],"total":1}`), nil
+			},
+		}
+		h := NewSreAlertHandler(client)
+		r := withUser(httptest.NewRequest(http.MethodGet, "/incidents/"+incidentID+"/deployment-alerts", nil))
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.GetIncidentDeploymentAlerts(w, r)
+		assertStatus(t, w, http.StatusOK)
+		assertContentType(t, w, "application/json")
+		if captured != incidentID {
+			t.Errorf("upstream id = %q, want %q", captured, incidentID)
+		}
+		resp := decodeJSON[map[string]any](t, w)
+		if resp["status"] != "listed" || resp["total"] != float64(1) {
+			t.Errorf("unexpected response: %v", resp)
+		}
+	})
+
+	for _, id := range []string{"", "INC0012345", "not-a-uuid", incidentID + "/x"} {
+		t.Run("rejects id "+id, func(t *testing.T) {
+			called := false
+			client := &mockEntitySreAlertClient{
+				deployFn: func(_ context.Context, _ string) ([]byte, error) {
+					called = true
+					return []byte(`{}`), nil
+				},
+			}
+			h := NewSreAlertHandler(client)
+			r := withUser(httptest.NewRequest(http.MethodGet, "/incidents/x/deployment-alerts", nil))
+			r.SetPathValue("id", id)
+			w := httptest.NewRecorder()
+			h.GetIncidentDeploymentAlerts(w, r)
+			assertStatus(t, w, http.StatusBadRequest)
+			assertErrorMessage(t, w, ErrMsgInvalidUUID)
+			if called {
+				t.Error("upstream was called for an invalid id")
+			}
+		})
+	}
+
+	t.Run("upstream errors are mapped correctly", func(t *testing.T) {
+		for _, tc := range upstreamErrorsGeneric("Failed to retrieve the deployment's alerts.") {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				client := &mockEntitySreAlertClient{
+					deployFn: func(_ context.Context, _ string) ([]byte, error) { return nil, tc.err },
+				}
+				h := NewSreAlertHandler(client)
+				r := withUser(httptest.NewRequest(http.MethodGet, "/incidents/"+incidentID+"/deployment-alerts", nil))
+				r.SetPathValue("id", incidentID)
+				w := httptest.NewRecorder()
+				h.GetIncidentDeploymentAlerts(w, r)
+				assertStatus(t, w, tc.wantCode)
+				assertErrorMessage(t, w, tc.wantMsg)
+				assertContentType(t, w, "application/json")
+			})
+		}
+	})
+}

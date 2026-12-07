@@ -37,6 +37,9 @@ type SreAlertRepository interface {
 	Get(ctx context.Context, idOrNumber string) (*domain.SreAlertDetail, error)
 	// Facets lists the distinct values received since, at most limit of each.
 	Facets(ctx context.Context, since time.Time, limit int) (domain.SreAlertFacets, error)
+	// DeploymentAlerts lists the other alerts of an incident's deployment around its first alert; nil when there is no
+	// such incident (or the caller cannot see it).
+	DeploymentAlerts(ctx context.Context, q domain.DeploymentAlertsQuery) (*domain.IncidentDeploymentAlerts, error)
 }
 
 // sreAlertSortColumns maps domain.SreAlertSortFields to their columns.
@@ -243,4 +246,79 @@ WHERE gateway_received_on >= $1 AND coalesce(`+f.column+`, '') <> '' ORDER BY 1 
 		*f.into = append([]string{}, values...)
 	}
 	return facets, nil
+}
+
+// deploymentAnchorQuery reads the incident's service and its first alert: the oldest linked alert, by gateway time then
+// number, whose service and environment (lower case, trimmed) are the deployment key. The alert columns are NULL when
+// the incident has no alert; no row means no such incident.
+const deploymentAnchorQuery = `SELECT i.service_id::text, f.gateway_received_on,
+lower(btrim(coalesce(f.service, ''))), lower(btrim(coalesce(f.environment, '')))
+FROM incident i
+LEFT JOIN LATERAL (
+  SELECT a.service, a.environment, a.gateway_received_on FROM alert a
+  WHERE a.incident_id = i.id
+  ORDER BY a.gateway_received_on, a.number
+  LIMIT 1
+) f ON true
+WHERE i.id = $1::uuid`
+
+// deploymentAlertsWhere matches the same deployment key inside the window, leaving out the incident's own alerts. The
+// key is computed here and nowhere else; gateway_received_on's index bounds the rows before the key is compared.
+const deploymentAlertsWhere = ` WHERE a.gateway_received_on BETWEEN $3 AND $4
+AND lower(btrim(a.service)) = $1 AND lower(btrim(a.environment)) = $2
+AND a.incident_id IS DISTINCT FROM $5::uuid`
+
+func (r *sreAlertRepository) DeploymentAlerts(ctx context.Context, q domain.DeploymentAlertsQuery) (*domain.IncidentDeploymentAlerts, error) {
+	var serviceID *string
+	var first *time.Time
+	var service, environment string
+	err := r.db.QueryRow(ctx, deploymentAnchorQuery, q.IncidentID).Scan(&serviceID, &first, &service, &environment)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("incident %s first alert: %w", q.IncidentID, err)
+	}
+	out := &domain.IncidentDeploymentAlerts{Alerts: []domain.SreAlertListItem{}}
+	switch {
+	// An incident on the default service took it because CSM did not know its alert's service, so that name is no
+	// deployment to group by.
+	case q.DefaultServiceID != "" && serviceID != nil && strings.EqualFold(*serviceID, q.DefaultServiceID):
+		out.Status = domain.DeploymentAlertsDefaultService
+		return out, nil
+	case first == nil:
+		out.Status = domain.DeploymentAlertsNoAlerts
+		return out, nil
+	case service == "" || environment == "":
+		out.Status = domain.DeploymentAlertsNoDeployment
+		return out, nil
+	}
+	start, end := first.Add(-q.Window), first.Add(q.Window)
+	out.Status, out.Service, out.Environment, out.WindowStart, out.WindowEnd = domain.DeploymentAlertsListed, service, environment, &start, &end
+	args := []any{service, environment, start, end, q.IncidentID}
+	if err := r.db.QueryRow(ctx, `SELECT count(*)`+sreAlertFrom+deploymentAlertsWhere, args...).Scan(&out.Total); err != nil {
+		return nil, fmt.Errorf("count deployment alerts of incident %s: %w", q.IncidentID, err)
+	}
+	if out.Total == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx, `SELECT `+sreAlertListColumns+sreAlertFrom+deploymentAlertsWhere+
+		` ORDER BY a.gateway_received_on, a.number LIMIT $6`, append(args, q.Limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("deployment alerts of incident %s: %w", q.IncidentID, err)
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.SreAlertListItem, error) {
+		var item domain.SreAlertListItem
+		var inc sreAlertIncidentCols
+		if err := row.Scan(sreAlertListDests(&item, &inc)...); err != nil {
+			return item, err
+		}
+		item.Incident = inc.ref()
+		return item, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("deployment alerts of incident %s: %w", q.IncidentID, err)
+	}
+	out.Alerts = append(out.Alerts, items...)
+	return out, nil
 }

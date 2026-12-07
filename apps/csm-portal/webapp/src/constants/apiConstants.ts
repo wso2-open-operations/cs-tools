@@ -94,6 +94,7 @@ export const ApiQueryKeys = {
   SRE_ALERTS: "sre-alerts",
   SRE_ALERT_DETAILS: "sre-alert-details",
   SRE_ALERT_FACETS: "sre-alert-facets",
+  INCIDENT_DEPLOYMENT_ALERTS: "incident-deployment-alerts",
   GROUPS_SEARCH: "groups-search",
   GROUP_DETAILS: "group-details",
   IT_SERVICES_SEARCH: "it-services-search",

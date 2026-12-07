@@ -68,6 +68,16 @@ func (h *SreAlertHandler) GetSreAlertFacets(w http.ResponseWriter, r *http.Reque
 	writeSreAlertJSON(w, resp)
 }
 
+// GetIncidentDeploymentAlerts handles GET /incidents/{id}/deployment-alerts: the incident page's deployment panel.
+func (h *SreAlertHandler) GetIncidentDeploymentAlerts(w http.ResponseWriter, r *http.Request) {
+	resp, err := h.svc.DeploymentAlerts(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeSreAlertJSON(w, resp)
+}
+
 func writeSreAlertJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
