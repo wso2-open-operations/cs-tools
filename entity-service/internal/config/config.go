@@ -483,8 +483,7 @@ type Config struct {
 	// case_service.go's completeResponseSLAOnComment, which the
 	// CSM-native SLA engine (internal/service/sla_engine_service.go) uses
 	// to complete a case's "response" SLA clock. Deliberately no committed
-	// default: this is organisation-specific vocabulary, same reasoning
-	// CustomerRoles' own doc comment gives. Left unset, that function
+	// default: this is organisation-specific vocabulary. Left unset, that function
 	// simply can't confirm engineer-authorship and skip (logged) — not
 	// fatal, not required by Validate. Checked by `caseService`
 	// against `repository.UserRepository.GetUserRoles`' own user_role

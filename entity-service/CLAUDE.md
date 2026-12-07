@@ -3861,8 +3861,8 @@ the comment. It is a port of ServiceNow's rule:
   caller" `UpdateCase`'s resolution-fields requirement uses — is a registered
   portal contact posting through the customer portal, so a customer. WSO2
   staff, a mixed identity that still has internal access, the system
-  identity and an M2M client never trigger it. `CUSTOMER_ROLES` is
-  deliberately **not** consulted on this path, although the Postgres user
+  identity and an M2M client never trigger it. No role list is
+  consulted on this path, although the Postgres user
   record carries roles (`UserRepository.GetUserRoles`): a resolved identity
   leaves it nothing to decide, and when no identity can be resolved the move
   could not be made anyway (`GetCaseByID` and every `Scoped` repository

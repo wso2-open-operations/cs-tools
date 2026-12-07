@@ -1394,8 +1394,8 @@ func (s *caseService) moveToWaitingOnWSO2OnCustomerActivity(ctx context.Context,
 // access, the system identity, an M2M client -- never is, whatever roles
 // the author may also hold.
 //
-// CUSTOMER_ROLES is deliberately not consulted here, although the Postgres
-// user record does carry roles (UserRepository.GetUserRoles): a resolved
+// No role list is consulted, although the Postgres user record does carry
+// roles (UserRepository.GetUserRoles): a resolved
 // identity leaves it no decision to make (internal is never a customer,
 // external always is), and when no identity can be resolved the move could
 // not be made anyway -- GetCaseByID and every Scoped repository write refuse

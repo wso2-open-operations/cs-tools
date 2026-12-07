@@ -306,8 +306,8 @@ func TestCaseService_CreateCaseComment_CustomerReplyMoveFailureIsLoggedAndTheCom
 
 // TestCaseService_CreateCaseComment_UnresolvedIdentityDoesNotMove: a caller
 // whose scope cannot be resolved is not confirmed as a customer, whatever
-// roles the author holds -- the rule has no CUSTOMER_ROLES fallback on this
-// data source (see isCustomerCommentAuthor), and nothing below it could act
+// roles the author holds -- the rule has no role-based fallback
+// (see isCustomerCommentAuthor), and nothing below it could act
 // without an identity anyway. The comment itself is still written.
 func TestCaseService_CreateCaseComment_UnresolvedIdentityDoesNotMove(t *testing.T) {
 	f := newCustomerReplyFixture("case", domain.CaseStateAwaitingInfo)
