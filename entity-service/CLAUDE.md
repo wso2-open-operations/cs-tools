@@ -204,8 +204,11 @@ Two choices to keep:
   brings it back. Only the board field named "Status" counts (recorder and `Status()`,
   ignoring case and leading or trailing spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
   the issue, and another field with an "In Progress" option does not. Another field's
-  edit is passed as `RenameOnly` and only records that field's name (GitHub sends no
-  rename event, so a renamed Status field stops counting at its next edit). A field's
+  edit is passed as `RenameOnly` and records that field's name (GitHub sends no
+  rename event, so a renamed Status field stops counting at its next edit); it writes
+  no new value row, but updates, in order, a value the item already has for that
+  field (stored or held), so a field renamed back to Status by another item's edit
+  never brings back an old "In Progress" (`recordRenameOnly`). A field's
   name is kept per field (`sme_git_issue_board_field`, 0324), ordered by `updated_at`
   like a value: a delayed older delivery never renames it back, a Status edit made
   before a rename never brings the old name back, and two at one second stay Status

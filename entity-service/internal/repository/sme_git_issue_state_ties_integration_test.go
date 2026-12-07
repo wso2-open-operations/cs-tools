@@ -286,4 +286,38 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 			t.Fatal("a late draft edit was not applied when its converted issue arrived")
 		}
 	})
+
+	// Two items share one field, as every item on a board does. A value
+	// changed while the field had another name must not come back as In
+	// Progress when another item's edit names the field Status again.
+	shared := func(n int, fieldID, name, value string, at time.Time) SMEGitIssueBoardObservation {
+		b := field(n, name, value, at)
+		b.Field.FieldNodeID = fieldID
+		b.Field.RenameOnly = name != "Status"
+		return b
+	}
+
+	t.Run("a value changed under another name is not brought back by a rename back to Status", func(t *testing.T) {
+		const f = "PVTSSF_tie_shared18"
+		assigned(18)
+		assigned(19)
+		board(shared(18, f, "Status", "In Progress", t0))
+		board(shared(18, f, "Stage", "Todo", t0.Add(time.Second)))
+		board(shared(19, f, "Status", "Todo", t0.Add(2*time.Second)))
+		if taken(18) {
+			t.Fatal("the value from before the rename came back when the field was Status again")
+		}
+	})
+
+	t.Run("a held value changed under another name is not brought back either", func(t *testing.T) {
+		const f = "PVTSSF_tie_shared20"
+		board(shared(20, f, "Status", "In Progress", t0)) // issue #20 not recorded yet: held
+		board(shared(20, f, "Stage", "Todo", t0.Add(time.Second)))
+		assigned(21)
+		board(shared(21, f, "Status", "Todo", t0.Add(2*time.Second)))
+		assigned(20)
+		if taken(20) {
+			t.Fatal("a held In Progress outlived a later value set under another name")
+		}
+	})
 }

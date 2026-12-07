@@ -74,7 +74,7 @@
               "type": "array",
               "items": {
                 "oneOf": [
-                  {"enum": ["issueClosed"]},
+                  {"enum": ["issueClosed", "caseResolved"]},
                   {
                     "type": "object",
                     "additionalProperties": false,

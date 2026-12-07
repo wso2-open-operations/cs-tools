@@ -71,9 +71,10 @@ type SMEGitIssueBoardFieldChange struct {
 	FieldNodeID string
 	FieldName   string
 	Value       string
-	// RenameOnly is set for an edit to a field not named Status: it only
-	// records the field's name as of the delivery (a renamed Status field
-	// stops counting), and stores no value.
+	// RenameOnly is set for an edit to a field not named Status: it records
+	// the field's name as of the delivery (a renamed Status field stops
+	// counting) and creates no value, but orders its value into one the item
+	// already has for the field (recordRenameOnly).
 	RenameOnly bool
 }
 
@@ -118,7 +119,9 @@ type SMEGitIssueStateRepository interface {
 	// cleared): a tie never stops the calls. A field's name is the field's,
 	// not a value's: every delivery that names it (a RenameOnly one too) is
 	// ordered by its UpdatedAt in the same way, and at one second it stays
-	// Status only when both say Status. A draft's events are held under the
+	// Status only when both say Status. A RenameOnly delivery also updates a
+	// value the item already has for the field, stored or held, and never
+	// creates one. A draft's events are held under the
 	// item and move to the issue when it is converted; one delivered after
 	// the conversion goes to the issue.
 	RecordBoard(ctx context.Context, b SMEGitIssueBoardObservation) (known bool, err error)
@@ -268,7 +271,7 @@ func (r *smeGitIssueStateRepository) RecordBoard(ctx context.Context, b SMEGitIs
 	known := false
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		if f := b.Field; f != nil && f.RenameOnly {
-			return recordFieldName(ctx, tx, f, b.UpdatedAt)
+			return recordRenameOnly(ctx, tx, b)
 		}
 		if b.Draft {
 			// A draft has no issue yet; hold its event under the item, unless
@@ -353,6 +356,73 @@ func recordFieldName(ctx context.Context, tx pgx.Tx, f *SMEGitIssueBoardFieldCha
 		  AND (s.name_updated_at IS NULL OR EXCLUDED.name_updated_at >= s.name_updated_at)`,
 		f.FieldNodeID, f.FieldName, orderedAt(at), smeGitIssueStatusField)
 	return err
+}
+
+// recordRenameOnly records an edit to a field not named Status. It records the
+// field's name, and when the item already has a value for that field (stored,
+// or held for an issue or draft not recorded yet) it orders the new value in
+// as applyBoard does, so a value set while the field had another name is not
+// read as the old "In Progress" once the field is named Status again (by
+// another item's edit). A field the item never had a value for writes no
+// value row. Locked like the other board writes, so a held change and the
+// issue's arrival never cross.
+func recordRenameOnly(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) error {
+	f := b.Field
+	if err := recordFieldName(ctx, tx, f, b.UpdatedAt); err != nil {
+		return err
+	}
+	key := b.IssueNodeID
+	if b.Draft {
+		key = smeGitIssueDraftKey(b.ItemNodeID)
+		if err := lockIssueNode(ctx, tx, key); err != nil {
+			return err
+		}
+		issue, err := convertedIssue(ctx, tx, b.ItemNodeID)
+		if err != nil {
+			return err
+		}
+		if issue != "" {
+			key = issue
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	if key != smeGitIssueDraftKey(b.ItemNodeID) {
+		if err := lockIssueNode(ctx, tx, key); err != nil {
+			return err
+		}
+	}
+	at := orderedAt(b.UpdatedAt)
+	if _, err := tx.Exec(ctx, `
+		UPDATE sme_git_issue_board_value AS s SET
+			value            = CASE
+			                     WHEN s.value_updated_at IS NULL OR $4 > s.value_updated_at THEN $3
+			                     WHEN lower(btrim(s.value)) = lower(btrim($3)) THEN s.value
+			                     ELSE '' END,
+			value_updated_at = $4,
+			updated_on       = NOW()
+		WHERE s.item_node_id = $1 AND s.field_node_id = $2
+		  AND $4::timestamptz IS NOT NULL
+		  AND (s.value_updated_at IS NULL OR $4 >= s.value_updated_at)`,
+		b.ItemNodeID, f.FieldNodeID, f.Value, at); err != nil {
+		return err
+	}
+	// A value still held for this item and field is applied when its issue
+	// arrives: hold this change behind it, so it is ordered in then too.
+	var held bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sme_git_issue_board_pending
+		                WHERE issue_node_id = $1 AND item_node_id = $2 AND field_node_id = $3
+		                  AND created_on >= NOW() - $4::interval)`,
+		key, b.ItemNodeID, f.FieldNodeID, smeGitIssueBoardPendingTTL).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return nil
+	}
+	b.IssueNodeID = key
+	return holdBoard(ctx, tx, b)
 }
 
 // convertedIssue is the issue a draft item became, or "" when it has not been

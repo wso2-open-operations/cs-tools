@@ -24,6 +24,7 @@ import {
   offPrioritiesText,
   OPTIONAL_SME_PRIORITIES,
   smePriorities,
+  type SmeGitIssueChannel,
   type SmeGitIssuePriority,
   type SmeGitIssueSettings,
 } from "../utils/smeGitIssueAlerts";
@@ -136,9 +137,10 @@ export default function SmeGitIssueAlertsPanel({
   );
 }
 
-// "both" (a saved value from before the Chat card was dropped) places the calls like "call", so it shows as Call.
-const CHANNELS: { value: "call" | "log"; label: string }[] = [
+// "both" places the calls and posts a card at each level in the team's Chat space (the team's own Chat space link).
+const CHANNELS: { value: SmeGitIssueChannel; label: string }[] = [
   { value: "call", label: "Call" },
+  { value: "both", label: "Call and Chat card" },
   { value: "log", label: "Log only (calls nobody)" },
 ];
 
@@ -221,10 +223,12 @@ function SmeSettings({
           {/* Log only places no call, so "On" alone must not say the roster is called. */}
           <div className="cp-note" id={`${base}-en-note`} aria-live="polite">
             {!draft.enabled
-              ? "Off: no Git issue calls anyone."
+              ? "Off: new Git issues call nobody. Calls already running go on until they end."
               : draft.channel === "log"
                 ? "On, Log only: nobody is called. Each round is only recorded on the case."
-                : "On: Git issues call the team's SME roster."}
+                : draft.channel === "both"
+                  ? "On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space."
+                  : "On: Git issues call the team's SME roster."}
           </div>
         </div>
       </div>
@@ -304,10 +308,9 @@ function SmeSettings({
                 type="radio"
                 name={`${base}-ch`}
                 disabled={!canEdit || saving}
-                checked={(draft.channel === "log" ? "log" : "call") === c.value}
+                checked={draft.channel === c.value}
                 onChange={() => {
-                  // Leaving a saved "both" untouched keeps it; picking Call again after Log saves "call".
-                  if ((draft.channel === "log" ? "log" : "call") !== c.value) change({ channel: c.value });
+                  if (draft.channel !== c.value) change({ channel: c.value });
                 }}
               />{" "}
               {c.label}
@@ -332,8 +335,9 @@ function SmeSettings({
           What stops the calls<small>Fixed rule</small>
         </div>
         <div>
-          The issue is closed, or it is assigned and set to In Progress on its project board. Checked every minute. Board
-          changes need the organization&apos;s Projects v2 webhook; without it, close the issue to stop the calls.
+          The issue is closed, or it is assigned and set to In Progress on its project board. The case is closed or a
+          solution is proposed on it. Checked every minute. Board changes need the organization&apos;s Projects v2
+          webhook; without it, close the issue to stop the calls.
         </div>
       </div>
       <div className="sme-row">

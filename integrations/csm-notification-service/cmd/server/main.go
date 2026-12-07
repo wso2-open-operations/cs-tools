@@ -992,7 +992,12 @@ func main() {
 				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is no longer read; the SME stop check reads entity-service")
 			}
 			checker := smegitissue.NewEntityIssueChecker(smeEntity)
-			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled)
+			// Channel "both" posts a Chat card per round to the SME team's own
+			// space (its team.chat_webhook_url, refreshed with the other team
+			// spaces); the case check stops the calls on a closed or solved case.
+			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled).
+				WithChat(googleChatClient, linkResolver.CSMLink).
+				WithCaseState(smeEntity)
 			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
 			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
 			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",

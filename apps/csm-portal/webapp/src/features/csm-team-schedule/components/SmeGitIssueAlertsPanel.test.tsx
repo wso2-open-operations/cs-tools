@@ -351,14 +351,14 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
     );
   });
 
-  it("stops on assigned and In Progress, or closed; never on a comment or a closed case", () => {
+  it("stops on assigned and In Progress, closed, or a closed or solved case; never on a comment", () => {
     render(<SmeGitIssueAlertsPanel />);
     expect(screen.getByText(/The issue is closed, or it is assigned and set to In Progress on its project board\./)).toBeInTheDocument();
+    expect(screen.getByText(/The case is closed or a solution is proposed on it\./)).toBeInTheDocument();
     // Board changes come from the organization webhook; without it, closing the issue is what stops the calls.
     expect(screen.getByText(/Board changes need the organization's Projects v2 webhook; without it, close the issue/)).toBeInTheDocument();
     expect(screen.queryByText(/every level is called/)).not.toBeInTheDocument();
     expect(screen.queryByText(/comment from/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/case is closed/)).not.toBeInTheDocument();
   });
 
   it("says the case gets a note when the calls start and a summary when they end", () => {
@@ -367,18 +367,26 @@ describe("SmeGitIssueAlertsPanel says only what the calls do", () => {
     expect(screen.queryByText(/round/)).not.toBeInTheDocument();
   });
 
-  it("offers Call and Log only, shows a saved 'both' as Call, and keeps 'both' when untouched", () => {
+  it("offers Call, Call and Chat card, and Log only; shows a saved 'both' as Call and Chat card", () => {
     render(<SmeGitIssueAlertsPanel />);
-    expect(screen.queryByRole("radio", { name: /Chat card/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Call only" })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Call" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Call and Chat card" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Call" })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: "Log only (calls nobody)" })).not.toBeChecked();
-    // Clicking the already-checked Call changes nothing: nothing to save.
-    fireEvent.click(screen.getByRole("radio", { name: "Call" }));
+    // Clicking the already-checked choice changes nothing: nothing to save.
+    fireEvent.click(screen.getByRole("radio", { name: "Call and Chat card" }));
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Call again every/), { target: { value: "15" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(putSettings).toHaveBeenCalledWith(expect.objectContaining({ channel: "both" }));
+  });
+
+  it("saves 'call' when Call is chosen over Call and Chat card", () => {
+    render(<SmeGitIssueAlertsPanel />);
+    fireEvent.click(screen.getByRole("radio", { name: "Call" }));
+    expect(screen.getByText("On: Git issues call the team's SME roster.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(putSettings).toHaveBeenLastCalledWith(expect.objectContaining({ channel: "call" }));
   });
 
   it("saves 'call' after choosing Log only and then Call again", () => {
@@ -399,18 +407,18 @@ describe("SmeGitIssueAlertsPanel layout", () => {
     const on = screen.getByRole("radio", { name: "On" });
     const first = within(region).getAllByRole("radio")[0];
     expect(first).toBe(on);
-    expect(screen.getByText("On: Git issues call the team's SME roster.")).toBeInTheDocument();
+    expect(screen.getByText("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
-    expect(screen.getByText("Off: no Git issue calls anyone.")).toBeInTheDocument();
+    expect(screen.getByText("Off: new Git issues call nobody. Calls already running go on until they end.")).toBeInTheDocument();
   });
 
   it("says nobody is called when the calls are on but set to Log only", () => {
     render(<SmeGitIssueAlertsPanel />);
     fireEvent.click(screen.getByRole("radio", { name: "Log only (calls nobody)" }));
-    expect(screen.queryByText("On: Git issues call the team's SME roster.")).not.toBeInTheDocument();
+    expect(screen.queryByText("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space.")).not.toBeInTheDocument();
     expect(screen.getByText("On, Log only: nobody is called. Each round is only recorded on the case.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
-    expect(screen.getByText("Off: no Git issue calls anyone.")).toBeInTheDocument();
+    expect(screen.getByText("Off: new Git issues call nobody. Calls already running go on until they end.")).toBeInTheDocument();
   });
 
   it("names the on/off and channel choices and the priority switches for assistive technology", () => {
@@ -418,7 +426,7 @@ describe("SmeGitIssueAlertsPanel layout", () => {
     const onOff = screen.getByRole("radiogroup", { name: "Calls for Git issues" });
     expect(within(onOff).getByRole("radio", { name: "On" })).toBeChecked();
     expect(within(onOff).getByRole("radio", { name: "Off" })).not.toBeChecked();
-    expect(onOff).toHaveAccessibleDescription("On: Git issues call the team's SME roster.");
+    expect(onOff).toHaveAccessibleDescription("On: Git issues call the team's SME roster and post a Chat card at each level in the team's Chat space.");
     const channel = screen.getByRole("radiogroup", { name: "How people are told" });
     expect(within(channel).getByRole("radio", { name: "Call" })).toBeInTheDocument();
     const also = screen.getByRole("group", { name: "Also call for" });

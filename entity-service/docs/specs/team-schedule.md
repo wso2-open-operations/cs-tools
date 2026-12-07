@@ -735,7 +735,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   `sme_team_repository_changed`). For an issue's product, the leads named for
   it are called, else the all-products leads, else nobody.
 - **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
-  `channel` (`call` / `both` / `log`), `initial_wait_minutes` (0-60, default 10),
+  `channel` (`call` / `both` / `log`; `both` also posts a Chat card at each
+  level in the team's own space, `team.chat_webhook_url`),
+  `initial_wait_minutes` (0-60, default 10),
   `interval_minutes` (1-30, default 10), `rounds` (always 3: the roster's L1,
   L2, L3; a value sent is ignored), `priorities` (0323, default `{P0}`: the Git
   issue priorities that call; P0 always, P1-P3 when switched on on the Alert
@@ -744,7 +746,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   `paging_ladder_value` on purpose: csm-notification-service decodes those
   values strictly, and an unknown key there would make it refuse every saved
   setting. That P0 always calls, and what stops the calls, are rules, not
-  settings.
+  settings. Besides the issue's own state (below), a linked case that is
+  closed or has a solution proposed stops them: csm-notification-service reads
+  the case's `state` from `GET /cases/{id}`.
 - **API.** `GET /team-schedule/sme-git-issue-alerts` (internal staff: teams,
   leads with `hasPhone`, settings, `canEdit`); `PUT .../settings` (every field
   but `rounds` and `priorities` required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
@@ -803,8 +807,12 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   mark it removed, restored / created / converted put it back) and the
   **Status** field's option name in `sme_git_issue_board_value` (the field
   named "Status", ignoring case and leading or trailing spaces, so `Sta tus`
-  is another field; another field's edit stores no value, only that field's
-  name, so a Status field renamed away stops counting at its next edit; an
+  is another field; another field's edit stores no new value, only that
+  field's name, so a Status field renamed away stops counting at its next
+  edit; it still updates, in `updated_at` order, a value the item already has
+  for that field, stored or held, so a value changed while the field had
+  another name is not read as the old "In Progress" once the field is named
+  Status again; an
   edit with no field name is logged at WARN, ids only). A field's name is kept
   per field in `sme_git_issue_board_field` (0324), ordered by `updated_at`: an
   older delivery never renames it back, a Status edit older than a rename never

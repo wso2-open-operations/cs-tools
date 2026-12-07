@@ -172,5 +172,8 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] An event held under a temporary key (a draft's `draft:<item>`) can still arrive after that key is
       retired: the retiring event leaves the forwarding (draft to issue), or a late draft edit is held for
       nobody (0324).
+- [ ] An event skipped because it no longer matches a rule (a field renamed away from Status) still updates,
+      in order, a value already stored or held for that rule: a value changed while the field had another name
+      stayed "In Progress" and stopped the SME calls once another item's edit named the field Status again.
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.

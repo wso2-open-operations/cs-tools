@@ -256,6 +256,17 @@ func (c CaseGitIssues) Effective(saved Schedule, channel string) (Schedule, stri
 	return out, ch, ignored
 }
 
+// StopsWhen reports whether observe.stopWhen lists the plain condition name
+// (issueClosed, caseResolved); an allOf entry is not a plain condition.
+func (c CaseGitIssues) StopsWhen(name string) bool {
+	for _, n := range c.Observe.StopWhen {
+		if n.Kind == yaml.ScalarNode && n.Value == name {
+			return true
+		}
+	}
+	return false
+}
+
 // CallTimes are the offsets from the trigger at which the rounds fire.
 func (s Schedule) CallTimes() []time.Duration {
 	out := make([]time.Duration, 0, s.Rounds)

@@ -196,6 +196,9 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   recovery never rings it twice and never drops the rounds after it (`pager_recovery_test.go`).
 - **Stop check** every `observe.checkEvery` (1 min): closed stops it; so does an assignee plus a
   Status of "In Progress" on a project board the issue is on (`allOf: [issueAssigned, issueInProgress]`).
+  With `caseResolved` in `stopWhen`, a linked case that is closed or has a solution proposed stops it too
+  (`WithCaseState`, `paging.EntityClient.CaseState`: `GET /cases/{id}`, its `state` only; checked after the
+  GitHub check, only when the schedule has a case). A case read that fails is logged and the calls go on.
   A failed check never stops the calls. The one source is entity-service (`EntityIssueChecker`, no GitHub
   token): `GET /sme-git-issues/status` (`paging.EntityClient.SMEGitIssueStatus`, a service credential:
   this service's client id must be in entity-service's `M2M_CLIENT_IDS`), which entity-service builds
@@ -219,8 +222,12 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   call names the issue's priority ("A P two GitHub issue", `spokenPriority`; P0 for an older schedule)
   and asks the SME to assign the issue and set it to In Progress.
 - **Calls**: each round calls everyone resolved for it (their CSM number from `DialNumbers`); `channel: log`
-  or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls; the Chat card
-  is not built yet. The case gets a work note when calls are scheduled and a summary when they end.
+  or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls and posts a
+  Chat card per round (who is called, or why nobody is, and how to stop the calls) and one when the calls
+  end, to the SME team's own space (the team's name as the audience: `team.chat_webhook_url`), all in one
+  thread per issue (`WithChat`, `notifications/googlechat_sme.go`; names only, no email or number). A card
+  that fails is logged (WARN `Chat card not posted`) and never stops or repeats a call; a team with no space
+  posts nothing. The case gets a work note when calls are scheduled and a summary when they end.
 - **Issues with no case.** entity-service also sends the event for a P0 issue seen on GitHub in an SME
   team's repository, case or no case. With no case, `caseId`/`caseNumber` are empty (validation lets
   them be, and then does not match the entity id), the call names the issue number instead of a case,
@@ -250,15 +257,16 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   L1/L2 while someone else is rostered. The round's text otherwise lives only in the schedule, which is
   deleted at the end, so for an issue with no case the log is the only record
   (`pager_skip_log_test.go`).
-- **Not covered yet**: a closed or resolved case does not stop the calls (only the issue's own state does).
 - **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the
   entity-service that publishes it (`HandleShared` would otherwise skip an unknown type on sre-events,
   so a P0 issue filed in between calls nobody).
 - Tests: one per scenario (`TestScenario_*`, `TestEntityScenario_*`, `TestCaseGitIssueScenario_*`):
-  `internal/smegitissue/pager_test.go`, `pager_scenarios_test.go` and `pager_recovery_test.go` (miniredis;
+  `internal/smegitissue/pager_test.go`, `pager_scenarios_test.go`, `pager_chat_case_test.go` (the Chat
+  cards and the case stop) and `pager_recovery_test.go` (miniredis;
   stop rules, channels, failures, retries, two replicas, crash and lease recovery),
   `entity_scenarios_test.go` (the entity-service check), `internal/dispatch/case_github_issue_test.go`, `flows/flows_test.go`,
-  `internal/events/case_github_issue_test.go`. A new rule gets its scenario test first.
+  `internal/events/case_github_issue_test.go`, `internal/notifications/googlechat_sme_test.go`,
+  `internal/paging/case_state_test.go`. A new rule gets its scenario test first.
 
 ### Alert-email phone escalation (`mail.alert.received`)
 
