@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 )
@@ -47,21 +48,61 @@ const (
 	maxSearchPages  = 200
 )
 
-// ineligibleSubscriptionTypes are the project types ACP never evaluates, as
-// the legacy process did not: evaluation, cloud support, cloud evaluation
-// support and internal projects. The values are entity-service's
-// SubscriptionType enum, which the project read carries.
-var ineligibleSubscriptionTypes = map[string]bool{
-	"evaluation_subscription":  true,
-	"cloud_support":            true,
-	"cloud_evaluation_support": true,
-	"internal":                 true,
+// knownSubscriptionTypes are the values of entity-service's SubscriptionType
+// enum, which the project read carries in subscriptionType. This component is
+// its own Go module, so the list is copied; ParseExcludedProjectTypes rejects
+// anything else so a typo in ACP_EXCLUDED_PROJECT_TYPES stops startup instead
+// of silently excluding nothing.
+var knownSubscriptionTypes = map[string]bool{
+	"development_support":        true,
+	"managed_cloud_subscription": true,
+	"evaluation_subscription":    true,
+	"subscription":               true,
+	"cloud_evaluation_support":   true,
+	"internal":                   true,
+	"platformer_subscription":    true,
+	"cloud_support":              true,
+	"professional_services":      true,
+}
+
+// DefaultExcludedProjectTypes returns the project types ACP never evaluates
+// unless ACP_EXCLUDED_PROJECT_TYPES says otherwise, as the legacy process
+// did not: evaluation, cloud support, cloud evaluation support and internal
+// projects. A new map on every call, so no caller can change the default.
+func DefaultExcludedProjectTypes() map[string]bool {
+	return map[string]bool{
+		"evaluation_subscription":  true,
+		"cloud_support":            true,
+		"cloud_evaluation_support": true,
+		"internal":                 true,
+	}
+}
+
+// ParseExcludedProjectTypes parses ACP_EXCLUDED_PROJECT_TYPES: a
+// comma-separated list of project types a run skips. Entries are trimmed and
+// lowercased and blank ones dropped, so an empty list (no type is excluded)
+// returns an empty, non-nil map. An entry that is not a known subscription
+// type is an error naming it.
+func ParseExcludedProjectTypes(v string) (map[string]bool, error) {
+	types := map[string]bool{}
+	for raw := range strings.SplitSeq(v, ",") {
+		t := strings.ToLower(strings.TrimSpace(raw))
+		if t == "" {
+			continue
+		}
+		if !knownSubscriptionTypes[t] {
+			return nil, fmt.Errorf("ACP_EXCLUDED_PROJECT_TYPES: %q is not a known project type", t)
+		}
+		types[t] = true
+	}
+	return types, nil
 }
 
 // skipIneligible reports whether proj is outside ACP's selection (see
-// ineligibleSubscriptionTypes), counting it in result. It logs nothing per
-// project: Run logs the count once.
-func skipIneligible(proj project, result *Result) bool {
+// excludedTypes), counting it in result. It logs nothing per
+// project: Run logs the count once. A nil excludedTypes is the default list;
+// an empty one excludes no type.
+func skipIneligible(proj project, excludedTypes map[string]bool, result *Result) bool {
 	// The flag is read from the fresh re-read, which is what is decided from.
 	// An absent flag fails closed: an entity-service without it would
 	// otherwise put every exempted project back into the run.
@@ -73,7 +114,10 @@ func skipIneligible(proj project, result *Result) bool {
 		result.ProjectsFilteredOverridden++
 		return true
 	}
-	if proj.SubscriptionType == nil || !ineligibleSubscriptionTypes[strings.ToLower(strings.TrimSpace(*proj.SubscriptionType))] {
+	if excludedTypes == nil {
+		excludedTypes = DefaultExcludedProjectTypes()
+	}
+	if proj.SubscriptionType == nil || !excludedTypes[strings.ToLower(strings.TrimSpace(*proj.SubscriptionType))] {
 		return false
 	}
 	result.ProjectsFiltered++
@@ -123,7 +167,7 @@ func logScreening(ctx context.Context, result Result, listed int) {
 }
 
 // logFiltered logs how many projects the selection filter skipped, once.
-func logFiltered(ctx context.Context, result Result) {
+func logFiltered(ctx context.Context, result Result, excludedTypes map[string]bool) {
 	if result.ProjectsFilteredOverrideUnknown > 0 {
 		slog.WarnContext(ctx, "acp: projects skipped because entity-service did not return suspensionProcessOverridden for them: it must be deployed (with its migration) before this task runs; none of these were evaluated",
 			"projectsSkipped", result.ProjectsFilteredOverrideUnknown)
@@ -133,12 +177,27 @@ func logFiltered(ctx context.Context, result Result) {
 		slog.InfoContext(ctx, "acp: projects skipped by the selection filter",
 			"projectsFiltered", n,
 			"byProjectType", result.ProjectsFiltered,
+			"excludedProjectTypes", sortedTypes(excludedTypes),
 			"byOverrideFlag", result.ProjectsFilteredOverridden,
 			"byMissingOverrideFlag", result.ProjectsFilteredOverrideUnknown,
 			"byAccountStatus", result.ProjectsFilteredStatus,
 			"byMissingAccountStatus", result.ProjectsFilteredNoStatus,
 			"byPartnerAccount", result.ProjectsFilteredPartner)
 	}
+}
+
+// sortedTypes returns the active excluded types in sorted order, the default
+// four for nil, so the log line reads the same on every run.
+func sortedTypes(m map[string]bool) []string {
+	if m == nil {
+		m = DefaultExcludedProjectTypes()
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Run performs one full ACP evaluation pass over every open project,
@@ -210,6 +269,10 @@ type Options struct {
 	// internal warning for a project found past its end date and its
 	// suspension (see gateOverdueSuspension). nil is DefaultOverdueGraceDays.
 	OverdueGraceDays *int
+	// ExcludedTypes are the project types a run skips, ACP_EXCLUDED_PROJECT_TYPES
+	// (see ParseExcludedProjectTypes). nil is the default list
+	// (DefaultExcludedProjectTypes); an empty map excludes no type.
+	ExcludedTypes map[string]bool
 }
 
 // RunWith is Run with Options.
@@ -247,14 +310,14 @@ func RunWith(ctx context.Context, reader sweepReader, details DetailSource, upda
 		}
 
 		result.ProjectsEvaluated++
-		if skipIneligible(proj, &result) {
-			logFiltered(ctx, result)
+		if skipIneligible(proj, opts.ExcludedTypes, &result) {
+			logFiltered(ctx, result, opts.ExcludedTypes)
 			return result, nil
 		}
 		// One project: a stop has nothing left to stop, and the failure is
 		// already in result.
 		_ = evaluate(ctx, reader, rr, details, updater, ntf, now, proj, &result, od)
-		logFiltered(ctx, result)
+		logFiltered(ctx, result, opts.ExcludedTypes)
 
 		return result, nil
 	}
@@ -264,7 +327,7 @@ func RunWith(ctx context.Context, reader sweepReader, details DetailSource, upda
 		return result, err
 	}
 
-	defer func() { logFiltered(ctx, result) }()
+	defer func() { logFiltered(ctx, result, opts.ExcludedTypes) }()
 	var screened map[string]string
 	if opts.Screening {
 		screened = screen(ctx, reader, projects, now, snap).candidates
@@ -302,7 +365,7 @@ func RunWith(ctx context.Context, reader sweepReader, details DetailSource, upda
 			result.Failures = append(result.Failures, ProjectFailure{ProjectID: listed.ID, Err: err})
 			continue
 		}
-		if skipIneligible(proj, &result) {
+		if skipIneligible(proj, opts.ExcludedTypes, &result) {
 			continue
 		}
 		if err := evaluate(ctx, reader, rr, details, updater, ntf, now, proj, &result, od); err != nil {

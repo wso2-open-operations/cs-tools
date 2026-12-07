@@ -37,6 +37,11 @@ type acpSettings struct {
 	StandingRecipients     []string
 	TestProjectID          string
 	ExcludedProjectIDs     map[string]bool
+	// ExcludedProjectTypes is ACP_EXCLUDED_PROJECT_TYPES as set, parsed by
+	// acpConfig; ExcludedProjectTypesSet is whether it was set at all (set
+	// but empty means no type is excluded, unset means the default list).
+	ExcludedProjectTypes    string
+	ExcludedProjectTypesSet bool
 	// DailyLimit is ACP_DAILY_LIMIT as set, parsed by acpConfig.
 	DailyLimit string
 	// OverdueGraceDays is ACP_OVERDUE_GRACE_DAYS as set, parsed by acpConfig.
@@ -60,7 +65,10 @@ type acpSettings struct {
 
 // readACPSettings reads acpSettings from the environment.
 func readACPSettings(alertsEnabled bool, emailBaseURL string, debug []string) acpSettings {
+	excludedTypes, excludedTypesSet := os.LookupEnv("ACP_EXCLUDED_PROJECT_TYPES")
 	return acpSettings{
+		ExcludedProjectTypes:    excludedTypes,
+		ExcludedProjectTypesSet: excludedTypesSet,
 		// Fails toward a dry run: unset or malformed is true.
 		DryRun:                 envBool("ACP_DRY_RUN", true),
 		EmailSendEnabled:       envBool("ACP_EMAIL_SEND_ENABLED", false),
@@ -128,6 +136,12 @@ func acpConfig(s acpSettings) (acp.Config, []string, error) {
 		TestProjectID:          s.TestProjectID,
 		ExcludedProjectIDs:     s.ExcludedProjectIDs,
 		RunOnWeekends:          s.Tryout,
+	}
+	var err error
+	if s.ExcludedProjectTypesSet {
+		if cfg.ExcludedProjectTypes, err = sweep.ParseExcludedProjectTypes(s.ExcludedProjectTypes); err != nil {
+			return acp.Config{}, nil, err
+		}
 	}
 	limit, err := parseACPDailyLimit(s.DailyLimit)
 	if err != nil {

@@ -189,6 +189,7 @@ Consequences of the order:
 | `ACP_TEST_PROJECT_ID` | unset | Scope the run to one project |
 | `ACP_EXCLUDED_PROJECT_IDS` | empty | Skip listed projects entirely. For verified business exclusions only, not for data bugs |
 | `ACP_OVERDUE_GRACE_DAYS` | 7 | Calendar days between the internal warning for a project found past its end date and its suspension. 0 suspends in the next run. A malformed or negative value stops startup |
+| `ACP_EXCLUDED_PROJECT_TYPES` | unset = `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support`, `internal` | Project types skipped. Set but empty skips no type; an unknown value stops startup |
 
 A project found past its end date with no 7-day notice recorded is not suspended in that run. It gets an
 internal-only warning (never the customer), recorded as the 7-day notice with the date, and is suspended,
