@@ -681,6 +681,67 @@ func TestScheduleIntegration_CatalogueSaysWhoIsActive(t *testing.T) {
 	t.Fatalf("catalogue has no team %s", schedTeamKey)
 }
 
+// A lead who also holds a management role on another team is left out of
+// their own team's members, as management is, and is no head of it either.
+// leads still names them on both teams: the rota-not-complete warning copies
+// a team's leads from it.
+func TestScheduleIntegration_CatalogueListsEveryLeadOfATeam(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	// The team's lead also leads the Americas team as a whole.
+	mustExec(t, pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES (gen_random_uuid(), NOW(), NOW(), 'fixture', 'fixture', $1, $2, 'americas_team_lead')`,
+		schedOtherTeamID, schedLeadID)
+
+	cat, err := repo.Catalogue(ctx)
+	if err != nil {
+		t.Fatalf("Catalogue: %v", err)
+	}
+	role := func(team domain.ScheduleTeam, userID string) string {
+		for _, l := range team.Leads {
+			if l.UserID == userID {
+				return l.Role
+			}
+		}
+		return ""
+	}
+	seen := 0
+	for _, team := range cat.Teams {
+		if team.Leads == nil {
+			t.Errorf("team %s: leads absent, want a list (empty when it has none)", team.Key)
+		}
+		for _, l := range team.Leads {
+			if (l.Role != "lead" && l.Role != "americas_team_lead") || !l.IsLead {
+				t.Errorf("team %s lead %s: role %q isLead %v", team.Key, l.UserID, l.Role, l.IsLead)
+			}
+		}
+		switch team.Key {
+		case schedTeamKey:
+			seen++
+			for _, m := range team.Members {
+				if m.UserID == schedLeadID {
+					t.Error("somebody holding a management role is served as a team member")
+				}
+			}
+			if got := role(team, schedLeadID); got != "lead" {
+				t.Errorf("%s leads = %+v, want its lead with role lead", schedTeamKey, team.Leads)
+			}
+			if role(team, schedMemberID) != "" {
+				t.Errorf("%s leads = %+v, want no engineer", schedTeamKey, team.Leads)
+			}
+		case schedOtherTeam:
+			seen++
+			if got := role(team, schedLeadID); got != "americas_team_lead" {
+				t.Errorf("%s leads = %+v, want its head with role americas_team_lead", schedOtherTeam, team.Leads)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("catalogue has %d of the two fixture teams", seen)
+	}
+}
+
 // Management is above the rota: a leadership team is no team of the
 // schedule's, and somebody holding a management role is left out of a team's
 // view of its rota -- but still sees their own, read by id.

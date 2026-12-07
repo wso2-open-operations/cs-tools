@@ -323,6 +323,7 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	byKey := make(map[string]int, len(cat.Teams))
 	for i := range cat.Teams {
 		cat.Teams[i].Members = []domain.ScheduleTeamMember{}
+		cat.Teams[i].Leads = []domain.ScheduleTeamMember{}
 		byKey[cat.Teams[i].Key] = i
 	}
 	memberRows, err := r.db.Query(ctx, `
@@ -380,6 +381,42 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	}
 	if err := headRows.Err(); err != nil {
 		return cat, fmt.Errorf("query schedule team heads: %w", err)
+	}
+	headRows.Close()
+
+	// Each team's leads: every lead and americas_team_lead holder, with no
+	// notManagement filter. Somebody who leads this team and heads another
+	// is in neither its Members nor its Heads; a reader that writes to a
+	// team's leads (the rota-not-complete warning) reads them here. One row
+	// a person, preferring lead, ordered by name.
+	leadRows, err := r.db.Query(ctx, `
+		SELECT key, id, name, email, role, active FROM (
+			SELECT DISTINCT ON (t.key, u.id) t.key, u.id::text AS id, `+engineerName+` AS name,
+			       COALESCE(u.email, '') AS email, tm.role, COALESCE(u.is_active, TRUE) AS active
+			  FROM team_member tm
+			  JOIN team t ON t.id = tm.team_id
+			  JOIN "user" u ON u.id = tm.user_id
+			 WHERE t.key IS NOT NULL
+			   AND tm.role IN ('lead', 'americas_team_lead')
+			 ORDER BY t.key, u.id, tm.role DESC) l
+		 ORDER BY key, name, id`)
+	if err != nil {
+		return cat, fmt.Errorf("query schedule team leads: %w", err)
+	}
+	defer leadRows.Close()
+	for leadRows.Next() {
+		var key string
+		var m domain.ScheduleTeamMember
+		if err := leadRows.Scan(&key, &m.UserID, &m.Name, &m.Email, &m.Role, &m.IsActive); err != nil {
+			return cat, fmt.Errorf("scan schedule team lead: %w", err)
+		}
+		m.IsLead = true
+		if i, ok := byKey[key]; ok {
+			cat.Teams[i].Leads = append(cat.Teams[i].Leads, m)
+		}
+	}
+	if err := leadRows.Err(); err != nil {
+		return cat, fmt.Errorf("query schedule team leads: %w", err)
 	}
 
 	zoneRows, err := r.db.Query(ctx, `

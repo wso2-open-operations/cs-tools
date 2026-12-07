@@ -82,7 +82,9 @@ func TestCatalogue_DecodesShiftsAndTeams(t *testing.T) {
 			"authoringTimeZone":"Asia/Colombo","sortOrder":10}],"teams":[{"key":"vega","name":"Vega","family":"CRE",
 			"members":[{"userId":"u1","name":"Lia","email":"lia@example.com","isLead":true,"role":"lead"},
 			           {"userId":"u2","name":"Eli","email":"eli@example.com","isLead":false,"role":"engineer","isActive":false}],
-			"heads":[{"userId":"u3","name":"Hal","email":"hal@example.com","isLead":true,"role":"americas_team_lead"}]}],"zones":[]}`))
+			"heads":[{"userId":"u3","name":"Hal","email":"hal@example.com","isLead":true,"role":"americas_team_lead"}],
+			"leads":[{"userId":"u1","name":"Lia","email":"lia@example.com","isLead":true,"role":"lead"},
+			         {"userId":"u4","name":"Max","email":"max@example.com","isLead":true,"role":"lead","isActive":true}]}],"zones":[]}`))
 	}))
 	defer srv.Close()
 
@@ -100,6 +102,10 @@ func TestCatalogue_DecodesShiftsAndTeams(t *testing.T) {
 	if len(team.Members) != 2 || team.Members[0].Email != "lia@example.com" || team.Members[0].Role != "lead" ||
 		team.Members[1].Role != "engineer" || len(team.Heads) != 1 || team.Heads[0].Email != "hal@example.com" {
 		t.Fatalf("team = %+v", team)
+	}
+	// leads names every lead, one who is in neither members nor heads too.
+	if len(team.Leads) != 2 || team.Leads[1].Email != "max@example.com" || team.Leads[1].IsActive == nil || !*team.Leads[1].IsActive {
+		t.Fatalf("leads = %+v", team.Leads)
 	}
 	// isActive is read when sent, and absent (nil) from an entity-service
 	// that does not send it yet.

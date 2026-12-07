@@ -148,6 +148,11 @@ type Team struct {
 	// Heads are the americas_team_lead holders, who lead the team from above
 	// and are not in Members.
 	Heads []TeamMember `json:"heads,omitempty"`
+	// Leads are every lead and americas_team_lead holder of the team, one
+	// who holds a management role on another team (and so is in neither
+	// Members nor Heads) included. Nil from an entity-service that does not
+	// send it yet.
+	Leads []TeamMember `json:"leads"`
 }
 
 // TeamMember is one member or head of a team, as the catalogue lists them.

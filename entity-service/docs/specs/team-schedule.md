@@ -888,6 +888,9 @@ download the template from the environment you import into):
   `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts
   as active). Nobody is dropped, so the roster still shows somebody who left;
   csm-scheduled-tasks leaves inactive leads off the rota-not-complete emails.
+  Each team also carries `leads`: every `lead` and `americas_team_lead` holder,
+  with no management filter, because somebody who leads one team and holds a
+  management role on another is in neither its `members` nor its `heads`.
 - **0313 SME team members.** `sme_git_issue_member` (team, user, unique
   together, audited), with every existing lead added as a member. Additive and
   re-runnable.

@@ -567,14 +567,16 @@ func groupWindows(rostered []teamschedule.Assignment, days map[string]time.Time)
 }
 
 // without returns the distinct addresses in list that are not in exclude, so
-// nobody is both a recipient and copied, or copied twice.
+// nobody is both a recipient and copied, or copied twice. Each address is
+// trimmed first, as a configured list can pad one, and a blank one dropped.
 func without(list, exclude []string) []string {
-	skip := map[string]bool{}
+	skip := map[string]bool{"": true}
 	for _, e := range exclude {
-		skip[strings.ToLower(e)] = true
+		skip[strings.ToLower(strings.TrimSpace(e))] = true
 	}
 	var out []string
 	for _, e := range list {
+		e = strings.TrimSpace(e)
 		if !skip[strings.ToLower(e)] {
 			out = append(out, e)
 			skip[strings.ToLower(e)] = true

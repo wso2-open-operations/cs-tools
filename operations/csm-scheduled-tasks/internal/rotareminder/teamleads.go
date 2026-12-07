@@ -114,29 +114,38 @@ func teamsNotMarked(ctx context.Context, rota RotaReader, cfg Config, cat teamsc
 	return leads
 }
 
-// teamLeads is the addresses of a team's leads: its members whose role is
-// lead, then its heads (the America Team lead above the Americas team), as
-// the holiday notices address them.
+// teamLeads is the addresses of a team's leads: the catalogue's leads, which
+// include a lead who holds a management role on another team (members and
+// heads leave them out). From an entity-service that does not send leads
+// yet, its members whose role is lead, then its heads (the America Team lead
+// above the Americas team), as the holiday notices address them.
 // A lead or head marked inactive (who has left) is left out. An address that
 // is not one plain email address (a name around it, a second
 // address, a line break) is left out: it comes from an upstream record and
 // goes into a header.
 func teamLeads(t teamschedule.Team) []string {
 	var out []string
+	add := func(m teamschedule.TeamMember) {
+		if !active(m) {
+			return
+		}
+		if addr := strings.TrimSpace(m.Email); ValidInviteAddress(addr) {
+			out = append(out, addr)
+		}
+	}
+	if t.Leads != nil {
+		for _, l := range t.Leads {
+			add(l)
+		}
+		return out
+	}
 	for _, m := range t.Members {
-		if (m.Role == "lead" || m.Role == "americas_team_lead") && active(m) {
-			if addr := strings.TrimSpace(m.Email); ValidInviteAddress(addr) {
-				out = append(out, addr)
-			}
+		if m.Role == "lead" || m.Role == "americas_team_lead" {
+			add(m)
 		}
 	}
 	for _, h := range t.Heads {
-		if !active(h) {
-			continue
-		}
-		if addr := strings.TrimSpace(h.Email); ValidInviteAddress(addr) {
-			out = append(out, addr)
-		}
+		add(h)
 	}
 	return out
 }

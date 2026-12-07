@@ -345,3 +345,42 @@ func TestTeamLeads_LeavesOutLeadsWhoAreNotActive(t *testing.T) {
 		t.Fatalf("teamLeads = %v, want %v", got, want)
 	}
 }
+
+// The catalogue's leads name every lead of a team, including one who also
+// holds a management role on another team and so is in neither members nor
+// heads. When sent it is the whole answer; members and heads are read only
+// from an entity-service that does not send it yet.
+func TestTeamLeads_ReadsTheTeamsLeadsWhenSent(t *testing.T) {
+	no := false
+	team := teamschedule.Team{
+		Key:     "alpha",
+		Members: []teamschedule.TeamMember{{Email: "lead.member@example.com", Role: "lead"}},
+		Heads:   []teamschedule.TeamMember{{Email: "head@example.com", Role: "americas_team_lead"}},
+		Leads: []teamschedule.TeamMember{
+			{Email: "lead.member@example.com", Role: "lead"},
+			{Email: "lead.manager@example.com", Role: "lead"},
+			{Email: "head@example.com", Role: "americas_team_lead"},
+			{Email: "lead.left@example.com", Role: "lead", IsActive: &no},
+			{Email: "Name <named@example.com>", Role: "lead"},
+		},
+	}
+	want := []string{"lead.member@example.com", "lead.manager@example.com", "head@example.com"}
+	if got := teamLeads(team); !reflect.DeepEqual(got, want) {
+		t.Fatalf("teamLeads = %v, want %v", got, want)
+	}
+	// Sent and empty: the team has no lead, whatever members say.
+	team.Leads = []teamschedule.TeamMember{}
+	if got := teamLeads(team); len(got) != 0 {
+		t.Fatalf("teamLeads with no leads = %v, want none", got)
+	}
+}
+
+// A copy address with spaces around it is the same address as the lead's,
+// so the lead is copied once; a blank entry is nobody.
+func TestWithout_TrimsEachAddress(t *testing.T) {
+	got := without([]string{" lead@example.com ", "LEAD@example.com", "  ", "other@example.com"}, []string{" Other@example.com"})
+	want := []string{"lead@example.com"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("without = %q, want %q", got, want)
+	}
+}

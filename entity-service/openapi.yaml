@@ -31695,6 +31695,14 @@ components:
             above and hold no rota, so members leaves them out; absent when the
             team has none.
           items: { $ref: '#/components/schemas/ScheduleTeamMember' }
+        leads:
+          type: array
+          description: >-
+            Every lead and americas_team_lead holder of the team, whatever
+            else they hold: somebody who leads this team and holds a management
+            role on another is in neither members nor heads, but is listed
+            here. Always sent; empty when the team has none.
+          items: { $ref: '#/components/schemas/ScheduleTeamMember' }
         isAbt:
           type: boolean
           description: >-
