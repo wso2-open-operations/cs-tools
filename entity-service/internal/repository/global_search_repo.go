@@ -96,10 +96,7 @@ type SearchScope struct {
 	// (crOutstandingStatesFor) for staff too, or a staff user's card and list disagree.
 	ViaCustomerPortal bool
 	// ContactProjectIDs is, for a customer portal request, the projects the
-	// caller's email is a REGISTERED project contact of, whoever else they are.
-	// It lets a WSO2 staff member who is also a contact of a project act as that
-	// project's customer there (see caseService.UpdateCase). Empty for every
-	// other client.
+	// caller is a registered contact of, even when they are WSO2 staff.
 	ContactProjectIDs []string
 }
 

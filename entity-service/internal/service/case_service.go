@@ -1436,6 +1436,12 @@ func (s *caseService) SearchCaseComments(ctx context.Context, req domain.SearchC
 	}, nil
 }
 
+// isContactOfCaseProject reports whether the caller is a registered contact of
+// the project the case belongs to.
+func isContactOfCaseProject(scope AccessScope, c *domain.CaseView) bool {
+	return c != nil && c.ProjectDetails != nil && slices.Contains(scope.ContactProjectIDs, c.ProjectDetails.ID)
+}
+
 // UpdateCase implements CaseService.
 func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
 	if err := validateUUIDs("id", []string{req.ID}); err != nil {
@@ -1646,20 +1652,14 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// directly: an external caller whose scope can't be resolved must not be
 	// silently checked against the more permissive internal transition table.
 	isInternalCaller := true
-	// staffNotContactViaPortal: WSO2 staff through the customer portal who are
-	// not a registered contact of this case's project. They close from the CSM
-	// portal, not here.
+	// Staff on the customer portal close as the customer only for their own
+	// projects; for any other project they close from the CSM portal.
 	staffNotContactViaPortal := false
 	if scope, err := s.access.ResolveScope(ctx); err == nil {
 		isInternalCaller = scope.Unrestricted || scope.HasInternalAccess
-		// A WSO2 staff member who is a registered contact of the case's project
-		// and acts through the customer portal is that project's customer there:
-		// the customer's transitions and no resolution fields, as for any contact.
-		// Staff who are not a contact of the project keep the staff rules, and
-		// are refused a close. Only a close is affected; every other target state
-		// keeps the staff rules for everyone.
-		if isInternalCaller && scope.ViaCustomerPortal && req.State != nil && *req.State == domain.CaseStateClosed {
-			if before != nil && before.ProjectDetails != nil && slices.Contains(scope.ContactProjectIDs, before.ProjectDetails.ID) {
+		closing := req.State != nil && *req.State == domain.CaseStateClosed
+		if isInternalCaller && scope.ViaCustomerPortal && closing {
+			if isContactOfCaseProject(scope, before) {
 				isInternalCaller = false
 			} else {
 				staffNotContactViaPortal = true
@@ -1706,10 +1706,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		if before.State == nil {
 			return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "unable to verify the case's current state; try again"}
 		}
-		// Before the transition table, so a close from a state the staff table
-		// does not allow answers 403, not 400. Refused whatever the current state,
-		// so a close request cannot reach the write (and the resolution fields)
-		// for a case the caller is no contact of.
+		// Checked before the transition table so the answer is 403, not 400.
 		if staffNotContactViaPortal {
 			return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "WSO2 staff close cases from the CSM portal unless they are a contact of the case's project"}
 		}
@@ -1763,13 +1760,9 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 	}
 
-	// Closing a "case" needs WSO2's resolution classification: internal callers
-	// must send all three fields, external callers none (it is WSO2 staff
-	// vocabulary). The fields are required only when the state actually
-	// changes; a re-PATCH to the state the case is already in is not a close. If
-	// the current state or type could not be read, the fields stay required.
-	// Other case-like types are exempt. Runs before the write, so a refused
-	// request changes nothing.
+	// Closing a "case" needs WSO2's resolution fields from internal callers and
+	// none from external ones. Not needed when the state does not change. If the
+	// state or type could not be read, the fields stay required.
 	if req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
 		stateUnchanged := before != nil && before.State != nil && *before.State == *req.State
 		if before == nil || before.Type == nil || *before.Type == "case" {
