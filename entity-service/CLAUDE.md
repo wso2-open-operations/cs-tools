@@ -1280,7 +1280,8 @@ acknowledged and ignored). Code: `internal/service/salesforce_opportunity_ingest
   `opportunity_id` the list does not mention. Written: `name`, `product_name`,
   `quantity`, `service_start_date`, `service_end_date`, `product_code`,
   `product_description`, `product_family`, `product_unit`, `eng_product_code`,
-  `product_sf_id`, `classification`, `environment`, `total_price`. **Never written:**
+  `product_sf_id`, `classification`, `environment`, `total_price` (USD: Sales Entity
+  converts it with `convertCurrency`). **Never written:**
   `development_support_hours`, `engagement_code`. With duplicate `sf_opportunity` rows
   for one `sf_id`, the row "One row per sf_id" picks owns the line items. Standalone `OpportunityLineItem`
   events are handled too (see "Standalone OpportunityLineItem" below).

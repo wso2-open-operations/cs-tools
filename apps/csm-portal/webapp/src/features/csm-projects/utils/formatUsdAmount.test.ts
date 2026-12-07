@@ -15,28 +15,24 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { formatOnboardingPackagePrice } from "@features/csm-projects/utils/onboardingPackagePrice";
+import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
 
-describe("formatOnboardingPackagePrice", () => {
+describe("formatUsdAmount", () => {
   it.each([undefined, null, Number.NaN, Number.POSITIVE_INFINITY])("shows a dash for %s", (v) => {
-    expect(formatOnboardingPackagePrice(v)).toBe("—");
+    expect(formatUsdAmount(v)).toBe("—");
   });
 
   it("shows whole amounts without decimals and with thousands separators", () => {
-    expect(formatOnboardingPackagePrice(5000)).toBe("5,000");
-    expect(formatOnboardingPackagePrice(1250000)).toBe("1,250,000");
+    expect(formatUsdAmount(5000)).toBe("USD 5,000");
+    expect(formatUsdAmount(1250000)).toBe("USD 1,250,000");
   });
 
   it("shows other amounts with two decimals", () => {
-    expect(formatOnboardingPackagePrice(12500.5)).toBe("12,500.50");
-    expect(formatOnboardingPackagePrice(0.5)).toBe("0.50");
+    expect(formatUsdAmount(12500.5)).toBe("USD 12,500.50");
+    expect(formatUsdAmount(0.5)).toBe("USD 0.50");
   });
 
-  it("shows a real zero as 0, not as a dash", () => {
-    expect(formatOnboardingPackagePrice(0)).toBe("0");
-  });
-
-  it("adds no currency symbol, since the amount has no currency", () => {
-    expect(formatOnboardingPackagePrice(5000)).not.toMatch(/[$€£]|USD/);
+  it("shows a real zero as USD 0, not as a dash", () => {
+    expect(formatUsdAmount(0)).toBe("USD 0");
   });
 });
