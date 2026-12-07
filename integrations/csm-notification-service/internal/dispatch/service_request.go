@@ -38,8 +38,9 @@ const srCustomerCommentTag = "devops-sm"
 // Each SRE team has two spaces, listed under its team key (the payload's
 // sreTeamKey) in SRE_EVENTS_WEBHOOK: "sr" for the SR cards (created,
 // acknowledged; srAudience) and "comments" for the customer-comment alerts
-// (srCommentsAudience). An SR with no SRE team, or a team with no configured
-// space, is a no-op (logged at info) rather than an error -- no retry can
+// (srCommentsAudience). SRE_EVENTS_WEBHOOK is the only route: no SR alert
+// goes to a GOOGLE_CHAT_SPACES or team.chat_webhook_url space. An SR with no
+// SRE team, or a team with no configured space, is a no-op (logged at info) rather than an error -- no retry can
 // conjure a space, and an unconfigured team must not dead-letter every SR it
 // owns. There is no Incident Monitor fallback: ServiceNow's flow posted only
 // to the team's own space.
@@ -145,54 +146,43 @@ func (d *Dispatcher) handleSRCommentAdded(ctx context.Context, record eventbus.R
 	})
 }
 
-// srAudience resolves an SR card's Chat audience -- the SRE team's
-// SRE_EVENTS_WEBHOOK "sr" space, else (a team not onboarded there yet) its
-// team-name space -- or reports that there is nowhere to post, logging why
-// (ids only).
+// srAudience resolves an SR card's (created, acknowledged) Chat audience: the
+// SRE team's SRE_EVENTS_WEBHOOK "sr" space, and nothing else -- there is no
+// team-name (GOOGLE_CHAT_SPACES or team.chat_webhook_url) fallback.
 func (d *Dispatcher) srAudience(ctx context.Context, t events.Type, ref events.SRRef) (string, bool) {
-	if key := strings.TrimSpace(ref.SRETeamKey); key != "" {
-		if audience := notifications.SRSpaceAudience(key); d.googleChat.HasAudienceSpace(audience) {
-			return audience, true
-		}
-	}
-	team := strings.TrimSpace(ref.SRETeamName)
-	if team == "" {
-		slog.InfoContext(ctx, "dispatch: SR has no SRE team, no chat alert",
-			"type", string(t), "caseId", ref.CaseID, "number", ref.Number)
-		return "", false
-	}
-	if !d.googleChat.HasAudienceSpace(team) {
-		slog.InfoContext(ctx, "dispatch: SRE team has no configured chat space, no chat alert",
-			"type", string(t), "caseId", ref.CaseID, "number", ref.Number, "sreTeamId", ref.SRETeamID)
-		return "", false
-	}
-	return team, true
+	return d.sreEventsAudience(ctx, t, ref, "sr", notifications.SRSpaceAudience)
 }
 
 // srCommentsAudience resolves a customer-comment alert's Chat audience: the
-// SRE team's SRE_EVENTS_WEBHOOK "comments" space. Deliberately no fallback to
-// the SR space, so comments never mix back in with the SR cards; a team with
-// no comments space gets no comment alerts (logged at info, ids only).
-//
-// A named SRE team with no key -- its group has no team row, so it cannot be
-// listed in SRE_EVENTS_WEBHOOK -- is logged at warning instead: unlike a team
-// simply not onboarded, that needs fixing in the data.
+// SRE team's SRE_EVENTS_WEBHOOK "comments" space, and nothing else -- never
+// the SR space, so comments do not mix in with the SR cards.
 func (d *Dispatcher) srCommentsAudience(ctx context.Context, ref events.SRRef) (string, bool) {
+	return d.sreEventsAudience(ctx, events.TypeSRCommentAdded, ref, "comments", notifications.SRCommentsAudience)
+}
+
+// sreEventsAudience is the SRE team's SRE_EVENTS_WEBHOOK space of the given
+// kind ("sr" or "comments"), by the payload's sreTeamKey, or reports that
+// there is nowhere to post, logging why (ids and the team key only). A named
+// SRE team with no key -- its group has no team row, so it cannot be listed
+// in SRE_EVENTS_WEBHOOK -- is a warning: that needs fixing in the data.
+// Everything else is info: an SR with no SRE team, or a team not (yet) given
+// that space.
+func (d *Dispatcher) sreEventsAudience(ctx context.Context, t events.Type, ref events.SRRef, kind string, audienceFor func(string) string) (string, bool) {
 	key := strings.TrimSpace(ref.SRETeamKey)
 	if key == "" {
 		if strings.TrimSpace(ref.SRETeamName) != "" {
-			slog.WarnContext(ctx, "dispatch: SRE team has no team key (no team row for its group), customer comment chat alert skipped",
-				"caseId", ref.CaseID, "number", ref.Number, "sreTeamId", ref.SRETeamID)
+			slog.WarnContext(ctx, "dispatch: SRE team has no team key (no team row for its group), no chat alert",
+				"type", string(t), "caseId", ref.CaseID, "number", ref.Number, "sreTeamId", ref.SRETeamID)
 		} else {
-			slog.InfoContext(ctx, "dispatch: SR has no SRE team, no customer comment chat alert",
-				"caseId", ref.CaseID, "number", ref.Number)
+			slog.InfoContext(ctx, "dispatch: SR has no SRE team, no chat alert",
+				"type", string(t), "caseId", ref.CaseID, "number", ref.Number)
 		}
 		return "", false
 	}
-	audience := notifications.SRCommentsAudience(key)
+	audience := audienceFor(key)
 	if !d.googleChat.HasAudienceSpace(audience) {
-		slog.InfoContext(ctx, "dispatch: SRE team has no customer comments chat space, no chat alert",
-			"caseId", ref.CaseID, "number", ref.Number, "sreTeamKey", key)
+		slog.InfoContext(ctx, "dispatch: SRE team has no SRE_EVENTS_WEBHOOK space for this alert, no chat alert",
+			"type", string(t), "caseId", ref.CaseID, "number", ref.Number, "sreTeamKey", key, "space", kind)
 		return "", false
 	}
 	return audience, true
