@@ -63,7 +63,7 @@ paths:
         Every other entity is acknowledged with 204 and ignored. A replay whose
         Salesforce lastModifiedDate is not newer than the recorded DATABASE step
         is a 204 no-op, so the customer portal and the reconcile job can replay
-        envelopes freely. Registered only when DATA_SOURCE=postgres and REST
+        envelopes freely. Registered only when REST
         sales-entity-service config is present.
       operationId: handleSalesforceEvent
       requestBody:
@@ -116,7 +116,7 @@ paths:
         partner, missing partner accounts ingested first, rows of every other
         label untouched. The same refresh runs after Account events and after
         partner-contact membership events. Internal (M2M) callers only. Registered only when
-        CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED=true, DATA_SOURCE=postgres
+        CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED=true
         and REST sales-entity-service config is present; 404 otherwise.
       operationId: refreshSalesforceAccountPartners
       parameters:
@@ -172,7 +172,7 @@ paths:
         event for it would be skipped as a duplicate). Used to backfill columns added after
         an account was last written, such as the primary partner. Partner links are not
         refreshed (see refresh-partners). Internal (M2M) callers only. Registered only when
-        CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED=true, DATA_SOURCE=postgres and REST
+        CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED=true and REST
         sales-entity-service config is present; 404 otherwise.
       operationId: refreshSalesforceAccount
       parameters:
@@ -6809,7 +6809,6 @@ paths:
         rows: an exact product name first, then an exact abbreviation, then the
         longest product name followed by a space (so a versioned name such as
         "<product> 6.0.0" resolves to "<product>"). Matching is case-insensitive.
-        Registered only when DATA_SOURCE is postgres.
       operationId: getProductRepoMapping
       parameters:
         - name: name
@@ -15750,8 +15749,7 @@ paths:
         Only active INTERNAL users are listed -- the rule every approver pool
         applies, so a customer in a staff group, an inactive user or a user with
         no derivable type is neither provisioned as an approver nor shown -- and
-        a user with several membership rows is listed once. Not available under DATA_SOURCE=servicenow (the route is
-        not registered). Internal callers only: an external (customer) caller
+        a user with several membership rows is listed once. Internal callers only: an external (customer) caller
         gets 403, so a customer's contacts cannot be enumerated here.
       operationId: getGroup
       parameters:
@@ -29991,18 +29989,12 @@ components:
           format: uuid
           description: >
             The assignment group, as `POST /groups/search` lists it. Must be a row of
-            `group` (a 400 saying which group cannot be used otherwise); with
-            `DATA_SOURCE=postgres-servicenow-dual-write` that is also what ServiceNow
-            knows it by.
+            `group` (a 400 saying which group cannot be used otherwise).
         assignedEngineerId:
           type: string
           format: uuid
           description: >
-            The person the change is assigned to. With
-            `DATA_SOURCE=postgres-servicenow-dual-write` the person must have a ServiceNow
-            account: one whose id is not a ServiceNow id is looked up there by email and
-            that account is used, and a person with none is refused with a 400 naming the
-            field (the same holds for `requestedById`).
+            The person the change is assigned to.
         risk:
           type: string
           enum:

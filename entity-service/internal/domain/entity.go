@@ -263,11 +263,9 @@ type UserProjectAccess struct {
 // UserDetail is a single user's profile on the Postgres data source: the user row
 // plus role, group and (for customers) project-contact information.
 //
-// It is deliberately not SNUserDetail. That type always sends lockedOut, timeZone
-// and per-project notificationsEnabled, which this schema has no column for, and
-// the CSM page shows "Locked out: No" whenever lockedOut is present, so reusing it
-// would state something this data source cannot know. Those fields are omitted
-// here instead.
+// lockedOut, timeZone and per-project notificationsEnabled are omitted: this schema
+// has no column for them, and the CSM page shows "Locked out: No" whenever
+// lockedOut is present, which would state something this data source cannot know.
 type UserDetail struct {
 	ID       string   `json:"id"`
 	UserName string   `json:"userName"`
@@ -324,8 +322,7 @@ type GetUserMeResponse struct {
 	TimeZone  *string `json:"timeZone,omitempty"`
 	// Phone is the user's phone number as populated by the data sync; omitted when NULL.
 	Phone *string `json:"phone,omitempty"`
-	// UserType distinguishes staff from customer/partner contacts, matching SNUser's own
-	// field. Exposed for the same reason it is on SNUser -- a caller may need to tell them
+	// UserType distinguishes staff from customer/partner contacts -- a caller may need to tell them
 	// apart -- and also drives whether Groups below is populated.
 	UserType UserType `json:"userType,omitempty"`
 	Roles    []string `json:"roles"`
