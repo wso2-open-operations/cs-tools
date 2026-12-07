@@ -130,6 +130,12 @@ func (r *rotaGenerateRepository) SetSpecialRotation(ctx context.Context, rotaCod
 		return false, fmt.Errorf("begin special rotation: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// The lock an import and a Generate month of this rota hold, so the span
+	// never changes in the middle of one: an import checks it once it holds
+	// the lock and writes by it until it commits.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, RotaGeneratorOwner(rotaCode)); err != nil {
+		return false, fmt.Errorf("lock special rotation: %w", err)
+	}
 	if err := nameTheActor(ctx, tx, actorEmail); err != nil {
 		return false, err
 	}

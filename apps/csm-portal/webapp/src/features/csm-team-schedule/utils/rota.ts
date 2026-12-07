@@ -186,6 +186,52 @@ export function addDays(d: Date, n: number): Date {
   return out;
 }
 
+/** Is this window worked on this day at all? Its `day_scope` decides, with a
+ *  special rotation day counted as a weekend for the rota's zoned windows --
+ *  the server's `team_schedule_shift_works_on`, which `ApplyRange` follows. */
+export function windowWorkedOn(shift: ScheduleShift, iso: string, special = false): boolean {
+  const d = new Date(`${iso}T00:00:00`);
+  const weekend = d.getDay() === 0 || d.getDay() === 6 || (special && Boolean(shift.zoneCode));
+  if (shift.dayScope === "WEEKEND") return weekend;
+  if (shift.dayScope === "WEEKDAY") return !weekend;
+  return true;
+}
+
+/** One write of a Clear over a span: the days `from`..`to` get `code` ("" empties them). */
+export interface ClearRun {
+  code: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * What Clear writes over a span, a run of days at a time. A day the standing
+ * window is worked on goes back to it; any other day (a weekend, a special
+ * rotation day for a zoned window) is emptied. One code for the whole span
+ * cannot say this: the server skips a day the window is not worked on, so the
+ * turn there would stay, and "" over every day would take the standing window
+ * off the ordinary days too. Consecutive days with the same answer share one
+ * run; a span that needs only one answer is one run.
+ */
+export function clearRuns(
+  baseCode: string,
+  base: ScheduleShift | undefined,
+  from: string,
+  to: string,
+  specialDay: (iso: string) => boolean,
+): ClearRun[] {
+  if (!baseCode || !base) return [{ code: baseCode, from, to }];
+  const runs: ClearRun[] = [];
+  for (let d = new Date(`${from}T00:00:00`); toIsoDate(d) <= to; d = addDays(d, 1)) {
+    const iso = toIsoDate(d);
+    const code = windowWorkedOn(base, iso, specialDay(iso)) ? baseCode : "";
+    const last = runs[runs.length - 1];
+    if (last && last.code === code) last.to = iso;
+    else runs.push({ code, from: iso, to: iso });
+  }
+  return runs;
+}
+
 /** The Monday of the week containing `d`. Weeks run Monday to Sunday here,
  *  which is how the rota is planned and how the roster sheet reads. */
 export function mondayOf(d: Date): Date {

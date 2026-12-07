@@ -19,7 +19,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScheduleAssignment, ScheduleShift } from "../types";
 import { MOE_DAY, MOE_NIGHT, TZ1, TZ1_L1, TZ1_WE, TZ2, TZ2_WE, TZ3, REGULAR, shift as fixtureShift } from "../test/fixtures";
-import { specialOn } from "./rota";
+import { clearRuns, specialOn, windowWorkedOn } from "./rota";
 import { escalationGrid, familiesRun, kindsOfferedOn, monthPieces, moveKindFor, movesOfferedOn, narrowsToOneRota, readerFamily, rotationHostOf, rotasForReader, rosterRange, rotaZoneName, todayClockOptions, utcOffsetMinutes, zoneColumnOf, zoneDisplayName, zoneLabelOn } from "./rota";
 import {
   dayLabel,
@@ -587,5 +587,45 @@ describe("rotationHostOf", () => {
 
   it("does not match a rotation that is not worked on that kind of day", () => {
     expect(rotationHostOf(aest, [{ ...morning, dayScope: "WEEKDAY" }], true)).toBeUndefined();
+  });
+});
+
+describe("clearRuns: what Clear writes over a span", () => {
+  // Zoned weekday window (SRE regular hours), and one with no zone (CRE's).
+  const SRE_REG = fixtureShift({ code: "SRE_TZ1_REGULAR", family: "SRE", zoneCode: "TZ1", isRotation: false, dayScope: "WEEKDAY" });
+  const CRE_REG = fixtureShift({ code: "CRE_REGULAR", isRotation: false, dayScope: "WEEKDAY" });
+  const tuesdaySpecial = (iso: string) => iso === "2026-09-22";
+
+  it("goes back to the standing window on its days and empties a special day, split into runs", () => {
+    // Monday to Thursday, Tuesday special.
+    expect(clearRuns(SRE_REG.code, SRE_REG, "2026-09-21", "2026-09-24", tuesdaySpecial)).toEqual([
+      { code: SRE_REG.code, from: "2026-09-21", to: "2026-09-21" },
+      { code: "", from: "2026-09-22", to: "2026-09-22" },
+      { code: SRE_REG.code, from: "2026-09-23", to: "2026-09-24" },
+    ]);
+  });
+
+  it("empties the weekend inside a span", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-25", "2026-09-28", () => false)).toEqual([
+      { code: CRE_REG.code, from: "2026-09-25", to: "2026-09-25" },
+      { code: "", from: "2026-09-26", to: "2026-09-27" },
+      { code: CRE_REG.code, from: "2026-09-28", to: "2026-09-28" },
+    ]);
+  });
+
+  it("keeps a window with no zone on a special day, where the server still applies it", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-21", "2026-09-23", tuesdaySpecial)).toEqual([
+      { code: CRE_REG.code, from: "2026-09-21", to: "2026-09-23" },
+    ]);
+  });
+
+  it("is one run when there is no standing window to go back to", () => {
+    expect(clearRuns("", undefined, "2026-09-21", "2026-09-27", tuesdaySpecial)).toEqual([{ code: "", from: "2026-09-21", to: "2026-09-27" }]);
+  });
+
+  it("counts a special day as a weekend for zoned windows only", () => {
+    expect(windowWorkedOn(SRE_REG, "2026-09-22", true)).toBe(false);
+    expect(windowWorkedOn(CRE_REG, "2026-09-22", true)).toBe(true);
+    expect(windowWorkedOn({ ...SRE_REG, dayScope: "WEEKEND" }, "2026-09-22", true)).toBe(true);
   });
 });

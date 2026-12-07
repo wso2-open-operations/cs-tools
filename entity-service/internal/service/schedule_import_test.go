@@ -608,3 +608,21 @@ func TestImportRota_SpecialRotationDaysCountAsWeekend(t *testing.T) {
 		t.Fatalf("weekday turns on special days are not worked, so they overlap nothing: got %q", msg)
 	}
 }
+
+// The repository rechecks the span under the rota's lock, so the plan hands
+// it the span the overlap check read.
+func TestImportRota_CarriesTheSpecialRotationItWasCheckedAgainst(t *testing.T) {
+	repo := &fakeScheduleRepo{}
+	svc := newImportService(repo)
+	start := "2026-11-02"
+	repo.catalogue.Rotas[0].SpecialStartsOn = &start
+	if _, err := svc.ImportRota(leadCtx("lead@example.com"), "SRE_SAAS", importFile(), false); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if repo.gotImport == nil {
+		t.Fatal("nothing reached the repository")
+	}
+	if got := repo.gotImport.SpecialStartsOn; got == nil || *got != start || repo.gotImport.SpecialEndsOn != nil {
+		t.Fatalf("span handed on: %v / %v, want %s / nil", got, repo.gotImport.SpecialEndsOn, start)
+	}
+}

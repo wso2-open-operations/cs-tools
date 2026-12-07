@@ -27,6 +27,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -346,5 +347,47 @@ func TestRotaGenerateIntegration_LieuInsideTheNightCoverSplitsTheMove(t *testing
 	}
 	if got, want := moves(), "2026-11-02..2026-11-27"; got != want {
 		t.Fatalf("after the lieu went, the move is %q, want %q", got, want)
+	}
+}
+
+// Switching the special rotation waits for the lock a running import or
+// Generate month of the rota holds, so the span never changes mid-write.
+func TestRotaGenerateIntegration_SetSpecialRotationWaitsForTheRotaLock(t *testing.T) {
+	repo, pool := newRotaGenerateIntegrationRepo(t)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		mustExec(t, pool, `UPDATE team_schedule_rota SET special_starts_on = NULL, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
+	})
+
+	holder, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, RotaGeneratorOwner("SRE_SAAS")); err != nil {
+		t.Fatalf("hold the rota lock: %v", err)
+	}
+
+	done := make(chan error, 1)
+	start := "2026-11-02"
+	go func() {
+		_, err := repo.SetSpecialRotation(ctx, "SRE_SAAS", &start, nil, "lead@example.test")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("SetSpecialRotation did not wait for the rota lock (err %v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("SetSpecialRotation after the lock was released: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetSpecialRotation still waiting after the lock was released")
 	}
 }

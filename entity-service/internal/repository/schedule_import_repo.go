@@ -43,6 +43,12 @@ type RotaImportWrite struct {
 	DryRun      bool
 	Assignments []domain.ApplyScheduleRangeRequest
 	Absences    []domain.ApplyScheduleAbsenceRequest
+	// SpecialStartsOn / SpecialEndsOn are the rota's special rotation as the
+	// file was checked against it (nil when off). The import refuses to write
+	// if the stored span differs once it holds the rota's lock: the overlap
+	// check counted special days as weekends, and the writes must too.
+	SpecialStartsOn *string
+	SpecialEndsOn   *string
 }
 
 // RotaImportResult is what each entry did, in the file's order.
@@ -75,6 +81,9 @@ func (r *scheduleRepository) ImportRota(ctx context.Context, w RotaImportWrite, 
 		return out, fmt.Errorf("lock rota import: %w", err)
 	}
 	if err := nameTheActor(ctx, tx, actorEmail); err != nil {
+		return out, err
+	}
+	if err := sameSpecialSpan(ctx, tx, w); err != nil {
 		return out, err
 	}
 
@@ -189,6 +198,35 @@ func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplySch
 		}
 	}
 	return cut, flush(to)
+}
+
+// sameSpecialSpan refuses an import whose rota's special rotation changed
+// after the file was checked. It runs under the rota's lock, which
+// SetSpecialRotation takes too, so the span cannot change again before the
+// import commits.
+func sameSpecialSpan(ctx context.Context, tx pgx.Tx, w RotaImportWrite) error {
+	var starts, ends *string
+	err := tx.QueryRow(ctx, `
+		SELECT special_starts_on::text, special_ends_on::text
+		  FROM team_schedule_rota WHERE upper(code) = upper($1)`, w.RotaCode).Scan(&starts, &ends)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the special rotation: %w", err)
+	}
+	if optionalDate(starts) != optionalDate(w.SpecialStartsOn) || optionalDate(ends) != optionalDate(w.SpecialEndsOn) {
+		return &apierror.ConflictError{Msg: fmt.Sprintf(
+			"the %s special rotation changed while the file was being checked; import it again", w.RotaCode)}
+	}
+	return nil
+}
+
+func optionalDate(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // windowDays is a window's day scope and its rota's special rotation days.
