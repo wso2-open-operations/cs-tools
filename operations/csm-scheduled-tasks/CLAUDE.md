@@ -769,9 +769,15 @@ both places.
     entity-service that predates the field would otherwise put every exempted project back into the run.
     **Deploy order: entity-service with the field (and its migration) before this task runs**, else every
     project is skipped as unknown: safe, and visible in the count and the WARN;
-  - its `subscriptionType` is `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support` or
-    `internal` (`skipIneligible`, `Result.ProjectsFiltered`; decided from the project read, before the
-    Salesforce read);
+  - its `subscriptionType` is in the excluded list (`skipIneligible`, `Result.ProjectsFiltered`; decided
+    from the project read, before the Salesforce read). The list is `ACP_EXCLUDED_PROJECT_TYPES`, a
+    comma-separated list of entity-service `SubscriptionType` values (trimmed, lowercased, blanks and
+    duplicates dropped). **Unset** (variable absent) is the default `evaluation_subscription`,
+    `cloud_support`, `cloud_evaluation_support`, `internal`. **Set but empty** (or only spaces and commas)
+    excludes no type. An entry that is not a known `SubscriptionType` value refuses to start, naming it
+    (`sweep.ParseExcludedProjectTypes`; the known list is a copy of the enum, since this is a separate Go
+    module). A `ACP_TEST_PROJECT_ID` run uses the same list. The active list is on the "starting" line
+    and on the skip-counts line (`excludedProjectTypes`);
   - its account's status is not `Customer`, trimmed and case-insensitive (`Result.ProjectsFilteredStatus`).
     The status is the sales-entity `/customer-search` row's `status` (`salesentity.Customer.Status`; the
     live `isRealTime` query ACP uses selects the account status field), which is what CSM's account life
@@ -1319,6 +1325,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_REPAIR` / `ACP_REPAIR_MAX_EVENTS` | No (defaults `on` / `200`) | Repair of CSM's copy by synthetic Salesforce events during a live pass; `off` or `0` posts nothing; malformed refuses to start — see "ACP closure" above |
 | `ACP_DAILY_LIMIT` | No (default `0` = no cap) | Most projects one `acp_closure` run acts on, most overdue first; malformed or negative refuses to start — see "ACP closure" above |
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |
+| `ACP_EXCLUDED_PROJECT_TYPES` | No (unset = `evaluation_subscription,cloud_support,cloud_evaluation_support,internal`) | Project (subscription) types a run skips; set but empty excludes none; an unknown value refuses to start — see "Selection filter" above |
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |
 | `ACP_REOPEN_CHECK_ENABLED` | No (default `false`) | Registers `acp_reopen_check`, entity-service's daily ACP reopen check — see "ACP reopen check" above |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |

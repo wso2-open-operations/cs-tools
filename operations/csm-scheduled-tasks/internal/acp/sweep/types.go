@@ -59,7 +59,7 @@ type project struct {
 	// here, and the notice then falls back to plain (unlinked) text.
 	SfID *string `json:"sfId"`
 	// SubscriptionType is the project's type, a lowercase snake_case value
-	// (entity-service's SubscriptionType enum); see ineligibleSubscriptionTypes.
+	// (entity-service's SubscriptionType enum); see DefaultExcludedProjectTypes.
 	// Nil when the response has none.
 	SubscriptionType *string `json:"subscriptionType"`
 	// SuspensionProcessOverridden is the CSM project record's "suspension
@@ -334,7 +334,7 @@ type Result struct {
 	// recorded, or a suspension attempted (what ACP_DAILY_LIMIT caps).
 	ProjectsActed int
 	// ProjectsFiltered counts projects read but not decided because the
-	// selection filter excludes them (see ineligibleSubscriptionTypes). They
+	// selection filter excludes them (see DefaultExcludedProjectTypes). They
 	// are included in ProjectsEvaluated, which counts every project read.
 	ProjectsFiltered int
 	// ProjectsFilteredOverridden counts projects whose suspension process is

@@ -88,6 +88,10 @@ type Config struct {
 	// ExcludedProjectIDs are CSM project ids the run skips.
 	// ACP_EXCLUDED_PROJECT_IDS.
 	ExcludedProjectIDs map[string]bool
+	// ExcludedProjectTypes are the project types the run skips.
+	// ACP_EXCLUDED_PROJECT_TYPES. nil is the default list
+	// (sweep.DefaultExcludedProjectTypes); an empty map excludes no type.
+	ExcludedProjectTypes map[string]bool
 	// RunOnWeekends runs on a Saturday or Sunday too. Set for a
 	// TRYOUT_TASK=acp_closure only, which emails nobody but its debug list:
 	// someone trying it out on a weekend must not read an empty run as "no
@@ -163,6 +167,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"emailEnabled", cfg.EmailEnabled,
 			"testProjectID", cfg.TestProjectID,
 			"excludedProjectIDs", sortedKeys(cfg.ExcludedProjectIDs),
+			"excludedProjectTypes", excludedTypesForLog(cfg.ExcludedProjectTypes),
 			"dailyLimit", cfg.DailyLimit,
 			"screening", cfg.Screening,
 			"repair", cfg.Repair && cfg.RepairMaxEvents > 0 && !cfg.NoSalesEntityReads,
@@ -228,7 +233,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 		}
 		ctx = entity.WithCorrelationID(ctx, runID)
 		result, err := sweep.RunWith(ctx, clients.CSM, details, updater, ntf, now, cfg.TestProjectID, cfg.ExcludedProjectIDs,
-			sweep.Options{Limit: cfg.DailyLimit, Screening: screening, Repair: repair})
+			sweep.Options{Limit: cfg.DailyLimit, ExcludedTypes: cfg.ExcludedProjectTypes, Screening: screening, Repair: repair})
 
 		slog.InfoContext(ctx, "acp: finished",
 			"runID", runID,
@@ -317,6 +322,15 @@ func ParseProjectIDs(v string) map[string]bool {
 		}
 	}
 	return ids
+}
+
+// excludedTypesForLog is the sorted excluded project types, the default list
+// for nil.
+func excludedTypesForLog(m map[string]bool) []string {
+	if m == nil {
+		m = sweep.DefaultExcludedProjectTypes()
+	}
+	return sortedKeys(m)
 }
 
 // sortedKeys returns m's keys in sorted order, so the same configuration
