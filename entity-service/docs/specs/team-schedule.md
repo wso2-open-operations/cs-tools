@@ -807,12 +807,12 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   mark it removed, restored / created / converted put it back) and the
   **Status** field's option name in `sme_git_issue_board_value` (the field
   named "Status", ignoring case and leading or trailing spaces, so `Sta tus`
-  is another field; another field's edit stores no new value, only that
-  field's name, so a Status field renamed away stops counting at its next
-  edit; it still updates, in `updated_at` order, a value the item already has
-  for that field, stored or held, so a value changed while the field had
-  another name is not read as the old "In Progress" once the field is named
-  Status again; an
+  is another field; another field's edit records that field's name, so a
+  Status field renamed away stops counting at its next edit, and its value in
+  `updated_at` order: for a recorded issue it is stored like a Status edit, so
+  an older "In Progress" delivered after it cannot come back once the field is
+  named Status again; for an issue not recorded yet it only updates a value
+  already held, so the organization's other boards hold nothing new; an
   edit with no field name is logged at WARN, ids only). A field's name is kept
   per field in `sme_git_issue_board_field` (0324), ordered by `updated_at`: an
   older delivery never renames it back, a Status edit older than a rename never

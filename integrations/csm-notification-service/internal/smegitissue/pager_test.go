@@ -49,6 +49,8 @@ type fakeEntity struct {
 	holdersErr error
 	// rotaReads records each roster read's team and instant.
 	rotaReads []string
+	// noNumber are the emails DialNumbers has no number for.
+	noNumber map[string]bool
 }
 
 func (f *fakeEntity) SMEGitIssueAlerts(context.Context) ([]byte, error) { return []byte(f.saved), nil }
@@ -86,7 +88,9 @@ func (f *fakeEntity) DialNumbers(_ context.Context, emails []string) (map[string
 	f.dialed = append(f.dialed, emails)
 	out := map[string]paging.DialNumber{}
 	for _, e := range emails {
-		out[e] = paging.DialNumber{Number: "+15550000001"}
+		if !f.noNumber[e] {
+			out[e] = paging.DialNumber{Number: "+15550000001"}
+		}
 	}
 	return out, nil
 }

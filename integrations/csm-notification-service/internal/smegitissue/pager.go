@@ -758,8 +758,8 @@ func (p *Pager) step(ctx context.Context, id string) {
 func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	round := l.Round + 1
 	label, who, skip, planned := p.roundTargets(ctx, l)
-	line, skip := p.ringRound(ctx, l, round, label, who, skip, planned)
-	p.postRound(ctx, l, round, label, who, skip)
+	line, skip, reached := p.ringRound(ctx, l, round, label, who, skip, planned)
+	p.postRound(ctx, l, round, label, reached, skip)
 	return line
 }
 
@@ -776,9 +776,10 @@ func (p *Pager) linkOf(caseID string) string {
 	return p.caseLink(caseID)
 }
 
-// postRound posts the round's card to the team's space. A card that cannot
-// be posted is logged and changes nothing: the calls are the alert.
-func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string, who []lead, skip string) {
+// postRound posts the round's card to the team's space, naming the people
+// reached (rung, or logged when nobody is rung). A card that cannot be posted
+// is logged and changes nothing: the calls are the alert.
+func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string, reached []lead, skip string) {
 	if !p.postsChat(l) {
 		return
 	}
@@ -786,7 +787,7 @@ func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string
 		Priority: issuePriority(l.Priority), Team: l.Team, CaseNumber: l.CaseNumber, CaseLink: p.linkOf(l.CaseID),
 		Round: round, Rounds: len(l.Times), Level: label, Skipped: skip}
 	if skip == "" {
-		for _, x := range who {
+		for _, x := range reached {
 			name := strings.TrimSpace(x.Name)
 			if name == "" {
 				name = "someone with no name"
@@ -799,25 +800,30 @@ func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string
 	}
 }
 
-// ringRound calls the round's people and returns its log line, and why it
-// called nobody when that turned out only now (the numbers could not be read).
-func (p *Pager) ringRound(ctx context.Context, l ladder, round int, label string, who []lead, skip string, planned bool) (string, string) {
+// ringRound calls the round's people and returns its log line, why it called
+// nobody when that turned out only now (the numbers could not be read, nobody
+// has one, every call failed), and the people reached: rung, or logged when
+// nobody is rung.
+func (p *Pager) ringRound(ctx context.Context, l ladder, round int, label string, who []lead, skip string, planned bool) (string, string, []lead) {
 	head := fmt.Sprintf("round %d (%s) at %s", round, label, p.now().UTC().Format("15:04 UTC"))
 	if l.TeamKey == "" {
 		head = fmt.Sprintf("round %d at %s", round, p.now().UTC().Format("15:04 UTC"))
 	}
-	if skip != "" {
-		// Logged, not only kept in the schedule: the schedule is deleted when
-		// the calls end, so for an issue with no case this line is the only
-		// record that a P0 round called nobody, and why.
+	// Logged, not only kept in the schedule: the schedule is deleted when the
+	// calls end, so for an issue with no case this line is the only record
+	// that a P0 round called nobody, and why.
+	nobody := func(reason string) {
 		attrs := []any{"ladder", l.ID, "case", l.CaseID, "repository", l.Repository, "issue", l.IssueNumber,
-			"round", round, "rounds", len(l.Times), "lastRound", round >= len(l.Times), "reason", skip}
+			"round", round, "rounds", len(l.Times), "lastRound", round >= len(l.Times), "reason", reason}
 		if planned {
 			slog.InfoContext(ctx, "sme git issue: round skipped", attrs...)
 		} else {
 			slog.WarnContext(ctx, "sme git issue: nobody called this round", attrs...)
 		}
-		return head + ": " + skip, skip
+	}
+	if skip != "" {
+		nobody(skip)
+		return head + ": " + skip, skip, nil
 	}
 	emails := make([]string, 0, len(who))
 	for _, x := range who {
@@ -826,7 +832,7 @@ func (p *Pager) ringRound(ctx context.Context, l ladder, round int, label string
 	numbers, err := p.entity.DialNumbers(ctx, emails)
 	if err != nil {
 		slog.WarnContext(ctx, "sme git issue: number lookup failed; nobody called this round", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
-		return fmt.Sprintf("round %d: numbers could not be read; nobody called", round), "the phone numbers could not be read; nobody called"
+		return fmt.Sprintf("round %d: numbers could not be read; nobody called", round), "the phone numbers could not be read; nobody called", nil
 	}
 	from := "from case " + l.CaseNumber
 	if l.CaseNumber == "" {
@@ -834,7 +840,8 @@ func (p *Pager) ringRound(ctx context.Context, l ladder, round int, label string
 	}
 	msg := fmt.Sprintf("%s Support Alert. A %s GitHub issue was opened for the %s team %s. Please assign the issue to yourself and set it to In Progress to stop these calls.",
 		notifications.CompanyName(), spokenPriority(l.Priority), l.Team, from)
-	called, missing, failed := 0, 0, 0
+	var reached []lead
+	missing, failed := 0, 0
 	for _, x := range who {
 		n, ok := numbers[x.Email]
 		switch {
@@ -842,22 +849,38 @@ func (p *Pager) ringRound(ctx context.Context, l ladder, round int, label string
 			missing++
 		case l.Channel == "log" || !p.sending || p.caller == nil:
 			// log channel, or sending switched off: nobody is rung.
-			called++
+			reached = append(reached, x)
 		default:
 			if _, err := p.caller.MakeCall(ctx, n.Number, msg); err != nil {
 				failed++
 				slog.WarnContext(ctx, "sme git issue: call failed", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
 			} else {
-				called++
+				reached = append(reached, x)
 			}
 		}
 	}
+	called := len(reached)
 	verb := "called"
 	if l.Channel == "log" || !p.sending {
 		verb = "logged (no call placed)"
 	}
 	slog.InfoContext(ctx, "sme git issue: round placed", "ladder", l.ID, "round", round, "called", called, "noNumber", missing, "failed", failed, "channel", l.Channel)
-	return fmt.Sprintf("%s: %d %s, %d with no number, %d failed", head, called, verb, missing, failed), ""
+	line := fmt.Sprintf("%s: %d %s, %d with no number, %d failed", head, called, verb, missing, failed)
+	if called > 0 || len(who) == 0 {
+		return line, "", reached
+	}
+	var why string
+	switch {
+	case failed == 0:
+		why = "no phone number for anyone at this level; nobody called"
+	case missing == 0:
+		why = "every call failed; nobody called"
+	default:
+		why = fmt.Sprintf("%d with no phone number and %d calls failed; nobody called", missing, failed)
+	}
+	planned = false // people were meant to be called
+	nobody(why)
+	return line, why, nil
 }
 
 // roundTargets is who the round after l.Round calls, and how the log names

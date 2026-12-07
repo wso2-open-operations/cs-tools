@@ -175,5 +175,8 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] An event skipped because it no longer matches a rule (a field renamed away from Status) still updates,
       in order, a value already stored or held for that rule: a value changed while the field had another name
       stayed "In Progress" and stopped the SME calls once another item's edit named the field Status again.
+- [ ] Two write paths that lock the same rows (an advisory lock, then a row) take them in the same order: a
+      rename wrote the board field's name before the issue lock, a Status edit took them the other way round,
+      and the two could deadlock, failing the Status delivery.
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.

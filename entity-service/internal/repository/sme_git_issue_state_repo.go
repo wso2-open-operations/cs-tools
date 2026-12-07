@@ -358,19 +358,19 @@ func recordFieldName(ctx context.Context, tx pgx.Tx, f *SMEGitIssueBoardFieldCha
 	return err
 }
 
-// recordRenameOnly records an edit to a field not named Status. It records the
-// field's name, and when the item already has a value for that field (stored,
-// or held for an issue or draft not recorded yet) it orders the new value in
-// as applyBoard does, so a value set while the field had another name is not
-// read as the old "In Progress" once the field is named Status again (by
-// another item's edit). A field the item never had a value for writes no
-// value row. Locked like the other board writes, so a held change and the
-// issue's arrival never cross.
+// recordRenameOnly records an edit to a field not named Status: the field's
+// name, and the new value ordered in as applyBoard does, so a value set while
+// the field had another name is not read as the old "In Progress" once the
+// field is named Status again (by another item's edit). For a recorded issue
+// the value is written as applyBoard writes it, so an older Status edit
+// delivered after it cannot put "In Progress" back. For an issue or draft not
+// recorded yet, only a value the item already has (held) is updated, so the
+// organization's other boards hold nothing new. The locks come first, in
+// RecordBoard's order (draft key, then issue), before the field-name row:
+// taken the other way round, a Status edit and a rename on one field and
+// issue could each wait for the other.
 func recordRenameOnly(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservation) error {
 	f := b.Field
-	if err := recordFieldName(ctx, tx, f, b.UpdatedAt); err != nil {
-		return err
-	}
 	key := b.IssueNodeID
 	if b.Draft {
 		key = smeGitIssueDraftKey(b.ItemNodeID)
@@ -385,13 +385,25 @@ func recordRenameOnly(ctx context.Context, tx pgx.Tx, b SMEGitIssueBoardObservat
 			key = issue
 		}
 	}
-	if key == "" {
-		return nil
-	}
-	if key != smeGitIssueDraftKey(b.ItemNodeID) {
+	if key != "" && key != smeGitIssueDraftKey(b.ItemNodeID) {
 		if err := lockIssueNode(ctx, tx, key); err != nil {
 			return err
 		}
+		var known bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM sme_git_issue_state WHERE node_id = $1)`, key).Scan(&known); err != nil {
+			return err
+		}
+		if known {
+			b.IssueNodeID, b.Draft = key, false
+			return applyBoard(ctx, tx, b) // records the field's name too
+		}
+	}
+	if err := recordFieldName(ctx, tx, f, b.UpdatedAt); err != nil {
+		return err
+	}
+	if key == "" {
+		return nil
 	}
 	at := orderedAt(b.UpdatedAt)
 	if _, err := tx.Exec(ctx, `

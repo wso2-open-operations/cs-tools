@@ -163,15 +163,14 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 		}
 	})
 
-	t.Run("an edit to a field never stored as Status writes nothing", func(t *testing.T) {
+	t.Run("an In Progress on a field not named Status never takes the issue", func(t *testing.T) {
 		assigned(7)
 		other := field(7, "Priority", "In Progress", t0)
 		other.Field.FieldNodeID = "PVTSSF_tie_priority"
 		other.Field.RenameOnly = true
 		board(other)
-		var n int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM sme_git_issue_board_value WHERE item_node_id = $1`, item(7)).Scan(&n); err != nil || n != 0 {
-			t.Fatalf("values stored %d, %v", n, err)
+		if taken(7) {
+			t.Fatal("an In Progress on a Priority field took the issue")
 		}
 	})
 
@@ -306,6 +305,18 @@ func TestSMEGitIssueStateTies(t *testing.T) {
 		board(shared(19, f, "Status", "Todo", t0.Add(2*time.Second)))
 		if taken(18) {
 			t.Fatal("the value from before the rename came back when the field was Status again")
+		}
+	})
+
+	t.Run("a newer value under another name, delivered first, is not undone by an older Status edit", func(t *testing.T) {
+		const f = "PVTSSF_tie_shared22"
+		assigned(22)
+		assigned(23)
+		board(shared(22, f, "Stage", "Todo", t0.Add(2*time.Second)))       // newer, nothing stored yet
+		board(shared(22, f, "Status", "In Progress", t0.Add(time.Second))) // older, delayed
+		board(shared(23, f, "Status", "Todo", t0.Add(3*time.Second)))      // the field is Status again
+		if taken(22) {
+			t.Fatal("an older In Progress outlived a newer value delivered before it")
 		}
 	})
 

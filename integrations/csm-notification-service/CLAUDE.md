@@ -223,7 +223,8 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   and asks the SME to assign the issue and set it to In Progress.
 - **Calls**: each round calls everyone resolved for it (their CSM number from `DialNumbers`); `channel: log`
   or `CALL_SENDING_ENABLED=false` calls nobody and records "logged". `both` places the calls and posts a
-  Chat card per round (who is called, or why nobody is, and how to stop the calls) and one when the calls
+  Chat card per round (who was reached, never someone with no number or whose call failed, or why
+  nobody was, and how to stop the calls) and one when the calls
   end, to the SME team's own space (the team's name as the audience: `team.chat_webhook_url`), all in one
   thread per issue (`WithChat`, `notifications/googlechat_sme.go`; names only, no email or number). A card
   that fails is logged (WARN `Chat card not posted`) and never stops or repeats a call; a team with no space
@@ -253,8 +254,9 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
   by `errAttrs` (an upstream's status, else the error's kind), never its text: the number lookup's
   transport error carries the leads' emails in its URL, and Twilio's or entity-service's answer can name
   a number or echo a body. **A round that calls nobody is always logged**: WARN `nobody called this
-  round` (with `reason` and `lastRound`) when there was nobody to call, INFO `round skipped` for an empty
-  L1/L2 while someone else is rostered. The round's text otherwise lives only in the schedule, which is
+  round` (with `reason` and `lastRound`) when there was nobody to call, nobody it meant to call had a
+  number, or every call failed, INFO `round skipped` for an empty L1/L2 while
+  someone else is rostered. The round's text otherwise lives only in the schedule, which is
   deleted at the end, so for an issue with no case the log is the only record
   (`pager_skip_log_test.go`).
 - **Deploy order**: `case.github_issue_opened` is decoded strictly; deploy this service before the

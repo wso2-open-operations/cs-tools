@@ -117,6 +117,93 @@ func TestChatScenario_ASkippedRoundSaysWhy(t *testing.T) {
 	}
 }
 
+type failingCaller struct{ calls int }
+
+func (c *failingCaller) MakeCall(context.Context, string, string) (notifications.Call, error) {
+	c.calls++
+	return notifications.Call{}, errors.New("twilio down")
+}
+
+// Scenario: the card names only the people actually called, never one with
+// no phone number.
+func TestChatScenario_TheCardNamesOnlyThoseCalled(t *testing.T) {
+	p, ent, call, clk := setup(t, nil)
+	chat := &fakeChat{}
+	p.WithChat(chat, caseLinkFor)
+	ent.saved = withChannel(savedJSON, "both")
+	ent.roster("L1=l1@example.com,l1b@example.com")
+	ent.noNumber = map[string]bool{"l1b@example.com": true}
+	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 11*time.Minute)
+	if call.calls != 1 || len(chat.rounds) != 1 {
+		t.Fatalf("calls %d, cards %d; want 1 and 1", call.calls, len(chat.rounds))
+	}
+	if r := chat.rounds[0]; strings.Join(r.Called, ",") != "l1" || r.Skipped != "" {
+		t.Fatalf("round 1 card = %+v, want only l1 called", r)
+	}
+}
+
+// Scenario: a level whose people all have no phone number calls nobody: the
+// card says why, and a WARN with the reason is logged.
+func TestChatScenario_NobodyWithANumberSaysWhyAndWarns(t *testing.T) {
+	logs := captureLog(t)
+	p, ent, call, clk := setup(t, nil)
+	chat := &fakeChat{}
+	p.WithChat(chat, caseLinkFor)
+	ent.saved = withChannel(savedJSON, "both")
+	ent.roster("L1=l1@example.com", "L2=l2@example.com")
+	ent.noNumber = map[string]bool{"l1@example.com": true}
+	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 11*time.Minute)
+	if call.calls != 0 || len(chat.rounds) != 1 {
+		t.Fatalf("calls %d, cards %d; want 0 and 1", call.calls, len(chat.rounds))
+	}
+	if r := chat.rounds[0]; len(r.Called) != 0 || !strings.Contains(r.Skipped, "no phone number") {
+		t.Fatalf("round 1 card = %+v, want nobody called for want of a number", r)
+	}
+	got := logs.lines(nobodyCalledMsg)
+	if len(got) != 1 {
+		t.Fatalf("%d %q lines, want 1", len(got), nobodyCalledMsg)
+	}
+	for _, want := range []string{"level=WARN", "round=1", "lastRound=false", "no phone number"} {
+		if !strings.Contains(got[0], want) {
+			t.Fatalf("log line %q lacks %q", got[0], want)
+		}
+	}
+	if strings.Contains(got[0], "@") {
+		t.Fatalf("log line carries an email: %q", got[0])
+	}
+}
+
+// Scenario: a level whose every call fails says so on the card and in a WARN.
+func TestChatScenario_EveryCallFailedSaysWhyAndWarns(t *testing.T) {
+	logs := captureLog(t)
+	p, ent, _, clk := setup(t, nil)
+	failing := &failingCaller{}
+	p.caller = failing
+	chat := &fakeChat{}
+	p.WithChat(chat, caseLinkFor)
+	ent.saved = withChannel(savedJSON, "both")
+	ent.roster("L1=l1@example.com")
+	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 11*time.Minute)
+	if failing.calls != 1 || len(chat.rounds) != 1 {
+		t.Fatalf("call attempts %d, cards %d; want 1 and 1", failing.calls, len(chat.rounds))
+	}
+	if r := chat.rounds[0]; len(r.Called) != 0 || !strings.Contains(r.Skipped, "failed") {
+		t.Fatalf("round 1 card = %+v, want nobody called because the call failed", r)
+	}
+	if got := logs.lines(nobodyCalledMsg); len(got) != 1 || !strings.Contains(got[0], "failed") {
+		t.Fatalf("%q lines = %q", nobodyCalledMsg, got)
+	}
+}
+
 // Scenario: "call" and "log" post no card.
 func TestChatScenario_CallAndLogPostNoCard(t *testing.T) {
 	for _, channel := range []string{"call", "log"} {
