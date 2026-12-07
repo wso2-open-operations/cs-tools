@@ -38,6 +38,7 @@ import { useGetAccount } from "@features/csm-accounts/api/useGetAccount";
 import { usePatchAccountTeams } from "@features/csm-accounts/api/usePatchAccountTeams";
 import EditAccountTeamsDialog from "@features/csm-accounts/components/EditAccountTeamsDialog";
 import { useGetUsersMe } from "@features/settings/api/useGetUsersMe";
+import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
 import {
   getDeactivationState,
   resolveAccountTier,
@@ -454,6 +455,9 @@ export default function CsmAccountDetailPage(): JSX.Element {
           )}
           <MetaCell label="Technical Owner">
             <Typography variant="body2">{a.technicalOwner?.name ?? "—"}</Typography>
+          </MetaCell>
+          <MetaCell label="Account ARR">
+            <Typography variant="body2">{formatUsdAmount(a.arrToday == null ? null : Number(a.arrToday))}</Typography>
           </MetaCell>
           <MetaCell label="CRE / SRE team">
             <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.5 }}>

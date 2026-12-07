@@ -80,6 +80,8 @@ export interface Account {
   updatedOn: string;
   /** Google Drive folder URL for the account's shared documents, when set. */
   driveLocation?: string | null;
+  /** Current ARR in USD as a decimal string. Null when not synced. */
+  arrToday?: string | null;
 }
 
 /**

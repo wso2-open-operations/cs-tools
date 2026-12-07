@@ -689,6 +689,18 @@ func (r *projectRepo) GetProjectByID(ctx context.Context, id string, scope Searc
 		v.HasSr = srAccessForProject(*projectTypeName, hasSr != nil && *hasSr, isPdpSubscription)
 	}
 	v.OnboardingOwner = onboardingOwnerRef(ownerID, ownerName, ownerEmail)
+	// What the customer paid for onboarding is commercial data: internal staff
+	// reading through an internal portal only. A customer, and WSO2 staff looking
+	// at the customer's view through the customer portal's backend, never get it.
+	// A failed read leaves it empty instead of failing the whole project, since
+	// every other field on this view is still correct.
+	if scope.Unrestricted && !scope.ViaCustomerPortal {
+		price, priceErr := readOnboardingPackagePrice(ctx, r.db, id)
+		if priceErr != nil {
+			slog.WarnContext(ctx, "get project by id: onboarding package price unavailable", "projectId", id, "error", priceErr)
+		}
+		v.OnboardingPackagePrice = price
+	}
 	// The backing data source stores a sign-inverted consumed balance for some
 	// projects; normalise at read, leaving the stored value untouched.
 	v.ConsumedQueryHours = absHours(v.ConsumedQueryHours)

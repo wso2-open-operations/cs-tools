@@ -151,6 +151,23 @@ describe("CsmAccountDetailPage", () => {
     patchError = null;
   });
 
+  it("shows the account ARR in USD, and a dash when it is not known", () => {
+    mockAccount({ data: { ...BASE_ACCOUNT, arrToday: "125000.5" } });
+    const { unmount } = renderPage(<CsmAccountDetailPage />);
+    expect(screen.getByText("Account ARR")).toBeInTheDocument();
+    expect(screen.getByText("USD 125,000.50")).toBeInTheDocument();
+    unmount();
+
+    mockAccount({ data: { ...BASE_ACCOUNT, arrToday: null } });
+    const second = renderPage(<CsmAccountDetailPage />);
+    expect(screen.getByText("Account ARR").parentElement).toHaveTextContent("—");
+    second.unmount();
+
+    mockAccount({ data: { ...BASE_ACCOUNT, arrToday: "0.00" } });
+    renderPage(<CsmAccountDetailPage />);
+    expect(screen.getByText("Account ARR").parentElement).toHaveTextContent("—");
+  });
+
   it("shows a placeholder and an edit trigger when neither CRE nor SRE team is set", () => {
     mockAccount({ data: BASE_ACCOUNT });
     renderPage(<CsmAccountDetailPage />);
