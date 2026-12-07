@@ -67,7 +67,15 @@ function Cell({ label, children }: { label: string; children: ReactNode }): JSX.
 }
 
 /** A collapsible card of label/value cells in a 4-column grid; collapsed, it shows `summary` on one line. */
-function OverviewCard({ summary, cells }: { summary: string; cells: Array<[string, ReactNode]> }): JSX.Element {
+function OverviewCard({
+  title,
+  summary,
+  cells,
+}: {
+  title: string;
+  summary: string;
+  cells: Array<[string, ReactNode]>;
+}): JSX.Element {
   const [collapsed, setCollapsed] = useState(false);
   return (
     <Card variant="outlined" sx={{ backgroundColor: "background.default" }}>
@@ -76,7 +84,7 @@ function OverviewCard({ summary, cells }: { summary: string; cells: Array<[strin
         type="button"
         onClick={() => setCollapsed((c) => !c)}
         aria-expanded={!collapsed}
-        aria-label={collapsed ? "Show alert mute rule details" : "Hide alert mute rule details"}
+        aria-label={`${collapsed ? "Show" : "Hide"} ${title.toLowerCase()}`}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -102,7 +110,7 @@ function OverviewCard({ summary, cells }: { summary: string; cells: Array<[strin
             color="text.secondary"
             sx={{ textTransform: "uppercase", letterSpacing: 0.4, fontWeight: 600 }}
           >
-            Overview
+            {title}
           </Typography>
         )}
         {collapsed ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
@@ -213,13 +221,17 @@ export default function AlertMuteRuleDetailPage(): JSX.Element {
         </Box>
       </Box>
 
+      {/* What the engineer matched on: the rule's conditions, one key/value pair each. */}
       <OverviewCard
-        summary={[
-          ...rule.conditions.map((c) => c.value),
-          `${formatDateTime(rule.startOn, rule.timeZone)} → ${formatDateTime(rule.endedOn ?? rule.endOn, rule.timeZone)}`,
-        ].join(" · ")}
+        title="Conditions"
+        summary={rule.conditions.map((c) => `${CONDITION_LABELS[c.field] ?? c.field}: ${c.value}`).join(" · ")}
+        cells={rule.conditions.map((c): [string, ReactNode] => [CONDITION_LABELS[c.field] ?? c.field, c.value])}
+      />
+
+      <OverviewCard
+        title="Overview"
+        summary={`${formatDateTime(rule.startOn, rule.timeZone)} → ${formatDateTime(rule.endedOn ?? rule.endOn, rule.timeZone)}`}
         cells={[
-          ...rule.conditions.map((c): [string, ReactNode] => [CONDITION_LABELS[c.field] ?? c.field, c.value]),
           ["Start", formatDateTime(rule.startOn, rule.timeZone)],
           ["End", formatDateTime(rule.endOn, rule.timeZone)],
           ["Length", formatDuration(length)],
