@@ -54,6 +54,8 @@ func TestCaseService_UpdateCase_CloseResolutionFields(t *testing.T) {
 			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code, Cause: &cause, CloseNotes: &blank}, "are required when state is closed or solution_proposed"},
 		{"internal closes a service request with none", autoclosureMachineAccess, "service_request", domain.CaseStateWorkInProgress,
 			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
+		{"internal re-PATCH of an already closed case with none", autoclosureMachineAccess, "case", domain.CaseStateClosed,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
 		{"external closes with none", customerReplyExternalAccess, "case", domain.CaseStateSolutionProposed,
 			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
 		{"external closes with a resolution code", customerReplyExternalAccess, "case", domain.CaseStateSolutionProposed,
