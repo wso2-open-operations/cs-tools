@@ -93,22 +93,28 @@ describe("parseRotaImportFile", () => {
 describe("rotaImportOffered", () => {
   const rotas = [
     { code: "SRE_SAAS", family: "SRE" },
-    { code: "SME_MOESIF", family: "SME" },
+    { code: "SME_ALPHA", family: "SME" },
+    { code: "CRE_GLOBAL", family: "CRE" },
   ];
   const teams = [
     { key: "apollo", rotaCode: "SRE_SAAS" },
-    { key: "moesif", rotaCode: "SME_MOESIF" },
-    { key: "castor", rotaCode: null },
+    { key: "sme-alpha", rotaCode: "SME_ALPHA" },
+    { key: "castor", rotaCode: "CRE_GLOBAL" },
   ];
 
   it("offers it on an SRE rota to a reader who may edit one of its teams", () => {
     expect(rotaImportOffered("SRE_SAAS", rotas, teams, ["Apollo"])).toBe(true);
   });
 
+  it("offers it on an SME rota to a reader who may edit its team", () => {
+    expect(rotaImportOffered("SME_ALPHA", rotas, teams, ["sme-alpha"])).toBe(true);
+  });
+
   it.each([
     ["no rota in scope", undefined, ["apollo"]],
     ["a reader who edits none of its teams", "SRE_SAAS", ["castor"]],
-    ["a rota of another family", "SME_MOESIF", ["moesif"]],
+    ["an SME rota whose team the reader does not edit", "SME_ALPHA", ["apollo"]],
+    ["a rota of a family that cannot be imported", "CRE_GLOBAL", ["castor"]],
     ["a rota the catalogue does not know", "SRE_PAAS", ["apollo"]],
   ])("does not offer it for %s", (_name, rota, editable) => {
     expect(rotaImportOffered(rota, rotas, teams, editable)).toBe(false);
@@ -317,6 +323,29 @@ describe("buildRotaImportTemplate", () => {
 
   it("parses as a file for its rota", () => {
     expect(parseRotaImportFile(JSON.stringify(template), "SRE_SAAS").error).toBeUndefined();
+  });
+
+  it("builds an SME rota's template from its own team and Day and Night windows", () => {
+    const sme = {
+      ...catalogue,
+      zones: [...catalogue.zones, { id: "m1", code: "ALP_D", label: "Alpha · Day", sortOrder: 91, rotaCode: "SME_ALPHA" }, { id: "m2", code: "ALP_N", label: "Alpha · Night", sortOrder: 92, rotaCode: "SME_ALPHA" }],
+      rotas: [...catalogue.rotas, { code: "SME_ALPHA", label: "Alpha", family: "SME", rotates: "WEEKLY", sortOrder: 9 }],
+      teams: [...catalogue.teams, { key: "sme-alpha", name: "Alpha", family: "SME", sortOrder: 9, rotaCode: "SME_ALPHA" }],
+      shifts: [
+        ...catalogue.shifts,
+        shift("SME_ALP_DAY", "ALP_D", { family: "SME", isEscalation: true, isRotation: true, dayScope: "ANY", sortOrder: 1 }),
+        shift("SME_ALP_NIGHT", "ALP_N", { family: "SME", isEscalation: true, isRotation: true, dayScope: "ANY", sortOrder: 2 }),
+      ],
+    } as unknown as ScheduleCatalogue;
+    const t = buildRotaImportTemplate("SME_ALPHA", sme, new Date(Date.UTC(2026, 9, 23))) as Template & { family: string };
+    expect(t.family).toBe("SME");
+    expect(t.assignments.every((a) => a.teamKey === "sme-alpha")).toBe(true);
+    expect(t.assignments.map((a) => `${a.shiftCode}:${a.tier}`)).toEqual([
+      "SME_ALP_DAY:L1", "SME_ALP_DAY:L2", "SME_ALP_DAY:L3", "SME_ALP_NIGHT:L1", "SME_ALP_NIGHT:L2", "SME_ALP_NIGHT:L3",
+    ]);
+    // Time away offered on SME only: none of SRE's own kinds.
+    expect(t.absences.map((a) => a.kindCode)).toEqual(["ANNUAL_LEAVE"]);
+    expect(parseRotaImportFile(JSON.stringify(t), "SME_ALPHA").error).toBeUndefined();
   });
 
   it("falls back to the fixed example without a catalogue", () => {
