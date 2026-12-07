@@ -464,6 +464,30 @@ func TestGenerateMonth_AHandSetTurnFillsTheDaySlotOnASpecialDay(t *testing.T) {
 	}
 }
 
+// Off a special rotation day a TZ1 turn stored on a Saturday covers only its
+// own hours: the weekend Day crew of that tier is still generated beside it.
+func TestGenerateMonth_AHandSetTZ1TurnOnAnOrdinaryWeekendFillsNoDaySlot(t *testing.T) {
+	const saturday = "2026-11-07"
+	l1 := "L1"
+	repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}, assignments: []domain.ScheduleAssignment{
+		{Engineer: domain.ScheduleEngineer{UserID: "apollo-05"}, TeamKey: "apollo", ShiftCode: saasShiftTZ1L1, Tier: &l1, RotaDate: saturday, Source: "MANUAL"},
+	}}
+	writer := &fakeRotaWriter{}
+	svc := newTestRotaService(repo, writer, saasTestNow)
+	if _, err := svc.GenerateMonth(leadCtx("apollo.lead@example.com"), generateReq("2026-11")); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, turn := range writer.got.Turns {
+		if turn.RotaDate == saturday && turn.TeamKey == "apollo" && turn.ShiftCode == saasShiftWeekend && turn.Tier == saasTierL1 {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("Apollo weekend Day L1 on %s: %d turns, want 1 (the TZ1 row is no special-day stand-in)", saturday, n)
+	}
+}
+
 // TZ3 is one crew for the whole rota: an Artemis engineer a lead put on TZ3
 // L1 by hand holds that night's L1 for Apollo too, so nobody is generated
 // onto it from either team.
