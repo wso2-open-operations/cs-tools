@@ -25063,6 +25063,13 @@ components:
             include-side counterpart of excludeClosureStates; a project with no
             recorded closure state matches none). Postgres only; a 400 on any
             other data source.
+        suspensionProcessOverridden:
+          type: boolean
+          description: >-
+            Only projects whose suspensionProcessOverridden flag equals this value
+            (true: the automatic Account Closure Process skips the project; false:
+            it does not). Omit to apply no filter. Postgres only; a 400 on any
+            other data source.
 
     ProjectAccountRef:
       type: object

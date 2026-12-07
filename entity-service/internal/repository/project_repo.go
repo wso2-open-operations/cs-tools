@@ -274,6 +274,14 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		argIdx++
 	}
 
+	// suspensionProcessOverridden: the column is NOT NULL, so true and false
+	// partition the projects; nil applies no filter.
+	if req.SuspensionProcessOverridden != nil {
+		where += fmt.Sprintf(" AND p.suspension_process_overridden = $%d::boolean", argIdx)
+		filterArgs = append(filterArgs, *req.SuspensionProcessOverridden)
+		argIdx++
+	}
+
 	// Onboarding date ranges: inclusive yyyy-MM-dd bounds (validated by the
 	// service); a project with no such date never matches a bound.
 	for _, f := range []struct{ col, from, to string }{

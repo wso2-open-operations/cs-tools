@@ -66,6 +66,9 @@ Colombo is UTC+5:30 with no daylight saving.
 | `query_hours_usage_notifications` | `15 * * * *` | Always | Per-project query hour threshold crossings (75, 90, 100 percent) |
 | `query_hours_weekly_report` | `0 4 * * 1` | Always | Weekly query hour consumption report |
 | `product_regression_report_apim`, `_iam`, `_integration` | `30 3 1 * *` each | Always (send only with a `to`) | Last month's regression cases, one report per business unit |
+| `eol_product_usage_report` | `30 4 * * 1` | Always (sends only with a `to`; first Monday of the month) | Customers still running a product version past its EOL date |
+| `deprecated_product_usage_report` | `30 4 * * 1` | Always (sends only with a `to`; first Monday of the month) | Customers running a product version whose support status is Deprecated |
+| `sla_breach_weekly_report`, `sla_breach_weekly_report_onboarding` | `30 4 * * 1` each | Always (send only with a `to`) | Last week's breached SLA clocks, one report per team |
 | `time_card_report` | `30 5 2 * *` | Always (does nothing without `TIME_CARD_REPORT_PROJECT_KEYS`) | Mail each configured project's contacts last month's approved effort |
 | `publish_scheduled_announcements` | `*/15 * * * *` | Always | Publish scheduled announcements that have come due |
 | `cloud_status_webhooks` | `*/5 * * * *` | `CLOUD_STATUS_ENABLED=true` | Post service-status transitions to the public status dashboards |
@@ -73,16 +76,21 @@ Colombo is UTC+5:30 with no daylight saving.
 | `audit_log_maintenance` | `0 1 * * 1` | `AUDIT_LOG_MAINTENANCE_ENABLED=true` | Trigger the audit log upkeep: coming partitions, health, missing triggers |
 | `usage_rollup_daily` | `30 0 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild recent daily usage rows |
 | `usage_rollup_monthly` | `30 1 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild last and current month usage rows |
+| `plg_moesif_sync` | `*/15 * * * *` | `PLG_MOESIF_SYNC_ENABLED=true` | Sync PLG signups from Moesif |
+| `plg_product_activation` | `0 3 * * 1` | `PLG_MOESIF_SYNC_ENABLED=true` and `PLG_MOESIF_SYNC_ACTIVATION_ENABLED=true` | Add a product to an organisation the first time its console is opened |
+| `plg_registration_validation` | `20 * * * *` | `PLG_REGISTRATION_VALIDATION_ENABLED=true` | Fill registration playbooks from Moesif activity |
 | `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Settings switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
 | `rota_weekend_notice` | `30 3 * * 1-4` | Same | Announce the coming weekend once it is fully marked |
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` | Same | Tell the rota admins, the evening before, about a weekday rotation not fully marked |
 | `rota_weekend_reminder` | `30 3 * * 5` | Same | Friday re-send of the weekend summary, with updates and cancellations |
 | `rota_manual_reminder` | `*/5 * * * *` | Same | Fulfil "Send now" and "Send a test to me" requests |
+| `holiday_availability_reminder` | `30 3 * * 1-5` | Same | Remind people about a coming public holiday they are marked to work |
 | `case_autoclosure` | `30 2 * * *` | `AUTOCLOSURE_ENABLED=true` | Remind and close cases idle in Awaiting Info or Solution Proposed |
 | `acp_reopen_check` | `30 3 * * *` | `ACP_REOPEN_CHECK_ENABLED=true` | Drive entity-service's daily ACP reopen check |
 | `acp_closure` | `0 4 * * 1-5` | `ACP_ENABLED=true` | Account Closure Process: notices and suspension |
+| `acp_excluded_projects_report` | `0 5 * * 1` | `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true` | Weekly list of projects excluded from automatic closure, to the ACP standing recipients |
 
-That is 26 registered names. Task names are API contracts: a rename orphans the
+That is 36 registered names, counting the conditional ones, counted from the registrations in `cmd/server/main.go`. Task names are API contracts: a rename orphans the
 task's ledger history and stops matching any schedule or recipient override.
 
 ### Who gets what
@@ -315,6 +323,18 @@ day (`MaxAttempts` 2).
 - **Does:** `POST /acp/reopen-check` page by page (5 projects a page, a 2-minute timeout per page) while the answer says more remain. entity-service reopens suspended projects whose renewal or payment an event missed, and finishes ones a person set back to Open. This task decides nothing and writes nothing itself; whether anything is written is entity-service's own dry-run setting.
 - **Fails when:** a project in a page failed (the error names at most 20 project ids), a page errors or makes no progress, or more than 2,000 pages are needed.
 - **Pairing:** turn it on together with entity-service's live reopen. With one side off, either a missed reopen is never retried or every run fails. entity-service needs both its reopen enabled and its reopen dry run off, or suspended projects are not reopened.
+
+### `acp_excluded_projects_report`
+
+- **Registered when:** `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true` (default off). Independent of `ACP_ENABLED`.
+- **Needs:** an entity-service build whose `POST /projects/search` accepts the `suspensionProcessOverridden` filter, deployed first. An older build ignores the unknown field and returns every project; the task drops any returned project whose `suspensionProcessOverridden` is not true, so the report can never list an unflagged project, but it would page through every project to get there and logs a warning.
+- **Triggers:** weekly, Monday 05:00 UTC (10:30 in Colombo), after that day's `acp_reopen_check` (03:30) and `acp_closure` (04:00) runs.
+- **Does:** pages `POST /projects/search` (limit 50, increasing offset until `hasMore` is false) for projects with the exclusion flag set (the portal's "Exclude this project from automatic closure"). The selection is the flag alone, with no closure-state condition: an open flagged project is never suspended and a reopened one is never suspended again, so every flagged project needs a review. It mails one table of three columns, Project key, Project name and Suspended reason, under the line "The following projects are in the exclusion list for automatic closure (some were suspended). Please review and turn off the exclusion when it is ready." Key and name both link to `<portal base>/customers/projects/<project id>`; with no portal base they are plain text. Rows are sorted by key.
+- **Suspended reason** is derived at send time, not stored: no flagged project has a reason field. It is the last suspension recorded in the project's closure process record, whatever state the project is in now, so a project reopened after a suspension still shows why it was suspended; the overall closure state is not read. A track (subscription end date, unpaid invoice, compliance) is suspended when its section of `suspensionProcessState` (`based_on_subscription_end_date`, `based_on_due_invoices`, `based_on_compliance`) has `event_type` `suspend` or `actionSuspendProject` `SUCCESSFUL`, or its per-track closure state is Suspended or Closed. A `suspend_notice` is a notice, not a suspension. The text is `Suspended: ` plus the suspended tracks in that order; when tracks carry a `suspended_on` date, only the latest-dated ones are listed (undated ones stay). With no suspended track the text is `Never suspended` when the record is a non-empty JSON object, and `Reason not recorded` when it is empty, `{}`, null or unparseable.
+- **Audience:** To is `ACP_STANDING_CC_RECIPIENTS`, kept to `@wso2.com` addresses unless `ACP_ALLOW_NON_WSO2_RECIPIENTS=true`, as every ACP mail is. A `SUB_CRON_RECIPIENTS` `to` for the task replaces that list, and its `cc` is the Cc. A `debug` list redirects the mail. Failure alerts go to `ALERT_RECIPIENTS` alone.
+- **Sends nothing when:** the audience is empty (a log line, the run succeeds, entity-service is not called) or no project is flagged (a log line; there is nothing to review, so no weekly all-clear mail). `ALERTS_ENABLED=false` also sends nothing.
+- **Config:** `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED`, `ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL` (https; unset uses `CSM_PORTAL_WEB_BASE_URL`), `ACP_STANDING_CC_RECIPIENTS`, `ACP_ALLOW_NON_WSO2_RECIPIENTS`.
+- **Fails when:** a search page errors or cannot be parsed, more than 200 pages are needed, or the send fails. A retry resends the mail only if the send itself failed.
 
 ### `acp_closure`
 
