@@ -51,7 +51,6 @@ export function ResolutionDialog({ kind, isSubmitting, onClose, onSubmit }: Reso
   const [resolutionCode, setResolutionCode] = useState<CaseResolutionCode | "">("");
   const [cause, setCause] = useState<CaseCause | "">("");
   const [closeNotes, setCloseNotes] = useState("");
-
   const [closeNotesTouched, setCloseNotesTouched] = useState(false);
 
   const hasCloseNotes = closeNotes.trim().length > 0;

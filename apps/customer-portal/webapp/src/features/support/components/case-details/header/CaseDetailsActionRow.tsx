@@ -143,10 +143,8 @@ export default function CaseDetailsActionRow({
   // cases.create and cases.update to the identical role set today, so
   // combining them is both correct and conservative if that ever changes.
   const canManageCase = canCreateCase && canUpdateCase;
-  // WSO2 staff outside the configured write groups are read-only here, except
-  // that one who is also a customer or partner contact may still close a case.
-  // Which projects that covers is decided by the backend, which refuses a close
-  // for a project they are no contact of.
+  // Read-only staff who are also a customer or partner contact may still close;
+  // the backend checks it is a project they are a contact of.
   const canOnlyCloseAsContact = !canManageCase && isReadOnly && isExternalUser;
   const showEscalateButton =
     canManageCase &&
@@ -229,6 +227,15 @@ export default function CaseDetailsActionRow({
     },
   );
 
+  let statusActions: typeof CASE_STATUS_ACTIONS = [];
+  if (canManageCase) {
+    statusActions = CASE_STATUS_ACTIONS;
+  } else if (canOnlyCloseAsContact) {
+    statusActions = CASE_STATUS_ACTIONS.filter((action) =>
+      INTERNAL_CLOSE_BLOCKED_LABELS.has(action.label),
+    );
+  }
+
   return (
     <Stack
       direction="row"
@@ -239,14 +246,7 @@ export default function CaseDetailsActionRow({
         justifyContent: "flex-end",
       }}
     >
-      {(canManageCase
-        ? CASE_STATUS_ACTIONS
-        : canOnlyCloseAsContact
-          ? CASE_STATUS_ACTIONS.filter((action) =>
-              INTERNAL_CLOSE_BLOCKED_LABELS.has(action.label),
-            )
-          : []
-      ).filter((action) =>
+      {statusActions.filter((action) =>
         availableActions.includes(action.label),
       ).map(({ label, Icon, paletteIntent }) => {
         const stateKey = resolveActionStateKey(label, caseStates);
@@ -377,7 +377,7 @@ export default function CaseDetailsActionRow({
               onSuccess: () => {
                 showSuccess("State updated successfully.");
                 // Prompt for feedback when accepting a solution or closing the case.
-                // Not for read-only staff: submitting feedback is a write they are blocked from.
+                // Read-only staff cannot submit feedback.
                 if ((label === "Accept Solution" || label === "Closed") && caseId && !isReadOnly) {
                   setFeedbackModalOpen(true);
                 }

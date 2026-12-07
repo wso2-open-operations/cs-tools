@@ -24,13 +24,9 @@ export function isInternalUserRoles(roles: readonly string[] | undefined): boole
   return (roles ?? []).some((role) => ["internal", "snc_internal", "agent", "wso2_agent"].includes(role.trim()));
 }
 
-/**
- * A customer or partner persona: holds one of the roles ServiceNow or the platform gives a
- * project contact. Mirrors the external roles the webapp's `normalizeCustomerRoles` maps to
- * customer_user, customer_admin, partner_user and partner_admin.
- */
+/** A customer or partner persona. Mirrors the webapp's external roles. */
 export function isExternalUserRoles(roles: readonly string[] | undefined): boolean {
-  const external = [
+  const externalRoles = [
     "customer_admin",
     "sn_customerservice.customer_admin",
     "customer_user",
@@ -44,14 +40,12 @@ export function isExternalUserRoles(roles: readonly string[] | undefined): boole
     "partner",
     "sn_customerservice.partner",
   ];
-  return (roles ?? []).some((role) => external.includes(role.trim()));
+  return (roles ?? []).some((role) => externalRoles.includes(role.trim()));
 }
 
 /**
- * Whether the user may close a case from the customer portal. WSO2 staff close from the CSM portal,
- * where the resolution details are collected, unless they are also a project contact (they then hold
- * a customer or partner role and close as the customer). Mirrors the webapp, which blocks staff
- * unless they are known to be external.
+ * Staff close from the CSM portal unless they are also a customer or partner
+ * contact. Mirrors the webapp.
  */
 export function canCloseFromCustomerPortal(roles: readonly string[] | undefined): boolean {
   return !isInternalUserRoles(roles) || isExternalUserRoles(roles);
