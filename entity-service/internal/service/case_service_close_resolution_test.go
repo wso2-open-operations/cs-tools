@@ -34,6 +34,12 @@ func TestCaseService_UpdateCase_CloseResolutionFields(t *testing.T) {
 	solutionProposed := domain.CaseStateSolutionProposed
 	fixed, blank := "fixed", "   "
 
+	// WSO2 staff acting through the customer portal.
+	staffContact := stubAccess{scope: AccessScope{Unrestricted: true, HasInternalAccess: true, ViaCustomerPortal: true, ContactProjectIDs: []string{"proj-1"}}}
+	staffOtherProject := stubAccess{scope: AccessScope{Unrestricted: true, HasInternalAccess: true, ViaCustomerPortal: true, ContactProjectIDs: []string{"proj-2"}}}
+	staffNotContact := stubAccess{scope: AccessScope{Unrestricted: true, HasInternalAccess: true, ViaCustomerPortal: true}}
+	staffContactElsewhere := stubAccess{scope: AccessScope{Unrestricted: true, HasInternalAccess: true, ContactProjectIDs: []string{"proj-1"}}}
+
 	tests := []struct {
 		name    string
 		access  AccessService
@@ -56,6 +62,16 @@ func TestCaseService_UpdateCase_CloseResolutionFields(t *testing.T) {
 			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
 		{"internal re-PATCH of an already closed case with none", autoclosureMachineAccess, "case", domain.CaseStateClosed,
 			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
+		{"staff who is a contact of the project closes with none via the customer portal", staffContact, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
+		{"staff contact sending a resolution code is refused like a customer", staffContact, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code}, "are not allowed for external callers"},
+		{"staff who is a contact of another project still needs the fields", staffOtherProject, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, "are required when state is closed or solution_proposed"},
+		{"staff who is no contact still needs the fields", staffNotContact, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, "are required when state is closed or solution_proposed"},
+		{"contact status counts only through the customer portal", staffContactElsewhere, "case", domain.CaseStateWorkInProgress,
+			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, "are required when state is closed or solution_proposed"},
 		{"external closes with none", customerReplyExternalAccess, "case", domain.CaseStateSolutionProposed,
 			domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}, ""},
 		{"external closes with a resolution code", customerReplyExternalAccess, "case", domain.CaseStateSolutionProposed,

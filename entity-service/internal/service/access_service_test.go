@@ -363,6 +363,36 @@ func TestAccessService_CSMPortalBackendClientID_OverlapWithM2M(t *testing.T) {
 // ViaCustomerPortal marks where a request came from, and nothing else: it is set for every
 // caller the customer portal's backend forwards (a customer and WSO2 staff alike), the data
 // scope is still the user's, and no other client sets it.
+// ContactProjectIDs is filled for a customer portal request only: staff keep their full data
+// scope but the projects they are a registered contact of are read separately.
+func TestAccessService_ResolveScope_ContactProjectIDs(t *testing.T) {
+	tests := []struct {
+		name  string
+		id    auth.Identity
+		users []repository.AccessUser
+		want  []string
+	}{
+		{"staff who is a contact, through the customer portal", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com"},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, []string{"p1"}},
+		{"a customer, through the customer portal", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "c@example.com"},
+			[]repository.AccessUser{userOf("EXTERNAL", true)}, []string{"p1"}},
+		{"staff through the CSM portal", auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com"}, nil, nil},
+		{"a user token with no client", auth.Identity{Validated: true, UserEmail: "s@wso2.com"},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, nil},
+	}
+	for _, tt := range tests {
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}}
+		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if !slices.Equal(scope.ContactProjectIDs, tt.want) {
+			t.Errorf("%s: ContactProjectIDs = %v, want %v", tt.name, scope.ContactProjectIDs, tt.want)
+		}
+	}
+}
+
 func TestAccessService_ResolveScope_ViaCustomerPortal(t *testing.T) {
 	tests := []struct {
 		name          string
