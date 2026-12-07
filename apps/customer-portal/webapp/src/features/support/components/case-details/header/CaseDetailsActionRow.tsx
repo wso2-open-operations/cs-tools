@@ -377,7 +377,8 @@ export default function CaseDetailsActionRow({
               onSuccess: () => {
                 showSuccess("State updated successfully.");
                 // Prompt for feedback when accepting a solution or closing the case.
-                if ((label === "Accept Solution" || label === "Closed") && caseId) {
+                // Not for read-only staff: submitting feedback is a write they are blocked from.
+                if ((label === "Accept Solution" || label === "Closed") && caseId && !isReadOnly) {
                   setFeedbackModalOpen(true);
                 }
               },
