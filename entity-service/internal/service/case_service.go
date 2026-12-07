@@ -1638,20 +1638,13 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 	}
 
-	// isInternalCaller resolves once and is reused below (the
-	// resolutionCode/cause/closeNotes requirement) rather than calling
+	// isInternalCaller resolves once and is reused below rather than calling
 	// ResolveScope twice for the same request. "Internal" is
 	// scope.Unrestricted OR scope.HasInternalAccess, not just Unrestricted
-	// alone -- see the resolutionCode block's own doc comment below for why
-	// (a mixed-identity caller). A ResolveScope failure conservatively
-	// resolves to internal for the resolutionCode/cause/closeNotes
-	// requirement below (failing to internal there means requiring MORE
-	// from the caller, never less) -- but that same fallback would be the
-	// wrong direction for the state-transition guard just below, which
-	// selects a MORE PERMISSIVE table for an internal caller: an external
-	// caller whose scope can't be resolved must not be silently checked
-	// against the internal table. A request that is changing state returns
-	// the scope error directly instead of guessing.
+	// alone (a mixed-identity caller). A ResolveScope failure falls back to
+	// internal, but a request that is changing state returns the scope error
+	// directly: an external caller whose scope can't be resolved must not be
+	// silently checked against the more permissive internal transition table.
 	isInternalCaller := true
 	if scope, err := s.access.ResolveScope(ctx); err == nil {
 		isInternalCaller = scope.Unrestricted || scope.HasInternalAccess
