@@ -472,7 +472,9 @@ span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
   readiness reads it the same way.
 - **Generate month** gives a special weekday each team's Day L1/L2 on
   `SRE_WE_TZ1`, the shared Night crew and the L3s; no TZ1/TZ2 turns, no regular
-  hours and no lieu leave.
+  hours and no lieu leave. A TZ1 or TZ2 turn set by hand on a special day is
+  kept, like every hand-set turn, and fills its team's Day slot for its tier
+  (`saasClashesWithHand`), so nobody is generated on top of it.
 - **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
   the Day and Night windows are paged as they are at a weekend.
 - Switching does not change turns already set: regenerate every month the span

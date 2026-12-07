@@ -748,6 +748,25 @@ func saasCrewFromMoves(members []saasRotaMember, nightTeam map[string]map[string
 // hand (same team, day, shift and tier -- any team on TZ3, which is one crew
 // for the whole rota), or the person already holds a turn by hand that
 // overlaps it.
+// saasIsDayZoneShift is a weekday turn of TZ1 or TZ2, the zones the Day crew
+// covers on a special rotation day.
+func saasIsDayZoneShift(code string) bool {
+	switch code {
+	case saasShiftTZ1L1, saasShiftTZ1, saasShiftTZ2L1, saasShiftTZ2:
+		return true
+	}
+	return false
+}
+
+// saasTierOf is a turn's tier: its own, else the one its window fixes (a
+// TZ1/TZ2 L1 window is L1 whatever the row says).
+func saasTierOf(code, tier string) string {
+	if tier == "" && (code == saasShiftTZ1L1 || code == saasShiftTZ2L1) {
+		return saasTierL1
+	}
+	return tier
+}
+
 func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, windows map[string][2]int) bool {
 	w := windows[t.ShiftCode]
 	for _, a := range byHand {
@@ -760,6 +779,14 @@ func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, 
 		}
 		sameSlot := a.TeamKey == t.TeamKey || t.ShiftCode == saasShiftTZ3
 		if sameSlot && a.ShiftCode == t.ShiftCode && tier == t.Tier {
+			return true
+		}
+		// The Day crew (SRE_WE_TZ1) stands in for TZ1 and TZ2: on a special
+		// rotation day, a TZ1 or TZ2 turn a lead set by hand -- kept through the
+		// regenerate -- already fills its team's slot for that tier, so nobody
+		// is generated on top of it. The lead keeps or clears it.
+		if t.ShiftCode == saasShiftWeekend && a.TeamKey == t.TeamKey && saasIsDayZoneShift(a.ShiftCode) &&
+			saasTierOf(a.ShiftCode, tier) == t.Tier {
 			return true
 		}
 		if a.Engineer.UserID == t.UserID {
