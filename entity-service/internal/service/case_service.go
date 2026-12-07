@@ -2267,8 +2267,10 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		// A WSO2 staff member who is a registered contact of the case's project
 		// and acts through the customer portal is that project's customer there:
 		// the customer's transitions and no resolution fields, as for any contact.
-		// Staff who are not a contact of the project keep the staff rules.
-		if isInternalCaller && scope.ViaCustomerPortal {
+		// Staff who are not a contact of the project keep the staff rules, and
+		// are refused a close. Only a close is affected; every other target state
+		// keeps the staff rules for everyone.
+		if isInternalCaller && scope.ViaCustomerPortal && req.State != nil && *req.State == domain.CaseStateClosed {
 			if before != nil && before.ProjectDetails != nil && slices.Contains(scope.ContactProjectIDs, before.ProjectDetails.ID) {
 				isInternalCaller = false
 			} else {
@@ -2318,6 +2320,13 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		if before.State == nil {
 			return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "unable to verify the case's current state; try again"}
 		}
+		// Before the transition table, so a close from a state the staff table
+		// does not allow answers 403, not 400. Refused whatever the current state,
+		// so a close request cannot reach the write (and the resolution fields)
+		// for a case the caller is no contact of.
+		if staffNotContactViaPortal {
+			return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "WSO2 staff close cases from the CSM portal unless they are a contact of the case's project"}
+		}
 		// The auto-closure workflow (see withAutoclosureActor) closes a ticket
 		// that has sat in Awaiting Info after its reminders; no staff table
 		// lists that move, so it is the one transition allowed past the table.
@@ -2366,11 +2375,6 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 				Code: "case_invalid_state_transition",
 			}
 		}
-	}
-
-	if staffNotContactViaPortal && req.State != nil && *req.State == domain.CaseStateClosed &&
-		(before == nil || before.State == nil || *before.State != domain.CaseStateClosed) {
-		return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "WSO2 staff close cases from the CSM portal unless they are a contact of the case's project"}
 	}
 
 	// Closing a "case" needs WSO2's resolution classification: internal callers
