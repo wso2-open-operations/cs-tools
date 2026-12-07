@@ -153,10 +153,10 @@ describe("ProjectOnboardingTab", () => {
     const show = (p: ProjectDetails) =>
       render(<ProjectOnboardingTab project={p} canEdit={false} onSave={() => {}} />);
 
-    it("shows the price when onboarding is enabled, with no currency symbol", () => {
+    it("shows the price in USD when onboarding is enabled", () => {
       show({ ...PROJECT, onboardingPackagePrice: 12500.5 } as unknown as ProjectDetails);
       expect(screen.getByText("Onboarding package price")).toBeInTheDocument();
-      expect(screen.getByText("12,500.50")).toBeInTheDocument();
+      expect(screen.getByText("USD 12,500.50")).toBeInTheDocument();
     });
 
     it("shows a dash when onboarding is enabled but no price is known", () => {
@@ -167,7 +167,7 @@ describe("ProjectOnboardingTab", () => {
 
     it("keeps a real zero visible instead of a dash", () => {
       show({ ...PROJECT, onboardingPackagePrice: 0 } as unknown as ProjectDetails);
-      expect(screen.getByText("0")).toBeInTheDocument();
+      expect(screen.getByText("USD 0")).toBeInTheDocument();
     });
 
     it.each(["Not-Applicable", undefined, null])(
@@ -175,7 +175,7 @@ describe("ProjectOnboardingTab", () => {
       (status) => {
         show({ ...PROJECT, onboardingStatus: status, onboardingPackagePrice: 5000 } as unknown as ProjectDetails);
         expect(screen.queryByText("Onboarding package price")).not.toBeInTheDocument();
-        expect(screen.queryByText("5,000")).not.toBeInTheDocument();
+        expect(screen.queryByText("USD 5,000")).not.toBeInTheDocument();
       },
     );
 

@@ -52,7 +52,7 @@ import {
   type OnboardingDateField,
   type OnboardingFormValues,
 } from "@features/csm-projects/utils/onboardingEdit";
-import { formatOnboardingPackagePrice } from "@features/csm-projects/utils/onboardingPackagePrice";
+import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
 import { isOnboardingEnabled } from "@features/csm-projects/utils/projectOnboardingEnabled";
 import type { ProjectDetails } from "@features/csm-projects/types/csmProjects";
 import { formatDateOnly, formatUtcDateForDisplay, parseDateOnly } from "@utils/dateTime";
@@ -319,7 +319,7 @@ export default function ProjectOnboardingTab({
         {isOnboardingEnabled(project.onboardingStatus) && (
           <ProjectMetaCell label="Onboarding package price">
             <Typography variant="body2">
-              {formatOnboardingPackagePrice(project.onboardingPackagePrice)}
+              {formatUsdAmount(project.onboardingPackagePrice)}
             </Typography>
           </ProjectMetaCell>
         )}
