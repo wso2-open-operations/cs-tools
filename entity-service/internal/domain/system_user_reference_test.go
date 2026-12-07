@@ -34,3 +34,16 @@ func TestSystemUserReference(t *testing.T) {
 		t.Fatalf("wire shape = %s, want %s", got, want)
 	}
 }
+
+func TestNewAuthorReference(t *testing.T) {
+	if got := NewAuthorReference("", " System ", ""); got == nil || got.Email != SystemAuthorLabel || got.Name != "System" {
+		t.Fatalf("the stored system sentinel must read back as the system user, got %+v", got)
+	}
+	got := NewAuthorReference("", "person@example.com", "A Person")
+	if got == nil || got.Email != "person@example.com" || got.Name != "A Person" {
+		t.Fatalf("anyone else must read back as themselves, got %+v", got)
+	}
+	if NewAuthorReference("", "", "") != nil {
+		t.Fatal("no author at all must stay nil")
+	}
+}

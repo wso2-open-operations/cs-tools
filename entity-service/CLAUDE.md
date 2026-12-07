@@ -286,11 +286,18 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
 
 ## Announcements never name their author
 
-An announcement's `createdBy`, and the `createdBy` of every comment (update) on one, is
-`domain.SystemUserReference()` (`email: "system"`, `name: "System"`, null id) on `GET /cases/{id}`,
-case search, the announcement registry (batch and case rows alike), the case activity feed (every entry, names included), and the comment endpoints (`/cases/{id}/comments` and `/comments`: search, create, get, update), for both portals. The real person is still
-stored in `work_item.created_by` / `comment.created_by`; only the response hides it. A new read path
-that returns an announcement's or its comment's author must do the same.
+An announcement's own `createdBy` is `domain.SystemUserReference()` (`email: "system"`, `name: "System"`, null
+id) on `GET /cases/{id}`, case search, and both registry row kinds (batch and case), for both portals. The real
+creator is still stored in `work_item.created_by`; only the response hides it.
+
+Comments are different: they show who wrote them, except an announcement update the CSM portal fans out to
+every published case, which shows "system". That one is marked by the caller: `POST /cases/{id}/comments` with
+`asSystem: true`. It is honoured only for the CSM portal backend's client id (`CSM_PORTAL_BACKEND_CLIENT_ID`)
+and only when the work item is an announcement (the insert's `CASE`), otherwise it is ignored and the comment
+is authored by the caller. The stored `comment.created_by` is then the literal `system` (the poster stays in
+`announcement_request_updates`), and every comment and activity read maps that value to the system user with
+`domain.NewAuthorReference`. Other activity (state changes, closed by) keeps the real person. Comments fanned
+out before this existed keep the person who posted them.
 
 ## Audit log maintenance
 

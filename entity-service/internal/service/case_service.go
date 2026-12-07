@@ -1591,6 +1591,12 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 	// comment.created_by (migration 0040) is a free-text VARCHAR, not a
 	// UUID FK -- see CaseRepository.CreateCaseComment's own doc comment.
 	req.CreatedBy = actorEmail
+	// "Post as system" is the CSM portal's announcement-update fan-out only.
+	// Any other caller's request for it is dropped, not refused, so the comment
+	// is simply authored by the caller; the repository then applies it only to
+	// an announcement.
+	req.AsSystem = req.AsSystem && s.csmPortalClientID != "" &&
+		auth.IdentityFromContext(ctx).ClientID == s.csmPortalClientID
 	// At most MaxInlineImagesPerContent images and the total size limit, checked
 	// before the comment is saved.
 	if s.imageLinker != nil && mayHaveInlineImages(req.Content) {

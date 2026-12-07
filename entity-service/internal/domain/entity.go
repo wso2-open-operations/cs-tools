@@ -20,6 +20,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -3227,8 +3228,20 @@ func SystemUserReference() *UserReference {
 	return &UserReference{Email: SystemAuthorLabel, Name: "System"}
 }
 
-// SystemAuthorLabel is the sentinel email of SystemUserReference.
+// SystemAuthorLabel is the sentinel email of SystemUserReference. It is also
+// what comment.created_by holds for an announcement update the CSM portal
+// fanned out to every published case (see CreateCaseCommentRequest.AsSystem).
 const SystemAuthorLabel = "system"
+
+// NewAuthorReference is NewUserReference for a stored comment author: the
+// "system" sentinel reads back as SystemUserReference (name "System"), anyone
+// else as the person they are.
+func NewAuthorReference(id, email, name string) *UserReference {
+	if strings.EqualFold(strings.TrimSpace(email), SystemAuthorLabel) {
+		return SystemUserReference()
+	}
+	return NewUserReference(id, email, name)
+}
 
 // DeployedProductRef is a compact reference to a deployed product with a
 // computed display name combining the product name and version, plus the
@@ -4356,6 +4369,13 @@ type CreateCaseCommentRequest struct {
 	// as-is, since that would let any caller claim to be any user. Mutually
 	// exclusive with a real x-user-id-token on the same request.
 	ActorEmail *string `json:"actorEmail,omitempty"`
+	// AsSystem stores the comment's author as "system" instead of the caller.
+	// It is for the CSM portal's announcement-update fan-out only: the service
+	// honours it only for the CSM portal backend's own client id, and the
+	// repository only when the case is an announcement, so on anything else it
+	// has no effect. The person who posted the update is kept in the
+	// announcement request's own update row.
+	AsSystem bool `json:"asSystem,omitempty"`
 }
 
 // AddCaseTagRequest is the request body for POST /cases/{id}/tags. SN's tagging is

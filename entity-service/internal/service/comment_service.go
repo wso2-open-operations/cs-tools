@@ -141,14 +141,10 @@ func commentRowToDomain(row repository.CommentRow) domain.Comment {
 		// account), matching the display name case_repo.go's
 		// SearchCaseActivities already resolves for the same comment on the
 		// case activity timeline -- there is no id to attach either way.
-		CreatedBy: domain.NewUserReference("", row.CreatedBy, commentAuthorName(row)),
+		CreatedBy: domain.NewAuthorReference("", row.CreatedBy, commentAuthorName(row)),
 	}
 	if c.CreatedBy != nil {
 		c.CreatedBy.IsInternal = row.CreatedByInternal
-	}
-	// A comment on an announcement never names its real author.
-	if row.OnAnnouncement {
-		c.CreatedBy = domain.SystemUserReference()
 	}
 	if row.Type != nil {
 		if t, ok := commentEnumToType[*row.Type]; ok {
