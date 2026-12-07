@@ -243,7 +243,7 @@ describe("getPortalAccess", () => {
       expect(getPortalAccess([role]).canManagePlaybooks).toBe(false);
     }
     // Roles that grant no read access at all (a narrow write, a catalogue or onboarding role) see nothing of PLG.
-    for (const role of ["worknote_creator", "announcement_creator", "comment_updater", "onboarding_lead", "product_catalog_manager"]) {
+    for (const role of ["worknote_creator", "announcement_creator", "comment_updater", "onboarding_lead", "product_catalog_manager", "project_state_manager"]) {
       expect(getPortalAccess([role]).canViewPlgOverview).toBe(false);
     }
     expect(getPortalAccess(undefined).canViewPlgOverview).toBe(false);
@@ -288,8 +288,9 @@ describe("getPortalAccess", () => {
     }
   });
 
-  it("only admin can directly override a project's closure state -- CS engineer does not share this one", () => {
+  it("only admin and project_state_manager can directly override a project's closure state -- CS engineer does not share this one", () => {
     expect(getPortalAccess(["admin"]).canUpdateProjectClosureState).toBe(true);
+    expect(getPortalAccess(["project_state_manager"]).canUpdateProjectClosureState).toBe(true);
     for (const role of [
       "cs_engineer",
       "viewer",
@@ -301,6 +302,15 @@ describe("getPortalAccess", () => {
     ]) {
       expect(getPortalAccess([role]).canUpdateProjectClosureState).toBe(false);
     }
+  });
+
+  it("project_state_manager alone grants no portal access and only the closure-state edit", () => {
+    const access = getPortalAccess(["project_state_manager"]);
+    expect(access.hasAnyRole).toBe(false);
+    expect(access.canUpdateProjectClosureState).toBe(true);
+    expect(access.canUpdateProjectSuspensionOverride).toBe(false);
+    expect(access.canWrite).toBe(false);
+    expect(access.canViewPlgOverview).toBe(false);
   });
 
   it("only admin can exclude a project from automatic closure -- CS engineer does not share this one", () => {

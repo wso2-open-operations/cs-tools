@@ -599,9 +599,10 @@ func main() {
 	route("PATCH /users/{id}", handler.PermWrite, usersHandler.UpdateUser)
 	// Admin-only, like POST /users' own grantRoles field (the same
 	// grantableRoles resolution and the same GET /roles/grantable vocabulary)
-	// -- grants a portal permission role to a user who already exists,
-	// instead of only at the moment a new one is created.
-	route("POST /users/{id}/roles", handler.PermAdmin, usersHandler.GrantUserRoles)
+	// -- grants and revokes portal permission roles on a user who already
+	// exists (the portal's role checkboxes), instead of only at the moment a
+	// new one is created.
+	route("PATCH /users/{id}/roles", handler.PermAdmin, usersHandler.PatchUserRoles)
 	// Registered unconditionally, even when timecardApproverRoleIDs is empty:
 	// GetTimeCardApprovers itself returns 404 when disabled. Registering it
 	// only when configured would instead let the request fall through to the
@@ -1264,7 +1265,8 @@ func loadDirectory() *directory.Directory {
 //	AUTH_SUPPORT_ENGINEER_ROLES, AUTH_ADMIN_ROLES, AUTH_TIMECARD_APPROVER_ROLES,
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES, AUTH_PRODUCT_TEAM_ROLES
+//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES, AUTH_PRODUCT_TEAM_ROLES,
+//	AUTH_PROJECT_STATE_MANAGER_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1276,7 +1278,8 @@ func loadDirectory() *directory.Directory {
 //
 // AUTH_SALES_SOLUTIONS_ROLES, AUTH_WORKNOTE_CREATOR_ROLES,
 // AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and AUTH_PRODUCT_TEAM_ROLES are
+// AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_PRODUCT_TEAM_ROLES and
+// AUTH_PROJECT_STATE_MANAGER_ROLES are
 // unlike the rest: leaving any of them unset
 // does not warn. sales_solutions is a normal, expected unconfigured state (CS
 // Portal alone still works fine) rather than a misconfiguration nobody can
@@ -1334,7 +1337,9 @@ func loadAccessConfig() handler.AccessConfig {
 		CommentUpdater:        splitComma(os.Getenv("AUTH_COMMENT_UPDATER_ROLES")),
 		OnboardingLead:        splitComma(os.Getenv("AUTH_ONBOARDING_LEAD_ROLES")),
 		ProductCatalogManager: splitComma(os.Getenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES")),
-		ProductTeam:     splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
+		ProductTeam:           splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
+		// Unset is normal for this one too: admin already holds the permission.
+		ProjectStateManager: splitComma(os.Getenv("AUTH_PROJECT_STATE_MANAGER_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)

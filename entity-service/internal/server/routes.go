@@ -382,6 +382,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var skillHandler *handler.SkillHandler
 	var pagingChainHandler *handler.PagingChainHandler
 	var smeGitIssueAlertHandler *handler.SMEGitIssueAlertHandler
+	var smeGitIssueStatusHandler *handler.SMEGitIssueStatusHandler
 	var caseGitIssueRecordHandler *handler.CaseGitIssueRecordHandler
 	var caseAlertSettingsHandler *handler.CaseAlertSettingsHandler
 	var migrationCaseReportHandler *handler.MigrationCaseReportHandler
@@ -404,7 +405,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var customerHealthHandler *handler.CustomerHealthHandler
 
 	accountRepo := repository.NewAccountRepository(repository.NewScoped(db))
-	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo))
+	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo, accessSvc))
 
 	// teamHandler has no ServiceNow-backed counterpart to switch on — see
 	// TeamService's own doc comment for why this is a new capability, not a
@@ -1746,11 +1747,21 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		)
 		// A P0 issue seen on GitHub calls the SME leads too, filed from a case
 		// or not: the trigger sits in front of the issue sync on the GitHub
-		// webhook. Only the delivery handler gets it; githubSync itself stays
-		// unwrapped for the in-place options set on it above.
-		if githubDeliveryHandler != nil && srEventPublisher != nil {
+		// webhook. In front of both, the state recorder keeps what each
+		// delivery says about an SME repository's issue (migration 0315), which
+		// GET /sme-git-issues/status gives csm-notification-service to stop
+		// the calls once the issue is taken or closed. Only the delivery
+		// handler gets them; githubSync itself stays unwrapped for the
+		// in-place options set on it above.
+		gitIssueStates := repository.NewSMEGitIssueStateRepository(repository.NewScoped(db))
+		smeGitIssueStatusHandler = handler.NewSMEGitIssueStatusHandler(service.NewSMEGitIssueStatusService(gitIssueStates))
+		if githubDeliveryHandler != nil {
+			var deliveries service.GithubSyncService = githubSync
+			if srEventPublisher != nil {
+				deliveries = service.WithSMEGitIssueTrigger(githubSync, gitIssueRecords, srEventPublisher, gitIssueOutbox)
+			}
 			githubDeliveryHandler = handler.NewGithubDeliveryHandler(
-				service.WithSMEGitIssueTrigger(githubSync, gitIssueRecords, srEventPublisher, gitIssueOutbox), cfg.M2MClientIDs)
+				service.WithSMEGitIssueStateRecorder(deliveries, gitIssueStates), cfg.M2MClientIDs)
 		}
 		if srEventPublisher != nil {
 			drainer := service.NewCaseGitIssueOpenedDrainer(gitIssueOutbox, srEventPublisher, 30*time.Second)
@@ -2364,6 +2375,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}", smeGitIssueAlertHandler.UpdateTeam)
 		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.AddMember)
 		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.RemoveMember)
+	}
+	if smeGitIssueStatusHandler != nil {
+		// csm-notification-service's stop check for the P0 Git issue calls.
+		mux.HandleFunc("GET /sme-git-issues/status", serviceOnly(accessSvc, smeGitIssueStatusHandler.Get))
 	}
 	if caseGitIssueRecordHandler != nil {
 		// Recording a Git issue filed from a case: the engineer's own token,

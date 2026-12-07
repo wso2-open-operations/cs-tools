@@ -46,7 +46,7 @@ import {
   projectContactRoleChipSx,
 } from "@features/csm-projects/utils/projectContactRoles";
 import { grantableRoleLabel } from "@features/csm-users/utils/grantableRoleLabels";
-import GrantUserRoleDialog from "@features/csm-users/components/GrantUserRoleDialog";
+import EditUserRolesDialog from "@features/csm-users/components/EditUserRolesDialog";
 import MakeUserInternalDialog from "@features/csm-users/components/MakeUserInternalDialog";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import {
@@ -341,7 +341,7 @@ function PlainChipCluster({
  * `GetUser`'s `csmPlatformRoles` field.
  */
 function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element {
-  const [grantDialogOpen, setGrantDialogOpen] = useState(false);
+  const [rolesDialogOpen, setRolesDialogOpen] = useState(false);
   const [makeInternalDialogOpen, setMakeInternalDialogOpen] = useState(false);
   const access = usePortalAccess();
   const { data: rolesData } = useSearchRoles({ pagination: { limit: BE_MAX_PAGE_LIMIT } });
@@ -413,9 +413,9 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
               </Typography>
               <IconButton
                 size="small"
-                aria-label="Grant role"
+                aria-label="Edit roles"
                 className="csm-print-hide"
-                onClick={() => setGrantDialogOpen(true)}
+                onClick={() => setRolesDialogOpen(true)}
               >
                 <Pencil size={14} />
               </IconButton>
@@ -424,9 +424,9 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
               labels={csmPlatformRoleLabels}
               emptyMessage={csmPlatformRolesAvailable ? "No CSM Platform roles assigned." : "Unavailable"}
             />
-            <GrantUserRoleDialog
-              open={grantDialogOpen}
-              onClose={() => setGrantDialogOpen(false)}
+            <EditUserRolesDialog
+              open={rolesDialogOpen}
+              onClose={() => setRolesDialogOpen(false)}
               userId={user.id}
               currentRoles={user.csmPlatformRoles ?? []}
             />

@@ -131,3 +131,40 @@ func TestEntityClient_SMEGitIssueAlertsDropsTheBody(t *testing.T) {
 		t.Fatalf("error carries the body: %q", err.Error())
 	}
 }
+
+// Scenario: the SME Git issue status read asks entity-service for one issue
+// by repository and number (query-escaped) and returns the body as sent; a
+// failure keeps the status and drops the body.
+func TestEntityClient_SMEGitIssueStatus(t *testing.T) {
+	var gotPath, gotRepo, gotNumber string
+	fail := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotRepo, gotNumber = r.URL.Path, r.URL.Query().Get("repository"), r.URL.Query().Get("number")
+		if fail {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"secret upstream detail"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"found":true,"taken":true,"takenBy":"sme-lead"}`))
+	}))
+	defer srv.Close()
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokenSrv.Close()
+	c := NewEntityClient(EntityConfig{BaseURL: srv.URL, TokenURL: tokenSrv.URL, ClientID: "c", ClientSecret: "s"})
+	raw, err := c.SMEGitIssueStatus(context.Background(), "example-org/repo&x=1", 42)
+	if err != nil || !strings.Contains(string(raw), `"takenBy":"sme-lead"`) {
+		t.Fatalf("raw %s, %v", raw, err)
+	}
+	if gotPath != "/sme-git-issues/status" || gotRepo != "example-org/repo&x=1" || gotNumber != "42" {
+		t.Fatalf("asked %s repository=%q number=%q", gotPath, gotRepo, gotNumber)
+	}
+	fail = true
+	_, err = c.SMEGitIssueStatus(context.Background(), "example-org/repo", 42)
+	var ae *apierror.Error
+	if !errors.As(err, &ae) || ae.StatusCode != http.StatusNotFound || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("err = %v, want the 404 status and no body", err)
+	}
+}

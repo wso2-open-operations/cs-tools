@@ -313,14 +313,23 @@ const (
 	// see which fields the body targets, and it does not grant any read access:
 	// a holder needs a viewing role separately to see the project at all.
 	PermManageOnboarding
+	// PermManageProjectClosureState is setting a project's overall closure
+	// state (suspend, reactivate and the other states) -- the closureState
+	// field of PATCH /projects/{id}. Held ONLY by the project_state_manager role
+	// and admin; the CS engineer does not hold it. Checked in-handler
+	// (ProjectHandler.UpdateProject), like PermManageOnboarding, and it grants
+	// no read access. The sibling admin-only field, suspensionProcessOverridden,
+	// stays on PermAdmin: this permission covers closureState and nothing else.
+	PermManageProjectClosureState
 	// PermUpdateProject is the route-level floor for PATCH /projects/{id} --
-	// CsEngineer ∪ Admin ∪ OnboardingLead, the same "specialised role, or a
-	// role that already dominates it" shape as PermCreateWorkNote, so an
-	// onboarding_lead-only caller can reach the handler at all. It decides who
-	// may REACH the handler, nothing more: ProjectHandler.UpdateProject then
-	// requires PermManageOnboarding for the onboarding fields and PermWrite for
-	// every other field, so an onboarding_lead-only caller can still never edit
-	// anything but the two onboarding fields.
+	// CsEngineer ∪ Admin ∪ OnboardingLead ∪ ProjectStateManager, the same
+	// "specialised role, or a role that already dominates it" shape as
+	// PermCreateWorkNote, so an onboarding_lead-only or project_state_manager-only
+	// caller can reach the handler at all. It decides who may REACH the handler,
+	// nothing more: ProjectHandler.UpdateProject then requires
+	// PermManageOnboarding for the onboarding fields, PermManageProjectClosureState
+	// for closureState and PermWrite for every other field, so such a caller can
+	// still never edit anything but its own fields.
 	PermUpdateProject
 	// PermViewTimeCardTotals is POST /time-cards/aggregate: time card counts
 	// and logged hours per state, user, project or day. Held by the CS
@@ -432,6 +441,12 @@ type AccessConfig struct {
 	// and no other write. Like comment_updater, an unset variable is not a
 	// lockout: admin already holds PermManageOnboarding regardless.
 	OnboardingLead []string
+	// ProjectStateManager grants PermManageProjectClosureState (see that
+	// permission's own doc comment) -- suspending and reactivating a project
+	// (its closureState) -- and reaching PATCH /projects/{id} at all, but
+	// nothing else: no read access and no other write. An unset variable is not
+	// a lockout: admin already holds the permission regardless.
+	ProjectStateManager []string
 	// ProductCatalogManager grants PermManageProductCatalog (see that
 	// permission's own doc comment) -- editing the product catalogue -- and
 	// nothing else: no read access and no other write. Like
@@ -583,6 +598,7 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "announcement_creator", names: build(cfg.AnnouncementCreator)},
 			{key: "comment_updater", names: build(cfg.CommentUpdater)},
 			{key: "onboarding_lead", names: build(cfg.OnboardingLead)},
+			{key: "project_state_manager", names: build(cfg.ProjectStateManager)},
 			{key: "product_catalog_manager", names: build(cfg.ProductCatalogManager)},
 			{key: "security_team", names: build(cfg.SecurityTeam)},
 			{key: "product_team", names: build(cfg.ProductTeam)},
@@ -654,10 +670,13 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// onboarding_lead and admin only -- cs_engineer deliberately does
 			// NOT hold it. See PermManageOnboarding's own doc comment.
 			PermManageOnboarding: build(cfg.OnboardingLead, cfg.Admin),
+			// project_state_manager and admin only -- see
+			// PermManageProjectClosureState's own doc comment.
+			PermManageProjectClosureState: build(cfg.ProjectStateManager, cfg.Admin),
 			// The route-level floor for PATCH /projects/{id} -- see
 			// PermUpdateProject's own doc comment for the in-handler checks
 			// that narrow what each holder may actually set.
-			PermUpdateProject:      build(cfg.CsEngineer, cfg.Admin, cfg.OnboardingLead),
+			PermUpdateProject:      build(cfg.CsEngineer, cfg.Admin, cfg.OnboardingLead, cfg.ProjectStateManager),
 			PermViewTimeCardTotals: build(cfg.CsEngineer, cfg.Admin),
 			// product_catalog_manager and admin only -- cs_engineer
 			// deliberately does NOT hold it. See PermManageProductCatalog's

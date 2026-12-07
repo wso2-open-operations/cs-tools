@@ -289,6 +289,39 @@ func (c *Client) AddRoleMembers(ctx context.Context, roleID string, emails []str
 	return nil
 }
 
+// RemoveRoleMembers revokes the given role from one or more users, by email,
+// via the SCIM operations service's POST
+// /organizations/internal/roles/{id}/users/remove -- the counterpart of
+// AddRoleMembers, with the same contract: the service resolves each email to
+// its own user ID on the identity provider, and an email it couldn't resolve
+// or remove comes back in failedUsers rather than as a transport error,
+// surfaced here as an error so a caller never reports a revoke that silently
+// didn't take. The method is POST on a
+// /remove sub-path rather than DELETE with a body, because a request body on
+// DELETE is dropped by some proxies and the emails must not travel in the URL.
+func (c *Client) RemoveRoleMembers(ctx context.Context, roleID string, emails []string) error {
+	reqBody, err := json.Marshal(scimRemoveRoleMembersRequest{Emails: emails})
+	if err != nil {
+		return fmt.Errorf("scim: encode remove-role-members request: %w", err)
+	}
+
+	path := "/organizations/" + org + "/roles/" + url.PathEscape(roleID) + "/users/remove"
+	raw, err := c.do(ctx, http.MethodPost, path, reqBody)
+	if err != nil {
+		return err
+	}
+
+	var result scimRemoveRoleMembersResponse
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return fmt.Errorf("scim: decode remove-role-members response: %w", err)
+	}
+	if len(result.FailedUsers) > 0 {
+		// Counted, not named: the caller logs this error, and a log line must not carry an email.
+		return fmt.Errorf("scim: role %s did not release %d of %d users", roleID, len(result.FailedUsers), len(emails))
+	}
+	return nil
+}
+
 // emailFromDisplay strips a SCIM role member's "<domain>/" prefix (e.g.
 // "DEFAULT/<email>" -> "<email>").
 func emailFromDisplay(display string) string {

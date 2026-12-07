@@ -162,12 +162,34 @@ Two choices to keep:
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
   redelivered (the sync answers the redelivery as already applied); a failed publish is the
   drainer's to retry and fails nothing.
+- **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
+  `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
+  only). The calls stop when the issue is assigned and "In Progress" on a project
+  board, or closed. The recorder wraps the P0 trigger on the delivery handler and
+  records every `issues` / `issue_comment` delivery for an SME repository (state,
+  assignees, node id) and every `projects_v2_item` delivery for one of those issues'
+  board items, with or without an event publisher. Board events come only from an
+  **organization** webhook (GitHub sends them to no repository webhook), which sends
+  every board in the organization: an event whose issue's node id is not yet in
+  `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and applied
+  when the issue is first recorded (GitHub does not deliver in order; dropping it
+  lost an "In Progress" set in that window), and held rows go after 3 days. Record
+  and RecordBoard take an advisory lock on the issue node id, so a held event can't
+  commit after its issue already took the held ones. A failed write fails the delivery before the
+  trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
+  `updated_at`; it is whole seconds, so an issue snapshot with an equal one keeps
+  only the assignees both name and is closed only when both are (a tie never stops
+  the calls). A deleted or archived item is kept, marked removed, and an edit never
+  brings it back. Only the board field named "Status" counts (recorder and `Status()`,
+  ignoring case and spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
+  the issue, and another field with an "In Progress" option does not.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
   stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
-  integration on (the route) and each SME repository's webhook sending Issues events to
-  `operations/csm-webhooks/github`.
+  integration on (the route), each SME repository's webhook sending Issues events, and the
+  organization webhook sending Projects v2 items, both to `operations/csm-webhooks/github`
+  with its one secret.
 
 ## Team Schedule public holidays
 
@@ -826,7 +848,17 @@ the list.
   Also plain assignment: `customer_success_manager_id` (`csmEmail`),
   `secondary_technical_owner_id`, `renewal_account_manager_id`
   (`renewalManager.email`), `account_vertical`, `lost_reason_category`,
-  `deactivation_date`. A NULL cleared in Salesforce clears the column. For the
+  `deactivation_date`. Also `arr_today` (`arrTodayInUsd`, Account.ARR_TODAY__c
+  converted to USD by Salesforce, migration 0310): written by its own `UPDATE ... WHERE sf_id = $1` after the upsert
+  (`writeAccountArrQuery`), so the shared column lists stay as they are. Only
+  `arrTodayInUsd` is read, never the record-currency `arrToday` (the org is
+  multi-currency) nor `arrNow`. It is realtime-only
+  in Sales Entity (`GetCustomer` always asks for realtime). If it is a formula or
+  roll-up it fires no event and the duplicate guard skips an unmoved
+  `lastModifiedDate`: refresh with `POST /salesforce/accounts/{sfId}/refresh`. Migration 0321 cleared the values stored before the USD switch (they were `ARR_Now__c` in the record's currency); each account fills in again on its next event or refresh.
+  It is returned as `arrToday` (a decimal string) on `GET /accounts/{id}` only, never on a project
+  (`AccountService.callerMaySeeCommercialData`: internal staff on an internal portal; machine-to-machine clients are excluded).
+  A NULL cleared in Salesforce clears the column. For the
   three person columns only, an empty email clears but an email CSM cannot resolve
   to a user (no match, provisioning off or failed) keeps the stored value
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.
@@ -1434,6 +1466,14 @@ reopen logs a WARN at every start as the reminder.
   not link the invoice to a project yet (the invoice, its opportunity or the link is missing), it falls
   back to "does any project have one", so the local tables can only narrow the check. A `Project__c` event costs one database read when the project
   is not ACP-suspended.
+- **Inactive projects are skipped.** A project soft-deleted by a DELETED event (`is_active = FALSE`;
+  NULL counts as active) is not listed by the daily check and not counted by the invoice pre-check:
+  the data source no longer returns it, so checking it would fail every day. The event path still
+  reads it (`GetProjectBySfID`): a Salesforce event names a record that exists, and a RESTORED event
+  must reach the check even with the Project ingest off, which is what reactivates the row. A RESTORED
+  event or a later upsert sets it active again and daily scanning resumes (with the Project ingest
+  off, the row stays inactive until it is turned on, so only the event path reopens it). A scanned
+  project that errors still fails the check: only this filter is quiet.
 - **Suspension process overridden (`project.suspension_process_overridden`, migration 0281).** A
   CSM-owned `BOOLEAN NOT NULL DEFAULT FALSE`: when true, ACP must not evaluate the project. Exposed as
   `suspensionProcessOverridden` (always present, `false` by default) on `GET /projects/{id}` and

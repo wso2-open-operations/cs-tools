@@ -29,7 +29,6 @@ import {
   MessageSquarePlus,
   Paperclip,
   Pencil,
-  UserCheck,
   UserCog,
   Wrench,
 } from "@wso2/oxygen-ui-icons-react";
@@ -532,20 +531,6 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     [id, data?.assignedTo, currentUser?.id, patchIncident, showError],
   );
 
-  // "Assign to me" for a caller without full write (product_team): the one edit
-  // the backend lets them make, a PATCH of exactly their own assignedEngineerId.
-  const onAssignToMe = useCallback(() => {
-    if (!id || !currentUser?.id) return;
-    patchIncident.mutate(
-      { id, patch: { assignedEngineerId: currentUser.id } },
-      {
-        onError: (err) => {
-          showError(patchErrorMessage(err, "Could not assign the incident to you. Please try again."), err);
-        },
-      },
-    );
-  }, [id, currentUser?.id, patchIncident, showError]);
-
   const onResolutionSubmit = useCallback(
     (fields: { resolutionCode: BeIncidentResolutionCode; resolutionNotes: string }) => {
       if (!id || !resolutionTarget) return;
@@ -811,6 +796,19 @@ export default function CsmIncidentDetailPage(): JSX.Element {
           </Box>
           <Box sx={{ flexShrink: 0, alignSelf: { xs: "stretch", md: "flex-start" } }}>
             <Box className="csm-print-hide" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              {/* A caller without full write access (product_team) gets the same
+                  lifecycle actions (Change state) on an incident that is theirs:
+                  unassigned (In Progress claims it in the same patch) or assigned
+                  to them. The backend allows exactly that and refuses the rest. */}
+              {!canWrite &&
+                canAssignIncidentToSelf &&
+                (!incident.assignedTo || incident.assignedTo.id === currentUser?.id) && (
+                  <IncidentActionBar
+                    incident={incident}
+                    isPending={patchIncident.isPending}
+                    onAction={onIncidentAction}
+                  />
+                )}
               {canWrite && (
                 <>
               <IncidentActionBar
@@ -948,20 +946,6 @@ export default function CsmIncidentDetailPage(): JSX.Element {
               </Button>
                 </>
               )}
-              {!canWrite &&
-                canAssignIncidentToSelf &&
-                !isIncidentTerminal(incident.state) &&
-                incident.assignedTo?.id !== currentUser?.id && (
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    startIcon={<UserCheck size={14} />}
-                    disabled={patchIncident.isPending || !currentUser?.id}
-                    onClick={onAssignToMe}
-                  >
-                    Assign to me
-                  </Button>
-                )}
             </Box>
           </Box>
         </Box>
