@@ -327,7 +327,10 @@ export default function CsmSideBar({
                       {itemPreviewedOnly && (
                         <Sidebar.ItemBadge color="primary">Preview</Sidebar.ItemBadge>
                       )}
-                      {children.flatMap((child) => {
+                      {children
+                        // A tab listed under a sibling (`railParent`) is drawn by that sibling below.
+                        .filter((c) => !c.railParent || !children.some((p) => p.id === c.railParent))
+                        .flatMap((child) => {
                         // A tab's sub-tabs (Alerts under Incidents) are
                         // listed right after it, indented, while the tab or
                         // one of them is the current page. They are sibling
@@ -339,9 +342,12 @@ export default function CsmSideBar({
                           : [];
                         const subTabsShown =
                           activeItem === child.id || subTabs.some((sub) => sub.id === activeItem);
+                        // Tabs of the section that ask to be listed under this one: always shown.
+                        const listedUnder = children.filter((c) => c.railParent === child.id);
                         return [
                           { node: child, isSubTab: false },
                           ...(subTabsShown ? subTabs : []).map((sub) => ({ node: sub, isSubTab: true })),
+                          ...listedUnder.map((sub) => ({ node: sub, isSubTab: true })),
                         ];
                       }).map(({ node: child, isSubTab }: { node: CsmNavNode; isSubTab: boolean }) => {
                         const childWip =
