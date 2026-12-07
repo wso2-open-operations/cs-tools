@@ -446,7 +446,9 @@ function getCaseMenuOptions(
       label: isSolutionProposed ? "Accept Solution" : "Mark as Resolved",
       color: "success",
       icon: <CheckIcon />,
-      hidden: !hasKnownStatus || isClosed,
+      // Both close the case. WSO2 staff close from the CSM portal, where the
+      // resolution details the backend requires are collected.
+      hidden: !hasKnownStatus || isClosed || isInternalUser,
       onClick: isSolutionProposed ? actions?.onAcceptSolution : actions?.onResolve,
     },
     {

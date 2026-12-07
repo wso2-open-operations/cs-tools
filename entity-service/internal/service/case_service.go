@@ -2353,138 +2353,23 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 	}
 
-	// Dual-write only: closing (or proposing a solution for) a plain "case"
-	// requires all three resolution fields -- but only for an INTERNAL
-	// caller (WSO2 staff). The mirrored ServiceNow write enforces this too;
-	// enforcing it here keeps the stores from diverging (a Postgres-only
-	// close with no resolution data can never be mirrored). Plain Postgres
-	// mode keeps its current, looser behaviour.
-	//
-	// Scoped to type == "case" specifically -- found live as a real bug:
-	// closing an engagement/service_request/security_report_analysis/
-	// announcement (the other four case-like work_item types, see
-	// "Case-like work_item types" elsewhere in this codebase) hit this same
-	// requirement even though the webapp's own close flow for those types
-	// never collects these fields. They may still send them -- every type
-	// but announcement has resolution_code since migration 0184 -- they are
-	// just not required, as ServiceNow leaves them empty on most closed
-	// records of those types. A fetch
-	// failure above (before == nil) can't confirm the type, so this still
-	// conservatively requires the fields rather than silently exempting a
-	// case whose type just couldn't be read.
-	//
-	// Also scoped to an internal caller -- found live as a second, related
-	// bug: resolutionCode/cause are WSO2's own case-resolution taxonomy
-	// (e.g. "Product Bug", "Infrastructure Network"), support-engineer
-	// vocabulary a customer closing their own case was never meant to
-	// classify their issue with. The Customer Portal's own close dialog
-	// should never ask an external caller for this -- only an internal
-	// (WSO2 staff) caller closing a case should be required to supply it.
-	//
-	// "Internal" is scope.Unrestricted OR scope.HasInternalAccess, not just
-	// Unrestricted alone -- a caller whose email also carries an active
-	// EXTERNAL "user" row (a mixed identity) resolves to a non-Unrestricted,
-	// project-scoped AccessScope under accessService.scopeForUser's own
-	// "external wins" rule for data-VISIBILITY scoping, but is still
-	// genuinely WSO2 staff and must still be required to classify the
-	// case -- see AccessScope.HasInternalAccess's own doc comment (a
-	// CodeRabbit-caught gap in an earlier version of this fix, which used
-	// Unrestricted alone and let such a caller bypass the requirement). A
-	// ResolveScope failure here can't confirm the caller is external, so it
-	// conservatively keeps requiring the fields, same posture as the type
-	// check just above.
-	//
-	// An external caller is not simply exempted, either -- a second
-	// CodeRabbit-caught gap: the comment above this block already asserts
-	// "the mirrored data source enforces this too", i.e. ServiceNow's own
-	// case-closure workflow genuinely requires these fields (confirmed via
-	// snResolutionCodeKey/snCauseKey, which both exist and both already
-	// cover the two defaults used below). Leaving them nil for an external
-	// caller would make the best-effort, asynchronous ServiceNow mirror
-	// write fail outright, leaving the mirrored case open/unresolved while
-	// Postgres shows it closed -- the exact divergence this requirement
-	// exists to prevent. So a missing field is defaulted instead of
-	// skipped: "solved by customer" / "unknown cause" / a generic note are
-	// real, valid values on both sides, not nulls -- sparing the customer
-	// an internal-classification question they can't answer while still
-	// keeping both stores in sync.
-	//
-	// REVERSED 2026-10-13: the three lines above were the whole rationale
-	// for defaulting instead of leaving the fields nil, and that rationale
-	// is being deliberately overridden, not found wrong. Product decision:
-	// CSM must stop fabricating resolutionCode/cause/closeNotes values on a
-	// customer's own close -- "solved by customer"/"unknown"/a canned note
-	// are not things the customer said, and per a human operator's direct
-	// recollection of the prior Ballerina-entity + Ballerina-customer-portal-
-	// backend era, ServiceNow apparently never required these fields from a
-	// customer-initiated close at all, so this restores that looser
-	// behaviour rather than inventing new product behaviour. An external
-	// close with none of the three fields supplied now proceeds with all
-	// three nil, both in Postgres and in whatever reaches the async
-	// ServiceNow mirror (see the dispatch below, which already omits
-	// resolutionCode/cause/closeNotes from the mirror payload entirely
-	// whenever all three are nil -- this was already a valid prior state,
-	// e.g. an internal caller patching workState with no state change).
-	//
-	// This explicitly REVERSES the CodeRabbit-caught gap recorded just
-	// above, including the identity-based fix that followed it in
-	// production (case CS0378899: ServiceNow's scripted API rejected these
-	// exact default values outright under the external caller's own
-	// identity, "resolutionCode, cause, and closeNotes cannot be provided
-	// by this user" -- fixed by mirroring as the integration's own M2M
-	// identity whenever this block had just defaulted the fields,
-	// snFieldPatcher's asSystemUser).
-	//
-	// CodeRabbit-caught gap in THIS revision, fixed before merge: removing
-	// the defaulting did not, by itself, stop an external caller from
-	// supplying resolutionCode/cause/closeNotes EXPLICITLY -- and combined
-	// with asSystemUser, an explicitly-supplied value would now be written
-	// to Postgres and mirrored to ServiceNow under the integration's own
-	// system identity, successfully bypassing the very "this is WSO2's
-	// internal classification, not a customer's to set" rule
-	// CS0378899's own error message enforces. Before this fix, the
-	// pre-existing code path had the opposite, accidental protection: an
-	// external caller's own explicit value was previously mirrored under
-	// THEIR OWN identity (asSystemUser didn't exist yet) and ServiceNow
-	// itself would refuse it -- a protection that would have silently
-	// disappeared the moment asSystemUser started covering this case too.
-	// External callers are therefore refused outright, below, the moment
-	// they supply any of the three fields for a close/solution_proposed --
-	// never silently dropped, never defaulted, never accepted and
-	// mirrored under a system identity. This refusal runs BEFORE
-	// s.repo.UpdateCase, so a rejected request writes nothing to Postgres
-	// either -- values ServiceNow would never have accepted must not get a
-	// chance to exist in Postgres first and be "mirror pending" for ever.
-	//
-	// Whether ServiceNow's scripted API genuinely still requires these
-	// three fields at all for a customer-identity close has NOT been
-	// independently re-verified against a live ServiceNow tenant as part of
-	// this change -- that verification is a known, explicit follow-up being
-	// done separately. If SN does still hard-require them, the async mirror
-	// write for an external close with no resolution fields will fail (same
-	// failure mode the original comment warned about), surfacing as a
-	// growing sn_writeback_failures backlog rather than a loud error here,
-	// since this path is best-effort/async by design (see the "Best-effort
-	// ServiceNow mirror write" comment on the dispatch block below).
-	if s.snWriteback != nil && req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
+	// Closing a "case" needs WSO2's resolution classification: internal callers
+	// must send all three fields, external callers none (it is WSO2 staff
+	// vocabulary). The fields are required only when the state actually
+	// changes; a re-PATCH to the state the case is already in is not a close. If
+	// the current state or type could not be read, the fields stay required.
+	// Other case-like types are exempt. Runs before the write, so a refused
+	// request changes nothing.
+	if req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
+		stateUnchanged := before != nil && before.State != nil && *before.State == *req.State
 		if before == nil || before.Type == nil || *before.Type == "case" {
-			if isInternalCaller {
+			if isInternalCaller && !stateUnchanged {
 				if req.ResolutionCode == nil || req.Cause == nil || req.CloseNotes == nil || strings.TrimSpace(*req.CloseNotes) == "" {
 					return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are required when state is closed or solution_proposed"}
 				}
-			} else if req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil {
-				// External (customer) caller supplying any of the three
-				// explicitly: refused, not accepted. See this block's own
-				// doc comment above for why -- this is WSO2's internal
-				// resolution taxonomy, never the customer's to set,
-				// regardless of what identity a mirror write would later
-				// run as.
+			} else if !isInternalCaller && (req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil) {
 				return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are not allowed for external callers"}
 			}
-			// External (customer) caller supplying none of the three: no
-			// requirement and no defaulting. See this block's own doc
-			// comment above (2026-10-13) for why the prior auto-defaulting
-			// was removed.
 		}
 	}
 
