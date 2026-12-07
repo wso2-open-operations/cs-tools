@@ -98,10 +98,27 @@ type fakeRota struct {
 	reads    int
 	from, to string
 	family   string
+	// teams replaces the catalogue's teams when set.
+	teams []teamschedule.Team
+	// history answers the rotation-teams read (a range that ends before the
+	// day already read, see rotationTeams), failing with historyErr when set;
+	// such a read is recorded in historyFrom/historyTo, not from/to.
+	history                []teamschedule.Assignment
+	historyErr             error
+	historyFrom, historyTo string
 }
 
 func (f *fakeRota) Catalogue(context.Context) (teamschedule.Catalogue, error) {
 	f.reads++
+	if f.teams != nil {
+		cat := f.defaultCatalogue()
+		cat.Teams = f.teams
+		return cat, nil
+	}
+	return f.defaultCatalogue(), nil
+}
+
+func (f *fakeRota) defaultCatalogue() teamschedule.Catalogue {
 	return teamschedule.Catalogue{
 		Shifts: []teamschedule.Shift{
 			{Code: "CRE_MORNING", Label: "Morning 6-9am", AuthoringTimeZone: "Asia/Colombo", SortOrder: 10},
@@ -113,13 +130,17 @@ func (f *fakeRota) Catalogue(context.Context) (teamschedule.Catalogue, error) {
 			{Code: "CRE_WEEKEND_NIGHT_OC", Label: "Americas weekend on-call", AuthoringTimeZone: "Asia/Colombo", SortOrder: 80, IsOnCall: true},
 		},
 		Teams: []teamschedule.Team{{Key: "vega", Name: "Vega"}, {Key: "nova", Name: "Nova"}, {Key: "orion", Name: "Orion"}, {Key: "americas", Name: "Americas"}},
-	}, nil
+	}
 }
 
 func (f *fakeRota) WorkingAssignments(_ context.Context, from, to, family string) ([]teamschedule.Assignment, error) {
 	f.reads++
 	if family != "CRE" && (f.other != nil || f.otherErr != nil) {
 		return f.other[family], f.otherErr
+	}
+	if f.from != "" && family == "CRE" && to < f.from {
+		f.historyFrom, f.historyTo = from, to
+		return f.history, f.historyErr
 	}
 	f.from, f.to, f.family = from, to, family
 	return f.assignments, f.err

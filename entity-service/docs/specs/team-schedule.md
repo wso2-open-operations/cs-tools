@@ -792,6 +792,13 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
 
 ## Change log
 
+- **Catalogue says who is active (no migration).** Each catalogue `members` and
+  `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts
+  as active). Nobody is dropped, so the roster still shows somebody who left;
+  csm-scheduled-tasks leaves inactive leads off the rota-not-complete emails.
+  Each team also carries `leads`: every `lead` and `americas_team_lead` holder,
+  with no management filter, because somebody who leads one team and holds a
+  management role on another is in neither its `members` nor its `heads`.
 - **0322 SME Git issue board events held.** `sme_git_issue_board_pending` (one
   row per board event whose issue is not recorded yet; deleted when applied or
   after 3 days), written only by GitHub's webhooks, so not audited. Additive
