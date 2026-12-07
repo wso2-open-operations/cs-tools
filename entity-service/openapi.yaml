@@ -25239,7 +25239,7 @@ components:
             its "WSO2 Onboarding Services" opportunity line. Internal callers only
             (null for a customer, including WSO2 staff reading through the customer
             portal). Null when no priced onboarding line is linked to the project.
-            The stored line carries no currency, so this is a bare number. When
+            The amount is in USD, converted by Salesforce when the line is synced. When
             several lines are linked, a live one wins over an ended one, then the
             earliest start (the line the onboarding window follows), then for ended
             lines the latest end. Postgres data sources only; null on ServiceNow.
