@@ -21310,9 +21310,12 @@ paths:
     put:
       summary: Switch a rota's special rotation (Day/Night every day, as at a weekend) on or off.
       description: >
-        Proxied to entity-service. A null endsOn keeps it on until switched
-        off; a null startsOn switches it off. Only SRE_SAAS. Entity-service
-        decides who may: a lead of one of the rota's teams, or an SRE rota admin.
+        Proxied to entity-service. The body replaces the stored span. A null
+        or missing startsOn switches it off (an endsOn without one is a 400);
+        with a startsOn, a null or missing endsOn keeps it on until switched
+        off. Turns already set are not changed: regenerate every month the
+        span touches. Only SRE_SAAS. Entity-service decides who may: a lead of
+        one of the rota's teams, or an SRE rota admin.
       operationId: setTeamScheduleRotaSpecialRotation
       parameters:
         - name: code
@@ -21328,6 +21331,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 startsOn: { type: string, format: date, nullable: true, example: "2026-12-20" }
                 endsOn: { type: string, format: date, nullable: true, example: "2027-01-05" }

@@ -102,7 +102,7 @@ func (r *scheduleRepository) ImportRota(ctx context.Context, w RotaImportWrite, 
 		out.Cleared = int(tag.RowsAffected())
 	}
 
-	scopes := map[string]string{}
+	scopes := map[string]windowDays{}
 	for i, req := range w.Assignments {
 		if w.Replace {
 			cuts, err := cutLeaveUnderAssignment(ctx, tx, req, w.TeamKeys, scopes, actorEmail)
@@ -139,24 +139,31 @@ func (r *scheduleRepository) ImportRota(ctx context.Context, w RotaImportWrite, 
 // cutLeaveUnderAssignment takes the days an entry's window is worked out of the person's time away filed on the rota's teams, a run of consecutive days at a time.
 // A move (the Night cover) is never cut: it is where they work, not time off. The file's own absences go in after every assignment, so none of them is cut.
 func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeRequest,
-	teams []string, scopes map[string]string, actorEmail string) ([]AbsenceCut, error) {
+	teams []string, scopes map[string]windowDays, actorEmail string) ([]AbsenceCut, error) {
 	from, ferr := time.Parse(time.DateOnly, req.From)
 	to, terr := time.Parse(time.DateOnly, req.To)
 	if ferr != nil || terr != nil || req.ShiftCode == "" {
 		// applyRangeTx refuses it in its own words.
 		return nil, nil
 	}
-	scope, ok := scopes[req.ShiftCode]
+	win, ok := scopes[req.ShiftCode]
 	if !ok {
-		err := tx.QueryRow(ctx, `SELECT day_scope::text FROM team_schedule_shift WHERE code = $1`, req.ShiftCode).Scan(&scope)
+		var zoneID *string
+		err := tx.QueryRow(ctx, `SELECT day_scope::text, zone_id::text FROM team_schedule_shift WHERE code = $1`, req.ShiftCode).
+			Scan(&win.scope, &zoneID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read the window's day scope: %w", err)
 		}
-		scopes[req.ShiftCode] = scope
+		// applyRangeTx skips the same days: a special rotation day is a weekend.
+		if win.special, err = rotaSpecialSpan(ctx, tx, zoneID); err != nil {
+			return nil, err
+		}
+		scopes[req.ShiftCode] = win
 	}
+	scope := win.scope
 
 	var cut []AbsenceCut
 	var runFrom *time.Time
@@ -169,7 +176,7 @@ func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplySch
 		return err
 	}
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
-		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday
+		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || win.special.covers(d)
 		if (scope == "WEEKDAY" && weekend) || (scope == "WEEKEND" && !weekend) {
 			if err := flush(d.AddDate(0, 0, -1)); err != nil {
 				return cut, err
@@ -182,6 +189,12 @@ func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplySch
 		}
 	}
 	return cut, flush(to)
+}
+
+// windowDays is a window's day scope and its rota's special rotation days.
+type windowDays struct {
+	scope   string
+	special specialSpan
 }
 
 // ptrTo is a pointer to v.

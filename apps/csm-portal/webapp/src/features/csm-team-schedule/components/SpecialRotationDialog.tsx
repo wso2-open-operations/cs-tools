@@ -43,13 +43,16 @@ export default function SpecialRotationDialog({ open, onClose, rota }: SpecialRo
   const save = useSetSpecialRotation();
   const on = Boolean(rota?.specialStartsOn);
 
+  // Seeded once per opening: a catalogue refetch while the dialog is open
+  // must not replace what the lead has typed. The fields are controlled, so
+  // what is shown is always what Save sends.
   useEffect(() => {
     if (!open) return;
     setStartsOn(rota?.specialStartsOn ?? "");
     setEndsOn(rota?.specialEndsOn ?? "");
     save.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, rota?.specialStartsOn, rota?.specialEndsOn]);
+  }, [open]);
 
   const badRange = startsOn !== "" && endsOn !== "" && endsOn < startsOn;
   const submit = (payload: { startsOn: string | null; endsOn: string | null }): void => {
@@ -62,7 +65,8 @@ export default function SpecialRotationDialog({ open, onClose, rota }: SpecialRo
       <DialogContent>
         <Typography variant="body2" sx={{ mb: 2 }}>
           While on, every day runs like a weekend: Day (TZ1+2, 06:00–21:00) and Night (TZ3, 21:00–06:00) instead
-          of TZ1, TZ2 and TZ3. Turns already set are not changed: regenerate the month afterwards.
+          of TZ1, TZ2 and TZ3. Turns already set are not changed: regenerate every month the span touches
+          afterwards.
         </Typography>
         <Alert severity={on ? "warning" : "info"} sx={{ mb: 2 }}>
           {on
@@ -72,8 +76,7 @@ export default function SpecialRotationDialog({ open, onClose, rota }: SpecialRo
         <TextField
           label="From"
           type="date"
-          key={`from-${String(open)}`}
-          defaultValue={rota?.specialStartsOn ?? ""}
+          value={startsOn}
           onChange={(e) => setStartsOn(e.target.value)}
           InputLabelProps={{ shrink: true }}
           sx={{ mr: 2 }}
@@ -81,8 +84,7 @@ export default function SpecialRotationDialog({ open, onClose, rota }: SpecialRo
         <TextField
           label="To (optional)"
           type="date"
-          key={`to-${String(open)}`}
-          defaultValue={rota?.specialEndsOn ?? ""}
+          value={endsOn}
           onChange={(e) => setEndsOn(e.target.value)}
           InputLabelProps={{ shrink: true }}
           error={badRange}

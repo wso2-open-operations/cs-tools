@@ -20,6 +20,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import MyWeekStrip from "./MyWeekStrip";
+import { SpecialDayContext } from "../utils/specialDayContext";
 import {
   ANNUAL_LEAVE,
   EVENING,
@@ -28,6 +29,7 @@ import {
   TZ,
   TZ1,
   TZ1_L1,
+  TZ1_WE,
   TZ2,
   TZ3,
   absence,
@@ -130,5 +132,39 @@ describe("MyWeekStrip: a day card opens that day's view", () => {
     fireEvent.click(screen.getByRole("button", { name: /Wed Sep 23 2026: show everyone on rotation/ }));
     expect(onShowDay).not.toHaveBeenCalled();
     expect(container.querySelector(".peekgrid")).toHaveTextContent("Asela");
+  });
+});
+
+describe("MyWeekStrip: a special rotation day", () => {
+  it("counts only Day turns as the Day crew, and keeps a weekday turn set earlier on its own card", () => {
+    const tiered = (name: string, shiftCode: string, zoneCode: string, tier: "L1" | "L2" | "L3") => ({
+      ...assignment({ name, rotaDate: "2026-09-21", shiftCode, zoneCode }),
+      tier,
+    });
+    const DAY = { ...TZ1_WE, isEscalation: true, label: "Day" };
+    const { container } = render(
+      <SpecialDayContext.Provider value={(iso) => iso === "2026-09-21"}>
+        <MyWeekStrip
+          weekStart={MONDAY}
+          mine={[]}
+          everyone={[
+            tiered("Dana", DAY.code, "TZ1", "L1"),
+            // Set before the special rotation was switched on.
+            tiered("Jane", TZ1_L1.code, "TZ1", "L1"),
+          ]}
+          shifts={shiftMap(TZ1, TZ1_L1, TZ2, { ...TZ3, dayScope: "ANY" }, DAY)}
+          tz={TZ}
+          myAbsences={[]}
+          absenceKinds={[ANNUAL_LEAVE]}
+        />
+      </SpecialDayContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Mon Sep 21 2026: show everyone on rotation/ }));
+    const columns = [...container.querySelectorAll(".peekzones .pz")];
+    const dayL1 = columns[0].querySelectorAll(".pzt")[0];
+    expect(dayL1).toHaveTextContent("Dana");
+    expect(dayL1).not.toHaveTextContent("Jane");
+    // Jane is still shown, on her window's own card.
+    expect(container.querySelector(".peekzones")?.parentElement).toHaveTextContent("Jane");
   });
 });

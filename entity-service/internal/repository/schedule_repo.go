@@ -981,7 +981,10 @@ func syncMoveShifts(ctx context.Context, tx pgx.Tx, userID, from, to, actorEmail
 		            AND k.works_rota_there
 		            AND lower(ab.team_key) = lower(a.team_key)
 		            AND s.id = a.shift_id
-		            AND daterange(ab.starts_on, ab.ends_on, '[]') @> a.rota_date)`,
+		            AND daterange(ab.starts_on, ab.ends_on, '[]') @> a.rota_date
+		            -- The insert's own rule, so a day that stopped being worked
+		            -- (a special rotation day for a weekday window) loses its row.
+		            AND team_schedule_shift_works_on(s.id, a.rota_date))`,
 		userID, from, to); err != nil {
 		return fmt.Errorf("remove move shifts: %w", err)
 	}

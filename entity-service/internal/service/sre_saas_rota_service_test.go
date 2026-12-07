@@ -37,9 +37,10 @@ type fakeRotaWriter struct {
 	owned      repository.GeneratedRowIDs
 	ownerAsked string
 	// crew is what NightCrew answers; crewAsked is what it was asked for.
-	crew      []repository.RotaNightCrewRow
-	crewAsked [3]string
-	special   [2]*string
+	crew         []repository.RotaNightCrewRow
+	crewAsked    [3]string
+	special      [2]*string
+	specialCalls int
 }
 
 func (f *fakeRotaWriter) GeneratedRows(_ context.Context, owner string, _ []string, _, _ string) (repository.GeneratedRowIDs, error) {
@@ -61,6 +62,7 @@ func (f *fakeRotaWriter) NightCrew(_ context.Context, rotaCode, from, to string)
 
 func (f *fakeRotaWriter) SetSpecialRotation(_ context.Context, _ string, startsOn, endsOn *string, _ string) (bool, error) {
 	f.special = [2]*string{startsOn, endsOn}
+	f.specialCalls++
 	return true, nil
 }
 
@@ -714,20 +716,46 @@ func TestSetSpecialRotation(t *testing.T) {
 				if err != nil {
 					t.Fatalf("want ok, got %v", err)
 				}
-				if got.SpecialStartsOn != writer.special[0] || got.SpecialEndsOn != writer.special[1] {
-					t.Fatalf("answer %v/%v differs from what was written", got.SpecialStartsOn, got.SpecialEndsOn)
+				if writer.specialCalls != 1 {
+					t.Fatalf("written %d times, want once", writer.specialCalls)
+				}
+				for i, c := range []struct {
+					name          string
+					want, written *string
+					answered      *string
+				}{
+					{"startsOn", tc.starts, writer.special[0], got.SpecialStartsOn},
+					{"endsOn", tc.ends, writer.special[1], got.SpecialEndsOn},
+				} {
+					if !sameDate(c.want, c.written) || !sameDate(c.want, c.answered) {
+						t.Fatalf("[%d] %s: asked %v, written %v, answered %v", i, c.name, deref(c.want), deref(c.written), deref(c.answered))
+					}
 				}
 			case *apierror.ValidationError:
 				if !errors.As(err, &want) {
 					t.Fatalf("want 400, got %v", err)
 				}
+				if writer.specialCalls != 0 {
+					t.Fatal("a refused request was written")
+				}
 			case *apierror.ForbiddenError:
 				if !errors.As(err, &want) {
 					t.Fatalf("want 403, got %v", err)
 				}
+				if writer.specialCalls != 0 {
+					t.Fatal("a refused request was written")
+				}
 			}
 		})
 	}
+}
+
+// sameDate compares two optional dates by value; nil only equals nil.
+func sameDate(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func TestScheduleRota_SpecialOn(t *testing.T) {
