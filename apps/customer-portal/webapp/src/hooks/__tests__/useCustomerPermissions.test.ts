@@ -15,6 +15,8 @@
 // under the License.
 
 import { renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import {
@@ -288,6 +290,72 @@ describe("useCustomerPermissions & Permission Matrix", () => {
         expect(result.current.can("cases", "read")).toBe(true);
         expect(result.current.canAccessTimeCards).toBe(true);
         expect(result.current.canAccessChangeRequests).toBe(true);
+      });
+
+      describe("per-project write access", () => {
+        const readOnlyUser = (extra: Record<string, unknown> = {}) =>
+          vi.mocked(useGetUserDetails).mockReturnValue({
+            data: {
+              id: "usr-9",
+              email: "am@wso2.com",
+              firstName: "Account",
+              lastName: "Manager",
+              timeZone: "UTC",
+              roles: ["internal"],
+              isReadOnly: true,
+              ...extra,
+            },
+            isLoading: false,
+            isError: false,
+          } as ReturnType<typeof useGetUserDetails>);
+        const atProject = (id?: string) => ({ children }: { children: ReactNode }) =>
+          createElement(
+            MemoryRouter,
+            { initialEntries: [id ? `/projects/${id}` : "/"] },
+            createElement(
+              Routes,
+              null,
+              createElement(Route, { path: "projects/:projectId", element: children }),
+              createElement(Route, { path: "*", element: children }),
+            ),
+          );
+
+        it("stays read-only outside a project route even when ids are listed", () => {
+          readOnlyUser({ writableProjectIds: ["proj-1"] });
+          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject() });
+          expect(result.current.canCreateCase).toBe(false);
+        });
+
+        it("allows writes inside a listed project", () => {
+          readOnlyUser({ writableProjectIds: ["proj-1"] });
+          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-1") });
+          expect(result.current.isReadOnly).toBe(false);
+          expect(result.current.canCreateCase).toBe(true);
+          expect(result.current.canManageContacts).toBe(false); // role-based: internal is not an admin
+        });
+
+        it("stays read-only inside a project that is not listed", () => {
+          readOnlyUser({ writableProjectIds: ["proj-1"] });
+          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-2") });
+          expect(result.current.isReadOnly).toBe(true);
+          expect(result.current.canCreateCase).toBe(false);
+        });
+
+        it("stays read-only when the backend omits the list", () => {
+          readOnlyUser();
+          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-1") });
+          expect(result.current.canCreateCase).toBe(false);
+        });
+
+        it("does not change a user who is not read-only", () => {
+          vi.mocked(useGetUserDetails).mockReturnValue({
+            data: { id: "u", email: "a@x.com", firstName: "A", lastName: "B", timeZone: "UTC", roles: ["agent"], writableProjectIds: ["proj-1"] },
+            isLoading: false,
+            isError: false,
+          } as ReturnType<typeof useGetUserDetails>);
+          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-2") });
+          expect(result.current.canCreateCase).toBe(true);
+        });
       });
 
       it("defaults to false (full access) when the backend omits the field -- the normal case for a genuine customer/partner, who entity-service never classifies INTERNAL", () => {

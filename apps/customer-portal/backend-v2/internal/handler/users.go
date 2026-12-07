@@ -65,6 +65,21 @@ type UserHandler struct {
 	// middleware.CachedRoleResolver.IsInternalWriteBlocked, which enforces
 	// the same rule server-side on every write route.
 	internalWriteGroups []string
+	// writable backs GetMe's writableProjectIds; nil leaves it unset.
+	writable writableProjectsProvider
+}
+
+// writableProjectsProvider is the part of middleware.CachedRoleResolver that
+// lists the projects a read-only internal user may still write in.
+type writableProjectsProvider interface {
+	WritableProjects(ctx context.Context) ([]middleware.WritableProject, error)
+}
+
+// WithWritableProjects wires the provider behind GetMe's writableProjectIds.
+// Returns h for chaining.
+func (h *UserHandler) WithWritableProjects(p writableProjectsProvider) *UserHandler {
+	h.writable = p
+	return h
 }
 
 // NewUserHandler creates a UserHandler backed by the given entity and SCIM
@@ -127,6 +142,17 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	resp := dto.MapUserMe(result)
 	resp.IsReadOnly = h.isReadOnly(result.UserType, user.Groups)
+	if resp.IsReadOnly && h.writable != nil {
+		projects, werr := h.writable.WritableProjects(r.Context())
+		if werr != nil {
+			// Best effort: without the list the user is simply read-only
+			// everywhere, which is the safe answer.
+			slog.ErrorContext(r.Context(), "could not resolve writable projects", "userID", user.UserID, "err", summarizeErr(werr))
+		}
+		for _, p := range projects {
+			resp.WritableProjectIDs = append(resp.WritableProjectIDs, p.ID)
+		}
+	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup
 	// failure or miss is not fatal to the request — the profile is still

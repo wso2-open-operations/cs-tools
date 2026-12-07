@@ -396,3 +396,45 @@ func TestAccessService_ResolveScope_ViaCustomerPortal(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessService_ResolveScope_ScopeToMemberships(t *testing.T) {
+	tests := []struct {
+		name         string
+		id           auth.Identity
+		users        []repository.AccessUser
+		wantAll      bool
+		wantProjects []string
+	}{
+		{"customer portal + header + staff is scoped to their projects", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, false, []string{"p1"}},
+		{"customer portal, no header, staff stays unrestricted", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com"},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, true, nil},
+		{"header on the CSM portal client is ignored", auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			nil, true, nil},
+		{"header on a machine client is ignored", auth.Identity{Validated: true, ClientID: "csm-backend", UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			nil, true, nil},
+		{"header with no client is ignored", auth.Identity{Validated: true, UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, true, nil},
+		{"header on a customer changes nothing", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "c@example.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("EXTERNAL", true)}, false, []string{"p1"}},
+		{"a mixed identity still follows the external rule", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "m@wso2.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, false, []string{"p1"}},
+	}
+	for _, tt := range tests {
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}}
+		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if scope.Unrestricted != tt.wantAll {
+			t.Errorf("%s: Unrestricted = %v, want %v", tt.name, scope.Unrestricted, tt.wantAll)
+		}
+		if !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
+			t.Errorf("%s: ProjectIDs = %v, want %v", tt.name, scope.ProjectIDs, tt.wantProjects)
+		}
+		if tt.id.ScopeToMemberships && tt.id.ClientID == "customer-portal" && tt.users[0].UserType == "INTERNAL" && len(tt.users) == 1 && !scope.HasInternalAccess {
+			t.Errorf("%s: HasInternalAccess must stay true", tt.name)
+		}
+	}
+}
