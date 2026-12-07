@@ -111,6 +111,14 @@ catches it too.
       (`Config.Anchor`), not from `time.Now()` at retry time — a Thursday run retried after
       midnight must still announce Friday, not Monday (the rota reminder tasks get this right
       deliberately; a new date-sensitive task should follow the same pattern).
+- [ ] A handler that reads the claimed period (`schedule.PeriodFromContext`) still lets an explicit
+      anchor win where one is set on purpose: a rota "Send now" on a Saturday anchors to the Friday
+      before, and the manual task's own claimed period would announce next weekend instead.
+
+- [ ] A tryout (`TRYOUT_TASK`) that redirects a task's emails to its debug list also stops the
+      task's live side effects (a send record, a reminder stage, a claimed request), or the tryout
+      is refused: a redirected run that still records its send means the real audience never gets
+      it (found on the rota weekend notice, the holiday reminder and the "Send now" queue).
 
 ## Security
 

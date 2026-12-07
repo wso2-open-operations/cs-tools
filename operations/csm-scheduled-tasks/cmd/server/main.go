@@ -1605,11 +1605,11 @@ func main() {
 			if copyTaskRecipients {
 				copied = append(append(copied, to...), cc...)
 			}
-			return rotareminder.Config{
+			cfg := rotareminder.Config{
 				Family:         family,
 				Rotations:      rotations,
 				Copy:           copied,
-				RedirectTo:     rotaRedirect(task, os.Getenv("TRYOUT_TASK"), debugFor(recipientOverrides, task), splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))),
+				RedirectTo:     splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
 				ScheduleURL:    scheduleURL,
 				Invites:        invites,
 				OrganizerEmail: organizer,
@@ -1625,6 +1625,15 @@ func main() {
 				AlertTo:        append(append([]string{}, to...), alertRecipients...),
 				AlertCc:        cc,
 			}
+			// The rota handlers get the raw email client, so a tryout of one
+			// runs as "Send a test to me" aimed at its debug list: every email,
+			// alerts included, goes there marked [Test], invitations carry test
+			// event ids, and the weekend send record is neither read nor
+			// written, so the real reminders still go out afterwards.
+			if isTryoutOf(task, os.Getenv("TRYOUT_TASK")) {
+				cfg = rotareminder.AsTryout(cfg, debugFor(recipientOverrides, task))
+			}
+			return cfg
 		}
 		weekdayRotations := parseRotations("ROTA_REMINDER_WEEKDAY_SHIFTS",
 			envString("ROTA_REMINDER_WEEKDAY_SHIFTS", "CRE_MORNING=Morning,CRE_MORNING_OC=On-call,CRE_EVENING=Evening"))
@@ -1689,15 +1698,23 @@ func main() {
 		// there, so it goes once. Every reminder day is a weekday (a weekend
 		// holiday gets no tag), so the task runs Monday to Friday.
 		holidayReminderSchedule := scheduleFor(scheduleOverrides, holidayReminderTaskName, "30 3 * * 1-5")
+		// A tryout sends to the task's debug list and records no stage, so
+		// the leads still get that reminder when it is next due.
+		holidayRedirect := splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))
+		holidayTryout := isTryoutOf(holidayReminderTaskName, os.Getenv("TRYOUT_TASK"))
+		if holidayTryout {
+			holidayRedirect = debugFor(recipientOverrides, holidayReminderTaskName)
+		}
 		tasks = append(tasks, registry.Task{
 			Name:     holidayReminderTaskName,
 			Schedule: holidayReminderSchedule,
 			Handler: holidayreminder.Run(teamScheduleClient, emailClient, holidayreminder.Config{
 				ScheduleURL:   scheduleURL,
-				RedirectTo:    rotaRedirect(holidayReminderTaskName, os.Getenv("TRYOUT_TASK"), debugFor(recipientOverrides, holidayReminderTaskName), splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))),
+				RedirectTo:    holidayRedirect,
 				EmailsEnabled: alertsEnabled,
 				Zone:          rotaZone,
 				Anchor:        periodStart(holidayReminderSchedule),
+				Tryout:        holidayTryout,
 			}),
 			To: holidayReminderTo,
 			Cc: holidayReminderCc,
@@ -1934,6 +1951,10 @@ func main() {
 		return
 	}
 	if tryout := strings.TrimSpace(os.Getenv("TRYOUT_TASK")); tryout != "" {
+		if reason := tryoutRefusal(tryout); reason != "" {
+			slog.Error("TRYOUT_TASK refused", "task", tryout, "reason", reason)
+			os.Exit(1)
+		}
 		runTryout(tasks, tryout, debugFor(recipientOverrides, tryout), alertsEnabled)
 		return
 	}
@@ -2355,16 +2376,21 @@ func debugFor(overrides map[string]subCronRecipients, taskName string) []string 
 	return out
 }
 
-// rotaRedirect is where a rota task's emails go instead of their real
-// recipients (rotareminder.Config.RedirectTo): the task's debug list when this
-// process is a tryout of that task, since the rota handlers get the raw email
-// client and a tryout must not reach the real rota; otherwise
-// ROTA_REMINDER_REDIRECT_TO (configured), which is empty in production.
-func rotaRedirect(task, tryout string, debug, configured []string) []string {
-	if strings.TrimSpace(tryout) == task {
-		return debug
+// isTryoutOf is whether this process is a tryout (TRYOUT_TASK) of task.
+func isTryoutOf(task, tryout string) bool {
+	return strings.TrimSpace(tryout) == task
+}
+
+// tryoutRefusal is why a task may not be tried out, or "" when it may.
+// rota_manual_reminder claims the waiting "Send now" requests from the Rota
+// Access card: a tryout would send them to the debug list and report them
+// sent, so the rota never gets them. The card's "Send a test to me" is the
+// safe way to see what it sends.
+func tryoutRefusal(task string) string {
+	if task == "rota_manual_reminder" {
+		return "it would claim real \"Send now\" requests and report them sent; use the Rota Access card's \"Send a test to me\" instead"
 	}
-	return configured
+	return ""
 }
 
 // tasksWithDebugRecipients names every task whose SUB_CRON_RECIPIENTS entry

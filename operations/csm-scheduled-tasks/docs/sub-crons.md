@@ -372,7 +372,7 @@ Two tasks, off unless `PRODUCT_DISCUSSION_REPORTS_ENABLED=true`.
 
 Two mechanisms exist, both documented in the [README](../README.md#debug-mail-mode-and-tryouts):
 
-- **Tryout** (`TRYOUT_TASK`): runs one task's handler once, outside the ledger, and refuses unless that task has a `debug` list. The `debug` list redirects only the report tasks and `acp_closure` (and `case_autoclosure` is forced to a dry run). A rota task's tryout (the five rota tasks and `holiday_availability_reminder`) sends every reminder to its `debug` list instead of the rota (`rotaRedirect`), listing who it was meant for. It is still not a safe sandbox for every task: tasks that write elsewhere really write.
+- **Tryout** (`TRYOUT_TASK`): runs one task's handler once, outside the ledger, and refuses unless that task has a `debug` list. The `debug` list redirects only the report tasks and `acp_closure` (and `case_autoclosure` is forced to a dry run). A rota task's tryout runs as a test sent to its `debug` list: every email, alerts included, goes there marked "[Test]", and the weekend send record is untouched. `holiday_availability_reminder`'s tryout sends to its `debug` list and records no stage. `rota_manual_reminder` is refused (it would claim real "Send now" requests); use the Rota Access card's "Send a test to me". It is still not a safe sandbox for every task: tasks that write elsewhere really write.
 - **Run-now:** runs one registered task once and exits, also without the ledger. Every report task accepts a replacement audience, the two worklog reports accept a window, and `time_card_report` accepts a project key and an explicit `to`.
 
 Because neither writes a ledger row, the scheduled run for the same period still

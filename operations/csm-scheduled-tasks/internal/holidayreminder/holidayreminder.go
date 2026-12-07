@@ -66,6 +66,10 @@ type Config struct {
 	// Anchor returns the run's scheduled firing time, so a retry still sends
 	// that morning's reminders. Nil means time.Now.
 	Anchor func() time.Time
+	// Tryout is a TRYOUT_TASK run: it sends (to RedirectTo, its debug list)
+	// but records no stage, so the real audience still gets that reminder
+	// when it is next due.
+	Tryout bool
 }
 
 // Run returns the task's handler.
@@ -134,6 +138,10 @@ func Run(client Client, email EmailSender, cfg Config) func(ctx context.Context)
 			if err := email.SendEmail(ctx, to, nil, subject, body); err != nil {
 				slog.ErrorContext(ctx, "holiday availability: email failed", "team", r.Availability.TeamKey, "date", r.Availability.Date, "stage", r.Stage, "err", err)
 				failed = append(failed, label+" ("+r.Stage+")")
+				continue
+			}
+			if cfg.Tryout {
+				sent++
 				continue
 			}
 			if err := client.RecordHolidayReminder(ctx, r.Availability.TeamKey, r.Availability.Date, r.Stage); err != nil {

@@ -233,13 +233,16 @@ func ComingMonday(today time.Time) time.Time {
 	return today.AddDate(0, 0, ahead)
 }
 
-// anchor is the moment the run's rota days are counted from: the period the
-// engine claimed for this run, when there is one, since re-deriving it from
-// the clock (Config.Anchor) after slow earlier tasks in the same tick can
-// already give the next period and announce the wrong days under this
-// claim. Outside the engine (run-now, a tryout) it is Config.Anchor, then Now.
+// anchor is the moment the run's rota days are counted from: for a scheduled
+// reminder the period the engine claimed for this run, when there is one,
+// since re-deriving it from the clock (Config.Anchor) after slow earlier
+// tasks in the same tick can already give the next period and announce the
+// wrong days under this claim. A "Send now" (Manual) keeps the anchor it was
+// given (from a Saturday, the Friday before, so it is this weekend), whatever
+// period the manual task claimed. Outside the engine (run-now, a tryout) it is
+// Config.Anchor, then Now.
 func (cfg Config) anchor(ctx context.Context) time.Time {
-	if p, ok := schedule.PeriodFromContext(ctx); ok {
+	if p, ok := schedule.PeriodFromContext(ctx); ok && !cfg.Manual {
 		return p
 	}
 	if cfg.Anchor != nil {

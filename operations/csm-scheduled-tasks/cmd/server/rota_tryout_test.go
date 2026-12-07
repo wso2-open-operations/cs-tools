@@ -16,31 +16,35 @@
 
 package main
 
-import (
-	"slices"
-	"testing"
-)
+import "testing"
 
-// A tryout of a rota task sends every email to the task's debug list, never
-// to the rota; every other run keeps ROTA_REMINDER_REDIRECT_TO.
-func TestRotaRedirect(t *testing.T) {
-	debug := []string{"debug@example.com"}
-	configured := []string{"inbox@example.com"}
+// isTryoutOf says whether this process is a tryout (TRYOUT_TASK) of task.
+func TestIsTryoutOf(t *testing.T) {
 	for _, c := range []struct {
-		name, task, tryout string
-		want               []string
+		task, tryout string
+		want         bool
 	}{
-		{"tryout of this task", "rota_monday_reminder", "rota_monday_reminder", debug},
-		{"tryout with spaces", "rota_monday_reminder", " rota_monday_reminder ", debug},
-		{"tryout of another task", "rota_monday_reminder", "rota_weekday_reminder", configured},
-		{"no tryout", "rota_monday_reminder", "", configured},
+		{"rota_monday_reminder", "rota_monday_reminder", true},
+		{"rota_monday_reminder", " rota_monday_reminder ", true},
+		{"rota_monday_reminder", "rota_weekday_reminder", false},
+		{"rota_monday_reminder", "", false},
 	} {
-		if got := rotaRedirect(c.task, c.tryout, debug, configured); !slices.Equal(got, c.want) {
-			t.Errorf("%s: rotaRedirect = %v, want %v", c.name, got, c.want)
+		if got := isTryoutOf(c.task, c.tryout); got != c.want {
+			t.Errorf("isTryoutOf(%q, %q) = %v, want %v", c.task, c.tryout, got, c.want)
 		}
 	}
-	// No redirect configured and no tryout: the real rota, as before.
-	if got := rotaRedirect("rota_monday_reminder", "", debug, nil); len(got) != 0 {
-		t.Errorf("no tryout, nothing configured: rotaRedirect = %v, want none", got)
+}
+
+// A tryout of the "Send now" task would claim real requests from the Rota
+// Access card and report them sent to the debug list, so it is refused; every
+// other task's tryout is not.
+func TestTryoutRefusal(t *testing.T) {
+	if tryoutRefusal("rota_manual_reminder") == "" {
+		t.Error("a tryout of rota_manual_reminder is not refused")
+	}
+	for _, task := range []string{"rota_monday_reminder", "rota_weekend_notice", "holiday_availability_reminder", "stale_cases_report"} {
+		if r := tryoutRefusal(task); r != "" {
+			t.Errorf("tryout of %s refused: %s", task, r)
+		}
 	}
 }
