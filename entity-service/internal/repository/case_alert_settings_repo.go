@@ -646,7 +646,7 @@ func (r *caseAlertSettingsRepository) DeleteValue(ctx context.Context, actor, id
 // what a case or incident can be assigned to and paged for. The product SME
 // teams of the CRE case Git issue calls (sme_git_issue_team, typed sme-*) are
 // not among them: they are not paged from a rota and are set up on the SME tab.
-const routeGroupWhere = `t.type IS NOT NULL AND lower(t.type) LIKE ANY (ARRAY['cre%', 'sre%', 'sme%'])
+const routeGroupWhere = /* #nosec G101 -- a SQL predicate, not a credential */ `t.type IS NOT NULL AND lower(t.type) LIKE ANY (ARRAY['cre%', 'sre%', 'sme%'])
 	AND lower(t.type) NOT LIKE '%leadership%' AND lower(COALESCE(t.name, '')) NOT LIKE '%leadership%'
 	AND btrim(COALESCE(t.name, '')) <> ''
 	AND NOT EXISTS (SELECT 1 FROM sme_git_issue_team g WHERE g.team_id = t.id)`

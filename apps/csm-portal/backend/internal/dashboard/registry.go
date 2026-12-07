@@ -540,7 +540,7 @@ func resolvablePresets(dir string, sharedPresets map[string]map[string]any) (map
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		raw, err := os.ReadFile(path) //nolint:gosec // path is deployment configuration, not user input
+		raw, err := os.ReadFile(path) // #nosec G304 -- path is deployment configuration, not user input
 		if err != nil {
 			return nil, fmt.Errorf("dashboard definitions: read %q: %w", path, err)
 		}
