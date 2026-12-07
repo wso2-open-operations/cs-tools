@@ -1772,7 +1772,7 @@ export default function MonthRoster({
                               : `${zoneLabelOn(shifts, z, weekend)}: TZ1 and TZ2 are one crew at the weekend`
                       }
                     >
-                      {/* "TZ1+2" at the weekend, when TZ1 and TZ2 are one crew; Day and Night on a special day. */}
+                      {/* "TZ1+2" at the weekend and on a special day, when TZ1 and TZ2 are one crew. */}
                       {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, special)}
                     </th>
                     );

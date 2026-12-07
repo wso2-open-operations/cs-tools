@@ -472,7 +472,11 @@ span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
   readiness reads it the same way.
 - **Generate month** gives a special weekday each team's Day L1/L2 on
   `SRE_WE_TZ1`, the shared Night crew and the L3s; no TZ1/TZ2 turns, no regular
-  hours and no lieu leave.
+  hours and no lieu leave. A TZ1 or TZ2 turn set by hand on a special weekday
+  is kept, like every hand-set turn, and fills its team's Day slot for its tier
+  (`saasClashesWithHand`), so nobody is generated on top of it. Not on a
+  weekend, special or not: the weekend crew and the lieu its on-call earns are
+  generated as usual.
 - **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
   the Day and Night windows are paged as they are at a weekend.
 - Switching does not change turns already set: regenerate every month the span
@@ -487,6 +491,9 @@ span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
   hold for their whole write; an import also carries the span its file was
   checked against and is refused (409) if the stored one differs once it holds
   the lock.
+- **The portal names a special day's zones as at a weekend** (TZ1+2, TZ3), not
+  "Day" / "Night": those are IaaS's own zones (`IAAS_D`, `IAAS_N`), shown on the
+  same SRE roster, so a second "Day" would read as one crew.
 - **Clear in the roster is decided per day**: over a span, a day its standing
   window is worked on goes back to it and any other day (a weekend, a special
   day for a zoned window) is emptied, written a run of days at a time.

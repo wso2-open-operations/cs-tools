@@ -507,7 +507,6 @@ export function escalationGrid(shifts: ScheduleShift[], iso: string, special = f
       // the weekend crew's own name where it has one ("TZ1+2"), else the
       // zone with its rotation ("Moesif Day"; SRE's zones keep their codes)
       label: (() => {
-        if (special) return zoneLabelOn(shifts, zoneCode, weekend, true);
         const crew = zoneLabelOn(shifts, zoneCode, weekend);
         return crew !== zoneDisplayName(zoneCode) ? crew : rotaZoneName(shifts, zoneCode);
       })(),
@@ -570,13 +569,14 @@ export function zoneLabelOn(
   weekend: boolean,
   special = false,
 ): string {
+  // A special rotation day is named as a weekend is ("TZ1+2", "TZ3"), never
+  // "Day" / "Night": those are IaaS's own zones (IAAS_D, IAAS_N), shown beside
+  // SaaS's, and a second "Day" would say two different crews are one.
   if (!weekend && !special) return zoneDisplayName(zoneCode);
   const list = Array.isArray(shifts) ? shifts : [...shifts.values()];
   const own = list.find(
     (s) => s.isEscalation && !s.tier && s.zoneCode === zoneCode && s.dayScope === "WEEKEND",
   );
-  // On a special rotation day the weekend crew is the Day, the rest the Night.
-  if (special) return own ? "Day" : "Night";
   // Only a short code that extends the zone's own ("TZ1" -> "TZ1+2") names
   // the crew; anything else ("L1") is the chip, not a zone name.
   return own?.shortCode && own.shortCode !== zoneCode && own.shortCode.startsWith(zoneCode)

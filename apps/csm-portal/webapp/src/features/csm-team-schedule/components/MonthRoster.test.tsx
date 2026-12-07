@@ -1765,7 +1765,15 @@ describe("MonthRoster: a special rotation day", () => {
   const SPECIAL = "2026-09-21";
   // As the catalogue has it: TZ1 and TZ2 on weekdays, one weekend Day window
   // in TZ1, and the Night (TZ3) every day.
-  const shifts = shiftMap(TZ1, TZ2, { ...TZ3, family: "SRE", dayScope: "ANY" }, TZ1_WE);
+  const shifts = shiftMap(
+    TZ1,
+    TZ2,
+    { ...TZ3, family: "SRE", dayScope: "ANY" },
+    { ...TZ1_WE, isEscalation: true, tier: undefined, shortCode: "TZ1+2" },
+    // IaaS's own Day and Night zones sit beside SaaS's on the SRE roster.
+    shift({ code: "SRE_IAAS_DAY", family: "SRE", zoneCode: "IAAS_D", dayScope: "ANY", isEscalation: true, shortCode: "Day" }),
+    shift({ code: "SRE_IAAS_NIGHT", family: "SRE", zoneCode: "IAAS_N", dayScope: "ANY", isEscalation: true, shortCode: "Night" }),
+  );
   function renderSpecial(assignments: ReturnType<typeof assignment>[]) {
     const props = {
       month: MONDAY,
@@ -1802,16 +1810,18 @@ describe("MonthRoster: a special rotation day", () => {
     const { container } = renderSpecial([
       assignment({ name: "Apollo01", rotaDate: SPECIAL, shiftCode: TZ2.code, zoneCode: "TZ2", teamKey: "delta" }),
     ]);
-    expect(zonesUnder(container, 21)).toEqual(["Day", "TZ2", "Night"]);
+    expect(zonesUnder(container, 21)).toEqual(["TZ1+2", "TZ2", "TZ3", "Day", "Night"]);
     expect(container.querySelector('thead th.zc[title^="TZ2: a turn set before the special rotation"]')).not.toBeNull();
     // An ordinary weekday keeps its three zones.
-    expect(zonesUnder(container, 22)).toEqual(["TZ1", "TZ2", "TZ3"]);
+    expect(zonesUnder(container, 22)).toEqual(["TZ1", "TZ2", "TZ3", "Day", "Night"]);
   });
 
-  it("has only Day and Night when no weekday zone holds a turn", () => {
+  it("is split as at a weekend when no weekday zone holds a turn, with one Day column: IaaS's", () => {
     const { container } = renderSpecial([
       assignment({ name: "Apollo01", rotaDate: SPECIAL, shiftCode: TZ1_WE.code, zoneCode: "TZ1", teamKey: "delta" }),
     ]);
-    expect(zonesUnder(container, 21)).toEqual(["Day", "Night"]);
+    const cols = zonesUnder(container, 21);
+    expect(cols).toEqual(["TZ1+2", "TZ3", "Day", "Night"]);
+    expect(cols.filter((c) => c === "Day")).toHaveLength(1);
   });
 });
