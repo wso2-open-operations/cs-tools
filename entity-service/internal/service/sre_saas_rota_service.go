@@ -327,7 +327,7 @@ func (s *rotaGenerateService) GenerateMonth(ctx context.Context, req domain.Gene
 			}
 			continue
 		}
-		if saasClashesWithHand(t, byHand, windows) {
+		if saasClashesWithHand(t, byHand, windows, special) {
 			keptByHand++
 			continue
 		}
@@ -767,7 +767,7 @@ func saasTierOf(code, tier string) string {
 	return tier
 }
 
-func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, windows map[string][2]int) bool {
+func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, windows map[string][2]int, special map[string]bool) bool {
 	w := windows[t.ShiftCode]
 	for _, a := range byHand {
 		if a.RotaDate != t.RotaDate {
@@ -781,11 +781,13 @@ func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, 
 		if sameSlot && a.ShiftCode == t.ShiftCode && tier == t.Tier {
 			return true
 		}
-		// The Day crew (SRE_WE_TZ1) stands in for TZ1 and TZ2: on a special
-		// rotation day, a TZ1 or TZ2 turn a lead set by hand -- kept through the
-		// regenerate -- already fills its team's slot for that tier, so nobody
-		// is generated on top of it. The lead keeps or clears it.
-		if t.ShiftCode == saasShiftWeekend && a.TeamKey == t.TeamKey && saasIsDayZoneShift(a.ShiftCode) &&
+		// The Day crew (SRE_WE_TZ1) stands in for TZ1 and TZ2 on a special
+		// rotation day only: there, a TZ1 or TZ2 turn a lead set by hand -- kept
+		// through the regenerate -- already fills its team's slot for that tier,
+		// so nobody is generated on top of it. The lead keeps or clears it. On an
+		// ordinary weekend such a row (an assignment can be stored on any day)
+		// covers only its own hours, and the weekend crew is still generated.
+		if special[t.RotaDate] && t.ShiftCode == saasShiftWeekend && a.TeamKey == t.TeamKey && saasIsDayZoneShift(a.ShiftCode) &&
 			saasTierOf(a.ShiftCode, tier) == t.Tier {
 			return true
 		}
