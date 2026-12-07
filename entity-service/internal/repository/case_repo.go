@@ -5283,10 +5283,6 @@ func scanCaseActivity(row interface{ Scan(...any) error }) (domain.CaseActivity,
 	if a.CreatedBy != nil {
 		a.CreatedBy.IsInternal = createdByInternal
 	}
-	// An announcement update posted as "system" carries no real name either.
-	if a.CreatedBy != nil && a.CreatedBy.Email == domain.SystemAuthorLabel {
-		a.CreatedByFirstName, a.CreatedByLastName = "", ""
-	}
 	switch kind {
 	case "comment":
 		a.Type = domain.ActivityTypeComment

@@ -241,10 +241,13 @@ func WithDeletedAttachmentsForCSMPortal(svc CaseService, csmPortalClientID strin
 // from the person's token roles there, the same trust the admin delete uses).
 // Any other caller's request for it is ignored.
 func (s *caseService) mayListDeletedAttachments(ctx context.Context, req domain.SearchAttachmentsRequest) bool {
-	if !req.DeletedOnly || s.csmPortalClientID == "" {
-		return false
-	}
-	return auth.IdentityFromContext(ctx).ClientID == s.csmPortalClientID
+	return req.DeletedOnly && s.isCSMPortalCaller(ctx)
+}
+
+// isCSMPortalCaller is whether the request comes from the CSM portal backend.
+// An unset client id never matches.
+func (s *caseService) isCSMPortalCaller(ctx context.Context) bool {
+	return s.csmPortalClientID != "" && auth.IdentityFromContext(ctx).ClientID == s.csmPortalClientID
 }
 
 func WithSLAEngine(svc CaseService, slaEngine SLAEngineService) CaseService {
@@ -1591,12 +1594,7 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 	// comment.created_by (migration 0040) is a free-text VARCHAR, not a
 	// UUID FK -- see CaseRepository.CreateCaseComment's own doc comment.
 	req.CreatedBy = actorEmail
-	// "Post as system" is the CSM portal's announcement-update fan-out only.
-	// Any other caller's request for it is dropped, not refused, so the comment
-	// is simply authored by the caller; the repository then applies it only to
-	// an announcement.
-	req.AsSystem = req.AsSystem && s.csmPortalClientID != "" &&
-		auth.IdentityFromContext(ctx).ClientID == s.csmPortalClientID
+	req.AsSystem = req.AsSystem && s.isCSMPortalCaller(ctx)
 	// At most MaxInlineImagesPerContent images and the total size limit, checked
 	// before the comment is saved.
 	if s.imageLinker != nil && mayHaveInlineImages(req.Content) {

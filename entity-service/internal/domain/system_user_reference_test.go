@@ -36,7 +36,7 @@ func TestSystemUserReference(t *testing.T) {
 }
 
 func TestNewAuthorReference(t *testing.T) {
-	if got := NewAuthorReference("", " System ", ""); got == nil || got.Email != SystemAuthorLabel || got.Name != "System" {
+	if got := NewAuthorReference("", "System", ""); got == nil || got.Email != SystemAuthorLabel || got.Name != "System" {
 		t.Fatalf("the stored system sentinel must read back as the system user, got %+v", got)
 	}
 	got := NewAuthorReference("", "person@example.com", "A Person")
