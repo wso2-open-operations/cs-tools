@@ -1648,6 +1648,14 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	isInternalCaller := true
 	if scope, err := s.access.ResolveScope(ctx); err == nil {
 		isInternalCaller = scope.Unrestricted || scope.HasInternalAccess
+		// A WSO2 staff member who is a registered contact of the case's project
+		// and acts through the customer portal is that project's customer there:
+		// the customer's transitions and no resolution fields, as for any contact.
+		// Staff who are not a contact of the project keep the staff rules.
+		if isInternalCaller && scope.ViaCustomerPortal && before != nil &&
+			before.ProjectDetails != nil && slices.Contains(scope.ContactProjectIDs, before.ProjectDetails.ID) {
+			isInternalCaller = false
+		}
 	} else if req.State != nil {
 		return domain.UpdateCaseResponse{}, err
 	}

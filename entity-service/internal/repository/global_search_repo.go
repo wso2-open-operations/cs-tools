@@ -95,6 +95,12 @@ type SearchScope struct {
 	// caller can see, so its change-request counts use the customer grouping
 	// (crOutstandingStatesFor) for staff too, or a staff user's card and list disagree.
 	ViaCustomerPortal bool
+	// ContactProjectIDs is, for a customer portal request, the projects the
+	// caller's email is a REGISTERED project contact of, whoever else they are.
+	// It lets a WSO2 staff member who is also a contact of a project act as that
+	// project's customer there (see caseService.UpdateCase). Empty for every
+	// other client.
+	ContactProjectIDs []string
 }
 
 // scopePredicate is the single place the "row belongs to one of the caller's
