@@ -100,11 +100,13 @@ func gateOverdueSuspension(reader entityReader, updater projectUpdater, ntf noti
 			Fires:         true,
 			ShouldNotify:  true,
 		}
+		outcome := new(bool)
 		return &cascadeDecision{
 			decision: decision,
 			act: func(ctx context.Context, alreadyClosed bool, history *json.RawMessage) error {
-				return actOverdueWarning(ctx, reader, updater, ntf, proj, alreadyClosed, history, now, od)
+				return actOverdueWarning(ctx, reader, updater, ntf, proj, alreadyClosed, history, now, od, outcome)
 			},
+			actedOutcome: outcome,
 		}, nil
 	}
 
@@ -133,22 +135,36 @@ func daysSince(from, now time.Time) int {
 }
 
 // actOverdueWarning sends the internal-only overdue warning and records it as
-// the 7-day window with the date. It never suspends and never emails the
-// customer. A project already closed (by the other track, this run or an
+// the 7-day window with the date, only when it was delivered: an undelivered
+// warning (no usable internal recipient, or a notifier that only logs) writes
+// nothing and is counted in ProjectsOverdueWarningUndelivered, so the next run
+// sends it again and no project is suspended that nobody was warned about. It
+// never suspends and never emails the customer. A project already closed (by the other track, this run or an
 // earlier one) is left alone: a warning for a suspension that is not coming
 // would only confuse.
-func actOverdueWarning(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, proj project, alreadyClosed bool, history *json.RawMessage, now time.Time, od *overdueRun) error {
+func actOverdueWarning(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, proj project, alreadyClosed bool, history *json.RawMessage, now time.Time, od *overdueRun, acted *bool) error {
 	if !dimensionOpen(proj.EndDateClosureState) || alreadyClosed {
 		return nil
 	}
 	if err := probeRecordWrite(ctx, updater, proj.ID, *history); err != nil {
 		return err
 	}
+	*acted = true
 	delivered, err := notifyOverdueWarning(ctx, reader, ntf, proj, now, od.graceDays())
 	if err != nil {
 		return fmt.Errorf("sweep: overdue warning for project %s: %w", proj.ID, err)
 	}
-	if err := recordNoticeSentWith(ctx, updater, proj.ID, history, closure.NoticeWindow7, delivered,
+	if !delivered {
+		// Nobody was told (no usable internal recipient, or the notifier only
+		// logs). Nothing is recorded, so the next run tries again and the
+		// project cannot be suspended until a warning was really delivered.
+		*acted = false
+		if od != nil && od.result != nil {
+			od.result.ProjectsOverdueWarningUndelivered++
+		}
+		return nil
+	}
+	if err := recordNoticeSentWith(ctx, updater, proj.ID, history, closure.NoticeWindow7, true,
 		map[string]string{suspensionstate.OverdueWarnedOnField: suspendedOn(now)}); err != nil {
 		return fmt.Errorf("sweep: record overdue warning for project %s: %w", proj.ID, err)
 	}
@@ -205,11 +221,10 @@ Best Regards,
 %[6]s Team`
 
 // overdueWarningBody fills overdueWarningBodyTemplate. The suspension date is
-// the earliest run it can happen on: graceDays after the warning, and never
-// the day of the warning itself (a run does not warn and suspend together).
+// the earliest date the gate allows: graceDays after the warning (the warning
+// run itself never suspends, but a later run the same day can with a grace of 0).
 func overdueWarningBody(proj project, accountOwnerName string, now time.Time, graceDays int) string {
-	wait := max(graceDays, 1)
-	earliest := now.In(suspensionDateZone).AddDate(0, 0, wait).Format("2006-01-02")
+	earliest := now.In(suspensionDateZone).AddDate(0, 0, graceDays).Format("2006-01-02")
 	return fmt.Sprintf(overdueWarningBodyTemplate, accountOwnerName, proj.Name, proj.ProjectKey,
 		formatDate(proj.StartDate), formatDate(proj.EndDate), notify.CompanyName(), earliest)
 }

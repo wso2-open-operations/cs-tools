@@ -423,3 +423,58 @@ func TestRunWith_CustomerEmailLimitOption(t *testing.T) {
 		}
 	}
 }
+
+// A warning that reached nobody is not recorded: no state write, no
+// suspension, counted as undelivered and not as acted, and the next run (even
+// long after the grace would have passed) sends it again instead of suspending.
+func TestOverdueGate_UndeliveredWarningIsNotRecordedAndBlocksSuspension(t *testing.T) {
+	var res Result
+	od := &overdueRun{GraceDays: 7, CustomerEmailMaxOverdueDays: 30, result: &res}
+	ntf := &mockNotifier{} // delivered=false, as an unusable recipient or a logging notifier
+	for i, now := range []time.Time{day0Now, day0Now.AddDate(0, 0, 30)} {
+		updater := &mockProjectUpdater{}
+		acted, err := processProject(context.Background(), businessContactReader(), updater, ntf, now, overdueProject(""), od)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acted {
+			t.Errorf("run %d: acted = true, want false for a warning nobody received", i)
+		}
+		if len(updater.calls) != 0 || len(updater.sfSuspendCalls) != 0 {
+			t.Errorf("run %d: writes=%d salesforce=%d, want nothing recorded and no suspension", i, len(updater.calls), len(updater.sfSuspendCalls))
+		}
+	}
+	if len(ntf.sent) != 2 || res.ProjectsOverdueWarningUndelivered != 2 || res.ProjectsOverdueWarned != 0 {
+		t.Errorf("notices=%d undelivered=%d warned=%d, want the warning retried each run", len(ntf.sent), res.ProjectsOverdueWarningUndelivered, res.ProjectsOverdueWarned)
+	}
+}
+
+// A delivered warning counts as acted and is recorded with its date.
+func TestOverdueGate_DeliveredWarningCountsAsActed(t *testing.T) {
+	updater := &mockProjectUpdater{}
+	acted, err := processProject(context.Background(), businessContactReader(), updater, delivering(), day0Now, overdueProject(""), nil)
+	if err != nil || !acted || !wroteField(updater.calls, "suspensionProcessState") {
+		t.Errorf("acted=%v err=%v writes=%d, want acted and recorded", acted, err, len(updater.calls))
+	}
+}
+
+// A project already closed is not warned about and is not counted as acted.
+func TestOverdueGate_AlreadyClosedProjectIsNotCountedAsActed(t *testing.T) {
+	proj := overdueProject("")
+	proj.ClosureState = strPtr("Suspended")
+	acted, err := processProject(context.Background(), businessContactReader(), &mockProjectUpdater{}, delivering(), day0Now, proj, nil)
+	if err != nil || acted {
+		t.Errorf("acted=%v err=%v, want not acted", acted, err)
+	}
+}
+
+// With a grace of 0 the warning names today, the date the gate can suspend on.
+func TestOverdueWarningBody_GraceZeroNamesToday(t *testing.T) {
+	body := overdueWarningBody(overdueProject(""), "Jane Doe", day0Now, 0)
+	if !strings.Contains(body, "on or after 2026-07-28") {
+		t.Errorf("body:\n%s\nwant it to name 2026-07-28", body)
+	}
+	if body7 := overdueWarningBody(overdueProject(""), "Jane Doe", day0Now, 7); !strings.Contains(body7, "on or after 2026-08-04") {
+		t.Errorf("grace 7 body does not name 2026-08-04:\n%s", body7)
+	}
+}

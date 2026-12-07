@@ -193,9 +193,12 @@ Consequences of the order:
 | `ACP_EXCLUDED_PROJECT_TYPES` | unset = `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support`, `internal` | Project types skipped. Set but empty skips no type; an unknown value stops startup |
 
 A project found past its end date with no 7-day notice recorded is not suspended in that run. It gets an
-internal-only warning (never the customer), recorded as the 7-day notice with the date, and is suspended,
-with the customer notice, once that date is `ACP_OVERDUE_GRACE_DAYS` days ago. A project that got its 7-day
-notice on schedule is suspended the day after its end date as before. A renewal clears the warning. A project more than `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` days past its end date is suspended without the customer notice, so very old projects are not emailed.
+internal-only warning (never the customer), recorded as the 7-day notice with the date only if it was delivered, and is suspended,
+with the customer notice, once that date is `ACP_OVERDUE_GRACE_DAYS` days ago. A warning that reached nobody
+(no usable internal recipient, or email sending off, or a dry run) is not recorded and is retried next run, and the
+undelivered count is in the "acp: finished" line: with no deliverable internal recipient, or with email sending
+disabled, an overdue project is never suspended by ACP, by design. A project that got its 7-day
+notice on schedule is suspended the day after its end date as before. A renewal clears the warning only when the end date moves to more than 7 days away; a nearer date keeps it. A project more than `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` days past its end date is suspended without the customer notice, so very old projects are not emailed.
 
 Startup refuses combinations that would harm customers:
 

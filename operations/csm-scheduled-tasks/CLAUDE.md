@@ -646,9 +646,14 @@ both places.
     Renewal Manager, Technical Owner; never the customer, subject `[ACP] Overdue Project Warning of ...`,
     saying the project is past its end date and will be suspended on or after a date) and records it in
     `based_on_subscription_end_date` as `7_days_notice` plus `overdue_warned_on` (YYYY-MM-DD in the
-    operations zone). It does not suspend and does not email the customer. A recorded delivery that
-    was only logged is `IGNORED`, as for every notice. `Result.ProjectsOverdueWarned` counts these; the
-    "acp: finished" line carries it.
+    operations zone). It does not suspend and does not email the customer. **The warning is recorded only if
+    it was delivered**: when it reached nobody (no usable internal recipient, or a notifier that only
+    logs: email sending off, a dry run) nothing is written, the next run tries again, and
+    `Result.ProjectsOverdueWarningUndelivered` counts it. So a project with no deliverable internal
+    recipient, or with email sending disabled, is **never suspended by ACP, by design**: it is never
+    suspended unless a warning was really delivered. `Result.ProjectsOverdueWarned` counts the delivered
+    ones; the "acp: finished" line carries both. `ProjectsActed` counts a warning only when it was
+    delivered, and does not count a project already closed.
   - **Case B (a notice is recorded).** A `7_days_notice` carrying `overdue_warned_on` suspends only once
     that date is at least `ACP_OVERDUE_GRACE_DAYS` calendar days ago; before that the run does nothing
     (no repeat email). Then the existing day-0 path runs: the customer and internal suspension notices,
@@ -666,8 +671,10 @@ both places.
     (an optional string field readers ignore; the suspension record carries it over).
     `Result.ProjectsCustomerEmailSkippedOld` counts these, on the "acp: finished" line; the limit is on the
     "acp: starting" line. End-date track only.
-  - A project the other track already closed gets no warning. A renewal that moves the end date past 90
-    days resets the track to `open`, which clears the warning. A dry run records nothing, so it logs the
+  - A project the other track already closed gets no warning. A renewal clears the warning only when the end
+    date moves out so far that more days remain than the recorded window (more than 7 days for a
+    `7_days_notice`, `movedOut`): the track is then reset to `open`. An end date moved to 7 days away or
+    less keeps the warning, and the project is suspended once the grace has passed and the date is overdue. A dry run records nothing, so it logs the
     warning again every run. The invoice track is not changed: its notices and partner grace rules differ
     and it still suspends from its own record.
 - **Testing.** A `debug` list for `acp_closure` in `SUB_CRON_RECIPIENTS` sends every notice there

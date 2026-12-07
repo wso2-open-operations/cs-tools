@@ -256,6 +256,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"projectsScreenedOut", result.ProjectsScreenedOut,
 			"projectsNotEvaluatedByLimit", result.NotEvaluatedByLimit,
 			"projectsOverdueWarned", result.ProjectsOverdueWarned,
+			"projectsOverdueWarningUndelivered", result.ProjectsOverdueWarningUndelivered,
 			"projectsCustomerEmailSkippedOld", result.ProjectsCustomerEmailSkippedOld,
 			"projectsSkipped", len(result.Skipped),
 			"failureCount", len(result.Failures),

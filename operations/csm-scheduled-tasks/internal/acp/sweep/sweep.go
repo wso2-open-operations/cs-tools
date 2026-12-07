@@ -52,6 +52,12 @@ type cascadeDecision struct {
 	// and updates it, so a later cascade in the same run never writes back a
 	// stale copy of an earlier one's section (see processProject).
 	act func(ctx context.Context, alreadyClosed bool, history *json.RawMessage) error
+	// actedOutcome, when not nil, replaces the decision as the test of whether
+	// the cascade counts as acted (see processProject's acted): act sets it
+	// true once it is really going to send or record something, so a cascade
+	// that turns out to do nothing (a project already closed, a warning no one
+	// received) is not counted. A failure after it was set still counts.
+	actedOutcome *bool
 }
 
 // processProject evaluates every closure reason this team handles —
@@ -154,8 +160,17 @@ func processProject(ctx context.Context, reader entityReader, updater projectUpd
 	})
 
 	for _, c := range cascades {
-		if c.decision.ShouldNotify || c.decision.ShouldSuspend {
+		if c.actedOutcome == nil && (c.decision.ShouldNotify || c.decision.ShouldSuspend) {
 			acted = true
+		}
+	}
+	// A cascade with an actedOutcome counts once it has run, whether it
+	// finished or failed.
+	countOutcomes := func() {
+		for _, c := range cascades {
+			if c.actedOutcome != nil && *c.actedOutcome {
+				acted = true
+			}
 		}
 	}
 
@@ -163,12 +178,14 @@ func processProject(ctx context.Context, reader entityReader, updater projectUpd
 	history := proj.SuspensionProcessState
 	for _, c := range cascades {
 		if err := c.act(ctx, alreadyClosed, &history); err != nil {
+			countOutcomes()
 			return acted, err
 		}
 		if c.decision.ShouldSuspend {
 			alreadyClosed = true
 		}
 	}
+	countOutcomes()
 
 	if subRenewed {
 		if err := resetToOpen(ctx, updater, proj.ID, &history, "end date", suspensionstate.WithSubscriptionEndDateOpen); err != nil {
