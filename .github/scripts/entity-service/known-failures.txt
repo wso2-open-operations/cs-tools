@@ -1,0 +1,293 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Tests excluded from the PR entity-service workflow (_pr-entity-service.yml)
+# because they FAIL when run against a freshly migrated database in CI. One
+# regular expression per line, matched with `go test -skip` against the
+# top-level test name with its leading "Test" removed (anchored).
+#
+# This list is debt, not a verdict, and it is owned by the suite, not by the PR
+# under test. Do not add a test here to get a PR green: fix it, or say in
+# review why it cannot run on a fresh database. Remove lines as tests are
+# fixed. Every entry carries its observed reason in the comment above it.
+# Measured on the main branch tip; see the migration health report for the
+# migrations that fail on an empty database.
+
+# Observed: fixture inserts into team_member / approval_stage violate foreign
+# keys on a freshly migrated database, so each test fails in setup. Cause is
+# the fixtures, not the code under test.
+ChangeRequestApprovedLockIntegration_.*
+ChangeRequestCustomerCanAnswerIntegration_.*
+ChangeRequestCustomerOutcomeIntegration_.*
+ChangeRequestCustomerPrivacyIntegration_.*
+ChangeRequestCustomerProposalIntegration_.*
+ChangeRequestDatesIntegration_.*
+ChangeRequestEmergencyIntegration_.*
+ChangeRequestErrorCodesIntegration_.*
+ChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly
+ChangeRequestFlowIntegration_ApprovalsCarryTheAssignmentGroup
+ChangeRequestFlowIntegration_ApproverRulesHoldWithCustomerGates
+ChangeRequestFlowIntegration_CABRejectionDoesNotSchedule
+ChangeRequestFlowIntegration_CanDecide
+ChangeRequestFlowIntegration_CloseFromReviewHonoursTheFlagInTheSamePatch
+ChangeRequestFlowIntegration_CreatorCannotApproveAnyStage
+ChangeRequestFlowIntegration_CreatorRecognisedByCreatedByEmail
+ChangeRequestFlowIntegration_CustomerApprovalCanBeCancelled
+ChangeRequestFlowIntegration_CustomerApprovalRequiredEditableUntilGatePassed
+ChangeRequestFlowIntegration_CustomerGateMigrationIsIdempotent
+ChangeRequestFlowIntegration_CustomerGroupCreatorAndNonMember
+ChangeRequestFlowIntegration_CustomerGroupEmergencyNeverAsksTheCustomer
+ChangeRequestFlowIntegration_CustomerGroupFirstResponderWins
+ChangeRequestFlowIntegration_CustomerGroupFollowsTheProject
+ChangeRequestFlowIntegration_CustomerGroupInactiveMemberSkipped
+ChangeRequestFlowIntegration_CustomerGroupIsolatesCustomers
+ChangeRequestFlowIntegration_CustomerGroupNobodyToAsk
+ChangeRequestFlowIntegration_CustomerGroupNormalLifecycle
+ChangeRequestFlowIntegration_CustomerGroupRefusesManualTransition
+ChangeRequestFlowIntegration_CustomerGroupRejections
+ChangeRequestFlowIntegration_CustomerGroupStandardRequestApproval
+ChangeRequestFlowIntegration_CustomerReviewRequiredEditableUntilReviewLeft
+ChangeRequestFlowIntegration_CustomerStagesStillWorkForExternalContacts
+ChangeRequestFlowIntegration_EmergencyLifecycle
+ChangeRequestFlowIntegration_EmergencyNeverReachesACustomerState
+ChangeRequestFlowIntegration_ExternalUserCannotDecideInternalStage
+ChangeRequestFlowIntegration_LegacyRowsDefaultToNoCustomerSteps
+ChangeRequestFlowIntegration_LifecycleStageRowsWithInternalAndExternalMembers
+ChangeRequestFlowIntegration_ManualScheduledRefusedBeforeCustomerApproval
+ChangeRequestFlowIntegration_MixedPoolsKeepOnlyActiveInternalUsers
+ChangeRequestFlowIntegration_NormalCustomerGateLifecycles
+ChangeRequestFlowIntegration_NormalFullLifecycle
+ChangeRequestFlowIntegration_NormalRequiresEligibleCABApprovers
+ChangeRequestFlowIntegration_NormalRollbackFromCustomerReview
+ChangeRequestFlowIntegration_NormalRollbackFromReview
+ChangeRequestFlowIntegration_PeerApprovalRefusedWhenCABGroupEmptied
+ChangeRequestFlowIntegration_PeerPoolFallsBackToDevopsApprovalOnlyWhenAssignedGroupYieldsNobody
+ChangeRequestFlowIntegration_RequestApprovalOnlyFromNew
+ChangeRequestFlowIntegration_RescheduleLegacyEmergencyInCustomerApproval
+ChangeRequestFlowIntegration_RescheduleNormalWithCustomerGroup
+ChangeRequestFlowIntegration_RescheduleOnHoldAndAtomic
+ChangeRequestFlowIntegration_RescheduleRefusedFromEveryOtherState
+ChangeRequestFlowIntegration_RescheduleStandard
+ChangeRequestFlowIntegration_RescheduleWithNobodyToAskTwice
+ChangeRequestFlowIntegration_RollbackRefusedFromEveryOtherState
+ChangeRequestFlowIntegration_RollbackRespectsOnHold
+ChangeRequestFlowIntegration_SRETeamAssignedGroupMembersArePeerApprovers
+ChangeRequestFlowIntegration_StaleApprovals_.*
+ChangeRequestFlowIntegration_StandardCustomerApprovalLifecycle
+ChangeRequestFlowIntegration_StandardCustomerApprovalTickedWithRequestApproval
+ChangeRequestFlowIntegration_StandardLifecycle
+ChangeRequestFlowIntegration_StoredCustomerGroupIsNoLongerUsedForApprovals
+ChangeRequestFlowIntegration_TypeLockedAfterApprovalRequested
+ChangeRequestIntegration_AssessAuthorizeAndReviewStagesCoexist
+ChangeRequestIntegration_DecideApprovalCancelsSiblingApprovers
+ChangeRequestIntegration_DecideApprovalCascadesAssessToAuthorize
+ChangeRequestIntegration_PatchAssessDeduplicatesGroupMembers
+ChangeRequestIntegration_PatchAssessDoesNotReprovisionWhenStageExists
+ChangeRequestIntegration_PatchAssessProvisionsApproversFromGroupMembers
+ChangeRequestIntegration_PatchAssessProvisionsRequesterAsCancelled
+ChangeRequestIntegration_PatchAssessRejectsEmptyGroup
+ChangeRequestIntegration_PatchAssessRejectsWhenOnlyMemberIsRequester
+ChangeRequestIntegration_PatchAssessRequiresAssignedTeam
+ChangeRequestIntegration_PatchAssessWithTeamAlreadyOnRecordSucceeds
+ChangeRequestIntegration_PatchReviewDeduplicatesGroupMembers
+ChangeRequestIntegration_PatchReviewDoesNotReprovisionWhenStageExists
+ChangeRequestIntegration_PatchReviewProvisionsApproversFromGroupMembers
+ChangeRequestIntegration_PatchReviewProvisionsRequesterAsCancelled
+ChangeRequestIntegration_PatchReviewRejectsEmptyGroup
+ChangeRequestIntegration_PatchReviewRejectsWhenOnlyMemberIsRequester
+ChangeRequestLockIntegration_.*
+ChangeRequestNoBypassIntegration_.*
+ChangeRequestNobodyToAskIntegration_.*
+ChangeRequestPlannedDateSortIntegration_.*
+ChangeRequestProposalIntegration_.*
+ChangeRequestRescheduleLegacyIntegration_.*
+ChangeRequestScopeIntegration_SurvivesNormalLifecycle
+ChangeRequestSyncedStagesIntegration_.*
+ChangeRequestTagsIntegration_.*
+ChangeRequestTimestampEchoIntegration_.*
+ChangeRequestTransitionsIntegration_.*
+ChangeRequestVisibilityIntegration_.*
+
+# Observed: fixture insert into case / engagement is rejected by row-level
+# security for the application role (the pool carries no caller identity).
+CaseFeedbackIntegration_.*
+ClosedByIntegration_.*
+EngagementTypeIntegration_.*
+EtaSharedOnIntegration_.*
+FeedbackReasonsIntegration
+ReopenReasonIntegration_.*
+ResolvedOnIntegration_.*
+WorkaroundProvidedOnIntegration_.*
+
+# Observed: permission denied running DDL (create schema / migration) on the
+# application-role connection; these tests need the superuser connection.
+KBArticleHistoryMigrationCreatesMissingTable
+KBArticleHistoryMigrationKeepsExistingRows
+
+# Observed: CreateChangeRequest: The selected assignment group cannot be used:
+# it is not an assignment group in the external system (first error line,
+# truncated). Cause not triaged.
+ChangeRequestCreateIntegration_PortalPersistsAssignmentGroup
+
+# Observed: FindPolicyByName(): no sla_policy found named P0 - Resolution ()
+# (first error line, truncated). Cause not triaged.
+SLAEngineIntegration_ActiveClockPoliciesRunsAgainstRealPostgres
+
+# Observed: GetCatalogItemVariables: unexpected error = check catalog item:
+# scoped query: no caller identity on context () (first error line,
+# truncated). Cause not triaged.
+CatalogRepository_.*
+
+# Observed: Leave: query worklog leave: scoped query: no caller identity on
+# context () (first error line, truncated). Cause not triaged.
+WorklogIntegration_.*
+
+# Observed: ListKnowledgeBases with a NULL active row: list knowledge bases:
+# ERROR: column "is_public" does not exist () (first error line, truncated).
+# Cause not triaged. Likely follows the failed knowledge-base migrations
+# listed in the migration health report.
+KnowledgeBaseListNullActive
+
+# Observed: MoveSpans: query worklog move spans: scoped query: no caller
+# identity on context () (first error line, truncated). Cause not triaged.
+ScheduleIntegration_WorklogMoveSpansKeepLeaveOnTheMovesTeam
+
+# Observed: PatchChangeRequest(): assignedTeamId does not refer to an existing
+# record (first error line, truncated). Cause not triaged.
+ChangeRequestIntegration_PatchAssignedTeamID
+
+# Observed: a.txt is not listed on the converted ticket () (first error line,
+# truncated). Cause not triaged.
+CaseTypeTransferIntegration_AttachmentsAreAvailableOnTheConvertedTicket
+
+# Observed: add external communication: add outage communication: scoped: set
+# is_internal: error preprocessing batch (): E (first error line, truncated).
+# Cause not triaged.
+OutageCommunicationChannelLive
+
+# Observed: an SME value was stored (first error line, truncated). Cause not
+# triaged.
+CaseAlertIntegration_Values
+
+# Observed: asha@example.com is on ALLO_INT and must not appear; present=true
+# (first error line, truncated). Cause not triaged.
+WorklogAllocationsRemoveMembers
+
+# Observed: batch fields wrong: {Kind:batch Subject:regtest batch one
+# CreatedBy:system CreatedOn:2026-12-05T16:13:35Z Upda (first error line,
+# truncated). Cause not triaged.
+AnnouncementRegistryRowsFilterKeepsAllMembersIntegration
+
+# Observed: exec UPDATE change_request SET customer_group_id = $1 WHERE id = :
+# scoped exec: ERROR: insert or update on tab (first error line, truncated).
+# Cause not triaged.
+ChangeRequestScopeIntegration_LegacyStoredGroupIsIgnored
+
+# Observed: find unmonitored offering: no rows in result set (first error
+# line, truncated). Cause not triaged.
+OutageNotificationFieldsLive
+
+# Observed: find unmonitored offering: no rows in result set (first error
+# line, truncated). Cause not triaged.
+PGOutageServiceLive
+
+# Observed: got 0 call requests, want 2 (first error line, truncated). Cause
+# not triaged.
+CallRequestNumberIntegration
+
+# Observed: inactive deployment UUID must not be visible by default, got
+# map[UUID:true] (first error line, truncated). Cause not triaged.
+DeploymentRLSIntegration_IncludeInactive
+
+# Observed: new route differs from the Go grouping (first error line,
+# truncated). Cause not triaged.
+AnnouncementRegistryRowsParityWithGoGroupingIntegration
+
+# Observed: offset 0 limit 50 differs from the Go grouping (first error line,
+# truncated). Cause not triaged.
+AnnouncementRegistryRowsVolumeIntegration
+
+# Observed: pick unmonitored offerings: can't scan into dest[0] (): cannot
+# scan NULL into *string (first error line, truncated). Cause not triaged.
+OutageAffectedCIsLive
+
+# Observed: remove with a tier = {Removed:false Member:false Role: AlertTier:
+# RemovedTurns:0}, <nil>; want kept with T3 (first error line, truncated).
+# Cause not triaged.
+ScheduleIntegration_TeamMemberAddAndRemove
+
+# Observed: rename missing id: err = &fmt.wrapError{msg:"update knowledge base
+# name: ERROR: column \"is_public\" does not (first error line, truncated).
+# Cause not triaged. Likely follows the failed knowledge-base migrations
+# listed in the migration health report.
+KnowledgeBaseByIDMissingAndMalformed
+
+# Observed: seed (): ERROR: inconsistent types deduced for parameter $2 ()
+# (first error line, truncated). Cause not triaged.
+AccountDefaultWatcherEmailsIntegration
+
+# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
+# violates foreign key constraint "work_item_ (first error line, truncated).
+# Cause not triaged.
+BillableIntegration_EnteringLowWithExistingPatchTagStaysNonBillable
+
+# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
+# violates foreign key constraint "work_item_ (first error line, truncated).
+# Cause not triaged.
+BillableIntegration_EnteringLowWithoutPatchTagBecomesBillable
+
+# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
+# violates foreign key constraint "work_item_ (first error line, truncated).
+# Cause not triaged.
+BillableIntegration_LeaveAndReenterLowAfterPatchStaysNonBillable
+
+# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
+# violates foreign key constraint "work_item_ (first error line, truncated).
+# Cause not triaged.
+BillableIntegration_LeavingLowMakesTimeCardsNonBillable
+
+# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
+# violates foreign key constraint "work_item_ (first error line, truncated).
+# Cause not triaged.
+BillableIntegration_PatchTagAddedWhileAlreadyLowSetsNonBillable
+
+# Observed: seed: ERROR: column "is_public" of relation "knowledge_base" does
+# not exist () (first error line, truncated). Cause not triaged. Likely
+# follows the failed knowledge-base migrations listed in the migration health
+# report.
+KnowledgeBaseListPublicOnly
+
+# Observed: seed: scoped exec: ERROR: new row for relation "work_item"
+# violates check constraint "work_item_wso2_id_requir (first error line,
+# truncated). Cause not triaged.
+ClockStateIntegration_.*
+
+# Observed: table "change_request_deployment": relrowsecurity = false, want
+# true () (first error line, truncated). Cause not triaged.
+RLSSchemaIntegration_EveryProtectedTableHasForceRowLevelSecurity
+
+# Observed: table "pending_verification" has row-level security enabled but is
+# missing from rlsProtectedTables: add it so (first error line, truncated).
+# Cause not triaged.
+RLSSchemaIntegration_EveryProtectedTableHasAPolicyForEveryCommand
+
+# Observed: tie rule differs from the Go grouping (first error line,
+# truncated). Cause not triaged.
+AnnouncementRegistryRowsCaseInTwoPublishedRequestsIntegration
+
+# Observed: want exactly the orphan deployment, got 0 rows (first error line,
+# truncated). Cause not triaged.
+DeploymentRLSIntegration_ProductCountExcludesInactiveProducts

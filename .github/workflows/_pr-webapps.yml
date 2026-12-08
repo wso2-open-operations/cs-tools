@@ -1,0 +1,264 @@
+name: PR Webapps (reusable)
+
+# Called by the manual PR test suite. Never triggered directly.
+# Per webapp: frozen install (lifecycle scripts disabled), typecheck, lint,
+# vitest unit tests, production build.
+# Playwright specs under tests/e2e are NOT run (they target a live staging
+# environment); they are only type-checked here.
+#
+# Trust model: the PR code is untrusted. Two checkouts are made:
+#   suite/  the repository this workflow runs from, at the workflow's own commit.
+#           All scripts and baseline lists are read from here, never from pr/.
+#   pr/     the commit under test (an exact 40-hex sha, verified after checkout).
+# The PR code only ever runs inside pr/apps/<app>/webapp. No secrets are used,
+# nothing is cached, and credentials are not persisted into either checkout.
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: "Repository to test, owner/name"
+        required: true
+        type: string
+      ref:
+        description: "Exact 40-hex commit sha to test (the PR merged into its base)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-webapps-${{ inputs.repository }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  webapp:
+    name: Webapp (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [csm-portal, customer-portal]
+    env:
+      CI: "true"
+      APP: ${{ matrix.app }}
+      WEBAPP_DIR: ${{ github.workspace }}/pr/apps/${{ matrix.app }}/webapp
+      BASELINES: ${{ github.workspace }}/suite/.github/scripts/webapp-tests
+      PR_SHA: ${{ inputs.ref }}
+    steps:
+      - name: Validate ref is an exact commit sha
+        run: |
+          if ! printf '%s' "$PR_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::ref must be a 40-hex commit sha"
+            exit 1
+          fi
+
+      - name: Checkout suite (trusted scripts and baselines)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: suite
+          persist-credentials: false
+
+      - name: Checkout PR (code under test)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: pr
+          persist-credentials: false
+
+      - name: Verify PR checkout is the requested commit
+        run: |
+          got=$(git -C pr rev-parse HEAD)
+          if [ "$got" != "$PR_SHA" ]; then
+            echo "::error::checked out $got, expected $PR_SHA"
+            exit 1
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061 # v4.2.0
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Prepare results dir
+        run: |
+          echo "RESULTS=$RUNNER_TEMP/webapp-results" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/webapp-results"
+
+      # Every check below runs even if an earlier one failed, so one run reports
+      # everything. The Gate step at the end fails the leg.
+      - name: Install (frozen lockfile)
+        id: install
+        continue-on-error: true
+        working-directory: ${{ env.WEBAPP_DIR }}
+        run: |
+          set -o pipefail
+          # --ignore-scripts: PR dependencies must not run lifecycle scripts.
+          pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tee "$RESULTS/install.log"
+
+      - name: Typecheck (tsc -b over src)
+        id: tsc
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ env.WEBAPP_DIR }}
+        run: |
+          # `tsc -b` is the first half of the package `build` script. It is run
+          # on its own so a type error does not hide the Vite build result.
+          pnpm exec tsc -b 2>&1 | tee "$RESULTS/tsc.log" || true
+          python3 "$BASELINES/check-baseline.py" tsc "$RESULTS/tsc.log" "$BASELINES/tsc-baseline/$APP.txt"
+
+      - name: Typecheck Playwright specs (tests/e2e, no run)
+        id: tsc_e2e
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ env.WEBAPP_DIR }}
+        run: |
+          # src/ tsconfig does not cover tests/e2e; it has its own tsconfig.
+          pnpm exec tsc -p tests/e2e/tsconfig.json --noEmit 2>&1 | tee "$RESULTS/tsc-e2e.log"
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Lint
+        id: lint
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ env.WEBAPP_DIR }}
+        run: |
+          # Script `lint` is `eslint .`; the JSON formatter is added so the error
+          # count can be compared to the recorded baseline.
+          pnpm exec eslint . -f json -o "$RESULTS/eslint.json" || true
+          python3 "$BASELINES/check-baseline.py" lint "$RESULTS/eslint.json" "$BASELINES/lint-baseline/$APP.txt"
+
+      - name: Unit tests (vitest run, once)
+        id: tests
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ env.WEBAPP_DIR }}
+        run: |
+          # Script `test` is bare `vitest` (watch mode locally); `run` is the
+          # single-pass equivalent. Failing tests are compared by name against
+          # the known-failures list, so known-red tests stay visible in the
+          # report but do not fail the leg; any new failure does.
+          pnpm exec vitest run --reporter=default --reporter=junit --reporter=json \
+            --outputFile.junit="$RESULTS/vitest-junit.xml" \
+            --outputFile.json="$RESULTS/vitest.json" 2>&1 | tee "$RESULTS/vitest.log" || true
+          test -s "$RESULTS/vitest.json"
+          python3 "$BASELINES/check-baseline.py" tests "$RESULTS/vitest.json" "$BASELINES/known-failures/$APP.txt"
+
+      - name: Skipped-test allow-list
+        id: skips
+        if: steps.tests.outcome != 'skipped'
+        run: |
+          # Runtime skip count (it.skip, describe.skip, it.todo, it.runIf(false))
+          # from the vitest report, against the recorded allow-list number.
+          # Source-level skip markers are listed for information.
+          python3 "$BASELINES/count-skips.py" "$WEBAPP_DIR" 2> "$RESULTS/skips.txt" > "$RESULTS/skip-count" || true
+          cat "$RESULTS/skips.txt"
+          python3 "$BASELINES/check-baseline.py" skips "$RESULTS/vitest.json" "$BASELINES/skip-baseline/$APP.txt"
+
+      - name: Production build (vite build)
+        id: build
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ env.WEBAPP_DIR }}
+        run: |
+          # Script `build` is `tsc -b && vite build`; tsc is its own step above,
+          # so only the Vite half runs here. No runtime config file is needed
+          # (public/config.js is gitignored and injected at deploy time).
+          set -o pipefail
+          pnpm exec vite build 2>&1 | tee "$RESULTS/build.log"
+
+      - name: Summarize leg
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          R = pathlib.Path(os.environ["RESULTS"])
+          def oc(s):
+              return {"success": "pass", "failure": "FAIL", "skipped": "not run", "cancelled": "cancelled"}.get(s, s)
+          o = {
+              "install": "${{ steps.install.outcome }}", "tsc": "${{ steps.tsc.outcome }}",
+              "tsc_e2e": "${{ steps.tsc_e2e.outcome }}", "lint": "${{ steps.lint.outcome }}",
+              "tests": "${{ steps.tests.outcome }}", "skips": "${{ steps.skips.outcome }}",
+              "build": "${{ steps.build.outcome }}",
+          }
+          counts = {"passed": "n/a", "failed": "n/a", "skipped": "n/a"}
+          vj = R / "vitest.json"
+          if vj.exists():
+              d = json.loads(vj.read_text())
+              counts = {"passed": d["numPassedTests"], "failed": d["numFailedTests"],
+                        "skipped": d["numPendingTests"] + d.get("numTodoTests", 0)}
+          skipfile = R / "skip-count"
+          static_skips = skipfile.read_text().strip() if skipfile.exists() else "n/a"
+          out = {"app": os.environ["APP"], "outcomes": {k: oc(v) for k, v in o.items()},
+                 "counts": counts, "static_skips": static_skips}
+          (R / "leg.json").write_text(json.dumps(out))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"### {out['app']}\n\n| Check | Result |\n|---|---|\n")
+              for k, v in out["outcomes"].items():
+                  f.write(f"| {k} | {v} |\n")
+              f.write(f"\nTests: {counts['passed']} passed, {counts['failed']} failed (known-failure list applied), "
+                      f"{counts['skipped']} skipped at runtime; {static_skips} skip markers in source.\n")
+          PY
+
+      - name: Upload report and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: webapp-${{ matrix.app }}-results
+          path: ${{ runner.temp }}/webapp-results
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Gate
+        if: always()
+        run: |
+          fail=0
+          for pair in "install:${{ steps.install.outcome }}" "tsc:${{ steps.tsc.outcome }}" \
+                      "tsc-e2e:${{ steps.tsc_e2e.outcome }}" "lint:${{ steps.lint.outcome }}" \
+                      "tests:${{ steps.tests.outcome }}" "skips:${{ steps.skips.outcome }}" \
+                      "build:${{ steps.build.outcome }}"; do
+            if [ "${pair#*:}" != "success" ]; then
+              echo "::error::${pair%%:*} did not pass (${pair#*:})"
+              fail=1
+            fi
+          done
+          exit $fail
+
+  summary:
+    name: Webapps summary
+    needs: webapp
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download leg results
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          pattern: webapp-*-results
+          path: legs
+
+      - name: Write summary table
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          rows = []
+          for p in sorted(pathlib.Path("legs").glob("*/leg.json")):
+              d = json.loads(p.read_text()); o = d["outcomes"]; c = d["counts"]
+              rows.append(f"| {d['app']} | {o['install']} | {o['tsc']} | {o['tsc_e2e']} | {o['lint']} | "
+                          f"{c['passed']} / {c['failed']} / {c['skipped']} | {d['static_skips']} | {o['skips']} | {o['build']} |")
+          with open("summary.md", "w") as f:
+              f.write("## Webapps\n\n")
+              f.write("| Webapp | Install | tsc | tsc (e2e specs) | Lint | Tests pass / fail / skip | Skip markers | Skip allow-list | Build |\n")
+              f.write("|---|---|---|---|---|---|---|---|---|\n")
+              f.write("\n".join(rows) + "\n\n" if rows else "| no leg results found | | | | | | | | |\n\n")
+              f.write("Not run: Playwright e2e specs (target a live staging environment); they are type-checked only.\n")
+              f.write("Known-red items are listed under `.github/scripts/webapp-tests/{known-failures,tsc-baseline,lint-baseline}`.\n")
+          PY
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
