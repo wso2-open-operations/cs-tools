@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: knowledge-portal-backend
+endpoints:
+- name: knowledge-portal-api
+  displayName: Knowledge Portal API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml

@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: git-internals-dashboard-backend
+endpoints:
+- name: git-internals-dashboard-api
+  displayName: Git Internals Dashboard API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
