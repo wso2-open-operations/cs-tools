@@ -28,7 +28,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 go build -o /out/customer-portal-backend-v2 ./cmd/server
+RUN CGO_ENABLED=0 go build -o /out/customer-portal-backend ./cmd/server
 
 FROM alpine:3.20
 
@@ -40,7 +40,7 @@ RUN apk add --no-cache ca-certificates
 
 WORKDIR /app
 
-COPY --from=builder /out/customer-portal-backend-v2 ./customer-portal-backend-v2
+COPY --from=builder /out/customer-portal-backend ./customer-portal-backend
 
 RUN adduser \
     --disabled-password \
@@ -53,4 +53,4 @@ RUN adduser \
 
 USER 10103
 
-ENTRYPOINT ["./customer-portal-backend-v2"]
+ENTRYPOINT ["./customer-portal-backend"]
