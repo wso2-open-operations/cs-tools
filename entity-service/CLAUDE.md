@@ -316,11 +316,16 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
 
 ## Announcements never name their author
 
-An announcement's `createdBy`, and the `createdBy` of every comment (update) on one, is
-`domain.SystemUserReference()` (`email: "system"`, `name: "System"`, null id) on `GET /cases/{id}`,
-case search, the announcement registry (batch and case rows alike), the case activity feed (every entry, names included), and the comment endpoints (`/cases/{id}/comments` and `/comments`: search, create, get, update), for both portals. The real person is still
-stored in `work_item.created_by` / `comment.created_by`; only the response hides it. A new read path
-that returns an announcement's or its comment's author must do the same.
+An announcement's own `createdBy` is `domain.SystemUserReference()` (`email: "system"`, `name: "System"`) on
+`GET /cases/{id}`, case search and the registry rows. The real creator stays in `work_item.created_by`.
+
+Comments show their real author, except an announcement update the CSM portal fans out to each case. That one
+sends `asSystem: true` on `POST /cases/{id}/comments`. It is honoured only for the CSM portal backend
+(`CSM_PORTAL_BACKEND_CLIENT_ID`) and only on an announcement; otherwise it is ignored (the ServiceNow data
+source ignores it too: announcement requests have no ServiceNow equivalent). The stored `created_by`
+is then `system` (the poster stays in `announcement_request_updates`) and the create response says `system`
+too. Reads map it with
+`domain.NewAuthorReference`. Comments fanned out before this keep their real author.
 
 ## Audit log maintenance
 

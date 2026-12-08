@@ -20,6 +20,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -3161,8 +3162,18 @@ func SystemUserReference() *UserReference {
 	return &UserReference{Email: SystemAuthorLabel, Name: "System"}
 }
 
-// SystemAuthorLabel is the sentinel email of SystemUserReference.
+// SystemAuthorLabel is the email of SystemUserReference, and what
+// comment.created_by stores for a comment posted as system.
 const SystemAuthorLabel = "system"
+
+// NewAuthorReference is NewUserReference for a stored comment author.
+// The stored "system" author becomes the system user.
+func NewAuthorReference(id, email, name string) *UserReference {
+	if strings.EqualFold(email, SystemAuthorLabel) {
+		return SystemUserReference()
+	}
+	return NewUserReference(id, email, name)
+}
 
 // DeployedProductRef is a compact reference to a deployed product with a
 // computed display name combining the product name and version, plus the
@@ -4262,6 +4273,9 @@ type CreateCaseCommentRequest struct {
 	// as-is, since that would let any caller claim to be any user. Mutually
 	// exclusive with a real x-user-id-token on the same request.
 	ActorEmail *string `json:"actorEmail,omitempty"`
+	// AsSystem stores the author as "system". Used only by the CSM portal for
+	// announcement updates: ignored for other callers and non-announcements.
+	AsSystem bool `json:"asSystem,omitempty"`
 }
 
 // AddCaseTagRequest is the request body for POST /cases/{id}/tags. SN's tagging is

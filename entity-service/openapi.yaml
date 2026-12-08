@@ -28664,6 +28664,11 @@ components:
           description: work_note is restricted to internal users; activity to internal and system users.
         content:
           type: string
+        asSystem:
+          type: boolean
+          description: >-
+            Store the comment's author as "system". Honoured only for the CSM portal
+            backend's client and only on an announcement; ignored otherwise.
 
     InlineAttachment:
       type: object

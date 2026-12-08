@@ -1867,7 +1867,9 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 	const query = `
 		WITH created AS (
 			INSERT INTO comment (id, created_on, created_by, type, work_item_id, content)
-			SELECT gen_random_uuid(), COALESCE($5, NOW()), $1, $2::comment_type_enum, w.id, $4
+			SELECT gen_random_uuid(), COALESCE($5, NOW()),
+			       CASE WHEN $6::boolean AND w.type = 'ANNOUNCEMENT' THEN 'system' ELSE $1 END,
+			       $2::comment_type_enum, w.id, $4
 			FROM work_item w
 			WHERE w.id = $3
 			RETURNING id, work_item_id, type, content, created_by, created_on
@@ -1877,16 +1879,13 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 			  AND $5::timestamptz IS NULL AND updated_on <= NOW()
 			  AND EXISTS (SELECT 1 FROM created)
 		)
-		SELECT cr.id, cr.work_item_id, cr.type, cr.content, cr.created_by, cr.created_on,
-		       EXISTS (SELECT 1 FROM work_item aw WHERE aw.id = cr.work_item_id AND aw.type = 'ANNOUNCEMENT')
-		FROM created cr`
+		SELECT id, work_item_id, type, content, created_by, created_on FROM created`
 
 	var c domain.CaseComment
 	var typeRaw, createdByEmail string
-	var onAnnouncement bool
 	err := r.db.QueryRow(ctx, query,
-		req.CreatedBy, typeEnum, req.CaseID, req.Content, createdOn,
-	).Scan(&c.ID, &c.CaseID, &typeRaw, &c.Content, &createdByEmail, &c.CreatedOn, &onAnnouncement)
+		req.CreatedBy, typeEnum, req.CaseID, req.Content, createdOn, req.AsSystem,
+	).Scan(&c.ID, &c.CaseID, &typeRaw, &c.Content, &createdByEmail, &c.CreatedOn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CaseComment{}, &apierror.NotFoundError{Msg: "case not found"}
 	}
@@ -1898,11 +1897,7 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 	// source's own convention -- see caseService.CreateCaseComment), not a
 	// UUID FK, so the reference carries no id here, matching this file's
 	// other email-only CreatedBy references (e.g. SearchCaseView.CreatedBy).
-	c.CreatedBy = domain.NewUserReference("", createdByEmail, "")
-	// A comment on an announcement never names its real author (see SystemUserReference).
-	if onAnnouncement {
-		c.CreatedBy = domain.SystemUserReference()
-	}
+	c.CreatedBy = domain.NewAuthorReference("", createdByEmail, "")
 	return c, nil
 }
 
@@ -1933,8 +1928,7 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 	dataQuery := fmt.Sprintf(`
 		SELECT cc.id, cc.work_item_id, cc.type, cc.content, cc.created_by, cc.created_on,
 		       u.id, COALESCE(u.name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')),
-		       COALESCE(u.user_type::text, '') = 'INTERNAL',
-		       EXISTS (SELECT 1 FROM work_item aw WHERE aw.id = cc.work_item_id AND aw.type = 'ANNOUNCEMENT')
+		       COALESCE(u.user_type::text, '') = 'INTERNAL'
 		FROM comment cc
 		`+userByEmailJoin("u", "cc.created_by")+`
 		WHERE cc.work_item_id = $1%s
@@ -1967,10 +1961,10 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 			var c domain.CaseComment
 			var typeRaw, authorEmail string
 			var authorID, authorName *string
-			var authorInternal, onAnnouncement bool
+			var authorInternal bool
 			if err := rows.Scan(
 				&c.ID, &c.CaseID, &typeRaw, &c.Content, &authorEmail, &c.CreatedOn,
-				&authorID, &authorName, &authorInternal, &onAnnouncement,
+				&authorID, &authorName, &authorInternal,
 			); err != nil {
 				return fmt.Errorf("scan case comment: %w", err)
 			}
@@ -1981,16 +1975,12 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 				if authorName != nil {
 					name = *authorName
 				}
-				c.CreatedBy = domain.NewUserReference(*authorID, authorEmail, name)
+				c.CreatedBy = domain.NewAuthorReference(*authorID, authorEmail, name)
 			} else {
-				c.CreatedBy = domain.NewUserReference("", authorEmail, "")
+				c.CreatedBy = domain.NewAuthorReference("", authorEmail, "")
 			}
 			if c.CreatedBy != nil {
 				c.CreatedBy.IsInternal = authorInternal
-			}
-			// A comment on an announcement never names its real author (see SystemUserReference).
-			if onAnnouncement {
-				c.CreatedBy = domain.SystemUserReference()
 			}
 			result = append(result, c)
 		}
@@ -4786,7 +4776,7 @@ func scanCaseActivity(row interface{ Scan(...any) error }) (domain.CaseActivity,
 	// CaseActivity's own doc comment. Name resolves the same way every
 	// other read in this service does: "user".name first, falling back to
 	// first_name+last_name only if name is unset.
-	a.CreatedBy = domain.NewUserReference("", stringOrEmpty(email), stringOrEmpty(name))
+	a.CreatedBy = domain.NewAuthorReference("", stringOrEmpty(email), stringOrEmpty(name))
 	if a.CreatedBy != nil {
 		a.CreatedBy.IsInternal = createdByInternal
 	}
@@ -4841,9 +4831,8 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 	// UUID (a change request, incident, ...) through this endpoint and read
 	// that record's comments/attachments/field changes instead. Same class
 	// of gap as IncidentRepository.SearchIncidentActivities' own fix.
-	var exists, onAnnouncement bool
-	if err := r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM work_item WHERE id = $1 AND type = ANY(`+caseLikeWorkItemTypes+`)),
-		EXISTS(SELECT 1 FROM work_item WHERE id = $1 AND type = 'ANNOUNCEMENT')`, req.CaseID).Scan(&exists, &onAnnouncement); err != nil {
+	var exists bool
+	if err := r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM work_item WHERE id = $1 AND type = ANY(`+caseLikeWorkItemTypes+`))`, req.CaseID).Scan(&exists); err != nil {
 		return nil, 0, fmt.Errorf("check case exists: %w", err)
 	}
 	if !exists {
@@ -4995,12 +4984,6 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 			a, err := scanCaseActivity(rows)
 			if err != nil {
 				return fmt.Errorf("scan case activity: %w", err)
-			}
-			// Every entry on an announcement's feed (comment, attachment, field
-			// change) is attributed to the system user, names included.
-			if onAnnouncement {
-				a.CreatedBy = domain.SystemUserReference()
-				a.CreatedByFirstName, a.CreatedByLastName = "", ""
 			}
 			result = append(result, a)
 		}

@@ -1395,6 +1395,8 @@ export interface BeCaseCommentCreatePayload {
   type: BeCreatableCommentType;
   /** Rich-text HTML body. */
   content: string;
+  /** Post as "system". Announcement updates only; ignored elsewhere. */
+  asSystem?: boolean;
 }
 
 export interface BeCaseCommentSearchPayload {

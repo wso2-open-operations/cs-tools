@@ -3839,3 +3839,54 @@ func TestCaseService_CaseVolumeTrend_RejectsExternalCaller(t *testing.T) {
 		t.Fatal("CaseVolumeTrend reached the repository for a non-internal caller")
 	}
 }
+
+// A comment posted asSystem by the CSM portal backend is stored as "system", so
+// the create response must say so; for any other caller the flag is dropped and
+// the response names the caller.
+func TestCaseService_CreateCaseCommentAs_ResponseAuthor(t *testing.T) {
+	const portal = "csm-portal-backend"
+	tests := []struct {
+		name         string
+		clientID     string
+		wantAsSystem bool
+		wantAuthor   string
+	}{
+		{"csm portal asSystem", portal, true, domain.SystemAuthorLabel},
+		{"other caller asSystem ignored", "someone-else", false, "jane@example.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotAsSystem bool
+			// An author with no user row is skipped by the watch-list step.
+			users := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
+				return domain.User{}, errors.New("not found")
+			}}
+			repo := &stubCaseRepo{
+				createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
+					gotAsSystem = req.AsSystem
+					stored := req.CreatedBy
+					if req.AsSystem {
+						stored = domain.SystemAuthorLabel
+					}
+					return domain.CaseComment{ID: "c-1", CreatedBy: domain.NewAuthorReference("", stored, "")}, nil
+				},
+			}
+			svc := WithDeletedAttachmentsForCSMPortal(
+				NewCaseService(repo, users, nil, alwaysUnrestrictedAccess{}, nil), portal)
+			ctx := auth.WithIdentity(context.Background(), auth.Identity{ClientID: tt.clientID})
+
+			resp, err := svc.CreateCaseCommentAs(ctx, domain.CreateCaseCommentRequest{
+				CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "update", AsSystem: true,
+			}, "jane@example.com")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if gotAsSystem != tt.wantAsSystem {
+				t.Errorf("AsSystem reaching the repository = %v, want %v", gotAsSystem, tt.wantAsSystem)
+			}
+			if resp.Comment.CreatedBy != tt.wantAuthor {
+				t.Errorf("response createdBy = %q, want %q", resp.Comment.CreatedBy, tt.wantAuthor)
+			}
+		})
+	}
+}
