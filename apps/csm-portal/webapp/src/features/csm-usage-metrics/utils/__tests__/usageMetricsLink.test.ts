@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildUsageMetricsHref,
+  readBackTarget,
   readUsageMetricsProject,
   usageMetricsProjectLabel,
 } from "@features/csm-usage-metrics/utils/usageMetricsLink";
@@ -41,6 +42,22 @@ describe("usageMetricsLink", () => {
     const href = buildUsageMetricsHref({ id: ID });
     expect(href).toBe(`/usage-metrics?projectId=${ID}`);
     expect(readUsageMetricsProject(new URL(href, "https://portal.test").searchParams)).toEqual({ id: ID, label: ID });
+  });
+
+  it("reads where Back goes from the state the list carries, keeping the state to restore", () => {
+    const parentState = { from: "/dashboards" };
+    expect(readBackTarget({ from: "/dashboards/widget/projects?w=1", parentState })).toEqual({
+      from: "/dashboards/widget/projects?w=1",
+      parentState,
+    });
+    expect(readBackTarget({ from: "/dashboards" })).toEqual({ from: "/dashboards", parentState: undefined });
+    expect(readBackTarget({ from: "/dashboards", parentState: null })).toEqual({ from: "/dashboards", parentState: undefined });
+  });
+
+  it("has no Back target when the page was opened directly, or the state is not an in-app path", () => {
+    for (const state of [undefined, null, "x", {}, { from: 3 }, { from: "" }, { from: "https://evil.test/" }, { from: "//evil.test/" }, { from: "dashboards" }]) {
+      expect(readBackTarget(state)).toBeNull();
+    }
   });
 
   it("ignores a missing or malformed project id rather than sending it on", () => {

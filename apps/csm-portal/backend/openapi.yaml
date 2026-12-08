@@ -26212,6 +26212,15 @@ components:
               format: date-time
               nullable: true
               description: The project's onboarding actual go-live date (midnight UTC). Postgres data sources only; null elsewhere.
+            licenseDownloadedOn:
+              type: string
+              format: date-time
+              description: >
+                The recorded time the project's license (tracking) file was generated:
+                when it completed product-consumption setup, or a secret key changed after.
+                Not a confirmed download, and a legacy completed project can have none, so
+                absence does not prove no download occurred. Present only for internal
+                callers, and only when recorded; absent otherwise.
             goLivePlanDate:
               type: string
               format: date-time

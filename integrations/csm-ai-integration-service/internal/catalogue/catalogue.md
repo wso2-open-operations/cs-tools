@@ -459,7 +459,10 @@ Each From / To pair is optional on either side (a missing side is open-ended), a
 closure keys, `onboardingStatus`, `regions`, the onboarding owner keys and the license and usage keys combine in one widget (all must
 hold). A project with no value for a date never matches that date's filter, except `usagePublished: false`, which a project with no usage in the window
 matches. The license and usage keys are **yes / no on a project**, never amounts:
-"how much usage" or "how many transactions" is not expressible (the widgets count projects). A widget grouped by `licenseDownloaded` sets none of
+"how much usage" or "how many transactions" is not expressible (the widgets count projects). A project **list** whose query asks for `licenseDownloaded: true`
+(or a download window) shows each project's **download date and time** as a column, so "list them with when the license was downloaded" needs nothing more than
+that list: never say the list cannot show the download date. A list of projects with published usage has a column that opens each project's Usage Metrics page.
+A widget grouped by `licenseDownloaded` sets none of
 `licenseDownloaded`, `licenseDownloadedFrom` or `licenseDownloadedTo`, and one grouped by `usagePublished` sets no `usagePublished` (its
 `usagePublishedFrom` / `usagePublishedTo` and `usageSource` stay): the grouping already splits the projects by it, so the filter would be refused.
 
@@ -895,7 +898,7 @@ Never set both `slices` and `groupBy`.
 | "projects going live this month / next quarter", "go-live this month" | `goLivePlanDateFrom` / `goLivePlanDateTo` with the month or quarter tokens (next: `:1`); a list sorted by `goLivePlanDate` `asc`. "Went live" / "live since": `goLiveDateFrom` / `goLiveDateTo` instead |
 | "onboarding expiring soon / this month" | `onboardingExpiryDateFrom` `__today__` and `onboardingExpiryDateTo` with the period's end token; a list sorted by `onboardingExpiryDate` `asc`; add `onboardingStatus ["In-Progress"]` when asked for projects still in onboarding |
 | "production readiness completed last month" | `productionReadinessCompletionDateFrom` / `productionReadinessCompletionDateTo` with `__startOfMonth:-1__` / `__endOfMonth:-1__`; "onboarding started in ..." likewise with `onboardingStartDateFrom` / `onboardingStartDateTo` |
-| "projects that downloaded the license", "license downloaded" / "not downloaded" | project `licenseDownloaded` `true` / `false`; "downloaded last month" adds `licenseDownloadedFrom` / `licenseDownloadedTo` with the month tokens (never with `false`); a pie / bar "license downloaded vs not" is `groupBy` `licenseDownloaded` |
+| "projects that downloaded the license", "license downloaded" / "not downloaded" | project `licenseDownloaded` `true` / `false` (a `list` of `true` shows the download date and time per project, so "with the download date" asks for nothing more); "downloaded last month" adds `licenseDownloadedFrom` / `licenseDownloadedTo` with the month tokens (never with `false`); a pie / bar "license downloaded vs not" is `groupBy` `licenseDownloaded` |
 | "projects that published usage in the last 30 days", "projects reporting usage", "active usage" | project `usagePublishedFrom` `__daysAgo:29__` and `usagePublishedTo` `__today__` (30 days, both ends counted; with `usagePublished` `true`, or alone); "usage published vs not" on a pie / bar is `groupBy` `usagePublished` with that window |
 | "projects with no usage in the last 30 days", "usage not published" | `usagePublished` `false` with `usagePublishedFrom` `__daysAgo:29__` **and** `usagePublishedTo` `__today__` (a project with no usage matches; without the upper bound a usage row dated later would exclude it); with no window it means none ever. It includes projects that never reported |
 | "projects that stopped reporting", "went quiet", "used to report" | **not expressible exactly**: no widget can require earlier usage and none recently. The closest is the row above, which also includes projects that never reported, with a `note` saying so |

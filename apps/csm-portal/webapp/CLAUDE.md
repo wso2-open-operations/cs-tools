@@ -1039,7 +1039,13 @@ source on its own; `usagePublished: false` has no metrics to open). The renderer
 that omits it gets the default columns. `UsageMetricsPage` reads the link once and again when it changes
 (`readUsageMetricsProject`; a non-UUID id is ignored, as it goes into a search request) and keeps a hidden menu item
 for the selected project until the project list loads. That page loads a project's data through its deployments and
-deployed products, so a project whose nodes match no deployment shows nothing there.
+deployed products, so a project whose nodes match no deployment shows nothing there. It has a Back button
+when it was opened from a list (`readBackTarget`: the list passes `{ from, parentState }` as router state, and Back
+restores `parentState`; only an in-app path counts, so a crafted state cannot send the user elsewhere).
+
+**A `project` list filtered by license download has a "License downloaded" column** (`projectFiltersAskForLicense`:
+`licenseDownloaded` true, or a download window on its own; `false` has no date): `licenseDownloadedOn` from the search
+row (an internal caller's only), date and time, a dash when absent.
 
 **PLG widgets (`plg_organization`, `plg_registration`).** Count, list, pie and bar, and a registration
 line. A list row shows the company id and a masked email (`CompanyName`, `MaskedEmail`), as the PLG

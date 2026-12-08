@@ -47,3 +47,16 @@ export function readUsageMetricsProject(params: URLSearchParams): { id: string; 
   if (!UUID.test(id)) return null;
   return { id, label: params.get("projectName")?.trim() || id };
 }
+
+/**
+ * Where a Back button on the Usage Metrics page goes: the page that linked here
+ * (`state.from`, as the list and detail pages carry it) and the state to restore
+ * there (`state.parentState`). `null` when the page was opened directly. Only an
+ * in-app path counts, so a crafted state cannot send the user elsewhere.
+ */
+export function readBackTarget(state: unknown): { from: string; parentState: unknown } | null {
+  if (typeof state !== "object" || state === null) return null;
+  const { from, parentState } = state as { from?: unknown; parentState?: unknown };
+  if (typeof from !== "string" || !from.startsWith("/") || from.startsWith("//")) return null;
+  return { from, parentState: parentState ?? undefined };
+}

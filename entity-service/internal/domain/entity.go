@@ -1441,6 +1441,14 @@ type Project struct {
 	OnboardingExpiryDate              *time.Time `json:"onboardingExpiryDate"`
 	OnboardingStartDate               *time.Time `json:"onboardingStartDate"`
 	ProductionReadinessCompletionDate *time.Time `json:"productionReadinessCompletionDate"`
+	// LicenseDownloadedOn is the recorded time the project's licence (tracking)
+	// file was generated (project.consumption_tracking_file_generated_on): set
+	// when it completed product-consumption setup or a secret key changed after
+	// (UpdateProjectConsumption), nil when none is recorded (a legacy completed
+	// project has none, so nil is not proof of no download). Selected by
+	// SearchProjects; only an internal caller's view carries it
+	// (ProjectView.LicenseDownloadedOn).
+	LicenseDownloadedOn *time.Time `json:"licenseDownloadedOn"`
 }
 
 // ProjectAccountRef is the embedded account summary returned in project detail responses.
@@ -1947,6 +1955,13 @@ type ProjectView struct {
 	// result could never tell a caller whether Pending Verification was on
 	// for a project without a separate GetProjectByID call.
 	VerificationEnabled bool `json:"verificationEnabled"`
+	// LicenseDownloadedOn is the recorded time the project's licence (tracking)
+	// file was generated (see Project.LicenseDownloadedOn), so a list filtered
+	// by licence download can show the day. Set only for an internal caller on a
+	// Postgres data source, and absent (not null) for anyone else and for a
+	// project with none recorded: product-consumption data is internal, like the
+	// licence download filters.
+	LicenseDownloadedOn *time.Time `json:"licenseDownloadedOn,omitempty"`
 }
 
 // SearchProjectsResponse is the paginated result of a project search.

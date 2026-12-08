@@ -17,10 +17,12 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -180,6 +182,47 @@ func TestAggregateProjects_ConsumptionGroupings(t *testing.T) {
 		var ve *apierror.ValidationError
 		if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "licenseDownloaded") || !strings.Contains(ve.Msg, "usagePublished") {
 			t.Fatalf("err = %v, want the valid groupings listed", err)
+		}
+	})
+}
+
+// The day a project downloaded its licence file rides on the search row for an
+// internal caller only: it is product-consumption data, like the filters.
+func TestSearchProjects_LicenseDownloadedOnIsInternalOnly(t *testing.T) {
+	when := time.Date(2026, 10, 1, 10, 20, 27, 0, time.UTC)
+	rows := []domain.Project{
+		{ID: "p-1", Name: "Downloaded", Key: "DL", LicenseDownloadedOn: &when},
+		{ID: "p-2", Name: "Never", Key: "NV"},
+	}
+
+	t.Run("internal caller", func(t *testing.T) {
+		resp, err := NewProjectService(&recordingProjectRepo{toReturn: rows}, alwaysUnrestrictedAccess{}).
+			SearchProjects(t.Context(), domain.SearchProjectsRequest{})
+		if err != nil || len(resp.Projects) != 2 {
+			t.Fatalf("resp = %+v, err = %v", resp, err)
+		}
+		if got := resp.Projects[0].LicenseDownloadedOn; got == nil || !got.Equal(when) {
+			t.Errorf("LicenseDownloadedOn = %v, want %v", got, when)
+		}
+		if resp.Projects[1].LicenseDownloadedOn != nil {
+			t.Errorf("a project that never downloaded carries %v", resp.Projects[1].LicenseDownloadedOn)
+		}
+	})
+
+	t.Run("anyone else gets none, not even a null", func(t *testing.T) {
+		resp, err := NewProjectService(&recordingProjectRepo{toReturn: rows}, restrictedAccess{}).
+			SearchProjects(t.Context(), domain.SearchProjectsRequest{})
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		for _, p := range resp.Projects {
+			if p.LicenseDownloadedOn != nil {
+				t.Errorf("%s: LicenseDownloadedOn = %v for a non-internal caller", p.ID, p.LicenseDownloadedOn)
+			}
+		}
+		raw, _ := json.Marshal(resp.Projects)
+		if strings.Contains(string(raw), "licenseDownloadedOn") {
+			t.Errorf("the field is on the wire for a non-internal caller: %s", raw)
 		}
 	})
 }

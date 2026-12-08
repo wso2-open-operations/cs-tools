@@ -53,6 +53,7 @@ func TestCatalogueListsTheProjectDateFilters(t *testing.T) {
 		"`goLivePlanDate`", "`goLiveDate`", "`onboardingExpiryDate`", "`productionReadinessCompletionDate`",
 		"`licenseDownloaded`", "`licenseDownloadedFrom`, `licenseDownloadedTo`",
 		"`usagePublished`", "`usagePublishedFrom`, `usagePublishedTo`", "`usageSource`",
+		"never say the list cannot show the download date",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("catalogue does not mention %s", want)
