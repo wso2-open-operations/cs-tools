@@ -151,7 +151,7 @@ export default function CaseDetailsActionRow({
   const canManageCase = canCreateCase && canUpdateCase;
   // Staff who are a contact of this project close like a customer. The backend
   // checks the project again.
-  const canCloseAsCustomer = isExternalUser || isContactOfProject;
+  const canCloseAsCustomer = isExternalUser || isContactOfProject(projectId);
   const canOnlyClose = !canManageCase && isReadOnly && canCloseAsCustomer;
   const showEscalateButton =
     canManageCase &&

@@ -62,7 +62,7 @@ const useCustomerPermissionsMock = vi.fn(
     isExternalUser: boolean;
     isInternalUser?: boolean;
     isReadOnly?: boolean;
-    isContactOfProject?: boolean;
+    isContactOfProject?: (projectId: string) => boolean;
     canCreateCase: boolean;
     canUpdateCase: boolean;
   } => ({
@@ -84,7 +84,10 @@ vi.mock("@hooks/useLogger", () => ({
 }));
 
 vi.mock("@hooks/useCustomerPermissions", () => ({
-  useCustomerPermissions: () => useCustomerPermissionsMock(),
+  useCustomerPermissions: () => ({
+    isContactOfProject: () => false,
+    ...useCustomerPermissionsMock(),
+  }),
 }));
 
 // The feedback prompt is not what these tests are about; a marker is enough to tell if it opened.
@@ -423,7 +426,7 @@ describe("CaseDetailsActionRow", () => {
       useCustomerPermissionsMock.mockReturnValue({
         isExternalUser: false,
         isInternalUser: true,
-        isContactOfProject: true,
+        isContactOfProject: () => true,
         canCreateCase: true,
         canUpdateCase: true,
       });
@@ -442,7 +445,7 @@ describe("CaseDetailsActionRow", () => {
       useCustomerPermissionsMock.mockReturnValue({
         isExternalUser: false,
         isInternalUser: true,
-        isContactOfProject: true,
+        isContactOfProject: () => true,
         isReadOnly: true,
         canCreateCase: false,
         canUpdateCase: false,
