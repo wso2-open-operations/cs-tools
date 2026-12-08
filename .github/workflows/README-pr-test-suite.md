@@ -55,6 +55,22 @@ the API `parent` and `source` fields); anything else fails immediately.
   no caching of any kind.
 - The PR title is untrusted and is only written to the summary as escaped text.
 
+### What the suite cannot protect against
+
+The tests of the pull request run its own code on the runner. The suite
+itself writes no cache, but a job started from the default branch also holds
+that branch's Actions cache token, so code in the pull request could write a
+cache entry directly. The release and end-to-end workflows
+(`reusable-frontend-build.yml`, `e2e-tests.yml`) restore npm and pnpm caches
+from that scope. Dispatching the suite on a pull request you have not read is
+therefore comparable to letting its author write to the default branch cache.
+
+- Read the diff before you dispatch, and dispatch only for authors you trust.
+- Treat the result as advisory, not as a merge gate.
+- A structural fix is outside this change: stop restoring dependency caches in
+  workflows that hold secrets, or run the tests on a runner with no cache
+  access.
+
 ## Interface for reusable workflows
 
 Each `_pr-*.yml` is `workflow_call` only, with two required string inputs:
