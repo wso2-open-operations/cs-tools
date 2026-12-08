@@ -517,8 +517,12 @@ who is on the Night cover that month.
 ## Special rotation (0322)
 
 A lead (or the SRE rota admin) can switch `SRE_SAAS` to a special rotation for a
-span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
-06:00–21:00) and **Night** (`SRE_TZ3`) instead of TZ1, TZ2 and TZ3.
+span of days: every day then runs like a weekend, on whichever weekend shape
+the catalogue serves: **Day** (`SRE_WE_DAY`, 06:00–18:00) and **Night**
+(`SRE_WE_NIGHT`, 18:00–06:00) once the Day/Night weekend is switched on, else
+TZ1+2 (`SRE_WE_TZ1`, 06:00–21:00) and TZ3 (`SRE_TZ3`) -- instead of TZ1, TZ2 and
+TZ3. The portal's Special rotation dialog names them and their hours from the
+catalogue.
 
 - **Stored on the rota**, no new table: `team_schedule_rota.special_starts_on` /
   `special_ends_on` (a NULL end runs until switched off). Served on the
@@ -529,8 +533,9 @@ span of days: every day then runs like a weekend, **Day** (`SRE_WE_TZ1`,
   skips a WEEKDAY window on it and accepts a WEEKEND one, the move
   materialisation uses `team_schedule_shift_works_on(shift, day)`, and paging
   readiness reads it the same way.
-- **Generate month** gives a special weekday each team's Day L1/L2 on
-  `SRE_WE_TZ1`, the shared Night crew and the L3s; no TZ1/TZ2 turns, no regular
+- **Generate month** gives a special weekday each team's Day L1/L2 on the
+  weekend's day window (`SRE_WE_DAY`, or `SRE_WE_TZ1`), the shared night crew on
+  its night window (`SRE_WE_NIGHT`, or `SRE_TZ3`) and the L3s; no TZ1/TZ2 turns, no regular
   hours and no lieu leave. A TZ1 or TZ2 turn set by hand on a special weekday
   is kept, like every hand-set turn, and fills its team's Day slot for its tier
   (`saasClashesWithHand`), so nobody is generated on top of it. Not on a

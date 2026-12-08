@@ -810,7 +810,7 @@ func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, 
 		if sameSlot && a.ShiftCode == t.ShiftCode && tier == t.Tier {
 			return true
 		}
-		// The Day crew (SRE_WE_TZ1) stands in for TZ1 and TZ2 on a special
+		// The Day crew (SRE_WE_TZ1, or SRE_WE_DAY on the Day/Night weekend) stands in for TZ1 and TZ2 on a special
 		// rotation weekday only: there, a TZ1 or TZ2 turn a lead set by hand --
 		// kept through the regenerate -- already fills its team's slot for that
 		// tier, so nobody is generated on top of it. The lead keeps or clears it.
@@ -818,7 +818,7 @@ func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, 
 		// on any day) covers only its own hours and the weekend crew is still
 		// generated -- that crew's on-call also earns lieu leave, which a turn
 		// dropped here would leave behind. A special weekday earns none.
-		if saasSpecialWeekday(special, t.RotaDate) && t.ShiftCode == saasShiftWeekend && a.TeamKey == t.TeamKey && saasIsDayZoneShift(a.ShiftCode) &&
+		if saasSpecialWeekday(special, t.RotaDate) && (t.ShiftCode == saasShiftWeekend || t.ShiftCode == saasShiftWeekendDay) && a.TeamKey == t.TeamKey && saasIsDayZoneShift(a.ShiftCode) &&
 			saasTierOf(a.ShiftCode, tier) == t.Tier {
 			return true
 		}

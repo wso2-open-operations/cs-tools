@@ -839,7 +839,7 @@ func TestSetSpecialRotation(t *testing.T) {
 					{"endsOn", tc.ends, writer.special[1], got.SpecialEndsOn},
 				} {
 					if !sameDate(c.want, c.written) || !sameDate(c.want, c.answered) {
-						t.Fatalf("[%d] %s: asked %v, written %v, answered %v", i, c.name, deref(c.want), deref(c.written), deref(c.answered))
+						t.Fatalf("[%d] %s: asked %v, written %v, answered %v", i, c.name, specialDate(c.want), specialDate(c.written), specialDate(c.answered))
 					}
 				}
 			case *apierror.ValidationError:
@@ -859,6 +859,14 @@ func TestSetSpecialRotation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// specialDate prints an optional date, <nil> for none.
+func specialDate(s *string) string {
+	if s == nil {
+		return "<nil>"
+	}
+	return *s
 }
 
 // sameDate compares two optional dates by value; nil only equals nil.
