@@ -50,6 +50,10 @@ type UserMeResponse struct {
 	// registered contact of whose key is on the deployment's allow-list. The
 	// webapp lifts its read-only restriction inside those projects only.
 	WritableProjectIDs []string `json:"writableProjectIds,omitempty"`
+	// ContactProjectIDs is set only for an internal user and lists the projects
+	// they are a registered contact of. The webapp lets staff close a case only
+	// in these projects.
+	ContactProjectIDs []string `json:"contactProjectIds,omitempty"`
 }
 
 // MapUserMe builds the portal response from entity-service's GetUserMeResponse.

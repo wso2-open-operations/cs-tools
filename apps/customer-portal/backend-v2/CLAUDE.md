@@ -669,6 +669,10 @@ Ballerina backend's own JWT payload type (`modules/authorization/types.bal`) onl
   a blocked caller reaches `PatchCase`, which allows only a close (`stateKey` Closed) and answers 403 to
   anything else. entity-service then refuses the close unless the caller is a registered contact of the
   case's project. Do not use this on another route without the same project check there.
+- **Told to the webapps: `contactProjectIds`.** `GET /users/me` adds it for an internal user: the projects they
+  are a registered contact of, from a member-scoped `POST /projects/search` (not cached; a failed lookup is
+  logged and the field left empty). Both customer portals enable Close for staff only in those projects.
+  The check is repeated by entity-service on the close itself.
 - **`user_type` plumbing**: `entity.GetUserMeResponse.UserType` (`internal/entity/types.go`,
   `entity.UserTypeInternal = "internal"`) — entity-service's response was previously silently
   dropping this field.

@@ -67,6 +67,21 @@ type UserHandler struct {
 	internalWriteGroups []string
 	// writable backs GetMe's writableProjectIds; nil leaves it unset.
 	writable writableProjectsProvider
+	// contacts backs GetMe's contactProjectIds; nil leaves it unset.
+	contacts contactProjectsProvider
+}
+
+// contactProjectsProvider lists the projects the caller is a registered
+// contact of. middleware.CachedRoleResolver implements it.
+type contactProjectsProvider interface {
+	ContactProjectIDs(ctx context.Context) ([]string, error)
+}
+
+// WithContactProjects wires the provider behind GetMe's contactProjectIds.
+// Returns h for chaining.
+func (h *UserHandler) WithContactProjects(p contactProjectsProvider) *UserHandler {
+	h.contacts = p
+	return h
 }
 
 // writableProjectsProvider is the part of middleware.CachedRoleResolver that
@@ -152,6 +167,16 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		for _, p := range projects {
 			resp.WritableProjectIDs = append(resp.WritableProjectIDs, p.ID)
 		}
+	}
+
+	// The frontend lets staff close cases only in projects they are a contact of.
+	if result.UserType == entity.UserTypeInternal && h.contacts != nil {
+		ids, cerr := h.contacts.ContactProjectIDs(r.Context())
+		if cerr != nil {
+			// Best effort: without the list the close action stays disabled.
+			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
+		}
+		resp.ContactProjectIDs = ids
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup

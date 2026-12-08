@@ -511,6 +511,33 @@ func (r *CachedRoleResolver) WritableProjects(ctx context.Context) ([]WritablePr
 	return out, nil
 }
 
+// ContactProjectIDs returns the ids of the projects the caller is a registered
+// contact of. The search runs under the membership scope, so it can only
+// return those projects. The caller decides whether to ask (only internal
+// users need it).
+func (r *CachedRoleResolver) ContactProjectIDs(ctx context.Context) ([]string, error) {
+	if r.projects == nil {
+		return nil, nil
+	}
+	scoped := entity.WithScopeToMemberships(ctx)
+	var ids []string
+	for page := 0; page < maxWritableProjectPages; page++ {
+		resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
+			Pagination: entity.Pagination{Limit: writableProjectPageSize, Offset: page * writableProjectPageSize},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("rbac: failed to resolve the caller's contact projects: %w", err)
+		}
+		for _, p := range resp.Projects {
+			ids = append(ids, p.ID)
+		}
+		if len(resp.Projects) < writableProjectPageSize {
+			break
+		}
+	}
+	return ids, nil
+}
+
 // WriteAccessResolver is the optional extension of RoleResolver that backs
 // the internal-write-role gate. A resolver that doesn't implement it (e.g. a
 // test fake implementing bare RoleResolver) is treated as never blocking --

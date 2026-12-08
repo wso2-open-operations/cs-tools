@@ -6669,6 +6669,14 @@ components:
             the project and its key is in AUTH_INTERNAL_WRITE_PROJECT_KEYS).
             The webapp lifts its read-only restriction inside those projects
             only.
+        contactProjectIds:
+          type: array
+          items:
+            type: string
+          description: >-
+            Present only for an internal user: the ids of the projects they are
+            a registered contact of. The webapps let staff close a case only in
+            these projects; entity-service checks it again on the close.
 
     UserUpdateRequest:
       type: object

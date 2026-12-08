@@ -73,3 +73,33 @@ func TestGetMe_WritableProjectIDs(t *testing.T) {
 		t.Error("a customer must not get the field")
 	}
 }
+
+type fixedContacts []string
+
+func (f fixedContacts) ContactProjectIDs(context.Context) ([]string, error) { return f, nil }
+
+// TestGetMe_ContactProjectIDs pins that only an internal user is told which
+// projects they are a contact of.
+func TestGetMe_ContactProjectIDs(t *testing.T) {
+	read := func(userType string) map[string]any {
+		h := NewUserHandler(internalUserClient{userType}, noopSCIMUserClient{}, false, nil).
+			WithContactProjects(fixedContacts{"p-1"})
+		req := getMeRequest()
+		req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "u"}))
+		rec := httptest.NewRecorder()
+		h.GetMe(rec, req)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return body
+	}
+
+	ids, _ := read(entity.UserTypeInternal)["contactProjectIds"].([]any)
+	if len(ids) != 1 || ids[0] != "p-1" {
+		t.Errorf("internal user: contactProjectIds = %v, want [p-1]", ids)
+	}
+	if _, has := read("external")["contactProjectIds"]; has {
+		t.Error("a customer must not get the field")
+	}
+}
