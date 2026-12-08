@@ -168,6 +168,7 @@ jobs:
       - name: Skipped-test allow-list
         id: skips
         if: steps.tests.outcome != 'skipped'
+        working-directory: ${{ env.WEBAPP_DIR }}
         run: |
           # Runtime skip count (it.skip, describe.skip, it.todo, it.runIf(false))
           # from the vitest report, matched by file and test name against the
