@@ -43,12 +43,13 @@ describe("securityPage utils", () => {
     expect(parseSecurityReportViewMode("unknown")).toBe(SecurityReportViewMode.ALL);
   });
 
-  it("parses case sort field with fallback to createdOn", () => {
+  // An unrecognised field falls back to updatedOn since 50eecb5af.
+  it("parses case sort field with fallback to updatedOn", () => {
     expect(parseSecurityReportCaseSortField(SecurityReportCaseSortField.state)).toBe(
       SecurityReportCaseSortField.state,
     );
     expect(parseSecurityReportCaseSortField("bad")).toBe(
-      SecurityReportCaseSortField.createdOn,
+      SecurityReportCaseSortField.updatedOn,
     );
   });
 });

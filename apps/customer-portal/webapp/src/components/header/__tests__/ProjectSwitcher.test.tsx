@@ -73,12 +73,15 @@ vi.mock("@components/select-menu-load-more-row/SelectMenuLoadMoreRow", () => ({
 
 vi.mock("@features/project-hub/constants/projectHubConstants", () => ({
   PROJECT_HUB_PROJECTS_PAGE_SIZE: 10,
+  PROJECT_HUB_MIN_PROJECTS_FOR_SEARCH: 5,
   PROJECT_HUB_SEARCH_DEBOUNCE_MS: 300,
   PROJECT_HUB_SEARCH_PLACEHOLDER: "Search projects...",
 }));
 
 // Mock @wso2/oxygen-ui
-vi.mock("@wso2/oxygen-ui", () => ({
+// Spread the real module so components the tree adds later keep resolving.
+vi.mock("@wso2/oxygen-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@wso2/oxygen-ui")>()),
   Box: ({ children, onScroll, onKeyDown, onMouseDown, onClick }: any) => (
     <div onScroll={onScroll} onKeyDown={onKeyDown} onMouseDown={onMouseDown} onClick={onClick}>
       {children}
@@ -135,7 +138,10 @@ vi.mock("@wso2/oxygen-ui", () => ({
 }));
 
 // Mock icons
-vi.mock("@wso2/oxygen-ui-icons-react", () => ({
+vi.mock("@wso2/oxygen-ui-icons-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@wso2/oxygen-ui-icons-react")>()),
+  ChevronDown: () => <svg data-testid="icon-ChevronDown" />,
+  ChevronUp: () => <svg data-testid="icon-ChevronUp" />,
   FolderOpen: () => <svg data-testid="icon-FolderOpen" />,
   Search: () => <svg data-testid="icon-Search" />,
   Info: () => <svg data-testid="icon-Info" />,
@@ -159,6 +165,8 @@ describe("ProjectSwitcher", () => {
     vi.mocked(useGetProjectsModule.getTotalRecords).mockReturnValue(2);
   });
 
+  // The switcher is a trigger that opens a popover menu of projects (it replaced
+  // the ComplexSelect in 7471ae7d4), so the list is only there once opened.
   it("should render projects in the dropdown", () => {
     render(
       <ProjectSwitcher
@@ -167,14 +175,15 @@ describe("ProjectSwitcher", () => {
       />,
     );
 
-    expect(screen.getByTestId("project-select")).toBeInTheDocument();
-    mockProjects.forEach((project) => {
-      expect(
-        screen.getByText(project.name, { exact: false }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(project.key, { exact: false }),
-      ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Project A"));
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(mockProjects.length);
+    mockProjects.forEach((project, index) => {
+      expect(items[index]).toHaveTextContent(project.name);
+      expect(items[index]).toHaveTextContent(project.key);
     });
   });
 
@@ -186,10 +195,11 @@ describe("ProjectSwitcher", () => {
       />,
     );
 
-    const select = screen.getByTestId("project-select");
-    fireEvent.change(select, { target: { value: mockProjects[1].id } });
+    fireEvent.click(screen.getByText("Project A"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Project B/ }));
 
     expect(mockOnProjectChange).toHaveBeenCalledWith(mockProjects[1].id);
+    expect(mockOnProjectChange).toHaveBeenCalledTimes(1);
   });
 
   it("should render skeleton when isLoading is true", () => {

@@ -1,3 +1,2 @@
 # <file relative to webapp dir> > <full test name> | reason
 # Approved skipped tests (it.skip, describe.skip, it.todo, it.runIf(false)). Any skip not listed here fails the gate.
-src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx > CasesTable should handle remove filter | skipped on main (it.skip); approved when the suite was introduced
