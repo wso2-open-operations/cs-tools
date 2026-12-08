@@ -27,6 +27,8 @@
 #   2. migrations/1NNNNN_*.sql (RLS track), ascending
 #   3. migrations/0NNNNN_*.up.sql (6 digits with leading zero), ascending
 # A file is recorded in csm_migration_applied_migration only when it succeeds.
+# If the SQL succeeds but that record cannot be written, the file is reported
+# FAIL (its SQL stays applied).
 #
 # Unlike `make migrate` this does NOT stop at the first failure: a failing
 # file is reported and the loop moves on, so one broken migration cannot hide
@@ -57,9 +59,17 @@ ok=0; fail=0
 for f in $files; do
   name=$(basename "$f")
   if psql "$url" -v ON_ERROR_STOP=1 -q -f "$f" >/dev/null 2>"$errfile"; then
-    psql "$url" -v ON_ERROR_STOP=1 -qc "INSERT INTO csm_migration_applied_migration (filename) VALUES ('${name//\'/\'\'}');" >/dev/null
-    printf 'ok\t%s\t\n' "$name" >> "$report"
-    ok=$((ok + 1))
+    # The file's SQL has already been applied and is kept. If recording it fails
+    # the file is still reported as FAIL (a bookkeeping failure), so the
+    # migration-health summary and anything reading the tracking table agree.
+    if psql "$url" -v ON_ERROR_STOP=1 -qc "INSERT INTO csm_migration_applied_migration (filename) VALUES ('${name//\'/\'\'}');" >/dev/null 2>"$errfile"; then
+      printf 'ok\t%s\t\n' "$name" >> "$report"
+      ok=$((ok + 1))
+    else
+      msg=$(grep -m1 -E 'ERROR|FATAL' "$errfile" | sed -E 's/^psql:[^ ]* ?//' | tr '\t' ' ')
+      printf 'FAIL\t%s\tmigration applied but tracking insert failed: %s\n' "$name" "${msg:-unknown error}" >> "$report"
+      fail=$((fail + 1))
+    fi
   else
     msg=$(grep -m1 -E 'ERROR|FATAL' "$errfile" | sed -E 's/^psql:[^ ]* ?//' | tr '\t' ' ')
     printf 'FAIL\t%s\t%s\n' "$name" "${msg:-unknown error}" >> "$report"

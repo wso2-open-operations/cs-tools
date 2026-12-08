@@ -49,8 +49,9 @@
 #     mentions. Not coverage.
 #
 # Reading the lists (in suite/.github/scripts/entity-service/): a line in
-# known-failures.txt is a regular expression matched against the top-level test
-# name without its "Test" prefix. A line in skip-allowlist.txt is a regular
+# known-failures.txt is an exact top-level test name without its "Test" prefix
+# (letters, digits and underscores only; the Test step rejects anything else,
+# so a wildcard cannot hide a future test). A line in skip-allowlist.txt is a regular
 # expression matched against "<package path>/<TestName>", or "msg: <regex>"
 # to match the text the test printed when it skipped.
 name: PR entity-service tests
@@ -175,6 +176,11 @@ jobs:
       - name: Test
         run: |
           rc=0
+          if grep -Ev '^[[:space:]]*(#|$)' "$CI_DIR/known-failures.txt" | grep -Evq '^[A-Za-z0-9_]+$'; then
+            echo "::error::known-failures.txt entries must be exact test names (letters, digits, underscore)"
+            grep -Ev '^[[:space:]]*(#|$)' "$CI_DIR/known-failures.txt" | grep -Ev '^[A-Za-z0-9_]+$'
+            exit 1
+          fi
           exclude=$({ grep -Ev '^[[:space:]]*(#|$)' "$CI_DIR/known-failures.txt" || true; } | paste -sd'|' -)
           skip_args=()
           if [ -n "$exclude" ]; then skip_args=(-skip "^Test(${exclude})\$"); fi
