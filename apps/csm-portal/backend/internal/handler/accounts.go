@@ -159,7 +159,7 @@ func (h *AccountHandler) SearchAccountContacts(w http.ResponseWriter, r *http.Re
 
 // UpdateAccountTeams handles PATCH /accounts/{id}: updates an account's CRE
 // team and/or SRE team assignment, or turns the AI tools on or off for it
-// (isAiToolUsageEnabled; entity-service admits that field only from this backend
+// (isAiUseEnabled; entity-service admits that field only from this backend
 // acting for a signed-in person). The endpoint is path-scoped, so the
 // request body is capped and forwarded to the entity service as-is (no
 // fields are injected) and the response is returned verbatim. Restricted to

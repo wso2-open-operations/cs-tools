@@ -64,7 +64,7 @@ func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 }
 
 // WithAIToolUsageAdmin lets the CSM portal backend, acting for a signed-in
-// internal person, send isAiToolUsageEnabled on PATCH /accounts/{id}. Whether the person is an
+// internal person, send isAiUseEnabled on PATCH /accounts/{id}. Whether the person is an
 // admin is that backend's own PermAdmin check on its route, not a second role
 // list here (the same split as who may de-escalate a case). Any other service
 // is returned unchanged.
@@ -163,8 +163,8 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 	if err := validateUUIDs("id", []string{req.ID}); err != nil {
 		return domain.AccountDetail{}, err
 	}
-	if req.CreTeamID == nil && req.SreTeamID == nil && req.AiToolUsageEnabled == nil {
-		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId, sreTeamId or isAiToolUsageEnabled must be provided"}
+	if req.CreTeamID == nil && req.SreTeamID == nil && req.AiUseEnabled == nil {
+		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId, sreTeamId or isAiUseEnabled must be provided"}
 	}
 	ids := []string{}
 	if req.CreTeamID != nil {
@@ -177,13 +177,13 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 		return domain.AccountDetail{}, err
 	}
 
-	if req.AiToolUsageEnabled != nil {
+	if req.AiUseEnabled != nil {
 		if err := s.requireAIToolAdminCaller(ctx); err != nil {
 			return domain.AccountDetail{}, err
 		}
 	}
 
-	row, err := s.repo.UpdateAccountTeams(ctx, req.ID, req.CreTeamID, req.SreTeamID, req.AiToolUsageEnabled)
+	row, err := s.repo.UpdateAccountTeams(ctx, req.ID, req.CreTeamID, req.SreTeamID, req.AiUseEnabled)
 	if err != nil {
 		return domain.AccountDetail{}, err
 	}
@@ -368,6 +368,6 @@ func accountRowToDetail(row repository.AccountRow) domain.AccountDetail {
 		IsPartner:              accountIsPartner(row.Classification),
 		HasPrimaryPartner:      &row.HasPrimaryPartner,
 		LifeCycle:              row.LifeCycle,
-		AiToolUsageEnabled:     row.AiToolUsageEnabled,
+		AiUseEnabled:     row.AiUseEnabled,
 	}
 }

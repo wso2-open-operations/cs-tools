@@ -87,7 +87,7 @@ func TestUpdateAccountFromSalesforceQuery_ColumnSet(t *testing.T) {
 		{"support_timezone", ""},
 		{"suspension_process_state", ""},
 		{"ai_gen_response_enabled", ""},
-		{"ai_tool_usage_enabled", ""},
+		{"ai_tool_use_enabled", ""},
 		{"smart_knowledge_base_suggestions_enabled", ""},
 		{"drive_location", ""},
 		{"created_on", ""},
@@ -145,7 +145,7 @@ func TestUpdateAccountFromSalesforceQuery_ColumnSet(t *testing.T) {
 func TestInsertAccountFromSalesforceQuery_ColumnSet(t *testing.T) {
 	cols := insertColumns(t)
 	for _, c := range []string{"cre_team_id", "sre_team_id", "support_tier", "support_timezone", "suspension_process_state",
-		"ai_gen_response_enabled", "ai_tool_usage_enabled", "smart_knowledge_base_suggestions_enabled", "drive_location", "deleted_on"} {
+		"ai_gen_response_enabled", "ai_tool_use_enabled", "smart_knowledge_base_suggestions_enabled", "drive_location", "deleted_on"} {
 		if cols[c] {
 			t.Errorf("insert writes %s", c)
 		}

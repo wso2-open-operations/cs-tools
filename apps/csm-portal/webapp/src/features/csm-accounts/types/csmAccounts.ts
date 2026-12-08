@@ -83,7 +83,7 @@ export interface Account {
    * staff only; absent when the backing data source does not carry it, which
    * reads as on.
    */
-  isAiToolUsageEnabled?: boolean;
+  isAiUseEnabled?: boolean;
   createdOn: string;
   updatedOn: string;
   /** Google Drive folder URL for the account's shared documents, when set. */

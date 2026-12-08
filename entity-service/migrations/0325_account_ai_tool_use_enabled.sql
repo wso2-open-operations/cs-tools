@@ -15,4 +15,4 @@
 -- under the License.
 
 -- Whether the AI tools may be used for the account. Defaults to TRUE so every existing and new account keeps working as it does today; only the CSM portal's admin switch turns it off. A constant default is a metadata-only change, so no row is rewritten. Salesforce never writes it (it is absent from the ingest's column lists), and no customer-facing route reads it.
-ALTER TABLE account ADD COLUMN IF NOT EXISTS ai_tool_usage_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE account ADD COLUMN IF NOT EXISTS ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE;

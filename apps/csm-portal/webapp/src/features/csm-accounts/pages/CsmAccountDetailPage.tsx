@@ -527,16 +527,16 @@ export default function CsmAccountDetailPage(): JSX.Element {
               <Chip
                 size="small"
                 variant="outlined"
-                color={a.isAiToolUsageEnabled !== false ? "success" : "default"}
-                label={a.isAiToolUsageEnabled !== false ? "Enabled" : "Disabled"}
+                color={a.isAiUseEnabled !== false ? "success" : "default"}
+                label={a.isAiUseEnabled !== false ? "Enabled" : "Disabled"}
               />
               {isAdmin && (
                 <Switch
                   size="small"
                   className="csm-print-hide"
-                  checked={a.isAiToolUsageEnabled !== false}
+                  checked={a.isAiUseEnabled !== false}
                   disabled={patchAiToolUsage.isPending}
-                  onChange={(e) => patchAiToolUsage.mutate({ isAiToolUsageEnabled: e.target.checked })}
+                  onChange={(e) => patchAiToolUsage.mutate({ isAiUseEnabled: e.target.checked })}
                   slotProps={{ input: { "aria-label": "AI tool usage" } }}
                 />
               )}

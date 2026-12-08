@@ -25,7 +25,7 @@ import type { Account } from "@features/csm-accounts/types/csmAccounts";
 
 /**
  * `PATCH /accounts/{id}` request body. Every field is independently
- * optional, but at least one must be provided. `isAiToolUsageEnabled` turns the
+ * optional, but at least one must be provided. `isAiUseEnabled` turns the
  * AI tools on or off for the account (admin only, like the team edit). Omitting a field (or sending
  * `null`) leaves that team's assignment unchanged — the backend has no way
  * to clear a team back to "no team" yet, so a caller must never send `null`
@@ -35,7 +35,7 @@ import type { Account } from "@features/csm-accounts/types/csmAccounts";
 export interface AccountTeamsPatch {
   creTeamId?: string | null;
   sreTeamId?: string | null;
-  isAiToolUsageEnabled?: boolean;
+  isAiUseEnabled?: boolean;
 }
 
 /**
@@ -62,7 +62,10 @@ export function usePatchAccountTeams(
       );
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({
+      // Started first so the list refresh below still runs, but returned (not
+      // awaited here) so the mutation stays pending until the detail refetch
+      // lands: a control bound to `isPending` then never shows the old value.
+      const detailRefreshed = queryClient.invalidateQueries({
         queryKey: [ApiQueryKeys.CSM_ACCOUNT_DETAIL, accountId ?? ""],
       });
       // The accounts list page (`useSearchAccounts.ts`) keys its cache with
@@ -72,6 +75,7 @@ export function usePatchAccountTeams(
       queryClient.invalidateQueries({
         predicate: (q) => q.queryKey[0] === "csm-accounts-search",
       });
+      return detailRefreshed;
     },
   });
 }

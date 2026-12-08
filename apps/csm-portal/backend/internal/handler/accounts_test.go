@@ -499,14 +499,14 @@ func TestUpdateAccountTeams_ForwardsTheAIToolSetting(t *testing.T) {
 	var gotBody []byte
 	h := NewAccountHandler(&mockEntityAccountClient{updateAccountTeamsFn: func(_ context.Context, id string, body []byte) ([]byte, error) {
 		gotID, gotBody = id, body
-		return []byte(`{"isAiToolUsageEnabled":false}`), nil
+		return []byte(`{"isAiUseEnabled":false}`), nil
 	}})
-	r := withUser(httptest.NewRequest(http.MethodPatch, "/accounts/"+accountID, strings.NewReader(`{"isAiToolUsageEnabled":false}`)))
+	r := withUser(httptest.NewRequest(http.MethodPatch, "/accounts/"+accountID, strings.NewReader(`{"isAiUseEnabled":false}`)))
 	r.SetPathValue("id", accountID)
 	w := httptest.NewRecorder()
 	h.UpdateAccountTeams(w, r)
 	assertStatus(t, w, http.StatusOK)
-	if gotID != accountID || string(gotBody) != `{"isAiToolUsageEnabled":false}` {
+	if gotID != accountID || string(gotBody) != `{"isAiUseEnabled":false}` {
 		t.Fatalf("forwarded id=%q body=%s", gotID, gotBody)
 	}
 }

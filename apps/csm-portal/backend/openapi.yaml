@@ -25446,7 +25446,7 @@ components:
     UpdateAccountTeamsPayload:
       type: object
       description: >
-        At least one of creTeamId/sreTeamId/isAiToolUsageEnabled must be provided. A field left
+        At least one of creTeamId/sreTeamId/isAiUseEnabled must be provided. A field left
         out of the request body leaves that value unchanged; there is currently no way to
         clear an assignment back to no team once set.
       properties:
@@ -25458,7 +25458,7 @@ components:
           type: string
           nullable: true
           description: References an existing team by ID. Omit to leave the account's SRE team unchanged.
-        isAiToolUsageEnabled:
+        isAiUseEnabled:
           type: boolean
           description: Turns the AI tools on or off for the account (default on). Internal; the customer portal does not see it.
       anyOf:
@@ -25473,9 +25473,9 @@ components:
             sreTeamId:
               type: string
         - required:
-            - isAiToolUsageEnabled
+            - isAiUseEnabled
           properties:
-            isAiToolUsageEnabled:
+            isAiUseEnabled:
               type: boolean
 
     AccountSearchResponse:
@@ -25749,7 +25749,7 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
-        isAiToolUsageEnabled:
+        isAiUseEnabled:
           type: boolean
           description: Whether the AI tools may be used for the account (default true). Internal staff only; absent when the data source does not have it. Changed with PATCH /accounts/{id}.
         createdOn:
@@ -26423,6 +26423,9 @@ components:
           type: boolean
         kbReferencesEnabled:
           type: boolean
+        isAiUseEnabled:
+          type: boolean
+          description: Whether the AI tools may be used for the account (default true). Internal only; absent when not returned. Changed with PATCH /accounts/{id}.
 
     ProjectUpdatePayload:
       type: object
@@ -33007,7 +33010,7 @@ components:
           type: string
         isNoveraChatEnabled:
           type: boolean
-        isAiToolUsageEnabled:
+        isAiUseEnabled:
           type: boolean
         projectNumber:
           type: string

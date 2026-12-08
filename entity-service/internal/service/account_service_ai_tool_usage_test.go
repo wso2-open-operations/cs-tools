@@ -35,10 +35,10 @@ type aiToolAccountRepo struct {
 	enabled *bool
 }
 
-func (r *aiToolAccountRepo) UpdateAccountTeams(_ context.Context, id string, _, _ *string, aiToolUsageEnabled *bool) (repository.AccountRow, error) {
+func (r *aiToolAccountRepo) UpdateAccountTeams(_ context.Context, id string, _, _ *string, aiUseEnabled *bool) (repository.AccountRow, error) {
 	r.calls++
-	r.enabled = aiToolUsageEnabled
-	return repository.AccountRow{ID: id, Name: "Acme", AiToolUsageEnabled: aiToolUsageEnabled}, nil
+	r.enabled = aiUseEnabled
+	return repository.AccountRow{ID: id, Name: "Acme", AiUseEnabled: aiUseEnabled}, nil
 }
 
 func aiToolCtx(clientID, email string) context.Context {
@@ -69,7 +69,7 @@ func TestUpdateAccount_AIToolUsageOnlyFromTheCSMPortalBackendActingForAPerson(t 
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &aiToolAccountRepo{}
 			svc := WithAIToolUsageAdmin(NewAccountService(repo, tc.access), tc.clientID)
-			got, err := svc.UpdateAccountTeams(tc.ctx, domain.UpdateAccountTeamsRequest{ID: healthDetailAccountID, AiToolUsageEnabled: &off})
+			got, err := svc.UpdateAccountTeams(tc.ctx, domain.UpdateAccountTeamsRequest{ID: healthDetailAccountID, AiUseEnabled: &off})
 			if tc.wantAllow {
 				if err != nil {
 					t.Fatalf("UpdateAccountTeams: %v", err)
@@ -77,8 +77,8 @@ func TestUpdateAccount_AIToolUsageOnlyFromTheCSMPortalBackendActingForAPerson(t 
 				if repo.calls != 1 || repo.enabled == nil || *repo.enabled {
 					t.Fatalf("repo calls = %d enabled = %v, want 1 and false", repo.calls, repo.enabled)
 				}
-				if got.AiToolUsageEnabled == nil || *got.AiToolUsageEnabled {
-					t.Fatalf("AiToolUsageEnabled = %v, want false", got.AiToolUsageEnabled)
+				if got.AiUseEnabled == nil || *got.AiUseEnabled {
+					t.Fatalf("AiUseEnabled = %v, want false", got.AiUseEnabled)
 				}
 				return
 			}
@@ -114,7 +114,7 @@ func TestUpdateAccount_AIToolUsageRequestValidation(t *testing.T) {
 	svc := WithAIToolUsageAdmin(NewAccountService(&aiToolAccountRepo{}, internal), aiToolCSMPortalClientID)
 	ctx := aiToolCtx(aiToolCSMPortalClientID, "admin@example.com")
 	for name, req := range map[string]domain.UpdateAccountTeamsRequest{
-		"malformed id": {ID: "not-a-uuid", AiToolUsageEnabled: &on},
+		"malformed id": {ID: "not-a-uuid", AiUseEnabled: &on},
 		"no field":     {ID: healthDetailAccountID},
 	} {
 		var verr *apierror.ValidationError

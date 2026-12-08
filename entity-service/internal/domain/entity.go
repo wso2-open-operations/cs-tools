@@ -707,15 +707,15 @@ type AccountDetail struct {
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle mirrors AccountView.LifeCycle.
 	LifeCycle *string `json:"lifeCycle"`
-	// AiToolUsageEnabled is whether the AI tools may be used for the account
-	// (account.ai_tool_usage_enabled, default true). Internal staff only: this
+	// AiUseEnabled is whether the AI tools may be used for the account
+	// (account.ai_tool_use_enabled, default true). Internal staff only: this
 	// route is internalOnly and no customer-facing shape carries it. Absent when
 	// the data source or the database does not have it.
-	AiToolUsageEnabled *bool `json:"isAiToolUsageEnabled,omitempty"`
+	AiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
-// data source only). At least one of CreTeamID, SreTeamID or AiToolUsageEnabled
+// data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled
 // must be provided.
 //
 // A nil field leaves that team assignment unchanged, the same "pointer nil
@@ -734,10 +734,10 @@ type UpdateAccountTeamsRequest struct {
 	CreTeamID *string `json:"creTeamId"`
 	// SreTeamID references team.id. Nil leaves the current SRE team unchanged.
 	SreTeamID *string `json:"sreTeamId"`
-	// AiToolUsageEnabled turns the AI tools on or off for the account. Nil leaves
+	// AiUseEnabled turns the AI tools on or off for the account. Nil leaves
 	// it unchanged. Only the CSM portal backend acting for a signed-in internal
 	// person may send it; the team fields keep their own, looser rule.
-	AiToolUsageEnabled *bool `json:"isAiToolUsageEnabled"`
+	AiUseEnabled *bool `json:"isAiUseEnabled"`
 }
 
 const (
@@ -1475,6 +1475,11 @@ type ProjectAccountRef struct {
 	AgentEnabled        bool       `json:"agentEnabled"`
 	KbReferencesEnabled bool       `json:"kbReferencesEnabled"`
 	DeactivationDate    *time.Time `json:"deactivationDate"`
+	// IsAiUseEnabled is whether the AI tools may be used for the account
+	// (account.ai_tool_use_enabled, default true). Internal staff on an internal
+	// portal only: a customer, and the customer portal's backend, never get it
+	// (see GetProjectByID). Absent when not returned or not readable.
+	IsAiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 	// OwnerEmail/TechnicalOwnerEmail are the account's owning and technical
 	// contacts. They sit on the account rather than the project, matching
 	// Ballerina's ProjectResponse.account and the portal's ProjectDetailsAccount.
