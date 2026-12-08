@@ -116,7 +116,10 @@ func Validate(entityID string, t Type, raw json.RawMessage) error {
 		if err := decodeStrict(raw, &p); err != nil {
 			return err
 		}
-		if p.Name == "" || p.ProjectID == "" || p.CaseID == "" || p.CaseTitle == "" || p.CaseComment == "" ||
+		// Name is deliberately not required: a comment posted by an automated
+		// integration with no resolvable author arrives with a blank Name, and
+		// dispatch renders it as "System" rather than dropping the event.
+		if p.ProjectID == "" || p.CaseID == "" || p.CaseTitle == "" || p.CaseComment == "" ||
 			p.CommentID == "" || !validRecipients(p.Recipients) {
 			return fmt.Errorf("events: missing required field for %s", t)
 		}

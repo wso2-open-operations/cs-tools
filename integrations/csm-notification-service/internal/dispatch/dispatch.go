@@ -1519,6 +1519,9 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 	return errors.Join(errs...)
 }
 
+// commentAuthorSystem is the display name shown for a case comment with no author name.
+const commentAuthorSystem = "System"
+
 // handleCommentAdded's email step is tracked the same way handleCaseCreated's
 // is (see sendPerGroup's own doc comment) — a group that already sent must
 // not resend just because another group in the same record is still
@@ -1527,6 +1530,12 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 	var p events.CommentAddedPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode case.comment_added payload: %w", err)
+	}
+	// A comment posted by an automated integration with no resolvable author
+	// arrives with a blank Name; every reader-facing rendering below shows it
+	// as "System". Defaulted once, here, before any consumer sees p.
+	if strings.TrimSpace(p.Name) == "" {
+		p.Name = commentAuthorSystem
 	}
 
 	d.checkFrustration(ctx, record, p)
