@@ -110,6 +110,10 @@ func NewUserHandler(entity entityUserClient, scim scimUserClient, firstAccessEna
 // request's own cancellation must not kill it and it must not run forever.
 const firstAccessTimeout = 20 * time.Second
 
+// contactProjectsTimeout bounds the optional contact-project lookup in GetMe, so
+// a slow search cannot hold up the profile.
+const contactProjectsTimeout = 3 * time.Second
+
 // userUpdateRequest is the PATCH /users/me request shape. At least one field
 // must be set.
 type userUpdateRequest struct {
@@ -171,7 +175,9 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	// The frontend lets staff close cases only in projects they are a contact of.
 	if result.UserType == entity.UserTypeInternal && h.contacts != nil {
-		ids, cerr := h.contacts.ContactProjectIDs(r.Context())
+		lookupCtx, cancel := context.WithTimeout(r.Context(), contactProjectsTimeout)
+		ids, cerr := h.contacts.ContactProjectIDs(lookupCtx)
+		cancel()
 		if cerr != nil {
 			// Best effort: without the list the close action stays disabled.
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
