@@ -50,7 +50,8 @@ func TestSMEGitIssueTeamsAndMembers(t *testing.T) {
 		t.Fatalf("find a user: %v", err)
 	}
 	cleanup := func() {
-		mustExec(t, pool, `DELETE FROM team WHERE lower(key) IN ($1, 'smeit-other')`, smeTeamITKey)
+		deleteSMEGitIssueTeamFixture(t, pool, smeTeamITKey)
+		deleteSMEGitIssueTeamFixture(t, pool, "smeit-other")
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -112,16 +113,16 @@ func TestSMEGitIssueTeamsAndMembers(t *testing.T) {
 	}
 
 	// Scenario: a lead is not taken off the team; once not a lead, they are.
-	if removed, isLead, err := repo.DeleteMember(ctx, smeTeamITKey, userID); err != nil || removed || !isLead {
+	if removed, isLead, err := repo.DeleteMember(ctx, actor, smeTeamITKey, userID); err != nil || removed || !isLead {
 		t.Fatalf("delete a lead: removed %v isLead %v, %v", removed, isLead, err)
 	}
 	if _, err := repo.DeleteLead(ctx, smeTeamITKey, userID); err != nil {
 		t.Fatal(err)
 	}
-	if removed, isLead, err := repo.DeleteMember(ctx, smeTeamITKey, userID); err != nil || !removed || isLead {
+	if removed, isLead, err := repo.DeleteMember(ctx, actor, smeTeamITKey, userID); err != nil || !removed || isLead {
 		t.Fatalf("delete a member: removed %v isLead %v, %v", removed, isLead, err)
 	}
-	if removed, _, err := repo.DeleteMember(ctx, smeTeamITKey, userID); err != nil || removed {
+	if removed, _, err := repo.DeleteMember(ctx, actor, smeTeamITKey, userID); err != nil || removed {
 		t.Fatalf("delete again: removed %v, %v", removed, err)
 	}
 

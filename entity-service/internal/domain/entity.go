@@ -1553,6 +1553,12 @@ type ProjectDetailsView struct {
 	// onboarding. Nil when no owner is assigned — most projects, since only
 	// onboarding-enabled projects have one. Populated by every data source.
 	OnboardingOwner *PersonRef `json:"onboardingOwner"`
+	// OnboardingPackagePrice is what the customer paid for the project's
+	// onboarding (the total price of its "WSO2 Onboarding Services" opportunity
+	// line). Internal callers only: it is nil for a customer, and for a project
+	// with no priced onboarding line. The amount is in USD (Salesforce converts
+	// it when the line is synced). Postgres data sources only; nil on ServiceNow.
+	OnboardingPackagePrice *float64 `json:"onboardingPackagePrice"`
 	// VerificationEnabled gates the Pending Verification feature for this
 	// project -- see domain.Project.VerificationEnabled's own doc comment.
 	VerificationEnabled bool `json:"verificationEnabled"`
@@ -1773,6 +1779,12 @@ type SearchProjectsRequest struct {
 	// on the legacy data source. A project with no recorded closure state
 	// matches none.
 	ClosureStates []string `json:"closureStates,omitempty"`
+	// SuspensionProcessOverridden keeps only projects whose
+	// SuspensionProcessOverridden flag equals this value: true for projects the
+	// automatic Account Closure Process must skip, false for the rest. Nil (field
+	// absent) applies no filter. Postgres data sources only; rejected on the
+	// legacy data source.
+	SuspensionProcessOverridden *bool `json:"suspensionProcessOverridden,omitempty"`
 	// The *From/*To fields below filter on the project's onboarding dates, as
 	// inclusive yyyy-MM-dd bounds; a project with no such date never matches a
 	// bound, and From must not be after To. Postgres data sources only;
@@ -1787,13 +1799,63 @@ type SearchProjectsRequest struct {
 	OnboardingExpiryDateTo                string `json:"onboardingExpiryDateTo"`
 	ProductionReadinessCompletionDateFrom string `json:"productionReadinessCompletionDateFrom"`
 	ProductionReadinessCompletionDateTo   string `json:"productionReadinessCompletionDateTo"`
+	// LicenseDownloaded keeps projects whose licence (tracking) file has been
+	// generated (true: project.consumption_tracking_file_generated_on is set)
+	// or never was (false). Nil applies no filter; false cannot be combined
+	// with a LicenseDownloadedFrom/To window (a project with no download time
+	// has no date to be in it). Internal callers only; Postgres data sources
+	// only, rejected on the legacy data source.
+	LicenseDownloaded *bool `json:"licenseDownloaded,omitempty"`
+	// LicenseDownloadedFrom/To bound the day the licence file was generated,
+	// as inclusive yyyy-MM-dd UTC days; a project with no download time never
+	// matches a bound, and From must not be after To. Same restrictions as
+	// LicenseDownloaded.
+	LicenseDownloadedFrom string `json:"licenseDownloadedFrom,omitempty"`
+	LicenseDownloadedTo   string `json:"licenseDownloadedTo,omitempty"`
+	// UsagePublished keeps projects that have published usage data (true: at
+	// least one daily_usage_summary row for one of its nodes) or have none
+	// (false), counting only rows inside UsagePublishedFrom/To and of
+	// UsageSource when those are set. Setting a window or a source without it
+	// reads as true. A node belongs to a project by its reported project key
+	// (deployment_node.project_key). Same restrictions as LicenseDownloaded.
+	UsagePublished *bool `json:"usagePublished,omitempty"`
+	// UsagePublishedFrom/To bound the summary_date (UTC day) of the usage rows
+	// that count, inclusive yyyy-MM-dd; From must not be after To.
+	UsagePublishedFrom string `json:"usagePublishedFrom,omitempty"`
+	UsagePublishedTo   string `json:"usagePublishedTo,omitempty"`
+	// UsageSource limits the usage rows that count to one supply tag:
+	// UsageSourceAPICall (reported live) or UsageSourceFileUpload (an uploaded
+	// offline report).
+	UsageSource string `json:"usageSource,omitempty"`
 }
+
+// Values of SearchProjectsRequest.UsageSource, the daily_usage_summary
+// data_source tags.
+const (
+	UsageSourceAPICall    = "API_CALL"
+	UsageSourceFileUpload = "FILE_UPLOAD"
+)
 
 // Project aggregate groupings (AggregateProjectsRequest.GroupBy).
 const (
 	ProjectGroupByOnboardingOwner  = "onboardingOwner"
 	ProjectGroupByOnboardingStatus = "onboardingStatus"
 	ProjectGroupByRegion           = "region"
+	// ProjectGroupByLicenseDownloaded splits the projects into up to two
+	// buckets, keys "true" (licence downloaded) and "false" (not); a bucket with
+	// no projects is absent. It takes no LicenseDownloaded or LicenseDownloadedFrom/To
+	// filter (400): the grouping already splits the projects by it, and a "not
+	// downloaded" group inside a download window would mean "never, or outside
+	// it", which no search reproduces. Internal callers only.
+	ProjectGroupByLicenseDownloaded = "licenseDownloaded"
+	// ProjectGroupByUsagePublished splits the projects into up to two buckets,
+	// keys "true" and "false", by whether they have published usage within the
+	// request's own UsagePublishedFrom/To window and UsageSource, which define
+	// the buckets instead of narrowing the projects counted (so a window never
+	// hides the "false" bucket; a bucket's own filter, UsagePublished true or
+	// false plus the same window, opens it). It takes no UsagePublished filter
+	// (400). Internal callers only.
+	ProjectGroupByUsagePublished = "usagePublished"
 )
 
 // AggregateProjectsRequest is the input for POST /projects/aggregate: the

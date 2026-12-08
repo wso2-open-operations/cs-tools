@@ -610,6 +610,10 @@ func (e *Engine) sendRungEmail(ctx context.Context, st LadderState, i int) error
 	t := st.Plan.Trigger
 	email := st.Plan.Emails[i]
 	code, severity := emailSeverity(t.Priority)
+	if t.isSecurityReport() {
+		// Named by its case type, never S1: see Trigger.shownPriority.
+		code, severity = t.shownPriority(), t.shownPriority()
+	}
 
 	opening, sla, breached := e.rungEmailOpening(t, code, e.now())
 	night := isNightShift(t.Routing.Shift)

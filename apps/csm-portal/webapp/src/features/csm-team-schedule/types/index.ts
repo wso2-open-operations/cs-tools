@@ -508,7 +508,7 @@ export interface PagingReadinessResponse {
 }
 
 /**
- * The Rota access tab: who may change the rotas beyond the team leads.
+ * The Rota Settings tab: who may change the rotas beyond the team leads.
  *
  * A rota admin edits every team in one family. A rota marker edits one team's
  * rota -- rotations, leave and allocations -- and nothing else. canManage is

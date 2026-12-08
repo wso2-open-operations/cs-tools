@@ -371,3 +371,21 @@ func TestValidateUserToken_Roles(t *testing.T) {
 		})
 	}
 }
+
+func TestMiddleware_ScopeToMembershipsHeader(t *testing.T) {
+	v := staticValidator(newKey(t))
+	for name, tc := range map[string]struct {
+		headers map[string]string
+		want    bool
+	}{
+		"absent":       {nil, false},
+		"exactly true": {map[string]string{ScopeToMembershipsHeader: "true"}, true},
+		"other casing": {map[string]string{ScopeToMembershipsHeader: "TRUE"}, false},
+		"other value":  {map[string]string{ScopeToMembershipsHeader: "1"}, false},
+		"false":        {map[string]string{ScopeToMembershipsHeader: "false"}, false},
+	} {
+		if _, id, _ := run(t, v, tc.headers); id.ScopeToMemberships != tc.want {
+			t.Errorf("%s: ScopeToMemberships = %v, want %v", name, id.ScopeToMemberships, tc.want)
+		}
+	}
+}

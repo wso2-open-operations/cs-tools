@@ -29,7 +29,6 @@ interface TimeTrackingTabProps {
   caseNumber: string;
   caseSeverity: CaseSeverity | null;
   caseType: CaseType | null;
-  engagementPaymentType: string | null;
   projectId: string;
   projectName: string;
 }
@@ -74,7 +73,6 @@ export function TimeTrackingTab({
   caseNumber,
   caseSeverity,
   caseType,
-  engagementPaymentType,
   projectId,
   projectName,
 }: TimeTrackingTabProps) {
@@ -183,7 +181,6 @@ export function TimeTrackingTab({
           caseNumber={caseNumber}
           caseSeverity={caseSeverity}
           caseType={caseType}
-          engagementPaymentType={engagementPaymentType}
           projectId={projectId}
           projectName={projectName}
           isSubmitting={isSubmitting}

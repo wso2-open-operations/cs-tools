@@ -164,8 +164,16 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
-	accountHandler := handler.NewAccountHandler(customerEntityClient)
-	projectHandler := handler.NewProjectHandler(customerEntityClient)
+	// Optional: base URL of the Salesforce org the webapp links account and
+	// project ids to. Unset keeps salesforceUrl out of the responses; a
+	// malformed value refuses to start.
+	salesforceBaseURL, err := loadSalesforceBaseURL(os.Getenv("SALESFORCE_WEB_BASE_URL"))
+	if err != nil {
+		slog.Error("invalid environment variable", "key", "SALESFORCE_WEB_BASE_URL", "err", err)
+		os.Exit(1)
+	}
+	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
 	announcementExcludedProjectKeys := loadAnnouncementExcludedProjectKeys()

@@ -235,6 +235,9 @@ func validateProjectSearchFilters(req domain.SearchProjectsRequest) error {
 			return &apierror.ValidationError{Msg: "regions must not contain NUL characters"}
 		}
 	}
+	if err := validateProjectConsumptionFilters(req); err != nil {
+		return err
+	}
 	// The repository binds these as uuid[], so a non-UUID would be a 500.
 	if err := validateUUIDs("onboardingOwnerIds", req.OnboardingOwnerIDs); err != nil {
 		return err
@@ -1495,8 +1498,9 @@ func isHex(s string) bool {
 	return true
 }
 
-// projectDateRanges lists the onboarding date range filters of req, by the
-// request field prefix ("onboardingStartDate" for onboardingStartDateFrom/To).
+// projectDateRanges lists the date range filters of req (the onboarding dates
+// and the licence download and usage days), by the request field prefix
+// ("onboardingStartDate" for onboardingStartDateFrom/To).
 func projectDateRanges(req domain.SearchProjectsRequest) []projectDateRange {
 	return []projectDateRange{
 		{"onboardingStartDate", req.OnboardingStartDateFrom, req.OnboardingStartDateTo},
@@ -1504,6 +1508,8 @@ func projectDateRanges(req domain.SearchProjectsRequest) []projectDateRange {
 		{"goLiveDate", req.GoLiveDateFrom, req.GoLiveDateTo},
 		{"onboardingExpiryDate", req.OnboardingExpiryDateFrom, req.OnboardingExpiryDateTo},
 		{"productionReadinessCompletionDate", req.ProductionReadinessCompletionDateFrom, req.ProductionReadinessCompletionDateTo},
+		{"licenseDownloaded", req.LicenseDownloadedFrom, req.LicenseDownloadedTo},
+		{"usagePublished", req.UsagePublishedFrom, req.UsagePublishedTo},
 	}
 }
 
@@ -1717,9 +1723,7 @@ var validIncidentSpecialistHandoffReasonCode = map[domain.IncidentSpecialistHand
 	domain.IncidentSpecialistHandoffReasonRunbookNotWorking: true,
 }
 
-// validProjectSortFields is the set of sortBy values the project search
-// accepts; only endDate is supported by every data source (see
-// rejectPostgresOnlyProjectSearch).
+// validProjectSortFields is the set of sortBy values the project search accepts.
 var validProjectSortFields = map[string]struct{}{
 	"endDate":                           {},
 	"goLivePlanDate":                    {},

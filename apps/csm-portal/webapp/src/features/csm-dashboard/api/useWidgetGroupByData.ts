@@ -165,7 +165,8 @@ function bucketQuery(
   }
   // A project bucket opens the projects with that onboarding owner, status
   // or region (the search matches a region ignoring case, so the bucket's
-  // lower-cased key is enough).
+  // lower-cased key is enough), or that did or did not download their licence
+  // or publish usage.
   if (resourceType === "project") {
     switch (field) {
       case "onboardingOwner":
@@ -174,6 +175,13 @@ function bucketQuery(
         return { onboardingStatus: [key] };
       case "region":
         return { regions: [key] };
+      // The yes / no buckets of the consumption groupings, keys "true" / "false".
+      // The merge keeps the widget's own usage window and source, which the
+      // bucket's count used.
+      case "licenseDownloaded":
+        return { licenseDownloaded: key === "true" };
+      case "usagePublished":
+        return { usagePublished: key === "true" };
     }
   }
   // A PLG organisation owner bucket opens that owner's organisations; the

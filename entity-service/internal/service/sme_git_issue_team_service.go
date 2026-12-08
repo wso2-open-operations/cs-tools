@@ -134,11 +134,11 @@ func (s *smeGitIssueAlertService) AddMember(ctx context.Context, teamKey, userID
 }
 
 func (s *smeGitIssueAlertService) RemoveMember(ctx context.Context, teamKey, userID string) error {
-	_, key, err := s.memberArgs(ctx, teamKey, userID)
+	actor, key, err := s.memberArgs(ctx, teamKey, userID)
 	if err != nil {
 		return err
 	}
-	removed, isLead, err := s.repo.DeleteMember(ctx, key, userID)
+	removed, isLead, err := s.repo.DeleteMember(ctx, actor, key, userID)
 	switch {
 	case err != nil:
 		return err

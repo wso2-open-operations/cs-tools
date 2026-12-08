@@ -30,7 +30,9 @@ type ProjectAggregateRepository interface {
 	// AggregateProjects counts the projects SearchProjects would match for
 	// req.Filters and scope, per req.GroupBy value, largest first, every
 	// bucket returned (the service caps them), plus the matched projects with
-	// no value for the grouping.
+	// no value for the grouping. The licenseDownloaded and usagePublished
+	// groupings own the request's filters of their own dimension: those define
+	// the two buckets and do not narrow the projects counted.
 	AggregateProjects(ctx context.Context, req domain.AggregateProjectsRequest, scope SearchScope) (buckets []domain.AggregateBucket, keyless int, err error)
 }
 
@@ -50,19 +52,28 @@ var projectAggregateColumns = map[string]struct{ key, label string }{
 	domain.ProjectGroupByOnboardingStatus: {"INITCAP(REPLACE(p.onboarding_status::TEXT, '_', '-'))",
 		"MIN(INITCAP(REPLACE(p.onboarding_status::TEXT, '_', '-')))"},
 	domain.ProjectGroupByRegion: {"NULLIF(LOWER(TRIM(a.region)), '')", "MIN(TRIM(a.region))"},
+	// domain.ProjectGroupByLicenseDownloaded and ProjectGroupByUsagePublished
+	// are built in AggregateProjects (projectConsumptionGroup): two buckets,
+	// keys "true" and "false", whose expression takes the request's own
+	// window and source as arguments.
 }
 
 // AggregateProjects implements ProjectAggregateRepository.
 func (r *projectRepo) AggregateProjects(ctx context.Context, req domain.AggregateProjectsRequest, scope SearchScope) ([]domain.AggregateBucket, int, error) {
 	col, ok := projectAggregateColumns[req.GroupBy]
-	if !ok {
+	if !ok && req.GroupBy != domain.ProjectGroupByLicenseDownloaded && req.GroupBy != domain.ProjectGroupByUsagePublished {
 		return nil, 0, &apierror.ValidationError{Msg: "groupBy contains invalid value: " + req.GroupBy}
 	}
 	// The same caller identity as SearchProjects, for the same RLS reasons.
 	ctx = WithCallerIdentity(ctx, scope)
-	where, args, _, err := buildProjectSearchWhere(req.Filters, scope)
+	// A consumption grouping owns the filters of its own dimension: they define
+	// its buckets (below) instead of narrowing the projects counted.
+	where, args, argIdx, err := buildProjectSearchWhere(projectGroupingFilters(req.GroupBy, req.Filters), scope)
 	if err != nil {
 		return nil, 0, err
+	}
+	if key, label, groupArgs, isConsumption := projectConsumptionGroup(req.GroupBy, req.Filters, args, argIdx); isConsumption {
+		col.key, col.label, args = key, label, groupArgs
 	}
 	query := fmt.Sprintf(`
 		SELECT %s AS bucket, %s AS bucket_label, COUNT(*) AS bucket_count

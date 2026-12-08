@@ -624,7 +624,7 @@ func adminAddresses(admins []teamschedule.RotaAdmin) (to, named []string) {
 // the evening before, to finish marking a weekday's rotations (WeekdayMarkCheck).
 // Unlike the weekend's, nothing waits for it: the reminders go out the next
 // morning to whoever is marked by then, copied to the rota admins.
-func buildMarkCheckEmail(cfg Config, admins []teamschedule.RotaAdmin, reminderDay, day time.Time, gaps []gap) (shiftEmail, bool) {
+func buildMarkCheckEmail(cfg Config, admins []teamschedule.RotaAdmin, reminderDay, day time.Time, gaps []gap, leads []string) (shiftEmail, bool) {
 	to, named := adminAddresses(admins)
 	if len(to) == 0 {
 		return shiftEmail{}, false
@@ -637,18 +637,19 @@ func buildMarkCheckEmail(cfg Config, admins []teamschedule.RotaAdmin, reminderDa
 		Intro: fmt.Sprintf("The %s weekday rota for %s is not fully marked in the Team Schedule. The rotation reminders for that day "+
 			"go out on %s at 09:00 IST, to the people marked by then.", cfg.Family, date, reminderDay.Format("Monday, 2 January")),
 		ScheduleURL: cfg.ScheduleURL,
-		Columns:     []string{"Day", "Rotation", "Marked", "Needed"},
+		Columns:     []string{"Day", "Rotation", "Marked", "Needed", "Teams not marked"},
 		AfterTable: []string{"Please mark the missing rotations before then. The rota admins are copied on each reminder, so they " +
 			"can see who was told and add or remove people afterwards."},
-		Closing: "This email goes to the " + cfg.Family + " rota admins.",
+		Closing: adminClosing(cfg, len(without(leads, to)) > 0),
 	}
 	for _, g := range gaps {
-		data.Rows = append(data.Rows, []string{g.day.Format("Monday, 2 January"), windowTitle(cfg, g.base), fmt.Sprint(g.have), fmt.Sprint(g.need)})
+		data.Rows = append(data.Rows, []string{g.day.Format("Monday, 2 January"), windowTitle(cfg, g.base), fmt.Sprint(g.have), fmt.Sprint(g.need), teamsCell(g)})
 	}
 	subject := fmt.Sprintf("[%s] Action needed: the weekday rota for %s is not complete", cfg.Family, date)
-	// Cc the reminder copy list and the rota-mark one; finishCopied drops
-	// anybody already in To, and without() a repeat between the two.
-	copied := without(append(append([]string{}, cfg.Copy...), cfg.MarkCheckCopy...), nil)
+	// Cc the reminder copy list, the rota-mark one, then the leads of the
+	// teams not marked; finishCopied drops anybody already in To, and
+	// without() a repeat between them.
+	copied := without(append(append(append([]string{}, cfg.Copy...), cfg.MarkCheckCopy...), leads...), nil)
 	return finishCopied(cfg, to, copied, subject, data), true
 }
 

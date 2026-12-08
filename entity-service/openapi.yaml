@@ -5418,8 +5418,8 @@ paths:
   /projects/aggregate:
     post:
       summary: >-
-        Count projects per onboarding owner, onboarding status or region
-        (Postgres data sources only).
+        Count projects per onboarding owner, onboarding status, region, licence
+        download or published usage (Postgres data sources only).
       description: >-
         Counts exactly the projects POST /projects/search matches for the same
         filters, scoped to the caller the same way. A project with no value for
@@ -5447,6 +5447,14 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: >-
+            The caller is not internal and used a license download or usage
+            filter, or grouped by licenseDownloaded or usagePublished.
           content:
             application/json:
               schema:
@@ -5493,7 +5501,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: On the Postgres data source, the caller's x-user-id-token resolves to a real but insufficient user (inactive, unknown to this data source, or not a customer/internal person).
+          description: On the Postgres data source, the caller's x-user-id-token resolves to a real but insufficient user (inactive, unknown to this data source, or not a customer/internal person), or the caller is not internal and used a license download or usage filter (licenseDownloaded, licenseDownloadedFrom/To, usagePublished, usagePublishedFrom/To, usageSource).
           content:
             application/json:
               schema:
@@ -10566,6 +10574,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /sme-git-issues/status:
+    get:
+      summary: What GitHub's webhooks last said about an issue in an SME team's repository (service credential only).
+      description: >
+        csm-notification-service's stop check for the P0 Git issue calls. Built from the deliveries
+        on `POST /github/deliveries`: `issues` / `issue_comment` for repositories in
+        `sme_git_issue_team`, and the organization webhook's `projects_v2_item` for those issues'
+        project board items. `inProgress` is an item still on its board with its field named "Status"
+        set to "In Progress" (another field's option of that name does not count); `taken` is that plus an assignee. An issue with no recorded
+        delivery is `found: false`.
+      operationId: getSMEGitIssueStatus
+      parameters:
+        - name: repository
+          in: query
+          required: true
+          description: '"owner/name", any letter case.'
+          schema: { type: string, maxLength: 255 }
+        - name: number
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The issue's recorded state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [found, closed, inProgress, taken, assignees]
+                properties:
+                  found: { type: boolean }
+                  closed: { type: boolean }
+                  inProgress: { type: boolean, description: An item of the issue still on its board has its Status field set to "In Progress". }
+                  taken: { type: boolean, description: Assigned and In Progress. }
+                  takenBy: { type: string, description: "The issue's first assignee, when taken." }
+                  assignees: { type: array, items: { type: string } }
+                  updatedOn: { type: string, format: date-time, description: When the stored state last changed. }
+        "400":
+          description: The repository is not owner/name, or the number is not a positive integer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not a service credential (a user token, internal or not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/public-holidays/refresh:
     post:
       summary: Start a public holiday refresh now (service credential only).
@@ -13280,7 +13343,8 @@ paths:
         `{userId, name, email, hasPhone}`: the people who may be made a lead;
         every lead is one), the one row of
         `settings` (`enabled`, `channel` call|both|log, `initialWaitMinutes`,
-        `intervalMinutes`, `rounds`, `updatedOn`, `updatedBy`) and `canEdit`
+        `intervalMinutes`, `rounds`, always 3: the roster's L1, L2, L3,
+        `updatedOn`, `updatedBy`) and `canEdit`
         (a portal admin, an SME rota admin or the CS head, with a user token).
         Internal callers only; PostgreSQL data source only.
       operationId: getSMEGitIssueAlerts
@@ -13308,8 +13372,10 @@ paths:
     put:
       summary: Change the SME Git issue alert settings.
       description: >
-        Every field is required. A portal admin, an SME rota admin or the CS
-        head, with a user token.
+        Every field but `rounds` and `priorities` is required. `rounds` is
+        accepted and ignored: the calls are the SME roster's L1, L2 and L3, so
+        3 is stored. `priorities` absent keeps the stored ones. A portal
+        admin, an SME rota admin or the CS head, with a user token.
       operationId: putSMEGitIssueSettings
       requestBody:
         required: true
@@ -13317,13 +13383,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [enabled, channel, initialWaitMinutes, intervalMinutes, rounds]
+              required: [enabled, channel, initialWaitMinutes, intervalMinutes]
               properties:
                 enabled: {type: boolean}
                 channel: {type: string, enum: [call, both, log]}
                 initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
                 intervalMinutes: {type: integer, minimum: 1, maximum: 30}
-                rounds: {type: integer, minimum: 1, maximum: 10}
+                rounds: {type: integer, description: "Ignored; 3 is stored."}
+                priorities:
+                  type: array
+                  items: {type: string, enum: [P0, P1, P2, P3]}
+                  description: >
+                    The Git issue priorities that call the SME roster (migration
+                    0323). P0 always calls and is added when left out; P1-P3 call
+                    only when listed. Absent keeps the stored ones; the default is
+                    P0 only. Anything but P0 to P3 is a 400.
                 expectedUpdatedOn:
                   type: string
                   format: date-time
@@ -13339,7 +13413,7 @@ paths:
                 type: object
                 additionalProperties: true
         "400":
-          description: A missing field or a value out of range.
+          description: A missing field, a value out of range, or a priority that is not P0 to P3.
           content:
             application/json:
               schema:
@@ -24680,11 +24754,22 @@ components:
             - $ref: '#/components/schemas/SearchProjectsRequest'
         groupBy:
           type: string
-          enum: [onboardingOwner, onboardingStatus, region]
+          enum: [onboardingOwner, onboardingStatus, region, licenseDownloaded, usagePublished]
           description: >-
             onboardingOwner buckets by the owner's user id (label: their name,
             else email); onboardingStatus by the status label; region by the
             account region, ignoring case and surrounding spaces.
+            licenseDownloaded and usagePublished each give two buckets, keys
+            "true" and "false"; only a group that has projects is returned, so
+            there are one or two, and maxGroups folds a smaller one into
+            othersCount as for any grouping. licenseDownloaded takes no
+            licenseDownloaded, licenseDownloadedFrom or licenseDownloadedTo filter
+            and usagePublished no usagePublished filter (400): the grouping already
+            splits the projects by it. A usagePublished grouping is defined by the
+            filters' usagePublishedFrom/To and usageSource, which define its groups
+            instead of narrowing the projects counted, so a window never hides the
+            "false" group; a group's own filter (usagePublished true or false plus
+            the same window) opens it. Internal callers only (403 otherwise).
         maxGroups:
           type: integer
           minimum: 0
@@ -24894,6 +24979,59 @@ components:
             inclusive); a project with no such date never matches. Must not be
             before the matching From bound. Postgres only; a 400 on any other data
             source.
+        licenseDownloaded:
+          type: boolean
+          description: >-
+            true keeps projects whose licence (tracking) file has been generated
+            (project.consumption_tracking_file_generated_on is set), false the
+            ones that never were; absent applies no filter. false with
+            licenseDownloadedFrom/To is a 400 (a project with no download time
+            has no day). Internal callers only (403 otherwise).
+        licenseDownloadedFrom:
+          type: string
+          format: date
+          description: >-
+            Only projects whose licence file was generated on or after this UTC
+            day (yyyy-MM-dd, inclusive); a project never downloaded never
+            matches. Must not be after licenseDownloadedTo. Same restrictions
+            as licenseDownloaded.
+        licenseDownloadedTo:
+          type: string
+          format: date
+          description: >-
+            Only projects whose licence file was generated on or before this
+            UTC day (yyyy-MM-dd, inclusive). Same restrictions as
+            licenseDownloaded.
+        usagePublished:
+          type: boolean
+          description: >-
+            true keeps projects that have published usage (a daily_usage_summary
+            row for one of their nodes, matched by the node's reported project
+            key), false the ones that have none, counting only rows inside
+            usagePublishedFrom/To and of usageSource when those are set. A
+            window or source without usagePublished reads as true. Internal
+            callers only (403 otherwise); Postgres only, a 400 on any other
+            data source.
+        usagePublishedFrom:
+          type: string
+          format: date
+          description: >-
+            Counts only usage rows on or after this UTC day (yyyy-MM-dd,
+            inclusive). Must not be after usagePublishedTo. Same restrictions as
+            usagePublished.
+        usagePublishedTo:
+          type: string
+          format: date
+          description: >-
+            Counts only usage rows on or before this UTC day (yyyy-MM-dd,
+            inclusive). Same restrictions as usagePublished.
+        usageSource:
+          type: string
+          enum: [API_CALL, FILE_UPLOAD]
+          description: >-
+            Counts only usage rows supplied this way: API_CALL (reported live)
+            or FILE_UPLOAD (an uploaded offline report). Same restrictions as
+            usagePublished.
         closureStates:
           type: array
           items:
@@ -24902,8 +25040,13 @@ components:
           description: >-
             Only projects whose closure state is any of the given values (the
             include-side counterpart of excludeClosureStates; a project with no
-            recorded closure state matches none). Postgres only; a 400 on any
-            other data source.
+            recorded closure state matches none).
+        suspensionProcessOverridden:
+          type: boolean
+          description: >-
+            Only projects whose suspensionProcessOverridden flag equals this value
+            (true: the automatic Account Closure Process skips the project; false:
+            it does not). Omit to apply no filter.
 
     ProjectAccountRef:
       type: object
@@ -25083,6 +25226,18 @@ components:
             onboarding-enabled projects have one.
           allOf:
             - $ref: '#/components/schemas/PersonRef'
+        onboardingPackagePrice:
+          type: number
+          nullable: true
+          description: >
+            What the customer paid for the project's onboarding: the total price of
+            its "WSO2 Onboarding Services" opportunity line. Internal callers only
+            (null for a customer, including WSO2 staff reading through the customer
+            portal). Null when no priced onboarding line is linked to the project.
+            The amount is in USD, converted by Salesforce when the line is synced. When
+            several lines are linked, a live one wins over an ended one, then the
+            earliest start (the line the onboarding window follows), then for ended
+            lines the latest end.
 
     ProjectView:
       type: object
@@ -31590,26 +31745,47 @@ components:
           type: string
           example: SRE_SAAS
           description: The rota the team's type belongs to; absent for a team on no named rota.
+        members:
+          type: array
+          description: >-
+            Everyone on the team with their team_member role, management left
+            out. Somebody who has left stays listed with isActive false.
+          items: { $ref: '#/components/schemas/ScheduleTeamMember' }
         heads:
           type: array
           description: >-
-            The team's americas_team_lead holders (userId, name, email, isLead,
-            role). They head the team from above and hold no rota, so members
-            leaves them out; absent when the team has none.
-          items:
-            type: object
-            properties:
-              userId: { type: string, format: uuid }
-              name: { type: string }
-              email: { type: string }
-              isLead: { type: boolean }
-              role: { type: string }
+            The team's americas_team_lead holders. They head the team from
+            above and hold no rota, so members leaves them out; absent when the
+            team has none.
+          items: { $ref: '#/components/schemas/ScheduleTeamMember' }
+        leads:
+          type: array
+          description: >-
+            Every lead and americas_team_lead holder of the team, whatever
+            else they hold: somebody who leads this team and holds a management
+            role on another is in neither members nor heads, but is listed
+            here. Always sent; empty when the team has none.
+          items: { $ref: '#/components/schemas/ScheduleTeamMember' }
         isAbt:
           type: boolean
           description: >-
             Whether the team is an ABT (its type ends in "abt"): the teams the
             CRE rota and its regular hours are run by, as against Americas,
             Migration and the like.
+    ScheduleTeamMember:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string }
+        isLead: { type: boolean }
+        role: { type: string }
+        isActive:
+          type: boolean
+          description: >-
+            False for somebody who has left ("user".is_active false; no
+            recorded state counts as active). A reader that writes to a team's
+            leads leaves them out.
     CreateScheduleAbsenceKindRequest:
       type: object
       required: [shortCode, label, bucket, colourToken]

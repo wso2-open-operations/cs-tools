@@ -100,11 +100,12 @@ func TestSearchProjects_NewFiltersReachRepository(t *testing.T) {
 func TestSearchProjects_OnboardingFiltersReachRepository(t *testing.T) {
 	req := domain.SearchProjectsRequest{
 		SortBy: "productionReadinessCompletionDate", SortOrder: "desc",
-		ClosureStates:           []string{"Open", "Suspended"},
-		Regions:                 []string{"APAC"},
-		OnboardingOwnerIDs:      []string{"11111111-1111-1111-1111-111111111111"},
-		OnboardingOwnerEmails:   []string{"owner@example.com"},
-		OnboardingStartDateFrom: "2026-01-01", OnboardingStartDateTo: "2026-01-01",
+		ClosureStates:               []string{"Open", "Suspended"},
+		SuspensionProcessOverridden: func() *bool { b := true; return &b }(),
+		Regions:                     []string{"APAC"},
+		OnboardingOwnerIDs:          []string{"11111111-1111-1111-1111-111111111111"},
+		OnboardingOwnerEmails:       []string{"owner@example.com"},
+		OnboardingStartDateFrom:     "2026-01-01", OnboardingStartDateTo: "2026-01-01",
 		GoLivePlanDateFrom: "2026-02-01", GoLiveDateTo: "2026-03-01",
 		OnboardingExpiryDateFrom: "2026-04-01", ProductionReadinessCompletionDateTo: "2026-05-01",
 	}

@@ -650,6 +650,20 @@ const PROJECT_SORT_FIELDS: readonly string[] = [
   "productionReadinessCompletionDate",
 ];
 
+/** The product consumption filters of a `project` widget (licence downloaded,
+ * usage published): the projects list has no control for them, so a widget that
+ * sets one opens the preview page instead of the list. Single-valued strings. */
+const PROJECT_CONSUMPTION_SCALAR_KEYS = [
+  "licenseDownloadedFrom",
+  "licenseDownloadedTo",
+  "usagePublishedFrom",
+  "usagePublishedTo",
+  "usageSource",
+] as const;
+
+/** The consumption filters that are JSON booleans. */
+const PROJECT_CONSUMPTION_BOOLEAN_KEYS = ["licenseDownloaded", "usagePublished"] as const;
+
 /** The free-text list keys the projects list reads back verbatim. */
 const PROJECT_FREE_LIST_KEYS = ["regions", "onboardingOwnerIds", "onboardingOwnerEmails"] as const;
 
@@ -686,9 +700,19 @@ function projectSearchFilters(filters: Record<string, unknown>): Record<string, 
     "arrTodayGte",
     "subRegion",
     ...PROJECT_DATE_FILTER_KEYS.flatMap((k) => [`${k}From`, `${k}To`]),
+    ...PROJECT_CONSUMPTION_SCALAR_KEYS,
   ]) {
     const v = body[key];
     if (Array.isArray(v)) body[key] = v[0];
+  }
+  // The licence download and usage flags are JSON booleans; the preview page's
+  // URL round trip hands them back as the string "true" / "false" in a list.
+  // One that reads as neither is dropped rather than sent to be rejected.
+  for (const key of PROJECT_CONSUMPTION_BOOLEAN_KEYS) {
+    if (!(key in body)) continue;
+    const value = plgBoolean(body[key]);
+    if (value === undefined) delete body[key];
+    else body[key] = value;
   }
   return body;
 }

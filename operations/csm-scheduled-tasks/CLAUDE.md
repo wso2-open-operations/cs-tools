@@ -206,9 +206,9 @@ emails" below.
 ## Rota reminders
 
 `internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_weekend_notice`**,
-**`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Access card's "Send now" and
+**`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Settings tab's "Send now" and
 "Send a test to me"), emails the people rostered on a rotation shift in the Team Schedule, with a
-calendar invitation for their window. **Turned on and off only on the Rota Access tab** (the
+calendar invitation for their window. **Turned on and off only on the Rota Settings tab** (the
 "CRE rota reminders" card): nothing in this component's configuration switches them on. The tasks
 are registered whenever `EMAIL_BASE_URL` is set, so Send now and "Send a test to me" work without
 a redeploy; a family that has never saved the card gets no scheduled reminder
@@ -221,7 +221,7 @@ a redeploy; a family that has never saved the card gets no scheduled reminder
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` (17:00 Colombo, Sat–Wed) | nothing to the rota: the evening before each `rota_weekday_reminder` run, tells the rota admins when a weekday rotation of the day that run will announce is short (see "Weekday rota check" below) |
 | `rota_weekend_notice` | `30 3 * * 1-4` (09:00 Colombo, Mon–Thu) | the coming weekend (`CRE_WEEKEND`, `CRE_WEEKEND_NIGHT`, `CRE_WEEKEND_NIGHT_OC`), **once it is fully marked**: the summary and the invitations, sent once (on Monday when it is already marked); until then the rota admins are asked every morning |
 | `rota_weekend_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | this weekend again: the summary, the invitations as updates, cancellations, gaps listed |
-| `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Access card since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
+| `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Settings tab since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
 
 The schedule decides only *when* a task runs. Which days it announces comes from the day it runs
 (`NextWorkingDay`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
@@ -229,7 +229,7 @@ The schedule decides only *when* a task runs. Which days it announces comes from
 schedules assume `TZ=UTC` like every other here.
 
 - **The rota comes from entity-service** (`internal/teamschedule`): `GET /team-schedule/catalogue`
-  for labels, windows and team names, and `POST /team-schedule/assignments/search` with
+  for labels, windows, team names and each team's leads, and `POST /team-schedule/assignments/search` with
   `excludeAbsent: true`, so **people on leave are left out by entity-service**, by the same rule
   the pager uses. An entity-service that predates `excludeAbsent` answers 400 (unknown field) and
   the task fails and alerts rather than reminding somebody on leave: deploy entity-service first.
@@ -278,7 +278,7 @@ schedules assume `TZ=UTC` like every other here.
   toward the weekend minimums, get no invitation or cancellation, and are not in the weekend
   record; IaaS and PaaS turns are not listed. The SRE read happens only when the summary is
   being sent, and a failed read is logged and the summary goes without the SRE column.
-- **Settings saved on the Rota Access tab win.** Every run first reads
+- **Settings saved on the Rota Settings tab win.** Every run first reads
   `GET /team-schedule/reminder-settings/{family}` (entity-service, migration 0242; the
   "CRE rota reminders" card, editable by a CSM admin or the CRE rota admin). When something
   is saved: `weekdayEnabled` / `weekendEnabled` turn that task off (the run succeeds and
@@ -350,6 +350,23 @@ schedules assume `TZ=UTC` like every other here.
   copies (Cc) the rota admins, the email carrying the invitation included, and never makes them guests
   of the event (`Config.Admins` / `AdminCopy`); the plain `copyTo` copy skips them. A failed admin read
   is logged and the reminders go without the copy. "Send a test to me" copies nobody.
+- **The leads of the teams not marked are copied** on the weekday rota check
+  (`rota_weekday_mark_check`), for the Evening only (`rotareminder.teamsNotMarked`, `isEvening`):
+  each ABT team gives the Evening a person, while the Morning and the weekend are the rota admins'
+  to fill, so their rows and the weekend emails to the admins name no team and copy no lead (as
+  before). The Team Schedule keeps only a family-wide headcount per rotation, so the teams that
+  take the Evening are read from the rota itself: a second `POST /team-schedule/assignments/search`
+  over the eight weeks before the day checked, made only when the Evening is short. A team that had
+  somebody on it then and has nobody on it that day (people on leave do not count) is named in a
+  "Teams not marked" column, and its leads (the catalogue's `leads`, which keep a lead who holds a
+  management role on another team; from an entity-service that does not send it, `members` with
+  role `lead`, then `heads`) are Cc'd after the copy lists, each address once (trimmed), never
+  anybody in To. A lead or head
+  the catalogue marks `isActive: false` (somebody who left) is not copied; an entity-service that
+  does not send the field is read as active, so either can deploy first. A day whose Evening is
+  fully marked sends nothing, so no lead is told about a team that is simply light. A failed read
+  of the weeks before is logged and the email goes as before, with "-" in the column and no lead
+  copied. A redirected or test send copies nobody, as before.
 - **Only a fully marked weekend is announced.** `ROTA_REMINDER_WEEKEND_REQUIRED` (default
   `CRE_WEEKEND=3,CRE_WEEKEND_NIGHT=1`) is how many people each shift needs on each day; the on-call
   variant does not count. Until that holds, `rota_weekend_notice` emails the family's rota admins
@@ -620,8 +637,46 @@ both places.
   notice is recorded as sent; once alerts are back, the next real run sends the notice due then.
   **Notices are not caught up**: only the narrowest window reached is sent (`closure.dueWindow`),
   so after a pause longer than a window a project that crossed the 15- and 7-day windows meanwhile
-  gets neither, and one whose end date passed gets the day-0 notice and is suspended in the same
-  run. Keep a pause short, or check which projects crossed a window during it.
+  gets neither, and one whose end date passed gets the overdue warning (see "Overdue warning") and is
+  suspended a grace period later. Keep a pause short, or check which projects crossed a window during it.
+- **Overdue warning.** ACP never suspends a project on the end-date track without a notice before it
+  (`sweep.gateOverdueSuspension`, all project types, whatever `ACP_EXCLUDED_PROJECT_TYPES` says). When the
+  decision is to suspend (the day after the end date) and no notice of window 7 or narrower is recorded:
+  - **Case A (first sight, past the end date).** The run sends an internal-only warning (Account Owner,
+    Renewal Manager, Technical Owner; never the customer, subject `[ACP] Overdue Project Warning of ...`,
+    saying the project is past its end date and will be suspended on or after a date) and records it in
+    `based_on_subscription_end_date` as `7_days_notice` plus `overdue_warned_on` (YYYY-MM-DD in the
+    operations zone). It does not suspend and does not email the customer. **The warning is recorded only if
+    it was delivered**: when it reached nobody (no usable internal recipient, or a notifier that only
+    logs: email sending off, a dry run) nothing is written, the next run tries again, and
+    `Result.ProjectsOverdueWarningUndelivered` counts it. So a project with no deliverable internal
+    recipient, or with email sending disabled, is **never suspended by ACP, by design**: it is never
+    suspended unless a warning was really delivered. `Result.ProjectsOverdueWarned` counts the delivered
+    ones; the "acp: finished" line carries both. `ProjectsActed` counts a warning only when it was
+    delivered, and does not count a project already closed.
+  - **Case B (a notice is recorded).** A `7_days_notice` carrying `overdue_warned_on` suspends only once
+    that date is at least `ACP_OVERDUE_GRACE_DAYS` calendar days ago; before that the run does nothing
+    (no repeat email). Then the existing day-0 path runs: the customer and internal suspension notices,
+    then the suspension. **Undated events are not made to wait**: a `7_days_notice` recorded on schedule
+    (before the end date, no `overdue_warned_on`) and a `suspend_notice` (a suspension being retried) behave
+    as before. The date field is what tells an overdue warning from a notice sent on schedule.
+  - `ACP_OVERDUE_GRACE_DAYS`: non-negative integer, unset or empty is 7, anything else refuses to start.
+    `0` means warn in one run and suspend in the next (a run never warns and suspends together).
+  - **Old projects are not emailed.** A project more than `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS`
+    calendar days past its end date (overdue days = `-DaysRemaining`, the value the decision used; strictly
+    more than the limit) is still suspended, with the internal suspension notice, but gets no customer notice
+    and no no-business-contact nudge (`applyCustomerEmailAgeLimit`). Unset or empty is 30, `0` is no limit,
+    a negative or non-numeric value refuses to start. The overdue warning (internal only) and the grace wait
+    come first as for any project. The notice record gains `actionSendCustomerNotification: "SKIPPED_OLD"`
+    (an optional string field readers ignore; the suspension record carries it over).
+    `Result.ProjectsCustomerEmailSkippedOld` counts these, on the "acp: finished" line; the limit is on the
+    "acp: starting" line. End-date track only.
+  - A project the other track already closed gets no warning. A renewal clears the warning only when the end
+    date moves out so far that more days remain than the recorded window (more than 7 days for a
+    `7_days_notice`, `movedOut`): the track is then reset to `open`. An end date moved to 7 days away or
+    less keeps the warning, and the project is suspended once the grace has passed and the date is overdue. A dry run records nothing, so it logs the
+    warning again every run. The invoice track is not changed: its notices and partner grace rules differ
+    and it still suspends from its own record.
 - **Testing.** A `debug` list for `acp_closure` in `SUB_CRON_RECIPIENTS` sends every notice there
   instead (`notify.ForReport`, `[Test copy]` subject), as for a report task. `ACP_TEST_PROJECT_ID`
   scopes a run to one CSM project. A `TRYOUT_TASK=acp_closure` is forced to a dry run unless
@@ -752,9 +807,15 @@ both places.
     entity-service that predates the field would otherwise put every exempted project back into the run.
     **Deploy order: entity-service with the field (and its migration) before this task runs**, else every
     project is skipped as unknown: safe, and visible in the count and the WARN;
-  - its `subscriptionType` is `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support` or
-    `internal` (`skipIneligible`, `Result.ProjectsFiltered`; decided from the project read, before the
-    Salesforce read);
+  - its `subscriptionType` is in the excluded list (`skipIneligible`, `Result.ProjectsFiltered`; decided
+    from the project read, before the Salesforce read). The list is `ACP_EXCLUDED_PROJECT_TYPES`, a
+    comma-separated list of entity-service `SubscriptionType` values (trimmed, lowercased, blanks and
+    duplicates dropped). **Unset** (variable absent) is the default `evaluation_subscription`,
+    `cloud_support`, `cloud_evaluation_support`, `internal`. **Set but empty** (or only spaces and commas)
+    excludes no type. An entry that is not a known `SubscriptionType` value refuses to start, naming it
+    (`sweep.ParseExcludedProjectTypes`; the known list is a copy of the enum, since this is a separate Go
+    module). A `ACP_TEST_PROJECT_ID` run uses the same list. The active list is on the "starting" line
+    and on the skip-counts line (`excludedProjectTypes`);
   - its account's status is not `Customer`, trimmed and case-insensitive (`Result.ProjectsFilteredStatus`).
     The status is the sales-entity `/customer-search` row's `status` (`salesentity.Customer.Status`; the
     live `isRealTime` query ACP uses selects the account status field), which is what CSM's account life
@@ -1302,7 +1363,12 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_REPAIR` / `ACP_REPAIR_MAX_EVENTS` | No (defaults `on` / `200`) | Repair of CSM's copy by synthetic Salesforce events during a live pass; `off` or `0` posts nothing; malformed refuses to start — see "ACP closure" above |
 | `ACP_DAILY_LIMIT` | No (default `0` = no cap) | Most projects one `acp_closure` run acts on, most overdue first; malformed or negative refuses to start — see "ACP closure" above |
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |
+| `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` | No (default `30`) | A project more than this many calendar days past its end date is suspended without the customer notice (internal notice only); `0` is no limit; malformed or negative refuses to start — see "Overdue warning" above |
+| `ACP_OVERDUE_GRACE_DAYS` | No (default `7`) | Calendar days between the internal overdue warning (a project found past its end date with no 7-day notice) and its suspension; `0` suspends in the next run; malformed or negative refuses to start — see "Overdue warning" above |
+| `ACP_EXCLUDED_PROJECT_TYPES` | No (unset = `evaluation_subscription,cloud_support,cloud_evaluation_support,internal`) | Project (subscription) types a run skips; set but empty excludes none; an unknown value refuses to start — see "Selection filter" above |
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |
+| `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED` | No (default `false`) | Registers `acp_excluded_projects_report`, see "Weekly excluded-projects report" |
+| `ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the project links in the excluded-projects report (`<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `ACP_REOPEN_CHECK_ENABLED` | No (default `false`) | Registers `acp_reopen_check`, entity-service's daily ACP reopen check — see "ACP reopen check" above |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the deprecated product usage report adds an account's manager or technical owner to To only when the address is in one of them. Unset applies no domain check; malformed addresses are always left out |
@@ -1461,6 +1527,43 @@ spanning its versions.
 - **First Monday, checked on the run's own date.** A scheduled run sends only when its date (the claimed period, so a
   retry later in the week still counts) is a Monday from the 1st to the 7th, so a schedule overridden to fire daily
   does not mail the report seven times.
+
+## Weekly excluded-projects report
+
+`internal/acpexcludedscan.SendReport`, registered as **`acp_excluded_projects_report`**, mails the ACP standing recipients
+a table of every project whose automatic-closure exclusion flag (`suspensionProcessOverridden`, the portal's "Exclude
+this project from automatic closure") is set, asking them to review and turn the exclusion off when it is ready. The
+data side is `internal/acpexcludedreport` (paging, the guard, the reason derivation); the mail is
+`notify.RenderAcpExcludedProjectsReport` over `internal/notify/templates/acp_excluded_projects_report.html`.
+
+- **Off unless `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true`.** Independent of `ACP_ENABLED`. Deploy entity-service's
+  `suspensionProcessOverridden` project-search filter first. An older build ignores the unknown body field and returns
+  every project; `acpexcludedreport.Fetch` drops any project whose flag is not true (and logs a warning), so the
+  report never lists an unflagged project, at the price of paging through all of them.
+- **When.** Default schedule `0 5 * * 1`: Monday 05:00 UTC (10:30 in Colombo), after that day's reopen check and
+  `acp_closure`. Override with `SUB_CRON_SCHEDULES`.
+- **Selection.** The flag alone, no closure-state condition: an open flagged project is never suspended and a reopened
+  one is never suspended again, so all flagged projects need review. `POST /projects/search`, limit 50 (the maximum; a
+  larger limit is a validation error), offset increasing until `hasMore` is false, capped at 200 pages.
+- **Columns.** Project key, Project name, Suspended reason. Key and name both link to
+  `<portal base>/customers/projects/<path-escaped id>` (`ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL`, else
+  `CSM_PORTAL_WEB_BASE_URL`; neither leaves plain text). Everything is HTML-escaped.
+- **Suspended reason** is derived (`acpexcludedreport.Reason`; the mapping is in its doc comment), never stored, and
+  is the LAST suspension in the closure process record whatever the project's state now (an Open project reopened
+  after a suspension still shows it; `closureState` is not read). A track (subscription end date, unpaid invoice,
+  compliance) is suspended when its `suspensionProcessState` section has `event_type` `suspend` or
+  `actionSuspendProject` `SUCCESSFUL`, or its per-track closure state is Suspended or Closed. The text is
+  "Suspended: " plus the suspended tracks in that order; among tracks with a `suspended_on` date only the latest
+  is kept (undated ones stay). No suspended track: "Never suspended" when the record is a non-empty JSON object,
+  "Reason not recorded" when it is empty, `{}`, null or unparseable.
+- **Audience.** To is `ACP_STANDING_CC_RECIPIENTS`, kept to `@wso2.com` unless `ACP_ALLOW_NON_WSO2_RECIPIENTS=true`
+  (the ACP safeguard; `acpExcludedRecipients`). A `SUB_CRON_RECIPIENTS` `to` for the task replaces it, its `cc` is the
+  Cc, its `debug` list redirects the mail. `registry.Task.To`/`Cc` stay nil: failures alert `ALERT_RECIPIENTS` alone.
+  An empty audience succeeds with a log line and does not call entity-service.
+- **Nothing flagged sends nothing** (a log line), unlike the usage reports' "no usage" note: there is nothing to
+  review, so a weekly all-clear mail would only be ignored.
+- **Run now.** Takes `--recipients` and `--cc` like every report (`--run-now=acp_excluded_projects_report`), and is a
+  required report task at startup only while the task is enabled.
 
 ## Monthly time card report
 

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -862,4 +863,171 @@ func TestProjectsUpdateOnlyCustomerAdmin(t *testing.T) {
 			}
 		})
 	}
+}
+
+type fakeProjectSearcher struct {
+	byQuery map[string][]entity.ProjectView
+	err     error
+	calls   int
+	scoped  bool
+}
+
+func (f *fakeProjectSearcher) SearchProjects(ctx context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error) {
+	f.calls++
+	f.scoped = entity.ScopedToMemberships(ctx)
+	if f.err != nil {
+		return entity.SearchProjectsResponse{}, f.err
+	}
+	all := f.byQuery[req.SearchQuery]
+	if req.Pagination.Limit > 0 {
+		start := req.Pagination.Offset
+		if start > len(all) {
+			start = len(all)
+		}
+		end := start + req.Pagination.Limit
+		if end > len(all) {
+			end = len(all)
+		}
+		return entity.SearchProjectsResponse{Projects: all[start:end]}, nil
+	}
+	return entity.SearchProjectsResponse{Projects: all}, nil
+}
+
+// TestReadOnlyInternalWriteProjects pins the per-project exception: a read-only
+// internal user is unblocked only when they are a contact of a configured
+// project, and nobody else is affected.
+func TestReadOnlyInternalWriteProjects(t *testing.T) {
+	newResolver := func(userType string, keys []string, s *fakeProjectSearcher) (*CachedRoleResolver, context.Context) {
+		client := &mockEntityUserClient{
+			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+				return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, nil
+			},
+		}
+		r := NewCachedRoleResolver(client, time.Minute).
+			WithInternalWriteGroups([]string{"writers"}).
+			WithInternalWriteProjectKeys(keys, s)
+		return r, WithUserInfo(context.Background(), &UserInfo{UserID: "usr-1", Groups: []string{"other"}})
+	}
+	member := &fakeProjectSearcher{byQuery: map[string][]entity.ProjectView{
+		"KEYA": {{ID: "p-1", Key: "KEYA"}, {ID: "p-2", Key: "KEYA-2"}},
+	}}
+
+	t.Run("a contact of a configured project is unblocked and lists only exact key matches", func(t *testing.T) {
+		r, ctx := newResolver(entity.UserTypeInternal, []string{"KEYA"}, member)
+		blocked, err := r.IsInternalWriteBlocked(ctx)
+		if err != nil || blocked {
+			t.Fatalf("blocked=%v err=%v, want unblocked", blocked, err)
+		}
+		got, _ := r.WritableProjects(ctx)
+		if len(got) != 1 || got[0].ID != "p-1" {
+			t.Errorf("writable = %+v, want only p-1", got)
+		}
+		if !member.scoped {
+			t.Error("the lookup must run under the membership scope")
+		}
+	})
+	t.Run("not a contact of any configured project stays blocked", func(t *testing.T) {
+		r, ctx := newResolver(entity.UserTypeInternal, []string{"KEYB"}, &fakeProjectSearcher{})
+		blocked, err := r.IsInternalWriteBlocked(ctx)
+		if err != nil || !blocked {
+			t.Errorf("blocked=%v err=%v, want blocked", blocked, err)
+		}
+	})
+	t.Run("no keys configured behaves exactly as before", func(t *testing.T) {
+		s := &fakeProjectSearcher{}
+		r, ctx := newResolver(entity.UserTypeInternal, nil, s)
+		blocked, _ := r.IsInternalWriteBlocked(ctx)
+		if !blocked || s.calls != 0 {
+			t.Errorf("blocked=%v calls=%d, want blocked and no lookup", blocked, s.calls)
+		}
+	})
+	t.Run("a customer is never looked up or blocked", func(t *testing.T) {
+		s := &fakeProjectSearcher{}
+		r, ctx := newResolver("external", []string{"KEYA"}, s)
+		blocked, _ := r.IsInternalWriteBlocked(ctx)
+		got, _ := r.WritableProjects(ctx)
+		if blocked || len(got) != 0 || s.calls != 0 {
+			t.Errorf("blocked=%v writable=%v calls=%d", blocked, got, s.calls)
+		}
+	})
+	t.Run("a lookup failure is an error, not an unblock", func(t *testing.T) {
+		r, ctx := newResolver(entity.UserTypeInternal, []string{"KEYA"}, &fakeProjectSearcher{err: errors.New("boom")})
+		if blocked, err := r.IsInternalWriteBlocked(ctx); err == nil || blocked {
+			t.Errorf("blocked=%v err=%v, want an error", blocked, err)
+		}
+	})
+	t.Run("finds an exact key beyond the first page of matches", func(t *testing.T) {
+		many := make([]entity.ProjectView, 0, 60)
+		for i := 0; i < 55; i++ {
+			many = append(many, entity.ProjectView{ID: fmt.Sprintf("other-%d", i), Key: fmt.Sprintf("KEYA-%d", i)})
+		}
+		many = append(many, entity.ProjectView{ID: "p-late", Key: "KEYA"})
+		s := &fakeProjectSearcher{byQuery: map[string][]entity.ProjectView{"KEYA": many}}
+		r, ctx := newResolver(entity.UserTypeInternal, []string{"KEYA"}, s)
+		got, err := r.WritableProjects(ctx)
+		if err != nil || len(got) != 1 || got[0].ID != "p-late" {
+			t.Errorf("writable = %+v err=%v, want only p-late", got, err)
+		}
+		if s.calls < 2 {
+			t.Errorf("calls = %d, want the later page read too", s.calls)
+		}
+	})
+	t.Run("the answer is cached per user", func(t *testing.T) {
+		s := &fakeProjectSearcher{byQuery: map[string][]entity.ProjectView{"KEYA": {{ID: "p-1", Key: "KEYA"}}}}
+		r, ctx := newResolver(entity.UserTypeInternal, []string{"KEYA"}, s)
+		_, _ = r.WritableProjects(ctx)
+		_, _ = r.WritableProjects(ctx)
+		if s.calls != 1 {
+			t.Errorf("calls = %d, want 1", s.calls)
+		}
+	})
+}
+
+// TestScopeInternalReadOnly pins that only a read-only internal user's requests
+// are marked for membership scoping.
+func TestScopeInternalReadOnly(t *testing.T) {
+	run := func(userType string, groups []string) bool {
+		client := &mockEntityUserClient{
+			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+				return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, nil
+			},
+		}
+		resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
+		var marked bool
+		h := ScopeInternalReadOnly(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			marked = entity.ScopedToMemberships(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/projects", nil)
+		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return marked
+	}
+	if !run(entity.UserTypeInternal, []string{"other"}) {
+		t.Error("a read-only internal user must be marked")
+	}
+	if run(entity.UserTypeInternal, []string{"writers"}) {
+		t.Error("an internal user in a write group must not be marked")
+	}
+	if run("external", []string{"other"}) {
+		t.Error("a customer must not be marked")
+	}
+
+	t.Run("an unresolvable caller is marked, so a failure narrows rather than widens", func(t *testing.T) {
+		client := &mockEntityUserClient{
+			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+				return entity.GetUserMeResponse{}, errors.New("boom")
+			},
+		}
+		resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
+		var marked bool
+		h := ScopeInternalReadOnly(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			marked = entity.ScopedToMemberships(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/projects", nil)
+		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1"}))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if !marked {
+			t.Error("expected the request to be marked when the caller cannot be resolved")
+		}
+	})
 }

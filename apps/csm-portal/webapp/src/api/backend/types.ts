@@ -1775,6 +1775,8 @@ export type BeAccountTier = "basic" | "enterprise";
 export interface BeAccount {
   id: string;
   sfId?: string;
+  /** Direct link to the account's Salesforce record; omitted when not configured. */
+  salesforceUrl?: string;
   name?: string;
   tier?: BeAccountTier;
   region?: string;
@@ -1817,6 +1819,8 @@ export interface BeProject {
   /** Nested on the wire (ServiceNow data source); absent when the project has no linked account. */
   account?: { id: string; name: string };
   sfId?: string;
+  /** Direct link to the project's Salesforce record; omitted when not configured. */
+  salesforceUrl?: string;
   name?: string;
   projectKey?: string;
   /** The project's short key, e.g. "WSO2-1000" (ServiceNow/entity-service field name: `key`). */

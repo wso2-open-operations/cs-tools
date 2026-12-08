@@ -14,18 +14,17 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { describe, expect, it } from "vitest";
-import { isFocPaymentType } from "./timecard";
-
-describe("isFocPaymentType", () => {
-  it.each(["FOC", "foc", "Free of Charge", "free of charge", "FOC (Free of Charge)"])(
-    "treats %s as free of charge",
-    (label) => {
-      expect(isFocPaymentType(label)).toBe(true);
-    },
-  );
-
-  it.each(["Paid", "paid", "", null, undefined])("treats %s as not free of charge", (label) => {
-    expect(isFocPaymentType(label)).toBe(false);
-  });
-});
+/**
+ * A USD amount for display, such as "USD 12,500.50", or "—" when it is not
+ * known or zero (Salesforce stores 0 for "no amount"). Whole amounts show no decimals ("USD 5,000"), others two. A fixed
+ * locale keeps the thousands separators the same for every viewer.
+ */
+export function formatUsdAmount(value?: number | null): string {
+  if (value == null || !Number.isFinite(value) || value === 0) return "—";
+  const decimals = Number.isInteger(value) ? 0 : 2;
+  const amount = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(value);
+  return `USD ${amount}`;
+}

@@ -583,7 +583,7 @@ describe("LogTimeCardDialog — billable switch", () => {
   });
 
   it("defaults a paid engagement to non-billable but leaves the switch editable", () => {
-    renderDialog({ caseType: "engagement", engagementPaymentType: "Paid" });
+    renderDialog({ caseType: "engagement" });
 
     const toggle = screen.getByLabelText("Non-billable");
     expect(toggle).not.toBeChecked();
@@ -601,36 +601,18 @@ describe("LogTimeCardDialog — billable switch", () => {
     expect(toggle).not.toBeDisabled();
   });
 
-  it.each(["FOC", "foc", "Free of Charge", "FOC (Free of Charge)"])(
-    "locks an FOC engagement (%s) to non-billable",
-    (paymentType) => {
-      renderDialog({ caseType: "engagement", engagementPaymentType: paymentType });
-
-      const toggle = screen.getByLabelText("Non-billable");
-      expect(toggle).not.toBeChecked();
-      expect(toggle).toBeDisabled();
-      expect(
-        screen.getByText("Always non-billable for FOC engagements."),
-      ).toBeInTheDocument();
-    },
-  );
-
-  it("locks an FOC engagement's card to non-billable in edit mode, even if saved as billable", () => {
-    renderDialog({
-      caseType: "engagement",
-      engagementPaymentType: "FOC",
-      editingCard: { ...EDITING_CARD, billable: true },
-    });
+  it("leaves an FOC engagement's switch editable, off by default", () => {
+    renderDialog({ caseType: "engagement" });
 
     const toggle = screen.getByLabelText("Non-billable");
     expect(toggle).not.toBeChecked();
-    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeDisabled();
+    expect(screen.queryByText(/Always non-billable/)).not.toBeInTheDocument();
   });
 
-  it("keeps a paid engagement card's saved billable value in edit mode", () => {
+  it("keeps an engagement card's saved billable value in edit mode", () => {
     renderDialog({
       caseType: "engagement",
-      engagementPaymentType: "Paid",
       editingCard: { ...EDITING_CARD, billable: true },
     });
 

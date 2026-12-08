@@ -556,7 +556,7 @@ const (
 	postResolutionServiceChoreo   = "b9c999f8-1b86-a010-00ae-86acdd4bcb61"
 	postResolutionServiceAsgardeo = "97ed1b8b-1ba2-6c10-00ae-86acdd4bcbd3"
 
-	groupWSO2SRETeam            = "f991f369-1b88-b410-cb68-98aebd4bcb13"
+	groupWSO2SRETeam            = "f991f369-1b88-b410-cb68-98aebd4bcb13" // #nosec G101 -- a group id (UUID), not a credential
 	groupChoreoSpecialOps       = "fe0d8868-1b0b-3010-d64e-64a2604bcb3c"
 	groupAsgardeoOperationsTeam = "e66e38f7-870b-b110-c049-76e4dabb35aa"
 )

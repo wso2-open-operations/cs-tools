@@ -1136,6 +1136,24 @@ matches the owner through `team_member`) and may group on the server (`groupBy.f
 there (`errDashboardTeam`): it resolves only on a team-based dashboard with a team picker, and on a personal
 dashboard it would quietly count nothing, so the model is taught to name the team.
 
+**Projects by licence download and usage.** A generated project widget may hold `licenseDownloaded` and
+`usagePublished` (JSON booleans), `licenseDownloadedFrom` / `To` and `usagePublishedFrom` / `To` (a date or a
+relative date, UTC days; "the last 30 days" is `__daysAgo:29__` to `__today__`, both ends count) and `usageSource`
+(`API_CALL` or `FILE_UPLOAD`), and may group on the server by `licenseDownloaded` or `usagePublished` (up to two
+groups, yes and no, on a pie or bar; a usage grouping's window and source define the groups, they do not narrow the
+projects). They are forwarded as they are to `POST /projects/search` and `/projects/aggregate`, which answer them
+for internal callers only (entity-service's `CLAUDE.md` has the semantics: usage is matched by the node's project
+key, a window or source alone reads as "has usage there", `usagePublished` false as "none there").
+`projectConsumptionConflict` (`internal/dashboard/generated_resources.go`) refuses, for generated widgets **and**
+file-loaded definitions (`validateWidgets`), what entity-service answers 400 or would count differently from what
+was asked: `"licenseDownloaded": false` beside a download window (the effective flag, a slice's winning over the
+widget's, as the webapp merges them), and a grouping beside the filters it already splits the projects by
+(`licenseDownloaded` takes no `licenseDownloaded` or download window, `usagePublished` no `usagePublished`; the
+usage window and source stay). The widgets count **projects**, never usage amounts, so "how much usage" is not
+expressible. Deploy entity-service (which must accept the fields) before this backend, and this backend before
+the catalogue that teaches them. `generated_project_consumption_test.go` pins the rules, and the catalogue's
+section 5c examples run through `ParseGenerated`.
+
 **Line widgets: `series`.** A `line` widget may set `series` to `["opened"]` or `["closed"]` to draw only
 that line ("new cases per day", "cases closed per day", or an Edit with AI request such as "remove the closed
 line"); without it both lines are drawn. `validateLineSeries` (`internal/dashboard/registry.go`) refuses an
@@ -1305,6 +1323,10 @@ The server auto-loads `.env` from the working directory at startup (silently ign
 `cp .env.example .env` is enough to start: `DASHBOARDS_DIR` points at the committed `dashboards.example/` (a missing directory is fatal). For a real dashboard set, `cp -r dashboards.example dashboards` and repoint it — `./dashboards` is gitignored.
 
 `CSM_TEAM_REGISTRY` (team vocabulary: `teamKey|Display Name|FAMILY|groupId` rows, comma separated) and `CSM_USER_ROLES` (assignable-role allow-list) are read **here**, not in `entity-service` — they moved. Both are resolved once at startup into `internal/directory`, so `POST /roles/search` makes no upstream call. `POST /teams/search` lists the entity service's `team` table (`ReferenceHandler.WithEntityClient`) and swaps each team whose name matches a registry row for that row's entry (registry key as `id`, family, group ids) — consumers resolve a team id by key, so a matched team must keep it; an unmatched team is listed by its `team` id and name alone. A request with a `family` filter, or a handler with no entity client, is answered from the registry alone, because family lives only there. A malformed row, an unknown family, or a duplicate team key/display name is fatal at startup, naming the row. Both are flat single-line strings on purpose: the deployment platform's configuration UI is one-dimensional and stringifies nested collections, so a structured registry cannot be deployed at all. Do not introduce nested-collection configuration.
+
+## Salesforce record links: `SALESFORCE_WEB_BASE_URL`
+
+Optional. An absolute https base URL of the Salesforce org (e.g. `https://example.lightning.force.com`; trailing slash trimmed; no userinfo, query or fragment). `loadSalesforceBaseURL` (`cmd/server/salesforce_config.go`) validates it at startup: empty means off, a malformed value refuses to start. When set, `AccountHandler` and `ProjectHandler` (`WithSalesforceBaseURL`, `internal/handler/salesforce_links.go`) add an optional `salesforceUrl` string to `GET /accounts/{id}`, each row of `POST /accounts/search` and `GET /projects/{id}`, built from the record's `sfId`: `<base>/lightning/r/Account/<id>/view` and `<base>/lightning/r/Project__c/<id>/view`, id path-escaped. It is omitted when the base is unset, the record has no `sfId`, or the body is not a JSON object. Project search rows carry no `sfId`, so they get no link. The base URL lives here, never in the webapp.
 
 ## Feature flags: `CSM_MIGRATION_*`
 

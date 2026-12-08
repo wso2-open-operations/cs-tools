@@ -3387,7 +3387,7 @@ paths:
 
   /projects/aggregate:
     post:
-      summary: Count projects per onboarding owner, onboarding status or region.
+      summary: Count projects per onboarding owner, onboarding status, region, licence download or published usage.
       description: >
         Forwarded as is to the entity service, which checks the filters exactly
         as POST /projects/search does and counts only projects the caller may
@@ -3408,7 +3408,15 @@ paths:
                     - $ref: '#/components/schemas/ProjectSearchPayload'
                 groupBy:
                   type: string
-                  enum: [onboardingOwner, onboardingStatus, region]
+                  enum: [onboardingOwner, onboardingStatus, region, licenseDownloaded, usagePublished]
+                  description: >
+                    licenseDownloaded and usagePublished give up to two buckets, keys
+                    "true" and "false" (only a bucket that has projects is returned).
+                    licenseDownloaded takes no licenseDownloaded or download window
+                    and usagePublished no usagePublished filter (400): the grouping
+                    already splits the projects by it. A usagePublished grouping's
+                    usagePublishedFrom/To and usageSource define its buckets and do
+                    not narrow the projects counted.
                 maxGroups:
                   type: integer
                   minimum: 0
@@ -16329,6 +16337,12 @@ paths:
                 initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
                 intervalMinutes: {type: integer, minimum: 1, maximum: 30}
                 rounds: {type: integer, minimum: 1, maximum: 10}
+                priorities:
+                  type: array
+                  items: {type: string, enum: [P0, P1, P2, P3]}
+                  description: >
+                    The Git issue priorities that call the SME roster: P0 always, P1-P3 when listed.
+                    Absent keeps the stored ones. Passed through to the entity service.
                 expectedUpdatedOn:
                   type: string
                   format: date-time
@@ -25519,6 +25533,12 @@ components:
           type: string
         sfId:
           type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         tier:
@@ -25651,6 +25671,14 @@ components:
         id:
           type: string
           format: uuid
+        sfId:
+          type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         classification:
@@ -25672,6 +25700,12 @@ components:
         arrToday:
           type: string
           nullable: true
+          description: >-
+            The account's current annual recurring revenue in USD (Salesforce
+            Account.ARR_TODAY__c, converted by Salesforce) as a decimal string, as
+            last synced. Internal callers on an internal portal only (null for a
+            customer, WSO2 staff reading through the customer portal, and machine
+            clients); null until synced.
         accountManager:
           nullable: true
           allOf:
@@ -25822,6 +25856,43 @@ components:
             Only projects with a production-readiness completion date on or before this date (yyyy-MM-dd,
             inclusive); a project with no such date never matches. Must not be
             before the matching From bound (400). Postgres data sources only.
+        licenseDownloaded:
+          type: boolean
+          description: >
+            true keeps projects whose licence (tracking) file has been generated,
+            false the ones that never were. false with licenseDownloadedFrom/To is
+            a 400. Postgres data sources only.
+        licenseDownloadedFrom:
+          type: string
+          format: date
+          description: >
+            Only projects whose licence file was generated on or after this UTC day
+            (yyyy-MM-dd, inclusive). Must not be after licenseDownloadedTo (400).
+        licenseDownloadedTo:
+          type: string
+          format: date
+          description: Only projects whose licence file was generated on or before this UTC day (yyyy-MM-dd, inclusive).
+        usagePublished:
+          type: boolean
+          description: >
+            true keeps projects that have published usage data, false the ones
+            that have none, counting only usage inside usagePublishedFrom/To and
+            of usageSource when those are set (a window or source alone reads as
+            true). Postgres data sources only.
+        usagePublishedFrom:
+          type: string
+          format: date
+          description: >
+            Counts only usage on or after this UTC day (yyyy-MM-dd, inclusive).
+            Must not be after usagePublishedTo (400).
+        usagePublishedTo:
+          type: string
+          format: date
+          description: Counts only usage on or before this UTC day (yyyy-MM-dd, inclusive).
+        usageSource:
+          type: string
+          enum: [API_CALL, FILE_UPLOAD]
+          description: Counts only usage reported live (API_CALL) or from an uploaded offline report (FILE_UPLOAD).
         closureStates:
           type: array
           items:
@@ -26193,6 +26264,12 @@ components:
               $ref: '#/components/schemas/ProjectAccountRef'
             sfId:
               type: string
+            salesforceUrl:
+              type: string
+              format: uri
+              description: >
+                Link to this record in Salesforce, built from sfId and the deployment's
+                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
             name:
               type: string
             key:
@@ -26256,6 +26333,16 @@ components:
                 The WSO2 staff member assigned to lead this project's onboarding. Null
                 when no owner is assigned (most projects, since it is only set for
                 onboarding-enabled projects).
+            onboardingPackagePrice:
+              type: number
+              nullable: true
+              description: >
+                What the customer paid for the project's onboarding (the total price
+                of its "WSO2 Onboarding Services" opportunity line), passed through
+                from the entity service, which sends it to internal callers only. The
+                amount is in USD (converted by Salesforce). Null when no priced
+                onboarding line is linked to the project. Only meaningful when
+                onboardingStatus indicates onboarding is enabled.
             onboardingStartDate:
               type: string
               format: date-time

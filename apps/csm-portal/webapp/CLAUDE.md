@@ -453,6 +453,36 @@ Every attachment (case, incident, change request, deployment, comment image) is 
 - **Inline image limits (comments and descriptions)**: at most 5 images (`MAX_COMMENT_IMAGES`) and `inlineImageMaxBytes()` in total (`CSM_PORTAL_INLINE_IMAGE_MAX_MB`, default 1; also the largest single image). `components/rich-text-editor/inlineImageLimits.ts` totals the sizes of the images already in the draft (`rememberInlineImageSize` is called when the editor hands a file to its uploader) plus the new one and refuses the one that goes over, on both paste and the toolbar button, before anything is uploaded; the refusal reasons are `size`, `type`, `count`, `total` and `disabled`. An editor with no `onImageUpload` shows no image button and refuses a pasted image (`disabled`); **nothing is ever embedded as base64 any more**. Without an `onPasteError` handler the editor says why in a line under itself.
 - **Create forms upload description images before the record exists**: images stay local `blob:` previews while the person writes (`queueInlineImage`); on submit `usePreCreateInlineImages(projectId)` (`uploadImagesBeforeCreate` in `inlineImageUploads.ts`) first uploads them all in parallel as draft images of the project (`uploadEntityAttachment` with `projectId` in place of `parentId`, `type: "comment"`), rewrites each src to `/<attachment id>`, and only then is the single create request sent, followed by the separate attachments (`uploadAttachmentsToCase`). Entity-service links the referenced images to the new record and answers 400 with a message for a bad reference. If an image upload fails nothing is created, the message is shown and the form is kept; a retry re-sends only the images that failed (stored ones are remembered per blob URL and project). The hook returns `onImageUpload: undefined` until a project is chosen, which switches image insertion off. Wired on the case, security report and engagement create pages. Every other rich-text field (problem and change request forms, service request catalog variables, announcements, KB articles, time cards, edit dialogs such as `EditCaseDetailsDialog`, comment editing) has no project to scope to or no description-link support, so it passes no uploader and has image insertion disabled; turn one on by passing `usePreCreateInlineImages(projectId).onImageUpload` and calling `uploadImages` before the create call.
 
+## SME Git issue teams live in Rota Settings, their call settings in Alert Settings
+
+The SME Git issue teams (the teams a P0 Git issue in their repository calls: `sme_git_issue_team`) have
+an SME roster (L1-L3, Day and Night windows), rostered on the Roster tab like any team. Their people
+are kept apart from team members everywhere else, so:
+
+- **On screen they are "Product SMEs" (hint "CRE cases")**; SME's other teams, the product cloud
+  teams SRE escalates incidents to, are "Cloud SMEs" (hint "SRE incidents"). Under SME, Rota Settings
+  shows the two apart in both lists (`SME_KINDS`, `SmeKindGroup`): Rota Managers as two tables, Team
+  members as a Cloud SMEs group (`MemberTable`, these teams left out) then the Product SMEs
+  (`SmeTeamsView`: members, leads, a new team, a team's repository). The Product SMEs show under SME
+  only, for whoever may change them (`canEdit` from `GET /team-schedule/sme-git-issue-alerts`) and for
+  a reader of the SME group.
+- A lead is called for the whole team: "Make lead" and "Also make them a lead" send `products: []`.
+  There is no per-product scope in the UI any more; the endpoint still takes one.
+- **Alert Settings > SME** (`SmeGitIssueAlertsPanel.tsx`) holds only the settings: on/off (first, with
+  a status line that reads the channel too: On with Log only says nobody is called), channel (Call, Call and Chat card (`both`: a card at each level in the team's Chat space, the link set on the team's admin page), or Log only),
+  first wait and interval, and which priorities call. The fixed rules (who is called, what stops the
+  calls, the case note) sit in a closed "How the calls work" disclosure. The Roster legend names SME
+  tiers "L1 level" to "L3 level" and always lists all three; the rota picker groups SME rotas into
+  Cloud SMEs and Product SMEs (`SMEG_` codes) and is left off the SME Roster and This week views. In
+  Rota Settings, an SME editor (`canEdit` of the SME alert endpoint) gets the SME choice without SME
+  marking rights, SME teams stay out of the ordinary member table until the Product SME teams have
+  loaded (SME's Team members shows "Loading SME teams…", or that they could not be loaded with Try
+  again, never "No teams in this group"), and team and member writes also refresh the schedule catalogue. There are always three levels, so `rounds` is
+  neither shown nor sent. P0 always calls (shown fixed); P1, P2 and P3 are switches, off by default,
+  saved as `priorities` (always with P0, `smePriorities`), and called like P0. The note names the
+  priorities still off (`offPrioritiesText`). An entity service that sends no `priorities` reads as
+  P0 only.
+
 ## Data fetching
 
 TanStack React Query is the only data-fetching layer — no other state-management library. Custom hook naming is verb-prefixed and consistent:
@@ -988,6 +1018,17 @@ Four of the five shapes do the same thing — issue that `resourceType`'s own `P
 **`project`'s own `buildHref` used to ignore `filters` entirely and always return the bare `/customers/projects` path** — a real, reported bug, not a deliberate "no filter support" choice (unlike `problem`/`task`/`call_request`'s own entries, each of which documents why they have none): clicking a dashboard tile like "Active Onboarding" (`query: {onboardingStatus: ["In-Progress"]}`) landed on the plain, unfiltered Projects page with no way to tell which status it meant, and no URL-driven filtering existed on that page to apply one even if `buildHref` had sent it. Fixed on both ends: `project.buildHref` now encodes `filters.onboardingStatus` as a comma-joined `?onboardingStatus=` query param (the same array-as-comma-list encoding the preview page's own URL round-trip already uses), and `CsmProjectsPage.tsx` reads that param on mount into its own `onboardingStatus` filter state, keeps it synced to the URL via `useSearchParams` as the filter control changes, and sends it through to `POST /projects/search` (a field that endpoint already accepted — see `WIDGET_RESOURCE_CONFIG.project.buildSearchRequestBody`'s own comment on that request's flat shape — but `SearchProjectsRequest`/this page never had a way to set it before). Any other `resourceType` whose `buildHref` returns a bare, filter-ignoring path should be treated as a similar bug unless its own comment says otherwise. `onboardingStatus` is also the only key `PROJECT_LIST_FILTER_KEYS` lists as representable on that URL — a widget filtering by anything else `/projects/search` accepts (`accountId`, `subRegion`, ...) goes through `hasFiltersBeyond`/`widgetPreviewFallbackHref` to the preview page instead, the same lossless-or-preview shape `incident`/`change_request`/`problem` already use, rather than silently landing on a broader list than the tile counted.
 
 Separately, `CsmProjectsPage.tsx`'s `onboardingStatus` used to be seeded from the URL **only in a `useState` initializer**, which only ever runs once on mount — so a URL change that doesn't remount the page (the route stays `/customers/projects`, only the query string differs: browser back/forward across two different dashboard-tile click-throughs, or any other same-route navigation) left the filter control and the search request showing the first click's status instead of the URL's current one. Fixed by dropping the separate state entirely: `onboardingStatus` is now derived straight from `searchParams.get("onboardingStatus")` on every render (`useMemo`, keyed on that string so the array reference stays stable across unrelated re-renders), and `handleOnboardingStatusChange` writes directly to the URL instead of to local state — one source of truth, nothing to go stale. Pagination still needs resetting whenever the param changes, including from an external navigation `handleOnboardingStatusChange` didn't cause (and so didn't already reset itself for) — a small `useEffect` keyed on the param handles that one piece, with the same `eslint-disable-next-line react-hooks/set-state-in-effect` escape hatch (and the same justification: syncing state to an external source) `QuickNav.tsx`'s own initial-`q`/`goto`-param sync already uses.
+
+**`project` widgets by licence download and usage.** `licenseDownloaded` / `usagePublished` (JSON booleans),
+`licenseDownloadedFrom` / `To`, `usagePublishedFrom` / `To` and `usageSource`. `projectSearchFilters` unwraps the
+single-valued ones and turns the two flags back into booleans after the preview page's URL round trip (a flag that
+reads as neither true nor false is dropped), for the search and the aggregate alike. The four date keys are flat
+date keys (`FLAT_DATE_FILTER_KEYS`) resolved against the **UTC** date (`UTC_DATE_FILTER_KEYS`), since the usage rows
+and the download time are kept by UTC day: "last 30 days" is `__daysAgo:29__` to `__today__` (both ends count, so 30 days) in any local timezone.
+The projects list has no control for them, so a tile that sets one (`false` counts as set) opens the preview page,
+which `buildHref` does through `hasFiltersBeyond`; do not add them to `PROJECT_LIST_FILTER_KEYS` without a control.
+A `licenseDownloaded` / `usagePublished` bucket opens `{licenseDownloaded|usagePublished: key === "true"}`, merged
+with the widget's own window and source, which the bucket's count used.
 
 **PLG widgets (`plg_organization`, `plg_registration`).** Count, list, pie and bar, and a registration
 line. A list row shows the company id and a masked email (`CompanyName`, `MaskedEmail`), as the PLG

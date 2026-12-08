@@ -123,14 +123,30 @@ Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE cas
 Two choices to keep:
 
 - **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
-  to the CRE case flow, not the SRE -> SME incident page. The two reads that list SME teams by
-  `type LIKE 'sme%'` without needing a rota (`routeGroupWhere`: Alert Settings route and room
-  options; the paging readiness SME teams) leave out every team in `sme_git_issue_team`, so they
-  never show there or count as readiness gaps. The roster and catalogue need a rota or turns.
-  A new reader of SME teams by type must leave them out the same way.
+  to the CRE case flow, not the SRE -> SME incident page. `routeGroupWhere` (Alert Settings route
+  and room options) leaves out every team in `sme_git_issue_team`; a new reader of SME teams for
+  the incident flow must leave them out the same way. Since 0321 each has an SME roster (its own
+  rota, Day and Night windows, L1-L3 turns), so the Roster, the catalogue and the paging
+  readiness SME teams include them. The catalogue reads their members from `sme_git_issue_member`
+  (lead from `sme_git_issue_lead`), active internal users only (`smeGitIssueActiveInternal`), and so
+  do `UserInTeam`, the lead lookups (`LeadsTeam`, `LeadTeamsFor`, `LeadFamiliesFor`) and the Rota
+  Manager checks (`RotaMarkerTeamsFor`, `ListRotaMarkers`). Removing a member also removes
+  their upcoming turns on the team (`DeleteMember`, one transaction), and a turn write that puts
+  someone on the team holds that member's row (`lockSMEGitIssueMember`, `FOR KEY SHARE`, 409
+  `sme_team_not_member`) so it and a removal serialize: a new turn (`CreateAssignment`), a turn given
+  to another person (`UpdateAssignment`'s swap) and a range apply. An edit that keeps the same person
+  and a window clear put nobody new on the team and take no lock. The ordinary `team_member` writes refuse these teams (409 `sme_git_issue_team`), and a
+  new team whose `sme-<key>` type is taken is a 409 (one rota per type, so it would share one), and the worklog report's
+  rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
+  transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
+  Settings `priorities` (0323, `TEXT[]`, default `{P0}`, a check keeps it within P0-P3 and with
+  P0) is which Git issue priorities call: P0 always, P1-P3 when switched on. A save without it keeps
+  the stored set (`COALESCE`), so an older page cannot reset it; `canonicalSMEPriorities` adds P0
+  and orders the rest, and refuses anything else with a 400.
 - **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
   by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
-  one of these teams must not appear in any of them. A lead must be a member, and the database holds
+  one of these teams must not appear in any of them through `team_member`. Their own team's SME
+  roster (0321, above) is the one rota they do appear on, read from `sme_git_issue_member`. A lead must be a member, and the database holds
   it: `sme_git_issue_lead (team_id, user_id)` references the member row (0313), so a racing lead
   write and member delete can't both commit (the delete answers "is a lead", the lead write "not a
   member"). Re-pointing a team's repository is refused (409 `sme_team_scoped_leads`) while a lead is
@@ -148,20 +164,62 @@ Two choices to keep:
   `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
   the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
   own `entity_type`, so a new type there needs its own drainer and nothing else.
-- **A P0 issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
-  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a P0
-  label, or adds one, in a repository in `sme_git_issue_team` queues the same event
+- **An issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a
+  priority label (P0-P3, the highest when there are several), or adds one, in a repository in
+  `sme_git_issue_team` queues the same event with that priority. Every priority is queued:
+  csm-notification-service calls only those switched on (P0 always), and keeps nothing for one that
+  is off, so a P2 seen while P2 is off does not stop the issue calling once it is raised to P0
   (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
   because the sync skips unmapped repositories and our own account's issues. If the event cannot be
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
   redelivered (the sync answers the redelivery as already applied); a failed publish is the
   drainer's to retry and fails nothing.
+- **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
+  `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
+  only). The calls stop when the issue is assigned and "In Progress" on a project
+  board, or closed. The recorder wraps the P0 trigger on the delivery handler and
+  records every `issues` / `issue_comment` delivery for an SME repository (state,
+  assignees, node id) and every `projects_v2_item` delivery for one of those issues'
+  board items, with or without an event publisher. Board events come only from an
+  **organization** webhook (GitHub sends them to no repository webhook), which sends
+  every board in the organization: an event whose issue's node id is not yet in
+  `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and applied
+  when the issue is first recorded (GitHub does not deliver in order; dropping it
+  lost an "In Progress" set in that window), and held rows go after 3 days. Record
+  and RecordBoard take an advisory lock on the issue node id, so a held event can't
+  commit after its issue already took the held ones. A failed write fails the delivery before the
+  trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
+  `updated_at`; it is whole seconds, so an issue snapshot with an equal one keeps
+  only what both say (the assignees both name; closed only when both are). Board
+  events at an equal second likewise never depend on arrival order: removed if
+  either says so, a value kept only if both agree (else cleared). A held event
+  past 3 days is never applied. A deleted or archived item is kept, marked removed, and an edit never
+  brings it back. Only the board field named "Status" counts (recorder and `Status()`,
+  ignoring case and leading or trailing spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
+  the issue, and another field with an "In Progress" option does not. Another field's
+  edit is passed as `RenameOnly` and records that field's name (GitHub sends no
+  rename event, so a renamed Status field stops counting at its next edit) and its
+  value, in order: for a recorded issue it is stored like a Status edit, so an
+  older "In Progress" delivered after it never comes back once another item's edit
+  names the field Status again; for an issue not recorded yet only a held value is
+  updated (`recordRenameOnly`, which takes the issue locks before the field-name
+  row, in `RecordBoard`'s order). A field's
+  name is kept per field (`sme_git_issue_board_field`, 0324), ordered by `updated_at`
+  like a value: a delayed older delivery never renames it back, a Status edit made
+  before a rename never brings the old name back, and two at one second stay Status
+  only if both say Status, whichever arrives first. `Status()` reads that name (the
+  value's own copy only for rows from before 0324). A draft item's Status edits are
+  held under `draft:<item>` and move to the issue on `converted`; the conversion is
+  remembered for 3 days (`sme_git_issue_board_conversion`, 0324), so a draft edit
+  delivered after it goes to the issue instead of being held for nobody.
 - **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
   `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
   never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
   stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
-  integration on (the route) and each SME repository's webhook sending Issues events to
-  `operations/csm-webhooks/github`.
+  integration on (the route), each SME repository's webhook sending Issues events, and the
+  organization webhook sending Projects v2 items, both to `operations/csm-webhooks/github`
+  with its one secret.
 
 ## Team Schedule public holidays
 
@@ -275,6 +333,7 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 - **Who added or changed a row is the row's own columns** (`created_by`, `created_on`, `updated_by`, `updated_on`), not the log. An audited table must carry them or an equivalent: `work_item`'s cover the 14 type tables that share its id, `case_attachment` has `uploaded_by`, `plg_note_revision` has `edited_by` / `edited_on`.
 - **Adding the columns to a table that lacks them** goes in a migration of its own, as `0304` did: nullable, `created_on DEFAULT now()`, `created_by DEFAULT audit_actor()`, and a `BEFORE UPDATE` trigger `csm_stamp_update` (`audit_stamp_update()`) that sets `updated_on` / `updated_by`. It is an ordinary trigger, so it does not fire under `session_replication_role = replica`; the audit trigger does.
 - **`created_by` is mandatory on `role`, `team`, `team_member`, `"user"` and `user_role`** (`0305`): `NOT NULL` with `DEFAULT audit_actor()`, so an insert that leaves it out is stamped instead of failing. A table that still holds a NULL stops the migration, naming the table and the row count.
+- **`x-scope-to-memberships: true` narrows a staff user to their own projects.** The customer portal backend sends it for a read-only staff user; `ResolveScope` honors it only for that client id (`CUSTOMER_PORTAL_BACKEND_CLIENT_ID`) and only for an INTERNAL-only user, returning `ProjectIDs` from `RegisteredProjectIDs` with `HasInternalAccess` still true, the same shape an external user gets. Every other caller, client id or user type ignores it, and absent means unchanged. It can only narrow, never widen.
 - **Who is the actor.** The trigger reads `app.audit_actor`, then `app.viewer_email`, then the database role. `repository.WithSystemIdentity` clears the viewer, so it keeps the person in `SearchScope.AuditActor`, and `queueIdentity` / `setCallerIdentity` set `app.audit_actor` with `app.viewer_email`. `ResolveScope` fills `AuditActor` for staff on any portal and for an `M2M_CLIENT_IDS` service that forwards a user token. A job with no request has no person, so its rows name the database role.
 - **A failing log insert does not fail the business write** (migration `0306`, which replaces the function `0295` installed; `0295` is not edited because prod had already applied it). `audit_log_row_change` runs its work in a block with an `EXCEPTION WHEN OTHERS` handler (a subtransaction per audited row change), so an error while logging (disk full, a damaged log table, a fault in the function) becomes one WARNING per row change, `audit: could not log UPDATE on public.user record <record id> columns [first_name, last_name]: <error> (SQLSTATE <code>)`, and the update or delete goes through. It names the table, the record (the audit key) and every column that was to be logged, never a value; it carries no actor, as an email is personal data. If working those out fails too, they read `(unknown)`. That change's log rows are all skipped, never half written. The cost is silent gaps in the history, so alert on that WARNING in the database log, on disk space and on `audit_partition_health()`. Measured on 10,000 audited updates, the handler adds no visible time. A transaction that logs more than 64 row changes holds more than 64 subtransaction ids; PostgreSQL then slows other sessions' snapshots until it ends (not measured here), so keep bulk jobs to short transactions. A missed month is not such an error: its rows go to the catch-all partition.
 - The `INSERT` branch in `audit_log_row_change` and `'INSERT'` in the action check are unused but kept: a database with older INSERT triggers keeps working while it is converted.
@@ -1216,7 +1275,8 @@ acknowledged and ignored). Code: `internal/service/salesforce_opportunity_ingest
   `opportunity_id` the list does not mention. Written: `name`, `product_name`,
   `quantity`, `service_start_date`, `service_end_date`, `product_code`,
   `product_description`, `product_family`, `product_unit`, `eng_product_code`,
-  `product_sf_id`, `classification`, `environment`, `total_price`. **Never written:**
+  `product_sf_id`, `classification`, `environment`, `total_price` (USD: Sales Entity
+  converts it with `convertCurrency`). **Never written:**
   `development_support_hours`, `engagement_code`. With duplicate `sf_opportunity` rows
   for one `sf_id`, the row "One row per sf_id" picks owns the line items. Standalone `OpportunityLineItem`
   events are handled too (see "Standalone OpportunityLineItem" below).
@@ -9467,6 +9527,27 @@ signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).
   transaction so a busy day never holds thousands of advisory locks at once; the monthly one
   serialises runs of the same month (`monthly_usage_summary` has no unique key). Keep
   `usage_count_type_is_counter` in step with the Go counter rule.
+- **Projects can be searched and counted by licence download and published usage** (for the CSM
+  portal's dashboards, `projects.md` PRJ-106/107). `POST /projects/search` and `/projects/aggregate`
+  take `licenseDownloaded` (`project.consumption_tracking_file_generated_on` set or not),
+  `licenseDownloadedFrom`/`To`, `usagePublished`, `usagePublishedFrom`/`To` and `usageSource`; the
+  aggregate also groups by `licenseDownloaded` and `usagePublished` (one or two buckets, keys `true` /
+  `false`, only those that have projects, and `maxGroups` folds the smaller into `othersCount`). A grouping
+  refuses the filters it already splits the projects by (400: `licenseDownloaded` takes no `licenseDownloaded`
+  or download window, `usagePublished` no `usagePublished`), because a dropped filter would draw both groups
+  for a tile meant to show one, and "not downloaded" inside a window (never, or outside it) is not
+  reproducible by a search. The usage grouping's window and source define its groups and are taken out of the
+  WHERE clause (`projectGroupingFilters`), or a window would hide the `false` bucket. Usage is an `EXISTS` over `daily_usage_summary` joined to `deployment_node` **by
+  `project_key = project.key`**, never through `deployment` or `deployed_product` (a node that
+  matches a project but no deployment still counts, which is most of them on staging); it is
+  `daily_usage_summary`, not hourly, because only the daily table holds uploaded (`FILE_UPLOAD`)
+  days. All of it is days in UTC (the usage day, `summary_date`, not the upload day: a file uploaded today can
+  hold earlier days). The key match is exact: the ingest trims `project_key` but keeps its case, so a node
+  reporting a key in another case, or one that is not a project's, is not found and its project reads as "No
+  usage published" with nothing marking a data problem (the instance listing matches the same way;
+  `projectUsageExistsSQL` has the query that lists such nodes). Internal callers only (403 otherwise, checked in the service
+  before the repository). These filters never add a column
+  to the project row, so nothing about a project's secrets or an uploader's email can leak through them.
 - **A retried report is stored once.** `hourly_usage_summary` has no unique key, and counters are
   summed, so `InsertUsageStats` skips a row whose node, count type and `counted_on` are already
   there (under the node lock, so it cannot race). Both sums (the live recompute and
