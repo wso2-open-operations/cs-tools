@@ -14,8 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
@@ -40,11 +40,21 @@ import UsageMetricsPage from "@features/csm-usage-metrics/pages/UsageMetricsPage
 
 const ID = "6a0e1b52-0000-4000-8000-000000000001";
 
-function renderAt(url: string) {
+function renderAt(url: string, state?: unknown) {
   return render(
-    <MemoryRouter initialEntries={[url]}>
+    <MemoryRouter initialEntries={[{ pathname: url.split("?")[0], search: url.includes("?") ? `?${url.split("?")[1]}` : "", state }]}>
       <UsageMetricsPage />
     </MemoryRouter>,
+  );
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="where" data-state={JSON.stringify(location.state ?? null)}>
+      {location.pathname}
+      {location.search}
+    </div>
   );
 }
 
@@ -76,5 +86,36 @@ describe("UsageMetricsPage — project from the link", () => {
       unmount();
     }
     expect(postApiData).not.toHaveBeenCalledWith(expect.anything(), "/usage-metrics/deployments/search");
+  });
+
+  describe("Back", () => {
+    it("is absent when the page was opened directly", () => {
+      renderAt(`/usage-metrics?projectId=${ID}`);
+      expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+    });
+
+    it("returns to the list that linked here and restores that list's state", () => {
+      const parentState = { from: "/dashboards" };
+      render(
+        <MemoryRouter
+          initialEntries={[
+            "/dashboards/widget/projects?w=usage",
+            { pathname: "/usage-metrics", search: `?projectId=${ID}`, state: { from: "/dashboards/widget/projects?w=usage", parentState } },
+          ]}
+          initialIndex={1}
+        >
+          <Routes>
+            <Route path="/usage-metrics" element={<UsageMetricsPage />} />
+            <Route path="*" element={<LocationProbe />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+      const probe = screen.getByTestId("where");
+      expect(probe).toHaveTextContent("/dashboards/widget/projects?w=usage");
+      expect(JSON.parse(probe.getAttribute("data-state") ?? "null")).toEqual(parentState);
+    });
   });
 });

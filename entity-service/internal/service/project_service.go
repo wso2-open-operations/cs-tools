@@ -95,6 +95,11 @@ func (s *projectService) SearchProjects(ctx context.Context, req domain.SearchPr
 			ProductionReadinessCompletionDate: p.ProductionReadinessCompletionDate,
 			VerificationEnabled:               p.VerificationEnabled,
 		}
+		// Product-consumption data: for an internal caller only, as the licence
+		// download filters are.
+		if scope.Unrestricted {
+			views[i].LicenseDownloadedOn = p.LicenseDownloadedOn
+		}
 	}
 
 	return domain.SearchProjectsResponse{

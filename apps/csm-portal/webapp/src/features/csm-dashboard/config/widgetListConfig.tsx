@@ -35,7 +35,10 @@ import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { buildUsageMetricsHref } from "@features/csm-usage-metrics/utils/usageMetricsLink";
-import { projectFiltersAskForUsage } from "@features/csm-dashboard/utils/projectUsageFilters";
+import {
+  projectFiltersAskForLicense,
+  projectFiltersAskForUsage,
+} from "@features/csm-dashboard/utils/projectUsageFilters";
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { useNavTransition } from "@hooks/useNavTransition";
 import {
@@ -688,6 +691,8 @@ function ProjectWidgetList({ items, isLoading, filters }: WidgetListRendererProp
   // Usage Metrics page, for the roles that may see that page.
   const { canViewUsageMetrics } = usePortalAccess();
   const showUsage = canViewUsageMetrics && projectFiltersAskForUsage(filters);
+  // A list of projects that downloaded their license shows when, down to the time.
+  const showDownloaded = projectFiltersAskForLicense(filters);
   return (
     <>
       <DashboardMiniTable
@@ -698,6 +703,7 @@ function ProjectWidgetList({ items, isLoading, filters }: WidgetListRendererProp
           { label: "Name", width: "minmax(140px, 2fr)" },
           { label: "Project key", width: "minmax(90px, 1fr)" },
           { label: "State", width: "minmax(100px, 1fr)" },
+          ...(showDownloaded ? [{ label: "License downloaded", width: "minmax(130px, 1fr)" }] : []),
           ...(showUsage ? [{ label: "Usage", width: "auto" }] : []),
         ]}
         rows={projects.map((p) => ({
@@ -712,6 +718,13 @@ function ProjectWidgetList({ items, isLoading, filters }: WidgetListRendererProp
               {p.key}
             </Typography>,
             <ClosureStateChip key="state" closureState={p.closureState} emptyFallback="—" />,
+            ...(showDownloaded
+              ? [
+                  <Typography key="downloaded" variant="body2" noWrap>
+                    {formatDateTime(p.licenseDownloadedOn)}
+                  </Typography>,
+                ]
+              : []),
             ...(showUsage
               ? [
                   <Tooltip key="usage" title={`Open usage metrics for ${p.name}`}>

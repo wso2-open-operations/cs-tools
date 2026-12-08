@@ -186,6 +186,43 @@ describe("widgetListConfig — quick-preview icon per resourceType", () => {
     expect(screen.queryByTestId("location-probe")).not.toBeInTheDocument();
   });
 
+  describe("project: License downloaded column", () => {
+    const Renderer = WIDGET_LIST_RENDERERS.project;
+    const items = [
+      { id: "p-1", name: "Support Platform", key: "SPT", closureState: "open", licenseDownloadedOn: "2026-10-01T10:20:27Z" },
+      { id: "p-2", name: "Other Project", key: "OTH", closureState: "open" },
+    ];
+    const renderProjects = (filters: Record<string, unknown> | undefined) =>
+      renderRenderer(<Renderer resourceType="project" items={items} isLoading={false} filters={filters} />, "/x");
+
+    it("shows when each project downloaded its license, with a dash for one with no date", () => {
+      renderProjects({ licenseDownloaded: true });
+
+      expect(screen.getByText("License downloaded")).toBeInTheDocument();
+      const when = formatBackendTimestampForDisplay("2026-10-01T10:20:27Z", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      expect(screen.getByText(when!)).toBeInTheDocument();
+      expect(screen.getByText("—")).toBeInTheDocument();
+    });
+
+    it("shows for a download window alone, and not for the rest", () => {
+      const { unmount } = renderProjects({ licenseDownloadedFrom: "2026-09-01" });
+      expect(screen.getByText("License downloaded")).toBeInTheDocument();
+      unmount();
+
+      for (const filters of [undefined, {}, { licenseDownloaded: false }, { usagePublished: true }]) {
+        const { unmount: done } = renderProjects(filters);
+        expect(screen.queryByText("License downloaded")).not.toBeInTheDocument();
+        done();
+      }
+    });
+  });
+
   describe("project: Usage column", () => {
     const Renderer = WIDGET_LIST_RENDERERS.project;
     const items = [{ id: "6a0e1b52-0000-4000-8000-000000000001", name: "Support Platform", key: "SPT", closureState: "open" }];

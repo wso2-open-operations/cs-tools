@@ -26212,6 +26212,13 @@ components:
               format: date-time
               nullable: true
               description: The project's onboarding actual go-live date (midnight UTC). Postgres data sources only; null elsewhere.
+            licenseDownloadedOn:
+              type: string
+              format: date-time
+              description: >
+                When the project's license (tracking) file was generated. Present only
+                for internal callers, and only when the project has downloaded it; absent
+                otherwise. Postgres data sources only.
             goLivePlanDate:
               type: string
               format: date-time

@@ -45,3 +45,16 @@ export function projectFiltersAskForUsage(filters: Record<string, unknown> | und
     isSet(filters.usageSource)
   );
 }
+
+/**
+ * Whether a `project` widget's filters list projects that downloaded their
+ * license: `licenseDownloaded` true, or a download window on its own (which the
+ * search reads as "downloaded in it"). `licenseDownloaded` false lists the ones
+ * that never did, so there is no date to show.
+ */
+export function projectFiltersAskForLicense(filters: Record<string, unknown> | undefined): boolean {
+  if (!filters) return false;
+  const downloaded = flag(filters.licenseDownloaded);
+  if (downloaded === false) return false;
+  return downloaded === true || isSet(filters.licenseDownloadedFrom) || isSet(filters.licenseDownloadedTo);
+}

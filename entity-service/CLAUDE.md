@@ -9559,8 +9559,10 @@ signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).
   reporting a key in another case, or one that is not a project's, is not found and its project reads as "No
   usage published" with nothing marking a data problem (the instance listing matches the same way;
   `projectUsageExistsSQL` has the query that lists such nodes). Internal callers only (403 otherwise, checked in the service
-  before the repository). These filters never add a column
-  to the project row, so nothing about a project's secrets or an uploader's email can leak through them.
+  before the repository). The filters return nothing new about a project's secrets or an uploader's email. The one
+  row field is `licenseDownloadedOn` on `POST /projects/search` (`project.consumption_tracking_file_generated_on`,
+  selected beside the owner columns): `SearchProjects` sets it on the view only when `scope.Unrestricted`, and it is
+  `omitempty`, so a customer's response has no such key at all.
 - **A retried report is stored once.** `hourly_usage_summary` has no unique key, and counters are
   summed, so `InsertUsageStats` skips a row whose node, count type and `counted_on` are already
   there (under the node lock, so it cannot race). Both sums (the live recompute and

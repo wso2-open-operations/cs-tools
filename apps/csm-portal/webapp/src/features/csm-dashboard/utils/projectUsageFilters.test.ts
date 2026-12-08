@@ -15,7 +15,7 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { projectFiltersAskForUsage } from "@features/csm-dashboard/utils/projectUsageFilters";
+import { projectFiltersAskForLicense, projectFiltersAskForUsage } from "@features/csm-dashboard/utils/projectUsageFilters";
 
 describe("projectFiltersAskForUsage", () => {
   it("is true for usagePublished true, a usage window or a usage source", () => {
@@ -41,5 +41,22 @@ describe("projectFiltersAskForUsage", () => {
     expect(projectFiltersAskForUsage({})).toBe(false);
     expect(projectFiltersAskForUsage({ onboardingStatus: ["In-Progress"], licenseDownloaded: true })).toBe(false);
     expect(projectFiltersAskForUsage({ usagePublishedFrom: "", usageSource: [] })).toBe(false);
+  });
+});
+
+describe("projectFiltersAskForLicense", () => {
+  it("is true for licenseDownloaded true or a download window on its own", () => {
+    expect(projectFiltersAskForLicense({ licenseDownloaded: true })).toBe(true);
+    expect(projectFiltersAskForLicense({ licenseDownloaded: ["true"] })).toBe(true);
+    expect(projectFiltersAskForLicense({ licenseDownloadedFrom: "2026-11-09" })).toBe(true);
+    expect(projectFiltersAskForLicense({ licenseDownloadedTo: ["2026-12-08"] })).toBe(true);
+  });
+
+  it("is false for projects that never downloaded, and when no license filter is set", () => {
+    expect(projectFiltersAskForLicense({ licenseDownloaded: false })).toBe(false);
+    expect(projectFiltersAskForLicense({ licenseDownloaded: ["false"] })).toBe(false);
+    expect(projectFiltersAskForLicense(undefined)).toBe(false);
+    expect(projectFiltersAskForLicense({})).toBe(false);
+    expect(projectFiltersAskForLicense({ usagePublished: true, licenseDownloadedFrom: "" })).toBe(false);
   });
 });
