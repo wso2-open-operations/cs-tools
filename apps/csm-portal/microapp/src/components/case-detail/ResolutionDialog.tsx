@@ -34,6 +34,8 @@ interface ResolutionDialogProps {
   /** Which lifecycle transition this resolution is being collected for — only used for the title. */
   kind: "closed" | "solution_proposed";
   isSubmitting: boolean;
+  /** Why the last submit failed; shown above the buttons. The entered fields stay. */
+  error?: string | null;
   onClose: () => void;
   onSubmit: (fields: { resolutionCode: CaseResolutionCode; cause: CaseCause; closeNotes: string }) => void;
 }
@@ -47,7 +49,7 @@ const KIND_TITLE: Record<ResolutionDialogProps["kind"], string> = {
  * alongside `state: closed` / `state: solution_proposed` — mirrors the webapp's ResolutionDialog
  * (ISSU-026). The backend refuses a close from WSO2 staff without all three, so all three are
  * required here, and the notes must not be blank. */
-export function ResolutionDialog({ kind, isSubmitting, onClose, onSubmit }: ResolutionDialogProps) {
+export function ResolutionDialog({ kind, isSubmitting, error, onClose, onSubmit }: ResolutionDialogProps) {
   const [resolutionCode, setResolutionCode] = useState<CaseResolutionCode | "">("");
   const [cause, setCause] = useState<CaseCause | "">("");
   const [closeNotes, setCloseNotes] = useState("");
@@ -113,6 +115,12 @@ export function ResolutionDialog({ kind, isSubmitting, onClose, onSubmit }: Reso
         error={closeNotesInvalid}
         helperText={closeNotesInvalid ? "Close notes are required." : undefined}
       />
+
+      {error && (
+        <Typography variant="caption" color="error.main">
+          {error}
+        </Typography>
+      )}
 
       <Stack direction="row" justifyContent="end" gap={1}>
         <Button variant="outlined" onClick={onClose} disabled={isSubmitting}>

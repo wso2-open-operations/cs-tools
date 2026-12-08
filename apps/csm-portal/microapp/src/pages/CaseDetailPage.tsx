@@ -511,7 +511,11 @@ function CaseDetailContent({ id }: { id: string }) {
         <ResolutionDialog
           kind={resolutionTarget}
           isSubmitting={isMutating}
-          onClose={() => setResolutionTarget(null)}
+          error={mutationError}
+          onClose={() => {
+            setResolutionTarget(null);
+            setMutationError(null);
+          }}
           onSubmit={handleResolutionSubmit}
         />
       )}
