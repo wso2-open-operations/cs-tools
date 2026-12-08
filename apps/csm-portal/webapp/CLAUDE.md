@@ -1030,6 +1030,17 @@ which `buildHref` does through `hasFiltersBeyond`; do not add them to `PROJECT_L
 A `licenseDownloaded` / `usagePublished` bucket opens `{licenseDownloaded|usagePublished: key === "true"}`, merged
 with the widget's own window and source, which the bucket's count used.
 
+**A `project` list that is filtered by published usage has a "Usage" column** (`ProjectWidgetList`): a bar-chart
+button per row that opens that project's Usage Metrics page (`/usage-metrics?projectId=&projectName=`,
+`buildUsageMetricsHref`). It shows only for a role that may open that page (`canViewUsageMetrics`) and only when the
+widget's filters list projects *with* usage (`projectFiltersAskForUsage`: `usagePublished` true, or a usage window or
+source on its own; `usagePublished: false` has no metrics to open). The renderer learns the filters from the optional
+`filters` prop of `WidgetListRendererProps`, which the tile, the drill-down panel and the preview page pass; a caller
+that omits it gets the default columns. `UsageMetricsPage` reads the link once and again when it changes
+(`readUsageMetricsProject`; a non-UUID id is ignored, as it goes into a search request) and keeps a hidden menu item
+for the selected project until the project list loads. That page loads a project's data through its deployments and
+deployed products, so a project whose nodes match no deployment shows nothing there.
+
 **PLG widgets (`plg_organization`, `plg_registration`).** Count, list, pie and bar, and a registration
 line. A list row shows the company id and a masked email (`CompanyName`, `MaskedEmail`), as the PLG
 pages do; the organisation page reveals them. Both searches take the same `filters` (`OrganizationSearchFilters`), so `plgSearchFilters` cleans

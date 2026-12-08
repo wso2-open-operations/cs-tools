@@ -204,6 +204,7 @@ export default function WidgetInlineDrilldownPanel({
               items={data?.items ?? []}
               isLoading={false}
               resourceType={resourceType}
+              filters={mergedFilters}
               onColumnCustomizerChange={setInlineColumnCustomizer}
             />
           )}
