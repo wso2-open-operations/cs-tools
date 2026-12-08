@@ -173,6 +173,24 @@ function emptyRequestsMessage(states: AnnouncementRequestState[]): string {
   return "No requests in the selected states.";
 }
 
+/**
+ * An approver/publisher cell. The email is display-only and null on a row
+ * written before it was stored; the `*By` id is an opaque IdP id with nothing
+ * here to resolve it, so a step that was taken without a readable identity
+ * reads "Unknown" (id on hover), distinct from "—" for a step not taken yet.
+ */
+function renderActor(email?: string | null, id?: string | null): ReactNode {
+  if (email) return email;
+  if (id) {
+    return (
+      <Typography component="span" variant="body2" color="text.secondary" title={id}>
+        Unknown
+      </Typography>
+    );
+  }
+  return "—";
+}
+
 function formatDate(value?: string | null): string {
   return (
     formatBackendTimestampForDisplay(value, {
@@ -710,8 +728,8 @@ export default function CsmAnnouncementsPage(): JSX.Element {
                           />
                         </TableCell>
                         <TableCell>{r.createdByEmail || r.createdBy || "—"}</TableCell>
-                        <TableCell>{r.approvedByEmail || r.approvedBy || "—"}</TableCell>
-                        <TableCell>{r.publishedByEmail || r.publishedBy || "—"}</TableCell>
+                        <TableCell>{renderActor(r.approvedByEmail, r.approvedBy)}</TableCell>
+                        <TableCell>{renderActor(r.publishedByEmail, r.publishedBy)}</TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>{formatDate(r.createdAt)}</TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>{formatDate(r.updatedAt)}</TableCell>
                       </TableRow>
