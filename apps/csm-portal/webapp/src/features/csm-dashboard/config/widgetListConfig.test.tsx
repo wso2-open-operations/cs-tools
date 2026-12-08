@@ -16,7 +16,7 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 const postMock = vi.fn();
@@ -32,8 +32,11 @@ vi.mock("@config/apiConfig", () => ({
 }));
 // CaseWidgetList's own "Customise columns" wiring needs both of these --
 // neither provider is set up by `renderRenderer` below.
+// `mockUserRoles` lets a test sign in with a role (the project list's Usage
+// column needs one that may open Usage Metrics); every other test has none.
+let mockUserRoles: string[] | undefined;
 vi.mock("@context/current-user/CurrentUserContext", () => ({
-  useCurrentUser: () => ({ user: { id: "user-1" }, isLoading: false, isError: false }),
+  useCurrentUser: () => ({ user: { id: "user-1", roles: mockUserRoles }, isLoading: false, isError: false }),
 }));
 vi.mock("@hooks/useIdTokenClaims", () => ({
   useIdTokenClaims: () => ({ email: "agent@example.test" }),
@@ -48,7 +51,11 @@ import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 
 function LocationProbe() {
   const location = useLocation();
-  return <div data-testid="location-probe">{location.pathname}</div>;
+  return (
+    <div data-testid="location-probe" data-search={location.search}>
+      {location.pathname}
+    </div>
+  );
 }
 
 /** Renders one renderer at `/dashboard`, with a matching destination route so
@@ -177,6 +184,49 @@ describe("widgetListConfig — quick-preview icon per resourceType", () => {
     fireEvent.click(screen.getByRole("button", { name: /quick preview support platform/i }));
     expect(screen.getAllByText("Support Platform").length).toBeGreaterThan(0);
     expect(screen.queryByTestId("location-probe")).not.toBeInTheDocument();
+  });
+
+  describe("project: Usage column", () => {
+    const Renderer = WIDGET_LIST_RENDERERS.project;
+    const items = [{ id: "6a0e1b52-0000-4000-8000-000000000001", name: "Support Platform", key: "SPT", closureState: "open" }];
+    const renderProjects = (filters: Record<string, unknown> | undefined) =>
+      renderRenderer(<Renderer resourceType="project" items={items} isLoading={false} filters={filters} />, "/usage-metrics");
+    const usageButton = () => screen.queryByRole("button", { name: /open usage metrics for support platform/i });
+
+    afterEach(() => {
+      mockUserRoles = undefined;
+    });
+
+    it("opens that project's Usage Metrics page from a list of projects that published usage", () => {
+      mockUserRoles = ["usage_metrics_viewer"];
+      renderProjects({ usagePublished: true, usagePublishedFrom: "2026-11-09", usagePublishedTo: "2026-12-08" });
+
+      expect(screen.getByText("Usage")).toBeInTheDocument();
+      fireEvent.click(usageButton()!);
+
+      const probe = screen.getByTestId("location-probe");
+      expect(probe).toHaveTextContent("/usage-metrics");
+      const params = new URLSearchParams(probe.getAttribute("data-search") ?? "");
+      expect(params.get("projectId")).toBe("6a0e1b52-0000-4000-8000-000000000001");
+      expect(params.get("projectName")).toBe("SPT – Support Platform");
+    });
+
+    it("has no Usage column without a usage filter, or for projects with no usage", () => {
+      mockUserRoles = ["usage_metrics_viewer"];
+      for (const filters of [undefined, {}, { licenseDownloaded: true }, { usagePublished: false, usagePublishedFrom: "2026-11-09" }]) {
+        const { unmount } = renderProjects(filters);
+        expect(usageButton()).not.toBeInTheDocument();
+        expect(screen.queryByText("Usage")).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it("has no Usage column for a role that may not open Usage Metrics", () => {
+      mockUserRoles = ["viewer"];
+      renderProjects({ usagePublished: true });
+      expect(usageButton()).not.toBeInTheDocument();
+      expect(screen.queryByText("Usage")).not.toBeInTheDocument();
+    });
   });
 
   it("user: renders the preview icon and opens the drawer without navigating", () => {

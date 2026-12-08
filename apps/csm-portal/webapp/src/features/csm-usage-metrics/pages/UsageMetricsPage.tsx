@@ -45,7 +45,9 @@ import {
 } from "@wso2/oxygen-ui";
 import type { SelectChangeEvent } from "@mui/material";
 import { LockIcon, SearchIcon, CalendarIcon } from "@wso2/oxygen-ui-icons-react";
+import { useSearchParams } from "react-router";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
+import { readUsageMetricsProject } from "@features/csm-usage-metrics/utils/usageMetricsLink";
 import { usePostApi, useParallelPostApi } from "@features/csm-usage-metrics/api/useUsageMetricsApi";
 import { type StatSummary, fmtNumber, computeStats, extractVersion } from "@features/csm-usage-metrics/utils/formatters";
 import { ProductBreakdownRow, type ProductBreakdownRowProps } from "@features/csm-usage-metrics/components/ProductBreakdownRow";
@@ -106,8 +108,22 @@ const MIN_ALLOWED_DATE = daysAgoStr(MAX_RANGE_DAYS);
 export default function UsageMetricsPage(): JSX.Element {
   const { canViewUsageMetrics } = usePortalAccess();
 
-  const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [selectedProjectLabel, setSelectedProjectLabel] = useState("");
+  // A link from a dashboard's project list (?projectId=&projectName=) opens this
+  // page with that project already selected; a malformed id is ignored.
+  const [searchParams] = useSearchParams();
+  const linkedProject = useMemo(() => readUsageMetricsProject(searchParams), [searchParams]);
+  const [selectedProjectId, setSelectedProjectId] = useState(linkedProject?.id ?? "");
+  const [selectedProjectLabel, setSelectedProjectLabel] = useState(linkedProject?.label ?? "");
+
+  // The page stays mounted when another project's link is followed from it, so
+  // a changed link selects that project too.
+  const linkedProjectId = linkedProject?.id;
+  const linkedProjectLabel = linkedProject?.label;
+  useEffect(() => {
+    if (!linkedProjectId) return;
+    setSelectedProjectId(linkedProjectId);
+    setSelectedProjectLabel(linkedProjectLabel ?? linkedProjectId);
+  }, [linkedProjectId, linkedProjectLabel]);
   const [projectSearch, setProjectSearch] = useState("");
   const [projectList, setProjectList] = useState<ProjectListItem[]>([]);
   const [projectsHasMore, setProjectsHasMore] = useState(false);
@@ -502,6 +518,14 @@ export default function UsageMetricsPage(): JSX.Element {
                 <Typography fontSize={13} color="text.secondary">
                   {projectSearch.length >= 2 ? "Searching..." : "Loading..."}
                 </Typography>
+              </MenuItem>
+            )}
+
+            {/* A project chosen by a link is not in the loaded list yet; without an item
+                for its value the select would warn and show it as out of range. */}
+            {selectedProjectId && !projectList.some((p) => p.id === selectedProjectId) && (
+              <MenuItem value={selectedProjectId} sx={{ display: "none" }}>
+                {selectedProjectLabel || selectedProjectId}
               </MenuItem>
             )}
 

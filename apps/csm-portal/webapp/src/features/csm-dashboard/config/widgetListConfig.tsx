@@ -17,7 +17,7 @@
 /* eslint-disable react-refresh/only-export-components -- this is a config module of per-resourceType render helpers (like widgetResourceConfig.ts), not a component module; none of the individual XxxWidgetList functions are exported (fast-refresh DX only) */
 
 import { Box, Chip, IconButton, Tooltip, Typography } from "@wso2/oxygen-ui";
-import { Eye } from "@wso2/oxygen-ui-icons-react";
+import { BarChart3, Eye } from "@wso2/oxygen-ui-icons-react";
 import { useEffect, useMemo, useState, type JSX, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import type {
@@ -33,6 +33,9 @@ import type {
 } from "@api/backend/types";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
+import { buildUsageMetricsHref } from "@features/csm-usage-metrics/utils/usageMetricsLink";
+import { projectFiltersAskForUsage } from "@features/csm-dashboard/utils/projectUsageFilters";
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { useNavTransition } from "@hooks/useNavTransition";
 import {
@@ -204,6 +207,11 @@ export interface WidgetListRendererProps {
    * button in-place, exactly as before this prop existed.
    */
   onColumnCustomizerChange?: (node: ReactNode | null) => void;
+  /** The widget's own filters, for a renderer whose columns depend on what the
+   * widget asked for. Only `ProjectWidgetList` reads it (the Usage column);
+   * every other renderer ignores it, and a caller that does not pass it just
+   * gets the default columns. */
+  filters?: Record<string, unknown>;
 }
 
 /**
@@ -671,11 +679,15 @@ function AccountWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.E
   );
 }
 
-function ProjectWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
+function ProjectWidgetList({ items, isLoading, filters }: WidgetListRendererProps): JSX.Element {
   const projects = items as unknown as Project[];
   const dashboardReturnState = useDashboardReturnState();
   const navigate = useNavTransition();
   const [previewProject, setPreviewProject] = useState<Project | null>(null);
+  // A list of projects that published usage gets a column that opens each one's
+  // Usage Metrics page, for the roles that may see that page.
+  const { canViewUsageMetrics } = usePortalAccess();
+  const showUsage = canViewUsageMetrics && projectFiltersAskForUsage(filters);
   return (
     <>
       <DashboardMiniTable
@@ -686,6 +698,7 @@ function ProjectWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.E
           { label: "Name", width: "minmax(140px, 2fr)" },
           { label: "Project key", width: "minmax(90px, 1fr)" },
           { label: "State", width: "minmax(100px, 1fr)" },
+          ...(showUsage ? [{ label: "Usage", width: "auto" }] : []),
         ]}
         rows={projects.map((p) => ({
           key: p.id,
@@ -699,6 +712,22 @@ function ProjectWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.E
               {p.key}
             </Typography>,
             <ClosureStateChip key="state" closureState={p.closureState} emptyFallback="—" />,
+            ...(showUsage
+              ? [
+                  <Tooltip key="usage" title={`Open usage metrics for ${p.name}`}>
+                    <IconButton
+                      size="small"
+                      aria-label={`Open usage metrics for ${p.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(buildUsageMetricsHref(p), { state: dashboardReturnState });
+                      }}
+                    >
+                      <BarChart3 size={16} />
+                    </IconButton>
+                  </Tooltip>,
+                ]
+              : []),
           ],
         }))}
       />
