@@ -26,7 +26,10 @@ import (
 const (
 	defaultClaudeModel      = "claude-sonnet-5-5"
 	defaultEmailDomainModel = "claude-haiku-5-5"
-	defaultClaudeTimeout    = 45 * time.Second
+	// defaultSmartIncidentModel is the most capable model: a smart incident's
+	// grouping and root cause ranking are what an engineer acts on.
+	defaultSmartIncidentModel = "claude-opus-5-5"
+	defaultClaudeTimeout      = 45 * time.Second
 )
 
 // config is the model call's configuration, shared by every feature.
@@ -44,7 +47,8 @@ const (
 // still set: the catalogue is the one built into the binary (see package
 // catalogue) and they are no longer read, so the start warns rather than fails.
 //
-// EmailDomainModel is the model asked about email domains.
+// EmailDomainModel is the model asked about email domains, SmartIncidentModel
+// the one that groups a window of SRE alerts.
 type config struct {
 	APIKey               string
 	Model                string
@@ -52,6 +56,7 @@ type config struct {
 	BaseURL              string
 	IgnoredCatalogueVars []string
 	EmailDomainModel     string
+	SmartIncidentModel   string
 }
 
 // GatewayHost is the host model calls go to, for the startup log line:
@@ -74,8 +79,9 @@ func (c config) Enabled() bool { return c.APIKey != "" }
 // loadConfig reads ANTHROPIC_API_KEY, CLAUDE_MODEL (default
 // defaultClaudeModel), CLAUDE_TIMEOUT (a Go duration, default
 // defaultClaudeTimeout, must be > 0), CLAUDE_BASE_URL (an absolute http or
-// https URL; required when ANTHROPIC_API_KEY is set) and EMAIL_DOMAIN_MODEL
-// (default defaultEmailDomainModel), and notes CATALOGUE_DIR and
+// https URL; required when ANTHROPIC_API_KEY is set), EMAIL_DOMAIN_MODEL
+// (default defaultEmailDomainModel) and SMART_INCIDENT_MODEL (default
+// defaultSmartIncidentModel), and notes CATALOGUE_DIR and
 // CATALOGUE_FILE when set, which are no longer read.
 // Values are trimmed, so a key pasted with a trailing newline still works.
 // Pure, so tests pass their own getenv.
@@ -115,6 +121,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		BaseURL:              baseURL,
 		IgnoredCatalogueVars: ignored,
 		EmailDomainModel:     orDefault(getenv("EMAIL_DOMAIN_MODEL"), defaultEmailDomainModel),
+		SmartIncidentModel:   orDefault(getenv("SMART_INCIDENT_MODEL"), defaultSmartIncidentModel),
 	}, nil
 }
 

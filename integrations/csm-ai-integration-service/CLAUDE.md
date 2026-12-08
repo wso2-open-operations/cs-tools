@@ -1,7 +1,8 @@
 # CSM AI Integration Service
 
 Go HTTP server (`net/http`, Go 1.26+) that holds **every call the CSM platform makes to Claude**. Today
-that is dashboard generation for the CSM portal and email domain classification for csm-scheduled-tasks;
+that is dashboard generation for the CSM portal, email domain classification for csm-scheduled-tasks and
+smart incident analysis for entity-service;
 other AI features join under `/ai/`. It is the only component with a Claude client, the Anthropic SDK and the model credentials: the CSM portal backend
 (`apps/csm-portal/backend`) must hold none of them.
 
@@ -25,6 +26,7 @@ the registry itself, so it is configured in one place.
 | `GET /health` | liveness, always 200 |
 | `POST /ai/dashboards/generate` | the JSON dashboard generator (`internal/dashboards`, `internal/handler`) |
 | `POST /ai/email-domains/classify` | the email domain classifier (`internal/emaildomains`, `internal/handler`) |
+| `POST /ai/smart-incidents/analyse` | the smart incident analysis (`internal/smartincidents`, `internal/handler`) |
 
 ### `POST /ai/dashboards/generate`
 
@@ -91,6 +93,39 @@ of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
   classification unset and tries again on its next run.
 - **The prompt** holds the domain and nothing else; the system prompt says it is not on the small lists. Logs never hold the domain: the classification, `source` and token usage only.
 
+### `POST /ai/smart-incidents/analyse`
+
+Called by entity-service's smart incident flow (`ALERT_SMART_INCIDENT_MODE`) with one window of SRE alerts of one
+service and environment. It is RIA's smart incident creator's analysis (its `PromptBuilder` and its Claude client's
+`_validateAndSanitize`), ported rule by rule, not copied: the confidence bands (90-100 the failing component, 50-80
+one or two hops away, 20-49 a distant symptom, 0-19 unrelated), a separate root cause per cascade layer, the alerts
+inside `<alert_data>` tags marked untrusted, plain text only. Two things differ from RIA: the model **groups** the
+alerts by root cause (one smart incident per group) instead of describing the window as one incident, and it sees
+**only the cleaned fields**.
+
+- **Body** `{service, environment, windowStart, windowEnd, alerts}`: 2 to 50 alerts, one per alert type
+  (fingerprint), ids unique, at least one `firing`. Each alert is `{id, number, source, metricName, severity,
+  category, state, firstReceivedOn, lastReceivedOn, fireCount}` and nothing else (unknown fields are a 400). Raw
+  bodies, the source's alert identifier, delivery ids, URLs, architecture documents, change records, past
+  incidents and runbooks are never sent, by decision: alert data must not reach the AI beyond these fields. Even so,
+  every field is cleaned again before the call (`cleanInput`): control characters and the boundary tags removed,
+  links, email addresses, cloud resource names (ARNs) and IP addresses replaced.
+- **Answer** `{groups: [{title, summary, reasoning, alertIds, rootCauses: [{rank, description, confidenceScore,
+  evidence}], leftover}], usage}`. The model answers in a JSON schema (structured output), then `readReply` checks
+  it: ids must come from the request and each alert is in at most one group (the first that names it); evidence is
+  limited to the group's own alerts; confidence is clamped to 0-100; text loses control characters, markup, links
+  and the boundary tags and is capped (title 160 characters); at most 50 groups and 20 root causes each. **Root
+  causes are ranked in code**, not by the model: confidence, then evidence count, then the earliest evidence alert
+  (rank 1 is the most likely). Firing alerts the model placed nowhere go in one group with `leftover: true` and no
+  root causes, so no alert is lost. A reply in which no group names a known alert is `unusable`; the caller then
+  falls back to one group for the window.
+- **Errors** as for dashboards: 400 `invalid_request`, 503 `not_configured`, then the model's. entity-service
+  retries a failed window and falls back after its last attempt; this service makes one call (with the SDK's one
+  retry) per request.
+- **Model** `SMART_INCIDENT_MODEL`, default `claude-opus-5-5` (accuracy matters most here), up to 8192 output
+  tokens, the system prompt cached.
+- **Logs** hold counts only (alerts, groups, tokens, outcome, duration), never an alert field or the model's text.
+
 ## Model settings
 
 `ANTHROPIC_API_KEY` (a secret) and `CLAUDE_BASE_URL` go together: the key is the CSM AI gateway's, so
@@ -103,7 +138,7 @@ are set per environment in Configs & Secrets (the key as a secret).
 ## Auth model
 
 - **Inbound: no authentication in the application.** The Choreo endpoint is **Organization**-visible
-  (`.choreo/component.yaml`), and the callers are the CSM portal backend and csm-scheduled-tasks, both
+  (`.choreo/component.yaml`), and the callers are the CSM portal backend, csm-scheduled-tasks and entity-service, all
   through the platform's shared OAuth2 client-credentials app (the same pattern as
   `csm-notification-service`). The backend has already authenticated and authorised the end user. Do
   not make the endpoint Public, and do not add end-user token validation here without confirming that
@@ -116,13 +151,14 @@ are set per environment in Configs & Secrets (the key as a secret).
 ## Token usage log
 
 Every model call writes one line, `dashboard generate: token usage` (`logUsage` in
-`internal/dashboards/generate.go`) or `email domain classify: token usage` (`internal/emaildomains`), whatever
+`internal/dashboards/generate.go`), `email domain classify: token usage` (`internal/emaildomains`) or
+`smart incident analyse: token usage` (`internal/smartincidents`, which adds `alerts` and `groups`), whatever
 its outcome, since every reply spends tokens:
 
 | Field | |
 |---|---|
 | `userID`, `correlationID` | added by the log handler from the request (the same keys as the CSM portal backend's lines) |
-| `model` | `CLAUDE_MODEL`, or `EMAIL_DOMAIN_MODEL` for a domain |
+| `model` | `CLAUDE_MODEL`, or `EMAIL_DOMAIN_MODEL` for a domain, or `SMART_INCIDENT_MODEL` for a smart incident |
 | `outcome` | `ok`, `declined`, `refused`, `truncated`, `unusable`, `usage_limit` (no reply: the gateway's 429, with 0 tokens), or `failed` (no reply: any other gateway error, a connection failure or a timeout, with 0 tokens) |
 | `stopReason` | the model's, empty when `failed` |
 | `inputTokens` | input neither read from nor written to the prompt cache: mostly the user message once the system prompt is cached (see "Prompt caching") |

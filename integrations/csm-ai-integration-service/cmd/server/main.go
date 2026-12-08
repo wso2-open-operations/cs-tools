@@ -37,6 +37,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/emaildomains"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/handler"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/smartincidents"
 )
 
 // main reads the configuration, loads the catalogue, serves the routes and,
@@ -76,7 +77,10 @@ func main() {
 	slog.Info("email domain classify", "model", cfg.EmailDomainModel, "disposableDomains", domainLists.Size())
 	classifier := emaildomains.NewClassifier(domainLists, net.DefaultResolver, mxTimeout, modelClient, cfg.EmailDomainModel, cfg.Timeout)
 
-	mux := newMux(dashboardHandler, handler.NewEmailDomainHandler(classifier))
+	slog.Info("smart incident analyse", "model", cfg.SmartIncidentModel)
+	analyzer := smartincidents.NewAnalyzer(modelClient, cfg.SmartIncidentModel, cfg.Timeout)
+
+	mux := newMux(dashboardHandler, handler.NewEmailDomainHandler(classifier), handler.NewSmartIncidentHandler(analyzer))
 
 	addr := ":" + envOrDefault("PORT", "8080")
 
