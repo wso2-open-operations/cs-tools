@@ -109,13 +109,16 @@ alerts by root cause (one smart incident per group) instead of describing the wi
   bodies, the source's alert identifier, delivery ids, URLs, architecture documents, change records, past
   incidents and runbooks are never sent, by decision: alert data must not reach the AI beyond these fields. Even so,
   every field is cleaned again before the call (`cleanInput`): control characters and the boundary tags removed,
-  links, email addresses, cloud resource names (ARNs) and IP addresses replaced.
+  links, email addresses, cloud resource names (ARNs) and IP addresses (IPv4, and IPv6 in any form, compressed
+  `fd00::1` included) replaced. The alerts' own ids are not sent: the model sees `alert-1` to `alert-N` in the
+  request's order (`promptID`), because cleaning could leave two ids the same (two addresses both read `[ip]`).
 - **Answer** `{groups: [{title, summary, reasoning, alertIds, rootCauses: [{rank, description, confidenceScore,
   evidence}], leftover}], usage}`. The model answers in a JSON schema (structured output), then `readReply` checks
-  it: ids must come from the request and each alert is in at most one group (the first that names it); evidence is
+  it: ids must be ones the model was given, mapped back to the request's ids, and each alert is in at most one group (the first that names it); evidence is
   limited to the group's own alerts; confidence is clamped to 0-100; text loses control characters, markup, links
   and the boundary tags and is capped (title 160 characters); at most 50 groups and 20 root causes each. **Root
   causes are ranked in code**, not by the model: confidence, then evidence count, then the earliest evidence alert
+  (an alert with no first-received time is left out of that; a cause with none ranks after one with a time)
   (rank 1 is the most likely). Firing alerts the model placed nowhere go in one group with `leftover: true` and no
   root causes, so no alert is lost. A reply in which no group names a known alert is `unusable`; the caller then
   falls back to one group for the window.

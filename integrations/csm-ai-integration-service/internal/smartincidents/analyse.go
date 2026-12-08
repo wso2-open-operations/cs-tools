@@ -34,9 +34,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -322,13 +324,22 @@ type promptAlert struct {
 	FireCount       int    `json:"fire_count"`
 }
 
-// userMessage is the window: service, environment and the alerts, each field
-// redacted and cleaned, the alerts inside one <alert_data> block.
+// promptID is the id the model sees for the request's i-th alert. The
+// request's own ids are never sent: cleaning could leave two of them the same
+// (two addresses both read "[ip]"), and they are the caller's, not the model's.
+// readReply maps these back to the request's ids.
+func promptID(i int) string {
+	return "alert-" + strconv.Itoa(i+1)
+}
+
+// userMessage is the window: service, environment and the alerts, each under
+// its promptID and with each field redacted and cleaned, inside one
+// <alert_data> block.
 func userMessage(req Request) (string, error) {
 	alerts := make([]promptAlert, len(req.Alerts))
 	for i, a := range req.Alerts {
 		alerts[i] = promptAlert{
-			AlertID:         cleanInput(a.ID, maxIDRunes),
+			AlertID:         promptID(i),
 			Number:          cleanInput(a.Number, 32),
 			Source:          cleanInput(a.Source, 64),
 			MetricName:      cleanInput(a.MetricName, maxFieldRunes),
@@ -365,8 +376,8 @@ type rawReply struct {
 	} `json:"groups"`
 }
 
-// readReply turns the model's reply into validated groups: ids from the
-// request only, each alert in at most one group (the first that names it),
+// readReply turns the model's reply into validated groups: ids the model was
+// given only (promptID), mapped back to the request's own ids, each alert in at most one group (the first that names it),
 // evidence from the group's own alerts, confidence clamped to 0-100, text
 // cleaned and capped, root causes ranked, and the firing alerts placed
 // nowhere put in one leftover group. A reply with no usable group is
@@ -389,8 +400,10 @@ func readReply(msg *anthropic.Message, req Request) ([]Group, string, error) {
 		return nil, "unusable", fmt.Errorf("%w: not the reply's JSON", ErrUnusable)
 	}
 
+	byPromptID := make(map[string]Alert, len(req.Alerts))
 	byID := make(map[string]Alert, len(req.Alerts))
-	for _, a := range req.Alerts {
+	for i, a := range req.Alerts {
+		byPromptID[promptID(i)] = a
 		byID[a.ID] = a
 	}
 	placed := make(map[string]bool, len(req.Alerts))
@@ -401,14 +414,14 @@ func readReply(msg *anthropic.Message, req Request) ([]Group, string, error) {
 		}
 		var ids []string
 		inGroup := map[string]bool{}
-		for _, id := range rg.AlertIDs {
-			id = strings.TrimSpace(id)
-			if _, ok := byID[id]; !ok || placed[id] {
+		for _, pid := range rg.AlertIDs {
+			a, ok := byPromptID[strings.TrimSpace(pid)]
+			if !ok || placed[a.ID] {
 				continue
 			}
-			placed[id] = true
-			inGroup[id] = true
-			ids = append(ids, id)
+			placed[a.ID] = true
+			inGroup[a.ID] = true
+			ids = append(ids, a.ID)
 		}
 		if len(ids) == 0 {
 			continue
@@ -424,11 +437,11 @@ func readReply(msg *anthropic.Message, req Request) ([]Group, string, error) {
 			}
 			evidence := []string{}
 			seen := map[string]bool{}
-			for _, id := range rc.Evidence {
-				id = strings.TrimSpace(id)
-				if inGroup[id] && !seen[id] {
-					seen[id] = true
-					evidence = append(evidence, id)
+			for _, pid := range rc.Evidence {
+				a, ok := byPromptID[strings.TrimSpace(pid)]
+				if ok && inGroup[a.ID] && !seen[a.ID] {
+					seen[a.ID] = true
+					evidence = append(evidence, a.ID)
 				}
 			}
 			causes = append(causes, RootCause{Description: desc, ConfidenceScore: clampScore(rc.ConfidenceScore), Evidence: evidence})
@@ -465,13 +478,18 @@ func readReply(msg *anthropic.Message, req Request) ([]Group, string, error) {
 }
 
 // rankRootCauses orders causes and numbers them from 1: higher confidence
-// first, then more evidence, then the earliest evidence alert, then the
-// model's own order.
+// first, then more evidence, then the earliest evidence alert (an alert with
+// no first-received time is left out of that; a cause with none ranks after
+// one with a time), then the model's own order.
 func rankRootCauses(causes []RootCause, alerts map[string]Alert) {
 	earliest := func(c RootCause) time.Time {
 		var first time.Time
 		for _, id := range c.Evidence {
-			if a, ok := alerts[id]; ok && (first.IsZero() || a.FirstReceivedOn.Before(first)) {
+			a, ok := alerts[id]
+			if !ok || a.FirstReceivedOn.IsZero() {
+				continue
+			}
+			if first.IsZero() || a.FirstReceivedOn.Before(first) {
 				first = a.FirstReceivedOn
 			}
 		}
@@ -519,7 +537,10 @@ var (
 	arns         = regexp.MustCompile(`\barn:[a-z0-9-]+:[^\s"]*`)
 	ipv4         = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	ipv6         = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b`)
-	spaces       = regexp.MustCompile(`[ \t]+`)
+	// A run that may hold an IPv6 address in any form (compressed "fd00::1",
+	// "::1", IPv4-mapped, with a zone): checked by net.ParseIP, not the regex.
+	ipv6Runs = regexp.MustCompile(`[0-9A-Za-z_.%]*:[0-9A-Za-z_.%:]*:[0-9A-Za-z_.%:]*`)
+	spaces   = regexp.MustCompile(`[ \t]+`)
 )
 
 // cleanInput is a defensive pass over a cleaned field before it reaches the
@@ -531,9 +552,36 @@ func cleanInput(s string, max int) string {
 	s = urls.ReplaceAllString(s, "[link]")
 	s = emails.ReplaceAllString(s, "[email]")
 	s = arns.ReplaceAllString(s, "[resource]")
+	s = redactIPv6(s)
 	s = ipv6.ReplaceAllString(s, "[ip]")
 	s = ipv4.ReplaceAllString(s, "[ip]")
 	return capRunes(strings.TrimSpace(spaces.ReplaceAllString(s, " ")), max)
+}
+
+// redactIPv6 replaces every IPv6 address, compressed or not. A run of address
+// characters is an address when net.ParseIP reads it, or when the part after
+// one of its colons is ("addr:fd00::1"); a trailing full stop is kept as text.
+// The ipv6 pattern still runs after it, for the expanded hex runs it catches.
+func redactIPv6(s string) string {
+	return ipv6Runs.ReplaceAllStringFunc(s, func(run string) string {
+		core := strings.TrimRight(run, ".")
+		tail := run[len(core):]
+		for start := 0; ; {
+			if isIPv6(core[start:]) {
+				return core[:start] + "[ip]" + tail
+			}
+			i := strings.IndexByte(core[start:], ':')
+			if i < 0 {
+				return run
+			}
+			start += i + 1
+		}
+	})
+}
+
+func isIPv6(s string) bool {
+	addr, _, _ := strings.Cut(s, "%")
+	return strings.Contains(addr, ":") && net.ParseIP(addr) != nil
 }
 
 // cleanOutput is RIA's sanitizeText for the model's text: control characters,

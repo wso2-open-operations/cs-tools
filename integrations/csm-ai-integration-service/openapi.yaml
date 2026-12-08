@@ -254,7 +254,7 @@ components:
         rank:
           type: integer
           minimum: 1
-          description: 1 is the most likely; by confidence, then evidence count, then the earliest evidence alert.
+          description: 1 is the most likely; by confidence, then evidence count, then the earliest evidence alert (alerts with no first-received time left out).
         description:
           type: string
         confidenceScore:

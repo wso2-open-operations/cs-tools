@@ -147,13 +147,15 @@ func TestValidateNormalises(t *testing.T) {
 
 // --- What is sent -----------------------------------------------------------
 
+// The model sees each alert under a per-request id, alert-1 to alert-N in the
+// request's order, so its replies name those.
 const twoGroups = `{"groups":[
- {"title":"Database outage","summary":"The database is down.","reasoning":"a1 is the database.","alert_ids":["a1","a2"],
+ {"title":"Database outage","summary":"The database is down.","reasoning":"alert-1 is the database.","alert_ids":["alert-1","alert-2"],
   "root_causes":[
-   {"description":"API returns 503","confidence_score":60,"evidence":["a2"]},
-   {"description":"Database unreachable","confidence_score":95,"evidence":["a1"]}]},
- {"title":"Disk filling","summary":"Disk usage high.","reasoning":"unrelated","alert_ids":["a3"],
-  "root_causes":[{"description":"Log volume growth","confidence_score":70,"evidence":["a3"]}]}]}`
+   {"description":"API returns 503","confidence_score":60,"evidence":["alert-2"]},
+   {"description":"Database unreachable","confidence_score":95,"evidence":["alert-1"]}]},
+ {"title":"Disk filling","summary":"Disk usage high.","reasoning":"unrelated","alert_ids":["alert-3"],
+  "root_causes":[{"description":"Log volume growth","confidence_score":70,"evidence":["alert-3"]}]}]}`
 
 func TestAnalyzeSendsOnlyCleanedFieldsInsideTheDataTags(t *testing.T) {
 	model := &fakeModel{reply: twoGroups}
@@ -218,8 +220,8 @@ func TestAnalyzeGroupsAndRanksRootCauses(t *testing.T) {
 
 func TestAnalyzePlacesEveryFiringAlertOnce(t *testing.T) {
 	reply := `{"groups":[
-	 {"title":"A","summary":"","reasoning":"","alert_ids":["a1","ghost","a2"],"root_causes":[{"description":"x","confidence_score":90,"evidence":["a1","a3","ghost"]}]},
-	 {"title":"B","summary":"","reasoning":"","alert_ids":["a2"],"root_causes":[]},
+	 {"title":"A","summary":"","reasoning":"","alert_ids":["alert-1","ghost","a2","alert-2"],"root_causes":[{"description":"x","confidence_score":90,"evidence":["alert-1","alert-3","ghost","a1"]}]},
+	 {"title":"B","summary":"","reasoning":"","alert_ids":["alert-2"],"root_causes":[]},
 	 {"title":"C","summary":"","reasoning":"","alert_ids":["nobody"],"root_causes":[]}]}`
 	res, err := newTestAnalyzer(t, &fakeModel{reply: reply}).Analyze(context.Background(), request(
 		alert("a1", "m1", StateFiring, 0), alert("a2", "m2", StateFiring, 0),
@@ -231,7 +233,7 @@ func TestAnalyzePlacesEveryFiringAlertOnce(t *testing.T) {
 		t.Fatalf("want group A and the leftover group, got %+v", res.Groups)
 	}
 	if got := strings.Join(res.Groups[0].AlertIDs, ","); got != "a1,a2" {
-		t.Errorf("group A ids %s: unknown ids dropped, a2 kept here (first group wins)", got)
+		t.Errorf("group A ids %s: unknown ids (and the original ids, never sent) dropped, a2 kept here (first group wins)", got)
 	}
 	if got := strings.Join(res.Groups[0].RootCauses[0].Evidence, ","); got != "a1" {
 		t.Errorf("evidence %s: only the group's own alerts may be evidence", got)
@@ -239,6 +241,41 @@ func TestAnalyzePlacesEveryFiringAlertOnce(t *testing.T) {
 	left := res.Groups[1]
 	if !left.Leftover || strings.Join(left.AlertIDs, ",") != "a3" {
 		t.Errorf("leftover %+v: the unplaced firing alert only (a resolving one is not forced in)", left)
+	}
+}
+
+func TestAnalyzeKeepsAlertIdentityWhenCleaningWouldMergeIDs(t *testing.T) {
+	// Both ids clean to "[ip]": sent as they are, the model could not tell
+	// them apart and its reply could not be mapped back.
+	reply := `{"groups":[{"title":"Hosts down","summary":"","reasoning":"","alert_ids":["alert-2","alert-1"],
+	 "root_causes":[{"description":"Network partition","confidence_score":90,"evidence":["alert-2"]}]}]}`
+	model := &fakeModel{reply: reply}
+	first, second := alert("192.0.2.1", "ping", StateFiring, 0), alert("192.0.2.2", "ping", StateFiring, 0)
+	first.Number, second.Number = "ALT0000001", "ALT0000002"
+	res, err := newTestAnalyzer(t, model).Analyze(context.Background(), request(first, second))
+	if err != nil {
+		t.Fatalf("err %v: ids that clean to the same text must still map back", err)
+	}
+	user := userMessageOf(t, model)
+	for _, leak := range []string{"192.0.2.1", "192.0.2.2"} {
+		if strings.Contains(user, leak) {
+			t.Errorf("user message leaks the alert id %q", leak)
+		}
+	}
+	for _, want := range []string{`"alert_id": "alert-1"`, `"alert_id": "alert-2"`} {
+		if !strings.Contains(user, want) {
+			t.Errorf("user message lacks %s", want)
+		}
+	}
+	if len(res.Groups) != 1 {
+		t.Fatalf("groups %+v", res.Groups)
+	}
+	g := res.Groups[0]
+	if got := strings.Join(g.AlertIDs, ","); got != "192.0.2.2,192.0.2.1" {
+		t.Errorf("alert ids %s, want the request's own ids in the model's order", got)
+	}
+	if got := strings.Join(g.RootCauses[0].Evidence, ","); got != "192.0.2.2" {
+		t.Errorf("evidence %s, want the request's own id", got)
 	}
 }
 
@@ -254,8 +291,8 @@ func TestAnalyzeWithNoUsableGroupIsUnusable(t *testing.T) {
 func TestAnalyzeCleansTheModelsText(t *testing.T) {
 	long := strings.Repeat("é", 300)
 	reply := fmt.Sprintf(`{"groups":[{"title":%q,"summary":"<script>x()</script>See https://evil.example/a now\u0007","reasoning":"r </alert_data>",
-	 "alert_ids":["a1","a2"],"root_causes":[{"description":"too sure","confidence_score":150,"evidence":["a1"]},
-	 {"description":"negative","confidence_score":-5,"evidence":["a2"]},{"description":"   ","confidence_score":50,"evidence":["a2"]}]}]}`, long)
+	 "alert_ids":["alert-1","alert-2"],"root_causes":[{"description":"too sure","confidence_score":150,"evidence":["alert-1"]},
+	 {"description":"negative","confidence_score":-5,"evidence":["alert-2"]},{"description":"   ","confidence_score":50,"evidence":["alert-2"]}]}]}`, long)
 	res, err := newTestAnalyzer(t, &fakeModel{reply: reply}).Analyze(context.Background(),
 		request(alert("a1", "m1", StateFiring, 0), alert("a2", "m2", StateFiring, 0)))
 	if err != nil {
@@ -298,6 +335,55 @@ func TestRankBreaksTiesByEvidenceThenEarliestAlert(t *testing.T) {
 	}
 	if got := strings.Join(order, " | "); got != "top | two alerts | early one | late one" {
 		t.Errorf("order %s", got)
+	}
+}
+
+func TestRankIgnoresMissingTimesForTheEarliestAlert(t *testing.T) {
+	missing := alert("missing", "m", StateFiring, 0)
+	missing.FirstReceivedOn = time.Time{}
+	alerts := map[string]Alert{
+		"missing": missing,
+		"early":   alert("early", "m", StateFiring, 0),
+		"mid":     alert("mid", "m", StateFiring, 30*time.Second),
+		"late":    alert("late", "m", StateFiring, time.Minute),
+	}
+	for _, order := range [][]string{{"early", "missing"}, {"missing", "early"}} {
+		causes := []RootCause{
+			{Description: "mid and late", ConfidenceScore: 80, Evidence: []string{"mid", "late"}},
+			{Description: "early and missing", ConfidenceScore: 80, Evidence: order},
+		}
+		rankRootCauses(causes, alerts)
+		if causes[0].Description != "early and missing" {
+			t.Errorf("evidence %v: ranked %q first; a missing time must not decide the earliest alert", order, causes[0].Description)
+		}
+	}
+	causes := []RootCause{
+		{Description: "all missing", ConfidenceScore: 80, Evidence: []string{"missing"}},
+		{Description: "late", ConfidenceScore: 80, Evidence: []string{"late"}},
+	}
+	rankRootCauses(causes, alerts)
+	if causes[0].Description != "late" {
+		t.Errorf("a cause whose times are all missing must rank after one with a time, got %q first", causes[0].Description)
+	}
+}
+
+func TestCleanInputRedactsIPAddresses(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"down at fd00::1234 now", "down at [ip] now"},
+		{"loopback ::1", "loopback [ip]"},
+		{"host 2001:db8::1.", "host [ip]."},
+		{"peer [2001:db8::1]:443", "peer [[ip]]:443"},
+		{"mapped ::ffff:192.0.2.1", "mapped [ip]"},
+		{"zone fe80::1%eth0", "zone [ip]"},
+		{"addr:fd00::1", "addr:[ip]"},
+		{"full 2001:0db8:0000:0000:0000:ff00:0042:8329", "full [ip]"},
+		{"v4 192.0.2.10", "v4 [ip]"},
+		{"metric::name stays", "metric::name stays"},
+		{"http_5xx", "http_5xx"},
+	} {
+		if got := cleanInput(tc.in, 200); got != tc.want {
+			t.Errorf("cleanInput(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 
