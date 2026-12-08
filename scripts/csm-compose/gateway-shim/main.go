@@ -22,7 +22,7 @@
 // browser's `Authorization: Bearer <token>` and hand the backend a
 // `x-jwt-assertion` header instead. This compose stack has no gateway in
 // the request path at all, so without this shim both BFFs
-// (apps/csm-portal/backend and apps/customer-portal/backend-v2) 401 every
+// (apps/csm-portal/backend and apps/customer-portal/backend) 401 every
 // request forever -- their auth middleware
 // (internal/middleware/auth.go) only ever reads `x-jwt-assertion`, and
 // neither webapp ever sends that header itself.

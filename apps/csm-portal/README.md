@@ -76,7 +76,7 @@ PostgreSQL-backed **entity service**, which is the platform's system of record.
             |                                                  |
    +--------v---------+                              +---------v----------+
    | csm-portal       |                              | customer-portal    |
-   | backend (Go BFF) |                              | backend-v2 (Go BFF)|
+   | backend (Go BFF) |                              | backend (Go BFF)   |
    +--------+---------+                              +---------+----------+
             |   REST + OAuth2 client credentials               |
             +--------------------+-----------------------------+
@@ -110,7 +110,7 @@ PostgreSQL-backed **entity service**, which is the platform's system of record.
 | CSM webapp | [`apps/csm-portal/webapp`](./webapp/README.md) | React + TypeScript | The engineer UI. Talks only to the CSM backend (and, optionally, the activity-stream service), never to the entity service. |
 | CSM backend (BFF) | [`apps/csm-portal/backend`](./backend/README.md) | Go | Validates the caller's token, enforces portal roles per route, and fronts the entity service plus the updates and directory (SCIM) services. Contract: [`backend/openapi.yaml`](./backend/openapi.yaml). |
 | CSM microapp | [`apps/csm-portal/microapp`](./microapp) | React + TypeScript | Mobile micro-app variant of the portal UI. |
-| Customer portal | [`apps/customer-portal`](../customer-portal/README.md) | Go BFF (`backend-v2`) + React | The customer-facing portal. `backend-v2` is the PostgreSQL-era backend; `apps/customer-portal/backend` is the older, deprecated stack. |
+| Customer portal | [`apps/customer-portal`](../customer-portal/README.md) | Go BFF (`backend`) + React | The customer-facing portal. |
 | Entity service | [`entity-service`](../../entity-service/README.md) | Go | System of record API over PostgreSQL. Publishes domain events (for example `case.created`, `comment.added`) to the event bus. Can also be configured with an external ticketing/case system adapter (`DATA_SOURCE`); the default and the one used here is `postgres`. |
 | Integration service | [`integrations/csm-integration-service`](../../integrations/csm-integration-service/README.md) | Go | Machine-to-machine REST API (accounts, projects, contacts, a subset of cases) for third-party callers. Inbound trust is delegated to the API gateway. |
 | AI integration service | [`integrations/csm-ai-integration-service`](../../integrations/csm-ai-integration-service/README.md) | Go | Every model call of the platform (today: dashboard generation for this portal's backend), with the catalogues the model reads. Organization-visible; the backend is its only caller. |
@@ -197,7 +197,7 @@ cs-tools/
 │   │   ├── webapp/          # React + TypeScript SPA
 │   │   ├── microapp/        # mobile micro-app UI
 │   │   └── README.md        # this file
-│   └── customer-portal/     # customer-facing portal (backend-v2 is the Go BFF)
+│   └── customer-portal/     # customer-facing portal (backend is the Go BFF)
 ├── entity-service/          # Go system-of-record API, migrations/, openapi.yaml
 ├── integrations/            # event consumers, M2M API, alert services, other integrations
 ├── operations/              # csm-scheduled-tasks, csm-webhooks
@@ -237,7 +237,7 @@ On startup the stack:
 | CSM webapp | http://localhost:3001 |
 | Customer portal webapp | http://localhost:3000 |
 | CSM backend (via gateway shim) | http://localhost:8082 |
-| Customer portal backend-v2 | http://localhost:8090 (REST), `:8092` (WebSocket) |
+| Customer portal backend | http://localhost:8090 (REST), `:8092` (WebSocket) |
 | entity-service | http://localhost:8081 |
 | csm-integration-service | http://localhost:8084 |
 | csm-ai-integration-service | http://localhost:8087 |
@@ -390,7 +390,7 @@ The Compose file sets working local values for all of this; it is the most compl
   its Dockerfile: that webapp's `pnpm-workspace.yaml` has no `packages:` key, which pnpm 9.15 rejects. The
   Dockerfile works around it by removing that file before building.
 - **Port collisions**: check a service's real default port in code, not only its `.env.example` (for example
-  `customer-portal-backend-v2`'s `WS_PORT` defaults to `8081`, the same as the entity service's health port, so
+  `customer-portal-backend`'s `WS_PORT` defaults to `8081`, the same as the entity service's health port, so
   Compose sets it to `8092`).
 - **401 from a backend you call directly**: send the token as `x-jwt-assertion`, not `Authorization`, or go
   through the gateway shim on `:8082` / `:8090`.

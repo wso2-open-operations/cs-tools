@@ -647,7 +647,7 @@ type Config struct {
 	// author.
 	//
 	// This is deliberately NOT where apps/csm-portal/backend or
-	// apps/customer-portal/backend-v2 belong, even though both are
+	// apps/customer-portal/backend belong, even though both are
 	// internal-to-WSO2 services: both forward a human's own request, so
 	// both need the human's identity to actually matter for scoping --
 	// see CSMPortalBackendClientID and CustomerPortalBackendClientID below, which is why
@@ -682,7 +682,7 @@ type Config struct {
 	// see Validate.
 	CSMPortalUserDomain string
 	// CustomerPortalBackendClientID is CUSTOMER_PORTAL_BACKEND_CLIENT_ID, the single
-	// client id of apps/customer-portal/backend-v2 (or any successor). It
+	// client id of apps/customer-portal/backend (or any successor). It
 	// is checked FIRST, before M2MClientIDs or CSMPortalBackendClientID, and
 	// always resolves purely from the forwarded x-user-id-token -- never
 	// unconditionally trusted, by construction, regardless of what else

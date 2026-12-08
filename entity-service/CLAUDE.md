@@ -26,7 +26,7 @@ Middleware chain wraps the mux: **CorrelationID → Recovery → Logger → User
 
 `CorrelationID` reads the `X-CSM-Correlation-ID` request header forwarded by the portal BFF, or generates a UUID v4 if absent. The ID is stored in the request context and echoed in the response header. All access log lines and panic logs include the correlation ID for end-to-end request tracing.
 
-`Logger`'s access log line also carries `callerId` — the same Asgardeo user UUID `apps/csm-portal/backend`/`apps/customer-portal/backend-v2` already log for the request that reached them (their `UserInfo.UserID`, the `userid` claim), decoded here from the `x-user-id-token` those BFFs forward — so one request can be traced across services by that one value, not just the correlation ID. Falls back to the client id from a pure machine-to-machine caller's own `x-jwt-assertion` token when there's no end user in the loop, or `-` when neither validated (no tokens presented, or a token that failed validation — its claims are never trusted or logged). This needs its own plumbing (`auth.IdentityHolder`, a mutable pointer `Logger` installs into the request context before `auth.Middleware` runs) rather than the simpler `auth.WithIdentity`/`IdentityFromContext` pair every handler/service already uses to read the caller's identity: `auth.Middleware` returns early with a 401 without ever calling `next.ServeHTTP` on an invalid token, so a value it only ever handed *forward* down the chain (the normal way `context.WithValue` works) would never reach `Logger`, which wraps it — and a rejected request must still show up in this access log. See `auth.IdentityHolder`'s own doc comment for the full reasoning.
+`Logger`'s access log line also carries `callerId` — the same Asgardeo user UUID `apps/csm-portal/backend`/`apps/customer-portal/backend` already log for the request that reached them (their `UserInfo.UserID`, the `userid` claim), decoded here from the `x-user-id-token` those BFFs forward — so one request can be traced across services by that one value, not just the correlation ID. Falls back to the client id from a pure machine-to-machine caller's own `x-jwt-assertion` token when there's no end user in the loop, or `-` when neither validated (no tokens presented, or a token that failed validation — its claims are never trusted or logged). This needs its own plumbing (`auth.IdentityHolder`, a mutable pointer `Logger` installs into the request context before `auth.Middleware` runs) rather than the simpler `auth.WithIdentity`/`IdentityFromContext` pair every handler/service already uses to read the caller's identity: `auth.Middleware` returns early with a 401 without ever calling `next.ServeHTTP` on an invalid token, so a value it only ever handed *forward* down the chain (the normal way `context.WithValue` works) would never reach `Logger`, which wraps it — and a rejected request must still show up in this access log. See `auth.IdentityHolder`'s own doc comment for the full reasoning.
 
 ## Running locally
 
@@ -2065,7 +2065,7 @@ create.
 
 Work item, comment-image and deployment attachment files (`work_item_attachment`,
 `comment_attachment`, `deployment_attachment`; `case_attachment` is an older table: nothing writes it and
-nothing lists it any more, existing rows are only moved with their ticket) are read and written by the portal backends (`apps/customer-portal/backend-v2`,
+nothing lists it any more, existing rows are only moved with their ticket) are read and written by the portal backends (`apps/customer-portal/backend`,
 `apps/csm-portal/backend`) in Azure Blob Storage, through `libs/azblobstore`. **This service never
 touches a file**: it has no file store and needs no storage setting. It keeps the access checks (the
 caller's own row-level security), the three attachment tables, the size and type rules, and the
@@ -4248,7 +4248,7 @@ implementation for each.
   check left inside the service, an external/customer caller could otherwise
   reach any of these three directly with nothing but a valid token and act on
   a comment they don't own, bypassing `csm-portal-backend` entirely —
-  `customer-portal-backend-v2` is confirmed to never call any of the three
+  `customer-portal-backend` is confirmed to never call any of the three
   (only create/search), so this closes that gap for free.
 - **`GET /comments/{id}`** returns a single comment by id, also with no
   author/role check and also `internalOnly` for the same reason — it exists
@@ -4438,7 +4438,7 @@ notes and their correct count — preserves the exact original behavior; `true` 
 `type IS DISTINCT FROM 'WORK_NOTE'::comment_type_enum` to both the count query and the comment
 branch of the data query (`IS DISTINCT FROM`, not `<>`, so a comment with no type at all still
 counts/shows — a plain `<>` against NULL is neither true nor false in a `WHERE` clause and would
-silently exclude it too). Only `apps/customer-portal/backend-v2`'s handler sets it, and always
+silently exclude it too). Only `apps/customer-portal/backend`'s handler sets it, and always
 forces it server-side rather than trusting the request body — see that repo's own CLAUDE.md.
 
 ## Case tags, case watch list, account/project contacts, and user roles
@@ -4740,7 +4740,7 @@ Until this was added, `caseService.UpdateCase`'s only check on a requested `stat
 `validCaseState[*req.State]` -- is the value a real enum member -- never whether moving to it from
 the case's current state was a legal move for the caller's own tier. A customer-facing BFF
 forwarding a caller's own `stateKey` unchecked could move any case to any state (confirmed live:
-`apps/customer-portal/backend-v2` did exactly this before its own BFF-level fix landed first).
+`apps/customer-portal/backend` did exactly this before its own BFF-level fix landed first).
 `caseStateTransitionsExternal`/`caseStateTransitionsInternal` port ServiceNow's
 `ALLOWED_STATE_TRANSITIONS`/`SUPERUSER_STATE_TRANSITIONS` scoped-app tables directly.
 
@@ -4750,7 +4750,7 @@ forwarding a caller's own `stateKey` unchecked could move any case to any state 
   calling `ResolveScope` twice per request): `caseStateTransitionsInternal` for WSO2 staff,
   `caseStateTransitionsExternal` for everyone else. A caller's own portal (CSM vs. customer) is
   irrelevant here -- entity-service decides by access scope, not by which BFF forwarded the
-  request, which is also why `apps/customer-portal/backend-v2`'s own transition guard has to carve
+  request, which is also why `apps/customer-portal/backend`'s own transition guard has to carve
   staff out for itself (it applies the customer table unconditionally to every caller of its own
   endpoint, since it has no equivalent scope check) rather than relying on this being enforced
   twice consistently.
@@ -6590,7 +6590,7 @@ outcome). Code: `change_request_links.go`
   Approve / Reject buttons -- the contract it was built against ServiceNow with). Both
   end in the same code and leave the same state, flags and rows; see "Customer answers
   through PATCH" below. backend-v2 lets customer-side roles reach both routes through a
-  narrow `decide` permission (`apps/customer-portal/backend-v2/CLAUDE.md`); who may
+  narrow `decide` permission (`apps/customer-portal/backend/CLAUDE.md`); who may
   answer *which* change is decided here, not there.
 * **Nobody to ask: no stage, and no way for staff to answer for the customer.** A project with no
   eligible contact (a ticked box needs a project since the lock: Request Approval is refused without
@@ -8291,7 +8291,7 @@ column) gained a third fixture row with an object-shaped `update_level_info` pin
 ## GET /projects/{id} and POST /projects/search were missing most of a project's own fields
 
 Found by diffing the Postgres and ServiceNow customer-portal responses field-for-field
-(HAR capture comparison) against the real customer-portal-backend-v2 traffic: `GetProjectByID`
+(HAR capture comparison) against the real customer-portal-backend traffic: `GetProjectByID`
 never selected most of `ProjectDetailsView`'s own fields, even though every one of them has a
 real Postgres column (migration 0014) -- `account.ownerEmail`/`technicalOwnerEmail`,
 `closureState`, `onboardingStatus`, `goLivePlanDate`, `onboardingExpiryDate`, and all six
@@ -9691,7 +9691,7 @@ new response field speculatively.
 
 ## GET /metadata and GET /projects/{id}/metadata
 
-`apps/customer-portal/backend-v2`'s `/filters` and `/features` endpoints are built purely from
+`apps/customer-portal/backend`'s `/filters` and `/features` endpoints are built purely from
 `GetProjectMetadata`, with no fallback.
 
 **`GetProjectMetadata` has its own narrow interface**, `service.ProjectMetadataService`, and its own
@@ -9868,7 +9868,7 @@ not one shared allow-list -- see `AccessClientConfig`'s own doc comment:
   an earlier revision, when a caller that always forwards a user token
   needed a role distinct from one that sometimes doesn't -- superseded by
   the two singular configs below once it became clear those callers
-  (apps/csm-portal/backend, apps/customer-portal/backend-v2) needed
+  (apps/csm-portal/backend, apps/customer-portal/backend) needed
   fundamentally different treatment, not just a different list entry. Which
   real client ids belong in `M2MClientIDs` is a deployment decision this
   file doesn't prescribe.
@@ -9878,7 +9878,7 @@ not one shared allow-list -- see `AccessClientConfig`'s own doc comment:
   decision table above. Must be set together or not at all
   (`config.Validate`).
 - **`CustomerPortalBackendClientID`** (`CUSTOMER_PORTAL_BACKEND_CLIENT_ID`,
-  singular): `apps/customer-portal/backend-v2`'s client id, checked FIRST and
+  singular): `apps/customer-portal/backend`'s client id, checked FIRST and
   always resolved from the forwarded user token -- this is the structural fix
   for the deployment mistake the three-config split exists to prevent: a
   customer-facing BFF's client id ending up with unconditional,
@@ -10077,7 +10077,7 @@ project of the dev database (Customer 3 Project) they disagreed three ways: Outs
   `TestGetProjectCaseStats_RowsWithoutAStateAreNotOutstanding` is the service half.
 - **Active Chats** is the customer portal backend's: it read the Active count by ServiceNow's numeric id out of a
   state breakdown whose ids are raw enum labels, so the card was absent/0 (see
-  `apps/customer-portal/backend-v2/CLAUDE.md`). entity-service's `activeCount` here is Open + Active; the portal
+  `apps/customer-portal/backend/CLAUDE.md`). entity-service's `activeCount` here is Open + Active; the portal
   card and its list use the Active state alone.
 - **Resolved via Chat (Last 30d) is really 30 days.** A conversation has no resolved-on column, so "resolved in the
   last 30 days" is state `RESOLVED` and `work_item.updated_on` within 30 days (a resolved chat is rarely touched
