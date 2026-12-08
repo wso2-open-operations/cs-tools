@@ -65,7 +65,8 @@ describe("case CSV export columns", () => {
     const all: CaseOptionalColumnId[] = [
       "product", "type", "issueType", "severity", "assignee", "createdBy", "customer", "createdAt", "escalationLevel",
     ];
-    for (const chosen of [[], ["product"], defaultCaseOptionalColumns(false), all]) {
+    const choices: CaseOptionalColumnId[][] = [[], ["product"], defaultCaseOptionalColumns(false), all];
+    for (const chosen of choices) {
       expect(caseCsvRow(ROW, chosen, "Open", fmt)).toHaveLength(caseCsvHeader(chosen).length);
     }
   });
