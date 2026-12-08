@@ -1,8 +1,8 @@
-# Data sources, mirroring and scheduled-task runs — requirements
+# Data source and scheduled-task runs — requirements
 
 **Status:** describes what the service does today, not what anyone planned. Items marked
 **Confirm** are things the code does that a product owner should check are intended; they
-are collected in section 7.
+are collected in section 5.
 
 **Audience:** product owners, CS leads, QA, operators and engineers new to the service.
 
@@ -13,99 +13,27 @@ Related: [event-publishing.md](event-publishing.md), [salesforce-ingest.md](sale
 
 ## 1. Purpose
 
-The platform is moving case, project and related data from a legacy case system into the
-CSM database. During the move the service can run in different **modes**, so a deployment can
-be switched forward or back without a code change. This document says what each mode
-guarantees. It also describes the **scheduled-task run record**, which lets a separate task
+The CSM database (PostgreSQL) is the only data source. The earlier legacy and dual-write modes
+were removed; the `DATA_SOURCE`, `SLA_DATA_SOURCE` and `PRODUCT_CONSUMPTION_DATA_READ_MODE`
+settings no longer exist, and a value left in the environment is ignored. This document says what
+that guarantees. It also describes the **scheduled-task run record**, which lets a separate task
 runner claim, retry and clear periodic jobs safely.
 
-## 2. Data-source modes
+## 2. Data source
 
-**INT-300** The service shall run in exactly one of three modes, chosen at start-up by one
-setting (`DATA_SOURCE`). The accepted values are `postgres` (the default; called **database**
-mode here), `servicenow` (**legacy** mode) and `postgres-servicenow-dual-write` (**dual-write**
-mode). Any other value shall stop the service from starting. The shorthand names in this document
-are not valid setting values.
+**INT-300** The CSM database shall be the system of record for every read and write. No legacy
+system is called for them.
 
-**INT-301** In **database** mode the CSM database is the system of record for every read and
-write. No legacy system is called for them.
+**INT-301** The database settings (user, password and name) are required. If any is missing the
+service shall refuse to start, naming it.
 
-**INT-302** In **legacy** mode, reads and writes for the migrated entities shall go to the
-legacy case system through its integration service. The CSM database is optional: it backs only
-the features that have no legacy equivalent. With no database configured, features that need
-one are not offered (their routes answer "not found"), and the service shall still start.
+**INT-302** Features that exist only in the new platform (team schedules, the event queue,
+scheduled-task runs, SLA status, failure records and similar) shall be stored in the database,
+like everything else.
 
-**INT-303** In **dual-write** mode the CSM database shall remain authoritative for **every**
-read and write, and selected writes shall additionally be copied to the legacy system
-afterwards. The legacy system is a rollback target, not a source: it is not read in this mode
-(except where section 4 says otherwise), and is never authoritative.
+**INT-303** SLA reads, including the SLA tab and the SLA filters, shall always use the database.
 
-**INT-304** Legacy and dual-write modes shall need the legacy integration service's address,
-token address, client id and client secret. If any is missing the service shall refuse to
-start. Dual-write needs a database; the three database settings (user, password, name) shall be
-set together or not at all in every mode.
-
-**INT-305** Features that exist only in the new platform (team schedules, the event queue,
-scheduled-task runs, SLA status, failure records and similar) shall always be stored in the
-database whatever the mode, and shall be offered only when a database is configured.
-
-**INT-306** SLA reads shall be selectable separately (`postgres` or `servicenow`, by their own
-setting), so SLA can move at its own pace. SLA status and clock-state reads have no legacy equivalent and always use the database.
-
-## 3. Copying writes to the legacy system (dual-write)
-
-**INT-310** Every dual-write copy shall be made **after** the CSM database write has committed.
-The caller's request shall never wait for the legacy system and shall be answered from the
-database result. (The one wait is the local failure-record write in INT-313.)
-
-**INT-311** The copy shall run in the background on a small fixed pool, with a ten-second limit
-per copy. Copies for the **same record** shall be applied in the order they were made, one at a
-time, so an older change cannot overwrite a newer one; copies for different records run in
-parallel.
-
-**INT-312** A copy shall be tried **once**. On failure, the service shall try to store a failure
-record (record kind, record id, the operation, the payload and the error) and shall log a warning.
-Storing the record can itself fail; the service then only logs the error and carries on, so the
-failure records are **not guaranteed to be a complete replay list** and operators must also check
-the logs. The failure shall never be shown to the caller, and the copy shall not be repeated
-automatically.
-
-**INT-313** The queue limit (256) shall count **distinct records** waiting for a worker, not
-copies. A later copy for a record that is already queued or running shall wait in that record's own
-queue, which has no size limit. When the queue is full, the service shall not call the legacy
-system for the dropped copy: it shall record it as a failure with a synchronous write to the CSM
-database, so it can still be replayed. The caller waits for that local write (but never for the
-legacy system).
-
-**INT-314** The kinds of record copied are: cases and case tags, comments (including case
-comments), time cards, change requests, projects, deployments and deployed products,
-escalations, incidents, problems, call requests, and conversations.
-
-**INT-315** Nothing shall read the failure records back automatically. They exist so an operator
-can see exactly what the legacy system is missing, and replay it, before treating it as a live
-rollback target. (**Confirm**, see 7.1.)
-
-**INT-316** Some flows differ by design in dual-write mode:
-- A project created by the Salesforce ingest shall take the id the legacy system already uses
-  for it (see salesforce-ingest.md, INT-073).
-- A service request raised from an external issue can be created first in the legacy system when
-  that option is switched on.
-- A service request raised by a portal is created in the legacy system first, and that system's
-  own flow announces it (see event-publishing.md).
-
-**INT-317** Where the legacy system also sends its own emails (case escalation, change-request
-notices), the service shall publish its own equivalent only when explicitly allowed:
-change-request notices are off until switched on, and the escalation email can be switched off.
-Turning either on without turning the legacy flow off emails the same people twice.
-
-## 4. Reads in dual-write mode
-
-**INT-320** Instance and usage reads shall come from the CSM database by default. A deployment
-can set them to `legacy` (the product-usage read setting; its other value is `postgres`), which sends those reads to the legacy system in dual-write mode, to
-restore the earlier routing. The setting has no effect in the other two modes (legacy mode
-always reads the legacy system; database mode always reads the database).
-
-## 5. Scheduled-task runs
+## 3. Scheduled-task runs
 
 A separate task runner runs periodic jobs (reminders, sweeps, clean-up). Several copies of the
 runner, or a retry after a crash, must not run the same job twice for the same period. The
@@ -160,12 +88,11 @@ succeeded or was superseded, not from when it was created. A record that is stil
 deleted, however old, because it is an unresolved problem. The runner calls this daily.
 
 **INT-338** A job that is removed from the runner while it still has an open failed record leaves
-that record behind forever; nothing clears it automatically. (**Confirm**, see 7.2.)
+that record behind forever; nothing clears it automatically. (**Confirm**, see 5.1.)
 
-**INT-339** These actions are offered only when a database is configured, and the service does not
-check which caller is using them. (**Confirm**, see 7.3.)
+**INT-339** The service does not check which caller uses the run-record actions. (**Confirm**, see 5.2.)
 
-## 6. Work only a service may trigger
+## 4. Work only a service may trigger
 
 **INT-340** The work the runner drives against this service that writes to many records or
 sends email shall be available only to a service credential, never to a person's token. A call
@@ -173,28 +100,20 @@ with a user token, even an internal user's, is refused. These are the daily proj
 (see salesforce-ingest.md), the public-holiday refresh, and the holiday-reminder "what is due"
 and "record that it was sent" actions (see team-schedule.md).
 
-## 7. Open questions for the product owner
+## 5. Open questions for the product owner
 
-1. **Failed mirror copies are never replayed.** Operators must find and replay them. Should there
-   be a replay tool or job before the legacy system is retired as a rollback target?
-2. **Retired jobs leave records behind.** Removing a job from the runner needs a manual clean-up.
-3. **No caller check on run records.** Any caller that reaches the service can claim, report or
+1. **Retired jobs leave records behind.** Removing a job from the runner needs a manual clean-up.
+2. **No caller check on run records.** Any caller that reaches the service can claim, report or
    delete runs. Only the gateway protects them.
-4. **Dual-write copies are one-shot.** A legacy system that is down for a minute loses every
-   write in that minute, and nothing retries it.
-5. **Mode comments are out of date.** The code comment on dual-write says it is "piloted on the
-   account entity only"; the service in fact copies fourteen kinds of record. Which statement is
-   the plan?
 
-## 8. Where this is implemented
+## 6. Where this is implemented
 
 | Area | Where (entity-service) |
 |---|---|
-| Modes and validation | `internal/config/config.go`, `internal/server/routes.go`, `cmd/api/main.go` |
-| Mirror dispatcher | `internal/service/sn_writeback.go`, `internal/repository` (failure records) |
+| Start-up checks | `internal/config/config.go`, `cmd/api/main.go` |
 | Scheduled-task runs | `internal/handler/scheduled_task_run_handler.go`, `internal/service/scheduled_task_run_service.go`, `internal/repository/scheduled_task_run_repo.go` |
 | Service-only guard | `internal/server/internal_only.go` |
 | Routes | `POST /scheduled-tasks/attempts`, `PATCH /scheduled-tasks/attempts/{id}`, `GET /scheduled-tasks/attempts`, `DELETE /scheduled-tasks/attempts` |
 | Migrations | scheduled task run table (`0108`) |
 | Settings | `DB_*` |
-| Tests | `scheduled_task_run_*_test.go`, `sn_writeback_test.go`, `config_test.go` |
+| Tests | `scheduled_task_run_*_test.go`, `config_test.go` |

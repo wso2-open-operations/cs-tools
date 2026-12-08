@@ -177,9 +177,8 @@ boundaries behave the same as on the SLA tab.
 **SLA-363** A malformed value, an unsupported operator, or more than one value for
 `slaBreached` shall be refused with a message naming the field.
 
-**SLA-364** Where the service is set to read SLA data from the legacy case system, the SLA
-tab and these two filters shall be answered from there instead. The active-clock list and the
-single-clock state are never affected by that setting.
+**SLA-364** The SLA tab and these two filters shall be answered from the database, like the
+active-clock list and the single-clock state.
 
 ## 8. The weekly SLA breach report
 
