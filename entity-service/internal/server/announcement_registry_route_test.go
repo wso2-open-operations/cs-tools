@@ -35,23 +35,10 @@ func newPostgresRouterForRegistry(t *testing.T) http.Handler {
 		t.Fatalf("build pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	cfg := &config.Config{DataSource: config.DataSourcePostgres}
+	cfg := &config.Config{}
 	withTestAuth(t, cfg)
 	router, _ := NewRouter(pool, cfg)
 	return router
-}
-
-// The registry's one-shot read is a Postgres-only route: where cases are served
-// by ServiceNow it must not exist, so the portal backend gets a 404 and falls
-// back to paging /cases/search instead of reaching a repository with no
-// database behind it.
-func TestAnnouncementRegistryCasesRouteIsAbsentOnTheServiceNowDataSource(t *testing.T) {
-	router := newDBLessServiceNowRouter(t)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, announcementRegistryCasesPath, strings.NewReader(`{}`)))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 on the ServiceNow data source", rec.Code)
-	}
 }
 
 // On Postgres the route exists, is POST only, and an anonymous caller is
@@ -74,19 +61,11 @@ func TestAnnouncementRegistryCasesRouteOnPostgres(t *testing.T) {
 
 const announcementRegistryRowsPath = "/announcements/registry/rows"
 
-// The grouped registry read is Postgres-only like the case read: absent on any
-// other data source, POST only on Postgres, and an anonymous caller is
-// refused before anything is read.
+// The grouped registry read is POST only, and an anonymous caller is refused
+// before anything is read.
 func TestAnnouncementRegistryRowsRoute(t *testing.T) {
-	sn := newDBLessServiceNowRouter(t)
-	rec := httptest.NewRecorder()
-	sn.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, announcementRegistryRowsPath, strings.NewReader(`{}`)))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("non-Postgres data source: status = %d, want 404", rec.Code)
-	}
-
 	router := newPostgresRouterForRegistry(t)
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, announcementRegistryRowsPath, strings.NewReader(`{}`)))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("POST status = %d, want 401 for an anonymous caller", rec.Code)

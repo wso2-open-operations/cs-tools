@@ -122,12 +122,6 @@ import (
 // derived positionally in buildChangeRequestApprovals; see that function's
 // own doc comment for exactly what is and isn't replicated from
 // ChangeRequestUtils.getChangeRequestApprovals.
-//
-// CreateChangeRequestFromServiceNow (below) is the exception, same as
-// CaseRepository.CreateCaseFromServiceNow/IncidentRepository.CreateIncidentFromServiceNow:
-// it backs DATA_SOURCE=postgres-servicenow-dual-write's SN-first change
-// request creation, where identity comes from ServiceNow rather than being
-// generated here.
 type ChangeRequestRepository interface {
 	// SearchChangeRequests returns a filtered, sorted, paginated slice of
 	// change requests together with the total count of matching rows
@@ -163,59 +157,6 @@ type ChangeRequestRepository interface {
 	// supplied by a prior ServiceNow response, and createdBy is the calling
 	// user's own resolved email rather than ServiceNow's echoed value.
 	CreateChangeRequest(ctx context.Context, req domain.CreateChangeRequestRequest, createdBy string) (domain.CreateChangeRequestResponse, error)
-	// CreateChangeRequestFromServiceNow inserts a new change request row
-	// (both work_item and change_request), for
-	// DATA_SOURCE=postgres-servicenow-dual-write's SN-first change request
-	// creation (see changeRequestService.createChangeRequestSNFirst's own doc
-	// comment). Unlike CaseRepository.CreateCaseFromServiceNow, no wso2ID
-	// parameter exists here: work_item.wso2_id is only required (by the
-	// work_item_wso2_id_required_by_type CHECK constraint, migration 0021)
-	// for CASE/SERVICE_REQUEST/ANNOUNCEMENT/ENGAGEMENT/
-	// SECURITY_REPORT_ANALYSIS -- CHANGE_REQUEST is deliberately excluded
-	// from that list (the same table's own inline comment: "change_request
-	// work items have no wso2_id data"), and ServiceNow's own change-request
-	// create response (snCreateChangeRequestResponse) has no equivalent
-	// field to supply one from anyway. id/number/createdBy are exactly what
-	// ServiceNow already returned for the change request it just created.
-	// id must be a canonical UUID (sysidToUUID(sn sys_id)). Returns a
-	// ValidationError if id is not a valid UUID, if req.Type has no
-	// change_model equivalent, or if a row already exists for id/number
-	// (unique violation) -- the latter should not happen in practice since
-	// ServiceNow only just generated these, but is reported precisely
-	// rather than as an opaque infrastructure error if it ever does.
-	//
-	// change_request.state is hardcoded to NEW, never req.State -- an
-	// earlier revision of this method left it NULL entirely (see git
-	// history), reasoned as: snCreateChangeRequestResponse carries no state
-	// field at all, so unlike req.Category/Priority/Risk/Impact (plain
-	// request-supplied values ServiceNow's create payload already forwards
-	// verbatim and this method can echo back with equal confidence), the
-	// state ServiceNow's workflow engine actually assigned was never
-	// confirmed by the response -- writing req.State straight through would
-	// risk recording a value ServiceNow silently overrode. That caution was
-	// real but led to a worse bug: with no state at all, a freshly created
-	// change request offered no promote action whatsoever (see
-	// legalChangeRequestNextStates's nil case), not even the one every
-	// change request always starts with. The org's own Change Management
-	// process flow resolves the original uncertainty directly: creation
-	// always begins at New unconditionally, with no branch or caller input
-	// that changes that -- so New is not a guess at what ServiceNow decided,
-	// it is the one value ServiceNow's real workflow always assigns on
-	// create, confirmed independent of the response's own silence on the
-	// question. req.State is accepted on this request type only because
-	// PatchChangeRequestRequest shares its fields with CreateChangeRequestRequest;
-	// it has no legal effect at creation and is intentionally ignored here.
-	// See CreateProblemFromServiceNow's own doc comment for the contrasting
-	// case, where the response DOES return a confirmed, identity-matching
-	// state.
-	//
-	// Written beyond the core columns: the Customer Project (work_item.project_id),
-	// deployments / environments / deployment products (the join tables, validated
-	// and derived per change_request_links.go), category (all 13 values have an
-	// enum label since migration 0191) and the Comment / WorkNote journal entries
-	// (comment rows). Everything runs in one transaction. Deliberately NOT
-	// applied: req.ConfigurationItemID (no CMDB table).
-	CreateChangeRequestFromServiceNow(ctx context.Context, req domain.CreateChangeRequestRequest, id, number, createdBy string) (domain.CreateChangeRequestResponse, error)
 	// ValidateChangeRequestLinks validates a customer-scope selection (project,
 	// deployments, environments, deployment products) and returns it with
 	// everything derived, without writing anything -- the pre-flight the
@@ -246,10 +187,8 @@ type ChangeRequestRepository interface {
 	// updated_by, and returns that row's id. Returns a NotFoundError if no such row
 	// exists -- covers id not existing, the caller having no approval on
 	// this change request, and the caller's approval already being decided,
-	// all in the one WHERE clause (mirrors ServiceNow's decideApproval
-	// restriction that only the caller's own PENDING approval can be acted
-	// on -- see sn_change_request_service.go's DecideChangeRequestApproval
-	// doc comment). Also cascades change_request.state from Assess to
+	// all in the one WHERE clause (only the caller's own PENDING approval
+	// can be acted on). Also cascades change_request.state from Assess to
 	// Authorize when this decision is the one that resolves that stage's own
 	// approval (first-responder-wins, same quorum rule as
 	// buildChangeRequestApprovals) -- see this method's own doc comment for
@@ -388,9 +327,8 @@ func ValidateCreateChangeRequestType(t *domain.ChangeRequestType) error {
 func ptrString(s string) *string { return &s }
 
 // ChangeRequestTypeSupported reports whether t has a change_model label,
-// i.e. whether CreateChangeRequestFromServiceNow can persist it. Exported so
-// the service layer can reject an unsupported type before, not after, the
-// ServiceNow-first create -- see createChangeRequestSNFirst's own comment.
+// i.e. whether CreateChangeRequest can persist it. Exported so the service
+// layer can reject an unsupported type up front.
 func ChangeRequestTypeSupported(t domain.ChangeRequestType) bool {
 	_, ok := changeRequestTypeToChangeModel[t]
 	return ok
@@ -970,7 +908,7 @@ func (r *changeRequestRepo) AggregateChangeRequests(ctx context.Context, req dom
 // falling back to risk_impact_analysis / backout_plan: the create form's "Risk and
 // impact analysis" and "Backout plan" were written only to the latter pair, so a
 // change request created before both creates wrote the pair the read uses showed
-// neither field. Plain COALESCE (not NULLIF ''), so a field cleared by a PATCH
+// neither field. Plain COALESCE (not NULLIF ”), so a field cleared by a PATCH
 // stays cleared.
 const changeRequestDetailColumns = `
 	wi.created_by, cr.justification, COALESCE(cr.impact_description, cr.risk_impact_analysis), cr.service_outage_downtime,
@@ -2530,132 +2468,6 @@ func (r *changeRequestRepo) CreateChangeRequest(ctx context.Context, req domain.
 	return row.response(), nil
 }
 
-// createChangeRequestFromServiceNowQuery inserts both halves of a change
-// request row (work_item + change_request, the same shared-primary-key
-// pattern createCaseFromServiceNowQuery/createIncidentFromServiceNowQuery
-// document) in one round trip via a CTE, using caller-supplied identity
-// (id/number/createdBy) rather than generating any of it -- see
-// CreateChangeRequestFromServiceNow's own doc comment for why, and for which
-// req fields are deliberately left unwritten. type is hardcoded to
-// 'CHANGE_REQUEST'::work_item_type_enum.
-//
-// state is likewise hardcoded to 'NEW'::change_request_state_enum, not left
-// NULL as an earlier revision of this query did (see git history) -- a real
-// reported bug: with no state at all, legalChangeRequestNextStates(nil)
-// (this file) returns nil, so a freshly created change request offered no
-// promote action whatsoever, not even the one every change request always
-// starts with. The org's own Change Management process flow confirms every
-// created change request begins at New unconditionally (no branch at
-// creation decides otherwise), so this is a fixed value, not a field this
-// query needs to accept from the caller -- ServiceNow's own create response
-// carries no state field to pull one from anyway (see this method's own doc
-// comment).
-//
-// Column/output order matches the trailing SELECT exactly.
-const createChangeRequestFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, subject, description, type, assigned_to_id, assignment_group_id,
-			project_id, deployment_id, deployed_product_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, $5, 'CHANGE_REQUEST'::work_item_type_enum, $6::uuid, $26::uuid,
-			$29::uuid, $30::uuid, $31::uuid
-		)
-		RETURNING id, number, subject, created_on, updated_on, created_by
-	),
-	inserted_change_request AS (
-		INSERT INTO change_request (
-			id, state, service_id, service_offering_id, impact, risk, priority, change_model,
-			justification, implementation_plan, risk_impact_analysis, backout_plan, test_plan,
-			start_on, end_on, requested_by_user_id, customer_group_id,
-			is_planning_visible_to_customers, affected_services, affected_component, rollback_duration,
-			customer_approval_required, customer_review_required, category,
-			impact_description, rollback_process
-		)
-		VALUES (
-			$1, 'NEW'::change_request_state_enum, $7::uuid, $8::uuid, $9::change_request_impact_enum, $10::change_request_risk_enum,
-			$11::change_request_priority_enum, $12::change_request_change_model_enum,
-			$13, $14, $15, $16, $17,
-			$18::text::timestamptz, $19::text::timestamptz, $20::uuid, $21::uuid,
-			$22, $23, $24, $25, COALESCE($27::boolean, false), COALESCE($28::boolean, false),
-			$32::change_request_category_enum,
-			$15, $16
-		)
-		RETURNING id
-	)
-	SELECT iwi.id, iwi.number, iwi.subject, iwi.created_on, iwi.updated_on, iwi.created_by
-	FROM inserted_work_item iwi
-	JOIN inserted_change_request icr ON icr.id = iwi.id`
-
-// CreateChangeRequestFromServiceNow implements ChangeRequestRepository.
-//
-// crvis: internal callers only: the ServiceNow-first create runs behind POST /change-requests, wrapped by internalOnly (server/routes.go)
-func (r *changeRequestRepo) CreateChangeRequestFromServiceNow(ctx context.Context, req domain.CreateChangeRequestRequest, id, number, createdBy string) (domain.CreateChangeRequestResponse, error) {
-	if err := ValidateCreateChangeRequestType(req.Type); err != nil {
-		return domain.CreateChangeRequestResponse{}, err
-	}
-	if err := ValidateCreateChangeRequestCustomerGates(req.Type, req.CustomerApprovalRequired, req.CustomerReviewRequired); err != nil {
-		return domain.CreateChangeRequestResponse{}, err
-	}
-	// The planned window is validated and read as UTC here, as on the portal
-	// create and on a PATCH (see change_request_window.go), not left to the
-	// database's own date parser: ServiceNow has accepted the change by now, but
-	// what reaches PostgreSQL is still only ever a parsed instant. (The service
-	// validates the same window before ServiceNow is called, so for a caller that
-	// goes through it this cannot fail here.)
-	req, err := normalizeCreatePlannedWindow(req)
-	if err != nil {
-		return domain.CreateChangeRequestResponse{}, err
-	}
-	changeModel := ptrString(changeRequestTypeToChangeModel[*req.Type])
-	impact, risk, priority := changeRequestEnumArgs(req)
-
-	// WithSystemIdentity: change_request's INSERT policy (migration 0145)
-	// is internal-only, and the insert only ever runs after ServiceNow's own
-	// workflow has already accepted the create -- treat it as the trusted,
-	// already-authorized system operation it is rather than inheriting
-	// whatever identity happened to be on ctx. The project, if any, is the one
-	// the caller selected on the form (validated in the same transaction).
-	ctx = WithSystemIdentity(ctx)
-	row, err := r.createChangeRequestWithScope(ctx, req, createdBy, func(ctx context.Context, tx pgx.Tx, projectID, deploymentID, deployedProductID, category *string) (createdChangeRequestRow, error) {
-		var out createdChangeRequestRow
-		err := tx.QueryRow(ctx, createChangeRequestFromServiceNowQuery,
-			id, createdBy,
-			number, req.Subject, req.Description, req.AssignedEngineerID,
-			req.ServiceID, req.ServiceOfferingID, impact, risk, priority, changeModel,
-			req.Justification, req.ImplementationPlan, req.RiskImpactAnalysis, req.BackoutPlan, req.TestPlan,
-			req.PlannedStartDate, req.PlannedEndDate, req.RequestedByID, nil, // customer_group_id: no longer written (derived from the project)
-			req.IsPlanningVisibleToCustomers, req.AffectedServicesText, req.AffectedComponentsText, req.RollbackDurationText,
-			req.GroupID, req.CustomerApprovalRequired, req.CustomerReviewRequired,
-			projectID, deploymentID, deployedProductID, category,
-		).Scan(&out.id, &out.number, &out.subject, &out.createdOn, &out.updatedOn, &out.createdBy)
-		return out, err
-	})
-	if err != nil {
-		var ve *apierror.ValidationError
-		if errors.As(err, &ve) {
-			return domain.CreateChangeRequestResponse{}, err
-		}
-		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-			switch pgErr.Code {
-			case "23505": // unique_violation on id/number -- see this method's own doc comment for why this "shouldn't" happen
-				return domain.CreateChangeRequestResponse{}, &apierror.ConflictError{Msg: "a change request already exists for this ServiceNow id/number: " + pgErr.Detail}
-			case "22P02": // invalid_text_representation -- id (or another uuid/enum-typed field) was not valid
-				return domain.CreateChangeRequestResponse{}, &apierror.ValidationError{Msg: "id is not a valid UUID: " + id}
-			case "23503": // foreign_key_violation -- one of the referenced IDs does not exist
-				return domain.CreateChangeRequestResponse{}, &apierror.ValidationError{Msg: "one or more referenced IDs do not exist: " + pgErr.Detail}
-			case "P0001": // raise_exception from integrity triggers
-				return domain.CreateChangeRequestResponse{}, &apierror.ValidationError{Msg: pgErr.Message}
-			}
-		}
-		return domain.CreateChangeRequestResponse{}, fmt.Errorf("create change request from servicenow: %w", err)
-	}
-	return row.response(), nil
-}
-
 // changeRequestApprovalStagesQuery backs GetChangeRequestApprovals' first of
 // two flat queries -- see that method's own doc comment for why this isn't
 // one three-way join. Ordered by created_on (then id as a stable tie-break
@@ -2680,9 +2492,7 @@ const changeRequestApprovalStagesQuery = `
 // column's own comment.
 //
 // u.id is selected alongside asa.id because domain.ChangeRequestApprover.ID
-// must be the approver's own user id, not this junction row's id -- the
-// ServiceNow-backed GetChangeRequestApprovals (sn_change_request_service.go)
-// already returns sysidToUUID(the approver's own sys_id) there, and the CSM
+// must be the approver's own user id, not this junction row's id, and the CSM
 // webapp's isMyPendingApproval compares this field against the signed-in
 // caller's own /users/me id to decide whether to render Approve/Reject at
 // all. A real, reported bug: this query used to select only asa.id, so
@@ -2999,11 +2809,8 @@ func changeRequestApprovalStagePosition(pos int) (string, domain.ChangeRequestAp
 // changeRequestApprovalStatusByRaw normalizes approval_stage_approver.state
 // (renamed from status by migration 0138; a ServiceNow sysapproval_approver.state
 // passthrough -- migration 0089's own comment) to the UPPER_SNAKE_CASE values
-// domain.ChangeRequestApprover.Status already carries for the ServiceNow data
-// source (see snChangeRequestService.GetChangeRequestApprovals, which passes
-// ServiceNow's own already-uppercase values straight through) -- this is the
-// Postgres equivalent of that pass-through, applied to SN's raw lowercase
-// state strings instead. Harmless once 0138's own sync-layer normalization
+// domain.ChangeRequestApprover.Status carries,
+// applied to SN's raw lowercase state strings. Harmless once 0138's own sync-layer normalization
 // lands new rows already uppercase: the map only matches lowercase keys, so
 // an already-uppercase value falls through to the ToUpper no-op below.
 var changeRequestApprovalStatusByRaw = map[string]string{

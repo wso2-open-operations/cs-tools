@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -93,50 +92,6 @@ func (s *stubDeployedProductRepo) GetDeployedProductCategory(ctx context.Context
 	return s.getDeployedProductCategory(ctx, id)
 }
 
-// stubMirrorDeployedProductService implements both the full
-// DeployedProductService interface (so it satisfies deployedProductService's
-// snMirror field type) and the narrow deployedProductSNCreator interface
-// createDeployedProductSNFirst actually type-asserts against -- mirroring
-// stubMirrorDeploymentService's shape in deployment_service_test.go.
-type stubMirrorDeployedProductService struct {
-	createDeployedProductSNFirstDetailsFn func(context.Context, domain.CreateDeployedProductRequest) (id, number, createdBy string, createdOn time.Time, err error)
-	updateDeployedProduct                 func(context.Context, domain.UpdateDeployedProductRequest) (domain.UpdateDeployedProductResponse, error)
-}
-
-func (m *stubMirrorDeployedProductService) SearchDeployedProducts(context.Context, domain.SearchDeployedProductsRequest) (domain.SearchDeployedProductsResponse, error) {
-	panic("stubMirrorDeployedProductService: SearchDeployedProducts not exercised by these tests")
-}
-
-func (m *stubMirrorDeployedProductService) SearchProjectsByProductVersion(context.Context, domain.SearchProjectsByProductVersionRequest) (domain.SearchProjectsByProductVersionResponse, error) {
-	panic("stubMirrorDeployedProductService: SearchProjectsByProductVersion not exercised by these tests")
-}
-
-func (m *stubMirrorDeployedProductService) CreateDeployedProduct(context.Context, domain.CreateDeployedProductRequest) (domain.CreateDeployedProductResponse, error) {
-	panic("stubMirrorDeployedProductService: CreateDeployedProduct not exercised by these tests -- createDeployedProductSNFirst calls createDeployedProductSNFirstDetails instead")
-}
-
-func (m *stubMirrorDeployedProductService) UpdateDeployedProduct(ctx context.Context, req domain.UpdateDeployedProductRequest) (domain.UpdateDeployedProductResponse, error) {
-	if m.updateDeployedProduct == nil {
-		panic("stubMirrorDeployedProductService: UpdateDeployedProduct not set")
-	}
-	return m.updateDeployedProduct(ctx, req)
-}
-
-func (m *stubMirrorDeployedProductService) SearchDeployedProductMetrics(context.Context, string, domain.DeployedProductMetricsRequest) (domain.DeployedProductMetricsResponse, error) {
-	panic("stubMirrorDeployedProductService: SearchDeployedProductMetrics not exercised by these tests")
-}
-
-func (m *stubMirrorDeployedProductService) SearchDeployedProductUsageCounts(context.Context, string, domain.DeployedProductUsageCountsRequest) (domain.DeployedProductUsageCountsResponse, error) {
-	panic("stubMirrorDeployedProductService: SearchDeployedProductUsageCounts not exercised by these tests")
-}
-
-func (m *stubMirrorDeployedProductService) createDeployedProductSNFirstDetails(ctx context.Context, req domain.CreateDeployedProductRequest) (id, number, createdBy string, createdOn time.Time, err error) {
-	if m.createDeployedProductSNFirstDetailsFn == nil {
-		panic("stubMirrorDeployedProductService: createDeployedProductSNFirstDetailsFn not set")
-	}
-	return m.createDeployedProductSNFirstDetailsFn(ctx, req)
-}
-
 func validCreateDeployedProductRequest() domain.CreateDeployedProductRequest {
 	return domain.CreateDeployedProductRequest{
 		ProjectID:    testDeploymentUUID,
@@ -146,17 +101,7 @@ func validCreateDeployedProductRequest() domain.CreateDeployedProductRequest {
 	}
 }
 
-// A plain Postgres data source (no SN mirror wired at all) still rejects
-// CreateDeployedProduct, which is SN-first by design.
-func TestDeployedProductService_CreateNotSupportedOnPlainPostgres(t *testing.T) {
-	svc := NewDeployedProductService(&stubDeployedProductRepo{})
-
-	if _, err := svc.CreateDeployedProduct(context.Background(), validCreateDeployedProductRequest()); err == nil {
-		t.Error("CreateDeployedProduct: expected an error on the plain Postgres data source")
-	}
-}
-
-// On plain PostgreSQL (no mirror wired) every update branch reaches the
+// On plain PostgreSQL every update branch reaches the
 // repository with the validated request and the caller's email.
 func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres(t *testing.T) {
 	cores := 8
@@ -209,7 +154,7 @@ func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres(t *testing.T
 	}
 }
 
-// Plain PostgreSQL runs the same validation as the dual-write path and never
+// Plain PostgreSQL runs the same validation and never
 // reaches the repository with an invalid request.
 func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres_Validation(t *testing.T) {
 	svc := NewDeployedProductService(&stubDeployedProductRepo{}) // repo panics if called
@@ -225,172 +170,12 @@ func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres_Validation(t
 	}
 }
 
-// If ServiceNow never accepts the deployed product, nothing must be written
-// to Postgres at all -- stubDeployedProductRepo panics if
-// CreateDeployedProductFromServiceNow is called, which is exactly the
-// assertion.
-func TestDeployedProductService_CreateDeployedProduct_SNFailureLeavesPostgresUntouched(t *testing.T) {
-	var mu sync.Mutex
-	attempts := 0
-	mirror := &stubMirrorDeployedProductService{
-		createDeployedProductSNFirstDetailsFn: func(context.Context, domain.CreateDeployedProductRequest) (string, string, string, time.Time, error) {
-			mu.Lock()
-			attempts++
-			mu.Unlock()
-			return "", "", "", time.Time{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubDeployedProductRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewDeployedProductServiceWithSNWriteback(repo, dispatcher, mirror)
-
-	_, err := svc.CreateDeployedProduct(context.Background(), validCreateDeployedProductRequest())
-	if err == nil {
-		t.Fatal("expected an error when ServiceNow never accepts the deployed product")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if attempts != 1 {
-		t.Errorf("expected exactly 1 SN attempt (no internal retry), got %d", attempts)
-	}
-}
-
-// On ServiceNow success, the Postgres insert must use EXACTLY the
-// id/number/createdBy/createdOn ServiceNow returned -- not anything
-// generated locally -- so both systems agree on identity from the moment
-// the Postgres row exists.
-func TestDeployedProductService_CreateDeployedProduct_SNSuccessCreatesPostgresRowWithMatchingIdentity(t *testing.T) {
-	const (
-		snID        = "44444444-4444-4444-4444-444444444444"
-		snNumber    = "DP000099001"
-		snCreatedBy = "jane.doe@example.com"
-	)
-	createdOn := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
-	mirror := &stubMirrorDeployedProductService{
-		createDeployedProductSNFirstDetailsFn: func(context.Context, domain.CreateDeployedProductRequest) (string, string, string, time.Time, error) {
-			return snID, snNumber, snCreatedBy, createdOn, nil
-		},
-	}
-
-	var mu sync.Mutex
-	var gotID, gotNumber, gotCreatedBy string
-	var gotCreatedOn time.Time
-	repo := &stubDeployedProductRepo{
-		createDeployedProductFromServiceNow: func(_ context.Context, req domain.CreateDeployedProductRequest, id, number, createdBy string, createdOn time.Time) (domain.CreatedDeployedProduct, error) {
-			mu.Lock()
-			gotID, gotNumber, gotCreatedBy, gotCreatedOn = id, number, createdBy, createdOn
-			mu.Unlock()
-			return domain.CreatedDeployedProduct{ID: id, CreatedBy: createdBy, CreatedOn: createdOn}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewDeployedProductServiceWithSNWriteback(repo, dispatcher, mirror)
-
-	resp, err := svc.CreateDeployedProduct(context.Background(), validCreateDeployedProductRequest())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotID != snID || gotNumber != snNumber || gotCreatedBy != snCreatedBy || !gotCreatedOn.Equal(createdOn) {
-		t.Errorf("CreateDeployedProductFromServiceNow got (%q, %q, %q, %v), want (%q, %q, %q, %v)",
-			gotID, gotNumber, gotCreatedBy, gotCreatedOn, snID, snNumber, snCreatedBy, createdOn)
-	}
-	if resp.DeployedProduct.ID != snID {
-		t.Errorf("response DeployedProduct.ID = %q, want %q", resp.DeployedProduct.ID, snID)
-	}
-}
-
-// UpdateDeployedProduct writes Postgres first and dispatches the ServiceNow
-// mirror asynchronously afterward -- the mirror call must still happen, just
-// not block the response.
-func TestDeployedProductService_UpdateDeployedProduct_PostgresFirstThenAsyncMirror(t *testing.T) {
-	cores := 8
-	req := domain.UpdateDeployedProductRequest{ID: testDeploymentUUID, Cores: &cores}
-
-	called := make(chan struct{})
-	var mu sync.Mutex
-	var gotReq domain.UpdateDeployedProductRequest
-	mirror := &stubMirrorDeployedProductService{
-		updateDeployedProduct: func(_ context.Context, r domain.UpdateDeployedProductRequest) (domain.UpdateDeployedProductResponse, error) {
-			mu.Lock()
-			gotReq = r
-			mu.Unlock()
-			close(called)
-			return domain.UpdateDeployedProductResponse{}, nil
-		},
-	}
-	repo := &stubDeployedProductRepo{
-		updateDeployedProductFields: func(_ context.Context, r domain.UpdateDeployedProductRequest, updatedBy string) (domain.UpdatedDeployedProduct, error) {
-			return domain.UpdatedDeployedProduct{ID: r.ID, UpdatedBy: updatedBy}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewDeployedProductServiceWithSNWriteback(repo, dispatcher, mirror)
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.UpdateDeployedProduct(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case <-called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateDeployedProduct was never called")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotReq.ID != req.ID || gotReq.Cores == nil || *gotReq.Cores != cores {
-		t.Errorf("mirror got %+v, want ID=%q Cores=%d", gotReq, req.ID, cores)
-	}
-}
-
-// A failed async mirror write must not fail the update itself -- Postgres
-// already committed, and the caller already has a 200 by the time the
-// mirror even runs.
-func TestDeployedProductService_UpdateDeployedProduct_MirrorFailureDoesNotFailTheUpdate(t *testing.T) {
-	cores := 8
-	req := domain.UpdateDeployedProductRequest{ID: testDeploymentUUID, Cores: &cores}
-
-	called := make(chan struct{})
-	mirror := &stubMirrorDeployedProductService{
-		updateDeployedProduct: func(context.Context, domain.UpdateDeployedProductRequest) (domain.UpdateDeployedProductResponse, error) {
-			close(called)
-			return domain.UpdateDeployedProductResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubDeployedProductRepo{
-		updateDeployedProductFields: func(_ context.Context, r domain.UpdateDeployedProductRequest, updatedBy string) (domain.UpdatedDeployedProduct, error) {
-			return domain.UpdatedDeployedProduct{ID: r.ID, UpdatedBy: updatedBy}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewDeployedProductServiceWithSNWriteback(repo, dispatcher, mirror)
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.UpdateDeployedProduct(ctx, req); err != nil {
-		t.Fatalf("unexpected error from UpdateDeployedProduct despite Postgres succeeding: %v", err)
-	}
-
-	select {
-	case <-called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.UpdateDeployedProduct was never called")
-	}
-}
-
-// TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidRequest proves the
-// dual-write path calls the same validateUpdateDeployedProductRequest checks
-// the ServiceNow-only path always enforced, rather than writing an
-// otherwise-rejected request straight to Postgres.
+// TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidRequest proves
+// UpdateDeployedProduct runs validateUpdateDeployedProductRequest rather than
+// writing an otherwise-rejected request straight to Postgres.
 func TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidRequest(t *testing.T) {
-	mirror := &stubMirrorDeployedProductService{}
 	repo := &stubDeployedProductRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewDeployedProductServiceWithSNWriteback(repo, dispatcher, mirror)
+	svc := NewDeployedProductService(repo)
 
 	// Neither a detail field nor Active is set.
 	_, err := svc.UpdateDeployedProduct(context.Background(), domain.UpdateDeployedProductRequest{ID: testDeploymentUUID})
@@ -405,10 +190,8 @@ func TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidRequest(t *t
 // ever reaching the repository, rather than surfacing as a raw Postgres
 // enum-cast error.
 func TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidCategory(t *testing.T) {
-	mirror := &stubMirrorDeployedProductService{}
 	repo := &stubDeployedProductRepo{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewDeployedProductServiceWithSNWriteback(repo, dispatcher, mirror)
+	svc := NewDeployedProductService(repo)
 
 	bogus := "not-a-real-category"
 	_, err := svc.UpdateDeployedProduct(context.Background(), domain.UpdateDeployedProductRequest{ID: testDeploymentUUID, Category: &bogus})
@@ -425,11 +208,6 @@ func TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidCategory(t *
 // otherwise-unchanged deployed product shouldn't have to touch an unrelated
 // field just to satisfy this validation.
 func TestDeployedProductService_UpdateDeployedProduct_CategoryAloneIsSufficient(t *testing.T) {
-	mirror := &stubMirrorDeployedProductService{
-		updateDeployedProduct: func(context.Context, domain.UpdateDeployedProductRequest) (domain.UpdateDeployedProductResponse, error) {
-			return domain.UpdateDeployedProductResponse{}, nil
-		},
-	}
 	var gotCategory *string
 	repo := &stubDeployedProductRepo{
 		updateDeployedProductFields: func(ctx context.Context, req domain.UpdateDeployedProductRequest, updatedBy string) (domain.UpdatedDeployedProduct, error) {
@@ -437,8 +215,7 @@ func TestDeployedProductService_UpdateDeployedProduct_CategoryAloneIsSufficient(
 			return domain.UpdatedDeployedProduct{ID: req.ID}, nil
 		},
 	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewDeployedProductServiceWithSNWriteback(repo, dispatcher, mirror)
+	svc := NewDeployedProductService(repo)
 
 	ms := "ms"
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
@@ -452,8 +229,7 @@ func TestDeployedProductService_UpdateDeployedProduct_CategoryAloneIsSufficient(
 
 // TestDeployedProductService_SearchDeployedProducts_ForwardsProductCategories
 // guards against a regression CodeRabbit caught on PR #2189: once
-// SearchDeployedProducts stopped delegating to ServiceNow under dual-write
-// (see that method's own doc comment), ProductCategories had nowhere to go
+// SearchDeployedProducts stopped delegating elsewhere, ProductCategories had nowhere to go
 // but the Postgres repository -- the category predicate is implemented
 // there (deployed_product_repo.go), so the service must forward the filter
 // rather than reject it.
@@ -523,7 +299,7 @@ func TestDeployedProductService_SearchProjectsByProductVersion_RejectsInvalidPro
 
 // TestDeployedProductService_SearchProjectsByProductVersion_AppliesMandatoryExclusions
 // proves the service passes the SAME package-level mandatory exclusion
-// policy the ServiceNow implementation uses (mandatoryExcludeClosureStates/
+// policy (mandatoryExcludeClosureStates/
 // mandatoryExcludeSubscriptionTypes) through to the repository, rather than
 // leaving it to the caller or silently dropping it -- the whole point of
 // this being a fixed policy, not a request field.

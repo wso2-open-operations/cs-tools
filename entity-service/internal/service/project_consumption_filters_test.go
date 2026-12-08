@@ -103,26 +103,6 @@ func TestSearchProjects_ConsumptionFiltersNeedAnInternalCaller(t *testing.T) {
 	}
 }
 
-func TestSearchProjects_LegacySourceRejectsConsumptionFilters(t *testing.T) {
-	cases := map[string]domain.SearchProjectsRequest{
-		"licenseDownloaded": {LicenseDownloaded: ptrBool(true)},
-		"licence window":    {LicenseDownloadedTo: "2026-01-01"},
-		"usagePublished":    {UsagePublished: ptrBool(true)},
-		"usage window":      {UsagePublishedFrom: "2026-01-01"},
-		"usageSource":       {UsageSource: domain.UsageSourceAPICall},
-	}
-	for name, req := range cases {
-		t.Run(name, func(t *testing.T) {
-			// A nil client would panic if the request got as far as the upstream call.
-			_, err := NewServiceNowProjectService(nil, nil).SearchProjects(t.Context(), req)
-			var ve *apierror.ValidationError
-			if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "is not supported on this data source") {
-				t.Fatalf("err = %v, want 400 unsupported", err)
-			}
-		})
-	}
-}
-
 func TestAggregateProjects_ConsumptionGroupings(t *testing.T) {
 	for _, groupBy := range []string{domain.ProjectGroupByLicenseDownloaded, domain.ProjectGroupByUsagePublished} {
 		t.Run(groupBy+" for an internal caller", func(t *testing.T) {

@@ -18,11 +18,8 @@ package service
 
 import (
 	"context"
-	"errors"
-	"net/http"
 	"testing"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
@@ -45,22 +42,5 @@ func TestCaseService_AggregateCases_ByProduct(t *testing.T) {
 	}
 	if len(resp.Groups) != 2 || resp.Groups[0].Key != "WSO2 API Manager" || resp.TotalRecords != 6 {
 		t.Errorf("got %+v, want the two product buckets and a total of 6", resp)
-	}
-}
-
-// TestSNCaseService_AggregateCases_RefusesProduct: the ServiceNow data
-// source has no product grouping, so it refuses one before any call.
-func TestSNCaseService_AggregateCases_RefusesProduct(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
-		t.Fatalf("ServiceNow must not be called")
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	_, err := svc.AggregateCases(ctx, domain.AggregateCasesRequest{GroupBy: "product"})
-	var ve *apierror.ValidationError
-	if !errors.As(err, &ve) || ve.Msg != `groupBy "product" is not supported by this data source` {
-		t.Errorf("err = %v, want the product grouping refusal", err)
 	}
 }

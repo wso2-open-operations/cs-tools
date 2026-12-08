@@ -16,9 +16,7 @@
 
 // GetCaseFeedback/CreateCaseFeedback (CaseRepository, implemented here
 // rather than inline in case_repo.go to keep that file from growing
-// further) back GET/POST /cases/{id}/feedback on the Postgres data source --
-// previously a hardcoded 503 ("case feedback is only supported for the
-// ServiceNow data source"), now that work_item_feedback_metric/
+// back GET/POST /cases/{id}/feedback, using work_item_feedback_metric/
 // work_item_feedback_metric_option (migration 0127, synced from ServiceNow's
 // asmt_metric/asmt_metric_definition) exist and are populated: the five
 // "<rating> - Reasons" metric rows are exactly the five emoji choices the
@@ -124,8 +122,8 @@ func resolveCaseFeedbackRating(metricName string) (rating int, label string, ok 
 // rating counts as "submitted" -- see FeedbackRepository's own doc comment
 // for why (a NULL rating is an issued-but-unanswered survey on the
 // ServiceNow-synced side; this Postgres-native path never creates such a
-// row at all, since CreateCaseFeedback always supplies a rating, but a
-// dual-write/synced environment could still have one).
+// row, since CreateCaseFeedback always supplies a rating, but a synced
+// environment could still have one).
 func (r *caseRepo) GetCaseFeedback(ctx context.Context, caseID string) (CaseFeedbackRow, bool, error) {
 	var (
 		id, ratingLabel string

@@ -395,10 +395,10 @@ func TestSLAEngineService_ApplyCaseFieldEffects_WorkaroundProvidedPauses(t *test
 }
 
 // TestSLAEngineService_ApplyCaseFieldEffects_OverridesWinOverAStaleFreshRead
-// is the regression guard for a CodeRabbit-caught gap: snCaseService's own
-// dual-write PATCH lands on the previous system first, and entity-service's
-// own Postgres mirror of that case is only caught up by a separate,
-// continuously-running sync job on its own schedule -- a fresh
+// is the regression guard for a CodeRabbit-caught gap: a case PATCH can land on
+// an upstream system first, and entity-service's
+// own Postgres copy of that case is only caught up by a separate
+// sync job on its own schedule -- a fresh
 // repository.CaseFacts read taken immediately afterward can still show the
 // OLD value. workaroundProvidedOverride/fixEtaSharedOverride exist so a
 // caller that already knows the authoritative, just-applied value can

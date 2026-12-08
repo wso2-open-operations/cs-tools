@@ -18,9 +18,8 @@ package service
 
 import "strings"
 
-// translateIncidentSLACondition is sn_sla_condition_translate.go's
-// translateSLACondition, for an INCIDENT-targeting sla_policy row instead of
-// a case-targeting one. It is a deliberately SEPARATE function, not a branch
+// translateIncidentSLACondition is translateSLACondition (shared_helpers.go),
+// for an INCIDENT-targeting sla_policy row instead of a case-targeting one. It is a deliberately SEPARATE function, not a branch
 // inside translateSLACondition, because case and incident policies share raw
 // field NAMES ("priority", "state") that mean completely different things in
 // completely different numeric vocabularies on the external sync job's own

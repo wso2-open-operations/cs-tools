@@ -531,16 +531,6 @@ func TestListSpecialistHandoffTeams(t *testing.T) {
 		t.Errorf("no config: %+v, want an empty list", got.Teams)
 	}
 
-	sn := &snIncidentService{}
-	for service, want := range map[string]string{
-		hoChoreoService:   "choreo-special-ops,choreo-runtime-team,choreo-apim-team",
-		hoAsgardeoService: "asgardeo-special-ops",
-		hoMoesifService:   "",
-	} {
-		if got, _ := sn.ListSpecialistHandoffTeams(context.Background(), service); keys(got) != want || got.Teams == nil {
-			t.Errorf("ServiceNow teams for %s: %q, want %q", service, keys(got), want)
-		}
-	}
 }
 
 // TestIncidentView_SpecialistHandoff: the view offers the handoff exactly

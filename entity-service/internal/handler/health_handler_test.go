@@ -95,9 +95,9 @@ func TestDatabaseCheck_FailureLeaksNoDetail(t *testing.T) {
 }
 
 func TestDatabaseCheck_NoPoolIsNotAFailure(t *testing.T) {
-	// This probe alerts on a Postgres outage, and a DATA_SOURCE=servicenow
-	// deployment has no Postgres to be out — answering 503 there would
-	// alert continuously on a database that is not supposed to exist.
+	// This probe alerts on a Postgres outage, and a deployment with no pool
+	// (tests only; production always has one) has no Postgres to be out --
+	// answering 503 there would alert continuously.
 	rec := httptest.NewRecorder()
 
 	NewHealthHandler(nil).DatabaseCheck(rec, httptest.NewRequest(http.MethodGet, "/health/database", nil))

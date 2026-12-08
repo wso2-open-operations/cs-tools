@@ -35,14 +35,11 @@ type srCatalogReader interface {
 
 // WithServiceRequestCatalog attaches the catalog CreateCase derives a service
 // request's subject and description from (fillServiceRequestText), the same
-// post-construction wiring as WithCSEngineerRole. A no-op if svc is neither a
-// *caseService nor a *snCaseService, or if catalog is nil.
+// post-construction wiring as WithCSEngineerRole. A no-op if svc is not a
+// *caseService, or if catalog is nil.
 func WithServiceRequestCatalog(svc CaseService, catalog CatalogService) CaseService {
 	if cs, ok := svc.(*caseService); ok && catalog != nil {
 		cs.srCatalog = catalog
-	}
-	if sn, ok := svc.(*snCaseService); ok && catalog != nil {
-		sn.srCatalog = catalog
 	}
 	return svc
 }

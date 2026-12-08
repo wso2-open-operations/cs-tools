@@ -93,16 +93,6 @@ func TestChangeRequestPlanFieldsIntegration_PortalCreateShowsThePlanAtOnce(t *te
 	assertPlanFields(t, scoped, repo, resp.ChangeRequest.ID, crPlanRollback, crPlanRisk)
 }
 
-func TestChangeRequestPlanFieldsIntegration_ServiceNowFirstCreateShowsThePlanAtOnce(t *testing.T) {
-	scoped := changeRequestCreatePool(t)
-	repo := repository.NewChangeRequestRepository(scoped)
-	if _, err := repo.CreateChangeRequestFromServiceNow(repository.WithSystemIdentity(context.Background()),
-		planCreateRequest(), crCreateSNID, crCreateSNNumber, "cr-create-test@test.local"); err != nil {
-		t.Fatalf("CreateChangeRequestFromServiceNow: %v", err)
-	}
-	assertPlanFields(t, scoped, repo, crCreateSNID, crPlanRollback, crPlanRisk)
-}
-
 // A change request created before the fix holds the plan only in backout_plan /
 // risk_impact_analysis: the read falls back to them.
 func TestChangeRequestPlanFieldsIntegration_OlderRowsShowThePlanFromTheOlderColumns(t *testing.T) {

@@ -86,8 +86,7 @@ range, one account, onboarding status, region, sub region, onboarding owner (by 
 or team), five onboarding date ranges, Salesforce project ids, subscription types to
 exclude, project keys to exclude, and whether the project is overridden out of the
 automatic Account Closure Process (true or false; omitted means no filter). That last
-filter is supported only on the Postgres data source; the legacy data source refuses a
-request that sets it.
+filter is supported only on the Postgres data source.
 Any value that is not one of the allowed choices shall be refused with a message listing
 the allowed choices. A date range whose start is after its end shall be refused.
 *Check:* filter by closure state "Closed"; refused, because only Open, Restricted and
@@ -297,8 +296,7 @@ days the counts are for, not the days they were uploaded. `licenseDownloaded` fa
 as no project without a download time can match.
 
 **PRJ-107** These filters and the two groupings shall be **internal callers only**: any other
-caller gets 403 before the repository is reached, and the legacy data source refuses them with
-a 400 instead of ignoring them. No secret and no uploader address is ever returned by them.
+caller gets 403 before the repository is reached. No secret and no uploader address is ever returned by them.
 
 ## 12. Open questions for the product owner
 

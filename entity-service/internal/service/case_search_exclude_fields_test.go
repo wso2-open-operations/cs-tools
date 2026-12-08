@@ -17,8 +17,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -81,40 +79,5 @@ func TestCaseService_SearchCases_ExcludeFieldsReachesRepository(t *testing.T) {
 	}
 	if !gotReq.ExcludesField(domain.SearchExcludeFieldDescription) {
 		t.Error("excludeFields did not reach the repository")
-	}
-}
-
-// The ServiceNow-backed service cannot leave the field out of its upstream
-// response, so it drops it; without the flag the description is returned.
-func TestSNCaseService_SearchCases_ExcludeDescription(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/cases/search", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"cases":  []map[string]any{{"id": "0123456789abcdef0123456789abcdef", "number": "CS0000001", "title": "t", "description": "<p>body</p>"}},
-			"total":  1,
-			"offset": 0,
-			"limit":  20,
-		})
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken("token")
-
-	resp, err := svc.SearchCases(ctx, domain.SearchCasesRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.Cases) != 1 || resp.Cases[0].Description == nil || *resp.Cases[0].Description != "<p>body</p>" {
-		t.Fatalf("default response must keep the description, got %+v", resp.Cases)
-	}
-
-	resp, err = svc.SearchCases(ctx, domain.SearchCasesRequest{ExcludeFields: []string{"description"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.Cases[0].Description != nil {
-		t.Errorf("description must be omitted, got %q", *resp.Cases[0].Description)
-	}
-	if _, err := svc.SearchCases(ctx, domain.SearchCasesRequest{ExcludeFields: []string{"bogus"}}); err == nil {
-		t.Error("expected a validation error for an unknown excludeFields value")
 	}
 }

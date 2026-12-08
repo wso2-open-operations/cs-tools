@@ -179,16 +179,6 @@ type CallRequestRepository interface {
 	// series. Returns a NotFoundError
 	// if req.CaseID is not an existing case-like work item.
 	CreateCallRequest(ctx context.Context, req domain.CreateCallRequestRequest, callerID, callerEmail string) (domain.CreateCallRequestResponse, error)
-	// CreateCallRequestFromServiceNow inserts a call request using id/createdBy/
-	// createdOn exactly as ServiceNow assigned them (DATA_SOURCE=postgres-servicenow-dual-write's
-	// ServiceNow-first CREATE path, callRequestService.createCallRequestSNFirst)
-	// rather than generating its own id -- see that method's own doc comment
-	// for why. callerID still attributes customer_call.opened_by_id to the
-	// resolved caller, matching CreateCallRequest's own attribution; number
-	// is left NULL (the source system's create response carries no
-	// number at all). Returns a NotFoundError if
-	// req.CaseID is not an existing case-like work item.
-	CreateCallRequestFromServiceNow(ctx context.Context, req domain.CreateCallRequestRequest, id, createdBy string, createdOn time.Time, callerID string) (domain.CreateCallRequestResponse, error)
 	// SearchCallRequests returns the call requests of one case, newest first,
 	// optionally narrowed to states, with the total before pagination.
 	SearchCallRequests(ctx context.Context, caseID string, states []domain.CallRequestStateType, pagination domain.Pagination) ([]domain.CallRequestView, int, error)
@@ -200,19 +190,6 @@ type CallRequestRepository interface {
 	// unchanged). Returns a NotFoundError if no call request matches (or, when
 	// req.CaseID is set, none belongs to that case).
 	UpdateCallRequest(ctx context.Context, req domain.UpdateCallRequestRequest, assigneeID *string, callerEmail string) (domain.UpdateCallRequestResponse, error)
-	// SetCallRequestSNSysID best-effort persists ServiceNow's own sys_id for
-	// the call request identified by id (migration 0135) -- called from
-	// CreateCallRequest's async ServiceNow mirror success path, never from
-	// the synchronous request path. A no-op (returns nil) if id does not
-	// exist: the row may have raced with a concurrent delete, and this is
-	// itself a best-effort follow-up to an already-succeeded mirror write,
-	// not something that should surface as a dispatcher failure.
-	SetCallRequestSNSysID(ctx context.Context, id, snSysID string) error
-	// GetCallRequestSNSysID returns the ServiceNow sys_id previously stored
-	// for id by SetCallRequestSNSysID, or nil if none is stored yet (the
-	// CREATE mirror hasn't run, hasn't finished, or failed -- see
-	// sn_writeback_failures). Returns a NotFoundError if id does not exist.
-	GetCallRequestSNSysID(ctx context.Context, id string) (*string, error)
 }
 
 type callRequestRepo struct {
@@ -513,56 +490,6 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 	return resp, nil
 }
 
-// CreateCallRequestFromServiceNow implements CallRequestRepository. Same
-// shape as CreateCallRequest's own INSERT ... SELECT ... FROM work_item
-// (so a nonexistent, or non-case-like, req.CaseID still yields a
-// NotFoundError rather than a bare foreign-key violation, and the
-// announcement visibility leak guard still applies) -- the only difference
-// is id/created_on/created_by/updated_by come from the already-SUCCESSFUL
-// ServiceNow create (id, createdBy, createdOn) rather than being generated
-// here.
-func (r *callRequestRepo) CreateCallRequestFromServiceNow(ctx context.Context, req domain.CreateCallRequestRequest, id, createdBy string, createdOn time.Time, callerID string) (domain.CreateCallRequestResponse, error) {
-	times, err := json.Marshal(req.UTCTimes)
-	if err != nil {
-		return domain.CreateCallRequestResponse{}, fmt.Errorf("encode utcTimes: %w", err)
-	}
-
-	query := `
-		INSERT INTO customer_call (
-			id, created_on, updated_on, created_by, updated_by,
-			work_item_id, opened_by_id, opened_on, is_active, state,
-			duration, reason, final_times
-		)
-		SELECT $1::text::uuid, $2, $2, $3, $3,
-		       wi.id, $4::text::uuid, $2, TRUE, $9::text::customer_call_state_enum,
-		       make_interval(mins => $5::int), $6::text, $7::text::jsonb
-		FROM work_item wi
-		WHERE wi.id = $8::text::uuid AND wi.type = ANY(` + caseLikeWorkItemTypes + `)
-		  AND ` + announcementVisibilityLeakGuard + `
-		RETURNING id, created_on`
-
-	stateEnum := createCallRequestStateEnum(req.State)
-	var gotID string
-	var gotCreatedOn time.Time
-	err = r.db.QueryRow(ctx, query,
-		id, createdOn, createdBy, callerID, req.DurationMinutes, req.Reason, string(times), req.CaseID, stateEnum,
-	).Scan(&gotID, &gotCreatedOn)
-	if errors.Is(err, pgx.ErrNoRows) || IsRLSPolicyViolation(err) {
-		return domain.CreateCallRequestResponse{}, &apierror.NotFoundError{Msg: "case not found"}
-	}
-	if err != nil {
-		return domain.CreateCallRequestResponse{}, fmt.Errorf("create call request from servicenow: %w", err)
-	}
-
-	var resp domain.CreateCallRequestResponse
-	resp.Message = "Call request created successfully."
-	resp.CallRequest.ID = gotID
-	resp.CallRequest.CreatedOn = gotCreatedOn.UTC().Format(time.RFC3339)
-	resp.CallRequest.CreatedBy = createdBy
-	resp.CallRequest.State = CallRequestStateFromEnum(stateEnum)
-	return resp, nil
-}
-
 // UpdateCallRequest implements CallRequestRepository.
 //
 // Every optional field is applied with COALESCE, so an absent field leaves the
@@ -704,26 +631,4 @@ func (r *callRequestRepo) UpdateCallRequest(ctx context.Context, req domain.Upda
 	resp.CallRequest.UpdatedOn = updatedOn.UTC().Format(time.RFC3339)
 	resp.CallRequest.UpdatedBy = callerEmail
 	return resp, nil
-}
-
-// SetCallRequestSNSysID implements CallRequestRepository.
-func (r *callRequestRepo) SetCallRequestSNSysID(ctx context.Context, id, snSysID string) error {
-	_, err := r.db.Exec(ctx, `UPDATE customer_call SET sn_sys_id = $1 WHERE id = $2::text::uuid`, snSysID, id)
-	if err != nil {
-		return fmt.Errorf("set call request sn sys id: %w", err)
-	}
-	return nil
-}
-
-// GetCallRequestSNSysID implements CallRequestRepository.
-func (r *callRequestRepo) GetCallRequestSNSysID(ctx context.Context, id string) (*string, error) {
-	var snSysID *string
-	err := r.db.QueryRow(ctx, `SELECT sn_sys_id FROM customer_call WHERE id = $1::text::uuid`, id).Scan(&snSysID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, &apierror.NotFoundError{Msg: "call request not found"}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get call request sn sys id: %w", err)
-	}
-	return snSysID, nil
 }

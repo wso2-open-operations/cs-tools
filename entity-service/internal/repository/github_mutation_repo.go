@@ -62,13 +62,6 @@ type NewServiceRequestFromIssue struct {
 	// (migration 0206).
 	Owner      string
 	Repository string
-	// ServiceNowID, ServiceNowNumber and ServiceNowWSO2ID are the record
-	// ServiceNow created first, under dual-write (its sys_id as a UUID, its CS
-	// number, its WSO2 Case ID). Set, the Postgres row takes them as they are,
-	// as a portal-created record does; empty, the GitHub series numbers it.
-	ServiceNowID     string
-	ServiceNowNumber string
-	ServiceNowWSO2ID string
 }
 
 type NewChangeRequestFromIssue struct {
@@ -92,14 +85,6 @@ type NewChangeRequestFromIssue struct {
 	Catalog string
 	SRType  string
 	Fields  map[string]string
-	// ServiceNowDescription is the description as ServiceNow holds it, for a
-	// record ServiceNow numbered (created ServiceNow-first). Such a record
-	// keeps ServiceNow's text on an edit, as on create; a record of the GitHub
-	// series (SR-GH-/CHG-GH-) keeps the issue's Markdown, which the portal
-	// renders by that prefix. A record numbered natively (project-bound, no
-	// ServiceNowDescription supplied) also takes Description, because this
-	// field is empty for it. Empty always writes Description.
-	ServiceNowDescription string
 }
 
 // ErrChangeRequestExists means the issue already has one.
@@ -226,12 +211,11 @@ func (r *githubMutationRepository) UpdateFromIssue(ctx context.Context, id strin
 		const updateWorkItem = `
 			UPDATE work_item
 			SET subject     = $2,
-			    description = COALESCE(CASE WHEN number LIKE 'SR-GH-%' OR number LIKE 'CHG-GH-%' THEN $3
-			                                ELSE COALESCE($5, $3) END, description),
+			    description = COALESCE($3, description),
 			    updated_on  = NOW(),
 			    updated_by  = $4
 			WHERE id = $1::uuid`
-		if _, err := tx.Exec(ctx, updateWorkItem, id, in.Subject, nullable(in.Description), in.CreatedBy, nullable(in.ServiceNowDescription)); err != nil {
+		if _, err := tx.Exec(ctx, updateWorkItem, id, in.Subject, nullable(in.Description), in.CreatedBy); err != nil {
 			return fmt.Errorf("github: update work item: %w", err)
 		}
 
@@ -516,24 +500,20 @@ func (r *githubMutationRepository) CreateServiceRequestFromIssue(ctx context.Con
 			                       number, wso2_id, subject, type, description,
 			                       account_id, github_issue_number,
 			                       project_id, github_owner, github_repository)
-			VALUES (COALESCE(NULLIF($9, '')::uuid, gen_random_uuid()), NOW(), NOW(), $1, $1,
-			        -- Numbers supplied by the caller first (a record created in the
-			        -- backing system first). Otherwise a record with a project takes
-			        -- the native series a portal-created service request takes: the CS
-			        -- number and the project-key id (<KEY>-<n>). A record with no
-			        -- project cannot have a project-key id (next_wso2_id raises), so
-			        -- it keeps the GitHub series. COALESCE and CASE both stop at the
-			        -- first branch that applies, so no sequence is advanced for a
-			        -- record that does not use it.
-			        COALESCE(NULLIF($10, ''),
-			                 CASE WHEN NULLIF($6, '') IS NOT NULL
-			                      THEN next_work_item_number('SERVICE_REQUEST'::work_item_type_enum)
-			                      ELSE next_github_service_request_number() END),
+			VALUES (gen_random_uuid(), NOW(), NOW(), $1, $1,
+			        -- A record with a project takes the native series a
+			        -- portal-created service request takes: the CS number and the
+			        -- project-key id (<KEY>-<n>). A record with no project cannot have
+			        -- a project-key id (next_wso2_id raises), so it keeps the GitHub
+			        -- series. CASE stops at the first branch that applies, so no
+			        -- sequence is advanced for a record that does not use it.
+			        CASE WHEN NULLIF($6, '') IS NOT NULL
+			             THEN next_work_item_number('SERVICE_REQUEST'::work_item_type_enum)
+			             ELSE next_github_service_request_number() END,
 			        -- Required for SERVICE_REQUEST by work_item_wso2_id_required_by_type.
-			        COALESCE(NULLIF($11, ''),
-			                 CASE WHEN NULLIF($6, '') IS NOT NULL
-			                      THEN next_wso2_id(NULLIF($6, '')::uuid)
-			                      ELSE next_github_service_request_wso2_id() END),
+			        CASE WHEN NULLIF($6, '') IS NOT NULL
+			             THEN next_wso2_id(NULLIF($6, '')::uuid)
+			             ELSE next_github_service_request_wso2_id() END,
 			        $2, 'SERVICE_REQUEST', $3,
 			        NULLIF($4, '')::uuid, $5,
 			        NULLIF($6, '')::uuid, NULLIF($7, ''), NULLIF($8, ''))
@@ -542,7 +522,6 @@ func (r *githubMutationRepository) CreateServiceRequestFromIssue(ctx context.Con
 		if err := tx.QueryRow(ctx, insertWorkItem,
 			in.CreatedBy, in.Subject, nullable(in.Description), in.AccountID, in.IssueNumber,
 			in.ProjectID, in.Owner, in.Repository,
-			in.ServiceNowID, in.ServiceNowNumber, in.ServiceNowWSO2ID,
 		).Scan(&id, &number); err != nil {
 			// A concurrent delivery for the same issue got here first. GitHub sends
 			// an issue as several events (opened, then labeled), so this is the

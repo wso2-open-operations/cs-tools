@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -39,17 +38,8 @@ type DeploymentRepository interface {
 	SearchDeployments(ctx context.Context, req domain.SearchDeploymentsRequest) ([]domain.DeploymentView, int, error)
 	// CreateDeployment inserts a deployment row generating id and sequential number natively in PostgreSQL.
 	CreateDeployment(ctx context.Context, req domain.CreateDeploymentRequest, createdBy string) (domain.CreatedDeployment, error)
-	// CreateDeploymentFromServiceNow inserts a deployment row using identity
-	// (id/number) ServiceNow has already assigned -- see
-	// deploymentService.createDeploymentSNFirst's own doc comment for why:
-	// deployment.number is NOT NULL UNIQUE and Postgres has no generator for
-	// it, the same unresolved problem case.number had before
-	// CreateCaseFromServiceNow.
-	CreateDeploymentFromServiceNow(ctx context.Context, req domain.CreateDeploymentRequest, id, number, createdBy string, createdOn time.Time) (domain.CreatedDeployment, error)
-	// UpdateDeploymentFields applies a Postgres-side update for the same
-	// field group UpdateDeploymentRequest itself enforces (detail fields XOR
-	// Active=false) -- called on the DUAL_WRITE data source's Postgres-first
-	// leg; the ServiceNow mirror runs separately and asynchronously.
+	// UpdateDeploymentFields applies an update for the same field group
+	// UpdateDeploymentRequest itself enforces (detail fields XOR Active=false).
 	UpdateDeploymentFields(ctx context.Context, req domain.UpdateDeploymentRequest, updatedBy string) (domain.UpdatedDeployment, error)
 }
 
@@ -275,48 +265,6 @@ func (r *deploymentRepo) CreateDeployment(ctx context.Context, req domain.Create
 			}
 		}
 		return domain.CreatedDeployment{}, fmt.Errorf("create deployment: %w", err)
-	}
-	return created, nil
-}
-
-const createDeploymentFromServiceNowQuery = `
-	INSERT INTO deployment (
-		id, created_on, updated_on, created_by, updated_by,
-		number, name, description, type, is_active, project_id
-	)
-	VALUES (
-		$1, $2, $2, $3, $3,
-		$4, $5, NULLIF($6, ''), $7::deployment_type_enum, TRUE, $8
-	)
-	RETURNING id, created_on, created_by`
-
-// CreateDeploymentFromServiceNow implements DeploymentRepository.
-func (r *deploymentRepo) CreateDeploymentFromServiceNow(ctx context.Context, req domain.CreateDeploymentRequest, id, number, createdBy string, createdOn time.Time) (domain.CreatedDeployment, error) {
-	// deployment_type_enum's Postgres labels are UPPER_SNAKE ("STAGING"), but
-	// domain.DeploymentType's canonical form is lowercase ("staging",
-	// domain/entity.go's DeploymentTypeStaging etc.) -- ToUpper before the
-	// cast, same convention case_repo.go's own inserts follow for every
-	// domain enum they write (e.g. strings.ToUpper(string(req.IssueType))).
-	var deploymentType string
-	if req.Type != nil {
-		deploymentType = strings.ToUpper(string(*req.Type))
-	}
-
-	var created domain.CreatedDeployment
-	err := r.db.QueryRow(ctx, createDeploymentFromServiceNowQuery,
-		id, createdOn, createdBy,
-		number, req.Name, req.Description, deploymentType, req.ProjectID,
-	).Scan(&created.ID, &created.CreatedOn, &created.CreatedBy)
-	if err != nil {
-		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-			switch pgErr.Code {
-			case "23505": // unique_violation -- number or id already exists
-				return domain.CreatedDeployment{}, &apierror.ValidationError{Msg: "a deployment with this identity already exists"}
-			case "23503": // foreign_key_violation -- project_id does not exist
-				return domain.CreatedDeployment{}, &apierror.ValidationError{Msg: "projectId does not exist"}
-			}
-		}
-		return domain.CreatedDeployment{}, fmt.Errorf("create deployment from servicenow: %w", err)
 	}
 	return created, nil
 }

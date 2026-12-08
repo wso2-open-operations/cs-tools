@@ -51,23 +51,6 @@ func validateProjectConsumptionFilters(req domain.SearchProjectsRequest) error {
 	return nil
 }
 
-// rejectPostgresOnlyProjectConsumptionSearch is rejectPostgresOnlyProjectSearch's
-// share for the licence-download and usage filters: the legacy data source has
-// neither table, so the filters are refused instead of ignored. The date
-// bounds are covered by the project date range loop.
-func rejectPostgresOnlyProjectConsumptionSearch(req domain.SearchProjectsRequest) error {
-	if req.LicenseDownloaded != nil {
-		return &apierror.ValidationError{Msg: errProjectSearchUnsupported("licenseDownloaded")}
-	}
-	if req.UsagePublished != nil {
-		return &apierror.ValidationError{Msg: errProjectSearchUnsupported("usagePublished")}
-	}
-	if req.UsageSource != "" {
-		return &apierror.ValidationError{Msg: errProjectSearchUnsupported("usageSource")}
-	}
-	return nil
-}
-
 // validateProjectConsumptionGrouping refuses a consumption grouping beside the
 // filters it already splits the projects by: a groupBy of licenseDownloaded
 // beside licenseDownloaded (or a download window), or of usagePublished beside

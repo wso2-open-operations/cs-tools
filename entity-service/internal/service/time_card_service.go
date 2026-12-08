@@ -67,24 +67,6 @@ var validTimeCardState = map[domain.TimeCardState]bool{
 type timeCardService struct {
 	repo     repository.TimeCardRepository
 	userRepo repository.UserRepository
-	// snWriteback/snMirror back CreateTimeCard's, UpdateTimeCard's, and
-	// DeleteTimeCard's best-effort, asynchronous ServiceNow mirror writes
-	// under DATA_SOURCE=postgres-servicenow-dual-write -- both nil in every
-	// other mode. Set only via NewTimeCardServiceWithSNWriteback.
-	//
-	// Update/DeleteTimeCard's mirrors need an id mapping CreateTimeCard
-	// didn't used to record: unlike case/change_request/incident (whose
-	// CREATE is ServiceNow-first under this data source, so their Postgres
-	// id IS the real ServiceNow sys_id round-tripped through sysidToUUID),
-	// CreateTimeCard is Postgres-first -- time_card.id is a plain
-	// Postgres-generated UUID with no ServiceNow counterpart. Migration
-	// 000088 adds time_card.sn_sys_id for exactly this: CreateTimeCard's own
-	// mirror success path now persists it (best-effort, asynchronously --
-	// see that method below), and Update/DeleteTimeCard's mirrors look it up
-	// before dispatching, skipping silently (not erroring) when it is still
-	// NULL.
-	snWriteback *SNWritebackDispatcher
-	snMirror    TimeCardService
 	// projectHours, when set, refreshes the card's project hours after a
 	// state transition commits. Optional: nil keeps the old behaviour.
 	projectHours ProjectHoursRecomputer
@@ -101,7 +83,7 @@ type ProjectHoursRecomputer interface {
 
 // WithTimeCardProjectHours makes svc refresh a project's hours after each
 // time card state transition (approve, reject). svc must be what
-// NewTimeCardService or NewTimeCardServiceWithSNWriteback returned; any other
+// NewTimeCardService returned; any other
 // value, or a nil recomputer, returns svc unchanged.
 func WithTimeCardProjectHours(svc TimeCardService, r ProjectHoursRecomputer) TimeCardService {
 	if s, ok := svc.(*timeCardService); ok && r != nil {
@@ -111,7 +93,7 @@ func WithTimeCardProjectHours(svc TimeCardService, r ProjectHoursRecomputer) Tim
 }
 
 // refreshProjectHours is best-effort and runs after the transition has
-// committed and the mirror has been dispatched: a failure is logged and the
+// committed: a failure is logged and the
 // approval still succeeds, the hourly recompute heals the project. The card's
 // own project is refreshed first, then every sibling project (one linked to
 // any of the same opportunities, which shares the pools), deduplicated, each
@@ -144,18 +126,6 @@ func (s *timeCardService) refreshProjectHours(ctx context.Context, view domain.T
 // NewTimeCardService constructs a TimeCardService backed by Postgres.
 func NewTimeCardService(repo repository.TimeCardRepository, userRepo repository.UserRepository) TimeCardService {
 	return &timeCardService{repo: repo, userRepo: userRepo}
-}
-
-// NewTimeCardServiceWithSNWriteback is NewTimeCardService plus the wiring
-// DATA_SOURCE=postgres-servicenow-dual-write needs: CreateTimeCard dispatches
-// a best-effort, asynchronous ServiceNow mirror write onto mirror after the
-// Postgres write commits -- see CreateTimeCard's own doc comment, and
-// timeCardService's own doc comment on why Update/DeleteTimeCard are not
-// mirrored. A separate constructor rather than extending NewTimeCardService's
-// own signature, same reasoning as NewCaseServiceWithSNWriteback's own doc
-// comment.
-func NewTimeCardServiceWithSNWriteback(repo repository.TimeCardRepository, userRepo repository.UserRepository, dispatcher *SNWritebackDispatcher, mirror TimeCardService) TimeCardService {
-	return &timeCardService{repo: repo, userRepo: userRepo, snWriteback: dispatcher, snMirror: mirror}
 }
 
 // currentUserID resolves the caller's user id from their x-user-id-token --
@@ -455,39 +425,6 @@ func (s *timeCardService) CreateTimeCard(ctx context.Context, req domain.CreateT
 		return domain.TimeCardMutationResponse{}, err
 	}
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise -- see
-	// timeCardService's own doc comment). Postgres has already committed by
-	// this point. On success, the ServiceNow-side id this mirror creates is
-	// persisted back onto the Postgres row (migration 0135's
-	// time_card.sn_sys_id) -- itself a second best-effort, asynchronous
-	// write: if it fails, the row simply has no id yet, the same "not yet
-	// mirrorable" state Update/DeleteTimeCard's mirrors already tolerate.
-	if s.snWriteback != nil {
-		mirrorReq := req
-		pgID := view.ID
-		s.snWriteback.Dispatch(ctx, "time_card", pgID, "create",
-			map[string]any{"caseId": req.CaseID, "projectId": req.ProjectID, "date": req.Date},
-			func(writeCtx context.Context) error {
-				snResp, err := s.snMirror.CreateTimeCard(writeCtx, mirrorReq)
-				if err != nil {
-					return err
-				}
-				if snResp.TimeCard == nil {
-					slog.WarnContext(writeCtx, "sn writeback: time card create mirror succeeded but returned no time card to read its sys_id from",
-						"timeCardId", pgID)
-					return nil
-				}
-				snSysID := uuidToSysid(snResp.TimeCard.ID)
-				if setErr := s.repo.SetTimeCardSNSysID(writeCtx, pgID, snSysID); setErr != nil {
-					slog.WarnContext(writeCtx, "sn writeback: time card created in ServiceNow but persisting its sys_id back onto Postgres failed -- update/delete mirrors for this row will keep skipping until this is fixed",
-						"timeCardId", pgID, "error", setErr)
-				}
-				return nil
-			},
-		)
-	}
-
 	return domain.TimeCardMutationResponse{Message: "Time card created successfully", TimeCard: &view}, nil
 }
 
@@ -514,7 +451,6 @@ func (s *timeCardService) UpdateTimeCard(ctx context.Context, req domain.UpdateT
 		if err != nil {
 			return domain.TimeCardMutationResponse{}, err
 		}
-		s.dispatchTimeCardUpdateMirror(ctx, req)
 		s.refreshProjectHours(ctx, view)
 		return domain.TimeCardMutationResponse{Message: "Time card updated successfully", TimeCard: &view}, nil
 	}
@@ -541,43 +477,7 @@ func (s *timeCardService) UpdateTimeCard(ctx context.Context, req domain.UpdateT
 	if err != nil {
 		return domain.TimeCardMutationResponse{}, err
 	}
-	s.dispatchTimeCardUpdateMirror(ctx, req)
 	return domain.TimeCardMutationResponse{Message: "Time card updated successfully", TimeCard: &view}, nil
-}
-
-// dispatchTimeCardUpdateMirror dispatches UpdateTimeCard's best-effort
-// ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write only
-// (a no-op when snWriteback is nil). Called from both of UpdateTimeCard's
-// return paths (state transition and field edit) with the same, unmodified
-// req -- snMirror.UpdateTimeCard already rejects combining a state
-// transition with field edits (see its own doc comment), the same mutual
-// exclusion the Postgres path above already enforces, so req needs no
-// branch-specific handling here. The SN sys_id lookup happens inside the
-// dispatched closure, after any earlier-queued job for this same time card
-// (e.g. the CREATE mirror that persists it) has already applied -- the
-// dispatcher serializes jobs per entity key precisely so this ordering
-// holds.
-func (s *timeCardService) dispatchTimeCardUpdateMirror(ctx context.Context, req domain.UpdateTimeCardRequest) {
-	if s.snWriteback == nil {
-		return
-	}
-	mirrorReq := req
-	s.snWriteback.Dispatch(ctx, "time_card", req.ID, "update",
-		map[string]any{"id": req.ID, "state": req.State},
-		func(writeCtx context.Context) error {
-			snSysID, lookupErr := s.repo.GetTimeCardSNSysID(writeCtx, req.ID)
-			if lookupErr != nil {
-				return lookupErr
-			}
-			if snSysID == nil || *snSysID == "" {
-				slog.InfoContext(writeCtx, "sn writeback: time card update mirror skipped, no ServiceNow mapping stored yet", "timeCardId", req.ID)
-				return nil
-			}
-			mirrorReq.ID = sysidToUUID(*snSysID)
-			_, err := s.snMirror.UpdateTimeCard(writeCtx, mirrorReq)
-			return err
-		},
-	)
 }
 
 // DeleteTimeCard implements TimeCardService.
@@ -591,44 +491,8 @@ func (s *timeCardService) DeleteTimeCard(ctx context.Context, req domain.DeleteT
 		return domain.DeleteTimeCardResponse{}, err
 	}
 
-	// The SN sys_id must be read BEFORE the Postgres delete below: DeleteTimeCard
-	// removes the row entirely, taking time_card.sn_sys_id with it, so this is
-	// the last point at which it can be looked up. Postgres deletion is
-	// authoritative and must proceed regardless of whether the row happens to
-	// have a ServiceNow mapping yet: a genuinely successful lookup that finds
-	// no mapping is skipped silently below, but a real lookup error is
-	// recorded as a failed writeback (sn_writeback_failures) instead of being
-	// discarded.
-	var snSysID *string
-	var snLookupErr error
-	if s.snWriteback != nil {
-		snSysID, snLookupErr = s.repo.GetTimeCardSNSysID(ctx, req.ID)
-	}
-
 	if err := s.repo.DeleteTimeCard(ctx, req.ID, userID); err != nil {
 		return domain.DeleteTimeCardResponse{}, err
-	}
-
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only. Postgres has already committed (the row is gone) by this point;
-	// skip silently (not an error) if no ServiceNow mapping was ever stored.
-	if s.snWriteback != nil && snLookupErr != nil {
-		lookupErr := snLookupErr
-		s.snWriteback.Dispatch(ctx, "time_card", req.ID, "delete",
-			map[string]any{"id": req.ID},
-			func(context.Context) error {
-				return lookupErr
-			},
-		)
-	} else if s.snWriteback != nil && snSysID != nil && *snSysID != "" {
-		mirrorReq := domain.DeleteTimeCardRequest{ID: sysidToUUID(*snSysID)}
-		s.snWriteback.Dispatch(ctx, "time_card", req.ID, "delete",
-			map[string]any{"id": req.ID},
-			func(writeCtx context.Context) error {
-				_, err := s.snMirror.DeleteTimeCard(writeCtx, mirrorReq)
-				return err
-			},
-		)
 	}
 
 	return domain.DeleteTimeCardResponse{Message: "Time card deleted successfully"}, nil

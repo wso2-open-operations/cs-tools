@@ -19,7 +19,6 @@ package service
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -74,69 +73,6 @@ func TestIncidentService_UpdateIncident_WatchDelta_Refusals(t *testing.T) {
 			var ve *apierror.ValidationError
 			if !asValidationError(err, &ve) {
 				t.Fatalf("expected a ValidationError, got %v", err)
-			}
-		})
-	}
-}
-
-// In dual-write ServiceNow can only replace its watch list, so the mirror gets
-// the list Postgres holds after the change, not the delta.
-func TestIncidentService_UpdateIncident_WatchDelta_MirrorGetsTheResultingList(t *testing.T) {
-	after := newTestIncidentView(testDeploymentUUID)
-	after.WatchList = []domain.IncidentWatchListItem{{ID: deltaUserA}, {ID: deltaUserB}}
-	repo := &stubIncidentRepo{
-		updateIncidentLifecycle: func(context.Context, string, repository.IncidentLifecycleUpdate, string) error { return nil },
-		getIncidentByID:         func(context.Context, string) (domain.IncidentView, error) { return after, nil },
-	}
-	mirrored := make(chan domain.UpdateIncidentRequest, 1)
-	mirror := &stubMirrorIncidentService{
-		updateIncident: func(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-			mirrored <- req
-			return domain.UpdateIncidentResponse{}, nil
-		},
-	}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewIncidentServiceWithSNMirror(repo, stubUpdateIncidentUserRepo{email: "jane.doe@example.com"}, mirror, nil, dispatcher)
-
-	if _, err := svc.UpdateIncident(incidentDeltaCtx(t), domain.UpdateIncidentRequest{
-		ID: testDeploymentUUID, AddWatchers: []string{deltaUserB},
-	}); err != nil {
-		t.Fatalf("UpdateIncident: %v", err)
-	}
-	select {
-	case req := <-mirrored:
-		if len(req.AddWatchers) != 0 || len(req.RemoveWatchers) != 0 {
-			t.Errorf("mirror got a delta (%v, %v), which ServiceNow cannot apply", req.AddWatchers, req.RemoveWatchers)
-		}
-		if req.WatchList == nil || len(*req.WatchList) != 2 || (*req.WatchList)[0] != deltaUserA || (*req.WatchList)[1] != deltaUserB {
-			t.Errorf("mirror WatchList = %v, want both watchers", req.WatchList)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the update was never mirrored")
-	}
-}
-
-// The ServiceNow data source refuses the delta rather than emulating it, with
-// its own message, and does so before any field is sent, so a request that also
-// carries a field cannot have the delta silently dropped.
-func TestSNIncidentService_UpdateIncident_RefusesWatchDelta(t *testing.T) {
-	subject := "New subject"
-	const want = "addWatchers and removeWatchers are only supported for the Postgres data source"
-	cases := map[string]domain.UpdateIncidentRequest{
-		"delta only":        {ID: testDeploymentUUID, AddWatchers: []string{deltaUserA}},
-		"remove only":       {ID: testDeploymentUUID, RemoveWatchers: []string{deltaUserA}},
-		"delta and subject": {ID: testDeploymentUUID, AddWatchers: []string{deltaUserA}, Subject: &subject},
-	}
-	for name, req := range cases {
-		t.Run(name, func(t *testing.T) {
-			svc := &snIncidentService{} // nil client: reaching ServiceNow would panic
-			_, err := svc.UpdateIncident(context.Background(), req)
-			var ve *apierror.ValidationError
-			if !asValidationError(err, &ve) {
-				t.Fatalf("expected a ValidationError, got %v", err)
-			}
-			if ve.Msg != want {
-				t.Errorf("message = %q, want %q", ve.Msg, want)
 			}
 		})
 	}

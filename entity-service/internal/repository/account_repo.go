@@ -137,9 +137,7 @@ func NewAccountRepository(db *Scoped) AccountRepository {
 // change_request_repo.go's own customer_group_id join already uses (see
 // that file's changeRequestDetailJoins) -- account.cre_team_id/sre_team_id
 // (renamed/added by migration 0075, ex-integration_cs_team_id) are real
-// FKs into "group" now, unlike when CreTeam/SreTeam were first documented
-// as "ServiceNow data source only" on domain.AccountView/AccountDetail;
-// this is what actually reads them back for the Postgres data source.
+// FKs into "group"; this is what reads them back.
 // number/country/city/drive_location and the customer-success-manager join
 // were added to expose columns that were already present and populated on
 // the account table but never selected here — confirmed against the actual

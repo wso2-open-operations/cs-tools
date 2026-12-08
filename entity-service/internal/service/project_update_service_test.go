@@ -67,28 +67,6 @@ func (r *stubProjectUpdateRepo) UpdateProjectConsumption(context.Context, string
 	panic("UpdateProjectConsumption: not exercised by these tests")
 }
 
-// stubProjectMirror is a ProjectUpdateService whose UpdateProject records the
-// call and returns either a canned error or a canned response -- used as the
-// dual-write mode's ServiceNow mirror, standing in for the real
-// snProjectUpdateService so these tests never make a live ServiceNow call.
-type stubProjectMirror struct {
-	err error
-
-	calls  int
-	gotID  string
-	gotReq domain.ProjectUpdateRequest
-}
-
-func (m *stubProjectMirror) UpdateProject(_ context.Context, id string, req domain.ProjectUpdateRequest) (domain.ProjectUpdateResponse, error) {
-	m.calls++
-	m.gotID = id
-	m.gotReq = req
-	if m.err != nil {
-		return domain.ProjectUpdateResponse{}, m.err
-	}
-	return domain.ProjectUpdateResponse{Message: "mirrored"}, nil
-}
-
 func testProjectUserRepo() stubUserRepo {
 	return stubUserRepo{
 		getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
@@ -199,8 +177,8 @@ func TestPgProjectUpdateService_RejectsCallerOutsideProjectScope(t *testing.T) {
 	}
 }
 
-// TestPgProjectUpdateService_RequiresAtLeastOneField mirrors the
-// ServiceNow-mode contract's own "at least one field must be provided" rule.
+// TestPgProjectUpdateService_RequiresAtLeastOneField pins the
+// "at least one field must be provided" rule.
 func TestPgProjectUpdateService_RequiresAtLeastOneField(t *testing.T) {
 	repo := &stubProjectUpdateRepo{}
 	svc := NewProjectUpdateService(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{})
@@ -214,13 +192,10 @@ func TestPgProjectUpdateService_RequiresAtLeastOneField(t *testing.T) {
 	}
 }
 
-// TestPgProjectUpdateService_PlainPostgresUpdatesFieldsAndNeverCallsSN proves
-// a plain DATA_SOURCE=postgres pgProjectUpdateService (constructed via
-// NewProjectUpdateService, with no dispatcher/mirror at all) applies the
-// requested fields through the repository and returns the repository's
-// result untouched -- and, since there is no snWriteback/snMirror wiring in
-// this mode, there is no way for it to reach ServiceNow.
-func TestPgProjectUpdateService_PlainPostgresUpdatesFieldsAndNeverCallsSN(t *testing.T) {
+// TestPgProjectUpdateService_UpdatesFields proves
+// pgProjectUpdateService applies the requested fields through the repository
+// and returns the repository's result untouched.
+func TestPgProjectUpdateService_UpdatesFields(t *testing.T) {
 	endDateState := "NOTIFIED"
 	hasAgent := true
 	wantResult := domain.ProjectUpdateResult{
@@ -319,153 +294,13 @@ func TestPgProjectUpdateService_AcceptsClosureStateOverride(t *testing.T) {
 	}
 }
 
-// TestPgProjectUpdateService_ClosureStateOnlyNeverDispatchesSNMirror pins
-// hasSNMirrorableProjectFields's whole reason for existing: ClosureState has
-// no ServiceNow equivalent (it's a Postgres-only direct override), so a
-// dual-write request naming only it must not dispatch a mirror write at all
-// -- one would only ever fail against snProjectUpdateService's own "at least
-// one field must be provided" check, since none of the fields it knows about
-// would be set.
-func TestPgProjectUpdateService_ClosureStateOnlyNeverDispatchesSNMirror(t *testing.T) {
-	closureState := "READ_ONLY"
-	repo := &stubProjectUpdateRepo{}
-	mirror := &stubProjectMirror{}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewProjectUpdateServiceWithSNWriteback(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{}, dispatcher, mirror)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	if _, err := svc.UpdateProject(ctx, "11111111-1111-1111-1111-111111111111", domain.ProjectUpdateRequest{ClosureState: &closureState}); err != nil {
-		t.Fatalf("UpdateProject() error = %v, want success", err)
-	}
-	if !repo.called {
-		t.Fatal("UpdateProject() never called the repository")
-	}
-	// No background goroutine to race against here (mirror dispatch never
-	// happens), so a short, direct check is enough -- unlike the "dispatches
-	// exactly one" test below, which has to waitFor an async failure record.
-	if mirror.calls != 0 {
-		t.Fatalf("ServiceNow mirror UpdateProject called %d times, want 0 for a ClosureState-only request", mirror.calls)
-	}
-}
-
-// TestPgProjectUpdateService_VerificationEnabledOnlyNeverDispatchesSNMirror
-// pins the identical reasoning as ClosureStateOnlyNeverDispatchesSNMirror,
-// for the other Postgres-only field this request carries: without this,
-// a dual-write request naming only VerificationEnabled would dispatch a
-// mirror write that snProjectUpdateService doesn't recognize, recording a
-// spurious sn_writeback_failures entry for a field that was never meant to
-// reach ServiceNow.
-func TestPgProjectUpdateService_VerificationEnabledOnlyNeverDispatchesSNMirror(t *testing.T) {
-	verificationEnabled := true
-	repo := &stubProjectUpdateRepo{}
-	mirror := &stubProjectMirror{}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewProjectUpdateServiceWithSNWriteback(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{}, dispatcher, mirror)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	if _, err := svc.UpdateProject(ctx, "11111111-1111-1111-1111-111111111111", domain.ProjectUpdateRequest{VerificationEnabled: &verificationEnabled}); err != nil {
-		t.Fatalf("UpdateProject() error = %v, want success", err)
-	}
-	if !repo.called {
-		t.Fatal("UpdateProject() never called the repository")
-	}
-	// No background goroutine to race against here (mirror dispatch never
-	// happens), so a short, direct check is enough -- same reasoning as the
-	// ClosureState sibling test above.
-	if mirror.calls != 0 {
-		t.Fatalf("ServiceNow mirror UpdateProject called %d times, want 0 for a VerificationEnabled-only request", mirror.calls)
-	}
-}
-
-// TestPgProjectUpdateService_DualWriteDispatchesExactlyOneMirrorCallOnSuccess
-// proves DATA_SOURCE=postgres-servicenow-dual-write mode dispatches exactly
-// one best-effort ServiceNow mirror write after a successful Postgres write,
-// and that a mirror failure neither fails the caller's response nor retries
-// -- it lands in sn_writeback_failures via SNWritebackDispatcher.run, which
-// this test doesn't need to reach directly since SNWritebackDispatcher's own
-// test already covers that recording behavior; this test only needs to prove
-// pgProjectUpdateService dispatches the mirror call and tolerates it failing.
-func TestPgProjectUpdateService_DualWriteDispatchesExactlyOneMirrorCallOnSuccess(t *testing.T) {
-	endDateState := "NOTIFIED"
-	repo := &stubProjectUpdateRepo{}
-	mirror := &stubProjectMirror{err: errors.New("sn unreachable")}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewProjectUpdateServiceWithSNWriteback(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{}, dispatcher, mirror)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	id := "11111111-1111-1111-1111-111111111111"
-	resp, err := svc.UpdateProject(ctx, id, domain.ProjectUpdateRequest{EndDateClosureState: &endDateState})
-	if err != nil {
-		t.Fatalf("UpdateProject() error = %v -- a failed/slow ServiceNow mirror must never fail the Postgres-backed response", err)
-	}
-	if resp.Message == "" {
-		t.Fatal("UpdateProject() returned an empty response despite a successful Postgres write")
-	}
-
-	// The mirror is configured to fail (mirror.err set above) -- proves a
-	// mirror failure both doesn't retry (exactly one call) and lands in
-	// sn_writeback_failures via SNWritebackDispatcher.run.
-	waitFor(t, func() bool { return failures.count() == 1 })
-	if mirror.calls != 1 {
-		t.Fatalf("ServiceNow mirror UpdateProject called %d times, want exactly 1", mirror.calls)
-	}
-	if mirror.gotID != id {
-		t.Fatalf("ServiceNow mirror UpdateProject id = %q, want %q", mirror.gotID, id)
-	}
-}
-
-// TestPgProjectUpdateService_MirrorDropsOnboardingFieldsFromMixedRequest pins
-// that a request mixing a mirrorable field with the Postgres-only onboarding
-// fields still reaches the mirror, carrying only the mirrorable field.
-func TestPgProjectUpdateService_MirrorDropsOnboardingFieldsFromMixedRequest(t *testing.T) {
-	hasAgent := true
-	status := "In-Progress"
-	owner := "00000000-0000-0000-0000-000000000001"
-	start, planned, golive, expiry, readiness := "2026-03-01", "2026-05-01", "2026-05-15", "2027-03-01", "2026-04-15"
-	repo := &stubProjectUpdateRepo{}
-	mirror := &stubProjectMirror{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewProjectUpdateServiceWithSNWriteback(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{}, dispatcher, mirror)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	req := domain.ProjectUpdateRequest{
-		HasAgent: &hasAgent, OnboardingStatus: &status, OnboardingOwner: &owner,
-		OnboardingStartDate: &start, OnboardingGoLivePlanDate: &planned,
-		OnboardingGoLiveDate: &golive, OnboardingExpiryDate: &expiry,
-		OnboardingProductionReadinessCompletionDate: &readiness,
-	}
-	if _, err := svc.UpdateProject(ctx, "11111111-1111-1111-1111-111111111111", req); err != nil {
-		t.Fatalf("UpdateProject() error = %v, want success", err)
-	}
-	if repo.gotReq.OnboardingStartDate == nil || repo.gotReq.OnboardingStatus == nil {
-		t.Fatalf("repo must still receive the onboarding fields, got %+v", repo.gotReq)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if mirror.calls != 1 {
-		t.Fatalf("mirror calls = %d, want 1", mirror.calls)
-	}
-	got := mirror.gotReq
-	if got.HasAgent == nil || !*got.HasAgent {
-		t.Fatalf("mirror request lost hasAgent: %+v", got)
-	}
-	if got.OnboardingStatus != nil || got.OnboardingOwner != nil || hasOnboardingDates(got) {
-		t.Fatalf("mirror request still carries onboarding fields: %+v", got)
-	}
-}
-
 // TestPgProjectUpdateService_AcceptsOnboardingFields pins that an onboarding-only
-// request counts as a stored field, reaches the repository, and is never
-// dispatched to the dual-write mirror.
+// request counts as a stored field and reaches the repository.
 func TestPgProjectUpdateService_AcceptsOnboardingFields(t *testing.T) {
 	status := "In-Progress"
 	owner := "00000000-0000-0000-0000-000000000001"
 	repo := &stubProjectUpdateRepo{}
-	mirror := &stubProjectMirror{}
-	dispatcher := NewSNWritebackDispatcher(&recordingSNWritebackFailures{})
-	svc := NewProjectUpdateServiceWithSNWriteback(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{}, dispatcher, mirror)
+	svc := NewProjectUpdateService(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{})
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 
 	req := domain.ProjectUpdateRequest{OnboardingStatus: &status, OnboardingOwner: &owner}
@@ -475,10 +310,6 @@ func TestPgProjectUpdateService_AcceptsOnboardingFields(t *testing.T) {
 	if !repo.called || repo.gotReq.OnboardingStatus == nil || *repo.gotReq.OnboardingStatus != status ||
 		repo.gotReq.OnboardingOwner == nil || *repo.gotReq.OnboardingOwner != owner {
 		t.Fatalf("repo called = %v with %+v, want onboarding fields passed through", repo.called, repo.gotReq)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if mirror.calls != 0 {
-		t.Fatalf("mirror calls = %d, want 0 for an onboarding-only request", mirror.calls)
 	}
 }
 
@@ -500,37 +331,8 @@ func TestPgProjectUpdateService_RejectsMalformedOnboardingOwner(t *testing.T) {
 	}
 }
 
-// TestSNProjectUpdateService_RejectsOnboardingFields pins that the ServiceNow
-// data source rejects the Postgres-only onboarding fields with a 400 before
-// any upstream call (the nil client would panic if one were attempted).
-func TestSNProjectUpdateService_RejectsOnboardingFields(t *testing.T) {
-	status := "Completed"
-	owner := "00000000-0000-0000-0000-000000000001"
-	hasAgent := true
-	date := "2026-03-01"
-	svc := &snProjectUpdateService{}
-	for name, req := range map[string]domain.ProjectUpdateRequest{
-		"status":            {OnboardingStatus: &status},
-		"owner":             {OnboardingOwner: &owner},
-		"start date":        {OnboardingStartDate: &date},
-		"go-live plan date": {OnboardingGoLivePlanDate: &date},
-		"go-live date":      {OnboardingGoLiveDate: &date},
-		"expiry date":       {OnboardingExpiryDate: &date},
-		"readiness date":    {OnboardingProductionReadinessCompletionDate: &date},
-		"with other fields": {HasAgent: &hasAgent, OnboardingStatus: &status},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := svc.UpdateProject(context.Background(), "11111111-1111-1111-1111-111111111111", req)
-			var ve *apierror.ValidationError
-			if !errors.As(err, &ve) {
-				t.Fatalf("err = %v, want ValidationError", err)
-			}
-		})
-	}
-}
-
 // TestPgProjectUpdateService_OnboardingDates pins that date-only requests count
-// as stored fields and reach the repository without a mirror dispatch, and that
+// as stored fields and reach the repository, and that
 // a malformed date or a go-live before the start is a 400 before the repository.
 func TestPgProjectUpdateService_OnboardingDates(t *testing.T) {
 	str := func(s string) *string { return &s }
@@ -617,59 +419,5 @@ func TestPgProjectUpdateService_SuspensionProcessOverriddenCombinesWithOtherFiel
 	got := repo.gotReq
 	if got.SuspensionProcessOverridden == nil || !*got.SuspensionProcessOverridden || got.VerificationEnabled == nil || got.ClosureState == nil {
 		t.Fatalf("repo request lost a field: %+v", got)
-	}
-}
-
-// TestPgProjectUpdateService_SuspensionProcessOverriddenNeverReachesMirror pins
-// the dual-write behaviour: a flag-only request writes Postgres and dispatches
-// no mirror call, and a mixed request mirrors the other field without the flag.
-func TestPgProjectUpdateService_SuspensionProcessOverriddenNeverReachesMirror(t *testing.T) {
-	overridden, hasAgent := true, true
-	id := "11111111-1111-1111-1111-111111111111"
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	repo := &stubProjectUpdateRepo{}
-	mirror := &stubProjectMirror{}
-	svc := NewProjectUpdateServiceWithSNWriteback(repo, testProjectUserRepo(), alwaysUnrestrictedAccess{}, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror)
-	if _, err := svc.UpdateProject(ctx, id, domain.ProjectUpdateRequest{SuspensionProcessOverridden: &overridden}); err != nil {
-		t.Fatalf("flag only: UpdateProject() error = %v, want success", err)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if !repo.called || mirror.calls != 0 {
-		t.Fatalf("flag only: repo called = %v, mirror calls = %d, want true and 0", repo.called, mirror.calls)
-	}
-
-	repo2 := &stubProjectUpdateRepo{}
-	mirror2 := &stubProjectMirror{}
-	svc2 := NewProjectUpdateServiceWithSNWriteback(repo2, testProjectUserRepo(), alwaysUnrestrictedAccess{}, NewSNWritebackDispatcher(&recordingSNWritebackFailures{}), mirror2)
-	if _, err := svc2.UpdateProject(ctx, id, domain.ProjectUpdateRequest{SuspensionProcessOverridden: &overridden, HasAgent: &hasAgent}); err != nil {
-		t.Fatalf("mixed: UpdateProject() error = %v, want success", err)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if repo2.gotReq.SuspensionProcessOverridden == nil {
-		t.Fatal("mixed: repo must still receive the flag")
-	}
-	if mirror2.calls != 1 || mirror2.gotReq.SuspensionProcessOverridden != nil || mirror2.gotReq.HasAgent == nil {
-		t.Fatalf("mixed: mirror calls = %d, request %+v, want 1 call with hasAgent and no flag", mirror2.calls, mirror2.gotReq)
-	}
-}
-
-// TestSNProjectUpdateService_RejectsSuspensionProcessOverridden pins that the
-// legacy data source rejects the Postgres-only flag before any upstream call,
-// alone or with other fields.
-func TestSNProjectUpdateService_RejectsSuspensionProcessOverridden(t *testing.T) {
-	overridden, hasAgent := false, true
-	svc := &snProjectUpdateService{}
-	for name, req := range map[string]domain.ProjectUpdateRequest{
-		"alone":             {SuspensionProcessOverridden: &overridden},
-		"with other fields": {HasAgent: &hasAgent, SuspensionProcessOverridden: &overridden},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := svc.UpdateProject(context.Background(), "11111111-1111-1111-1111-111111111111", req)
-			var ve *apierror.ValidationError
-			if !errors.As(err, &ve) {
-				t.Fatalf("err = %v, want ValidationError", err)
-			}
-		})
 	}
 }

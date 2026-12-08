@@ -23,7 +23,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// pgNotesRepo records the comments DATA_SOURCE=postgres writes for an incident update. (Creating an
+// pgNotesRepo records the comments Postgres writes for an incident update. (Creating an
 // incident on Postgres is covered by incident_create_portal_test.go.)
 type pgNotesRepo struct {
 	stubIncidentRepo
@@ -41,7 +41,7 @@ func newPGNotesRepo() *pgNotesRepo {
 }
 
 // sre-alert-core-service pushes each later alert as a work note (PATCH /incidents/{id}); with no
-// ServiceNow behind it, the note is written and nothing is mirrored.
+// ServiceNow behind it, the note is written.
 func TestIncidentService_PostgresUpdateWritesWorkNotes(t *testing.T) {
 	repo := newPGNotesRepo()
 	svc := NewIncidentServiceWithPublisher(repo, nil, &mockEventPublisher{})

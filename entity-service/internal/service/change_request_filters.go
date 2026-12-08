@@ -92,10 +92,7 @@ func parseChangeRequestFilterDate(f domain.ChangeRequestFieldFilter, value strin
 
 // parsedChangeRequestFilters is the internal, named-field representation that
 // SearchChangeRequestsFilters.Filters is translated into by
-// ParseChangeRequestFieldFilters. snChangeRequestService.SearchChangeRequests
-// builds the outbound ServiceNow payload from this, unchanged from how it
-// read the old flat CreatedStartDate/CreatedEndDate/AssignmentGroupIDs
-// request fields.
+// ParseChangeRequestFieldFilters.
 type parsedChangeRequestFilters struct {
 	CreatedStartDate *time.Time
 	CreatedEndDate   *time.Time
@@ -116,7 +113,7 @@ type parsedChangeRequestFilters struct {
 	// Tags / ExcludeTags are tag names from "tag" in / notIn, matched
 	// case-insensitively against the change request's work_item_tag rows (the
 	// case search's own tag filter). Postgres only, staff only: tags are never
-	// shown to a customer, and the ServiceNow data source has no tags.
+	// shown to a customer.
 	Tags        []string
 	ExcludeTags []string
 	// UpdatedStart/UpdatedEnd, PlannedStartFrom/To and PlannedEndFrom/To are
@@ -132,9 +129,7 @@ type parsedChangeRequestFilters struct {
 // contract's generic filter array (domain.ChangeRequestFieldFilter) into
 // parsedChangeRequestFilters, mirroring ParseCaseFieldFilters in
 // case_filters.go. The caller is responsible for the cross-field
-// CreatedEndDate-not-before-CreatedStartDate check, mirroring how
-// sn_change_request_service.go already does that check for
-// ClosedEndDate/ClosedStartDate post-parse.
+// CreatedEndDate-not-before-CreatedStartDate check.
 func ParseChangeRequestFieldFilters(filters []domain.ChangeRequestFieldFilter, now time.Time) (parsedChangeRequestFilters, error) {
 	var p parsedChangeRequestFilters
 

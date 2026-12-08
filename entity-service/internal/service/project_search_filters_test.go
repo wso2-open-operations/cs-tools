@@ -19,7 +19,6 @@ package service
 import (
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -116,34 +115,5 @@ func TestSearchProjects_OnboardingFiltersReachRepository(t *testing.T) {
 	}
 	if !reflect.DeepEqual(repo.gotReq, func() domain.SearchProjectsRequest { r := req; r.Pagination = repo.gotReq.Pagination; return r }()) {
 		t.Fatalf("repo got %+v, want filters unchanged", repo.gotReq)
-	}
-}
-
-// TestSearchProjects_LegacySourceRejectsPostgresOnlyOptions: the legacy data
-// source must answer a 400, not silently ignore the option, before any upstream call.
-func TestSearchProjects_LegacySourceRejectsPostgresOnlyOptions(t *testing.T) {
-	cases := map[string]domain.SearchProjectsRequest{
-		"closureStates":               {ClosureStates: []string{"Open"}},
-		"suspensionProcessOverridden": {SuspensionProcessOverridden: func() *bool { b := false; return &b }()},
-		"regions":                     {Regions: []string{"APAC"}},
-		"onboardingOwnerIds":          {OnboardingOwnerIDs: []string{"11111111-1111-1111-1111-111111111111"}},
-		"onboardingOwnerEmails":       {OnboardingOwnerEmails: []string{"owner@example.com"}},
-		"onboardingOwnerTeamIds":      {OnboardingOwnerTeamIDs: []string{"11111111-1111-1111-1111-111111111111"}},
-		"onboardingStartDate":         {OnboardingStartDateFrom: "2026-01-01"},
-		"goLivePlanDate":              {GoLivePlanDateTo: "2026-01-01"},
-		"goLiveDate":                  {GoLiveDateFrom: "2026-01-01"},
-		"onboardingExpiryDate":        {OnboardingExpiryDateTo: "2026-01-01"},
-		"productionReadiness":         {ProductionReadinessCompletionDateFrom: "2026-01-01"},
-		"sortBy goLiveDate":           {SortBy: "goLiveDate"},
-	}
-	for name, req := range cases {
-		t.Run(name, func(t *testing.T) {
-			// A nil client would panic if the request got as far as the upstream call.
-			_, err := NewServiceNowProjectService(nil, nil).SearchProjects(t.Context(), req)
-			var ve *apierror.ValidationError
-			if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "is not supported on this data source") {
-				t.Fatalf("err = %v, want 400 unsupported", err)
-			}
-		})
 	}
 }

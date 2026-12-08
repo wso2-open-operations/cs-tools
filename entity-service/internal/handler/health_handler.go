@@ -32,14 +32,11 @@ const (
 const (
 	dbStatusUp   = "up"
 	dbStatusDown = "down"
-	// dbStatusNotConfigured is reported when this deployment has no pool at
-	// all — DATA_SOURCE=servicenow, where reads go through the ServiceNow
-	// integration service and db.NewPoolIfNeeded deliberately returns no
-	// pool. It is reported with a 200, not a 503: this probe exists to
-	// alert on a Postgres outage, and a ServiceNow-mode deployment has no
-	// Postgres to be out. Answering 503 there would alert continuously on a
-	// database that is not supposed to exist. The distinct `database` value
-	// is what still makes the difference visible to anyone reading the body.
+	// dbStatusNotConfigured is reported when the handler has no pool at all.
+	// It is reported with a 200, not a 503: this probe alerts on a Postgres
+	// outage, and a handler with no pool has no Postgres to be out. The
+	// distinct `database` value keeps the case visible to anyone reading the
+	// body.
 	dbStatusNotConfigured = "not_configured"
 )
 
