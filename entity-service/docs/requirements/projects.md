@@ -298,10 +298,11 @@ as no project without a download time can match.
 **PRJ-107** These filters and the two groupings shall be **internal callers only**: any other
 caller gets 403 before the repository is reached. No secret and no uploader address is ever returned by them.
 
-**PRJ-108** The project search shall return, for an **internal caller only**, the time each
-project downloaded its licence file (`licenseDownloadedOn`), so a list filtered by licence
-download can show it. It is absent (not null) for anyone else and for a project that never
-downloaded it.
+**PRJ-108** The project search shall return, for an **internal caller only**, the recorded time
+each project's licence file was generated (`licenseDownloadedOn`, the "tracking file generated"
+time of PRJ-104), so a list filtered by licence download can show it. It is absent (not null)
+for anyone else and for a project with none recorded. It is not a confirmed download, and a
+legacy completed project can have none, so absence does not prove no download occurred.
 
 ## 12. Open questions for the product owner
 

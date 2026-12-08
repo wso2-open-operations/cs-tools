@@ -101,6 +101,12 @@ export interface Project {
   onboardingExpiryDate?: string | null;
   /** Production readiness completion date; see {@link onboardingStartDate}. */
   productionReadinessCompletionDate?: string | null;
+  /** When the project's license (tracking) file was recorded as generated, as an
+   *  RFC 3339 instant: when it completed setup, or a secret key changed after. Present
+   *  only on a project search, for an internal caller, and only when recorded;
+   *  absent otherwise. Absence does not prove no download: a legacy completed
+   *  project can have none. */
+  licenseDownloadedOn?: string | null;
 }
 
 /**
@@ -179,10 +185,6 @@ export interface ProjectDetails {
   onboardingExpiryDate?: string | null;
   /** Production readiness completion date; see {@link onboardingStartDate}. */
   productionReadinessCompletionDate?: string | null;
-  /** When the project's license (tracking) file was downloaded, as an RFC 3339
-   *  instant. Present only on a project search for an internal caller, and only
-   *  when it was downloaded; absent otherwise. */
-  licenseDownloadedOn?: string | null;
   /** Onboarding hours entitlement, in hours. `null`/absent when not tracked. */
   totalOnboardingHours?: number | null;
   /** Onboarding hours consumed, in hours. `null`/absent when not tracked. */

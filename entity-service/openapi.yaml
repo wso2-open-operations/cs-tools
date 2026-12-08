@@ -25353,10 +25353,12 @@ components:
           type: string
           format: date-time
           description: >-
-            When the project's license (tracking) file was generated
-            (project.consumption_tracking_file_generated_on). Returned by the project
-            search for internal callers only, and only when the project has downloaded
-            it; absent otherwise.
+            The recorded time the project's license (tracking) file was generated
+            (project.consumption_tracking_file_generated_on): when the project
+            completed product-consumption setup, or a secret key changed after. It
+            is not a confirmed download, and a legacy completed project can have none,
+            so absence does not prove no download occurred. Returned by the project
+            search for internal callers only, and only when recorded; absent otherwise.
         closureState:
           type: string
           nullable: true
