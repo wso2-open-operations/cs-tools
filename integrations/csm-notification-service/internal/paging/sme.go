@@ -403,11 +403,11 @@ func (e *Engine) postSMEIncidentCard(ctx context.Context, plan Plan) []string {
 			slog.WarnContext(ctx, "escalation: no Google Chat space for the SME incident card", "incidentId", t.IncidentID, "audience", room)
 			continue
 		}
-		link := ""
+		link, stop := "", ""
 		if n.links != nil {
-			link = n.links.IncidentLink(t.IncidentID)
+			link, stop = n.links.IncidentLink(t.IncidentID), stopLinkFor(n.links, t)
 		}
-		if err := n.chat.SendSMEIncidentEscalatedAlert(ctx, room, smeIncidentCard(plan, link)); err != nil {
+		if err := n.chat.SendSMEIncidentEscalatedAlert(ctx, room, smeIncidentCard(plan, link, stop)); err != nil {
 			// The status only: a Chat error response can echo the card's content.
 			status := 0
 			var upstream *apierror.Error
@@ -461,10 +461,10 @@ func (e *Engine) releaseSMEPage(ctx context.Context, incidentID, team string) {
 }
 
 // closeSMEPages answers the incident's SME pages raised at or before an
-// assignment made at answeredAt: it closes those open now, stops their
-// ladders (their summaries go onto the incident), and records the time, so
-// one still on its way pages nobody.
-func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredAt time.Time) error {
+// assignment (or a manual stop) made at answeredAt: it closes those open now,
+// stops their ladders for reason (their summaries go onto the incident), and
+// records the time, so one still on its way pages nobody.
+func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredAt time.Time, reason cancelReason) error {
 	if e.cfg.Kind != LadderSRE || !e.cfg.SME.Enabled {
 		return nil
 	}
@@ -481,11 +481,11 @@ func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredA
 			continue
 		}
 		if found {
-			errs = append(errs, e.stopLadder(ctx, key, st, cancelAssigned))
+			errs = append(errs, e.stopLadder(ctx, key, st, reason))
 		}
 	}
 	if len(teams) > 0 {
-		slog.InfoContext(ctx, "escalation: engineer assigned; SME pages closed", "incidentId", incidentID, "closed", len(teams))
+		slog.InfoContext(ctx, "escalation: SME pages closed", "incidentId", incidentID, "closed", len(teams), "reason", loggedReason(reason))
 	}
 	return errors.Join(errs...)
 }

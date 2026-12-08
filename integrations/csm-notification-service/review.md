@@ -157,3 +157,5 @@ review catches it too.
       all-products lead.
 - [ ] Spoken or written text that names a value of the event (a priority, a level) is built from it, not
       fixed: every P1-P3 call said "A P zero GitHub issue".
+- [ ] A manual stop (`paging.stop_requested`) ends only what is running and leaves nothing behind that
+      blocks a later chain, and its log lines carry no reason, name or email (only "Stopped manually").

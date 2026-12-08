@@ -830,6 +830,11 @@ func main() {
 	route("PUT /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.PutPagingContact)
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)
+	// "Stop call alerts": stop a running call chain by hand. entity-service
+	// decides who may (rota admins, admin, the heads, CRE team leads).
+	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)
+	route("GET /call-alert-stops/permission", handler.PermView, callAlertStopHandler.GetPermission)
+	route("POST /call-alert-stops", handler.PermWrite, callAlertStopHandler.Stop)
 	route("POST /team-schedule/assignments/apply", handler.PermWrite, scheduleHandler.ApplyScheduleRange)
 	route("POST /team-schedule/absences/apply", handler.PermWrite, scheduleHandler.ApplyScheduleAbsence)
 	route("POST /team-schedule/engagement-allocations/dismiss", handler.PermWrite, scheduleHandler.DismissScheduleEngagementAllocation)

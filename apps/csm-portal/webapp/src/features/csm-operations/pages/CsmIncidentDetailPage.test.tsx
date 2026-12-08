@@ -50,6 +50,10 @@ vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ get: vi.fn(), patch: vi.fn() }),
 }));
 
+// The header's "Stop call alerts" button reads the caller's permission over the
+// backend; it has its own tests (StopCallAlertsDialog.test.tsx).
+vi.mock("@features/csm-operations/components/StopCallAlertsButton", () => ({ default: () => null }));
+
 vi.mock("@hooks/useNavTransition", () => ({
   useNavTransition: () => navigateMock,
 }));

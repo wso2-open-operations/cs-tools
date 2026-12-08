@@ -283,6 +283,44 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 - **Wiring**: `dispatch.WithMailAlertPaging`, `events.TypeMailAlertReceived` (+ `MailAlertReceivedPayload`, mirroring the mail service's `poller.Payload`). Honours `CALL_SENDING_ENABLED` (false logs each call instead of placing it).
 - **Logs** carry rule and level names and counts, never emails or phone numbers. The spoken subject is email-supplied text: control characters dropped, cut at 100 runes; the Twilio client builds the TwiML with `encoding/xml`, so it cannot inject markup.
 
+### Stopping calls by hand (`paging.stop_requested`)
+
+entity-service's `POST /call-alert-stops` (rota admins, the portal admin, the CRE and CS heads, CRE
+team leads; see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
+target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requestedBy (a name, never
+an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,
+RFC 3339 `requestedAt`), so **deploy this service before the entity-service that publishes it**.
+Only what is running stops; nothing is remembered past it, so a later event starts a new chain.
+
+- **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
+  SRE) reads the main topic in its own group, finds its chain under the id and stops it with the cancel
+  reason `Stopped manually by <name>: <reason>` (reason one line, cut at 300 runes; a name that is
+  empty or holds `@` becomes "a lead"). A chain of the other kind under that id is left running. An
+  incident stop also closes the incident's SME pages raised up to `requestedAt` (`closeSMEPages`, which
+  now takes the reason). The stopped card says "Stopped manually" with the reason
+  (`stoppedWording`), and the case or incident note carries it.
+- **git_issue** (`smegitissue.Pager.Stop`, through `dispatch.WithGitIssueStops`): sets
+  `{smegi}:stop:<id>` (only while the schedule exists, one-key Lua, `stateTTL`); `step` reads it after
+  adopting a case and ends the calls through `finish` (which deletes the marker with the schedule), so
+  the case gets its summary with the reason. A stop takes effect at the next step: within
+  `observe.checkEvery` when the stop check is on, else at the next round time; no round rings after it.
+- **mail_alert** (`mailpaging.Engine.StopRule`, through `dispatch.WithMailRuleStops`): marks the rule
+  stopped (`mailpage:stopped:<rule>` = `requestedAt`, 10 minutes) and removes every pending step of the
+  rule whose ladder started (`step.Started`, from `receivedAt`) at or before `requestedAt`. A level in
+  flight checks the mark before scheduling the next one. An alert after the stop starts a new ladder.
+- The dispatcher acknowledges case and incident stops (the engines handle them) and a stop for a flow
+  that is off here. A stopper error is returned and retried.
+- **Chat "Stop calls" links**: `PortalLinks.StopLink(type, id)` =
+  `<CSM_PORTAL_WEB_BASE_URL>/operations/call-alerts/stop?id=<id>&type=<type>`, on the rung card and
+  rung reply (`EscalationAlert.StopURL`), the SME incident card (`StopLink`, a button) and the SME Git
+  issue round card (`Pager.WithStopLink`). A link, because a webhook card cannot carry an action; the
+  portal checks who may stop. Mail alerts post no card, so their stop is reached from the portal only.
+- **Logs** never carry the reason, the name or an email: `loggedReason` / `loggedWhy` log only the
+  "Stopped manually" prefix.
+- Tests: `paging/manual_stop_test.go`, `smegitissue/pager_manual_stop_test.go`,
+  `mailpaging/manual_stop_test.go`, `dispatch/call_stop_test.go`, `events/paging_stop_test.go`,
+  `notifications/stop_calls_link_test.go`.
+
 ### Adding a new event type
 
 1. **Payload struct** (`internal/events/events.go`) — add a `<Name>Payload` struct with every field its eventual `Render*` call needs (plus `Recipients []string` if it emails anyone — see `CaseCreatedPayload`), and a new `Type` constant added to `KnownTypes`. If it emails anyone, don't add a pre-built link field — add `ProjectID`/`CaseID` (for `groupByLink`) and, only if there's a specific comment to deep-link to, a `CommentID` (see `CommentAddedPayload`); `dispatch` builds the link itself via `internal/recipientlinks`

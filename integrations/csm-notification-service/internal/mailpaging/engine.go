@@ -66,6 +66,10 @@ type step struct {
 	Rule    string `json:"r"`
 	Subject string `json:"s"`
 	Level   int    `json:"l"`
+	// Started is when the alert was received (else when its ladder started),
+	// Unix seconds: a manual stop ends the ladders started at or before it.
+	// Zero on a step stored before it existed.
+	Started int64 `json:"t,omitempty"`
 }
 
 // Engine runs the ladders.
@@ -106,7 +110,13 @@ func (e *Engine) HandleAlert(ctx context.Context, p events.MailAlertReceivedPayl
 	// Scheduled before it is marked: a failure in between makes a retry
 	// schedule the same step again (a no-op while it is pending) rather than
 	// leaving an alert marked started with nothing scheduled.
-	if err := e.schedule(ctx, step{AlertID: p.DedupeKey, Rule: p.RuleName, Subject: p.Subject}, e.now()); err != nil {
+	// Started comes from the event when it can, so a retry schedules the
+	// identical step (a no-op while it is pending).
+	startedAt := e.now()
+	if at, err := time.Parse(time.RFC3339, p.ReceivedAt); err == nil {
+		startedAt = at
+	}
+	if err := e.schedule(ctx, step{AlertID: p.DedupeKey, Rule: p.RuleName, Subject: p.Subject, Started: startedAt.Unix()}, e.now()); err != nil {
 		return err
 	}
 	if err := e.store.MarkStarted(ctx, p.DedupeKey); err != nil {
@@ -190,6 +200,9 @@ func (e *Engine) run(ctx context.Context, member string) bool {
 	rule, ok := e.cfg.Rules[s.Rule]
 	if !ok || s.Level < 0 || s.Level >= len(rule.Levels) {
 		slog.WarnContext(ctx, "mailpaging: step no longer matches the config; dropping it", "rule", s.Rule, "level", s.Level)
+		return true
+	}
+	if e.stoppedByHand(ctx, s) {
 		return true
 	}
 	if s.Level+1 < len(rule.Levels) {
@@ -282,4 +295,48 @@ func spokenMessage(rule, level, subject string) string {
 		return fmt.Sprintf("Alert email received for %s. Escalation level %s.", rule, level)
 	}
 	return fmt.Sprintf("Alert email received for %s. Escalation level %s. Subject: %s.", rule, level, clean)
+}
+
+// StopRule ends, by hand (paging.stop_requested), every ladder of the rule
+// started at or before at: its pending levels are removed now, and a level
+// being called at that moment schedules no next one (stoppedByHand). A later
+// alert of the rule starts its own ladder as usual. Returns how many pending
+// levels were removed. The rule is matched ignoring case.
+func (e *Engine) StopRule(ctx context.Context, rule string, at time.Time) (int, error) {
+	rule = strings.TrimSpace(rule)
+	if err := e.store.MarkRuleStopped(ctx, rule, at); err != nil {
+		return 0, fmt.Errorf("mailpaging: mark the rule stopped: %w", err)
+	}
+	pending, err := e.store.Pending(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("mailpaging: list pending levels: %w", err)
+	}
+	removed := 0
+	for _, member := range pending {
+		var s step
+		if json.Unmarshal([]byte(member), &s) != nil || !strings.EqualFold(s.Rule, rule) || s.Started > at.Unix() {
+			continue
+		}
+		if err := e.store.Ack(ctx, member); err != nil {
+			return removed, fmt.Errorf("mailpaging: remove a stopped level: %w", err)
+		}
+		removed++
+	}
+	slog.InfoContext(ctx, "mailpaging: ladders stopped by hand", "rule", rule, "removedLevels", removed)
+	return removed, nil
+}
+
+// stoppedByHand reports whether s's ladder was stopped by hand after it
+// started. A failed read carries on: a call too many beats a call missed.
+func (e *Engine) stoppedByHand(ctx context.Context, s step) bool {
+	at, ok, err := e.store.RuleStoppedAt(ctx, s.Rule)
+	if err != nil {
+		slog.WarnContext(ctx, "mailpaging: could not read the rule's stop mark; carrying on", "rule", s.Rule, "err", err)
+		return false
+	}
+	if !ok || s.Started > at.Unix() {
+		return false
+	}
+	slog.InfoContext(ctx, "mailpaging: level dropped; the ladder was stopped by hand", "rule", s.Rule, "level", s.Level)
+	return true
 }

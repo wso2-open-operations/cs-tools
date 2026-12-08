@@ -1692,6 +1692,13 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/paging-contacts/{userId}", pagingChainHandler.DeletePagingPhone)
 		mux.HandleFunc("POST /team-schedule/paging-contacts/{userId}/test", pagingChainHandler.RequestTestCall)
 		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}/test-result", pagingChainHandler.RecordTestResult)
+		// Stopping a running call alert by hand (migration 0325). The stop
+		// goes out on the main shared topic, which every paging engine of
+		// csm-notification-service reads.
+		callAlertStops := handler.NewCallAlertStopHandler(service.NewCallAlertStopService(
+			repository.NewPagingChainRepository(db), repository.NewCallAlertStopRepository(db), accessSvc, eventPublisher))
+		mux.HandleFunc("GET /call-alert-stops/permission", callAlertStops.GetPermission)
+		mux.HandleFunc("POST /call-alert-stops", callAlertStops.Stop)
 	}
 	if smeGitIssueAlertHandler != nil {
 		// The Alert Settings SME tab. Internal staff read it; an SME rota

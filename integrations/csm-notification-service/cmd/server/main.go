@@ -960,7 +960,7 @@ func main() {
 				Scopes:       splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
 			})
 			mailPaging = mailpaging.NewEngine(mailCfg, mailpaging.NewRedisStore(redisClient), phones, twilioClient, callSendingEnabled)
-			dispatcher = dispatcher.WithMailAlertPaging(mailPaging)
+			dispatcher = dispatcher.WithMailAlertPaging(mailPaging).WithMailRuleStops(mailPaging)
 			go mailPaging.RunTicker(ctx, envDuration("MAIL_ESCALATION_TICK_INTERVAL", 5*time.Second))
 			slog.Info("mail alert paging is enabled", "rules", len(mailCfg.Rules), "sending", callSendingEnabled)
 		}
@@ -997,8 +997,11 @@ func main() {
 			// spaces); the case check stops the calls on a closed or solved case.
 			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled).
 				WithChat(googleChatClient, linkResolver.CSMLink).
-				WithCaseState(smeEntity)
-			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
+				WithCaseState(smeEntity).
+				WithStopLink(func(id string) string {
+					return paging.PortalLinks{CSMBaseURL: csmPortalBaseURL}.StopLink(events.StopTargetGitIssue, id)
+				})
+			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager).WithGitIssueStops(gitIssuePager)
 			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
 			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
 				"sending", callSendingEnabled)

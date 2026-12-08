@@ -74,6 +74,8 @@ type PagingCaller struct {
 type PagingCallerMembership struct {
 	TeamKey string
 	Role    string
+	// Family is the team's (CRE, SRE or SME), as the schedule names it.
+	Family string
 }
 
 type pagingChainRepository struct{ db *pgxpool.Pool }
@@ -187,7 +189,7 @@ func (r *pagingChainRepository) CallerAuthority(ctx context.Context, email strin
 	}
 
 	rows, err = r.db.Query(ctx, `
-		SELECT t.key, m.role
+		SELECT t.key, m.role, `+teamFamilyExpr+`
 		  FROM team_member m
 		  JOIN team t   ON t.id = m.team_id
 		  JOIN "user" u ON u.id = m.user_id
@@ -199,7 +201,7 @@ func (r *pagingChainRepository) CallerAuthority(ctx context.Context, email strin
 	defer rows.Close()
 	for rows.Next() {
 		var m PagingCallerMembership
-		if err := rows.Scan(&m.TeamKey, &m.Role); err != nil {
+		if err := rows.Scan(&m.TeamKey, &m.Role, &m.Family); err != nil {
 			return c, fmt.Errorf("scan caller membership: %w", err)
 		}
 		c.Memberships = append(c.Memberships, m)

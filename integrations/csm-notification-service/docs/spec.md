@@ -273,6 +273,33 @@ A few more routing details specific to the escalation chains:
   never add a channel the chain itself doesn't use (a team cannot be
   granted phone calls if the chain as a whole is chat-only).
 
+- **Every card that is ringing someone carries a "Stop calls" link** (a
+  rung card or rung reply, the specialist incident card, an SME Git issue
+  round card). It opens the CSM portal's stop page for that chain; the
+  portal decides who may stop calls and asks for a reason. Chat cards are
+  posted by webhook, so the link cannot act by itself.
+
+#### 2.1.7.1 Stopping calls by hand
+
+A CRE, SRE or SME rota admin, the portal admin, the CRE head, the CS head
+or a CRE team lead can stop a running call chain from the portal (a button
+on the case and incident pages, or the stop page a Chat card links to),
+giving a reason. The entity service records the stop and publishes
+`paging.stop_requested`; this service ends what is running now:
+
+- **a case**: its CRE and SRE chains;
+- **an incident**: its chain, and every specialist (SME) page raised for it
+  up to the stop;
+- **an SME Git issue**: its round calls (within the stop check's one minute
+  when that check is on, else before the next round);
+- **an alert email rule**: every ladder of that rule started up to the stop;
+  a level already ringing finishes, no further level is scheduled.
+
+Only the running chain stops. A later event (a new comment, a new alert, an
+issue raised again) starts a new chain as usual. The stopped card and the
+case or incident note say "Stopped manually by <name>: <reason>"; logs only
+say "Stopped manually", never the reason, name or email.
+
 #### 2.1.8 Where this configuration actually lives, and what happens if it's wrong
 
 The full picture of spaces, team mappings, and on/off toggles described

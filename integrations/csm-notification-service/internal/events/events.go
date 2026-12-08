@@ -147,6 +147,14 @@ const (
 	// one short call and PUTs the outcome back to entity-service.
 	TypePagingTestCallRequested Type = "paging.test_call_requested"
 
+	// TypePagingStopRequested is published by entity-service, on the main
+	// shared topic, when an admin or lead stops a call alert by hand
+	// (POST /call-alert-stops). Each engine stops what it runs for the
+	// target: the CRE and SRE engines a case's or an incident's chain (and an
+	// incident's SME pages), the dispatcher an SME Git issue's calls or an
+	// alert email's ladders. Only the running chain stops.
+	TypePagingStopRequested Type = "paging.stop_requested"
+
 	// TypeProjectContactRegistered is published by entity-service when a
 	// membership moves into REGISTERED; dispatch sends the Welcome email.
 	TypeProjectContactRegistered Type = "project_contact.registered"
@@ -180,6 +188,7 @@ var KnownTypes = []Type{
 	TypeIncidentAcknowledged, TypeIncidentPriorityElevated, TypeIncidentCommentAdded, TypeIncidentAssigned,
 	TypeIncidentSpecialOpsAlert,
 	TypePagingTestCallRequested,
+	TypePagingStopRequested,
 	TypeSLATierReached,
 	TypeSLARecalculationRequested,
 	TypeCRApprovalRequested, TypeCRPlanDateNotice,
@@ -726,6 +735,30 @@ type PagingTestCallRequestedPayload struct {
 	// Phone is the paging-only number under test, E.164.
 	Phone       string `json:"phone"`
 	RequestedBy string `json:"requestedBy"`
+	RequestedAt string `json:"requestedAt"`
+}
+
+// Stop targets, PagingStopRequestedPayload.TargetType.
+const (
+	StopTargetCase      = "case"
+	StopTargetIncident  = "incident"
+	StopTargetGitIssue  = "git_issue"
+	StopTargetMailAlert = "mail_alert"
+)
+
+// PagingStopRequestedPayload is TypePagingStopRequested's payload, mirroring
+// entity-service's field for field. The envelope's entityId is TargetID.
+type PagingStopRequestedPayload struct {
+	// TargetType is one of the StopTarget* values.
+	TargetType string `json:"targetType"`
+	// TargetID is the case or incident id, the Git issue as owner/repo#n
+	// (lower case), or the alert-email rule name.
+	TargetID string `json:"targetId"`
+	// Reason is why, as typed; shown on the stopped card and the note.
+	Reason string `json:"reason"`
+	// RequestedBy is who stopped it, a name, never an email.
+	RequestedBy string `json:"requestedBy"`
+	// RequestedAt is when, RFC3339.
 	RequestedAt string `json:"requestedAt"`
 }
 

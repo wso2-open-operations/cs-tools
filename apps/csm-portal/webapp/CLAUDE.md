@@ -270,6 +270,8 @@ treatment in. A sibling descendant that is not itself previewed, under a still-h
 rendered at all (not a bug — it inherits "hidden" the same as it always did); only the admin's own previewed
 node(s) get resurrected.
 
+**Stop call alerts** (`features/csm-operations`: `useCallAlertStops.ts`, `StopCallAlertsDialog`, `StopCallAlertsButton`, `StopCallAlertsPage`) is one more hide-it exception on top of a real backend gate: the "Stop call alerts" button on the case and incident detail headers renders only when `GET /call-alert-stops/permission` answers `canStop: true` (any failure reads as false). It posts `POST /call-alert-stops` (`targetType` case/incident/git_issue/mail_alert, `targetId`, `reason` 3-500 characters after trimming) and shows the backend's message inline on a refusal. The page `/operations/call-alerts/stop?type=&id=` is the landing of the Google Chat "stop calls" links (reads `type`/`id`, so a git issue id arrives URL-encoded) and is in no menu.
+
 ## Code organization
 
 Feature-based: each `src/features/<name>/` folder owns its own `api/` (React Query hooks), `components/`, `pages/`, `types/`, `utils/`. Tests are colocated as `<File>.test.tsx` next to the file under test, not in a separate `__tests__` tree.

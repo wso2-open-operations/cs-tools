@@ -83,6 +83,8 @@ type Pager struct {
 	// a case's portal link for them.
 	chat     ChatSender
 	caseLink func(caseID string) string
+	// stopLink builds the round card's "Stop calls" link from the schedule id.
+	stopLink func(id string) string
 	// cases reads the case for the caseResolved stop rule; nil reads none.
 	cases CaseStateReader
 }
@@ -96,6 +98,13 @@ func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, f
 // the calls end, to the team's own space. caseLink may be nil (no case link).
 func (p *Pager) WithChat(chat ChatSender, caseLink func(caseID string) string) *Pager {
 	p.chat, p.caseLink = chat, caseLink
+	return p
+}
+
+// WithStopLink puts a "Stop calls" link on each round card: stopLink gets
+// the schedule's id (owner/repo#n) and returns the portal's stop page, or "".
+func (p *Pager) WithStopLink(stopLink func(id string) string) *Pager {
+	p.stopLink = stopLink
 	return p
 }
 
@@ -127,7 +136,10 @@ const (
 	// issue and case, so it is written once. It is not the schedule's marker:
 	// a later event for the same issue that does find someone to call (one
 	// carrying a product, say) still schedules the calls.
-	nonePrefix   = "{smegi}:none:"
+	nonePrefix = "{smegi}:none:"
+	// stopPrefix marks a schedule stopped by hand (paging.stop_requested);
+	// the value is the reason, and step ends the calls with it.
+	stopPrefix   = "{smegi}:stop:"
 	pageTTL      = 7 * 24 * time.Hour
 	stateTTL     = 48 * time.Hour
 	tickBatch    = 50
@@ -165,9 +177,49 @@ return 0`)
 // link, so its summary is written, or refused because the schedule is gone.
 var finishScript = redis.NewScript(`
 local link = redis.call('GET', KEYS[2])
-redis.call('DEL', KEYS[1], KEYS[2])
+redis.call('DEL', KEYS[1], KEYS[2], KEYS[4])
 redis.call('ZREM', KEYS[3], ARGV[1])
 return link`)
+
+// stopScript marks a running schedule stopped, in one step: an issue with no
+// schedule is left unmarked, so a stop never holds back a later one. 1 marked,
+// 0 nothing running.
+var stopScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+return 1`)
+
+// manualStopPrefix starts the reason of calls stopped by hand; the log
+// carries only it, since the rest is free text.
+const manualStopPrefix = "stopped manually"
+
+// Stop ends an issue's running calls by hand (paging.stop_requested). The
+// schedule is marked and its next step ends it with why, through finish (the
+// case note and the ended card), before any further round is rung: within
+// observe.checkEvery when the stop check is on, else at the next round's
+// time. A round being rung at that moment finishes. id is owner/repo#n.
+func (p *Pager) Stop(ctx context.Context, id, why string) error {
+	id = strings.ToLower(strings.TrimSpace(id))
+	n, err := stopScript.Run(ctx, p.rdb, []string{statePrefix + id, stopPrefix + id},
+		manualStopPrefix+" "+why, stateTTL.Milliseconds()).Int()
+	if err != nil {
+		return fmt.Errorf("sme git issue: mark %s stopped: %w", id, err)
+	}
+	if n == 0 {
+		slog.InfoContext(ctx, "sme git issue: manual stop; no calls running for this issue", "ladder", id)
+		return nil
+	}
+	slog.InfoContext(ctx, "sme git issue: calls marked stopped by hand; ended at the next step", "ladder", id)
+	return nil
+}
+
+// loggedWhy is an end reason as the log carries it.
+func loggedWhy(why string) string {
+	if strings.HasPrefix(why, manualStopPrefix) {
+		return manualStopPrefix
+	}
+	return why
+}
 
 // claimScript leases a due schedule to this replica: its wake entry moves to
 // now + the lease, only while it is still due, so one replica acts on it and
@@ -695,6 +747,13 @@ func (p *Pager) step(ctx context.Context, id string) {
 		slog.ErrorContext(ctx, "sme git issue: could not read the adopted case; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
 		return
 	}
+	switch why, err := p.rdb.Get(ctx, stopPrefix+id).Result(); {
+	case err == nil:
+		p.finish(ctx, l, why)
+		return
+	case !errors.Is(err, redis.Nil):
+		slog.WarnContext(ctx, "sme git issue: could not read the stop mark; carrying on", append([]any{"ladder", id}, errAttrs(err)...)...)
+	}
 	if l.Round >= len(l.Times) {
 		// The last round was placed but its end was not stored.
 		p.finish(ctx, l, fmt.Sprintf("all %d rounds completed and nobody took the issue", len(l.Times)))
@@ -786,6 +845,9 @@ func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string
 	a := notifications.SMEGitIssueRoundAlert{Repository: l.Repository, IssueNumber: l.IssueNumber, IssueURL: l.IssueURL,
 		Priority: issuePriority(l.Priority), Team: l.Team, CaseNumber: l.CaseNumber, CaseLink: p.linkOf(l.CaseID),
 		Round: round, Rounds: len(l.Times), Level: label, Skipped: skip}
+	if p.stopLink != nil {
+		a.StopLink = p.stopLink(l.ID)
+	}
 	if skip == "" {
 		for _, x := range reached {
 			name := strings.TrimSpace(x.Name)
@@ -1009,7 +1071,7 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 	// that moment gets the summary, and one after it is refused (no schedule).
 	// If the step fails nothing has gone: the wake entry is still leased, so
 	// the step comes back and ends the calls then.
-	raw, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey}, l.ID).Text()
+	raw, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey, stopPrefix + l.ID}, l.ID).Text()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		slog.ErrorContext(ctx, "sme git issue: could not end the calls; tried again when the claim lapses", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
 		return
@@ -1032,5 +1094,5 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 			slog.WarnContext(ctx, "sme git issue: Chat card not posted", append([]any{"ladder", l.ID, "ended", true}, errAttrs(err)...)...)
 		}
 	}
-	slog.InfoContext(ctx, "sme git issue: calls ended", "ladder", l.ID, "rounds", l.Round, "reason", why)
+	slog.InfoContext(ctx, "sme git issue: calls ended", "ladder", l.ID, "rounds", l.Round, "reason", loggedWhy(why))
 }

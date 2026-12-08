@@ -88,10 +88,34 @@ type fakeStore struct {
 	mu      sync.Mutex
 	started map[string]bool
 	wake    map[string]time.Time
+	stopped map[string]time.Time
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{started: map[string]bool{}, wake: map[string]time.Time{}}
+	return &fakeStore{started: map[string]bool{}, wake: map[string]time.Time{}, stopped: map[string]time.Time{}}
+}
+
+func (s *fakeStore) Pending(context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for m := range s.wake {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+func (s *fakeStore) MarkRuleStopped(_ context.Context, rule string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped[strings.ToLower(rule)] = at
+	return nil
+}
+func (s *fakeStore) RuleStoppedAt(_ context.Context, rule string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.stopped[strings.ToLower(rule)]
+	return at, ok, nil
 }
 
 func (s *fakeStore) Started(_ context.Context, id string) (bool, error) {

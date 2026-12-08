@@ -770,7 +770,8 @@ func (e *Engine) Handle(ctx context.Context, record eventbus.Record) error {
 		events.TypeIncidentAcknowledged, events.TypeIncidentCommentAdded,
 		events.TypeIncidentAssigned,
 		events.TypeCaseCreated, events.TypeSeverityChanged, events.TypeCaseAssigned,
-		events.TypeCommentAdded, events.TypeStatusChanged:
+		events.TypeCommentAdded, events.TypeStatusChanged,
+		events.TypePagingStopRequested:
 	default:
 		return nil
 	}
@@ -779,6 +780,13 @@ func (e *Engine) Handle(ctx context.Context, record eventbus.Record) error {
 	}
 
 	switch env.Type {
+	case events.TypePagingStopRequested:
+		// Stopped by hand: see manual_stop.go.
+		var p events.PagingStopRequestedPayload
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			return fmt.Errorf("escalation: decode paging.stop_requested payload: %w", err)
+		}
+		return e.handleStopRequest(ctx, p)
 	case events.TypeCaseCreated, events.TypeSeverityChanged, events.TypeCaseAssigned,
 		events.TypeCommentAdded, events.TypeStatusChanged:
 		// Customer cases: see cases.go.
@@ -832,7 +840,7 @@ func (e *Engine) Handle(ctx context.Context, record eventbus.Record) error {
 		// An engineer taking the incident also answers any Special Ops page
 		// raised before the assignment -- open now or still on its way -- so
 		// only a later press pages again.
-		return errors.Join(err, e.closeSMEPages(ctx, env.EntityID, reportedAt(p.AssignedOn)))
+		return errors.Join(err, e.closeSMEPages(ctx, env.EntityID, reportedAt(p.AssignedOn), cancelAssigned))
 	default:
 		return e.cancelBy(ctx, env.EntityID, cancelStateChange, "")
 	}
@@ -1519,7 +1527,7 @@ func (e *Engine) stopLadder(ctx context.Context, incidentID string, st LadderSta
 			return fmt.Errorf("escalation: stop ladder for %s: %w", incidentID, err)
 		}
 		slog.InfoContext(ctx, "escalation: ladder cancelled",
-			"incidentId", incidentID, "reason", string(reason),
+			"incidentId", incidentID, "reason", loggedReason(reason),
 			"rule", st.Plan.Trigger.Routing.Rule(), "priority", st.Plan.Trigger.Priority,
 			"reachedLevel", st.ReachedLevel(), "placedCalls", st.PlacedCount(),
 			"cancelledCalls", len(pending))

@@ -18,7 +18,9 @@ package mailpaging
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -33,6 +35,13 @@ const (
 	startedKeyPrefix = "mailpage:started:"
 	// startedTTL outlives any realistic redelivery window.
 	startedTTL = 7 * 24 * time.Hour
+	// stoppedKeyPrefix marks a rule whose ladders were stopped by hand
+	// (paging.stop_requested); the value is the stop's Unix time. A step of a
+	// ladder started at or before it is dropped when it comes due.
+	stoppedKeyPrefix = "mailpage:stopped:"
+	// stoppedTTL outlives a step leased at the moment of the stop (leaseTTL)
+	// with room to spare; the pending steps are removed at once anyway.
+	stoppedTTL = 10 * time.Minute
 )
 
 // Store is the Redis state behind the ladder. Every call touches exactly one
@@ -54,6 +63,12 @@ type Store interface {
 	Lease(ctx context.Context, member string, now time.Time, ttl time.Duration) (bool, error)
 	// Ack removes a step once its work is done.
 	Ack(ctx context.Context, member string) error
+	// Pending lists every stored step, due or not.
+	Pending(ctx context.Context) ([]string, error)
+	// MarkRuleStopped records a manual stop of rule's ladders at at.
+	MarkRuleStopped(ctx context.Context, rule string, at time.Time) error
+	// RuleStoppedAt is the last manual stop of rule, if one is recorded.
+	RuleStoppedAt(ctx context.Context, rule string) (time.Time, bool, error)
 }
 
 // RedisStore is Store over Redis.
@@ -106,4 +121,26 @@ func (s *RedisStore) Lease(ctx context.Context, member string, now time.Time, tt
 // Ack implements Store.
 func (s *RedisStore) Ack(ctx context.Context, member string) error {
 	return s.rdb.ZRem(ctx, wakeKey, member).Err()
+}
+
+// Pending implements Store.
+func (s *RedisStore) Pending(ctx context.Context) ([]string, error) {
+	return s.rdb.ZRange(ctx, wakeKey, 0, -1).Result()
+}
+
+// MarkRuleStopped implements Store.
+func (s *RedisStore) MarkRuleStopped(ctx context.Context, rule string, at time.Time) error {
+	return s.rdb.Set(ctx, stoppedKeyPrefix+strings.ToLower(rule), at.Unix(), stoppedTTL).Err()
+}
+
+// RuleStoppedAt implements Store.
+func (s *RedisStore) RuleStoppedAt(ctx context.Context, rule string) (time.Time, bool, error) {
+	n, err := s.rdb.Get(ctx, stoppedKeyPrefix+strings.ToLower(rule)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return time.Unix(n, 0), true, nil
 }

@@ -1,0 +1,122 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package mailpaging
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+)
+
+// Scenario: an alert email's ladder stopped by hand after its first level.
+// No later level is called; an alert of the same rule received after the
+// stop starts its own ladder as usual.
+func TestManualStop_EndsTheRulesRunningLadders(t *testing.T) {
+	e, st, cl, now := newTestEngine(t, true)
+	ctx := context.Background()
+	if err := e.HandleAlert(ctx, alert); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.Tick(ctx)
+	if len(cl.calls) != 1 {
+		t.Fatalf("calls before the stop = %v, want R1", cl.calls)
+	}
+	removed, err := e.StopRule(ctx, "SRE", now.Add(time.Minute))
+	if err != nil || removed != 1 {
+		t.Fatalf("StopRule = %d, %v; want the pending R2 removed", removed, err)
+	}
+	*now = now.Add(time.Hour)
+	_ = e.Tick(ctx)
+	if len(cl.calls) != 1 {
+		t.Fatalf("calls after the stop = %v, want R1 only", cl.calls)
+	}
+	if pending, _ := st.Pending(ctx); len(pending) != 0 {
+		t.Fatalf("pending after the stop = %v", pending)
+	}
+
+	later := alert
+	later.MessageID, later.DedupeKey = "m2", "m2/sre"
+	if err := e.HandleAlert(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.Tick(ctx)
+	if len(cl.calls) != 2 {
+		t.Fatalf("calls for an alert after the stop = %v, want its R1", cl.calls)
+	}
+}
+
+// A level being called at the moment of the stop (already leased, so not in
+// the pending scan's way) schedules no next level.
+func TestManualStop_LevelInFlightSchedulesNoNext(t *testing.T) {
+	e, st, cl, now := newTestEngine(t, true)
+	ctx := context.Background()
+	if err := e.HandleAlert(ctx, alert); err != nil {
+		t.Fatal(err)
+	}
+	pending, _ := st.Pending(ctx)
+	if err := st.MarkRuleStopped(ctx, "sre", *now); err != nil {
+		t.Fatal(err)
+	}
+	if !e.run(ctx, pending[0]) {
+		t.Fatal("a stopped level must count as finished")
+	}
+	if left, _ := st.Pending(ctx); len(left) != 1 || len(cl.calls) != 0 {
+		t.Fatalf("pending %v, calls %v: the stopped level must call nobody and schedule nothing", left, cl.calls)
+	}
+}
+
+// A stop for another rule leaves this one's ladder alone.
+func TestManualStop_OtherRuleUntouched(t *testing.T) {
+	e, _, cl, now := newTestEngine(t, true)
+	ctx := context.Background()
+	if err := e.HandleAlert(ctx, alert); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := e.StopRule(ctx, "db", *now); err != nil || removed != 0 {
+		t.Fatalf("StopRule(db) = %d, %v", removed, err)
+	}
+	_ = e.Tick(ctx)
+	*now = now.Add(3 * time.Minute)
+	_ = e.Tick(ctx)
+	if len(cl.calls) != 3 {
+		t.Fatalf("calls = %v, want R1 and R2", cl.calls)
+	}
+}
+
+// The Redis store's stop mark round-trips, keyed ignoring case, and expires.
+func TestRedisStore_StopMark(t *testing.T) {
+	mr := miniredis.RunT(t)
+	s := NewRedisStore(redis.NewClient(&redis.Options{Addr: mr.Addr()}))
+	ctx := context.Background()
+	at := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
+	if _, ok, err := s.RuleStoppedAt(ctx, "SRE"); ok || err != nil {
+		t.Fatalf("before a stop: %v %v", ok, err)
+	}
+	if err := s.MarkRuleStopped(ctx, "SRE", at); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := s.RuleStoppedAt(ctx, "sre"); !ok || err != nil || !got.Equal(at) {
+		t.Fatalf("stop mark = %v %v %v", got, ok, err)
+	}
+	mr.FastForward(stoppedTTL + time.Second)
+	if _, ok, _ := s.RuleStoppedAt(ctx, "sre"); ok {
+		t.Fatal("the stop mark must expire")
+	}
+}

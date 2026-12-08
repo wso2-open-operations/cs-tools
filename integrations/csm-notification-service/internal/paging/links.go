@@ -16,7 +16,10 @@
 
 package paging
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // PortalLinks builds the portal link an escalation card points at.
 //
@@ -53,4 +56,35 @@ func (l PortalLinks) CaseLink(caseID string) string {
 		return ""
 	}
 	return base + "/cases/" + caseID
+}
+
+// StopLink is the CSM portal's "Stop call alerts" page for one chain:
+// /operations/call-alerts/stop?type=<case|incident>&id=<id>. The portal checks
+// who may stop calls and asks for a reason; the card only links there.
+func (l PortalLinks) StopLink(targetType, id string) string {
+	base := strings.TrimRight(strings.TrimSpace(l.CSMBaseURL), "/")
+	if base == "" || targetType == "" || id == "" {
+		return ""
+	}
+	q := url.Values{"type": {targetType}, "id": {id}}
+	return base + "/operations/call-alerts/stop?" + q.Encode()
+}
+
+// stopLinker is implemented by PortalLinks; a test's fake links may leave it
+// out, and the card then shows no stop link.
+type stopLinker interface {
+	StopLink(targetType, id string) string
+}
+
+// stopLinkFor is the stop page for trigger t's chain, or "".
+func stopLinkFor(links any, t Trigger) string {
+	s, ok := links.(stopLinker)
+	if !ok || t.IncidentID == "" {
+		return ""
+	}
+	kind := "incident"
+	if t.isCase() {
+		kind = "case"
+	}
+	return s.StopLink(kind, t.IncidentID)
 }

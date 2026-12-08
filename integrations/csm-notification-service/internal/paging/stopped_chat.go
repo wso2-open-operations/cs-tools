@@ -143,6 +143,9 @@ func (e *Engine) stoppedWording(ctx context.Context, st LadderState, reason canc
 	case cancelCaseClosed:
 		return notifications.EscalationStopped{Outcome: "Case closed", Detail: "The case was closed."}
 	default:
+		if isManualStop(reason) {
+			return notifications.EscalationStopped{Outcome: manualStopPrefix, Detail: string(reason) + "."}
+		}
 		if strings.HasPrefix(string(reason), "Severity changed to ") {
 			return notifications.EscalationStopped{
 				Outcome: string(reason),
