@@ -6885,7 +6885,9 @@ type SearchIncidentsFilters struct {
 	//     parity with SN's native incident dashboards. Prefer "slaViolated"
 	//     unless dashboard parity is the explicit goal.
 	//   - "productName" (op in): one or more product names, matched as a
-	//     union against the incident's backing business_service name.
+	//     union against the name of the incident's service (its backing
+	//     business_service), trimmed and case-insensitive. An incident with no
+	//     service never matches.
 	//   - "incidentStateKeys" (op in): one or more raw ServiceNow
 	//     `incident_state` numeric keys, passed through unmapped (unlike
 	//     "state" above, which translates the domain IncidentState enum to
@@ -6920,6 +6922,10 @@ type SearchIncidentsFilters struct {
 	Categories         []string   `json:"-"`
 	UpdatedStart       *time.Time `json:"-"`
 	UpdatedEnd         *time.Time `json:"-"`
+	// ProductNames are the values of the "productName" filter, trimmed and
+	// lower-cased, set by the Postgres incident service from Filters. An incident
+	// has no product of its own: it matches when its service's name is one of them.
+	ProductNames []string `json:"-"`
 
 	// AnyOf expresses cross-field OR, as on case search: each branch's Filters
 	// are ANDed, the branches are OR'd, and the result is ANDed with everything
