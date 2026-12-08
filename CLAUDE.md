@@ -18,7 +18,7 @@ never leave a known mismatch in place. Keep spec edits short.
 ## Run the component's review.md against the diff before every commit
 
 Before committing a change to any component that has a `review.md`
-(`entity-service`, `apps/csm-portal/backend`, `apps/customer-portal/backend-v2`, …),
+(`entity-service`, `apps/csm-portal/backend`, `apps/customer-portal/backend`, …),
 read that component's `review.md`, check every item against the staged diff, and
 state what matched — and why — before running `git commit`. Do not silently fix and
 move on. Fixes go into the same commit.

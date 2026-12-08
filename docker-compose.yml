@@ -307,7 +307,7 @@ services:
       # M2M_CLIENT_IDS -- so it had no effect, and its csm-portal-backend entry would have been wrong
       # anyway: a client id in the M2M list is unrestricted whatever user token it forwards.)
       #
-      # customer-portal-backend-v2: its calls are ALWAYS scoped by the x-user-id-token it forwards, so
+      # customer-portal-backend: its calls are ALWAYS scoped by the x-user-id-token it forwards, so
       # each customer sees only the projects they are a registered contact of -- never unrestricted,
       # even if this id were also listed in M2M_CLIENT_IDS by mistake. It resolves this way without
       # the line below (an unlisted client falls through to the user token); the line makes it a
@@ -445,10 +445,10 @@ services:
     ports:
       - "127.0.0.1:3001:8080"
 
-  customer-portal-backend-v2:
+  customer-portal-backend:
     build:
-      context: ./apps/customer-portal/backend-v2
-      dockerfile: ../../../docker/local/customer-portal-backend-v2.Dockerfile
+      context: ./apps/customer-portal/backend
+      dockerfile: ../../../docker/local/customer-portal-backend.Dockerfile
     depends_on:
       - entity-service
       - mock-oidc
@@ -493,7 +493,7 @@ services:
       - "127.0.0.1:8092:8092"
 
   # LOCAL DEV ONLY. Same job as csm-portal-gateway-shim above, for
-  # customer-portal-backend-v2. Takes over the host port (:8090) that
+  # customer-portal-backend. Takes over the host port (:8090) that
   # backend published before this shim existed --
   # CUSTOMER_PORTAL_BACKEND_BASE_URL below is unchanged, so this is
   # transparent to the webapp.
@@ -502,10 +502,10 @@ services:
       context: ./scripts/csm-compose/gateway-shim
       dockerfile: ../../../docker/local/gateway-shim.Dockerfile
     depends_on:
-      - customer-portal-backend-v2
+      - customer-portal-backend
     environment:
       PORT: "8080"
-      UPSTREAM_URL: http://customer-portal-backend-v2:8080
+      UPSTREAM_URL: http://customer-portal-backend:8080
     ports:
       - "127.0.0.1:8090:8080"
 
@@ -514,7 +514,7 @@ services:
       context: .
       dockerfile: docker/local/customer-portal-webapp.Dockerfile
     depends_on:
-      - customer-portal-backend-v2
+      - customer-portal-backend
       - mock-oidc
     environment:
       CUSTOMER_PORTAL_AUTH_BASE_URL: http://localhost:9100

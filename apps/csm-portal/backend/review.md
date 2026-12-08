@@ -91,4 +91,4 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A new route pattern is checked for `net/http.ServeMux` ambiguity against existing patterns
       with a similar wildcard shape — an ambiguous pair panics the whole server at startup, and has
       actually done so in production in this family of backends (see the equivalent entry in
-      customer-portal/backend-v2's own `review.md`).
+      customer-portal/backend's own `review.md`).

@@ -381,7 +381,7 @@ func (s *commentService) CreateComment(ctx context.Context, req domain.CreateCom
 // This service performs no author-or-role authorization check of its own for
 // UpdateComment/DeleteComment/GetCommentEditHistory -- see GetComment's own
 // doc comment for why that decision now belongs entirely to csm-portal-backend,
-// the sole caller of this path (customer-portal-backend-v2 only ever creates
+// the sole caller of this path (customer-portal-backend only ever creates
 // comments, never edits/deletes/reads history). This function's only job is
 // attribution, not authorization.
 func (s *commentService) resolveCommentActor(ctx context.Context) (email string, err error) {

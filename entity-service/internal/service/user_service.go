@@ -357,7 +357,7 @@ func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersReq
 // because there is genuinely nothing to resolve it from — the frontend's
 // team resolution is simply a no-op for this data source today. UserType IS
 // populated (straight from GetUserByEmail's own already-resolved value) --
-// a caller (apps/customer-portal/backend-v2's internal-write-group gate, for
+// a caller (apps/customer-portal/backend's internal-write-group gate, for
 // one) relies on it to tell an INTERNAL-classified caller apart from a
 // genuine customer/partner.
 func (s *userService) GetMe(ctx context.Context) (domain.GetUserMeResponse, error) {

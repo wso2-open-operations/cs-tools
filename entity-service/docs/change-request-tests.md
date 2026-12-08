@@ -8,7 +8,7 @@ Not every scenario is a Playwright test. The rules (who may answer, what Accept 
 
 | Layer | Where | Needs | Proves |
 |---|---|---|---|
-| Go unit | `entity-service/internal/repository/change_request_*_test.go` (files without `integration`), `entity-service/internal/service`, `internal/domain`, `internal/apierror`, `internal/server`, `internal/handler` (`change_request_*_decode_test.go`), `apps/csm-portal/backend/internal/handler/change_requests_test.go`, `apps/customer-portal/backend-v2/internal/handler/change_requests_customer_test.go` | nothing (`go test ./...`) | the transition graph, predicates, locks, error codes, the proposer rule's inputs, the BFFs' pass-through of refusals and `errorCode` |
+| Go unit | `entity-service/internal/repository/change_request_*_test.go` (files without `integration`), `entity-service/internal/service`, `internal/domain`, `internal/apierror`, `internal/server`, `internal/handler` (`change_request_*_decode_test.go`), `apps/csm-portal/backend/internal/handler/change_requests_test.go`, `apps/customer-portal/backend/internal/handler/change_requests_customer_test.go` | nothing (`go test ./...`) | the transition graph, predicates, locks, error codes, the proposer rule's inputs, the BFFs' pass-through of refusals and `errorCode` |
 | Go integration | `entity-service/internal/repository/change_request_*_integration_test.go`, `entity-service/internal/handler/change_request_patch_integration_test.go` | a Postgres 18 migrated with the row-level policies of the `1NNNNN` migrations (`make migrate`; `scripts/csm-compose/migrate-and-seed.sh` does not apply them, see section 2), `CHANGE_REQUEST_TEST_DSN` (superuser) and, for the RLS runs, the same suite as `csm_app`; also run on a copy whose enum columns have the sync's shape | the whole flow on real rows: Request Approval, CAB, the customer's answer, proposals, Accept, counter, decline, Re-schedule, visibility, the Emergency rule, no-bypass, migrated-shaped rows |
 | Vitest | CSM webapp `src/features/csm-operations` and `src/features/help`; customer webapp `src/features/operations`; both microapps | nothing (`node_modules/.bin/vitest run`) | UI logic: dialogs, banners, the stepper, gating, `errorCode` handling, the timeline function |
 | Playwright, CSM portal | `apps/csm-portal/webapp/tests/e2e/specs/operations/change-request-{lifecycle,creation,detail}.spec.ts` | the describes marked "mocked backend" run against a faked API; the ones marked "real stack" or "local stack" need the compose stack (`apps/csm-portal/webapp/tests/e2e/auth/README.md`) | staff UI flows end to end |
@@ -735,7 +735,7 @@ Service, domain, error-code, route, handler and BFF tests (the tests of the othe
 - TestChangeRequestLinkOptions
 - TestChangeRequestBodyGuardsIgnoreTheCaseOfKeys
 
-**`apps/customer-portal/backend-v2/internal/handler/change_requests_customer_test.go`** (16)
+**`apps/customer-portal/backend/internal/handler/change_requests_customer_test.go`** (16)
 - TestPatchChangeRequest_CustomerAllowedBodies
 - TestPatchChangeRequest_CustomerCannotSendAnyOtherField
 - TestPatchChangeRequest_CustomerMalformedAndAmbiguousBodies
