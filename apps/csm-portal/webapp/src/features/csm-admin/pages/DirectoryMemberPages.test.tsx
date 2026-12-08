@@ -29,6 +29,12 @@ vi.mock("@config/apiConfig", () => ({
 vi.mock("@hooks/useAuthApiClient", () => ({
   useAuthApiClient: () => authFetchMock,
 }));
+// TeamMembersPage reads the signed-in user to decide whether to show the
+// admin-only manage section. A non-admin (no user) is the neutral case for
+// these filter-key assertions; mocked rather than mounting a real provider.
+vi.mock("@context/current-user/CurrentUserContext", () => ({
+  useCurrentUser: () => ({ user: undefined, isLoading: false, isError: false, error: null }),
+}));
 // useSearchRoles (for role display names) goes through this client; give
 // `post` a real resolved value so react-query doesn't warn about an
 // undefined query result.

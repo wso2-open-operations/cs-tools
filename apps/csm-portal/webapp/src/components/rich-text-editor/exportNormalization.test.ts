@@ -136,27 +136,53 @@ describe("stripWhitespaceStyleFromHtml", () => {
   });
 
   it("performs well on a large document with many text runs", () => {
+    const buildDoc = (runs: number): string => {
+      const parts: string[] = [];
+      for (let i = 0; i < runs; i++) {
+        parts.push(
+          `<p><span style="white-space: pre-wrap;">Paragraph ${i} plain text run. </span>`,
+          `<strong class="editor-text-bold" style="white-space: pre-wrap;">bold ${i}</strong>`,
+          `<span style="white-space: pre-wrap;"> more padding text to make this realistically large. </span></p>`,
+        );
+      }
+      return parts.join("");
+    };
+    // (The default 5s test timeout is itself a machine-dependent budget: the
+    // generous one below only exists so a loaded runner cannot trip it.)
+    // Best of a few runs: a one-off GC pause or a busy shared runner inflates a
+    // single sample, but not the fastest of several.
+    const bestOfMs = (html: string, attempts = 2): number => {
+      let best = Infinity;
+      for (let n = 0; n < attempts; n++) {
+        const start = performance.now();
+        stripWhitespaceStyleFromHtml(html);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+
     const RUNS = 5000;
-    const parts: string[] = [];
-    for (let i = 0; i < RUNS; i++) {
-      parts.push(
-        `<p><span style="white-space: pre-wrap;">Paragraph ${i} plain text run. </span>`,
-        `<strong class="editor-text-bold" style="white-space: pre-wrap;">bold ${i}</strong>`,
-        `<span style="white-space: pre-wrap;"> more padding text to make this realistically large. </span></p>`,
-      );
-    }
-    const html = parts.join("");
+    const SMALL_RUNS = RUNS / 4;
+    const html = buildDoc(RUNS);
+    const smallHtml = buildDoc(SMALL_RUNS);
     expect(html.length).toBeGreaterThan(1_000_000);
 
-    const start = performance.now();
+    // Correctness on the large document.
     const out = stripWhitespaceStyleFromHtml(html);
-    const elapsedMs = performance.now() - start;
-
-    expect(elapsedMs).toBeLessThan(2000);
     expect(out).not.toContain("white-space");
     expect((out.match(/<span/g) ?? []).length).toBe(0);
     expect((out.match(/<strong/g) ?? []).length).toBe(RUNS);
-  });
+
+    // Scaling, not wall-clock: an absolute millisecond budget depends on the
+    // machine (it failed on a shared CI runner while passing locally). What
+    // this guards is that the work stays linear in the number of runs, so a
+    // document 4x larger must cost roughly 4x as much. An accidental quadratic
+    // pass would cost roughly 16x; the bound sits between the two.
+    stripWhitespaceStyleFromHtml(smallHtml); // warm-up (parser/JIT)
+    const smallMs = bestOfMs(smallHtml);
+    const largeMs = bestOfMs(html);
+    expect(largeMs / smallMs).toBeLessThan(10);
+  }, 30_000);
 });
 
 describe("stripLexicalTableStylingFromHtml", () => {
