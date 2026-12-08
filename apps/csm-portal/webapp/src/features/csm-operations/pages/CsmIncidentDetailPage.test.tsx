@@ -1103,7 +1103,11 @@ describe("CsmIncidentDetailPage — Channel through the incident lifecycle", () 
       expect(patch).not.toHaveProperty("contactType");
       expect(patch).not.toHaveProperty("subcategory");
     }
-  });
+  // Four full page renders plus two resolution dialogs in one test: about 1s
+  // alone, but several times that when the whole suite runs in parallel on a
+  // shared runner, which overran the 5s default ("Test timed out"). The
+  // assertions are unchanged; only the wall-clock allowance is.
+  }, 30_000);
 });
 
 describe("CsmIncidentDetailPage — Back restores the list's own way back", () => {
