@@ -341,6 +341,9 @@ export function useCustomerPermissions() {
   const isReadOnly =
     readOnlyAccount &&
     !(projectId !== undefined && writableProjectIds?.includes(projectId) === true);
+  const isContactOfProject =
+    projectId !== undefined &&
+    userDetails?.contactProjectIds?.includes(projectId) === true;
 
   return useMemo(() => {
     const roles = normalizeCustomerRoles(rawRoles);
@@ -381,6 +384,7 @@ export function useCustomerPermissions() {
       isExternalUser,
       isInternalUser,
       isReadOnly,
+      isContactOfProject,
       can,
       hasRole,
       hasAnyRole,
@@ -393,7 +397,7 @@ export function useCustomerPermissions() {
         !isReadOnly &&
         hasAnyRole(["admin", "customer_admin", "partner_admin"]),
     };
-  }, [rawRoles, isLoading, isError, isReadOnly]);
+  }, [rawRoles, isLoading, isError, isReadOnly, isContactOfProject]);
 }
 
 export default useCustomerPermissions;

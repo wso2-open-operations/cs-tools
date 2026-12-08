@@ -62,6 +62,7 @@ const useCustomerPermissionsMock = vi.fn(
     isExternalUser: boolean;
     isInternalUser?: boolean;
     isReadOnly?: boolean;
+    isContactOfProject?: boolean;
     canCreateCase: boolean;
     canUpdateCase: boolean;
   } => ({
@@ -225,7 +226,7 @@ describe("CaseDetailsActionRow", () => {
 
       expect(
         await screen.findByText(
-          "Cases can't be closed from the customer portal for internal users. Use the CSM portal.",
+          "Cases can't be closed from the customer portal for internal users, unless they are a contact of the project. Use the CSM portal.",
         ),
       ).toBeInTheDocument();
     });
@@ -417,11 +418,31 @@ describe("CaseDetailsActionRow", () => {
     });
   });
 
-  describe("read-only staff who are also a customer or partner contact", () => {
+  describe("staff who are a contact of the project", () => {
+    it("can close a case, with no resolution fields", () => {
+      useCustomerPermissionsMock.mockReturnValue({
+        isExternalUser: false,
+        isInternalUser: true,
+        isContactOfProject: true,
+        canCreateCase: true,
+        canUpdateCase: true,
+      });
+      renderActionRow({ statusLabel: "Open" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+      expect(mutateMock).toHaveBeenCalledTimes(1);
+      expect(mutateMock.mock.calls[0]![0]).toEqual({ stateKey: 3 });
+    });
+  });
+
+  describe("read-only staff who are a contact of the project", () => {
     beforeEach(() => {
       useCustomerPermissionsMock.mockReturnValue({
-        isExternalUser: true,
+        isExternalUser: false,
         isInternalUser: true,
+        isContactOfProject: true,
         isReadOnly: true,
         canCreateCase: false,
         canUpdateCase: false,
