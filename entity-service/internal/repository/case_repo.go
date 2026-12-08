@@ -2389,6 +2389,9 @@ func (r *caseRepo) updateLockingPreviousState(ctx context.Context, req domain.Up
 			st := domain.CaseState(strings.ToLower(*raw))
 			prev = &st
 		}
+		if req.ExpectedState != nil && (prev == nil || *prev != *req.ExpectedState) {
+			return &apierror.ConflictError{Msg: "the case's state changed while the request was handled; reload and try again"}
+		}
 		var execErr error
 		c, execErr = exec(tx)
 		return execErr

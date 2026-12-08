@@ -34,6 +34,8 @@ interface ResolutionDialogProps {
   /** Which lifecycle transition this resolution is being collected for — only used for the title. */
   kind: "closed" | "solution_proposed";
   isSubmitting: boolean;
+  /** Why the last submit failed; shown above the buttons. The entered fields stay. */
+  error?: string | null;
   onClose: () => void;
   onSubmit: (fields: { resolutionCode: CaseResolutionCode; cause: CaseCause; closeNotes: string }) => void;
 }
@@ -45,14 +47,17 @@ const KIND_TITLE: Record<ResolutionDialogProps["kind"], string> = {
 
 /** Collects the resolution code, root cause, and close notes the backend optionally accepts
  * alongside `state: closed` / `state: solution_proposed` — mirrors the webapp's ResolutionDialog
- * (ISSU-026). Unlike the webapp, submitting without a resolution isn't blocked by the backend, but
- * a lead needs this data to actually know why a case closed, so both fields stay required here. */
-export function ResolutionDialog({ kind, isSubmitting, onClose, onSubmit }: ResolutionDialogProps) {
+ * (ISSU-026). The backend refuses a close from WSO2 staff without all three, so all three are
+ * required here, and the notes must not be blank. */
+export function ResolutionDialog({ kind, isSubmitting, error, onClose, onSubmit }: ResolutionDialogProps) {
   const [resolutionCode, setResolutionCode] = useState<CaseResolutionCode | "">("");
   const [cause, setCause] = useState<CaseCause | "">("");
   const [closeNotes, setCloseNotes] = useState("");
+  const [closeNotesTouched, setCloseNotesTouched] = useState(false);
 
-  const canSubmit = !!resolutionCode && !!cause && !isSubmitting;
+  const hasCloseNotes = closeNotes.trim().length > 0;
+  const closeNotesInvalid = closeNotesTouched && !hasCloseNotes;
+  const canSubmit = !!resolutionCode && !!cause && hasCloseNotes && !isSubmitting;
 
   return (
     <Dialog
@@ -104,8 +109,18 @@ export function ResolutionDialog({ kind, isSubmitting, onClose, onSubmit }: Reso
         fullWidth
         size="small"
         value={closeNotes}
+        required
         onChange={(e) => setCloseNotes(e.target.value)}
+        onBlur={() => setCloseNotesTouched(true)}
+        error={closeNotesInvalid}
+        helperText={closeNotesInvalid ? "Close notes are required." : undefined}
       />
+
+      {error && (
+        <Typography variant="caption" color="error.main">
+          {error}
+        </Typography>
+      )}
 
       <Stack direction="row" justifyContent="end" gap={1}>
         <Button variant="outlined" onClick={onClose} disabled={isSubmitting}>
@@ -116,7 +131,7 @@ export function ResolutionDialog({ kind, isSubmitting, onClose, onSubmit }: Reso
           disabled={!canSubmit}
           onClick={() => {
             if (!resolutionCode || !cause) return;
-            onSubmit({ resolutionCode, cause, closeNotes });
+            onSubmit({ resolutionCode, cause, closeNotes: closeNotes.trim() });
           }}
         >
           Submit

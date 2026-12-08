@@ -78,6 +78,7 @@ export default function MeProvider({ children }: { children: React.ReactNode }) 
         roles: meData.roles,
         isAdmin: meData.roles.includes(ADMIN_USER_ROLE),
         isInternalUser: isInternalUserRoles(meData.roles),
+        isReadOnly: meData.isReadOnly ?? false,
         // ServiceNow returns "--None--" for unset choice fields; treat it as absent.
         timezone: meData.timezone && meData.timezone !== "--None--" ? meData.timezone : undefined,
       }}

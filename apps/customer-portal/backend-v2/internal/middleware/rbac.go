@@ -623,6 +623,50 @@ func RequirePermission(resolver RoleResolver, module Module, action Action) func
 	}
 }
 
+type internalWriteBlockedKey struct{}
+
+// InternalWriteBlockedFromContext reports whether the caller is blocked by the
+// internal-write-role gate. Only set behind RequirePermissionDeferringInternalWrite.
+func InternalWriteBlockedFromContext(ctx context.Context) bool {
+	blocked, _ := ctx.Value(internalWriteBlockedKey{}).(bool)
+	return blocked
+}
+
+// WithInternalWriteBlocked records whether the caller is blocked by the
+// internal-write-role gate. Exported so handler tests can set it.
+func WithInternalWriteBlocked(ctx context.Context, blocked bool) context.Context {
+	return context.WithValue(ctx, internalWriteBlockedKey{}, blocked)
+}
+
+// RequirePermissionDeferringInternalWrite is RequirePermission for a route whose
+// handler decides what a blocked caller may still do. A blocked caller is not
+// refused here; the handler must refuse anything it does not allow.
+func RequirePermissionDeferringInternalWrite(resolver RoleResolver, module Module, action Action) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			roles, ok := resolveRolesForRequest(w, r, resolver)
+			if !ok {
+				return
+			}
+			if !HasPermission(roles, module, action) {
+				writeForbiddenError(w, "You do not have permission to perform this action.")
+				return
+			}
+
+			blocked := false
+			if action != ActionRead {
+				var err error
+				blocked, err = internalWriteBlocked(r.Context(), resolver)
+				if err != nil {
+					writeRolesResolutionError(w, r, err)
+					return
+				}
+			}
+			next.ServeHTTP(w, r.WithContext(WithInternalWriteBlocked(r.Context(), blocked)))
+		})
+	}
+}
+
 // CheckPermission is RequirePermission's check for a handler that only learns
 // which module applies after reading the request body (a route that serves more
 // than one resource type). It reports whether the caller may go on; when it

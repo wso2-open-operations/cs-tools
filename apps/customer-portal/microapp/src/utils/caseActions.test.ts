@@ -15,7 +15,7 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { getSendBackToWso2Action, isInternalUserRoles } from "./caseActions";
+import { canCloseFromCustomerPortal, getSendBackToWso2Action, isInternalUserRoles } from "./caseActions";
 
 describe("isInternalUserRoles", () => {
   it("is true for staff roles, including the ServiceNow spellings", () => {
@@ -46,5 +46,21 @@ describe("getSendBackToWso2Action", () => {
   it("is hidden in every other state", () => {
     expect(getSendBackToWso2Action(false, false, true).hidden).toBe(true);
     expect(getSendBackToWso2Action(false, false, false).hidden).toBe(true);
+  });
+});
+
+describe("canCloseFromCustomerPortal", () => {
+  it("is true for a customer or partner", () => {
+    expect(canCloseFromCustomerPortal(["customer_user"])).toBe(true);
+    expect(canCloseFromCustomerPortal(["partner_admin"])).toBe(true);
+  });
+
+  it("is false for staff who are no project contact", () => {
+    expect(canCloseFromCustomerPortal(["internal"])).toBe(false);
+    expect(canCloseFromCustomerPortal(["wso2_agent", "admin"])).toBe(false);
+  });
+
+  it("is true for staff who also hold a customer or partner role", () => {
+    expect(canCloseFromCustomerPortal(["internal", "customer_user"])).toBe(true);
   });
 });

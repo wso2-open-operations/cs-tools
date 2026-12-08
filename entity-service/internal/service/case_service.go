@@ -1436,6 +1436,12 @@ func (s *caseService) SearchCaseComments(ctx context.Context, req domain.SearchC
 	}, nil
 }
 
+// isContactOfCaseProject reports whether the caller is a registered contact of
+// the project the case belongs to.
+func isContactOfCaseProject(scope AccessScope, c *domain.CaseView) bool {
+	return c != nil && c.ProjectDetails != nil && slices.Contains(scope.ContactProjectIDs, c.ProjectDetails.ID)
+}
+
 // UpdateCase implements CaseService.
 func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
 	if err := validateUUIDs("id", []string{req.ID}); err != nil {
@@ -1646,8 +1652,19 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// directly: an external caller whose scope can't be resolved must not be
 	// silently checked against the more permissive internal transition table.
 	isInternalCaller := true
+	// Staff on the customer portal close as the customer only for their own
+	// projects; for any other project they close from the CSM portal.
+	staffNotContactViaPortal := false
 	if scope, err := s.access.ResolveScope(ctx); err == nil {
 		isInternalCaller = scope.Unrestricted || scope.HasInternalAccess
+		closing := req.State != nil && *req.State == domain.CaseStateClosed
+		if isInternalCaller && scope.ViaCustomerPortal && closing {
+			if isContactOfCaseProject(scope, before) {
+				isInternalCaller = false
+			} else {
+				staffNotContactViaPortal = true
+			}
+		}
 	} else if req.State != nil {
 		return domain.UpdateCaseResponse{}, err
 	}
@@ -1688,6 +1705,10 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 		if before.State == nil {
 			return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "unable to verify the case's current state; try again"}
+		}
+		// Checked before the transition table so the answer is 403, not 400.
+		if staffNotContactViaPortal {
+			return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "WSO2 staff close cases from the CSM portal unless they are a contact of the case's project"}
 		}
 		// The auto-closure workflow (see withAutoclosureActor) closes a ticket
 		// that has sat in Awaiting Info after its reminders; no staff table
@@ -1735,6 +1756,25 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 			return domain.UpdateCaseResponse{}, &apierror.ValidationError{
 				Msg:  fmt.Sprintf("state cannot move from %q to %q", string(*before.State), string(*req.State)),
 				Code: "case_invalid_state_transition",
+			}
+		}
+	}
+
+	// Closing a "case" needs WSO2's resolution fields from internal callers and
+	// none from external ones. Not needed when the state does not change. If the
+	// state or type could not be read, the fields stay required.
+	if req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
+		stateUnchanged := before != nil && before.State != nil && *before.State == *req.State
+		if before == nil || before.Type == nil || *before.Type == "case" {
+			if isInternalCaller && stateUnchanged {
+				req.ExpectedState = before.State
+			}
+			if isInternalCaller && !stateUnchanged {
+				if req.ResolutionCode == nil || req.Cause == nil || req.CloseNotes == nil || strings.TrimSpace(*req.CloseNotes) == "" {
+					return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are required when state is closed or solution_proposed"}
+				}
+			} else if !isInternalCaller && (req.ResolutionCode != nil || req.Cause != nil || req.CloseNotes != nil) {
+				return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are not allowed for external callers"}
 			}
 		}
 	}

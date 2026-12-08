@@ -665,6 +665,10 @@ Ballerina backend's own JWT payload type (`modules/authorization/types.bal`) onl
 `email`/`groups`/`userid`, confirming `groups` is the claim this app's tokens actually carry
 (`middleware.UserInfo.Groups` already existed before this gate, unused until now).
 
+- **One exception: closing a case.** `PATCH /cases/{id}` uses `RequirePermissionDeferringInternalWrite`:
+  a blocked caller reaches `PatchCase`, which allows only a close (`stateKey` Closed) and answers 403 to
+  anything else. entity-service then refuses the close unless the caller is a registered contact of the
+  case's project. Do not use this on another route without the same project check there.
 - **`user_type` plumbing**: `entity.GetUserMeResponse.UserType` (`internal/entity/types.go`,
   `entity.UserTypeInternal = "internal"`) — entity-service's response was previously silently
   dropping this field.

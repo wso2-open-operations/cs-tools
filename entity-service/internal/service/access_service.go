@@ -146,6 +146,16 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 			}
 			// Only marks where the request came from; the data scope is the user's.
 			scope.ViaCustomerPortal = true
+			if scope.Unrestricted {
+				// A staff scope covers every project, so read their contacts separately.
+				ids, err := s.repo.RegisteredProjectIDs(ctx, id.UserEmail)
+				if err != nil {
+					return AccessScope{}, err
+				}
+				scope.ContactProjectIDs = ids
+			} else {
+				scope.ContactProjectIDs = scope.ProjectIDs
+			}
 			return scope, nil
 		case s.client.CSMPortalBackendClientID != "" && id.ClientID == s.client.CSMPortalBackendClientID:
 			if id.UserEmail != "" && s.isCSMPortalUserDomain(id.UserEmail) {

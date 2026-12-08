@@ -4811,6 +4811,14 @@ me" and acknowledge are plain writes. The contract was ported from the old Servi
   (see each field's own doc comment, "Present only when the update set X");
   every other field in this bundle returns only `{id, updatedOn, updatedBy}` -- the caller
   re-reads via `GetCaseByID` to see the new value.
+- **Closing a plain `case`** (state `closed` or `solution_proposed`) requires `resolutionCode`, `cause` and non-blank
+  `closeNotes` from an internal caller and refuses any of them from an external caller, before anything is written
+  (`case_service.go`; the auto-closure job sends all three). Other case-like types are not required to send them, and
+  neither is a request for the state the case is already in. **When closing (`closed` only), WSO2 staff who are a registered
+  project contact of the case's project and call through the customer portal (`scope.ViaCustomerPortal`,
+  `scope.ContactProjectIDs`) are treated as the customer:** the customer's transitions, none of the three fields. Staff
+  who are not a contact of that project are refused a close with a 403 (they close from the CSM portal). Moving to
+  `solution_proposed` follows the staff rules for everyone, a registered contact included, so the three fields are required.
 - **`resolutionCode`/`cause`/`closeNotes` are deliberately NOT in either
   group above.** They are only allowed
   alongside a `state` transition, and only to `closed` or

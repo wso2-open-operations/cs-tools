@@ -24,6 +24,33 @@ export function isInternalUserRoles(roles: readonly string[] | undefined): boole
   return (roles ?? []).some((role) => ["internal", "snc_internal", "agent", "wso2_agent"].includes(role.trim()));
 }
 
+/** A customer or partner persona. Mirrors the webapp's external roles. */
+export function isExternalUserRoles(roles: readonly string[] | undefined): boolean {
+  const externalRoles = [
+    "customer_admin",
+    "sn_customerservice.customer_admin",
+    "customer_user",
+    "customer",
+    "sn_customerservice.customer",
+    "snc_external",
+    "external",
+    "partner_admin",
+    "sn_customerservice.partner_admin",
+    "partner_user",
+    "partner",
+    "sn_customerservice.partner",
+  ];
+  return (roles ?? []).some((role) => externalRoles.includes(role.trim()));
+}
+
+/**
+ * Staff close from the CSM portal unless they are also a customer or partner
+ * contact. Mirrors the webapp.
+ */
+export function canCloseFromCustomerPortal(roles: readonly string[] | undefined): boolean {
+  return !isInternalUserRoles(roles) || isExternalUserRoles(roles);
+}
+
 /**
  * The case menu entry that sends a case back to WSO2 ("Waiting On WSO2"), if the user gets one.
  * On a Solution Proposed case it is "Reject Solution" for everyone. On an Awaiting Info case it is

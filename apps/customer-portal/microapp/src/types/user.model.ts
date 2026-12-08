@@ -22,6 +22,7 @@ export interface Me {
   phoneNumber?: string;
   timezone?: string;
   roles: string[];
+  isReadOnly?: boolean;
 }
 
 export interface User {

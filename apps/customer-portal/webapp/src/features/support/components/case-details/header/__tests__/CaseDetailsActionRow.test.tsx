@@ -61,6 +61,7 @@ const useCustomerPermissionsMock = vi.fn(
   (): {
     isExternalUser: boolean;
     isInternalUser?: boolean;
+    isReadOnly?: boolean;
     canCreateCase: boolean;
     canUpdateCase: boolean;
   } => ({
@@ -83,6 +84,11 @@ vi.mock("@hooks/useLogger", () => ({
 
 vi.mock("@hooks/useCustomerPermissions", () => ({
   useCustomerPermissions: () => useCustomerPermissionsMock(),
+}));
+
+// The feedback prompt is not what these tests are about; a marker is enough to tell if it opened.
+vi.mock("../../feedback/CaseFeedbackModal", () => ({
+  default: () => <div data-testid="feedback-modal" />,
 }));
 
 function renderActionRow(
@@ -147,6 +153,16 @@ describe("CaseDetailsActionRow", () => {
 
     expect(mutateMock).toHaveBeenCalledTimes(1);
     expect(mutateMock.mock.calls[0]![0]).toEqual({ stateKey: 3 });
+  });
+
+  it("offers the feedback prompt after an external user closes", () => {
+    mutateMock.mockImplementation((_body, options) => options?.onSuccess?.());
+    renderActionRow({ statusLabel: "Open" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    expect(screen.getByTestId("feedback-modal")).toBeInTheDocument();
   });
 
   it("accepts a solution with a plain confirm for an external user", () => {
@@ -398,6 +414,49 @@ describe("CaseDetailsActionRow", () => {
       expect(
         screen.getByLabelText("Reason for rejecting the solution"),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("read-only staff who are also a customer or partner contact", () => {
+    beforeEach(() => {
+      useCustomerPermissionsMock.mockReturnValue({
+        isExternalUser: true,
+        isInternalUser: true,
+        isReadOnly: true,
+        canCreateCase: false,
+        canUpdateCase: false,
+      });
+    });
+
+    it("can still close a case, with no resolution fields", () => {
+      renderActionRow({ statusLabel: "Open" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+      expect(mutateMock).toHaveBeenCalledTimes(1);
+      expect(mutateMock.mock.calls[0]![0]).toEqual({ stateKey: 3 });
+    });
+
+    it("is not offered the feedback prompt after closing, a write they are blocked from", () => {
+      mutateMock.mockImplementation((_body, options) => options?.onSuccess?.());
+      renderActionRow({ statusLabel: "Open" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+      expect(mutateMock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("feedback-modal")).not.toBeInTheDocument();
+    });
+
+    it("gets no other state-change or escalation action", () => {
+      renderActionRow({
+        statusLabel: "Awaiting Info",
+        escalationLevelId: "0",
+        isCurrentUserLead: true,
+      });
+      expect(screen.queryByRole("button", { name: "Wait on WSO2" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Escalate Case" })).not.toBeInTheDocument();
     });
   });
 

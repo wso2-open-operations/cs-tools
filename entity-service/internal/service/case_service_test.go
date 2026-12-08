@@ -1567,6 +1567,8 @@ func TestCaseService_UpdateCase_RejectsMalformedFixEtaDate(t *testing.T) {
 // closed or solution_proposed.
 func TestCaseService_UpdateCase_ResolutionFieldsRequireClosedOrSolutionProposedState(t *testing.T) {
 	closeNotes := "Fixed"
+	code := domain.CaseResolutionCodeAbruptlyClosedDueToNonResponsiveness
+	cause := domain.CaseCauseUnknown
 	open := domain.CaseStateOpen
 	closed := domain.CaseStateClosed
 	solutionProposed := domain.CaseStateSolutionProposed
@@ -1578,8 +1580,8 @@ func TestCaseService_UpdateCase_ResolutionFieldsRequireClosedOrSolutionProposedS
 	}{
 		{name: "no state at all", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, CloseNotes: &closeNotes}, wantErr: true},
 		{name: "state open", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &open, CloseNotes: &closeNotes}, wantErr: true},
-		{name: "state closed", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, CloseNotes: &closeNotes}, wantErr: false},
-		{name: "state solution_proposed", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &solutionProposed, CloseNotes: &closeNotes}, wantErr: false},
+		{name: "state closed", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed, ResolutionCode: &code, Cause: &cause, CloseNotes: &closeNotes}, wantErr: false},
+		{name: "state solution_proposed", req: domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &solutionProposed, ResolutionCode: &code, Cause: &cause, CloseNotes: &closeNotes}, wantErr: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1838,6 +1840,15 @@ func TestCaseService_UpdateCase_StatusChanged_RecipientsIncludeFreshDefaultsAndD
 // own "user" id from their x-user-id-token and passes it through to the
 // repository as actorID -- never read from the request body itself, which
 // has no such field.
+// closeWithResolution moves a case to state with the three resolution fields
+// an internal caller must send on a close.
+func closeWithResolution(state domain.CaseState) domain.UpdateCaseRequest {
+	code := domain.CaseResolutionCodeAbruptlyClosedDueToNonResponsiveness
+	cause := domain.CaseCauseUnknown
+	notes := "closed"
+	return domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &state, ResolutionCode: &code, Cause: &cause, CloseNotes: &notes}
+}
+
 func TestCaseService_UpdateCase_ResolvesActorIDForClosedByStamp(t *testing.T) {
 	closed := domain.CaseStateClosed
 	// work_in_progress, not open: an agent-tier caller can reach closed from
@@ -1858,7 +1869,7 @@ func TestCaseService_UpdateCase_ResolvesActorIDForClosedByStamp(t *testing.T) {
 	}, nil, alwaysUnrestrictedAccess{}, nil)
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	if _, err := svc.UpdateCase(ctx, domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}); err != nil {
+	if _, err := svc.UpdateCase(ctx, closeWithResolution(closed)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if repo.updateCaseActorID == nil || *repo.updateCaseActorID != "closer-user-id" {
@@ -1886,7 +1897,7 @@ func TestCaseService_UpdateCase_LeavesActorIDNilWithoutAToken(t *testing.T) {
 	}
 	svc := NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil)
 
-	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}); err != nil {
+	if _, err := svc.UpdateCase(context.Background(), closeWithResolution(closed)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if repo.updateCaseActorID != nil {

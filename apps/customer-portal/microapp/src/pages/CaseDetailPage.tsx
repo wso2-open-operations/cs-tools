@@ -31,7 +31,7 @@ import { useLayout } from "@context/layout";
 import { cases } from "@src/services/cases";
 import { CASE_STATE_IDS } from "@src/config/constants";
 import { useMe } from "@context/me";
-import { getSendBackToWso2Action } from "@src/utils/caseActions";
+import { canCloseFromCustomerPortal, getSendBackToWso2Action } from "@src/utils/caseActions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { Comment } from "@components/features/detail";
@@ -91,7 +91,12 @@ export default function CaseDetailPage() {
     onError: () => notify.error("Failed to update case. Please try again."),
   });
 
-  const { isInternalUser } = useMe();
+  const { isInternalUser, isReadOnly, roles } = useMe();
+
+  // Read-only staff cannot submit feedback, so they are not asked for it.
+  const openFeedbackDialog = () => {
+    if (!isReadOnly) setFeedbackDialogOpen(true);
+  };
 
   const closedStateKey = CASE_STATE_IDS.CLOSED;
   const waitingOnWso2StateKey = CASE_STATE_IDS.WAITING_ON_WSO2;
@@ -114,6 +119,7 @@ export default function CaseDetailPage() {
   const menuOptions = data
     ? getCaseMenuOptions(data.statusId, {
         isInternalUser,
+        canClose: canCloseFromCustomerPortal(roles),
         stateKeys: {
           closed: closedStateKey,
           waitingOnWso2: waitingOnWso2StateKey,
@@ -122,11 +128,11 @@ export default function CaseDetailPage() {
         },
         onResolve: () => {
           if (closedStateKey === undefined) return;
-          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: () => setFeedbackDialogOpen(true) });
+          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: openFeedbackDialog });
         },
         onAcceptSolution: () => {
           if (closedStateKey === undefined) return;
-          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: () => setFeedbackDialogOpen(true) });
+          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: openFeedbackDialog });
         },
         onRejectSolution: () => {
           if (waitingOnWso2StateKey === undefined) return;
@@ -180,7 +186,7 @@ export default function CaseDetailPage() {
     return () => {
       layout.setEndSlotOverride(undefined);
     };
-  }, [data, isInternalUser]);
+  }, [data, isInternalUser, roles]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -421,6 +427,7 @@ function getCaseMenuOptions(
   statusId: string | undefined,
   context: {
     isInternalUser: boolean;
+    canClose: boolean;
     stateKeys: Partial<{
       closed: number;
       waitingOnWso2: number;
@@ -434,7 +441,7 @@ function getCaseMenuOptions(
     onCreateRelated: () => void;
   }>,
 ): MenuOptionProps[] {
-  const { stateKeys, isInternalUser, ...actions } = context;
+  const { stateKeys, isInternalUser, canClose, ...actions } = context;
   const currentStatusId = statusId ? Number(statusId) : undefined;
   const isSolutionProposed = currentStatusId === stateKeys.solutionProposed;
   const isClosed = currentStatusId === stateKeys.closed;
@@ -446,7 +453,8 @@ function getCaseMenuOptions(
       label: isSolutionProposed ? "Accept Solution" : "Mark as Resolved",
       color: "success",
       icon: <CheckIcon />,
-      hidden: !hasKnownStatus || isClosed,
+      // Both close the case. Staff close from the CSM portal unless they are also a contact.
+      hidden: !hasKnownStatus || isClosed || !canClose,
       onClick: isSolutionProposed ? actions?.onAcceptSolution : actions?.onResolve,
     },
     {

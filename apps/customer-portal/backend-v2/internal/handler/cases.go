@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -398,6 +399,14 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 	}
 	if primaryFieldsSet != 1 {
 		writeError(w, http.StatusBadRequest, "Exactly one of stateKey, watchList, or addWatchers/removeWatchers must be provided.")
+		return
+	}
+
+	// Blocked staff may only close a case; entity-service checks they are a
+	// contact of its project.
+	if middleware.InternalWriteBlockedFromContext(r.Context()) &&
+		!(req.StateKey != nil && dto.IsCaseStateClosed(strconv.Itoa(*req.StateKey))) {
+		writeError(w, http.StatusForbidden, "You do not have permission to perform this action.")
 		return
 	}
 

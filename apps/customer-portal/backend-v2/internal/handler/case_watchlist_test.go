@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/middleware"
 )
 
 // fakeWatchListEntityClient records what CreateCase/UpdateCase were actually
@@ -304,6 +305,44 @@ func TestPatchCase_WatchDelta_Refusals(t *testing.T) {
 			}
 			if fake.gotUpdateCaseReq.ID != "" {
 				t.Fatalf("entity UpdateCase must not be called, got %+v", fake.gotUpdateCaseReq)
+			}
+		})
+	}
+}
+
+// A staff caller blocked by the internal-write-role gate may still ask to close a
+// case (entity-service then checks they are a contact of the case's project) and
+// nothing else.
+func TestPatchCase_InternalWriteBlocked_OnlyCloseGoesThrough(t *testing.T) {
+	const casePath = "/cases/33333333-3333-3333-3333-333333333333"
+	tests := []struct {
+		name       string
+		blocked    bool
+		body       string
+		wantStatus int
+		wantCalled bool
+	}{
+		{"blocked caller closes", true, `{"stateKey":3}`, http.StatusOK, true},
+		{"blocked caller moves to another state", true, `{"stateKey":1003}`, http.StatusForbidden, false},
+		{"blocked caller edits the watch list", true, `{"watchList":["alice@example.com"]}`, http.StatusForbidden, false},
+		{"caller not blocked moves to another state", false, `{"stateKey":1003}`, http.StatusOK, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"alice@example.com": "11111111-1111-1111-1111-111111111111"}}
+			mux := http.NewServeMux()
+			mux.HandleFunc("PATCH /cases/{id}", NewCaseHandler(fake).PatchCase)
+
+			req := authedRequest(http.MethodPatch, casePath, tt.body)
+			req = req.WithContext(middleware.WithInternalWriteBlocked(req.Context(), tt.blocked))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			if called := fake.gotUpdateCaseReq.ID != ""; called != tt.wantCalled {
+				t.Fatalf("entity UpdateCase called = %v, want %v", called, tt.wantCalled)
 			}
 		})
 	}
