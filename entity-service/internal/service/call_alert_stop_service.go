@@ -67,22 +67,10 @@ const callAlertStopReasonMax = 500
 var gitIssueTarget = regexp.MustCompile(`^[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]{0,9}$`)
 
 // canStopCalls is who may stop a call alert by hand: a portal admin, a rota
-// admin of any family (CRE, SRE, SME), the CRE head or CS head, and a lead
-// (Team lead, sub lead or America lead) of a CRE team.
-func (a pagingAuthority) canStopCalls(c repository.PagingCaller) bool {
-	if a.portalAdmin || a.creRotaAdmin || a.sreRotaAdmin || a.smeRotaAdmin || a.head {
-		return true
-	}
-	for _, m := range c.Memberships {
-		if !strings.EqualFold(m.Family, familyCRE) {
-			continue
-		}
-		switch m.Role {
-		case memberRoleLead, memberRoleSubLead, memberRoleAmerica:
-			return true
-		}
-	}
-	return false
+// admin of any family (CRE, SRE, SME), and the CRE head or CS head. A team
+// lead may not: a stop silences the calls for everyone.
+func (a pagingAuthority) canStopCalls() bool {
+	return a.portalAdmin || a.creRotaAdmin || a.sreRotaAdmin || a.smeRotaAdmin || a.head
 }
 
 // caller is the signed-in person and whether they may stop calls.
@@ -98,7 +86,7 @@ func (s *callAlertStopService) caller(ctx context.Context) (string, bool, error)
 	if err != nil {
 		return "", false, err
 	}
-	return email, authorityOf(c).canStopCalls(c), nil
+	return email, authorityOf(c).canStopCalls(), nil
 }
 
 // Permission implements CallAlertStopService.
@@ -126,7 +114,7 @@ func (s *callAlertStopService) Stop(ctx context.Context, req domain.CallAlertSto
 	}
 	if !ok {
 		return domain.CallAlertStop{}, &apierror.ForbiddenError{
-			Msg: "only a portal admin, a CRE, SRE or SME rota admin, the CRE or CS head, or a CRE team lead can stop call alerts"}
+			Msg: "only a portal admin, a CRE, SRE or SME rota admin, or the CRE or CS head can stop call alerts"}
 	}
 	if s.publisher == nil {
 		return domain.CallAlertStop{}, &apierror.ServiceUnavailableError{Msg: "call alerts cannot be stopped on this deployment"}
@@ -140,7 +128,7 @@ func (s *callAlertStopService) Stop(ctx context.Context, req domain.CallAlertSto
 	}
 	if name == "" || strings.Contains(name, "@") {
 		// The name goes on a Chat card and a case note: never an email.
-		name = "a lead"
+		name = "someone"
 	}
 	payload, err := json.Marshal(events.PagingStopRequestedPayload{
 		TargetType: req.TargetType, TargetID: target, Reason: reason,

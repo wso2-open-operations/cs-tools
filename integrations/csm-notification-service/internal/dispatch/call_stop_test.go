@@ -121,7 +121,7 @@ func TestCallStop_WhyIsBoundedAndNeverAnEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	why := git.whys[0]
-	if strings.Contains(why, "@") || !strings.HasPrefix(why, "by a lead: ") || len([]rune(why)) > len("by a lead: ")+303 {
+	if strings.Contains(why, "@") || !strings.HasPrefix(why, "by someone: ") || len([]rune(why)) > len("by someone: ")+303 {
 		t.Fatalf("why = %q", why)
 	}
 }

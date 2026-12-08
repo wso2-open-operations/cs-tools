@@ -98,7 +98,7 @@ func stopWhy(p events.PagingStopRequestedPayload) string {
 	}
 	by := line(p.RequestedBy, 80)
 	if by == "" || strings.Contains(by, "@") {
-		by = "a lead"
+		by = "someone"
 	}
 	return fmt.Sprintf("by %s: %s", by, line(p.Reason, 300))
 }

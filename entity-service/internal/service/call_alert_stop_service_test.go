@@ -60,29 +60,29 @@ const stopCaseID = "7a0c3a52-3a8e-4b0e-9b52-2d4f5f1c6a10"
 
 func stopFixture(pub EventPublisherService) (*callAlertStopService, *stubStopRepo) {
 	repo := pagingFixture()
-	cre := func(team, role string) repository.PagingCaller {
-		return repository.PagingCaller{Memberships: []repository.PagingCallerMembership{{TeamKey: team, Role: role, Family: "CRE"}}}
+	member := func(team, role string) repository.PagingCaller {
+		return repository.PagingCaller{Memberships: []repository.PagingCallerMembership{{TeamKey: team, Role: role}}}
 	}
 	repo.callers["sreadmin@wso2.com"] = repository.PagingCaller{GlobalRoles: []string{"sre_rota_admin"}}
 	repo.callers["smeadmin@wso2.com"] = repository.PagingCaller{GlobalRoles: []string{"sme_rota_admin"}}
-	repo.callers["vegalead@wso2.com"] = cre("vega", "lead")
-	repo.callers["vegasub@wso2.com"] = cre("vega", "sub_lead")
-	repo.callers["amhead@wso2.com"] = cre("americas", "americas_team_lead")
-	repo.callers["vegaeng@wso2.com"] = cre("vega", "engineer")
-	repo.callers["apollolead@wso2.com"] = repository.PagingCaller{Memberships: []repository.PagingCallerMembership{{TeamKey: "apollo", Role: "lead", Family: "SRE"}}}
+	repo.callers["vegalead@wso2.com"] = member("vega", "lead")
+	repo.callers["vegasub@wso2.com"] = member("vega", "sub_lead")
+	repo.callers["amhead@wso2.com"] = member("americas", "americas_team_lead")
+	repo.callers["vegaeng@wso2.com"] = member("vega", "engineer")
+	repo.callers["apollolead@wso2.com"] = member("apollo", "lead")
 	stops := &stubStopRepo{name: "Ana Perera"}
 	svc := NewCallAlertStopService(repo, stops, alwaysUnrestrictedAccess{}, pub).(*callAlertStopService)
 	svc.now = func() time.Time { return time.Date(2026, 12, 8, 7, 5, 0, 0, time.UTC) }
 	return svc, stops
 }
 
-// Who may stop call alerts: CRE/SRE/SME rota admins, the portal admin, the
-// CRE head and CS head, and a CRE team's leads.
+// Who may stop call alerts: the portal admin, CRE/SRE/SME rota admins and
+// the CRE head and CS head. No team lead, of any family, and no engineer.
 func TestCallAlertStop_PermissionTable(t *testing.T) {
 	for caller, want := range map[string]bool{
 		"admin@wso2.com": true, "rota@wso2.com": true, "sreadmin@wso2.com": true, "smeadmin@wso2.com": true,
 		"crehead@wso2.com": true, "cshead@wso2.com": true,
-		"vegalead@wso2.com": true, "vegasub@wso2.com": true, "amhead@wso2.com": true,
+		"vegalead@wso2.com": false, "vegasub@wso2.com": false, "amhead@wso2.com": false,
 		"vegaeng@wso2.com": false, "apollolead@wso2.com": false, "nobody@wso2.com": false,
 	} {
 		svc, _ := stopFixture(&mockEventPublisher{})
@@ -96,12 +96,12 @@ func TestCallAlertStop_PermissionTable(t *testing.T) {
 func TestCallAlertStop_StopsAndPublishes(t *testing.T) {
 	pub := &mockEventPublisher{}
 	svc, stops := stopFixture(pub)
-	got, err := svc.Stop(pagingCaller("vegalead@wso2.com"), domain.CallAlertStopRequest{
+	got, err := svc.Stop(pagingCaller("crehead@wso2.com"), domain.CallAlertStopRequest{
 		TargetType: "case", TargetID: " " + strings.ToUpper(stopCaseID) + " ", Reason: "  Converted case;\nalready answered  "})
 	if err != nil || got.Status != domain.CallAlertStopSent || got.TargetID != stopCaseID {
 		t.Fatalf("stop: %+v %v", got, err)
 	}
-	if len(stops.rows) != 1 || stops.rows[0].RequestedBy != "vegalead@wso2.com" || stops.rows[0].Reason != "Converted case; already answered" {
+	if len(stops.rows) != 1 || stops.rows[0].RequestedBy != "crehead@wso2.com" || stops.rows[0].Reason != "Converted case; already answered" {
 		t.Fatalf("recorded %+v", stops.rows)
 	}
 	if _, ok := stops.published["stop-1"]; !ok {
@@ -135,7 +135,7 @@ func TestCallAlertStop_NeverPublishesAnEmailAsTheName(t *testing.T) {
 		}
 		var p events.PagingStopRequestedPayload
 		_ = json.Unmarshal(pub.calls[0].payload, &p)
-		if p.RequestedBy != "a lead" {
+		if p.RequestedBy != "someone" {
 			t.Errorf("name %q published as %q", name, p.RequestedBy)
 		}
 	}
@@ -183,7 +183,7 @@ func TestCallAlertStop_Refusals(t *testing.T) {
 			t.Errorf("reason %q: %v", reason, err)
 		}
 	}
-	for _, ctx := range []context.Context{pagingCaller("vegaeng@wso2.com"), pagingCaller("apollolead@wso2.com"),
+	for _, ctx := range []context.Context{pagingCaller("vegaeng@wso2.com"), pagingCaller("vegalead@wso2.com"), pagingCaller("apollolead@wso2.com"),
 		auth.WithIdentity(context.Background(), auth.Identity{Validated: true})} {
 		pub := &mockEventPublisher{}
 		svc, stops := stopFixture(pub)

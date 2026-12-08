@@ -586,9 +586,8 @@ call chain that is ringing now. Routes (registered with the paging chain routes 
 reason}` → 202 with the saved stop). The CSM portal backend proxies both.
 
 - **Who**: `canStopCalls` over the paging caller authority (`pagingAuthority`): portal admin, CRE/SRE/SME
-  rota admin, a head (CRE or CS), or a member of a CRE-family team (`PagingCallerMembership.Family`, from
-  `teamFamilyExpr`) with role `lead`, `sub_lead` or `americas_team_lead`. An SRE or SME team lead is not
-  included. The caller must be internal with an email (403 otherwise).
+  rota admin, or a head (CRE or CS). No team lead of any family: a stop silences the calls for everyone.
+  The caller must be internal with an email (403 otherwise).
 - **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
   `owner/repo#n` (lower-cased, the SME pager's schedule id), `mail_alert` a rule name (trimmed, at most
   200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
@@ -598,7 +597,7 @@ reason}` → 202 with the saved stop). The CSM portal backend proxies both.
   the target, then `published_on` is set. A publish failure is a 503 and leaves the row without
   `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
 - **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
-  `@`, becomes "a lead"), never by email: the notification service puts it on a Chat card and a case note.
+  `@`, becomes "someone"), never by email: the notification service puts it on a Chat card and a case note.
 - What stops, and that only the running chain stops, is the notification service's
   (`integrations/csm-notification-service/CLAUDE.md`, "Stopping calls by hand"). It decodes the event
   strictly: **deploy it first**.

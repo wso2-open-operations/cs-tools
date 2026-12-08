@@ -281,8 +281,8 @@ A few more routing details specific to the escalation chains:
 
 #### 2.1.7.1 Stopping calls by hand
 
-A CRE, SRE or SME rota admin, the portal admin, the CRE head, the CS head
-or a CRE team lead can stop a running call chain from the portal (a button
+A CRE, SRE or SME rota admin, the portal admin, the CRE head or the CS head
+can stop a running call chain from the portal (a button
 on the case and incident pages, or the stop page a Chat card links to),
 giving a reason. The entity service records the stop and publishes
 `paging.stop_requested`; this service ends what is running now:

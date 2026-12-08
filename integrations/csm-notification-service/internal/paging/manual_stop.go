@@ -41,7 +41,7 @@ const manualStopReasonMax = 300
 func manualStopReason(p events.PagingStopRequestedPayload) cancelReason {
 	by := strings.TrimSpace(p.RequestedBy)
 	if by == "" || strings.Contains(by, "@") {
-		by = "a lead"
+		by = "someone"
 	}
 	return cancelReason(fmt.Sprintf("%s by %s: %s", manualStopPrefix, oneLine(by, 80), oneLine(p.Reason, manualStopReasonMax)))
 }

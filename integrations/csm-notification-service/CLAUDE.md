@@ -285,8 +285,8 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 
 ### Stopping calls by hand (`paging.stop_requested`)
 
-entity-service's `POST /call-alert-stops` (rota admins, the portal admin, the CRE and CS heads, CRE
-team leads; see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
+entity-service's `POST /call-alert-stops` (the portal admin, the CRE/SRE/SME rota admins and the CRE
+and CS heads; see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
 target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requestedBy (a name, never
 an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,
 RFC 3339 `requestedAt`), so **deploy this service before the entity-service that publishes it**.
@@ -295,7 +295,7 @@ Only what is running stops; nothing is remembered past it, so a later event star
 - **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
   SRE) reads the main topic in its own group, finds its chain under the id and stops it with the cancel
   reason `Stopped manually by <name>: <reason>` (reason one line, cut at 300 runes; a name that is
-  empty or holds `@` becomes "a lead"). A chain of the other kind under that id is left running. An
+  empty or holds `@` becomes "someone"). A chain of the other kind under that id is left running. An
   incident stop also closes the incident's SME pages raised up to `requestedAt` (`closeSMEPages`, which
   now takes the reason). The stopped card says "Stopped manually" with the reason
   (`stoppedWording`), and the case or incident note carries it.

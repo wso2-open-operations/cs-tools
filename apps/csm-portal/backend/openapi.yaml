@@ -16990,8 +16990,8 @@ paths:
       summary: Whether the caller may stop a running call chain by hand.
       operationId: getCallAlertStopPermission
       description: >
-        True for a CRE, SRE or SME rota admin, the portal admin, the CRE head, the CS head and a
-        CRE team lead (lead, sub-lead or Americas team lead). The portal shows "Stop call alerts"
+        True for a CRE, SRE or SME rota admin, the portal admin, the CRE head and the CS head (no
+        team lead). The portal shows "Stop call alerts"
         only when it is true.
       responses:
         "200":

@@ -162,7 +162,7 @@ func TestManualStop_IncidentClosesItsSMEPages(t *testing.T) {
 
 func TestManualStop_ReasonIsBoundedAndNeverLogged(t *testing.T) {
 	r := manualStopReason(events.PagingStopRequestedPayload{RequestedBy: "ana@wso2.com", Reason: strings.Repeat("x", 400)})
-	if !strings.HasPrefix(string(r), "Stopped manually by a lead: ") || len([]rune(string(r))) > 340 {
+	if !strings.HasPrefix(string(r), "Stopped manually by someone: ") || len([]rune(string(r))) > 340 {
 		t.Errorf("reason = %q", r)
 	}
 	if loggedReason(r) != manualStopPrefix || loggedReason(cancelAssigned) != string(cancelAssigned) {
