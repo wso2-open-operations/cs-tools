@@ -253,9 +253,7 @@ Durations use Go style (`30s`, `5m`). "Together" means all or none. Placeholders
 
 | Setting | Default | Purpose |
 |---|---|---|
-| Data source (`DATA_SOURCE`) | `postgres` | One of `postgres` (database mode), `servicenow` (legacy mode) or `postgres-servicenow-dual-write` (dual-write mode); any other value stops start-up. See data-sources-and-scheduled-tasks.md. |
-| SLA data source (`SLA_DATA_SOURCE`) | `postgres` | `postgres` or `servicenow`; overrides the source for SLA reads. |
-| Product-usage read mode | `postgres` | `legacy` restores the legacy routing and only matters in dual-write mode. |
+| Data source (`DATA_SOURCE`, `SLA_DATA_SOURCE`) | unset | PostgreSQL is the only data source. Leave both unset; any other value than `postgres` stops start-up. |
 | Legacy integration address, token address, client id, client secret | none | Needed when the data source or SLA source is legacy or dual-write; the secret is a secret. |
 
 ### Authentication and callers

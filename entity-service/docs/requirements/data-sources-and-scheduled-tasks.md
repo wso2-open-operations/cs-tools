@@ -196,5 +196,5 @@ and "record that it was sent" actions (see team-schedule.md).
 | Service-only guard | `internal/server/internal_only.go` |
 | Routes | `POST /scheduled-tasks/attempts`, `PATCH /scheduled-tasks/attempts/{id}`, `GET /scheduled-tasks/attempts`, `DELETE /scheduled-tasks/attempts` |
 | Migrations | scheduled task run table (`0108`) |
-| Settings | `DATA_SOURCE`, `SLA_DATA_SOURCE`, `PRODUCT_CONSUMPTION_DATA_READ_MODE`, the four legacy integration-service connection settings, `DB_*` |
+| Settings | `DB_*` |
 | Tests | `scheduled_task_run_*_test.go`, `sn_writeback_test.go`, `config_test.go` |
