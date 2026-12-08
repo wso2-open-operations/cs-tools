@@ -436,8 +436,7 @@ func parseIncidentFieldFiltersPostgres(f domain.SearchIncidentsFilters, now time
 			if err := requireIncidentFilterValues(f); err != nil {
 				return nil, nil, nil, nil, nil, nil, nil, nil, err
 			}
-			// Accepted, validated, but never applied -- no confirmed
-			// product-name-to-service mapping on this data source.
+			// Validated here; applied by parseIncidentListFiltersPostgres.
 		}
 	}
 	if stateKeysSupplied {
@@ -476,6 +475,18 @@ func parseIncidentListFiltersPostgres(f *domain.SearchIncidentsFilters, now time
 				return err
 			}
 			f.AssignmentGroupIDs = append(f.AssignmentGroupIDs, ff.Values...)
+		case "productName":
+			if ff.Op != "in" {
+				return badIncidentFilterCombo(ff)
+			}
+			if err := requireIncidentFilterValues(ff); err != nil {
+				return err
+			}
+			for _, v := range ff.Values {
+				if name := strings.ToLower(strings.TrimSpace(v)); name != "" {
+					f.ProductNames = appendUniqueString(f.ProductNames, name)
+				}
+			}
 		case "category":
 			if ff.Op != "in" {
 				return badIncidentFilterCombo(ff)

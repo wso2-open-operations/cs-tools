@@ -9115,12 +9115,13 @@ through the Postgres enum functions above. `incident_task` has no unambiguous st
 list, so its `"state"` filter takes the `incident_task_state_enum` label strings
 (case-insensitive) directly.
 
+**Incident `productName` is applied, by the incident's service name.** An incident has no product of its own, so the filter matches `inc.service_id` against the `service` rows whose name (trimmed, case-insensitive) is one of the values, as a union; an incident with no service never matches. It was once accepted and ignored, which made the Product filter on the incidents list return every incident. Incident `assignmentGroupId` is applied too (`wi.assignment_group_id`).
+
 **Filters with no backing column are accepted, validated, and silently not
 applied** (never rejected outright) -- matching `changeRequestWhereClause`'s
 own established precedent for the identical class of gap (e.g.
-`change_request`'s own `assignmentGroupId`): `assignmentGroupId` on all
-three of Incident/Problem/IncidentTask, `configurationItemId`, and
-`productName` on Incident. **`incidentStateKeys` is not one of them**: it is
+`change_request`'s own `assignmentGroupId`): `assignmentGroupId` on
+Problem/IncidentTask and `configurationItemId`. **`incidentStateKeys` is not one of them**: it is
 ServiceNow's legacy `incident_state` field, which this schema has no column
 for, but ignoring it is not harmless -- a request for the New and In Progress
 incidents of a service then answers with every incident the service ever had
