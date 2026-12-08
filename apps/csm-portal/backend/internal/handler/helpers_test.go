@@ -602,6 +602,14 @@ type mockEntityAccountClient struct {
 	searchAccountsFn        func(ctx context.Context, body []byte) ([]byte, error)
 	searchAccountContactsFn func(ctx context.Context, accountID string, body []byte) ([]byte, error)
 	updateAccountTeamsFn    func(ctx context.Context, id string, body []byte) ([]byte, error)
+	setAIToolUsageFn        func(ctx context.Context, id string, enabled bool) ([]byte, error)
+}
+
+func (m *mockEntityAccountClient) SetAccountAIToolUsage(ctx context.Context, id string, enabled bool) ([]byte, error) {
+	if m.setAIToolUsageFn != nil {
+		return m.setAIToolUsageFn(ctx, id, enabled)
+	}
+	return []byte(`{}`), nil
 }
 
 func (m *mockEntityAccountClient) GetAccount(ctx context.Context, id string) ([]byte, error) {

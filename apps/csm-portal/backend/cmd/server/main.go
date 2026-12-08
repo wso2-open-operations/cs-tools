@@ -702,6 +702,9 @@ func main() {
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
 	// staff role should be able to set it.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
+	// Admin-only: whether the AI tools may be used for the account. Not part of
+	// the PATCH above, which forwards its body as is.
+	route("PUT /accounts/{id}/ai-tool-usage", handler.PermAdmin, accountHandler.PutAIToolUsage)
 	// Admin-only: compare one account's or project's Salesforce data with the
 	// database, then overwrite the chosen components. Synchronous and slow
 	// (up to about a minute); entity-service re-checks admin and serialises

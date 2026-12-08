@@ -4891,6 +4891,64 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /accounts/{id}/ai-tool-usage:
+    put:
+      summary: Turn the AI tools on or off for an account.
+      description: |
+        Postgres data source only. Callable only by the CSM portal backend
+        (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in internal person: whether that
+        person is an admin is the portal backend's own admin check, so any other caller is a 403.
+        Sets `account.ai_tool_usage_enabled`; the Salesforce ingest never writes it.
+      operationId: putAccountAiToolUsage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: The account after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDetail'
+        "400":
+          description: Bad request (malformed id or `enabled` missing).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not the CSM portal backend acting for an internal person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Account not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /teams/search:
     post:
       summary: Search the team table (PostgreSQL data source only).
@@ -28952,6 +29010,13 @@ components:
           description: >-
             The account's life cycle (Salesforce account status), e.g. Customer, Prospect,
             Partner, Lost Customer, Lost Prospect. Always null on the ServiceNow data source.
+        aiToolUsageEnabled:
+          type: boolean
+          description: >-
+            Whether the AI tools may be used for the account (`account.ai_tool_usage_enabled`,
+            default true). Internal staff only: this route is internal-only and no
+            customer-facing shape carries it. Absent on the ServiceNow data source and when
+            the database does not have the column yet.
 
     SearchAccountsResponse:
       type: object

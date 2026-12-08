@@ -300,6 +300,11 @@ type AccountService interface {
 	// account's ServiceNow record changes for any reason. Intentional, by
 	// product decision — ServiceNow remains authoritative.
 	UpdateAccountTeams(ctx context.Context, req domain.UpdateAccountTeamsRequest) (domain.AccountDetail, error)
+	// SetAIToolUsage turns the AI tools on or off for an account. Only the CSM
+	// portal backend acting for a signed-in internal person may call it (a 403
+	// otherwise); a ValidationError for a malformed id or a missing enabled; a
+	// NotFoundError if no account matches.
+	SetAIToolUsage(ctx context.Context, req domain.SetAccountAIToolUsageRequest) (domain.AccountDetail, error)
 }
 
 // SalesforceEventService handles POST /salesforce/events. Account fetch goes

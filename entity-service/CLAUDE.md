@@ -835,6 +835,14 @@ caller is refused. A grant needs an active internal user; both changes are idemp
 it can be removed) and is left out of `deescalators`. Escalating is unchanged (any internal engineer).
 entity-service does not enforce de-escalation itself, as before: csm-portal-backend decides from this response.
 
+## Account AI tool setting (`account.ai_tool_usage_enabled`)
+
+Migration `0323` adds `account.ai_tool_usage_enabled BOOLEAN NOT NULL DEFAULT TRUE`: whether the AI tools may be used for the account. It is separate from the Novera chat flag (`ai_gen_response_enabled`, returned as `agentEnabled`).
+
+- **Internal only.** It is returned as `aiToolUsageEnabled` on `GET /accounts/{id}` only (an internal-only route), read by its own query so a database that has not applied the migration still serves every other account read (the field is then absent). It is on no project, search or customer-facing shape, and the customer portal backend's DTOs do not carry it.
+- **Changed through one route, `PUT /accounts/{id}/ai-tool-usage` `{enabled}`**, admitted only for the CSM portal backend's client id acting for a signed-in person (`WithAIToolUsageAdmin`, the same split as who may de-escalate: its `PermAdmin` route gate is the one admin check). It is deliberately not on `PATCH /accounts/{id}`, which any internal caller reaches.
+- **Salesforce never writes it** (`TestUpdateAccountFromSalesforceQuery_ColumnSet` pins that).
+
 ## Salesforce Account ingest
 
 `POST /salesforce/events` accepts the ASB envelope `{eventType, entity, referenceId}`
@@ -886,7 +894,7 @@ the list.
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.
 - Never written: `number` on an existing row (a new row gets the Salesforce Id,
   decision D9), `cre_team_id`, `sre_team_id`, `support_tier`, `support_timezone`,
-  `suspension_process_state`, the two AI flags, `drive_location`.
+  `suspension_process_state`, the AI flags (`ai_gen_response_enabled`, `smart_knowledge_base_suggestions_enabled`, `ai_tool_usage_enabled`), `drive_location`.
 - Person references resolve by email against `"user"` (`LookupUserIDByEmail`); an
   email with no user logs a WARN with the role and email, and writes NULL
   (`account_manager_id`, `technical_owner_id`) or keeps the stored value (the three

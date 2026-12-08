@@ -412,7 +412,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var customerHealthHandler *handler.CustomerHealthHandler
 
 	accountRepo := repository.NewAccountRepository(repository.NewScoped(db))
-	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo, accessSvc))
+	accountHandler := handler.NewAccountHandler(service.WithAIToolUsageAdmin(service.NewAccountService(accountRepo, accessSvc), cfg.CSMPortalBackendClientID))
 
 	// teamHandler has no ServiceNow-backed counterpart to switch on — see
 	// TeamService's own doc comment for why this is a new capability, not a
@@ -2760,6 +2760,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, accountHandler.GetAccount))
 		mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, accountHandler.SearchAccounts))
 		mux.HandleFunc("PATCH /accounts/{id}", internalOnly(accessSvc, accountHandler.PatchAccountTeams))
+		mux.HandleFunc("PUT /accounts/{id}/ai-tool-usage", internalOnly(accessSvc, accountHandler.PutAIToolUsage))
 		mux.HandleFunc("GET /accounts/{id}/health-detail", internalOnly(accessSvc, accountHandler.GetAccountHealthDetail))
 	}
 	if teamHandler != nil {

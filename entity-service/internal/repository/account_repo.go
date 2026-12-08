@@ -67,6 +67,10 @@ type AccountRow struct {
 	SreTeamName                 *string
 	HasAgent                    *bool
 	HasKbReferences             *bool
+	// AiToolUsageEnabled is account.ai_tool_usage_enabled, filled only by
+	// GetAccountByID (the search reads leave it nil); nil also means it could
+	// not be read.
+	AiToolUsageEnabled *bool
 	// LifeCycle is account.life_cycle (Salesforce's account status:
 	// Customer, Prospect, ...).
 	LifeCycle *string
@@ -103,6 +107,9 @@ type AccountRepository interface {
 	// ValidationError if either non-nil id does not reference an existing
 	// team row, or a NotFoundError if the account does not exist.
 	UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string) (AccountRow, error)
+	// SetAIToolUsageEnabled sets account.ai_tool_usage_enabled and returns the
+	// account, or a NotFoundError if it does not exist.
+	SetAIToolUsageEnabled(ctx context.Context, accountID string, enabled bool) (AccountRow, error)
 	// UpsertFromSalesforce writes one Salesforce Account and records state
 	// in salesforce_ingest_state within the same transaction.
 	UpsertFromSalesforce(ctx context.Context, row domain.SalesforceAccountUpsert, state domain.UpsertSalesforceIngestStateRequest) error
@@ -272,6 +279,15 @@ func (r *accountRepo) GetAccountByID(ctx context.Context, id string) (AccountRow
 		slog.WarnContext(ctx, "get account by id: arr unavailable", "accountId", id, "error", arrErr)
 	}
 	a.ArrToday = arr
+	// Read apart from the shared column list, so a database that has not applied
+	// the migration yet still serves every other account read; the field is then
+	// left out instead of failing the account.
+	var aiToolUsage bool
+	if err := r.db.QueryRow(ctx, `SELECT ai_tool_usage_enabled FROM account WHERE id = $1`, id).Scan(&aiToolUsage); err != nil {
+		slog.WarnContext(ctx, "get account by id: ai tool usage unavailable", "accountId", id, "error", err)
+	} else {
+		a.AiToolUsageEnabled = &aiToolUsage
+	}
 	return a, nil
 }
 
@@ -297,6 +313,24 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 			return AccountRow{}, &apierror.ValidationError{Msg: "one or more referenced team IDs do not exist: " + pgErr.Detail}
 		}
 		return AccountRow{}, fmt.Errorf("update account teams: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return AccountRow{}, &apierror.NotFoundError{Msg: "account not found"}
+	}
+	return r.GetAccountByID(ctx, accountID)
+}
+
+const setAIToolUsageEnabledQuery = `
+	UPDATE account
+	SET ai_tool_usage_enabled = $2,
+	    updated_on = now()
+	WHERE id = $1`
+
+// SetAIToolUsageEnabled implements AccountRepository.
+func (r *accountRepo) SetAIToolUsageEnabled(ctx context.Context, accountID string, enabled bool) (AccountRow, error) {
+	tag, err := r.db.Exec(ctx, setAIToolUsageEnabledQuery, accountID, enabled)
+	if err != nil {
+		return AccountRow{}, fmt.Errorf("set account ai tool usage: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return AccountRow{}, &apierror.NotFoundError{Msg: "account not found"}
