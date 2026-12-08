@@ -186,8 +186,12 @@ jobs:
           if [ -n "$exclude" ]; then skip_args=(-skip "^Test(${exclude})\$"); fi
           go test -json -count=1 -p 1 "${skip_args[@]}" ./... \
             > "$OUT_DIR/go-test.json" || rc=$?
+          # No pipefail here: take the checker's own status from PIPESTATUS right
+          # after the pipeline, or a failing checker is hidden by a successful tee.
           python3 "$CI_DIR/check-skips.py" "$OUT_DIR/go-test.json" "$CI_DIR/skip-allowlist.txt" \
-            | tee "$OUT_DIR/check-skips.txt" || rc=${PIPESTATUS[0]}
+            | tee "$OUT_DIR/check-skips.txt"
+          skips_rc=${PIPESTATUS[0]}
+          if [ "$skips_rc" -ne 0 ]; then rc=$skips_rc; fi
           python3 "$CI_DIR/ci-summary.py" tests "$OUT_DIR/go-test.json" "$OUT_DIR/check-skips.txt" \
             >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"

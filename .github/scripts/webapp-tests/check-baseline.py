@@ -134,6 +134,9 @@ def lint(js, base, exit_code):
 def skips(js, base):
     known = keys(base)
     d = json.loads(pathlib.Path(js).read_text())
+    if not any(a["status"] in ("passed", "failed") for f in d["testResults"] for a in f["assertionResults"]):
+        print("the report has no executed test, so the skip check proves nothing")
+        return 1
     found = []
     for f in d["testResults"]:
         for a in f["assertionResults"]:
@@ -157,6 +160,11 @@ def tests(js, base, exit_code, log):
     except (OSError, ValueError, KeyError) as e:
         print(f"vitest report missing or unreadable: {e}")
         return 1
+    # A runner that exits zero because nothing ran (passWithNoTests, an include
+    # glob that matches no file) proves nothing: require at least one executed test.
+    executed = sum(1 for f in files for a in f["assertionResults"] if a["status"] in ("passed", "failed"))
+    if executed == 0:
+        problems.append("the report has no executed test (no passed or failed assertion): a run that executes nothing is not a pass")
     bad = []
     for f in files:
         name = rel(f["name"])
