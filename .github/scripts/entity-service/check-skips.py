@@ -20,6 +20,7 @@ Integration tests skip themselves when their database variable is unset or the
 database lacks what they need. In CI that is how a test quietly stops running,
 so every skip must be a deliberate, listed one.
 
+A build failure (go test -json build-fail event) fails the check too.
 Also prints the output of every failed test, since the raw JSON stream is not
 readable in a CI log.
 
@@ -51,11 +52,24 @@ def main(results_path, allowlist_path):
 
     skipped, ran = [], 0
     output, failed = {}, []
+    build_output, build_failed = {}, []
     with open(results_path) as f:
         for raw in f:
             try:
                 ev = json.loads(raw)
             except ValueError:
+                continue
+            action = ev.get("Action")
+            if action in ("build-output", "build-fail"):
+                # Build events (go test -json, Go 1.24+) are keyed by
+                # ImportPath and carry no Package or Test field.
+                ip = ev.get("ImportPath", "")
+                if action == "build-output":
+                    build_output.setdefault(ip, []).append(ev.get("Output", ""))
+                else:
+                    build_failed.append(ip)
+                continue
+            if "Package" not in ev:
                 continue
             if not ev.get("Test"):
                 # Package-level events: a package can fail with no failing test
@@ -76,6 +90,12 @@ def main(results_path, allowlist_path):
             elif ev["Action"] == "skip":
                 pkg = ev["Package"].split("/entity-service/", 1)[-1]
                 skipped.append((f"{pkg}/{ev['Test']}", key))
+
+    # A build failure is a failure of the job, not a silent pass.
+    for ip in build_failed:
+        print(f"--- BUILD FAIL {ip.split('/entity-service/', 1)[-1]}")
+        for line in build_output.get(ip, [])[:40]:
+            print("    " + line.rstrip())
 
     # `go test -json` output is unreadable in a CI log; show what failed.
     for pkg, test in failed:
@@ -102,6 +122,9 @@ def main(results_path, allowlist_path):
     for text, _, _ in patterns:
         if text not in used:
             print(f"warning: allowlist entry matched no skip (stale?): {text}")
+    if build_failed:
+        print(f"\n{len(build_failed)} package(s) failed to build (see BUILD FAIL above).")
+        return 1
     if unexpected:
         print("\nThese tests skipped but are not on skip-allowlist.txt (suite scripts directory).")
         print("A skip in CI usually means a test lost its database. Fix the cause, or")
