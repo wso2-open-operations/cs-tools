@@ -1043,6 +1043,7 @@ func main() {
 	route("GET /sre-alerts/facets", handler.PermViewOperations, sreAlertHandler.GetSreAlertFacets)
 	route("GET /sre-alerts/{id}", handler.PermViewOperations, sreAlertHandler.GetSreAlert)
 	route("GET /incidents/{id}/deployment-alerts", handler.PermViewOperations, sreAlertHandler.GetIncidentDeploymentAlerts)
+	route("GET /incidents/{id}/smart-incident", handler.PermViewOperations, sreAlertHandler.GetIncidentSmartIncident)
 	route("POST /change-requests/{id}/comments", handler.PermWrite, changeRequestHandler.CreateChangeRequestComment)
 	route("POST /change-requests/{id}/comments/search", handler.PermViewOperations, changeRequestHandler.SearchChangeRequestComments)
 	route("POST /problems", handler.PermWrite, problemHandler.CreateProblem)

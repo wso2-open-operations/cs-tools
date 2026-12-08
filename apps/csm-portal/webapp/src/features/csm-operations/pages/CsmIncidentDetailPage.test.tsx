@@ -21,7 +21,7 @@ import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type InitialEntry } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { BeIncidentDetail, BeSreAlert } from "@api/backend/types";
+import type { BeIncidentDetail, BeIncidentSmartIncident, BeSreAlert } from "@api/backend/types";
 import type { ChildIncidentRow } from "@features/csm-operations/api/useSearchChildIncidents";
 import { CaseTabsProvider, useCaseTabsController } from "@context/case-tabs/CaseTabsContext";
 import { CaseTabsBehaviorProvider } from "@context/case-tabs/CaseTabsBehaviorContext";
@@ -176,7 +176,17 @@ vi.mock("@features/csm-operations/api/useSearchChildIncidents", () => ({
 // The Alerts tab's search: records each payload and returns `sreAlertRows`.
 const sreAlertSearchMock = vi.hoisted(() => vi.fn());
 let sreAlertRows: BeSreAlert[] = [];
+// The smart incident side of the incident on the page; none unless a test sets it.
+let smartIncidentData: BeIncidentSmartIncident | null = null;
 vi.mock("@features/csm-operations/api/useSreAlerts", () => ({
+  useGetIncidentSmartIncident: () => ({
+    data: smartIncidentData,
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    dataUpdatedAt: 0,
+    refetch: vi.fn(),
+  }),
   useGetIncidentDeploymentAlerts: () => ({
     data: { status: "no_alerts", service: "", environment: "", windowStart: null, windowEnd: null, alerts: [], total: 0 },
     isLoading: false,
@@ -1211,6 +1221,41 @@ describe("CsmIncidentDetailPage — parent and child incidents", () => {
     expect(
       within(screen.getByRole("dialog")).getByText(/this will also resolve 3 open child incidents/i),
     ).toBeInTheDocument();
+  });
+
+  it("warns, before resolving a smart incident, that its open linked incidents are resolved too", () => {
+    smartIncidentData = {
+      incidentId: "inc-1",
+      partOf: [],
+      smartIncident: {
+        title: "t",
+        summary: "s",
+        reasoning: "r",
+        aiGenerated: true,
+        leftover: false,
+        mode: "on",
+        analysisStatus: "SUCCEEDED",
+        service: "checkout",
+        environment: "prod",
+        windowStart: "2026-12-01T10:00:00Z",
+        windowEnd: "2026-12-01T10:02:00Z",
+        rootCauses: [],
+        members: [
+          { alertId: "a1", alertNumber: "ALT1", source: "g", metricName: "m", severity: "critical", receivedOn: null, incidentId: "m1", incidentNumber: "INC0020001", incidentState: "NEW" },
+          { alertId: "a2", alertNumber: "ALT2", source: "g", metricName: "m", severity: "critical", receivedOn: null, incidentId: "m2", incidentNumber: "INC0020002", incidentState: "RESOLVED" },
+        ],
+      },
+    };
+    try {
+      mockQueryResult({ data: { ...BASE_INCIDENT, state: "IN_PROGRESS" } });
+      renderPage();
+      openResolveDialog();
+      const warning = within(screen.getByRole("dialog")).getByTestId("smart-resolve-warning");
+      expect(warning).toHaveTextContent("all 1 open incident linked to it: INC0020001");
+      expect(warning).not.toHaveTextContent("INC0020002");
+    } finally {
+      smartIncidentData = null;
+    }
   });
 
   it("does not mention child incidents when every child is already finished", () => {

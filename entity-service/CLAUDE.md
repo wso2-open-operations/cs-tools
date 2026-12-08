@@ -122,6 +122,11 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_PROCESSOR_MAX_INCIDENT_AGE` | no | `10m` | One incident per fingerprint for this window: an open incident created within it takes new alerts of its fingerprint; after it a firing alert raises a new incident; a resolving alert reaches the open incident whatever its age; `0` is no limit |
 | `ALERT_RELATED_INCIDENT_WINDOW` | no | `2m` | How long after an incident of a fingerprint is resolved (or closed) a firing alert of it opens a new incident linked to it as its parent; it pages like any other. `0` links nothing; at most 7 days; a value that does not parse keeps the default |
 | `ALERT_SMART_GROUP_WINDOW` | no | `2m` | How far either side of an incident's first alert its deployment panel (`GET /incidents/{id}/deployment-alerts`) looks for other alerts of the same service and environment. At most 1h; a value that does not parse keeps the default. Read only, so it applies under every `ALERTING_VERSION`. See "Smart incidents, slice 1" in `docs/specs/sre-alerts-v2.md` |
+| `ALERT_SMART_INCIDENT_MODE` | no | `off` | Smart incidents: `off`; `shadow` (needs `hybrid` or `v2`) analyses and records each window's grouping, raising nothing; `on` (needs `v2`) raises one incident per group of two or more alert types with one root cause. Any other value refuses to start. See "Smart incidents, phase 2 part 1" in `docs/specs/sre-alerts-v2.md` |
+| `ALERT_SMART_INCIDENT_POLL_INTERVAL` | no | `15s` | How often the worker windows new alerts and closes due windows; 1s to 5m |
+| `ALERT_SMART_INCIDENT_PAGE` | no | `false` | Let a smart incident page. Off, its `incident.created` carries `suppressPaging` (Chat card and SLA clocks, no call, no ladder). Deploy csm-notification-service first |
+| `ALERT_SMART_INCIDENT_AI_URL` | shadow/on | — | csm-ai-integration-service base URL, http(s). Only cleaned alert fields are sent |
+| `ALERT_SMART_INCIDENT_AI_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` | no | — | OAuth2 client credentials for it; all or none |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
 | `CR_STRICT_VISIBILITY_FROM` | no | — | RFC 3339 instant **with a zone**: change requests created at or after it are visible to a customer only when designated to them; earlier ones are "legacy" and keep today's visibility. Unset/empty = no cutover, every change request is legacy (the safe default and the rollback; a WARN is logged at startup). An unparsable value refuses to start. Set once per environment at release and never move it — see "Customer visibility and the cutover" |
 | `MIGRATION_CASE_REPORT_HOLD_TAG` | no | `s_mig_hold` | Tag (ignoring case) for the weekly migration scan's "customer requested to hold" table |
@@ -546,6 +551,13 @@ from `routes.go` after the incident service is fully built, and stopped first in
   consumer, which retries and then gives the queue message back (see above); an alert that is not stored, or a create
   refused as invalid, is logged at ERROR and not retried. No mute rules yet.
 - **Not audited.** 0315 excludes `alert` from the audit log.
+- **Smart incidents** (`service/smart_incident_worker.go`, migrations 0323 and 100031, off unless
+  `ALERT_SMART_INCIDENT_MODE`): beside the processor, never changing it. Alerts of one deployment are windowed
+  (`ALERT_SMART_GROUP_WINDOW`); a closed window with two or more firing alert types (fingerprints) is grouped by root
+  cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
+  (`[smart:<window>:<group>]`), paging only with `ALERT_SMART_INCIDENT_PAGE`. Resolving it resolves the open incidents
+  its alerts raised (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
+  `filters.smartOnly`. Details: `docs/specs/sre-alerts-v2.md`.
 - **Deployment panel** (`GET /incidents/{id}/deployment-alerts`, `SreAlertRepository.DeploymentAlerts`): other alerts of
   the incident's first alert's service and environment (lower case, trimmed) within `ALERT_SMART_GROUP_WINDOW` of it.
   Read only; the deployment key is computed in that query alone. See `docs/specs/sre-alerts-v2.md`.

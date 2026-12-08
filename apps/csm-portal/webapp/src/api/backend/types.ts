@@ -3740,6 +3740,8 @@ export interface BeIncident {
   createdBy?: string;
   updatedOn?: string;
   updatedBy?: string;
+  /** A smart incident: one incident the AI raised for a group of alerts with one root cause. */
+  smart?: boolean;
 }
 
 export interface BeIncidentWatchListItem {
@@ -3995,6 +3997,8 @@ export interface BeIncidentSearchPayload {
     filters?: BeIncidentFieldFilter[];
     /** OR groups (PostgreSQL only): each branch's filters ANDed, branches OR'd. */
     anyOf?: Array<{ filters: Array<{ field: string; op: "in"; values: string[] }> }>;
+    /** Only smart incidents (PostgreSQL only; the ServiceNow data source refuses it). */
+    smartOnly?: boolean;
   };
   sortBy?: {
     field?: "createdOn" | "updatedOn" | "openedOn";
@@ -4123,6 +4127,70 @@ export interface BeIncidentDeploymentAlerts {
   alerts: BeSreAlert[];
   /** Every match; can exceed `alerts.length`. */
   total: number;
+}
+
+/** One alert a smart incident's root cause names as its evidence. */
+export interface BeSmartEvidenceAlert {
+  alertId: string;
+  alertNumber: string;
+}
+
+/** A root cause of a smart incident, ranked by the AI analysis (1 = most likely). */
+export interface BeSmartRootCause {
+  rank: number;
+  description: string;
+  /** 0-100. */
+  confidenceScore: number;
+  evidence: BeSmartEvidenceAlert[];
+}
+
+/** An alert grouped into a smart incident, with the per-alert incident it raised (if any). */
+export interface BeSmartIncidentMember {
+  alertId: string;
+  alertNumber: string;
+  source: string;
+  metricName: string;
+  severity: string;
+  receivedOn: string | null;
+  incidentId?: string;
+  incidentNumber?: string;
+  incidentState?: string;
+}
+
+/** The smart incident side of an incident: what the AI grouped and why. */
+export interface BeSmartIncidentDetail {
+  title: string;
+  summary: string;
+  reasoning: string;
+  aiGenerated: boolean;
+  /** True for the group of alerts the analysis could not place under a root cause. */
+  leftover: boolean;
+  mode: string;
+  analysisStatus: string;
+  service: string;
+  environment: string;
+  windowStart: string;
+  windowEnd: string;
+  rootCauses: BeSmartRootCause[];
+  members: BeSmartIncidentMember[];
+}
+
+/** A smart incident an incident's alerts were grouped into. */
+export interface BeSmartIncidentRef {
+  incidentId: string;
+  number: string;
+  subject: string;
+  state: string;
+}
+
+/**
+ * `GET /incidents/{id}/smart-incident`: `smartIncident` is set when the incident is a smart incident; `partOf` lists
+ * the smart incidents that grouped this incident's alerts (resolving one resolves this incident too).
+ */
+export interface BeIncidentSmartIncident {
+  incidentId: string;
+  smartIncident: BeSmartIncidentDetail | null;
+  partOf: BeSmartIncidentRef[] | null;
 }
 
 /** Distinct filter values of the alerts received in the last 30 days. */

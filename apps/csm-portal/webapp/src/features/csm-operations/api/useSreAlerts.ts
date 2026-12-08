@@ -19,6 +19,7 @@ import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
 import type {
   BeIncidentDeploymentAlerts,
+  BeIncidentSmartIncident,
   BeSreAlertDetail,
   BeSreAlertFacets,
   BeSreAlertSearchPayload,
@@ -83,6 +84,23 @@ export function useGetIncidentDeploymentAlerts(
     queryKey: [ApiQueryKeys.INCIDENT_DEPLOYMENT_ALERTS, incidentId ?? ""],
     queryFn: () =>
       api.get<BeIncidentDeploymentAlerts>(`/incidents/${encodeURIComponent(incidentId ?? "")}/deployment-alerts`),
+    enabled: !!incidentId,
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * The smart incident side of an incident (`GET /incidents/{id}/smart-incident`): what the AI grouped into it and
+ * why, or the smart incidents its alerts were grouped into.
+ */
+export function useGetIncidentSmartIncident(
+  incidentId: string | undefined,
+): UseQueryResult<BeIncidentSmartIncident | null, Error> {
+  const api = useBackendApi();
+  return useQuery<BeIncidentSmartIncident | null, Error>({
+    queryKey: [ApiQueryKeys.INCIDENT_SMART_INCIDENT, incidentId ?? ""],
+    queryFn: () =>
+      api.get<BeIncidentSmartIncident>(`/incidents/${encodeURIComponent(incidentId ?? "")}/smart-incident`),
     enabled: !!incidentId,
     staleTime: 30_000,
   });

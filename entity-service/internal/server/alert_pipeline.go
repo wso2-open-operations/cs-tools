@@ -29,8 +29,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertqueue/sqs"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/smartincident"
 )
 
 // startAlertPipeline runs the SRE alert pipeline: the queue consumer reads Service Bus and SQS, stores each message's
@@ -67,6 +69,13 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 	ctx, stop := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	var wg sync.WaitGroup
 	wg.Go(func() { alertConsumer.Run(ctx) })
+	if cfg.SmartIncidentsEnabled() {
+		smart := newSmartIncidentWorker(cfg, db, incidents)
+		wg.Go(func() { smart.Run(ctx) })
+		slog.Info("smart incidents running", "mode", cfg.AlertSmartIncidentMode, "window", cfg.AlertSmartGroupWindow,
+			"pollInterval", cfg.AlertSmartIncidentPollInterval, "page", cfg.AlertSmartIncidentPage,
+			"aiAuth", cfg.AlertSmartIncidentAITokenURL != "")
+	}
 	slog.Info("alert pipeline running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
 		"priorityQueues", len(priority), "standardQueues", len(standard), "workers", cfg.AlertConsumerConcurrency,
 		"maxIncidentAge", cfg.AlertProcessorMaxIncidentAge, "relatedIncidentWindow", cfg.AlertRelatedIncidentWindow)
@@ -77,6 +86,32 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		wg.Wait()
 		closeQueues()
 	}
+}
+
+// newSmartIncidentWorker builds the smart incident worker: it groups the stored alerts of one service and environment
+// by window and raises one incident per root-cause group, from csm-ai-integration-service's analysis. It runs beside
+// the per-alert flow, which it never changes.
+func newSmartIncidentWorker(cfg *config.Config, db *pgxpool.Pool, incidents service.AlertIncidents) *service.SmartIncidentWorker {
+	ai := smartincident.NewClient(cfg.AlertSmartIncidentAIURL, smartincident.Credentials{
+		TokenURL:     cfg.AlertSmartIncidentAITokenURL,
+		ClientID:     cfg.AlertSmartIncidentAIClientID,
+		ClientSecret: cfg.AlertSmartIncidentAIClientSecret,
+	})
+	return service.NewSmartIncidentWorker(
+		repository.NewSmartIncidentRepository(repository.NewScoped(db)),
+		ai,
+		incidents,
+		service.SmartIncidentConfig{
+			Mode:               domain.SmartIncidentMode(cfg.AlertSmartIncidentMode),
+			Window:             cfg.AlertSmartGroupWindow,
+			PollInterval:       cfg.AlertSmartIncidentPollInterval,
+			Page:               cfg.AlertSmartIncidentPage,
+			CallerID:           cfg.AlertProcessorCallerID,
+			DefaultServiceID:   cfg.IncidentDefaultServiceID,
+			PortalBaseURL:      cfg.CSMPortalBaseURL,
+			RelativeAlertLinks: cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
+		},
+	)
 }
 
 // openAlertQueues opens every configured Service Bus and SQS queue, by tier, and returns the function that closes

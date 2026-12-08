@@ -70,6 +70,9 @@ import { WorkItemSlaTable } from "@features/csm-sla/components/WorkItemSlaTable"
 import IncidentTasksWidget from "@features/csm-operations/components/IncidentTasksWidget";
 import ChildIncidentsWidget from "@features/csm-operations/components/ChildIncidentsWidget";
 import IncidentDeploymentAlertsPanel from "@features/csm-operations/components/IncidentDeploymentAlertsPanel";
+import IncidentSmartIncidentPanel from "@features/csm-operations/components/IncidentSmartIncidentPanel";
+import { useGetIncidentSmartIncident } from "@features/csm-operations/api/useSreAlerts";
+import { openSmartLinkedIncidents } from "@features/csm-operations/utils/smartIncidents";
 import IncidentSreAlertsWidget from "@features/csm-operations/components/IncidentSreAlertsWidget";
 import { useSearchChildIncidents } from "@features/csm-operations/api/useSearchChildIncidents";
 import { INCIDENT_RESOLUTION_CODE_LABELS } from "@features/csm-operations/utils/incidentResolution";
@@ -386,6 +389,13 @@ export default function CsmIncidentDetailPage(): JSX.Element {
   const openChildCount = useMemo(
     () => (childIncidents?.incidents ?? []).filter((c) => isIncidentOpen(c.state)).length,
     [childIncidents],
+  );
+  // The smart incident side: its panel on the Alerts tab, and the incidents resolving it resolves, which both
+  // resolve dialogs name before the save.
+  const smartIncident = useGetIncidentSmartIncident(id);
+  const smartLinkedIncidents = useMemo(
+    () => openSmartLinkedIncidents(smartIncident.data, id ?? ""),
+    [smartIncident.data, id],
   );
   // The incident number as the short chip label (matching `CsmCaseDetailPage`'s
   // own `caseNumber`-only report); incidents have no separate project-scoped
@@ -1333,6 +1343,12 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {activeTab === "alerts" && (
         // Mounted only while this tab is active, so the alert search and the deployment panel are lazy.
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <IncidentSmartIncidentPanel
+            data={smartIncident.data}
+            isFetching={smartIncident.isFetching}
+            dataUpdatedAt={smartIncident.dataUpdatedAt}
+            onRefresh={() => void smartIncident.refetch()}
+          />
           <IncidentSreAlertsWidget incidentId={incident.id as string} />
           <IncidentDeploymentAlertsPanel incidentId={incident.id as string} />
         </Box>
@@ -1402,6 +1418,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
             if (!patchIncident.isPending) setEditOpen(false);
           }}
           onSave={onEditSave}
+          smartLinkedIncidents={smartLinkedIncidents}
         />
       )}
 
@@ -1410,6 +1427,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
           target={resolutionTarget}
           isSubmitting={patchIncident.isPending}
           openChildCount={openChildCount}
+          smartLinkedIncidents={smartLinkedIncidents}
           onClose={() => {
             if (!patchIncident.isPending) setResolutionTarget(null);
           }}

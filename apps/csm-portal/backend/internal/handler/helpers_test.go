@@ -1453,6 +1453,14 @@ type mockEntitySreAlertClient struct {
 	getFn    func(ctx context.Context, id string) ([]byte, error)
 	facetsFn func(ctx context.Context) ([]byte, error)
 	deployFn func(ctx context.Context, incidentID string) ([]byte, error)
+	smartFn  func(ctx context.Context, incidentID string) ([]byte, error)
+}
+
+func (m *mockEntitySreAlertClient) GetIncidentSmartIncident(ctx context.Context, incidentID string) ([]byte, error) {
+	if m.smartFn != nil {
+		return m.smartFn(ctx, incidentID)
+	}
+	return []byte(`{"incidentId":"` + incidentID + `","smartIncident":null,"partOf":[]}`), nil
 }
 
 func (m *mockEntitySreAlertClient) GetIncidentDeploymentAlerts(ctx context.Context, incidentID string) ([]byte, error) {

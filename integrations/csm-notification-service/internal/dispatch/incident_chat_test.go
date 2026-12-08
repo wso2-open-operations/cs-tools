@@ -19,6 +19,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/eventbus"
@@ -143,5 +144,23 @@ func TestDispatcher_Handle_IncidentAssigned_OlderPublisherPostsNothing(t *testin
 	}
 	if len(chat.incidentAssignedCalls) != 0 {
 		t.Errorf("replies = %d, want 0 without a number", len(chat.incidentAssignedCalls))
+	}
+}
+
+// A smart incident whose alerts' own incidents already paged: no call, the card still goes out.
+func TestDispatcher_Handle_IncidentCreated_SuppressPagingPostsTheCardWithoutACall(t *testing.T) {
+	chat := &mockGoogleChatSender{hasAudienceSpace: artemisSpace}
+	call := &mockCallSender{}
+	d := NewDispatcher(&mockEmailSender{}, chat, call, &mockLinkResolver{}, true, false, nil, true, "", nil)
+	body := strings.Replace(incidentCreatedWithTeam, `"environment":"central"}`, `"environment":"central","suppressPaging":true}`, 1)
+
+	if err := d.Handle(context.Background(), eventbus.Record{Value: []byte(body)}); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	if len(call.calls) != 0 {
+		t.Errorf("calls = %d, want none for an incident that asks for no page", len(call.calls))
+	}
+	if len(chat.incidentCreatedCalls) != 1 {
+		t.Errorf("incident cards = %d, want 1", len(chat.incidentCreatedCalls))
 	}
 }

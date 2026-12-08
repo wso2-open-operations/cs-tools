@@ -168,6 +168,20 @@ describe("IncidentsTab — list states", () => {
     expect(screen.queryByRole("columnheader", { name: "Assignment group" })).not.toBeInTheDocument();
   });
 
+  it("marks a smart incident with a Smart badge, and no other row", () => {
+    mockResult({
+      data: {
+        incidents: [{ ...INCIDENT, smart: true }, { ...INCIDENT, id: "inc-9", number: "INC0000009" }],
+        total: 2,
+        limit: 20,
+        offset: 0,
+      },
+    });
+    render(<IncidentsTab />);
+    expect(screen.getAllByText("Smart")).toHaveLength(1);
+    expect(screen.getByText("Smart").closest("tr")).toHaveTextContent("INC0000001");
+  });
+
   it("shows the empty state when there are no incidents", () => {
     mockResult({ data: { incidents: [], total: 0, limit: 20, offset: 0 } });
     render(<IncidentsTab />);

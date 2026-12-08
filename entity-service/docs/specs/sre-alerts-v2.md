@@ -143,6 +143,54 @@ incident's first alert.
   index on the key waits until the key is final (slice A).
 - **Not in the alert pipeline:** it reads the stored alerts, so it works under every `ALERTING_VERSION`.
 
+## Smart incidents, phase 2 part 1: the creator (RIA's IncidentCreator, ported)
+
+One incident for a group of alerts with one root cause, raised beside the default flow, which it never changes: every
+alert still gets its own incident (or note) from the processor. Code: `service/smart_incident_worker.go`,
+`repository/smart_incident_repo.go`, `internal/smartincident` (the AI client), migrations 0323 (tables) and 100031
+(RLS, internal only). Wired in `server/alert_pipeline.go`, stopped with the pipeline.
+
+- **Mode** (`ALERT_SMART_INCIDENT_MODE`): `off` (default) starts nothing; `shadow` (needs `hybrid` or `v2`) closes
+  windows, asks the AI and records the groups, raising nothing; `on` (needs `v2`) raises them.
+- **Windows.** Every `ALERT_SMART_INCIDENT_POLL_INTERVAL` (default 15s) the worker, under an advisory lock one replica
+  holds, puts the alerts of the last two windows that have none into a window of their deployment (the panel's key:
+  trimmed, lower-case service and environment), in gateway order. A firing alert joins the open window covering its
+  time or opens one of `ALERT_SMART_GROUP_WINDOW`; a resolving alert joins only a window that already holds its alert
+  type; an alert with no service or environment is never grouped. A window that opens right after the last one of
+  its deployment points to it, and its incident's note names the earlier smart incidents.
+- **Alert type = fingerprint** (the processor's identity). A type's last alert decides whether it is still firing.
+- **Closing** (30s after `closes_on`, claimed with a 5 min lease, so two replicas never close one window):
+  no firing type = `AUTO_RESOLVED`; one = `SINGLE_ALERT`, no AI call; two or more are sent to
+  csm-ai-integration-service (`POST /ai/smart-incidents/analyse`), which groups them by root cause and ranks the
+  causes with a confidence (0-100) and evidence alert ids. A group of one type raises nothing (its default incident
+  covers it). Outcome `CREATED` or `NO_GROUP`.
+- **What the AI gets: cleaned fields only**, one row per type: id, ALT number, source, metric, severity, category,
+  firing or resolving, first and last received, fire count, plus the window's service and environment. Never the raw
+  body, the alert identifier, the gateway's delivery id or any incident data (`client_test.go` pins the 10 keys).
+- **AI failure.** A retryable failure (5xx, 429, timeout) releases the window to be tried again a minute later per
+  attempt, 3 attempts; then, or at once for a refusal (400, 422, not configured) or more than 50 types, the window
+  falls back to one smart incident of every firing type (`analysis_status` `FALLBACK`, not marked AI generated).
+- **The incident** (`on`): `CreateIncident` as the alert processor's caller, subject = the group's title, impact and
+  urgency from its worst firing alert (never from the model), category `SECURITY` when an alert says so, else
+  `SERVICE_INTERRUPTION`, the window's service (else `INCIDENT_DEFAULT_SERVICE_ID`). Correlation id
+  `[smart:<window id>:<group>]`, looked up first, so a retry never raises it twice. The creation note lists the
+  alerts (linked like the processor's notes) and their incidents, and says when the grouping is AI generated; it
+  carries none of the model's text. The AI's title, summary, reasoning and root causes are kept in `smart_incident`
+  and shown by the portal.
+- **Paging** (`ALERT_SMART_INCIDENT_PAGE`, default false): off, `incident.created` carries `suppressPaging: true`, so
+  csm-notification-service posts the Chat card and starts the SLA clocks but places no call and starts no ladder. A
+  later priority raise pages as usual. **Deploy csm-notification-service first**: it decodes the payload strictly.
+- **Resolving a smart incident resolves its linked incidents**: the open incidents its alerts raised are resolved in
+  the same update as its own, through the child-incident cascade (same code, notes and `resolved_with_parent`),
+  each with the comment "Resolved with smart incident <number>.". A database without 0323 skips this
+  (`to_regclass`). Not mirrored to ServiceNow under dual-write. The portal warns first, naming them.
+- **Read API:** `GET /incidents/{id}/smart-incident` (internal only) returns `smartIncident` (the analysis, ranked root
+  causes, the grouped alerts with their incidents and states) or `partOf` (the smart incidents an incident's alerts
+  were grouped into). `POST /incidents/search` takes `filters.smartOnly` and returns `smart` on each row (PostgreSQL
+  data sources; the ServiceNow one refuses `smartOnly`).
+- **Not yet:** a firing alert of a type already in an open smart incident, arriving after its window closed, is not
+  attached to it (late attach); it opens a new window.
+
 ## Phase 2 (before v2 replaces v1)
 
 1. **Mute rules** once they are on main: hold back matching alerts (MUTED) and re-check them when the rule ends.

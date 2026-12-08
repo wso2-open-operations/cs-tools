@@ -126,7 +126,21 @@ function formatDate(value?: string | null): string {
 function renderCell(id: IncidentColumnId, incident: BeIncident): JSX.Element {
   switch (id) {
     case "number":
-      return <>{incident.number || "—"}</>;
+      return (
+        <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+          {incident.number || "—"}
+          {incident.smart && (
+            <Chip
+              size="small"
+              variant="outlined"
+              color="info"
+              label="Smart"
+              title="Smart incident: raised for a group of alerts with one root cause"
+              sx={{ height: 20, fontSize: 11 }}
+            />
+          )}
+        </Box>
+      );
     case "subject":
       return (
         <Typography variant="body2" noWrap title={incident.subject ?? undefined}>

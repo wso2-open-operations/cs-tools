@@ -349,3 +349,55 @@ func TestGetIncidentDeploymentAlerts(t *testing.T) {
 		}
 	})
 }
+
+func TestGetIncidentSmartIncident(t *testing.T) {
+	const incidentID = "11111111-1111-4111-8111-111111111111"
+
+	t.Run("requires authenticated user", func(t *testing.T) {
+		h := NewSreAlertHandler(&mockEntitySreAlertClient{})
+		r := httptest.NewRequest(http.MethodGet, "/incidents/"+incidentID+"/smart-incident", nil)
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.GetIncidentSmartIncident(w, r)
+		assertStatus(t, w, http.StatusUnauthorized)
+	})
+
+	t.Run("forwards the incident id and returns the upstream response", func(t *testing.T) {
+		var captured string
+		client := &mockEntitySreAlertClient{smartFn: func(_ context.Context, id string) ([]byte, error) {
+			captured = id
+			return []byte(`{"incidentId":"` + id + `","smartIncident":{"title":"DB saturated","rootCauses":[{"rank":1}]},"partOf":[]}`), nil
+		}}
+		h := NewSreAlertHandler(client)
+		r := withUser(httptest.NewRequest(http.MethodGet, "/incidents/"+incidentID+"/smart-incident", nil))
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.GetIncidentSmartIncident(w, r)
+		assertStatus(t, w, http.StatusOK)
+		if captured != incidentID {
+			t.Errorf("upstream id = %q, want %q", captured, incidentID)
+		}
+		resp := decodeJSON[map[string]any](t, w)
+		if si, _ := resp["smartIncident"].(map[string]any); si["title"] != "DB saturated" {
+			t.Errorf("unexpected response: %v", resp)
+		}
+	})
+
+	for _, id := range []string{"", "INC0012345", incidentID + "/x"} {
+		t.Run("rejects id "+id, func(t *testing.T) {
+			called := false
+			h := NewSreAlertHandler(&mockEntitySreAlertClient{smartFn: func(context.Context, string) ([]byte, error) {
+				called = true
+				return []byte(`{}`), nil
+			}})
+			r := withUser(httptest.NewRequest(http.MethodGet, "/incidents/x/smart-incident", nil))
+			r.SetPathValue("id", id)
+			w := httptest.NewRecorder()
+			h.GetIncidentSmartIncident(w, r)
+			assertStatus(t, w, http.StatusBadRequest)
+			if called {
+				t.Error("an invalid id reached the entity service")
+			}
+		})
+	}
+}

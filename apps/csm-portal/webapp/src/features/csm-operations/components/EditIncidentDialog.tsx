@@ -38,6 +38,8 @@ import { useSearchServiceOfferings } from "@api/useSearchServiceOfferings";
 import { useSearchConfigurationItems } from "@api/useSearchConfigurationItems";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import AsyncEntitySelect from "@components/AsyncEntitySelect";
+import SmartIncidentResolveWarning from "@features/csm-operations/components/SmartIncidentResolveWarning";
+import type { SmartLinkedIncident } from "@features/csm-operations/utils/smartIncidents";
 import { useSearchIncidentsExcludingSelf } from "@features/csm-operations/api/useSearchIncidentsForSelect";
 import { useSearchChangeRequestsForSelect } from "@features/csm-operations/api/useSearchChangeRequestsForSelect";
 import { useSearchProblemsForSelect } from "@features/csm-operations/api/useSearchProblemsForSelect";
@@ -103,6 +105,8 @@ interface EditIncidentDialogProps {
   onClose: () => void;
   /** Submit only the changed fields (`PATCH /incidents/{id}`). */
   onSave: (patch: BeUpdateIncidentPayload) => void;
+  /** For a smart incident: the open incidents its alerts raised, which resolving it resolves too. */
+  smartLinkedIncidents?: SmartLinkedIncident[];
 }
 
 /** Local editable copy of the fields this dialog covers, derived once from `incident`. */
@@ -211,6 +215,7 @@ export default function EditIncidentDialog({
   isSaving,
   onClose,
   onSave,
+  smartLinkedIncidents = [],
 }: EditIncidentDialogProps): JSX.Element {
   const initial = useMemo(() => toEditState(incident), [incident]);
   const [state, setState] = useState<EditState>(initial);
@@ -445,6 +450,10 @@ export default function EditIncidentDialog({
                 <Typography variant="caption" color="text.secondary">
                   A resolution is required to move this incident to {incidentStateLabel(state.state)}.
                 </Typography>
+              )}
+              {/* Only entering Resolved cascades, as in IncidentResolutionDialog. */}
+              {isTransitioningToResolved && state.state === "RESOLVED" && (
+                <SmartIncidentResolveWarning linked={smartLinkedIncidents} />
               )}
               {/* Required only when this save moves the incident INTO Resolved
                   or Closed (isTransitioningToResolved, same as isValid); an

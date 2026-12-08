@@ -46,6 +46,15 @@ func alertingConfig() Config {
 	return c
 }
 
+// smartIncidents turns the smart incident flow on in the given mode with a complete configuration.
+func smartIncidents(mode SmartIncidentMode) func(c *Config) {
+	return func(c *Config) {
+		c.AlertSmartIncidentMode = mode
+		c.AlertSmartIncidentPollInterval = 15 * time.Second
+		c.AlertSmartIncidentAIURL = "http://ai.example:8080"
+	}
+}
+
 func TestConfig_ValidateAlerting(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -105,6 +114,40 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 		{name: "v2 without a caller", change: func(c *Config) { c.AlertingVersion = AlertingVersionV2; c.AlertProcessorCallerID = "" }, wantErr: "ALERT_PROCESSOR_CALLER_ID"},
 		{name: "hybrid without a caller", change: func(c *Config) { c.AlertProcessorCallerID = "" }},
 		{name: "caller that is not a UUID", change: func(c *Config) { c.AlertProcessorCallerID = "alert-core" }, wantErr: "not a valid UUID"},
+		// Smart incidents.
+		{name: "smart incidents off by default", change: func(c *Config) { c.AlertSmartIncidentMode = "" }},
+		{name: "smart incidents shadow under hybrid", change: smartIncidents(SmartIncidentModeShadow)},
+		{name: "smart incidents on under v2", change: func(c *Config) { c.AlertingVersion = AlertingVersionV2; smartIncidents(SmartIncidentModeOn)(c) }},
+		{name: "smart incidents on under hybrid", change: smartIncidents(SmartIncidentModeOn), wantErr: "needs ALERTING_VERSION v2"},
+		{name: "smart incidents shadow under v1", change: func(c *Config) {
+			c.AlertingConfig = AlertingConfig{AlertingVersion: AlertingVersionV1}
+			smartIncidents(SmartIncidentModeShadow)(c)
+		}, wantErr: "needs ALERTING_VERSION hybrid or v2"},
+		{name: "an unknown smart incident mode", change: func(c *Config) { c.AlertSmartIncidentMode = "live" }, wantErr: "must be off, shadow or on"},
+		{name: "smart incidents with no window", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartGroupWindow = 0
+		}, wantErr: "ALERT_SMART_GROUP_WINDOW above 0"},
+		{name: "smart incidents with no AI URL", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAIURL = ""
+		}, wantErr: "ALERT_SMART_INCIDENT_AI_URL"},
+		{name: "smart incidents with an AI URL that is not http", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAIURL = "ai-service:8080"
+		}, wantErr: "http(s) URL"},
+		{name: "smart incidents with a poll interval under 1s", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentPollInterval = 0
+		}, wantErr: "ALERT_SMART_INCIDENT_POLL_INTERVAL"},
+		{name: "smart incidents with part of the AI credentials", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAIClientID = "client"
+		}, wantErr: "set together"},
+		{name: "smart incidents with all the AI credentials", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAITokenURL, c.AlertSmartIncidentAIClientID, c.AlertSmartIncidentAIClientSecret = "https://sts.example/token", "client", "secret"
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -205,5 +248,36 @@ func TestLoad_AlertingSettings(t *testing.T) {
 	}
 	if c.AlertProcessorMaxIncidentAge != 0 {
 		t.Errorf("max incident age %s, want 0 (no limit)", c.AlertProcessorMaxIncidentAge)
+	}
+}
+
+func TestLoad_SmartIncidentDefaults(t *testing.T) {
+	for _, key := range []string{"ALERT_SMART_INCIDENT_MODE", "ALERT_SMART_INCIDENT_POLL_INTERVAL", "ALERT_SMART_INCIDENT_PAGE", "ALERT_SMART_INCIDENT_AI_URL"} {
+		t.Setenv(key, "")
+	}
+	c := Load()
+	if c.AlertSmartIncidentMode != SmartIncidentModeOff || c.SmartIncidentsEnabled() {
+		t.Errorf("mode %q (enabled %v), want off", c.AlertSmartIncidentMode, c.SmartIncidentsEnabled())
+	}
+	if c.AlertSmartIncidentPollInterval != 15*time.Second || c.AlertSmartIncidentPage {
+		t.Errorf("poll %s, page %v; want 15s and no paging", c.AlertSmartIncidentPollInterval, c.AlertSmartIncidentPage)
+	}
+}
+
+func TestLoad_SmartIncidentSettings(t *testing.T) {
+	t.Setenv("ALERTING_VERSION", "v2")
+	t.Setenv("ALERT_SMART_INCIDENT_MODE", " ON ")
+	t.Setenv("ALERT_SMART_INCIDENT_POLL_INTERVAL", "5s")
+	t.Setenv("ALERT_SMART_INCIDENT_PAGE", "true")
+	t.Setenv("ALERT_SMART_INCIDENT_AI_URL", " http://ai:8080/ ")
+	c := Load()
+	if c.AlertSmartIncidentMode != SmartIncidentModeOn || !c.SmartIncidentsEnabled() {
+		t.Errorf("mode %q (enabled %v), want on", c.AlertSmartIncidentMode, c.SmartIncidentsEnabled())
+	}
+	if c.AlertSmartIncidentPollInterval != 5*time.Second || !c.AlertSmartIncidentPage {
+		t.Errorf("poll %s, page %v; want 5s and paging", c.AlertSmartIncidentPollInterval, c.AlertSmartIncidentPage)
+	}
+	if c.AlertSmartIncidentAIURL != "http://ai:8080" {
+		t.Errorf("AI URL %q, want it trimmed, without the trailing slash", c.AlertSmartIncidentAIURL)
 	}
 }

@@ -41,6 +41,7 @@ export const INCIDENT_FILTER_PARAM_KEYS = [
   "incUpdatedFrom",
   "incUpdatedTo",
   "incAnyOf",
+  "incSmartOnly",
 ] as const;
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -157,6 +158,7 @@ export function readIncidentFiltersFromUrl(
     assigneeIds: parseTeamIdsCsv(params.get("incAssignees")),
     ...parseUpdatedRange(params.get("incUpdatedFrom"), params.get("incUpdatedTo")),
     anyOf: parseAnyOfParam(params.get("incAnyOf"), INCIDENT_ANY_OF_FIELDS),
+    smartOnly: params.get("incSmartOnly") === "1",
   };
 }
 
@@ -181,5 +183,6 @@ export function writeIncidentFiltersToUrl(f: IncidentFilters): URLSearchParams {
   if (f.updatedEndDate) out.set("incUpdatedTo", f.updatedEndDate);
   const anyOf = writeAnyOfParam(f.anyOf);
   if (anyOf) out.set("incAnyOf", anyOf);
+  if (f.smartOnly) out.set("incSmartOnly", "1");
   return out;
 }

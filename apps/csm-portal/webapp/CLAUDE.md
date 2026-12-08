@@ -1115,6 +1115,24 @@ another invalidation or an `onSuccess` refetch. `pendingComments` (portal commen
 PENDING, FAILED or CANCELLED) come from the detail, not the content; `useDiscussionComments` merges them after the
 content's comments and keeps a just-delivered one until the content carries its command id.
 
+## Smart incidents (incident page and Incidents list)
+
+entity-service raises a smart incident for a group of alerts with one root cause (`docs/specs/sre-alerts-v2.md` there).
+`useGetIncidentSmartIncident` (`GET /incidents/{id}/smart-incident`) is read by `CsmIncidentDetailPage` for two things:
+
+- **Alerts tab:** `IncidentSmartIncidentPanel` shows a smart incident's AI analysis (summary, reasoning, root causes
+  ranked with confidence and evidence alerts, an "AI generated" chip and notice) and its grouped alerts with the
+  incidents they raised; for another incident, a banner naming the smart incidents its alerts were grouped into.
+  Nothing otherwise.
+- **The resolve warning:** resolving a smart incident resolves every open incident its alerts raised (entity-service's
+  child cascade). `openSmartLinkedIncidents` (`utils/smartIncidents.ts`) lists them and `SmartIncidentResolveWarning`
+  names them in both places that can resolve: `IncidentResolutionDialog` and `EditIncidentDialog` (only when the
+  target is Resolved; Closed does not cascade). A resolve invalidates the smart incident query
+  (`refreshIncidentRecords`).
+
+The Incidents list shows a "Smart" chip on `smart` rows and has a "Smart incidents only" filter (`smartOnly`, URL
+`incSmartOnly=1`, sent as the flat `filters.smartOnly` only when on; the ServiceNow data source refuses it).
+
 ## Audit log (Settings > Audit log, admin only)
 
 `features/csm-admin/audit-log/`: `CsmAuditLogPage` has two parts. **Log** (`AuditLogViewer`) is the audit log newest first with filters (table, record id,

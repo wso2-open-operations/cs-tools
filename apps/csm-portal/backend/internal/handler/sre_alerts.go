@@ -35,6 +35,7 @@ type entitySreAlertClient interface {
 	GetSreAlert(ctx context.Context, id string) ([]byte, error)
 	GetSreAlertFacets(ctx context.Context) ([]byte, error)
 	GetIncidentDeploymentAlerts(ctx context.Context, incidentID string) ([]byte, error)
+	GetIncidentSmartIncident(ctx context.Context, incidentID string) ([]byte, error)
 }
 
 // SreAlertHandler proxies the /sre-alerts read routes, and the incident page's
@@ -215,6 +216,29 @@ func (h *SreAlertHandler) GetIncidentDeploymentAlerts(w http.ResponseWriter, r *
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetIncidentDeploymentAlerts failed", "userID", user.UserID, "incidentID", id, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to retrieve the deployment's alerts.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// GetIncidentSmartIncident handles GET /incidents/{id}/smart-incident: the
+// smart incident the incident is (its analysis, ranked root causes and grouped
+// alerts) and the smart incidents that grouped its alerts. Read only.
+func (h *SreAlertHandler) GetIncidentSmartIncident(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" || !uuidRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	result, err := h.entity.GetIncidentSmartIncident(r.Context(), id)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity GetIncidentSmartIncident failed", "userID", user.UserID, "incidentID", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to retrieve the smart incident.")
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
