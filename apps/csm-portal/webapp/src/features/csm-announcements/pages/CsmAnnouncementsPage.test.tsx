@@ -506,6 +506,72 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     expect(screen.getAllByText("Security")).toHaveLength(1);
   });
 
+  it("shows who drafted, approved and published each request, with a dash for a step not taken yet", () => {
+    mockResult({
+      data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false },
+    });
+    mockedUseSearchRequests.mockReturnValue({
+      data: {
+        requests: [
+          {
+            ...PENDING_REQUEST,
+            id: "req-pub",
+            state: "published",
+            approvedByEmail: "approver@example.com",
+            publishedByEmail: "publisher@example.com",
+          },
+          { ...PENDING_REQUEST, id: "req-draft", state: "draft", subject: "A draft notice" },
+          {
+            ...PENDING_REQUEST,
+            id: "req-legacy",
+            state: "published",
+            subject: "A legacy notice",
+            approvedBy: "opaque-approver-id",
+            publishedBy: "opaque-publisher-id",
+          },
+        ],
+        total: 3,
+        limit: 10,
+        offset: 0,
+        hasMore: false,
+      },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
+    render(<CsmAnnouncementsPage />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+
+    expect(screen.getByRole("columnheader", { name: "Drafted by" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Approved by" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Published by" })).toBeInTheDocument();
+    // Columns: Subject, Kind, State, Drafted by, Approved by, Published by, ...
+    const cellsOf = (subject: string): string[] =>
+      within(
+        screen.getByRole("table").querySelector(`tr[aria-label="View announcement request: ${subject}"]`) as HTMLElement,
+      )
+        .getAllByRole("cell")
+        .map((c) => c.textContent ?? "");
+    const [DRAFTED, APPROVED, PUBLISHED] = [3, 4, 5];
+
+    const published = cellsOf("Upcoming maintenance");
+    expect(published[APPROVED]).toBe("approver@example.com");
+    expect(published[PUBLISHED]).toBe("publisher@example.com");
+
+    // A step not taken yet is a dash, in its own column.
+    const draft = cellsOf("A draft notice");
+    expect(draft[APPROVED]).toBe("—");
+    expect(draft[PUBLISHED]).toBe("—");
+
+    // A step taken by an id with no stored email is "Unknown", not a dash.
+    const legacy = cellsOf("A legacy notice");
+    expect(legacy[DRAFTED]).toBe("jane@example.com");
+    expect(legacy[APPROVED]).toBe("Unknown");
+    expect(legacy[PUBLISHED]).toBe("Unknown");
+  });
+
   it("opens the request dialog with the clicked row's id", () => {
     mockResult({
       data: { rows: [BATCH_ROW], total: 1, limit: 20, offset: 0, hasMore: false },
