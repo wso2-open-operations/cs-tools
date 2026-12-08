@@ -105,3 +105,40 @@ func TestCaseService_UpdateCase_CloseResolutionFields(t *testing.T) {
 		})
 	}
 }
+
+// A same-state re-PATCH skips the resolution fields, so the service tells the repository which
+// state it checked, and the repository refuses the write if the locked row has moved on.
+func TestCaseService_UpdateCase_SameStateCarriesExpectedState(t *testing.T) {
+	closed := domain.CaseStateClosed
+	tests := []struct {
+		name string
+		from domain.CaseState
+		want *domain.CaseState
+	}{
+		{"unchanged state is pinned", domain.CaseStateClosed, &closed},
+		{"a real change needs no pin", domain.CaseStateWorkInProgress, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCustomerReplyFixture("case", tc.from)
+			var got *domain.CaseState
+			base := f.repo.updateCase
+			f.repo.updateCase = func(ctx context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
+				got = req.ExpectedState
+				return base(ctx, req)
+			}
+			svc := NewCaseService(f.repo, f.userRepo, nil, autoclosureMachineAccess, nil)
+			code, cause, notes := domain.CaseResolutionCodeAbruptlyClosedDueToNonResponsiveness, domain.CaseCauseUnknown, "done"
+			req := domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}
+			if tc.from != domain.CaseStateClosed {
+				req.ResolutionCode, req.Cause, req.CloseNotes = &code, &cause, &notes
+			}
+			if _, err := svc.UpdateCase(context.Background(), req); err != nil {
+				t.Fatalf("UpdateCase: %v", err)
+			}
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("ExpectedState = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

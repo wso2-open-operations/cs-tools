@@ -1766,6 +1766,9 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	if req.State != nil && (*req.State == domain.CaseStateClosed || *req.State == domain.CaseStateSolutionProposed) {
 		stateUnchanged := before != nil && before.State != nil && *before.State == *req.State
 		if before == nil || before.Type == nil || *before.Type == "case" {
+			if isInternalCaller && stateUnchanged {
+				req.ExpectedState = before.State
+			}
 			if isInternalCaller && !stateUnchanged {
 				if req.ResolutionCode == nil || req.Cause == nil || req.CloseNotes == nil || strings.TrimSpace(*req.CloseNotes) == "" {
 					return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "resolutionCode, cause, and closeNotes are required when state is closed or solution_proposed"}

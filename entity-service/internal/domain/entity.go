@@ -3850,10 +3850,15 @@ type SearchCasesResponse struct {
 // ResolutionCode, Cause, and CloseNotes are optional resolution fields only allowed when
 // State is closed or solution_proposed.
 type UpdateCaseRequest struct {
-	ID        string         `json:"-"`
-	State     *CaseState     `json:"state"`
-	Severity  *CaseSeverity  `json:"severity"`
-	WorkState *CaseWorkState `json:"workState"`
+	ID string `json:"-"`
+	// ExpectedState, set by the service and never read from a request body, is the
+	// state the service's checks were made against. The repository refuses the
+	// write when the locked row is in another state, so a concurrent change cannot
+	// slip past a check that skipped the resolution fields for an unchanged state.
+	ExpectedState *CaseState     `json:"-"`
+	State         *CaseState     `json:"state"`
+	Severity      *CaseSeverity  `json:"severity"`
+	WorkState     *CaseWorkState `json:"workState"`
 	// Type transfers the case to another type. One of
 	// "case" / "engagement" / "security_report_analysis" / "service_request" —
 	// "announcement" and the hosting_* types are system-managed and are never
