@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { JSX } from "react";
@@ -53,6 +53,21 @@ vi.mock("@api/backend/client", () => ({
 // The header's "Stop call alerts" button reads the caller's permission over the
 // backend; it has its own tests (StopCallAlertsDialog.test.tsx).
 vi.mock("@features/csm-operations/components/StopCallAlertsButton", () => ({ default: () => null }));
+
+// Who may see the Call alerts tab: the same answer as "may stop calls". The
+// tab itself has its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission } = vi.hoisted(() => ({
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false },
+}));
+vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
+  useCallAlertStopPermission: () => callAlertPermission,
+}));
+vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
+  default: ({ targetType, targetId }: { targetType: string; targetId: string }) => (
+    <div data-testid="call-alerts-tab-probe">{`${targetType}:${targetId}`}</div>
+  ),
+}));
 
 vi.mock("@hooks/useNavTransition", () => ({
   useNavTransition: () => navigateMock,
@@ -510,6 +525,43 @@ describe("CsmIncidentDetailPage — tabs", () => {
     expect(screen.queryByText("Comments & notes")).not.toBeInTheDocument();
     expect(screen.queryByText("Customer says the issue recurred.")).not.toBeInTheDocument();
     expect(screen.queryByText("Checked the gateway logs.")).not.toBeInTheDocument();
+  });
+});
+
+describe("CsmIncidentDetailPage — Call alerts tab", () => {
+  afterEach(() => {
+    callAlertPermission.data = false;
+    callAlertPermission.isSuccess = true;
+    callAlertPermission.isError = false;
+  });
+
+  it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {
+    callAlertPermission.data = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("incident:inc-1");
+  });
+
+  it("is hidden from everyone else, and a ?tab=call-alerts link falls back to Activities", async () => {
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+  });
+
+  it("falls back to Activities when the permission check fails", async () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    callAlertPermission.isError = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
   });
 });
 

@@ -183,7 +183,10 @@ type Engine struct {
 	links         PortalLinks
 	store         ladderStore
 	notes         incidentNotes
-	cfg           EngineConfig
+	// chainSink receives a snapshot of every case and incident chain
+	// change, for the portal's Call alerts tab (chain_report.go); nil = off.
+	chainSink ChainSink
+	cfg       EngineConfig
 	// outcomes logs how each placed call ended (ALERTING_CALL_OUTCOME_CHECK);
 	// nil, the default, leaves it off. See call_outcome.go.
 	outcomes *CallOutcomeWatcher
@@ -1178,6 +1181,7 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 		if err := e.store.Save(ctx, t.IncidentID, st); err != nil {
 			return fmt.Errorf("escalation: replace ladder for %s: %w", t.IncidentID, err)
 		}
+		e.reportChain(st, chainRunning, "", nil)
 		// Posted only once the new chain is saved: a replay of this change
 		// finds it running at this severity and returns above, so the room is
 		// told once.
@@ -1195,6 +1199,7 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 		if !created {
 			return e.resumeRunning(ctx, t.IncidentID)
 		}
+		e.reportChain(st, chainRunning, "", nil)
 	}
 
 	// Seed a wake for every call. If this fails part-way the ladder is left
@@ -1501,6 +1506,7 @@ func (e *Engine) cancelBy(ctx context.Context, incidentID string, reason cancelR
 			if err := e.store.Save(ctx, incidentID, st); err != nil {
 				return fmt.Errorf("escalation: record acknowledgement for %s: %w", incidentID, err)
 			}
+			e.reportChain(st, chainRunning, "", nil)
 			slog.InfoContext(ctx, "escalation: half acknowledged; the ladder keeps climbing",
 				"incidentId", incidentID, "saw", string(reason), "stillNeeds", missing,
 				"reachedLevel", st.ReachedLevel())
@@ -1537,6 +1543,9 @@ func (e *Engine) stopLadder(ctx context.Context, incidentID string, st LadderSta
 	}
 
 	e.writeNote(ctx, st.Plan, st.Placed, st.Failed, st.Cancelled, st.CancelReason)
+	// Reported on every pass, a retried stop included: the tab keeps the
+	// first end it is told of.
+	e.reportEnded(st)
 	return e.store.Delete(ctx, incidentID)
 }
 
@@ -1710,6 +1719,9 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	if err := e.store.Save(ctx, incidentID, st); err != nil {
 		return fmt.Errorf("escalation: record placed call for %s: %w", incidentID, err)
 	}
+	if !st.AllSettled() {
+		e.reportChain(st, chainRunning, "", nil)
+	}
 	if retryCard {
 		// The card is still owed: keep the wake entry and give the claim
 		// back, so the next tick posts it -- and only it.
@@ -1732,6 +1744,7 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 			"incidentId", incidentID, "priority", st.Plan.Trigger.Priority,
 			"rule", st.Plan.Trigger.Routing.Rule(), "reachedLevel", st.ReachedLevel(),
 			"placedCalls", st.PlacedCount())
+		e.reportChain(st, chainFinished, "", nil)
 		return e.store.Delete(ctx, incidentID)
 	}
 	return nil

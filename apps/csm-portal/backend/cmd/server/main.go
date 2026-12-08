@@ -835,6 +835,7 @@ func main() {
 	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)
 	route("GET /call-alert-stops/permission", handler.PermView, callAlertStopHandler.GetPermission)
 	route("POST /call-alert-stops", handler.PermWrite, callAlertStopHandler.Stop)
+	route("GET /call-alert-chains", handler.PermView, callAlertStopHandler.ListChains)
 	route("POST /team-schedule/assignments/apply", handler.PermWrite, scheduleHandler.ApplyScheduleRange)
 	route("POST /team-schedule/absences/apply", handler.PermWrite, scheduleHandler.ApplyScheduleAbsence)
 	route("POST /team-schedule/engagement-allocations/dismiss", handler.PermWrite, scheduleHandler.DismissScheduleEngagementAllocation)

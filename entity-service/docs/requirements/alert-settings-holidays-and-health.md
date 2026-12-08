@@ -141,6 +141,17 @@ The event names the person by name only, never by email.
 **CUS-447** The portal shall be able to ask whether the person may stop calls, so it shows the
 button only to them.
 
+### Seeing the call chain
+
+**CUS-448** The service shall keep the latest state of each case and incident call chain, as the
+notification service reports it: the level being called, who each level calls, when, how each
+call went, and how the chain ended. Only an internal service may report it; names only, never an
+email. A report older than the stored one, or for a chain that already ended, is ignored. A new
+chain for the same record and ladder marks the running one replaced.
+
+**CUS-449** The portal shall show a record's chains (newest first, at most 10) only to the people
+who may stop calls (CUS-443); anyone else is refused.
+
 ## 4. Public holidays
 
 **CUS-450** The service shall keep a local copy of public holidays by country and date, and the
@@ -219,4 +230,5 @@ not part of what the service does today.
 | Holiday settings | `HOLIDAY_CALENDAR_*`, `HR_ENTITY_*` (set together or not at all) |
 | Existing spec | [../specs/team-schedule.md](../specs/team-schedule.md) |
 | Stopping calls by hand | `internal/service/call_alert_stop_service.go`, `internal/repository/call_alert_stop_repo.go`, `GET /call-alert-stops/permission`, `POST /call-alert-stops`, migration `0325` |
-| Tests | `case_alert_*_test.go`, `public_holiday_service_test.go`, `call_alert_stop_service_test.go` |
+| Seeing the call chain | `internal/service/call_alert_chain_service.go`, `internal/repository/call_alert_chain_repo.go`, `PUT /call-alert-chains/{chainId}`, `GET /call-alert-chains`, migration `0326` |
+| Tests | `case_alert_*_test.go`, `public_holiday_service_test.go`, `call_alert_stop_service_test.go`, `call_alert_chain_service_test.go` |

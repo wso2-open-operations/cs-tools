@@ -1314,6 +1314,15 @@ func (c *CustomerEntityClient) StopCallAlerts(ctx context.Context, body []byte) 
 	return c.do(ctx, http.MethodPost, "/call-alert-stops", body)
 }
 
+// ListCallAlertChains calls GET /call-alert-chains: a case's or an
+// incident's call chains, newest first.
+func (c *CustomerEntityClient) ListCallAlertChains(ctx context.Context, targetType, targetID string) ([]byte, error) {
+	q := url.Values{}
+	q.Set("targetType", targetType)
+	q.Set("targetId", targetID)
+	return c.do(ctx, http.MethodGet, "/call-alert-chains?"+q.Encode(), nil)
+}
+
 // GetPagingReadiness calls GET /team-schedule/paging-readiness: whether each
 // Case Paging chain has someone to page on every day of the next `days`.
 func (c *CustomerEntityClient) GetPagingReadiness(ctx context.Context, days int) ([]byte, error) {

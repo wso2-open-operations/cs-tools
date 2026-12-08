@@ -58,6 +58,21 @@ vi.mock("@api/backend/client", () => ({
 // backend; it has its own tests (StopCallAlertsDialog.test.tsx).
 vi.mock("@features/csm-operations/components/StopCallAlertsButton", () => ({ default: () => null }));
 
+// Who may see the Call alerts tab: the same answer as "may stop calls". The
+// tab itself has its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission } = vi.hoisted(() => ({
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false },
+}));
+vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
+  useCallAlertStopPermission: () => callAlertPermission,
+}));
+vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
+  default: ({ targetType, targetId }: { targetType: string; targetId: string }) => (
+    <div data-testid="call-alerts-tab-probe">{`${targetType}:${targetId}`}</div>
+  ),
+}));
+
 const navigateMock = vi.fn();
 vi.mock("@hooks/useNavTransition", () => ({
   useNavTransition: () => navigateMock,
@@ -1065,6 +1080,63 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
       }));
     },
   );
+});
+
+describe("CsmCaseDetailPage — Call alerts tab", () => {
+  afterEach(() => {
+    callAlertPermission.data = false;
+    callAlertPermission.isSuccess = true;
+    callAlertPermission.isError = false;
+  });
+
+  it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-1");
+  });
+
+  it("is hidden from everyone else, and a ?tab=call-alerts link falls back to Activities", async () => {
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+  });
+
+  it("keeps a ?tab=call-alerts link while the answer loads, selecting nothing yet", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { selected: true })).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+  });
+
+  it("is not offered on an announcement", () => {
+    callAlertPermission.data = true;
+    const detail = (id: string | undefined) => ({
+      data: id ? { ...buildCase(id), caseType: "announcement" } : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    });
+    useGetCsmCaseDetailMock.mockImplementation(detail);
+    try {
+      renderPageAt("/announcements/case-1?tab=call-alerts", "/announcements/:caseId");
+      expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    } finally {
+      useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+        ...detail(id),
+        data: id ? buildCase(id) : undefined,
+      }));
+    }
+  });
 });
 
 describe("CsmCaseDetailPage — canonical-route redirect carries ?tab= and #hash forward", () => {

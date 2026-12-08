@@ -605,6 +605,24 @@ reason}` → 202 with the saved stop). The CSM portal backend proxies both.
 - Tests: `call_alert_stop_service_test.go` (who may, targets, refusals, the published payload, never an
   email as the name).
 
+## Call alert chains (`/call-alert-chains`, migration 0326)
+
+`CallAlertChainService` (`internal/service/call_alert_chain_service.go`) keeps the latest snapshot of each
+case and incident call chain for the portal's Call alerts tab. csm-notification-service pushes it (its
+`CLAUDE.md`, "Reporting call chains to entity-service"); the live state stays in its Redis.
+
+- `PUT /call-alert-chains/{chainId}` (`serviceOnly`, and an internal caller with no user token): 204. The id
+  is `<CRE|SRE>:<case|incident>:<targetId>:<started unix>` and must match the body. `validateChainReport`
+  bounds everything (levels `L0`-`L9`, issue codes `^[A-Z_]{1,40}$`, known outcomes and statuses, names
+  required and never holding `@`), so a bad report is a 400 and nothing is stored.
+- **Upsert** (`call_alert_chain_repo.go`, one transaction): only a `running` row takes an update, and only from
+  a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain. Then
+  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start).
+- `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
+  `canStopCalls` (`stopCallsCaller`, shared with the stop service); anyone else 403.
+- Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
+- Tests: `call_alert_chain_service_test.go`.
+
 ## Service request events (`sr.*`)
 
 `SRNoticeService` (`internal/service/sr_notice_service.go`) ports ServiceNow's

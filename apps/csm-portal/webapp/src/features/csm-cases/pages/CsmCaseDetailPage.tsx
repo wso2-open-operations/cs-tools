@@ -45,6 +45,7 @@ import {
   Link as LinkIcon,
   ListChecks,
   MessageSquarePlus,
+  BellRing,
   Paperclip,
   PauseCircle,
   Phone,
@@ -163,6 +164,8 @@ import CaseMetaBand from "@features/csm-cases/components/CaseMetaBand";
 import RefreshButton from "@components/RefreshButton";
 import ExportPdfButton from "@components/ExportPdfButton";
 import StopCallAlertsButton from "@features/csm-operations/components/StopCallAlertsButton";
+import CallAlertsTab from "@features/csm-operations/components/CallAlertsTab";
+import { useCallAlertStopPermission } from "@features/csm-operations/api/useCallAlertStops";
 import {
   AttachmentsWidget,
   CustomerContextWidget,
@@ -336,6 +339,7 @@ type CaseTabId =
   | "attachments"
   | "time"
   | "call-requests"
+  | "call-alerts"
   | "tasks";
 
 // Paused product-wide pending an upstream Task data-model decision. Flip to
@@ -369,6 +373,9 @@ const TAB_DEFS: Array<{
   { id: "attachments", label: "Attachments", icon: <Paperclip size={16} /> },
   { id: "time", label: "Time tracking", icon: <Layers size={16} /> },
   { id: "call-requests", label: "Call requests", icon: <Phone size={16} /> },
+  // Shown only to the people who may stop calls (`canStop`), the same people
+  // the backend lets read the call chains; never on an announcement.
+  { id: "call-alerts", label: "Call alerts", icon: <BellRing size={16} /> },
   // Hidden from the tab bar for now (review follow-up) — the underlying
   // tasks feature (data, hooks, widget, create-task action) is untouched, and
   // the tab's content section still renders if `activeTab` is ever "tasks";
@@ -793,6 +800,13 @@ export default function CsmCaseDetailPage(): JSX.Element {
     CASE_TAB_IDS,
     "activities",
   );
+  // The Call alerts tab is for the people who may stop calls. While the answer
+  // loads a `?tab=call-alerts` link selects nothing; once it is "no" (or fails)
+  // the "force to Activities" effect below falls back.
+  const callAlertPermission = useCallAlertStopPermission();
+  const canSeeCallAlerts = callAlertPermission.data === true;
+  const callAlertsRefused =
+    callAlertPermission.isError || (callAlertPermission.isSuccess && !canSeeCallAlerts);
   // Permalink fragment (`/cases/:id#<entry-id>`), consumed by the scroll and
   // highlight effect further down. Hoisted up here because two render-time
   // state adjustments below both need it: the per-case reset and the
@@ -984,13 +998,15 @@ export default function CsmCaseDetailPage(): JSX.Element {
           activeTab === "sla" ||
           activeTab === "time" ||
           activeTab === "call-requests" ||
+          activeTab === "call-alerts" ||
           activeTab === "tasks")) ||
       (activeTab === "time" && !canUseTimeCardsAndUpdates) ||
-      (activeTab === "sla" && !canViewSlaTab)
+      (activeTab === "sla" && !canViewSlaTab) ||
+      (activeTab === "call-alerts" && callAlertsRefused)
     ) {
       setActiveTab("activities");
     }
-  }, [isAnnouncement, activeTab, setActiveTab, canUseTimeCardsAndUpdates, canViewSlaTab]);
+  }, [isAnnouncement, activeTab, setActiveTab, canUseTimeCardsAndUpdates, canViewSlaTab, callAlertsRefused]);
 
   // Twitter-style permalinks: when the URL has a fragment matching an entry id,
   // jump to the Activities tab and hand off to `scrollToFragmentWithRetry`,
@@ -2824,7 +2840,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
 
       <Box className="csm-print-hide" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tabs
-          value={activeTab}
+          value={activeTab === "call-alerts" && !canSeeCallAlerts ? false : activeTab}
           onChange={(_, v) => setActiveTab(v as CaseTabId)}
           variant="scrollable"
           scrollButtons="auto"
@@ -2834,12 +2850,14 @@ export default function CsmCaseDetailPage(): JSX.Element {
               !t.hidden &&
               (t.id !== "time" || canUseTimeCardsAndUpdates) &&
               (t.id !== "sla" || canViewSlaTab) &&
+              (t.id !== "call-alerts" || canSeeCallAlerts) &&
               (!isAnnouncement ||
                 (t.id !== "related" &&
                   t.id !== "watchers" &&
                   t.id !== "sla" &&
                   t.id !== "time" &&
-                  t.id !== "call-requests")),
+                  t.id !== "call-requests" &&
+                  t.id !== "call-alerts")),
           ).map((t) => {
             // Counts shown only where the tab IS the list (unambiguous), or
             // where the parent case-detail object already has the list in
@@ -3420,6 +3438,10 @@ export default function CsmCaseDetailPage(): JSX.Element {
             onEditTimeCard={setEditTimeCard}
           />
         </Box>
+      )}
+
+      {activeTab === "call-alerts" && canSeeCallAlerts && !isAnnouncement && c.id && (
+        <CallAlertsTab targetType="case" targetId={c.id} noun="case" />
       )}
 
       {activeTab === "call-requests" && caseId && (

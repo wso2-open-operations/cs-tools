@@ -321,6 +321,31 @@ Only what is running stops; nothing is remembered past it, so a later event star
   `mailpaging/manual_stop_test.go`, `dispatch/call_stop_test.go`, `events/paging_stop_test.go`,
   `notifications/stop_calls_link_test.go`.
 
+### Reporting call chains to entity-service (the portal's Call alerts tab)
+
+The live state of a case or incident chain is only in Redis, and this service has no inbound API, so it
+**pushes** each chain's snapshot: `PUT /call-alert-chains/{chainId}` on entity-service
+(`paging/chain_report.go`, `EntityClient.PutCallAlertChain`). The portal reads them back from there.
+
+- **When**: on every save of a running CRE or SRE chain (start, replace, a level placed, a partial
+  acknowledgement), as `finished` before the exhausted chain is deleted, and on a stop (`reportEnded`:
+  `stopped` for a manual reason, `acknowledged` for the acknowledgement reasons, `ended` otherwise).
+  Only case and incident chains: SME pages (`Routing.SMETeam`) and the other flows are not reported.
+- **Id**: `<CRE|SRE>:<case|incident>:<targetId>:<started unix>`; entity-service checks it against the body.
+- **Snapshot**: the levels and their roles as the ladder names them (`Level.LabelIn`, `Level.RoleIn`:
+  "L1 Support" on the SRE ladder, "First responders" on the CRE one), each planned call's outcome
+  (`scheduled`, `called`, `posted` for a chat-only plan, `failed`, `cancelled` once the chain ended
+  before it rang, `held` while the number is not verified), the next call time, and per level the
+  issue codes only (`NO_NUMBER`, ...). **Names only**: an empty name or one holding `@` is "Unnamed";
+  never an email or a phone number.
+- **Best effort, in order**: `ChainReporter` queues 256 reports and drops (WARN with the chain id) when
+  full, so a slow entity-service never delays a call; one goroutine sends them in order, 3 attempts
+  (5 s each), a 4xx other than 429 is not retried. Wired only when the entity client is configured.
+  entity-service keeps the newest report and ignores any for a chain that already ended, so a
+  dropped or late report never rewinds the tab.
+- **Deploy entity-service (migration 0326) first**: until then every PUT is refused and logged.
+- Tests: `paging/chain_report_test.go`.
+
 ### Adding a new event type
 
 1. **Payload struct** (`internal/events/events.go`) — add a `<Name>Payload` struct with every field its eventual `Render*` call needs (plus `Recipients []string` if it emails anyone — see `CaseCreatedPayload`), and a new `Type` constant added to `KnownTypes`. If it emails anyone, don't add a pre-built link field — add `ProjectID`/`CaseID` (for `groupByLink`) and, only if there's a specific comment to deep-link to, a `CommentID` (see `CommentAddedPayload`); `dispatch` builds the link itself via `internal/recipientlinks`

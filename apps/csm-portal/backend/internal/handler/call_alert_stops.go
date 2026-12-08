@@ -29,14 +29,16 @@ import (
 type callAlertStopClient interface {
 	GetCallAlertStopPermission(ctx context.Context) ([]byte, error)
 	StopCallAlerts(ctx context.Context, body []byte) ([]byte, error)
+	ListCallAlertChains(ctx context.Context, targetType, targetID string) ([]byte, error)
 }
 
 // CallAlertStopHandler serves /call-alert-stops: stopping a running call
 // chain by hand (a case's or incident's, an SME Git issue's, an alert email
-// rule's). entity-service decides who may (rota admins, the portal admin,
-// the CRE and CS heads, CRE team leads), records the stop with its reason and
-// publishes it; its 400/403 reason is shown, since it is the only way the
-// dialog can say why a stop was refused.
+// rule's), and /call-alert-chains, the case or incident page's Call alerts
+// tab. entity-service decides who may (the portal admin, the CRE/SRE/SME
+// rota admins, the CRE and CS heads; no team lead), records the stop with
+// its reason and publishes it; its 400/403 reason is shown, since it is the
+// only way the dialog can say why a stop was refused.
 type CallAlertStopHandler struct {
 	entity callAlertStopClient
 }
@@ -81,4 +83,27 @@ func (h *CallAlertStopHandler) Stop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, result)
+}
+
+// ListChains handles GET /call-alert-chains?targetType=case|incident&targetId=
+// <uuid>: the record's call chains, newest first, for the Call alerts tab.
+// Only the people who may stop calls may read them; entity-service decides.
+func (h *CallAlertStopHandler) ListChains(w http.ResponseWriter, r *http.Request) {
+	if middleware.UserInfoFromContext(r.Context()) == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	q := r.URL.Query()
+	targetType, targetID := q.Get("targetType"), q.Get("targetId")
+	if (targetType != "case" && targetType != "incident") || !uuidRe.MatchString(targetID) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	result, err := h.entity.ListCallAlertChains(r.Context(), targetType, targetID)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity ListCallAlertChains failed", smeErrAttrs(err)...)
+		mapUpstreamErrorGeneric(w, err, "Failed to load the call alerts.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

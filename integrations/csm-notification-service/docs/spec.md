@@ -300,6 +300,20 @@ issue raised again) starts a new chain as usual. The stopped card and the
 case or incident note say "Stopped manually by <name>: <reason>"; logs only
 say "Stopped manually", never the reason, name or email.
 
+#### 2.1.7.2 The Call alerts tab
+
+The case and incident pages have a **Call alerts** tab, shown to the same
+people who may stop calls. It shows where the chain is (the level being
+called now, or how it ended), who each level calls, when, and how each call
+went, with **Stop calls** while it rings, and the earlier chains below.
+Each level carries its role as its own ladder names it ("L1 Support" on the
+SRE ladder, "First responders" on the CRE one). On a chain whose channel is
+log only, a step that was only logged reads "Logged only (nobody
+contacted)", never as a call or a card. This service sends each chain's state to the entity service whenever it
+changes (best effort: a report that cannot be sent is dropped, never
+delaying a call). Names only, never an email or a phone number. Specialist
+(SME) pages are not shown yet.
+
 #### 2.1.8 Where this configuration actually lives, and what happens if it's wrong
 
 The full picture of spaces, team mappings, and on/off toggles described

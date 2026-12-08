@@ -75,14 +75,21 @@ func (a pagingAuthority) canStopCalls() bool {
 
 // caller is the signed-in person and whether they may stop calls.
 func (s *callAlertStopService) caller(ctx context.Context) (string, bool, error) {
-	if err := RequireInternalCaller(ctx, s.access, "call alerts can only be stopped by internal staff"); err != nil {
+	return stopCallsCaller(ctx, s.access, s.paging, "call alerts can only be stopped by internal staff")
+}
+
+// stopCallsCaller is the signed-in person and whether they may stop call
+// alerts, which also decides who sees the Call alerts tab. internalMsg is the
+// refusal for a caller who is not internal staff.
+func stopCallsCaller(ctx context.Context, access AccessService, paging repository.PagingChainRepository, internalMsg string) (string, bool, error) {
+	if err := RequireInternalCaller(ctx, access, internalMsg); err != nil {
 		return "", false, err
 	}
 	email := auth.IdentityFromContext(ctx).UserEmail
 	if email == "" {
-		return "", false, &apierror.ForbiddenError{Msg: "stopping call alerts needs a user token, not a service credential"}
+		return "", false, &apierror.ForbiddenError{Msg: "call alerts need a user token, not a service credential"}
 	}
-	c, err := s.paging.CallerAuthority(ctx, email)
+	c, err := paging.CallerAuthority(ctx, email)
 	if err != nil {
 		return "", false, err
 	}

@@ -1323,6 +1323,14 @@ func main() {
 				{paging.LadderSRE, "escalation-sre", sreCfg, sreRunning,
 					envOrDefault("INCIDENT_ESCALATION_SRE_CONSUMER_GROUP", "csm-notification-service-escalation-sre")},
 			}
+			// The portal's Call alerts tab: every case and incident chain change
+			// is reported to entity-service, from one goroutine shared by both
+			// ladders. Needs the entity-service client the notes use.
+			var chainReporter *paging.ChainReporter
+			if escalationNotes != nil {
+				chainReporter = paging.NewChainReporter(escalationNotes)
+				go chainReporter.Run(ctx)
+			}
 			for _, l := range ladders {
 				if !l.running {
 					slog.Warn("incident call escalation ladder is disabled by configuration", "ladder", l.name)
@@ -1378,6 +1386,9 @@ func main() {
 					},
 				)
 				escalationEngine.WithCallOutcomeWatcher(callOutcomes)
+				if chainReporter != nil {
+					escalationEngine.WithChainReporter(chainReporter)
+				}
 
 				if l.kind == paging.LadderSRE && escalationCfg.SME.Enabled {
 					// The SME page runs on the dispatcher's sre-events
