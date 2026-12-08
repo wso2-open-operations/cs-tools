@@ -32,23 +32,23 @@ const aiToolCSMPortalClientID = "csm-portal-backend-client"
 type aiToolAccountRepo struct {
 	repository.AccountRepository
 	calls   int
-	enabled bool
+	enabled *bool
 }
 
-func (r *aiToolAccountRepo) SetAIToolUsageEnabled(_ context.Context, id string, enabled bool) (repository.AccountRow, error) {
+func (r *aiToolAccountRepo) UpdateAccountTeams(_ context.Context, id string, _, _ *string, aiToolUsageEnabled *bool) (repository.AccountRow, error) {
 	r.calls++
-	r.enabled = enabled
-	return repository.AccountRow{ID: id, Name: "Acme", AiToolUsageEnabled: &enabled}, nil
+	r.enabled = aiToolUsageEnabled
+	return repository.AccountRow{ID: id, Name: "Acme", AiToolUsageEnabled: aiToolUsageEnabled}, nil
 }
 
 func aiToolCtx(clientID, email string) context.Context {
 	return auth.WithIdentity(context.Background(), auth.Identity{ClientID: clientID, UserEmail: email})
 }
 
-// TestSetAIToolUsage_OnlyTheCSMPortalBackendActingForAPerson pins who may change
+// TestUpdateAccount_AIToolUsageOnlyFromTheCSMPortalBackendActingForAPerson pins who may change
 // the setting: the CSM portal backend with a signed-in internal person, and nobody
 // else (another client, a service credential with no person, a customer).
-func TestSetAIToolUsage_OnlyTheCSMPortalBackendActingForAPerson(t *testing.T) {
+func TestUpdateAccount_AIToolUsageOnlyFromTheCSMPortalBackendActingForAPerson(t *testing.T) {
 	internal := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}
 	off := false
 	cases := []struct {
@@ -69,12 +69,12 @@ func TestSetAIToolUsage_OnlyTheCSMPortalBackendActingForAPerson(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &aiToolAccountRepo{}
 			svc := WithAIToolUsageAdmin(NewAccountService(repo, tc.access), tc.clientID)
-			got, err := svc.SetAIToolUsage(tc.ctx, domain.SetAccountAIToolUsageRequest{ID: healthDetailAccountID, Enabled: &off})
+			got, err := svc.UpdateAccountTeams(tc.ctx, domain.UpdateAccountTeamsRequest{ID: healthDetailAccountID, AiToolUsageEnabled: &off})
 			if tc.wantAllow {
 				if err != nil {
-					t.Fatalf("SetAIToolUsage: %v", err)
+					t.Fatalf("UpdateAccountTeams: %v", err)
 				}
-				if repo.calls != 1 || repo.enabled {
+				if repo.calls != 1 || repo.enabled == nil || *repo.enabled {
 					t.Fatalf("repo calls = %d enabled = %v, want 1 and false", repo.calls, repo.enabled)
 				}
 				if got.AiToolUsageEnabled == nil || *got.AiToolUsageEnabled {
@@ -93,17 +93,32 @@ func TestSetAIToolUsage_OnlyTheCSMPortalBackendActingForAPerson(t *testing.T) {
 	}
 }
 
-func TestSetAIToolUsage_ValidatesTheRequest(t *testing.T) {
+// A team-only request keeps the rule it always had: any internal caller, no
+// client check, and the AI tool setting is never written.
+func TestUpdateAccount_TeamOnlyRequestNeedsNoPortalBackend(t *testing.T) {
+	internal := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}
+	repo := &aiToolAccountRepo{}
+	svc := WithAIToolUsageAdmin(NewAccountService(repo, internal), aiToolCSMPortalClientID)
+	team := healthDetailAccountID
+	if _, err := svc.UpdateAccountTeams(aiToolCtx("other-client", ""), domain.UpdateAccountTeamsRequest{ID: healthDetailAccountID, CreTeamID: &team}); err != nil {
+		t.Fatalf("UpdateAccountTeams: %v", err)
+	}
+	if repo.calls != 1 || repo.enabled != nil {
+		t.Fatalf("repo calls = %d enabled = %v, want 1 and nil", repo.calls, repo.enabled)
+	}
+}
+
+func TestUpdateAccount_AIToolUsageRequestValidation(t *testing.T) {
 	internal := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}
 	on := true
 	svc := WithAIToolUsageAdmin(NewAccountService(&aiToolAccountRepo{}, internal), aiToolCSMPortalClientID)
 	ctx := aiToolCtx(aiToolCSMPortalClientID, "admin@example.com")
-	for name, req := range map[string]domain.SetAccountAIToolUsageRequest{
-		"malformed id":    {ID: "not-a-uuid", Enabled: &on},
-		"missing enabled": {ID: healthDetailAccountID},
+	for name, req := range map[string]domain.UpdateAccountTeamsRequest{
+		"malformed id": {ID: "not-a-uuid", AiToolUsageEnabled: &on},
+		"no field":     {ID: healthDetailAccountID},
 	} {
 		var verr *apierror.ValidationError
-		if _, err := svc.SetAIToolUsage(ctx, req); !errors.As(err, &verr) {
+		if _, err := svc.UpdateAccountTeams(ctx, req); !errors.As(err, &verr) {
 			t.Errorf("%s: err = %v, want ValidationError", name, err)
 		}
 	}

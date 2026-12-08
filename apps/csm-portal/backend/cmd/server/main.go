@@ -645,11 +645,10 @@ func main() {
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
 	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
-	// staff role should be able to set it.
+	// staff role should be able to set it. The same route carries the account's
+	// AI tool setting (aiToolUsageEnabled), also admin-only here; entity-service
+	// admits that field only from this backend.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
-	// Admin-only: whether the AI tools may be used for the account. Not part of
-	// the PATCH above, which forwards its body as is.
-	route("PUT /accounts/{id}/ai-tool-usage", handler.PermAdmin, accountHandler.PutAIToolUsage)
 	route("POST /accounts/search", handler.PermViewSharedEntity, accountHandler.SearchAccounts)
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)

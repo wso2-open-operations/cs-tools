@@ -25,7 +25,6 @@ import type { Account } from "@features/csm-accounts/types/csmAccounts";
 const useGetAccountMock = vi.fn();
 const patchMutateMock = vi.fn();
 const patchResetMock = vi.fn();
-const putAiToolUsageMock = vi.fn();
 const editAccountTeamsDialogMock = vi.fn();
 const useGetUsersMeMock = vi.fn(() => ({ data: { roles: ["admin"] } }));
 let patchIsPending = false;
@@ -72,14 +71,6 @@ vi.mock("@features/csm-accounts/api/usePatchAccountTeams", () => ({
     isPending: patchIsPending,
     isError: patchIsError,
     error: patchError,
-  }),
-}));
-vi.mock("@features/csm-accounts/api/usePutAccountAiToolUsage", () => ({
-  usePutAccountAiToolUsage: () => ({
-    mutate: putAiToolUsageMock,
-    isPending: false,
-    isError: false,
-    error: null,
   }),
 }));
 // Exercised in isolation by its own test file; here we only assert this page
@@ -153,7 +144,6 @@ describe("CsmAccountDetailPage", () => {
   beforeEach(() => {
     patchMutateMock.mockReset();
     patchResetMock.mockReset();
-    putAiToolUsageMock.mockReset();
     editAccountTeamsDialogMock.mockReset();
     useGetUsersMeMock.mockReset();
     useGetUsersMeMock.mockReturnValue({ data: { roles: ["admin"] } });
@@ -420,7 +410,7 @@ describe("CsmAccountDetailPage", () => {
       const toggle = screen.getByRole("checkbox", { name: "AI tool usage" });
       expect(toggle).not.toBeChecked();
       fireEvent.click(toggle);
-      expect(putAiToolUsageMock).toHaveBeenCalledWith(true);
+      expect(patchMutateMock).toHaveBeenCalledWith({ aiToolUsageEnabled: true });
     });
 
     it("hides the switch from a non-admin", () => {

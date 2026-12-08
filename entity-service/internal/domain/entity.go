@@ -714,15 +714,9 @@ type AccountDetail struct {
 	AiToolUsageEnabled *bool `json:"aiToolUsageEnabled,omitempty"`
 }
 
-// SetAccountAIToolUsageRequest is the body of PUT /accounts/{id}/ai-tool-usage.
-// Enabled is a pointer so an omitted field is refused instead of reading as false.
-type SetAccountAIToolUsageRequest struct {
-	ID      string `json:"-"`
-	Enabled *bool  `json:"enabled"`
-}
-
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
-// data source only). At least one of CreTeamID/SreTeamID must be provided.
+// data source only). At least one of CreTeamID, SreTeamID or AiToolUsageEnabled
+// must be provided.
 //
 // A nil field leaves that team assignment unchanged, the same "pointer nil
 // means don't touch this field" convention as UpdateCaseRequest's
@@ -740,6 +734,10 @@ type UpdateAccountTeamsRequest struct {
 	CreTeamID *string `json:"creTeamId"`
 	// SreTeamID references team.id. Nil leaves the current SRE team unchanged.
 	SreTeamID *string `json:"sreTeamId"`
+	// AiToolUsageEnabled turns the AI tools on or off for the account. Nil leaves
+	// it unchanged. Only the CSM portal backend acting for a signed-in internal
+	// person may send it; the team fields keep their own, looser rule.
+	AiToolUsageEnabled *bool `json:"aiToolUsageEnabled"`
 }
 
 const (

@@ -100,16 +100,15 @@ type AccountRepository interface {
 	// the account with the given UUID, or a NotFoundError if no such account
 	// exists. See account_health_detail.go for the statements it runs.
 	GetAccountHealthDetail(ctx context.Context, id string) (AccountHealthDetailRow, error)
-	// UpdateAccountTeams sets the account's CRE and/or SRE team. A nil
+	// UpdateAccountTeams sets the account's CRE and/or SRE team and, when
+	// aiToolUsageEnabled is non-nil, its AI tool setting (a nil leaves it
+	// unchanged, and a request without it never names the column). A nil
 	// creTeamID/sreTeamID leaves that assignment unchanged; there is no way
 	// to explicitly clear an assignment to "no team" via this method (see
 	// its caller, AccountService.UpdateAccountTeams, for why). Returns a
 	// ValidationError if either non-nil id does not reference an existing
 	// team row, or a NotFoundError if the account does not exist.
-	UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string) (AccountRow, error)
-	// SetAIToolUsageEnabled sets account.ai_tool_usage_enabled and returns the
-	// account, or a NotFoundError if it does not exist.
-	SetAIToolUsageEnabled(ctx context.Context, accountID string, enabled bool) (AccountRow, error)
+	UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string, aiToolUsageEnabled *bool) (AccountRow, error)
 	// UpsertFromSalesforce writes one Salesforce Account and records state
 	// in salesforce_ingest_state within the same transaction.
 	UpsertFromSalesforce(ctx context.Context, row domain.SalesforceAccountUpsert, state domain.UpsertSalesforceIngestStateRequest) error
@@ -302,33 +301,34 @@ const updateAccountTeamsQuery = `
 	    updated_on = now()
 	WHERE id = $1`
 
+// updateAccountTeamsAndAIToolQuery is the same update plus the AI tool setting.
+// It is used only when the request carries that setting, so a team-only update
+// keeps working on a database that has not applied the column's migration yet.
+const updateAccountTeamsAndAIToolQuery = `
+	UPDATE account
+	SET cre_team_id = COALESCE($2::uuid, cre_team_id),
+	    sre_team_id = COALESCE($3::uuid, sre_team_id),
+	    ai_tool_usage_enabled = $4::boolean,
+	    updated_on = now()
+	WHERE id = $1`
+
 // UpdateAccountTeams implements AccountRepository.
-func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string) (AccountRow, error) {
-	tag, err := r.db.Exec(ctx, updateAccountTeamsQuery, accountID, creTeamID, sreTeamID)
+func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string, aiToolUsageEnabled *bool) (AccountRow, error) {
+	var (
+		tag pgconn.CommandTag
+		err error
+	)
+	if aiToolUsageEnabled != nil {
+		tag, err = r.db.Exec(ctx, updateAccountTeamsAndAIToolQuery, accountID, creTeamID, sreTeamID, *aiToolUsageEnabled)
+	} else {
+		tag, err = r.db.Exec(ctx, updateAccountTeamsQuery, accountID, creTeamID, sreTeamID)
+	}
 	if err != nil {
 		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23503" {
 			// foreign_key_violation — creTeamID or sreTeamID does not reference an existing team.
 			return AccountRow{}, &apierror.ValidationError{Msg: "one or more referenced team IDs do not exist: " + pgErr.Detail}
 		}
 		return AccountRow{}, fmt.Errorf("update account teams: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return AccountRow{}, &apierror.NotFoundError{Msg: "account not found"}
-	}
-	return r.GetAccountByID(ctx, accountID)
-}
-
-const setAIToolUsageEnabledQuery = `
-	UPDATE account
-	SET ai_tool_usage_enabled = $2,
-	    updated_on = now()
-	WHERE id = $1`
-
-// SetAIToolUsageEnabled implements AccountRepository.
-func (r *accountRepo) SetAIToolUsageEnabled(ctx context.Context, accountID string, enabled bool) (AccountRow, error) {
-	tag, err := r.db.Exec(ctx, setAIToolUsageEnabledQuery, accountID, enabled)
-	if err != nil {
-		return AccountRow{}, fmt.Errorf("set account ai tool usage: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return AccountRow{}, &apierror.NotFoundError{Msg: "account not found"}

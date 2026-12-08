@@ -35,7 +35,7 @@ type accountService struct {
 	// access decides who may see the account's ARR. Nil means nobody does.
 	access AccessService
 	// csmPortalBackendClientID is the only client that may change an account's AI
-	// tool setting (see SetAIToolUsage). Empty means nobody may.
+	// tool setting (see UpdateAccountTeams). Empty means nobody may.
 	csmPortalBackendClientID string
 }
 
@@ -64,7 +64,7 @@ func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 }
 
 // WithAIToolUsageAdmin lets the CSM portal backend, acting for a signed-in
-// internal person, change an account's AI tool setting. Whether the person is an
+// internal person, send aiToolUsageEnabled on PATCH /accounts/{id}. Whether the person is an
 // admin is that backend's own PermAdmin check on its route, not a second role
 // list here (the same split as who may de-escalate a case). Any other service
 // is returned unchanged.
@@ -75,32 +75,23 @@ func WithAIToolUsageAdmin(svc AccountService, csmPortalBackendClientID string) A
 	return svc
 }
 
-// SetAIToolUsage implements AccountService.
-func (s *accountService) SetAIToolUsage(ctx context.Context, req domain.SetAccountAIToolUsageRequest) (domain.AccountDetail, error) {
-	if err := validateUUIDs("id", []string{req.ID}); err != nil {
-		return domain.AccountDetail{}, err
-	}
-	if req.Enabled == nil {
-		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "enabled is required"}
-	}
+// requireAIToolAdminCaller admits only the CSM portal backend acting for a
+// signed-in internal person to change the AI tool setting.
+func (s *accountService) requireAIToolAdminCaller(ctx context.Context) error {
 	if s.access == nil {
-		return domain.AccountDetail{}, &apierror.ForbiddenError{Msg: "the AI tool setting is only available to internal staff"}
+		return &apierror.ForbiddenError{Msg: "the AI tool setting is only available to internal staff"}
 	}
 	if err := RequireInternalCaller(ctx, s.access, "the AI tool setting is only available to internal staff"); err != nil {
-		return domain.AccountDetail{}, err
+		return err
 	}
 	id := auth.IdentityFromContext(ctx)
 	if id.UserEmail == "" {
-		return domain.AccountDetail{}, &apierror.ForbiddenError{Msg: "the AI tool setting needs a user token, not a service credential"}
+		return &apierror.ForbiddenError{Msg: "the AI tool setting needs a user token, not a service credential"}
 	}
 	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
-		return domain.AccountDetail{}, &apierror.ForbiddenError{Msg: "the AI tool setting can only be changed through the CSM Portal"}
+		return &apierror.ForbiddenError{Msg: "the AI tool setting can only be changed through the CSM Portal"}
 	}
-	row, err := s.repo.SetAIToolUsageEnabled(ctx, req.ID, *req.Enabled)
-	if err != nil {
-		return domain.AccountDetail{}, err
-	}
-	return accountRowToDetail(row), nil
+	return nil
 }
 
 // SearchAccounts implements AccountService.
@@ -172,8 +163,8 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 	if err := validateUUIDs("id", []string{req.ID}); err != nil {
 		return domain.AccountDetail{}, err
 	}
-	if req.CreTeamID == nil && req.SreTeamID == nil {
-		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId or sreTeamId must be provided"}
+	if req.CreTeamID == nil && req.SreTeamID == nil && req.AiToolUsageEnabled == nil {
+		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId, sreTeamId or aiToolUsageEnabled must be provided"}
 	}
 	ids := []string{}
 	if req.CreTeamID != nil {
@@ -186,7 +177,13 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 		return domain.AccountDetail{}, err
 	}
 
-	row, err := s.repo.UpdateAccountTeams(ctx, req.ID, req.CreTeamID, req.SreTeamID)
+	if req.AiToolUsageEnabled != nil {
+		if err := s.requireAIToolAdminCaller(ctx); err != nil {
+			return domain.AccountDetail{}, err
+		}
+	}
+
+	row, err := s.repo.UpdateAccountTeams(ctx, req.ID, req.CreTeamID, req.SreTeamID, req.AiToolUsageEnabled)
 	if err != nil {
 		return domain.AccountDetail{}, err
 	}

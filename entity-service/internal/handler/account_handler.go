@@ -74,8 +74,10 @@ func (h *AccountHandler) GetAccountHealthDetail(w http.ResponseWriter, r *http.R
 }
 
 // PatchAccountTeams handles PATCH /accounts/{id}, setting the account's CRE
-// and/or SRE team. Accepts creTeamId, sreTeamId, or both; at least one is
-// required.
+// and/or SRE team and, from the CSM portal backend only, its AI tool setting
+// (the service refuses any other caller that sends aiToolUsageEnabled). Accepts
+// creTeamId, sreTeamId and aiToolUsageEnabled in any combination; at least one
+// is required.
 func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Request) {
 	var req domain.UpdateAccountTeamsRequest
 	if !decodeRequest(w, r, &req) {
@@ -83,23 +85,6 @@ func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Reques
 	}
 	req.ID = r.PathValue("id")
 	account, err := h.svc.UpdateAccountTeams(r.Context(), req)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(account)
-}
-
-// PutAIToolUsage handles PUT /accounts/{id}/ai-tool-usage, turning the AI tools
-// on or off for the account. The service admits only the CSM portal backend.
-func (h *AccountHandler) PutAIToolUsage(w http.ResponseWriter, r *http.Request) {
-	var req domain.SetAccountAIToolUsageRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	req.ID = r.PathValue("id")
-	account, err := h.svc.SetAIToolUsage(r.Context(), req)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

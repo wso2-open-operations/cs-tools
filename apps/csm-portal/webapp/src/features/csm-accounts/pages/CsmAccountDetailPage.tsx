@@ -37,7 +37,6 @@ import { BackendApiError } from "@api/backend/client";
 import { useAccountProjects } from "@features/csm-accounts/api/useAccountProjects";
 import { useGetAccount } from "@features/csm-accounts/api/useGetAccount";
 import { usePatchAccountTeams } from "@features/csm-accounts/api/usePatchAccountTeams";
-import { usePutAccountAiToolUsage } from "@features/csm-accounts/api/usePutAccountAiToolUsage";
 import EditAccountTeamsDialog from "@features/csm-accounts/components/EditAccountTeamsDialog";
 import { useGetUsersMe } from "@features/settings/api/useGetUsersMe";
 import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
@@ -353,7 +352,9 @@ export default function CsmAccountDetailPage(): JSX.Element {
   const resolvedBackPath = fromListState?.from ?? "/customers/accounts";
   const { data, isLoading, isError } = useGetAccount(id);
   const patchAccountTeams = usePatchAccountTeams(id);
-  const putAiToolUsage = usePutAccountAiToolUsage(id);
+  // Its own instance, so a failed switch is never shown as a teams-dialog error and
+  // the other way round.
+  const patchAiToolUsage = usePatchAccountTeams(id);
   const [editTeamsOpen, setEditTeamsOpen] = useState(false);
   // Client-side affordance only — the backend enforces the actual admin gate
   // on PATCH /accounts/{id}; hiding the control here just avoids offering an
@@ -534,15 +535,15 @@ export default function CsmAccountDetailPage(): JSX.Element {
                   size="small"
                   className="csm-print-hide"
                   checked={a.aiToolUsageEnabled !== false}
-                  disabled={putAiToolUsage.isPending}
-                  onChange={(e) => putAiToolUsage.mutate(e.target.checked)}
+                  disabled={patchAiToolUsage.isPending}
+                  onChange={(e) => patchAiToolUsage.mutate({ aiToolUsageEnabled: e.target.checked })}
                   slotProps={{ input: { "aria-label": "AI tool usage" } }}
                 />
               )}
             </Box>
-            {putAiToolUsage.isError && (
+            {patchAiToolUsage.isError && (
               <Typography variant="caption" color="error" role="alert">
-                {putAiToolUsage.error instanceof BackendApiError && putAiToolUsage.error.status === 403
+                {patchAiToolUsage.error instanceof BackendApiError && patchAiToolUsage.error.status === 403
                   ? "Only an admin can change this."
                   : "Could not update the AI tool setting. Try again."}
               </Typography>

@@ -36,7 +36,6 @@ type entityAccountClient interface {
 	SearchAccounts(ctx context.Context, body []byte) ([]byte, error)
 	SearchAccountContacts(ctx context.Context, accountID string, body []byte) ([]byte, error)
 	UpdateAccountTeams(ctx context.Context, id string, body []byte) ([]byte, error)
-	SetAccountAIToolUsage(ctx context.Context, id string, enabled bool) ([]byte, error)
 }
 
 // AccountHandler handles HTTP requests for account operations, delegating to the
@@ -159,7 +158,9 @@ func (h *AccountHandler) SearchAccountContacts(w http.ResponseWriter, r *http.Re
 }
 
 // UpdateAccountTeams handles PATCH /accounts/{id}: updates an account's CRE
-// team and/or SRE team assignment. The endpoint is path-scoped, so the
+// team and/or SRE team assignment, or turns the AI tools on or off for it
+// (aiToolUsageEnabled; entity-service admits that field only from this backend
+// acting for a signed-in person). The endpoint is path-scoped, so the
 // request body is capped and forwarded to the entity service as-is (no
 // fields are injected) and the response is returned verbatim. Restricted to
 // callers holding the "admin" role — enforced by the PermAdmin permission
@@ -198,51 +199,6 @@ func (h *AccountHandler) UpdateAccountTeams(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity UpdateAccountTeams failed", "userID", user.UserID, "accountID", id, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to update account teams.")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
-}
-
-// PutAIToolUsage handles PUT /accounts/{id}/ai-tool-usage: turns the AI tools on
-// or off for an account. Restricted to callers holding the "admin" role by the
-// PermAdmin permission the route is registered with; entity-service admits only
-// this backend acting for a signed-in person. Only `enabled` is read from the
-// body, so nothing else can be forwarded.
-func (h *AccountHandler) PutAIToolUsage(w http.ResponseWriter, r *http.Request) {
-	user := middleware.UserInfoFromContext(r.Context())
-	if user == nil {
-		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-
-	id := r.PathValue("id")
-	if id == "" || !uuidRe.MatchString(id) {
-		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
-		return
-	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-	var req struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		if _, ok := err.(*http.MaxBytesError); ok {
-			writeError(w, http.StatusRequestEntityTooLarge, ErrMsgTooLarge)
-			return
-		}
-		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
-		return
-	}
-	if req.Enabled == nil {
-		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
-		return
-	}
-
-	result, err := h.entity.SetAccountAIToolUsage(r.Context(), id, *req.Enabled)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "entity SetAccountAIToolUsage failed", "userID", user.UserID, "accountID", id, "err", err)
-		mapUpstreamErrorGeneric(w, err, "Failed to update the account's AI tool setting.")
 		return
 	}
 

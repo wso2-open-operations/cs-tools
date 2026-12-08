@@ -242,10 +242,13 @@ type AccountService interface {
 	// the account with the given UUID. A ValidationError is returned for a
 	// malformed UUID; a NotFoundError if no account matches.
 	GetAccountHealthDetail(ctx context.Context, id string) (domain.AccountHealthDetail, error)
-	// UpdateAccountTeams sets the account's CRE and/or SRE team (Postgres data
-	// source only). A ValidationError is returned for a malformed UUID, if
-	// neither field is provided, or if a provided team ID does not reference
-	// an existing team; a NotFoundError if no account matches.
+	// UpdateAccountTeams sets the account's CRE and/or SRE team and, for the
+	// CSM portal backend acting for a signed-in internal person only, its AI tool
+	// setting (a 403 for any other caller that sends it; team-only requests keep
+	// their existing rule). Postgres data source only. A ValidationError is
+	// returned for a malformed UUID, if no field is provided, or if a provided
+	// team ID does not reference an existing team; a NotFoundError if no account
+	// matches.
 	//
 	// This is a temporary override, not a durable value: the ServiceNow-to-
 	// Postgres sync maps u_integration_cs_team/u_sre_team into these same
@@ -253,11 +256,6 @@ type AccountService interface {
 	// account's ServiceNow record changes for any reason. Intentional, by
 	// product decision — ServiceNow remains authoritative.
 	UpdateAccountTeams(ctx context.Context, req domain.UpdateAccountTeamsRequest) (domain.AccountDetail, error)
-	// SetAIToolUsage turns the AI tools on or off for an account. Only the CSM
-	// portal backend acting for a signed-in internal person may call it (a 403
-	// otherwise); a ValidationError for a malformed id or a missing enabled; a
-	// NotFoundError if no account matches.
-	SetAIToolUsage(ctx context.Context, req domain.SetAccountAIToolUsageRequest) (domain.AccountDetail, error)
 }
 
 // SalesforceEventService handles POST /salesforce/events. Account fetch goes

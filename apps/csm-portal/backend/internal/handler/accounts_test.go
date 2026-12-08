@@ -18,7 +18,6 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -494,75 +493,20 @@ func TestParsePaginationParams(t *testing.T) {
 	}
 }
 
-func TestPutAIToolUsage(t *testing.T) {
+func TestUpdateAccountTeams_ForwardsTheAIToolSetting(t *testing.T) {
 	const accountID = "11111111-1111-1111-1111-111111111111"
-	newReq := func(body string) *http.Request {
-		r := withUser(httptest.NewRequest(http.MethodPut, "/accounts/"+accountID+"/ai-tool-usage", strings.NewReader(body)))
-		r.SetPathValue("id", accountID)
-		return r
+	var gotID string
+	var gotBody []byte
+	h := NewAccountHandler(&mockEntityAccountClient{updateAccountTeamsFn: func(_ context.Context, id string, body []byte) ([]byte, error) {
+		gotID, gotBody = id, body
+		return []byte(`{"aiToolUsageEnabled":false}`), nil
+	}})
+	r := withUser(httptest.NewRequest(http.MethodPatch, "/accounts/"+accountID, strings.NewReader(`{"aiToolUsageEnabled":false}`)))
+	r.SetPathValue("id", accountID)
+	w := httptest.NewRecorder()
+	h.UpdateAccountTeams(w, r)
+	assertStatus(t, w, http.StatusOK)
+	if gotID != accountID || string(gotBody) != `{"aiToolUsageEnabled":false}` {
+		t.Fatalf("forwarded id=%q body=%s", gotID, gotBody)
 	}
-
-	t.Run("requires authenticated user", func(t *testing.T) {
-		h := NewAccountHandler(&mockEntityAccountClient{})
-		r := httptest.NewRequest(http.MethodPut, "/accounts/"+accountID+"/ai-tool-usage", strings.NewReader(`{"enabled":false}`))
-		r.SetPathValue("id", accountID)
-		w := httptest.NewRecorder()
-		h.PutAIToolUsage(w, r)
-		assertStatus(t, w, http.StatusUnauthorized)
-	})
-
-	t.Run("rejects non-UUID account ID", func(t *testing.T) {
-		h := NewAccountHandler(&mockEntityAccountClient{})
-		r := withUser(httptest.NewRequest(http.MethodPut, "/accounts/acc-42/ai-tool-usage", strings.NewReader(`{"enabled":false}`)))
-		r.SetPathValue("id", "acc-42")
-		w := httptest.NewRecorder()
-		h.PutAIToolUsage(w, r)
-		assertStatus(t, w, http.StatusBadRequest)
-		assertErrorMessage(t, w, ErrMsgInvalidUUID)
-	})
-
-	for name, body := range map[string]string{"invalid JSON": `nope`, "missing enabled": `{}`, "null enabled": `{"enabled":null}`, "string enabled": `{"enabled":"yes"}`} {
-		t.Run("rejects "+name, func(t *testing.T) {
-			called := false
-			h := NewAccountHandler(&mockEntityAccountClient{setAIToolUsageFn: func(context.Context, string, bool) ([]byte, error) {
-				called = true
-				return nil, nil
-			}})
-			w := httptest.NewRecorder()
-			h.PutAIToolUsage(w, newReq(body))
-			assertStatus(t, w, http.StatusBadRequest)
-			if called {
-				t.Fatal("entity-service was called for a bad body")
-			}
-		})
-	}
-
-	t.Run("forwards only enabled and returns the upstream response", func(t *testing.T) {
-		var gotID string
-		var gotEnabled bool
-		h := NewAccountHandler(&mockEntityAccountClient{setAIToolUsageFn: func(_ context.Context, id string, enabled bool) ([]byte, error) {
-			gotID, gotEnabled = id, enabled
-			return []byte(`{"aiToolUsageEnabled":false}`), nil
-		}})
-		w := httptest.NewRecorder()
-		h.PutAIToolUsage(w, newReq(`{"enabled":false,"name":"ignored"}`))
-		assertStatus(t, w, http.StatusOK)
-		if gotID != accountID || gotEnabled {
-			t.Fatalf("forwarded id=%q enabled=%v, want %q and false", gotID, gotEnabled, accountID)
-		}
-		if got := w.Body.String(); !strings.Contains(got, `"aiToolUsageEnabled":false`) {
-			t.Fatalf("body = %s", got)
-		}
-	})
-
-	t.Run("maps an upstream failure", func(t *testing.T) {
-		h := NewAccountHandler(&mockEntityAccountClient{setAIToolUsageFn: func(context.Context, string, bool) ([]byte, error) {
-			return nil, errors.New("boom")
-		}})
-		w := httptest.NewRecorder()
-		h.PutAIToolUsage(w, newReq(`{"enabled":true}`))
-		if w.Code < 400 {
-			t.Fatalf("status = %d, want an error", w.Code)
-		}
-	})
 }

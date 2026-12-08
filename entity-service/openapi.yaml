@@ -4639,11 +4639,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
-      summary: Set an account's CRE and/or SRE team.
+      summary: Set an account's CRE and/or SRE team, or its AI tool setting.
       description: |
         Postgres data source only; there is no ServiceNow equivalent. Provide `creTeamId`,
-        `sreTeamId`, or both. A field left out of the request body leaves that team assignment
-        unchanged; there is currently no way to clear an assignment back to no team once set.
+        `sreTeamId`, `aiToolUsageEnabled`, or any combination. A field left out of the request
+        body leaves that value unchanged; there is currently no way to clear an assignment back
+        to no team once set. `aiToolUsageEnabled` is accepted only from the CSM portal backend
+        (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in internal person, and any other
+        caller that sends it is a 403; whether that person is an admin is the portal backend's
+        own check. A request with only team fields keeps its existing rule.
       operationId: patchAccountTeams
       parameters:
         - name: id
@@ -4667,64 +4671,6 @@ paths:
                 $ref: '#/components/schemas/AccountDetail'
         "400":
           description: Bad request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: Account not found.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "500":
-          description: Internal server error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /accounts/{id}/ai-tool-usage:
-    put:
-      summary: Turn the AI tools on or off for an account.
-      description: |
-        Postgres data source only. Callable only by the CSM portal backend
-        (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in internal person: whether that
-        person is an admin is the portal backend's own admin check, so any other caller is a 403.
-        Sets `account.ai_tool_usage_enabled`; the Salesforce ingest never writes it.
-      operationId: putAccountAiToolUsage
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [enabled]
-              properties:
-                enabled:
-                  type: boolean
-      responses:
-        "200":
-          description: The account after the change.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AccountDetail'
-        "400":
-          description: Bad request (malformed id or `enabled` missing).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "403":
-          description: The caller is not the CSM portal backend acting for an internal person.
           content:
             application/json:
               schema:
@@ -26736,8 +26682,8 @@ components:
     UpdateAccountTeamsRequest:
       type: object
       description: |
-        At least one of `creTeamId`/`sreTeamId` must be provided. A field left out of the
-        request body leaves that team assignment unchanged; there is currently no way to
+        At least one of `creTeamId`/`sreTeamId`/`aiToolUsageEnabled` must be provided. A field
+        left out of the request body leaves that value unchanged; there is currently no way to
         clear an assignment back to no team once set.
       properties:
         creTeamId:
@@ -26748,6 +26694,9 @@ components:
           type: string
           format: uuid
           description: References an existing team. Omit to leave the account's SRE team unchanged.
+        aiToolUsageEnabled:
+          type: boolean
+          description: Turns the AI tools on or off for the account. CSM portal backend only (403 otherwise).
       anyOf:
         - required:
             - creTeamId
@@ -26759,6 +26708,11 @@ components:
           properties:
             sreTeamId:
               type: string
+        - required:
+            - aiToolUsageEnabled
+          properties:
+            aiToolUsageEnabled:
+              type: boolean
 
     UpdateCaseRequest:
       type: object
