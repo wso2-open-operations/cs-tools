@@ -19,7 +19,8 @@
 A module is every directory holding a go.mod that also has at least one
 _test.go file somewhere under it (not counting nested modules). Modules listed
 in EXCLUDE are owned by another workflow. Output: {"include":[{"name","dir","postgres"}]},
-where name is the module dir with "/" replaced by "-" (it names the per-module
+where name is the module dir with "/" replaced by "-" ("root-module" for a go.mod
+at the root, whose dir is ".") (it names the per-module
 allow-list and known-failures files) and postgres says whether to start a
 Postgres 18 container for the leg.
 
@@ -36,6 +37,7 @@ import sys
 root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 exclude = set(sys.argv[2:]) or {"entity-service"}
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT_NAME = "root-module"
 SKIP_DIRS = {".git", "node_modules", "vendor", "testdata"}
 
 mods = []
@@ -43,13 +45,14 @@ for dirpath, dirs, files in os.walk(root):
     dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
     if "go.mod" in files:
         mods.append(os.path.relpath(dirpath, root))
-mods = sorted(m for m in mods if m != ".")
+mods = sorted(mods)
 
 include = []
 for m in mods:
     if m in exclude:
         continue
-    nested = [o for o in mods if o != m and o.startswith(m + "/")]
+    # The root module (".") has every other module nested inside it.
+    nested = [o for o in mods if o != m and (m == "." or o.startswith(m + "/"))]
     has_tests = False
     for dirpath, dirs, files in os.walk(os.path.join(root, m)):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
@@ -61,7 +64,8 @@ for m in mods:
             has_tests = True
             break
     if has_tests:
-        name = m.replace("/", "-")
+        # The root module has no directory name to derive one from.
+        name = ROOT_NAME if m == "." else m.replace("/", "-")
         # A module whose tests need Postgres has a services/<name>.sh that
         # prepares the database; its presence turns the container on.
         pg = os.path.exists(os.path.join(HERE, "services", name + ".sh"))

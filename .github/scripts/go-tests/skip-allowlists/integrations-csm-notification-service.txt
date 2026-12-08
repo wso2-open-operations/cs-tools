@@ -5,5 +5,10 @@
 # ../check-skips.py. Every entry needs a reason above it.
 
 # Needs a Redis server on localhost. The workflow provides none, so the Redis
-# store tests cannot run here: not covered by this suite.
-msg: redis: connection pool: failed to dial
+# store tests cannot run here: not covered by this suite. These match the
+# tests' own skip text (internal/paging and internal/slaengine print the first,
+# internal/mailpaging the second), not the Redis client's connection log line,
+# which any test could emit. A REDIS_URL that does not parse is a
+# misconfiguration, so it is deliberately not listed.
+msg: no Redis at \S+; skipping \(docker run --rm -p 6379:6379 redis\)
+msg: no Redis; skipping$
