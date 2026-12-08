@@ -44,11 +44,14 @@ export function isExternalUserRoles(roles: readonly string[] | undefined): boole
 }
 
 /**
- * Staff close from the CSM portal unless they are also a customer or partner
- * contact. Mirrors the webapp.
+ * Staff close from the CSM portal unless they are a contact of the case's
+ * project (or also hold a customer or partner role). Mirrors the webapp.
  */
-export function canCloseFromCustomerPortal(roles: readonly string[] | undefined): boolean {
-  return !isInternalUserRoles(roles) || isExternalUserRoles(roles);
+export function canCloseFromCustomerPortal(
+  roles: readonly string[] | undefined,
+  isContactOfProject: boolean,
+): boolean {
+  return !isInternalUserRoles(roles) || isExternalUserRoles(roles) || isContactOfProject;
 }
 
 /**

@@ -31,6 +31,7 @@ import { useLayout } from "@context/layout";
 import { cases } from "@src/services/cases";
 import { CASE_STATE_IDS } from "@src/config/constants";
 import { useMe } from "@context/me";
+import { useProject } from "@context/project";
 import { canCloseFromCustomerPortal, getSendBackToWso2Action } from "@src/utils/caseActions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
@@ -91,7 +92,9 @@ export default function CaseDetailPage() {
     onError: () => notify.error("Failed to update case. Please try again."),
   });
 
-  const { isInternalUser, isReadOnly, roles } = useMe();
+  const { isInternalUser, isReadOnly, roles, contactProjectIds } = useMe();
+  const { projectId } = useProject();
+  const isContactOfProject = projectId !== null && contactProjectIds.includes(projectId);
 
   // Read-only staff cannot submit feedback, so they are not asked for it.
   const openFeedbackDialog = () => {
@@ -119,7 +122,7 @@ export default function CaseDetailPage() {
   const menuOptions = data
     ? getCaseMenuOptions(data.statusId, {
         isInternalUser,
-        canClose: canCloseFromCustomerPortal(roles),
+        canClose: canCloseFromCustomerPortal(roles, isContactOfProject),
         stateKeys: {
           closed: closedStateKey,
           waitingOnWso2: waitingOnWso2StateKey,
