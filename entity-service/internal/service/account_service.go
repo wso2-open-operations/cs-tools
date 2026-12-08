@@ -63,6 +63,22 @@ func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 	return scope.Unrestricted && scope.HasInternalAccess && !scope.ViaCustomerPortal
 }
 
+// callerMayReadAccountSettings is true for internal callers on an internal
+// portal: staff and internal service clients. A customer and WSO2 staff looking
+// at a customer's view through the customer portal's backend never get the
+// account's internal settings (the AI use switch); an identity that cannot be
+// resolved is not trusted.
+func (s *accountService) callerMayReadAccountSettings(ctx context.Context) bool {
+	if s.access == nil {
+		return false
+	}
+	scope, err := s.access.ResolveScope(ctx)
+	if err != nil {
+		return false
+	}
+	return scope.Unrestricted && !scope.ViaCustomerPortal
+}
+
 // WithAIToolUsageAdmin lets the CSM portal backend, acting for a signed-in
 // internal person, send isAiUseEnabled on PATCH /accounts/{id}. Whether the person is an
 // admin is that backend's own PermAdmin check on its route, not a second role
@@ -131,6 +147,9 @@ func (s *accountService) GetAccountByID(ctx context.Context, id string) (domain.
 		return domain.AccountDetail{}, err
 	}
 	detail := accountRowToDetail(row)
+	if !s.callerMayReadAccountSettings(ctx) {
+		detail.AiUseEnabled = nil
+	}
 	if s.callerMaySeeCommercialData(ctx) {
 		if row.ArrToday != nil {
 			v := strconv.FormatFloat(*row.ArrToday, 'f', -1, 64)
@@ -187,7 +206,11 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 	if err != nil {
 		return domain.AccountDetail{}, err
 	}
-	return accountRowToDetail(row), nil
+	detail := accountRowToDetail(row)
+	if !s.callerMayReadAccountSettings(ctx) {
+		detail.AiUseEnabled = nil
+	}
+	return detail, nil
 }
 
 // accountTeamRef builds an EntityRef from a joined "group" id/name pair,

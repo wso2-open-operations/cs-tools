@@ -123,3 +123,45 @@ func TestUpdateAccount_AIToolUsageRequestValidation(t *testing.T) {
 		}
 	}
 }
+
+type aiUseReadRepo struct {
+	repository.AccountRepository
+	row repository.AccountRow
+}
+
+func (r aiUseReadRepo) GetAccountByID(context.Context, string) (repository.AccountRow, error) {
+	return r.row, nil
+}
+
+// The account's AI use switch is returned to internal callers on an internal
+// portal only, never to a customer or to staff reading through the customer
+// portal's backend.
+func TestGetAccountByID_AIUseSettingIsInternalOnly(t *testing.T) {
+	off := false
+	repo := aiUseReadRepo{row: repository.AccountRow{ID: healthDetailAccountID, Name: "Acme", AiUseEnabled: &off}}
+	cases := []struct {
+		name   string
+		access AccessService
+		want   bool
+	}{
+		{"internal staff", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}, true},
+		{"internal service client", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true}}, true},
+		{"staff through the customer portal", stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true, ViaCustomerPortal: true}}, false},
+		{"customer", stubAccessServiceWithScope{scope: AccessScope{}}, false},
+		{"no access service", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NewAccountService(repo, tc.access).GetAccountByID(context.Background(), healthDetailAccountID)
+			if err != nil {
+				t.Fatalf("GetAccountByID: %v", err)
+			}
+			if tc.want && (got.AiUseEnabled == nil || *got.AiUseEnabled) {
+				t.Fatalf("IsAiUseEnabled = %v, want false", got.AiUseEnabled)
+			}
+			if !tc.want && got.AiUseEnabled != nil {
+				t.Fatalf("IsAiUseEnabled = %v, want none", *got.AiUseEnabled)
+			}
+		})
+	}
+}
