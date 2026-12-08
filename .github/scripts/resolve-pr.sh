@@ -42,9 +42,17 @@ fail() {
   exit 1
 }
 
-# Escape characters that change Markdown/HTML meaning in untrusted text.
+# Make untrusted text safe to place inside ONE Markdown table cell.
+#  - CR, LF and every other control character become a space, so the text can
+#    never end the table row or start a new block.
+#  - Every character with Markdown or HTML meaning gets a backslash escape
+#    (GFM accepts a backslash before any ASCII punctuation). Backslash itself
+#    is escaped, so an escape cannot be neutralised by the input.
+# In a sed bracket expression backslash is literal, and ']' only counts as a
+# member when it is first, hence the odd-looking class: ] [ \ ` * _ { } < > |
+# # ! & ~ $. The text is only ever passed on stdin/argument of printf '%s'.
 md_escape() {
-  printf '%s' "$1" | tr '\r\n' '  ' | sed -e 's/[\\`*_{}<>|#!\[\]]/\\&/g'
+  printf '%s' "$1" | tr '[:cntrl:]' ' ' | sed -e 's/[][\\`*_{}<>|#!&~$]/\\&/g'
 }
 
 # ---- 1. parse the PR reference -------------------------------------------
@@ -121,7 +129,8 @@ draft="$(jq -r '.draft' <<<"$pr_json")"
 base_ref="$(jq -r '.base.ref' <<<"$pr_json" | tr -cd 'A-Za-z0-9._/-')"
 head_sha="$(jq -r '.head.sha' <<<"$pr_json")"
 merge_sha="$(jq -r '.merge_commit_sha // ""' <<<"$pr_json")"
-title="$(jq -r '.title' <<<"$pr_json")"
+# Cap the title at 200 code points (jq slices by character, not byte).
+title="$(jq -r '(.title // "") | .[0:200]' <<<"$pr_json")"
 author_assoc="$(jq -r '.user.login' <<<"$pr_json" | tr -cd 'A-Za-z0-9-')"
 [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || fail "The API returned an unexpected head sha."
 
