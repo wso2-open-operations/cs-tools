@@ -59,13 +59,11 @@ func (c *Client) SearchProjectContacts(ctx context.Context, projectID string, bo
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/contacts/search", url.PathEscape(projectID)), body)
 }
 
-// UpdateProject calls PATCH /projects/{id} on the entity service. This targets a
-// ServiceNow-data-source-only operation (used by the Account Closure Process
-// automation to write closure-state fields on a project) that requires a
-// forwarded end-user identity token. This service is strictly M2M with no
-// mechanism to carry one, so entity-service is expected to reject this call
-// with 401 — kept for API-shape completeness and so ACP's caller-side wiring
-// has somewhere real to point at, not because it currently succeeds. This
+// UpdateProject calls PATCH /projects/{id} on the entity service (used by the
+// Account Closure Process automation to write closure-state fields on a
+// project). With no forwarded end-user identity token, entity-service resolves
+// the caller to its own client id only when that client is trusted with
+// unrestricted access (M2M_CLIENT_IDS); otherwise it returns 401. This
 // method returns c.do()'s raw result unchanged; status mapping happens in the
 // handler via mapUpstreamError, which may produce a different status (e.g. a
 // generic 500) for a transport-level failure that never reaches entity-service
@@ -76,21 +74,12 @@ func (c *Client) UpdateProject(ctx context.Context, id string, body []byte) ([]b
 
 // PatchCase calls PATCH /cases/{id} on the entity service to update a case.
 // Unlike UpdateProject, this entity-service operation does NOT unconditionally
-// require a forwarded end-user identity token — whether it does depends on
-// entity-service's own DATA_SOURCE:
-//   - On a Postgres data source, a state/severity/workState update (optionally
-//     combined with resolutionCode/cause/closeNotes when state is closed or
-//     solution_proposed) succeeds for a pure M2M caller — no token check on
-//     this path. Every other field this request shape can carry (watchList,
-//     assigneeEmail, type and its companions, parentId, relatedCaseId,
-//     autocloseHoldUntil, subject, description, deploymentId,
-//     deployedProductId, the fix-ETA group, acknowledge, workaroundProvided)
-//     is ServiceNow-only and is rejected with 400 on this data source, not
-//     proxied through to any token check.
-//   - On a ServiceNow data source, every field this operation accepts —
-//     including a bare state/severity/workState update — requires a forwarded
-//     end-user identity token, so every call here is expected to 401 the same
-//     way UpdateProject always does, with no field combination that succeeds.
+// require a forwarded end-user identity token: a pure M2M caller is resolved to
+// its own client id for the plain-field bundle (subject, description,
+// deploymentId, deployedProductId, the fix-ETA group, relatedCaseId,
+// workaroundProvided) and for markFixIssued with an actorEmail (trusted M2M
+// clients only). The watch-list, assignee and acknowledge actions need a real
+// end-user token (401 without one).
 //
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *Client) PatchCase(ctx context.Context, id string, body []byte) ([]byte, error) {
@@ -112,56 +101,53 @@ func (c *Client) SearchCases(ctx context.Context, body []byte) ([]byte, error) {
 // AddCaseTag calls POST /cases/{id}/tags on the entity service. Postgres-backed;
 // unlike PatchCase's general field set, tagging supports an M2M caller
 // supplying an actorEmail in the request body when no end-user identity token
-// is forwarded, provided that email is on entity-service's configured
-// M2M_TRUSTED_ACTOR_EMAILS allowlist (otherwise entity-service returns 403).
-// This client method forwards the body verbatim; the caller is responsible
-// for populating actorEmail. Response is returned as raw JSON; typed response
-// structs are deferred.
+// is forwarded, provided the calling client id is in entity-service's
+// M2M_CLIENT_IDS (otherwise entity-service returns 403). This client method
+// forwards the body verbatim; the caller is responsible for populating
+// actorEmail. Response is returned as raw JSON; typed response structs are
+// deferred.
 func (c *Client) AddCaseTag(ctx context.Context, caseID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/tags", url.PathEscape(caseID)), body)
 }
 
 // CreateCaseComment calls POST /cases/{id}/comments on the entity service.
-// Mirrors AddCaseTag: on DATA_SOURCE=postgres, entity-service supports an
-// M2M caller supplying an actorEmail in the request body when no end-user
-// identity token is forwarded, provided that email is on entity-service's
-// configured M2M_TRUSTED_ACTOR_EMAILS allowlist (otherwise entity-service
-// returns 403). On DATA_SOURCE=servicenow, entity-service's ServiceNow path
-// still requires a forwarded end-user identity token unconditionally and
-// ignores actorEmail, so this service (strictly M2M, no mechanism to carry
-// one) still gets a mapped 401 there. This client method forwards the body
-// verbatim; the caller is responsible for populating actorEmail. Response is
-// returned as raw JSON; typed response structs are deferred.
+// Mirrors AddCaseTag: entity-service supports an M2M caller supplying an
+// actorEmail in the request body when no end-user identity token is
+// forwarded, provided the calling client id is in entity-service's
+// M2M_CLIENT_IDS (otherwise entity-service returns 403). Without an actorEmail
+// or a forwarded token entity-service returns 401. This client method forwards
+// the body verbatim; the caller is responsible for populating actorEmail.
+// Response is returned as raw JSON; typed response structs are deferred.
 func (c *Client) CreateCaseComment(ctx context.Context, caseID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/comments", url.PathEscape(caseID)), body)
 }
 
 // SearchOpportunities calls POST /opportunities/search on the entity service.
-// M2M-safe on both data sources (Postgres reads sf_opportunity). Raw JSON passthrough.
+// M2M-safe (reads sf_opportunity). Raw JSON passthrough.
 func (c *Client) SearchOpportunities(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/opportunities/search", body)
 }
 
 // GetOpportunity calls GET /opportunities/{id} on the entity service.
-// M2M-safe on both data sources (Postgres reads sf_opportunity). Raw JSON passthrough.
+// M2M-safe (reads sf_opportunity). Raw JSON passthrough.
 func (c *Client) GetOpportunity(ctx context.Context, id string) ([]byte, error) {
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/opportunities/%s", url.PathEscape(id)), nil)
 }
 
 // SearchInvoices calls POST /invoices/search on the entity service.
-// M2M-safe on both data sources (Postgres reads sf_invoice). Raw JSON passthrough.
+// M2M-safe (reads sf_invoice). Raw JSON passthrough.
 func (c *Client) SearchInvoices(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/invoices/search", body)
 }
 
 // GetInvoice calls GET /invoices/{id} on the entity service.
-// M2M-safe on both data sources (Postgres reads sf_invoice). Raw JSON passthrough.
+// M2M-safe (reads sf_invoice). Raw JSON passthrough.
 func (c *Client) GetInvoice(ctx context.Context, id string) ([]byte, error) {
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/invoices/%s", url.PathEscape(id)), nil)
 }
 
 // SearchProjectOpportunityLinks calls POST /project-opportunity-links/search on the
-// entity service. M2M-safe on both data sources (Postgres reads sf_opportunity_link).
+// entity service. M2M-safe (reads sf_opportunity_link).
 // Search only, no by-id fetch. Raw JSON passthrough.
 func (c *Client) SearchProjectOpportunityLinks(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/project-opportunity-links/search", body)
@@ -170,7 +156,7 @@ func (c *Client) SearchProjectOpportunityLinks(ctx context.Context, body []byte)
 // SyncProductVulnerabilities calls POST /products/vulnerabilities/sync on the entity
 // service. This is a full-replace sync: the caller must submit the complete current set
 // of product-vulnerability records on every call, not an incremental delta — the
-// downstream ServiceNow-backed operation deletes any existing record not present in the
+// downstream operation deletes any existing record not present in the
 // submitted set. Unlike UpdateProject, this entity-service operation accepts pure M2M
 // calls with no forwarded end-user token, so this call is expected to succeed.
 // Response is returned as raw JSON; typed response structs are deferred.
@@ -178,24 +164,18 @@ func (c *Client) SyncProductVulnerabilities(ctx context.Context, body []byte) ([
 	return c.do(ctx, http.MethodPost, "/products/vulnerabilities/sync", body)
 }
 
-// CreateIncident calls POST /incidents on the entity service. This targets a
-// ServiceNow-backed operation that requires a forwarded end-user identity
-// token. This service is strictly M2M with no mechanism to carry one, so
-// entity-service is expected to reject this call with 401 — kept for
-// API-shape completeness so a real caller has somewhere stable to point at,
-// not because it currently succeeds. See UpdateProject's doc comment above
-// for the same situation. Response is returned as raw JSON; typed response
-// structs are deferred.
+// CreateIncident calls POST /incidents on the entity service. Postgres-backed:
+// entity-service attributes the create to the forwarded end-user if there is
+// one, else to the calling client's id, so a pure M2M call needs no forwarded
+// identity. Response is returned as raw JSON; typed response structs are
+// deferred.
 func (c *Client) CreateIncident(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/incidents", body)
 }
 
-// SearchIncidents calls POST /incidents/search on the entity service. This
-// targets a ServiceNow-backed operation that requires a forwarded end-user
-// identity token, same as CreateIncident above — this service cannot supply
-// one, so entity-service is expected to reject this call with 401. Kept for
-// API-shape completeness, not because it currently succeeds. Response is
-// returned as raw JSON; typed response structs are deferred.
+// SearchIncidents calls POST /incidents/search on the entity service.
+// Postgres-backed. Response is returned as raw JSON; typed response structs
+// are deferred.
 func (c *Client) SearchIncidents(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/incidents/search", body)
 }
@@ -220,36 +200,18 @@ func (c *Client) LookupAlertIncidentMappings(ctx context.Context, body []byte) (
 	return c.do(ctx, http.MethodPost, "/alert-incident-mappings/lookup", body)
 }
 
-// UpdateIncident calls PATCH /incidents/{id} on the entity service. Unlike
-// PatchCase, this operation has no Postgres-data-source path at all: on
-// DATA_SOURCE=postgres, entity-service's incidentService.UpdateIncident
-// unconditionally returns a 503 (not supported on this data source yet, no
-// field combination succeeds — several fields have no backing Postgres
-// column, and others would need comment-table side effects not implemented
-// there); on DATA_SOURCE=servicenow, it goes through the same M2M-fallback
-// mechanism as CreateIncident/SearchIncidents/SearchITServices above (a
-// separately-configured M2M ServiceNow credential is used when no end-user
-// identity token is forwarded, and only 401s if that fallback credential is
-// itself unconfigured in the target environment). So this call is
-// unconditionally ServiceNow-backed with no Postgres fallback path: whether
-// it succeeds depends entirely on the target environment's data source and,
-// on ServiceNow, its M2M credential configuration — not on which fields are
-// sent, unlike PatchCase's field-dependent behavior. Response is returned as
-// raw JSON; typed response structs are deferred.
+// UpdateIncident calls PATCH /incidents/{id} on the entity service. Postgres-
+// backed: entity-service's incidentService.UpdateIncident writes the engineer's
+// claim (state, assignee, resolution), record fields, and work notes/comments.
+// Notes from a service caller with no forwarded end-user token are attributed
+// to a system actor. Response is returned as raw JSON; typed response structs
+// are deferred.
 func (c *Client) UpdateIncident(ctx context.Context, id string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/incidents/%s", url.PathEscape(id)), body)
 }
 
-// SearchITServices calls POST /services/search on the entity service. This
-// targets a ServiceNow-backed operation with the same M2M-fallback
-// mechanism as CreateIncident/SearchIncidents above: when no end-user
-// identity token is forwarded, it uses a separately-configured M2M
-// ServiceNow credential instead of erroring, and only 401s if that fallback
-// credential is itself unconfigured in the target environment. This service
-// carries no forwarded end-user identity by design (see this file's own
-// CreateIncident doc comment), so whether this 401s depends on the target
-// environment's M2M credential configuration, not on this service's M2M-only
-// design per se. Response is returned as raw JSON; typed response structs
+// SearchITServices calls POST /services/search on the entity service.
+// Postgres-backed. Response is returned as raw JSON; typed response structs
 // are deferred.
 func (c *Client) SearchITServices(ctx context.Context, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/services/search", body)

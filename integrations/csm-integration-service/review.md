@@ -45,21 +45,20 @@ failure class turns up during review that isn't on this list, add it here in the
 
 ## M2M-only identity — the recurring source of confusing bugs here
 
-- [ ] Before documenting or assuming a new endpoint "works" or "always 401s," checked **which**
-      entity-service data source it targets and whether that path requires a forwarded end-user
-      identity — this service has structurally no mechanism to carry one (removed on purpose, see
-      the "no end-user identity is ever forwarded" section), so a ServiceNow-backed operation that
-      strictly requires a token is an unconditional 401 here, while the same operation on
-      `DATA_SOURCE=postgres` (or one with a configured M2M-credential fallback) can genuinely
-      succeed. Don't generalize from one endpoint's behavior to another without checking both the
-      data source and whether that specific ServiceNow operation has an M2M fallback.
+- [ ] Before documenting or assuming a new endpoint "works" or "always 401s," checked
+      whether that entity-service operation requires a forwarded end-user identity — this service
+      has structurally no mechanism to carry one (removed on purpose, see the "no end-user
+      identity is ever forwarded" section), so an operation that strictly requires a token is a
+      401 here, while one that accepts an internal M2M client (`M2M_CLIENT_IDS`) or an
+      `actorEmail` can succeed. Don't generalize from one endpoint's behavior to another without
+      checking that specific operation.
 - [ ] A new endpoint that proxies a entity-service operation requiring a forwarded user token is
       flagged explicitly as such in `CLAUDE.md` — "kept for API-shape completeness, every call
       401s today" is a legitimate, documented state here (see `UpdateProject`), not a bug to hide.
 - [ ] A new write endpoint that needs an attributed actor (like `AddCaseTag`/`CreateCaseComment`'s
       `UMT_INTEGRATION_ACTOR_EMAIL` injection) never takes the actor from the caller's request body
       — it's injected server-side from this service's own configured identity and entity-service
-      checks it against its own trusted-actor allowlist.
+      checks the calling client id against its own `M2M_CLIENT_IDS`.
 - [ ] A 401 from this service is never assumed to mean "the endpoint is broken" without first
       checking whether it's one of the endpoints with an M2M-credential fallback (incidents,
       IT-service search) — for those, a 401 can mean the *target environment's* ServiceNow M2M
