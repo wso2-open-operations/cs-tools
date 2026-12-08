@@ -705,7 +705,7 @@ to the entity service as-is (no field allow-list), with two checks on top:
   key to a field case-insensitively, so `ISCUSTOMERAPPROVED`, `iscustomerreviewed` and
   `{"isCustomerApproved": null, "ISCUSTOMERAPPROVED": true}` are the flag there (a body that names a
   field twice is read as the last spelling reached, `null` included). A guard that looked up one
-  exact key let them through; on `DATA_SOURCE=servicenow` the entity service forwards the flag. All
+  exact key let them through. All
   the guards below (the two customer flags, the two requirement boxes, `type`, `projectId`,
   `deploymentIds`, `deploymentProductIds`, `customerGroupId`, `environmentIds`, `category`,
   `comment`, `workNote`) look a field up through `payloadValues`, which returns the value under
