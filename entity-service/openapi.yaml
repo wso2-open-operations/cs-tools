@@ -4642,9 +4642,9 @@ paths:
       summary: Set an account's CRE and/or SRE team, or its AI tool setting.
       description: |
         Postgres data source only; there is no ServiceNow equivalent. Provide `creTeamId`,
-        `sreTeamId`, `aiToolUsageEnabled`, or any combination. A field left out of the request
+        `sreTeamId`, `isAiToolUsageEnabled`, or any combination. A field left out of the request
         body leaves that value unchanged; there is currently no way to clear an assignment back
-        to no team once set. `aiToolUsageEnabled` is accepted only from the CSM portal backend
+        to no team once set. `isAiToolUsageEnabled` is accepted only from the CSM portal backend
         (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in internal person, and any other
         caller that sends it is a 403; whether that person is an admin is the portal backend's
         own check. A request with only team fields keeps its existing rule.
@@ -24695,7 +24695,7 @@ components:
           description: >-
             The account's life cycle (Salesforce account status), e.g. Customer, Prospect,
             Partner, Lost Customer, Lost Prospect. Always null on the ServiceNow data source.
-        aiToolUsageEnabled:
+        isAiToolUsageEnabled:
           type: boolean
           description: >-
             Whether the AI tools may be used for the account (`account.ai_tool_usage_enabled`,
@@ -26682,7 +26682,7 @@ components:
     UpdateAccountTeamsRequest:
       type: object
       description: |
-        At least one of `creTeamId`/`sreTeamId`/`aiToolUsageEnabled` must be provided. A field
+        At least one of `creTeamId`/`sreTeamId`/`isAiToolUsageEnabled` must be provided. A field
         left out of the request body leaves that value unchanged; there is currently no way to
         clear an assignment back to no team once set.
       properties:
@@ -26694,7 +26694,7 @@ components:
           type: string
           format: uuid
           description: References an existing team. Omit to leave the account's SRE team unchanged.
-        aiToolUsageEnabled:
+        isAiToolUsageEnabled:
           type: boolean
           description: Turns the AI tools on or off for the account. CSM portal backend only (403 otherwise).
       anyOf:
@@ -26709,9 +26709,9 @@ components:
             sreTeamId:
               type: string
         - required:
-            - aiToolUsageEnabled
+            - isAiToolUsageEnabled
           properties:
-            aiToolUsageEnabled:
+            isAiToolUsageEnabled:
               type: boolean
 
     UpdateCaseRequest:

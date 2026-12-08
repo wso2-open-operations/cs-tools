@@ -64,7 +64,7 @@ func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 }
 
 // WithAIToolUsageAdmin lets the CSM portal backend, acting for a signed-in
-// internal person, send aiToolUsageEnabled on PATCH /accounts/{id}. Whether the person is an
+// internal person, send isAiToolUsageEnabled on PATCH /accounts/{id}. Whether the person is an
 // admin is that backend's own PermAdmin check on its route, not a second role
 // list here (the same split as who may de-escalate a case). Any other service
 // is returned unchanged.
@@ -164,7 +164,7 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 		return domain.AccountDetail{}, err
 	}
 	if req.CreTeamID == nil && req.SreTeamID == nil && req.AiToolUsageEnabled == nil {
-		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId, sreTeamId or aiToolUsageEnabled must be provided"}
+		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId, sreTeamId or isAiToolUsageEnabled must be provided"}
 	}
 	ids := []string{}
 	if req.CreTeamID != nil {

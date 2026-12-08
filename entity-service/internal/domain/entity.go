@@ -711,7 +711,7 @@ type AccountDetail struct {
 	// (account.ai_tool_usage_enabled, default true). Internal staff only: this
 	// route is internalOnly and no customer-facing shape carries it. Absent when
 	// the data source or the database does not have it.
-	AiToolUsageEnabled *bool `json:"aiToolUsageEnabled,omitempty"`
+	AiToolUsageEnabled *bool `json:"isAiToolUsageEnabled,omitempty"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
@@ -737,7 +737,7 @@ type UpdateAccountTeamsRequest struct {
 	// AiToolUsageEnabled turns the AI tools on or off for the account. Nil leaves
 	// it unchanged. Only the CSM portal backend acting for a signed-in internal
 	// person may send it; the team fields keep their own, looser rule.
-	AiToolUsageEnabled *bool `json:"aiToolUsageEnabled"`
+	AiToolUsageEnabled *bool `json:"isAiToolUsageEnabled"`
 }
 
 const (

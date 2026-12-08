@@ -25,7 +25,7 @@ import type { Account } from "@features/csm-accounts/types/csmAccounts";
 
 /**
  * `PATCH /accounts/{id}` request body. Every field is independently
- * optional, but at least one must be provided. `aiToolUsageEnabled` turns the
+ * optional, but at least one must be provided. `isAiToolUsageEnabled` turns the
  * AI tools on or off for the account (admin only, like the team edit). Omitting a field (or sending
  * `null`) leaves that team's assignment unchanged — the backend has no way
  * to clear a team back to "no team" yet, so a caller must never send `null`
@@ -35,7 +35,7 @@ import type { Account } from "@features/csm-accounts/types/csmAccounts";
 export interface AccountTeamsPatch {
   creTeamId?: string | null;
   sreTeamId?: string | null;
-  aiToolUsageEnabled?: boolean;
+  isAiToolUsageEnabled?: boolean;
 }
 
 /**
