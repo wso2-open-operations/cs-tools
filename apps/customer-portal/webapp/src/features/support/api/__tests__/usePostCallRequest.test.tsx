@@ -20,6 +20,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactNode } from "react";
 import { usePostCallRequest } from "@features/support/api/usePostCallRequest";
 import type { CreateCallRequest } from "@features/support/types/calls";
+// The globally mocked authenticated client (see vitest.setup.ts): the hook sends
+// its request through it, so responses are staged here rather than on fetch.
+import { mockAuthFetch } from "../../../../vitest.setup";
 
 const mockLogger = {
   debug: vi.fn(),
@@ -71,12 +74,11 @@ describe("usePostCallRequest", () => {
 
   it("should create a call request successfully", async () => {
     const mockResponse = { id: "call-123" };
-    const mockFetch = vi.fn().mockResolvedValue({
+    mockAuthFetch.mockResolvedValueOnce({
       ok: true,
       status: 201,
       json: () => Promise.resolve(mockResponse),
     } as Response);
-    vi.stubGlobal("fetch", mockFetch);
 
     const { result } = renderHook(() => usePostCallRequest(projectId, caseId), {
       wrapper,
@@ -85,7 +87,7 @@ describe("usePostCallRequest", () => {
     const data = await result.current.mutateAsync(requestBody);
 
     expect(data).toEqual(mockResponse);
-    expect(mockFetch).toHaveBeenCalledWith(
+    expect(mockAuthFetch).toHaveBeenCalledWith(
       `https://api.test/cases/${caseId}/call-requests`,
       expect.objectContaining({
         method: "POST",
@@ -96,12 +98,11 @@ describe("usePostCallRequest", () => {
 
   it("should invalidate CASE_CALL_REQUESTS query on successful mutation", async () => {
     const mockResponse = { id: "call-123" };
-    const mockFetch = vi.fn().mockResolvedValue({
+    mockAuthFetch.mockResolvedValueOnce({
       ok: true,
       status: 201,
       json: () => Promise.resolve(mockResponse),
     } as Response);
-    vi.stubGlobal("fetch", mockFetch);
 
     const invalidateQueriesSpy = vi.spyOn(queryClient, "invalidateQueries");
 
@@ -117,13 +118,12 @@ describe("usePostCallRequest", () => {
   });
 
   it("should handle API errors", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
+    mockAuthFetch.mockResolvedValueOnce({
       ok: false,
       status: 400,
       statusText: "Bad Request",
       text: () => Promise.resolve("Invalid payload"),
     } as Response);
-    vi.stubGlobal("fetch", mockFetch);
 
     const { result } = renderHook(() => usePostCallRequest(projectId, caseId), {
       wrapper,
