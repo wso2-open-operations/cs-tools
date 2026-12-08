@@ -1089,3 +1089,40 @@ func TestSRESaaSRota_SpecialDaysRunDayAndNight(t *testing.T) {
 		t.Error("the day after the special rotation is not back on TZ1")
 	}
 }
+
+// On the Day/Night weekend shape a special day is that shape too: the Day
+// crew on SRE_WE_DAY and the night crew on SRE_WE_NIGHT. SRE_WE_TZ1 is retired
+// and SRE_TZ3 weekday-only there, so writing them would be skipped.
+func TestSRESaaSRota_SpecialDaysFollowTheDayNightWeekend(t *testing.T) {
+	in := saasTestInput(saasMonth(2026, time.December))
+	in.WeekendDayNight = true
+	in.Special = map[string]bool{"2026-12-21": true}
+	plan := generateSRESaaSRota(in)
+	day := map[string]map[string]bool{}
+	night := map[string]int{}
+	for _, tu := range saasTurnsBy(plan, func(t saasPlannedTurn) bool { return t.RotaDate == "2026-12-21" }) {
+		switch tu.ShiftCode {
+		case saasShiftWeekendDay:
+			if day[tu.TeamKey] == nil {
+				day[tu.TeamKey] = map[string]bool{}
+			}
+			day[tu.TeamKey][tu.Tier] = true
+		case saasShiftWeekendNight:
+			night[tu.Tier]++
+		default:
+			t.Errorf("special day holds %s, want only SRE_WE_DAY and SRE_WE_NIGHT", tu.ShiftCode)
+		}
+	}
+	for _, team := range []string{"apollo", "artemis"} {
+		for _, tier := range []string{"L1", "L2", "L3"} {
+			if !day[team][tier] {
+				t.Errorf("%s has no Day %s", team, tier)
+			}
+		}
+	}
+	for _, tier := range []string{"L1", "L2", "L3"} {
+		if night[tier] != 1 {
+			t.Errorf("Night %s: %d turns, want one for the rota", tier, night[tier])
+		}
+	}
+}

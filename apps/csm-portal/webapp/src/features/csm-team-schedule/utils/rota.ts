@@ -558,30 +558,102 @@ export function isTierlessEscalation(a: ScheduleAssignment, shifts: Map<string, 
  * What a zone is called on a weekday or at the weekend.
  *
  * At the weekend TZ1 and TZ2 are one crew, carried under TZ1, and the
- * catalogue's window for it says so in its short code ("TZ1+2"). So the name
- * is read off the zone's own escalation window for that kind of day -- the
- * one that leaves the tier open -- rather than written down here, and a
- * weekday, or a zone with no such window, is simply its code.
+ * catalogue's window for it says so in its short code ("TZ1+2"). Once SaaS
+ * SRE's weekend is Day/Night, its two weekend windows (SRE_WE_DAY in TZ1,
+ * SRE_WE_NIGHT in TZ3) are short-coded "Day" and "Night", and those name the
+ * lanes instead. So the name is read off the zone's own escalation window for
+ * that kind of day -- the one that leaves the tier open -- rather than written
+ * down here, and a weekday, or a zone with no such window, is simply its code.
  */
+/** The zone's own weekend escalation window, the one that leaves the tier open. */
+function weekendWindowOf(
+  shifts: ScheduleShift[] | Map<string, ScheduleShift>,
+  zoneCode: string,
+): ScheduleShift | undefined {
+  const list = Array.isArray(shifts) ? shifts : [...shifts.values()];
+  return list.find(
+    (s) => s.isEscalation && !s.tier && s.zoneCode === zoneCode && s.dayScope === "WEEKEND",
+  );
+}
+
+/**
+ * The hover text of a weekend zone column whose name differs from the
+ * weekday's: why TZ1+2 is one column, or the hours of a Day / Night weekend
+ * window ("Day: Weekend Day, 06:00–18:00"). None when the name is the zone's.
+ */
+export function weekendZoneTitle(
+  shifts: ScheduleShift[] | Map<string, ScheduleShift>,
+  zoneCode: string,
+): string | undefined {
+  const name = zoneLabelOn(shifts, zoneCode, true);
+  if (name === zoneLabelOn(shifts, zoneCode, false)) return undefined;
+  const own = weekendWindowOf(shifts, zoneCode);
+  if (!own || !WEEKEND_CREW_NAMES.has(name)) return `${name}: TZ1 and TZ2 are one crew at the weekend`;
+  const hhmm = (m: number) =>
+    `${String(Math.floor((m % 1440) / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  return `${name}: ${own.label}, ${hhmm(own.startMinute)}–${hhmm(own.endMinute)}`;
+}
+
+/** Short codes a weekend window's crew is named by (SaaS SRE's Day/Night weekend). */
+const WEEKEND_CREW_NAMES = new Set(["Day", "Night"]);
+
+/** One crew of SaaS SRE's weekend: what the roster calls it and its hours (HH:MM, local to the rota). */
+export interface WeekendCrew {
+  name: string;
+  from: string;
+  to: string;
+}
+
+function hhmm(minute: number): string {
+  const m = ((minute % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/**
+ * SaaS SRE's weekend crews as the catalogue serves them -- the ones a special
+ * rotation day runs: the per-team Day window (SRE_WE_TZ1, or SRE_WE_DAY) and
+ * the night crew shared across teams (SRE_TZ3, or SRE_WE_NIGHT). Named as the
+ * roster names them ("TZ1+2" / "TZ3", or "Day" / "Night"). Undefined when the
+ * catalogue has neither.
+ */
+export function saasWeekendCrews(
+  shifts: ScheduleShift[] | Map<string, ScheduleShift>,
+): { day: WeekendCrew; night: WeekendCrew } | undefined {
+  const list = (Array.isArray(shifts) ? shifts : [...shifts.values()]).filter(
+    (s) => s.family === "SRE" && s.isEscalation && !s.tier && s.zoneCode,
+  );
+  const day = list.find((s) => s.dayScope === "WEEKEND" && !s.sharedAcrossTeams);
+  const nights = list.filter((s) => s.sharedAcrossTeams && s.dayScope !== "WEEKDAY");
+  // A weekend-only night (SRE_WE_NIGHT) over one that runs every night (SRE_TZ3).
+  const night = nights.find((s) => s.dayScope === "WEEKEND") ?? nights[0];
+  if (!day || !night) return undefined;
+  const crew = (s: ScheduleShift): WeekendCrew => ({
+    name: zoneLabelOn(list, s.zoneCode as string, true),
+    from: hhmm(s.startMinute),
+    to: hhmm(s.endMinute),
+  });
+  return { day: crew(day), night: crew(night) };
+}
+
+
+
 export function zoneLabelOn(
   shifts: ScheduleShift[] | Map<string, ScheduleShift>,
   zoneCode: string,
   weekend: boolean,
   special = false,
 ): string {
-  // A special rotation day is named as a weekend is ("TZ1+2", "TZ3"), never
-  // "Day" / "Night": those are IaaS's own zones (IAAS_D, IAAS_N), shown beside
-  // SaaS's, and a second "Day" would say two different crews are one.
+  // A special rotation day is named as a weekend is: "TZ1+2" / "TZ3" on the
+  // TZ weekend, "Day" / "Night" once SaaS SRE's weekend is Day/Night.
   if (!weekend && !special) return zoneDisplayName(zoneCode);
-  const list = Array.isArray(shifts) ? shifts : [...shifts.values()];
-  const own = list.find(
-    (s) => s.isEscalation && !s.tier && s.zoneCode === zoneCode && s.dayScope === "WEEKEND",
-  );
-  // Only a short code that extends the zone's own ("TZ1" -> "TZ1+2") names
-  // the crew; anything else ("L1") is the chip, not a zone name.
-  return own?.shortCode && own.shortCode !== zoneCode && own.shortCode.startsWith(zoneCode)
-    ? own.shortCode
-    : zoneDisplayName(zoneCode);
+  const own = weekendWindowOf(shifts, zoneCode);
+  // Only a short code that extends the zone's own ("TZ1" -> "TZ1+2"), or a
+  // weekend crew's Day / Night, names the crew; anything else ("L1") is the
+  // chip, not a zone name.
+  const code = own?.shortCode;
+  const namesCrew =
+    !!code && ((code !== zoneCode && code.startsWith(zoneCode)) || WEEKEND_CREW_NAMES.has(code));
+  return namesCrew ? (code as string) : zoneDisplayName(zoneCode);
 }
 
 /**
