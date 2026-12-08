@@ -21,6 +21,7 @@ import {
   Chip,
   IconButton,
   Skeleton,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -36,6 +37,7 @@ import { BackendApiError } from "@api/backend/client";
 import { useAccountProjects } from "@features/csm-accounts/api/useAccountProjects";
 import { useGetAccount } from "@features/csm-accounts/api/useGetAccount";
 import { usePatchAccountTeams } from "@features/csm-accounts/api/usePatchAccountTeams";
+import { usePutAccountAiToolUsage } from "@features/csm-accounts/api/usePutAccountAiToolUsage";
 import EditAccountTeamsDialog from "@features/csm-accounts/components/EditAccountTeamsDialog";
 import { useGetUsersMe } from "@features/settings/api/useGetUsersMe";
 import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
@@ -351,6 +353,7 @@ export default function CsmAccountDetailPage(): JSX.Element {
   const resolvedBackPath = fromListState?.from ?? "/customers/accounts";
   const { data, isLoading, isError } = useGetAccount(id);
   const patchAccountTeams = usePatchAccountTeams(id);
+  const putAiToolUsage = usePutAccountAiToolUsage(id);
   const [editTeamsOpen, setEditTeamsOpen] = useState(false);
   // Client-side affordance only — the backend enforces the actual admin gate
   // on PATCH /accounts/{id}; hiding the control here just avoids offering an
@@ -517,6 +520,33 @@ export default function CsmAccountDetailPage(): JSX.Element {
               color={a.hasKbReferences ? "success" : "default"}
               label={a.hasKbReferences ? "Enabled" : "Disabled"}
             />
+          </MetaCell>
+          <MetaCell label="AI Tool Usage">
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <Chip
+                size="small"
+                variant="outlined"
+                color={a.aiToolUsageEnabled !== false ? "success" : "default"}
+                label={a.aiToolUsageEnabled !== false ? "Enabled" : "Disabled"}
+              />
+              {isAdmin && (
+                <Switch
+                  size="small"
+                  className="csm-print-hide"
+                  checked={a.aiToolUsageEnabled !== false}
+                  disabled={putAiToolUsage.isPending}
+                  onChange={(e) => putAiToolUsage.mutate(e.target.checked)}
+                  slotProps={{ input: { "aria-label": "AI tool usage" } }}
+                />
+              )}
+            </Box>
+            {putAiToolUsage.isError && (
+              <Typography variant="caption" color="error" role="alert">
+                {putAiToolUsage.error instanceof BackendApiError && putAiToolUsage.error.status === 403
+                  ? "Only an admin can change this."
+                  : "Could not update the AI tool setting. Try again."}
+              </Typography>
+            )}
           </MetaCell>
           <MetaCell label="Created on">
             <Typography variant="body2">{formatDate(a.createdOn)}</Typography>

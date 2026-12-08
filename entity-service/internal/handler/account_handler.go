@@ -91,6 +91,23 @@ func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(account)
 }
 
+// PutAIToolUsage handles PUT /accounts/{id}/ai-tool-usage, turning the AI tools
+// on or off for the account. The service admits only the CSM portal backend.
+func (h *AccountHandler) PutAIToolUsage(w http.ResponseWriter, r *http.Request) {
+	var req domain.SetAccountAIToolUsageRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	req.ID = r.PathValue("id")
+	account, err := h.svc.SetAIToolUsage(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(account)
+}
+
 // AccountContactHandler handles HTTP requests for account contacts.
 type AccountContactHandler struct {
 	svc service.AccountContactService

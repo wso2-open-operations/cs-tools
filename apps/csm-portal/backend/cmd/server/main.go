@@ -647,6 +647,9 @@ func main() {
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
 	// staff role should be able to set it.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
+	// Admin-only: whether the AI tools may be used for the account. Not part of
+	// the PATCH above, which forwards its body as is.
+	route("PUT /accounts/{id}/ai-tool-usage", handler.PermAdmin, accountHandler.PutAIToolUsage)
 	route("POST /accounts/search", handler.PermViewSharedEntity, accountHandler.SearchAccounts)
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -33,6 +34,9 @@ type accountService struct {
 	repo repository.AccountRepository
 	// access decides who may see the account's ARR. Nil means nobody does.
 	access AccessService
+	// csmPortalBackendClientID is the only client that may change an account's AI
+	// tool setting (see SetAIToolUsage). Empty means nobody may.
+	csmPortalBackendClientID string
 }
 
 // NewAccountService constructs an AccountService backed by the given repository.
@@ -57,6 +61,46 @@ func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 		return false
 	}
 	return scope.Unrestricted && scope.HasInternalAccess && !scope.ViaCustomerPortal
+}
+
+// WithAIToolUsageAdmin lets the CSM portal backend, acting for a signed-in
+// internal person, change an account's AI tool setting. Whether the person is an
+// admin is that backend's own PermAdmin check on its route, not a second role
+// list here (the same split as who may de-escalate a case). Any other service
+// is returned unchanged.
+func WithAIToolUsageAdmin(svc AccountService, csmPortalBackendClientID string) AccountService {
+	if s, ok := svc.(*accountService); ok {
+		s.csmPortalBackendClientID = csmPortalBackendClientID
+	}
+	return svc
+}
+
+// SetAIToolUsage implements AccountService.
+func (s *accountService) SetAIToolUsage(ctx context.Context, req domain.SetAccountAIToolUsageRequest) (domain.AccountDetail, error) {
+	if err := validateUUIDs("id", []string{req.ID}); err != nil {
+		return domain.AccountDetail{}, err
+	}
+	if req.Enabled == nil {
+		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "enabled is required"}
+	}
+	if s.access == nil {
+		return domain.AccountDetail{}, &apierror.ForbiddenError{Msg: "the AI tool setting is only available to internal staff"}
+	}
+	if err := RequireInternalCaller(ctx, s.access, "the AI tool setting is only available to internal staff"); err != nil {
+		return domain.AccountDetail{}, err
+	}
+	id := auth.IdentityFromContext(ctx)
+	if id.UserEmail == "" {
+		return domain.AccountDetail{}, &apierror.ForbiddenError{Msg: "the AI tool setting needs a user token, not a service credential"}
+	}
+	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
+		return domain.AccountDetail{}, &apierror.ForbiddenError{Msg: "the AI tool setting can only be changed through the CSM Portal"}
+	}
+	row, err := s.repo.SetAIToolUsageEnabled(ctx, req.ID, *req.Enabled)
+	if err != nil {
+		return domain.AccountDetail{}, err
+	}
+	return accountRowToDetail(row), nil
 }
 
 // SearchAccounts implements AccountService.
@@ -327,5 +371,6 @@ func accountRowToDetail(row repository.AccountRow) domain.AccountDetail {
 		IsPartner:              accountIsPartner(row.Classification),
 		HasPrimaryPartner:      &row.HasPrimaryPartner,
 		LifeCycle:              row.LifeCycle,
+		AiToolUsageEnabled:     row.AiToolUsageEnabled,
 	}
 }

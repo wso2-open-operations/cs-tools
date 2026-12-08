@@ -18,6 +18,7 @@ package entity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -289,6 +290,17 @@ func (c *CustomerEntityClient) SearchAccountContacts(ctx context.Context, accoun
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) UpdateAccountTeams(ctx context.Context, id string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/accounts/%s", url.PathEscape(id)), body)
+}
+
+// SetAccountAIToolUsage calls PUT /accounts/{id}/ai-tool-usage on the entity service
+// to turn the AI tools on or off for an account. entity-service admits only this
+// backend's client acting for a signed-in person. Response is returned as raw JSON.
+func (c *CustomerEntityClient) SetAccountAIToolUsage(ctx context.Context, id string, enabled bool) ([]byte, error) {
+	body, err := json.Marshal(map[string]bool{"enabled": enabled})
+	if err != nil {
+		return nil, err
+	}
+	return c.do(ctx, http.MethodPut, fmt.Sprintf("/accounts/%s/ai-tool-usage", url.PathEscape(id)), body)
 }
 
 // GetProject calls GET /projects/{id} on the entity service.

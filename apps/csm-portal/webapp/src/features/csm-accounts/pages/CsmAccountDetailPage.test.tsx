@@ -25,6 +25,7 @@ import type { Account } from "@features/csm-accounts/types/csmAccounts";
 const useGetAccountMock = vi.fn();
 const patchMutateMock = vi.fn();
 const patchResetMock = vi.fn();
+const putAiToolUsageMock = vi.fn();
 const editAccountTeamsDialogMock = vi.fn();
 const useGetUsersMeMock = vi.fn(() => ({ data: { roles: ["admin"] } }));
 let patchIsPending = false;
@@ -71,6 +72,14 @@ vi.mock("@features/csm-accounts/api/usePatchAccountTeams", () => ({
     isPending: patchIsPending,
     isError: patchIsError,
     error: patchError,
+  }),
+}));
+vi.mock("@features/csm-accounts/api/usePutAccountAiToolUsage", () => ({
+  usePutAccountAiToolUsage: () => ({
+    mutate: putAiToolUsageMock,
+    isPending: false,
+    isError: false,
+    error: null,
   }),
 }));
 // Exercised in isolation by its own test file; here we only assert this page
@@ -144,6 +153,7 @@ describe("CsmAccountDetailPage", () => {
   beforeEach(() => {
     patchMutateMock.mockReset();
     patchResetMock.mockReset();
+    putAiToolUsageMock.mockReset();
     editAccountTeamsDialogMock.mockReset();
     useGetUsersMeMock.mockReset();
     useGetUsersMeMock.mockReturnValue({ data: { roles: ["admin"] } });
@@ -394,5 +404,32 @@ describe("CsmAccountDetailPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit CRE / SRE team" }));
     expect(patchResetMock).toHaveBeenCalled();
+  });
+
+  describe("AI tool usage", () => {
+    it("reads as enabled when the account carries no value", () => {
+      mockAccount({ data: BASE_ACCOUNT });
+      renderPage(<CsmAccountDetailPage />);
+      expect(screen.getByText("AI Tool Usage")).toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "AI tool usage" })).toBeChecked();
+    });
+
+    it("shows disabled and lets an admin turn it back on", () => {
+      mockAccount({ data: { ...BASE_ACCOUNT, aiToolUsageEnabled: false } });
+      renderPage(<CsmAccountDetailPage />);
+      const toggle = screen.getByRole("checkbox", { name: "AI tool usage" });
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      expect(putAiToolUsageMock).toHaveBeenCalledWith(true);
+    });
+
+    it("hides the switch from a non-admin", () => {
+      useGetUsersMeMock.mockReturnValue({ data: { roles: ["agent"] } });
+      // The other two AI flags on, so the only "Disabled" chip is this setting's.
+      mockAccount({ data: { ...BASE_ACCOUNT, hasAgent: true, hasKbReferences: true, aiToolUsageEnabled: false } });
+      renderPage(<CsmAccountDetailPage />);
+      expect(screen.queryByRole("checkbox", { name: "AI tool usage" })).not.toBeInTheDocument();
+      expect(screen.getByText("Disabled")).toBeInTheDocument();
+    });
   });
 });

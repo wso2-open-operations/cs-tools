@@ -707,6 +707,18 @@ type AccountDetail struct {
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle mirrors AccountView.LifeCycle.
 	LifeCycle *string `json:"lifeCycle"`
+	// AiToolUsageEnabled is whether the AI tools may be used for the account
+	// (account.ai_tool_usage_enabled, default true). Internal staff only: this
+	// route is internalOnly and no customer-facing shape carries it. Absent when
+	// the data source or the database does not have it.
+	AiToolUsageEnabled *bool `json:"aiToolUsageEnabled,omitempty"`
+}
+
+// SetAccountAIToolUsageRequest is the body of PUT /accounts/{id}/ai-tool-usage.
+// Enabled is a pointer so an omitted field is refused instead of reading as false.
+type SetAccountAIToolUsageRequest struct {
+	ID      string `json:"-"`
+	Enabled *bool  `json:"enabled"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
