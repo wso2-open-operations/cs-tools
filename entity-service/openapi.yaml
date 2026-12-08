@@ -13352,8 +13352,10 @@ paths:
     put:
       summary: Switch a rota's special rotation on or off.
       description: >
-        While on, every day runs like a weekend: Day (SRE_WE_TZ1, 06:00-21:00)
-        and Night (SRE_TZ3) instead of TZ1, TZ2 and TZ3. The body replaces the
+        While on, every day runs like a weekend, on the weekend shape the catalogue
+        serves: Day (SRE_WE_DAY, 06:00-18:00) and Night (SRE_WE_NIGHT,
+        18:00-06:00), or before that switch TZ1+2 (SRE_WE_TZ1) and TZ3 (SRE_TZ3),
+        instead of TZ1, TZ2 and TZ3. The body replaces the
         stored span. A null or missing startsOn switches it off (an endsOn
         without one is a 400); with a startsOn, a null or missing endsOn keeps
         it on until switched off. Turns already set are not changed: regenerate

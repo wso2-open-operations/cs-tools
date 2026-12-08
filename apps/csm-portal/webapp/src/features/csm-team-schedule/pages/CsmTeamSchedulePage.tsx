@@ -2102,7 +2102,12 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         />
       ) : null}
       {canGenerateRota ? (
-        <SpecialRotationDialog open={specialOpen} onClose={() => setSpecialOpen(false)} rota={scopeRotaRow} />
+        <SpecialRotationDialog
+          open={specialOpen}
+          onClose={() => setSpecialOpen(false)}
+          rota={scopeRotaRow}
+          shifts={catalogue.data?.shifts}
+        />
       ) : null}
       {canGenerateRota ? (
         <GenerateRotaDialog

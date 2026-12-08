@@ -28,20 +28,24 @@ import {
 } from "@wso2/oxygen-ui";
 import { useEffect, useState, type JSX } from "react";
 import { useSetSpecialRotation } from "../api/useGenerateRota";
-import type { ScheduleRota } from "../types";
+import type { ScheduleRota, ScheduleShift } from "../types";
+import { saasWeekendCrews } from "../utils/rota";
 
 export interface SpecialRotationDialogProps {
   open: boolean;
   onClose: () => void;
   rota: ScheduleRota | undefined;
+  /** The catalogue's windows, to name the weekend crews a special day runs and their hours. */
+  shifts?: ScheduleShift[];
 }
 
 /** Switches the SaaS rota between TZ1/TZ2/TZ3 and Day/Night every day. */
-export default function SpecialRotationDialog({ open, onClose, rota }: SpecialRotationDialogProps): JSX.Element {
+export default function SpecialRotationDialog({ open, onClose, rota, shifts }: SpecialRotationDialogProps): JSX.Element {
   const [startsOn, setStartsOn] = useState("");
   const [endsOn, setEndsOn] = useState("");
   const save = useSetSpecialRotation();
   const on = Boolean(rota?.specialStartsOn);
+  const crews = shifts ? saasWeekendCrews(shifts) : undefined;
 
   // Seeded once per opening: a catalogue refetch while the dialog is open
   // must not replace what the lead has typed. The fields are controlled, so
@@ -64,9 +68,12 @@ export default function SpecialRotationDialog({ open, onClose, rota }: SpecialRo
       <DialogTitle id="special-rotation-title">Special rotation</DialogTitle>
       <DialogContent>
         <Typography variant="body2" sx={{ mb: 2 }}>
-          While on, every day runs like a weekend: Day (TZ1+2, 06:00–21:00) and Night (TZ3, 21:00–06:00) instead
-          of TZ1, TZ2 and TZ3. Turns already set are not changed: regenerate every month the span touches
-          afterwards.
+          While on, every day runs like a weekend:{" "}
+          {crews
+            ? `${crews.day.name} (${crews.day.from}–${crews.day.to}) and ${crews.night.name} (${crews.night.from}–${crews.night.to})`
+            : "the weekend's Day and Night crews"}{" "}
+          instead of TZ1, TZ2 and TZ3. Turns already on the roster are not changed: regenerate every month the
+          span covers afterwards.
         </Typography>
         <Alert severity={on ? "warning" : "info"} sx={{ mb: 2 }}>
           {on
