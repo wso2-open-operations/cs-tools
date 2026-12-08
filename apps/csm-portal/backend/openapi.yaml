@@ -33007,6 +33007,8 @@ components:
           type: string
         isNoveraChatEnabled:
           type: boolean
+        isAiToolUsageEnabled:
+          type: boolean
         projectNumber:
           type: string
         projectKey:
