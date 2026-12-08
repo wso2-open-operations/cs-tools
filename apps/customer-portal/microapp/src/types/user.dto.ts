@@ -22,6 +22,8 @@ export interface MeDto {
   phoneNumber: string | null;
   timeZone: string | null;
   roles: string[];
+  /** True for staff outside the write groups: they cannot submit feedback or other writes. */
+  isReadOnly?: boolean;
 }
 
 export type UsersDto = UserDto[];

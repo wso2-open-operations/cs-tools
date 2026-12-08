@@ -91,7 +91,12 @@ export default function CaseDetailPage() {
     onError: () => notify.error("Failed to update case. Please try again."),
   });
 
-  const { isInternalUser, roles } = useMe();
+  const { isInternalUser, isReadOnly, roles } = useMe();
+
+  // Read-only staff cannot submit feedback, so they are not asked for it.
+  const openFeedbackDialog = () => {
+    if (!isReadOnly) setFeedbackDialogOpen(true);
+  };
 
   const closedStateKey = CASE_STATE_IDS.CLOSED;
   const waitingOnWso2StateKey = CASE_STATE_IDS.WAITING_ON_WSO2;
@@ -123,11 +128,11 @@ export default function CaseDetailPage() {
         },
         onResolve: () => {
           if (closedStateKey === undefined) return;
-          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: () => setFeedbackDialogOpen(true) });
+          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: openFeedbackDialog });
         },
         onAcceptSolution: () => {
           if (closedStateKey === undefined) return;
-          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: () => setFeedbackDialogOpen(true) });
+          editCaseMutation.mutate({ stateKey: closedStateKey }, { onSuccess: openFeedbackDialog });
         },
         onRejectSolution: () => {
           if (waitingOnWso2StateKey === undefined) return;
