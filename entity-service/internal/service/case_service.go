@@ -1707,12 +1707,19 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 	// precedes the case.status_changed publish this may cause.
 	s.applyCustomerReplyStateTransition(ctx, req, actorEmail)
 
+	// The stored author, not the caller: a comment posted asSystem is stored as
+	// "system" and the response must not name the real poster.
+	createdBy := actorEmail
+	if c.CreatedBy != nil && c.CreatedBy.Email != "" {
+		createdBy = c.CreatedBy.Email
+	}
+
 	return domain.CreateCaseCommentResponse{
 		Message: "Comment created successfully",
 		Comment: domain.CaseCommentDetail{
 			ID:        c.ID,
 			CreatedOn: c.CreatedOn,
-			CreatedBy: actorEmail,
+			CreatedBy: createdBy,
 		},
 	}, nil
 }

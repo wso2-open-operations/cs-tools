@@ -291,8 +291,10 @@ An announcement's own `createdBy` is `domain.SystemUserReference()` (`email: "sy
 
 Comments show their real author, except an announcement update the CSM portal fans out to each case. That one
 sends `asSystem: true` on `POST /cases/{id}/comments`. It is honoured only for the CSM portal backend
-(`CSM_PORTAL_BACKEND_CLIENT_ID`) and only on an announcement; otherwise it is ignored. The stored `created_by`
-is then `system` (the poster stays in `announcement_request_updates`), and reads map it with
+(`CSM_PORTAL_BACKEND_CLIENT_ID`) and only on an announcement; otherwise it is ignored (the ServiceNow data
+source ignores it too: announcement requests have no ServiceNow equivalent). The stored `created_by`
+is then `system` (the poster stays in `announcement_request_updates`) and the create response says `system`
+too. Reads map it with
 `domain.NewAuthorReference`. Comments fanned out before this keep their real author.
 
 ## Audit log maintenance
