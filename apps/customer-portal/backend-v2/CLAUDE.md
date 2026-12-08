@@ -70,9 +70,9 @@ the `digiops-cs/entity-service` that `apps/customer-portal/backend` (the origina
 calls. The two are different services with overlapping but not identical APIs — before porting an
 endpoint, verify it actually exists on `cs-tools/entity-service` (check
 `entity-service/internal/server/routes.go` and `entity-service/openapi.yaml`), and note that many
-of its routes are **ServiceNow-only** (registered only when the service runs with
-`DATA_SOURCE=servicenow`; see `entity-service/internal/config/config.go`) — a Postgres-mode
-deployment will 404 on those. If the existing backend has an endpoint with no `cs-tools/entity-service`
+of its routes are only registered under particular settings (see
+`entity-service/internal/config/config.go`) — a deployment without them will 404. If the existing
+backend has an endpoint with no `cs-tools/entity-service`
 equivalent at all (e.g. `GET /metadata` — entity-service has no metadata endpoint), do not invent
 one; add a code comment at the call site noting the gap and flag it instead of fabricating a
 response.
@@ -757,14 +757,13 @@ When you add a new endpoint, add the equivalent trimming — read the field care
 including it; when in doubt whether a field is customer-appropriate, leave it out and note why in
 a comment on the DTO struct (see `internal/dto/case.go` for examples).
 
-**Data-source normalization is a second job of the DTO layer.** Unlike projects and cases,
-entity-service's account endpoints (`GET /accounts/{id}`, `POST /accounts/search`) return a
-genuinely different wire shape depending on whether it's deployed with `DATA_SOURCE=postgres` or
-`DATA_SOURCE=servicenow` — see `internal/entity/types.go`'s `AccountDetail`/`AccountSummary`
-comments for how the two shapes are unioned into one Go struct (their JSON keys never collide) and
-`internal/dto/account.go` for how the DTO mapper picks whichever fields the active data source
-populated (e.g. `Tier` prefers entity-service's `tier`, falling back to `classification`) to
-produce one consistent contract for the frontend regardless of which data source is live. This is
+**Shape normalization is a second job of the DTO layer.** Unlike projects and cases,
+entity-service's account endpoints (`GET /accounts/{id}`, `POST /accounts/search`) have structs
+that carry both the PostgreSQL shape and the earlier ServiceNow-era one — see
+`internal/entity/types.go`'s `AccountDetail`/`AccountSummary` comments for how the two shapes are
+unioned into one Go struct (their JSON keys never collide) and `internal/dto/account.go` for how
+the DTO mapper picks whichever fields entity-service populated (e.g. `Tier` prefers entity-service's
+`tier`, falling back to `classification`) to produce one consistent contract for the frontend. This is
 a genuine advantage of the DTO-mapping convention over raw passthrough — `apps/csm-portal/backend`
 has to model this as an OpenAPI `oneOf` in its spec and pass the ambiguity on to the frontend;
 here, it's resolved once in the mapper. Also deliberately excluded from account DTOs: `ArrToday`
