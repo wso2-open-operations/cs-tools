@@ -67,6 +67,21 @@ type UserHandler struct {
 	internalWriteGroups []string
 	// writable backs GetMe's writableProjectIds; nil leaves it unset.
 	writable writableProjectsProvider
+	// contacts backs GetMe's contactProjectIds; nil leaves it unset.
+	contacts contactProjectsProvider
+}
+
+// contactProjectsProvider lists the projects the caller is a registered
+// contact of. middleware.CachedRoleResolver implements it.
+type contactProjectsProvider interface {
+	ContactProjectIDs(ctx context.Context) ([]string, error)
+}
+
+// WithContactProjects wires the provider behind GetMe's contactProjectIds.
+// Returns h for chaining.
+func (h *UserHandler) WithContactProjects(p contactProjectsProvider) *UserHandler {
+	h.contacts = p
+	return h
 }
 
 // writableProjectsProvider is the part of middleware.CachedRoleResolver that
@@ -94,6 +109,10 @@ func NewUserHandler(entity entityUserClient, scim scimUserClient, firstAccessEna
 // response has been written, on a context detached from the request, so the
 // request's own cancellation must not kill it and it must not run forever.
 const firstAccessTimeout = 20 * time.Second
+
+// contactProjectsTimeout bounds the optional contact-project lookup in GetMe, so
+// a slow search cannot hold up the profile.
+const contactProjectsTimeout = 3 * time.Second
 
 // userUpdateRequest is the PATCH /users/me request shape. At least one field
 // must be set.
@@ -152,6 +171,18 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		for _, p := range projects {
 			resp.WritableProjectIDs = append(resp.WritableProjectIDs, p.ID)
 		}
+	}
+
+	// The frontend lets staff close cases only in projects they are a contact of.
+	if result.UserType == entity.UserTypeInternal && h.contacts != nil {
+		lookupCtx, cancel := context.WithTimeout(r.Context(), contactProjectsTimeout)
+		ids, cerr := h.contacts.ContactProjectIDs(lookupCtx)
+		cancel()
+		if cerr != nil {
+			// Best effort: without the list the close action stays disabled.
+			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
+		}
+		resp.ContactProjectIDs = ids
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup

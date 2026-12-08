@@ -239,6 +239,7 @@ export function toCase(dto: CaseDto): Case {
     parentCaseId: dto.parentCase?.id,
     conversationId: dto.conversation?.id,
     slaResponseTime: dto.slaResponseTime,
+    projectId: dto.project?.id,
   };
 }
 

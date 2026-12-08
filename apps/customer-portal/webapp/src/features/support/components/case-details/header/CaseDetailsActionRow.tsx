@@ -65,7 +65,7 @@ const REJECT_SOLUTION_LABEL = "Reject Solution";
 // are not offered here.
 const INTERNAL_CLOSE_BLOCKED_LABELS = new Set(["Closed", "Accept Solution"]);
 const INTERNAL_CLOSE_BLOCKED_TOOLTIP =
-  "Cases can't be closed from the customer portal for internal users. Use the CSM portal.";
+  "Cases can't be closed from the customer portal for internal users, unless they are a contact of the project. Use the CSM portal.";
 
 function getActionButtonSx(
   theme: Theme,
@@ -116,8 +116,14 @@ export default function CaseDetailsActionRow({
   const theme = useTheme();
   const { data: filterMetadata } = useGetProjectFilters(projectId);
   const caseStates = filterMetadata?.caseStates;
-  const { isExternalUser, isInternalUser, isReadOnly, canCreateCase, canUpdateCase } =
-    useCustomerPermissions();
+  const {
+    isExternalUser,
+    isInternalUser,
+    isReadOnly,
+    isContactOfProject,
+    canCreateCase,
+    canUpdateCase,
+  } = useCustomerPermissions();
 
   const { showSuccess } = useSuccessBanner();
   const { showError } = useErrorBanner();
@@ -143,9 +149,10 @@ export default function CaseDetailsActionRow({
   // cases.create and cases.update to the identical role set today, so
   // combining them is both correct and conservative if that ever changes.
   const canManageCase = canCreateCase && canUpdateCase;
-  // Read-only staff who are also a customer or partner contact may still close;
-  // the backend checks it is a project they are a contact of.
-  const canOnlyCloseAsContact = !canManageCase && isReadOnly && isExternalUser;
+  // Staff who are a contact of this project close like a customer. The backend
+  // checks the project again.
+  const canCloseAsCustomer = isExternalUser || isContactOfProject(projectId);
+  const canOnlyClose = !canManageCase && isReadOnly && canCloseAsCustomer;
   const showEscalateButton =
     canManageCase &&
     resolvedEscalationLevelId != null &&
@@ -230,7 +237,7 @@ export default function CaseDetailsActionRow({
   let statusActions: typeof CASE_STATUS_ACTIONS = [];
   if (canManageCase) {
     statusActions = CASE_STATUS_ACTIONS;
-  } else if (canOnlyCloseAsContact) {
+  } else if (canOnlyClose) {
     statusActions = CASE_STATUS_ACTIONS.filter((action) =>
       INTERNAL_CLOSE_BLOCKED_LABELS.has(action.label),
     );
@@ -259,10 +266,10 @@ export default function CaseDetailsActionRow({
             ? isRejectSubmitting
             : patchCase.isPending && pendingActionLabel === label;
         const isAnyActionPending = patchCase.isPending || isRejectSubmitting;
-        // Fails closed: until the signed-in user is known to be external
-        // (including while their roles are still loading), closing is blocked.
+        // Fails closed: until the signed-in user is known to be a customer or a
+        // contact of this project, closing is blocked.
         const isBlockedForInternal =
-          !isExternalUser && INTERNAL_CLOSE_BLOCKED_LABELS.has(label);
+          !canCloseAsCustomer && INTERNAL_CLOSE_BLOCKED_LABELS.has(label);
 
         const actionButton = (
           <Button

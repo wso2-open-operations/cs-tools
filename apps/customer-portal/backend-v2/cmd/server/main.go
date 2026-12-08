@@ -253,7 +253,7 @@ func main() {
 	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
 		WithInternalWriteGroups(internalWriteGroups).
 		WithInternalWriteProjectKeys(internalWriteProjectKeys, entityClient)
-	userHandler.WithWritableProjects(roleResolver)
+	userHandler.WithWritableProjects(roleResolver).WithContactProjects(roleResolver)
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(entityClient,
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {
 			return middleware.CheckPermission(w, r, roleResolver, m, a)

@@ -1076,3 +1076,32 @@ func TestRequirePermissionDeferringInternalWrite(t *testing.T) {
 		}
 	})
 }
+
+func TestContactProjectIDs(t *testing.T) {
+	newResolver := func(s ProjectSearcher) *CachedRoleResolver {
+		return NewCachedRoleResolver(&mockEntityUserClient{}, time.Minute).WithInternalWriteProjectKeys(nil, s)
+	}
+	ctx := WithUserInfo(context.Background(), &UserInfo{UserID: "usr-1"})
+
+	t.Run("lists every contact project across pages, under the membership scope", func(t *testing.T) {
+		var projects []entity.ProjectView
+		for i := 0; i < writableProjectPageSize+1; i++ {
+			projects = append(projects, entity.ProjectView{ID: fmt.Sprintf("p-%d", i)})
+		}
+		searcher := &fakeProjectSearcher{byQuery: map[string][]entity.ProjectView{"": projects}}
+		ids, err := newResolver(searcher).ContactProjectIDs(ctx)
+		if err != nil || len(ids) != len(projects) {
+			t.Fatalf("ids = %d, err = %v, want %d", len(ids), err, len(projects))
+		}
+		if !searcher.scoped {
+			t.Error("the search must run under the membership scope")
+		}
+	})
+
+	t.Run("a search failure is returned", func(t *testing.T) {
+		_, err := newResolver(&fakeProjectSearcher{err: errors.New("boom")}).ContactProjectIDs(ctx)
+		if err == nil {
+			t.Fatal("want an error")
+		}
+	})
+}

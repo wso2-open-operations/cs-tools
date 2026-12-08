@@ -91,7 +91,9 @@ export default function CaseDetailPage() {
     onError: () => notify.error("Failed to update case. Please try again."),
   });
 
-  const { isInternalUser, isReadOnly, roles } = useMe();
+  const { isInternalUser, isReadOnly, roles, contactProjectIds } = useMe();
+  const isContactOfProject = !!data?.projectId && contactProjectIds.includes(data.projectId);
+  const canClose = canCloseFromCustomerPortal(roles, isContactOfProject);
 
   // Read-only staff cannot submit feedback, so they are not asked for it.
   const openFeedbackDialog = () => {
@@ -119,7 +121,7 @@ export default function CaseDetailPage() {
   const menuOptions = data
     ? getCaseMenuOptions(data.statusId, {
         isInternalUser,
-        canClose: canCloseFromCustomerPortal(roles),
+        canClose,
         stateKeys: {
           closed: closedStateKey,
           waitingOnWso2: waitingOnWso2StateKey,
@@ -186,7 +188,7 @@ export default function CaseDetailPage() {
     return () => {
       layout.setEndSlotOverride(undefined);
     };
-  }, [data, isInternalUser, roles]);
+  }, [data, isInternalUser, canClose]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
