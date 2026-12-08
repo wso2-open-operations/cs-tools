@@ -680,7 +680,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     (catalogue.data?.teams ?? []).some(
       (t) => t.rotaCode === GENERATED_ROTA && fullTeams.includes(t.key),
     );
-  // An SRE or SME rota's "Import rota", on its roster, to a reader who may edit one of its teams; the server checks every entry again.
+  // An SRE rota's "Import rota", on its roster, to a reader who may edit one of its teams; the server checks every entry again.
   const [importOpen, setImportOpen] = useState(false);
   const canImportRota =
     view === "roster" &&

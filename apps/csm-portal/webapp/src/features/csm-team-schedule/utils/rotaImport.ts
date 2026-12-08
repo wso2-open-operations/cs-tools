@@ -169,17 +169,14 @@ export function parseRotaImportFile(text: string, rotaCode: string): ParsedRotaI
   return { file: data as RotaImportFile };
 }
 
-/** The families whose rotas can be imported (the server refuses any other): SRE's SaaS and IaaS, and each SME product's Day and Night. */
-export const ROTA_IMPORT_FAMILIES: readonly string[] = ["SRE", "SME"];
-
-/** Whether a reader may be offered "Import rota" for a rota: an SRE or SME rota with one of its teams in the teams they may edit; the server checks every entry again. */
+/** Whether a reader may be offered "Import rota" for a rota: an SRE rota with one of its teams in the teams they may edit; the server checks every entry again. */
 export function rotaImportOffered(
   rotaCode: string | undefined,
   rotas: readonly { code: string; family: string }[],
   teams: readonly { key: string; rotaCode?: string | null }[],
   editableTeams: readonly string[],
 ): boolean {
-  if (!rotaCode || !rotas.some((r) => r.code === rotaCode && ROTA_IMPORT_FAMILIES.includes(r.family))) return false;
+  if (!rotaCode || !rotas.some((r) => r.code === rotaCode && r.family === "SRE")) return false;
   const editable = new Set(editableTeams.map((k) => k.toLowerCase()));
   return teams.some((t) => t.rotaCode === rotaCode && editable.has(t.key.toLowerCase()));
 }

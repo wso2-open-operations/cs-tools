@@ -30,18 +30,8 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// rotaImportFamilies are the families whose rotas can be imported: SRE (SaaS,
-// IaaS) and SME (each product's Day and Night rotation). CRE runs no zoned rota.
-var rotaImportFamilies = []string{"SRE", "SME"}
-
-func rotaImportable(family string) bool {
-	for _, f := range rotaImportFamilies {
-		if strings.EqualFold(f, family) {
-			return true
-		}
-	}
-	return false
-}
+// rotaImportFamily is the one family a rota import is accepted for today.
+const rotaImportFamily = "SRE"
 
 // rotaImportMaxEntries bounds one file: a month of a busy rota written as ranges is a few hundred entries.
 const rotaImportMaxEntries = 1000
@@ -218,9 +208,8 @@ func planRotaImport(cat domain.ScheduleCatalogue, rotaCode string, req domain.Im
 	if rota == nil {
 		return plan, &apierror.NotFoundError{Msg: fmt.Sprintf("no rota %q", code)}
 	}
-	if !rotaImportable(rota.Family) {
-		return plan, &apierror.ValidationError{Msg: fmt.Sprintf("only %s rotas can be imported; %s is a %s rota",
-			strings.Join(rotaImportFamilies, " and "), rota.Code, rota.Family)}
+	if !strings.EqualFold(rota.Family, rotaImportFamily) {
+		return plan, &apierror.ValidationError{Msg: fmt.Sprintf("only %s rotas can be imported; %s is a %s rota", rotaImportFamily, rota.Code, rota.Family)}
 	}
 	if !strings.EqualFold(strings.TrimSpace(req.Family), rota.Family) {
 		return plan, &apierror.ValidationError{Msg: fmt.Sprintf("family must be %s for %s", rota.Family, rota.Code)}
