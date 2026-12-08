@@ -1,1 +1,9 @@
-6
+# Lint errors on main (eslint, severity error): <file> | <rule id> | <message>.
+# Line numbers are not part of the identity; rules that print a source frame are keyed by message plus the flagged line's text.
+# One line per occurrence. Regenerate from main when errors are fixed (a fixed entry is only reported, never failed).
+src/features/csm-admin/banners/CsmBannersPage.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/csm-cases/components/CsmIssuesView.tsx | react-hooks/refs | Error: Cannot access refs during render React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+src/features/csm-kb-articles/components/KBArticlePreviewContent.tsx | react/no-danger | Definition for rule 'react/no-danger' was not found.
+src/features/csm-kb-articles/pages/CsmKBArticleEditorPage.tsx | react/no-danger | Definition for rule 'react/no-danger' was not found.
+src/features/csm-kb-articles/pages/CsmKBArticleHistoryDetailPage.tsx | react/no-danger | Definition for rule 'react/no-danger' was not found.
+src/features/csm-kb-articles/pages/CsmKBArticleHistoryDetailPage.tsx | react/no-danger | Definition for rule 'react/no-danger' was not found.

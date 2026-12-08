@@ -112,8 +112,12 @@ jobs:
         run: |
           # `tsc -b` is the first half of the package `build` script. It is run
           # on its own so a type error does not hide the Vite build result.
-          pnpm exec tsc -b 2>&1 | tee "$RESULTS/tsc.log" || true
-          python3 "$BASELINES/check-baseline.py" tsc "$RESULTS/tsc.log" "$BASELINES/tsc-baseline/$APP.txt"
+          # The compiler's exit status is kept and handed to the checker: a
+          # failure that prints no `file(line,col)` diagnostic (e.g. TS5083, a
+          # missing referenced tsconfig) still fails the step.
+          pnpm exec tsc -b 2>&1 | tee "$RESULTS/tsc.log"
+          code=${PIPESTATUS[0]}
+          python3 "$BASELINES/check-baseline.py" tsc "$RESULTS/tsc.log" "$BASELINES/tsc-baseline/$APP.txt" --exit-code "$code"
 
       - name: Typecheck Playwright specs (tests/e2e, no run)
         id: tsc_e2e
@@ -131,10 +135,14 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.WEBAPP_DIR }}
         run: |
-          # Script `lint` is `eslint .`; the JSON formatter is added so the error
-          # count can be compared to the recorded baseline.
-          pnpm exec eslint . -f json -o "$RESULTS/eslint.json" || true
-          python3 "$BASELINES/check-baseline.py" lint "$RESULTS/eslint.json" "$BASELINES/lint-baseline/$APP.txt"
+          # Script `lint` is `eslint .`; the JSON formatter is added so the set
+          # of error diagnostics (file, rule, message) can be compared to the
+          # recorded baseline. Exit 1 only means "lint errors found" (the
+          # checker decides); exit 2 or more is a crash and fails the step.
+          rm -f "$RESULTS/eslint.json"
+          code=0
+          pnpm exec eslint . -f json -o "$RESULTS/eslint.json" || code=$?
+          python3 "$BASELINES/check-baseline.py" lint "$RESULTS/eslint.json" "$BASELINES/lint-baseline/$APP.txt" --exit-code "$code"
 
       - name: Unit tests (vitest run, once)
         id: tests
@@ -145,19 +153,25 @@ jobs:
           # Script `test` is bare `vitest` (watch mode locally); `run` is the
           # single-pass equivalent. Failing tests are compared by name against
           # the known-failures list, so known-red tests stay visible in the
-          # report but do not fail the leg; any new failure does.
+          # report but do not fail the leg; any new failure does. Vitest's exit
+          # status is kept: the checker accepts a non-zero status only when every
+          # failure in the report is listed and Vitest logged no unhandled
+          # errors (those are not in the JSON report, so the log is read).
+          rm -f "$RESULTS/vitest.json"
           pnpm exec vitest run --reporter=default --reporter=junit --reporter=json \
             --outputFile.junit="$RESULTS/vitest-junit.xml" \
-            --outputFile.json="$RESULTS/vitest.json" 2>&1 | tee "$RESULTS/vitest.log" || true
-          test -s "$RESULTS/vitest.json"
-          python3 "$BASELINES/check-baseline.py" tests "$RESULTS/vitest.json" "$BASELINES/known-failures/$APP.txt"
+            --outputFile.json="$RESULTS/vitest.json" 2>&1 | tee "$RESULTS/vitest.log"
+          code=${PIPESTATUS[0]}
+          python3 "$BASELINES/check-baseline.py" tests "$RESULTS/vitest.json" "$BASELINES/known-failures/$APP.txt" \
+            --exit-code "$code" --log "$RESULTS/vitest.log"
 
       - name: Skipped-test allow-list
         id: skips
         if: steps.tests.outcome != 'skipped'
         run: |
           # Runtime skip count (it.skip, describe.skip, it.todo, it.runIf(false))
-          # from the vitest report, against the recorded allow-list number.
+          # from the vitest report, matched by file and test name against the
+          # approved list. Any skip that is not on the list fails.
           # Source-level skip markers are listed for information.
           python3 "$BASELINES/count-skips.py" "$WEBAPP_DIR" 2> "$RESULTS/skips.txt" > "$RESULTS/skip-count" || true
           cat "$RESULTS/skips.txt"
