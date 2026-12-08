@@ -18611,7 +18611,7 @@ paths:
         Proxied to entity-service's POST /team-schedule/rotas/{code}/import. The file
         (schemaVersion 1: family, rotaCode, period, mode replace|merge, assignments,
         absences, people named by email) is forwarded untouched and written all or
-        nothing; dryRun=true reports what it would do without writing. Only SRE and SME rotas.
+        nothing; dryRun=true reports what it would do without writing. Only SRE rotas.
         Entity-service decides who may import (a writer of every entry's team, and for a
         replace of every team of the rota). Refusals carry entity-service's reason, which
         names the entry at fault.
