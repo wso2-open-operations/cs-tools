@@ -295,157 +295,31 @@ WorkaroundProvidedOnIntegration_SetRecallAndUnknownID
 KBArticleHistoryMigrationCreatesMissingTable
 KBArticleHistoryMigrationKeepsExistingRows
 
-# Observed: CreateChangeRequest: The selected assignment group cannot be used:
-# it is not an assignment group in the external system (first error line,
-# truncated). Cause not triaged.
-ChangeRequestCreateIntegration_PortalPersistsAssignmentGroup
-
-# Observed: FindPolicyByName(): no sla_policy found named P0 - Resolution ()
-# (first error line, truncated). Cause not triaged.
-SLAEngineIntegration_ActiveClockPoliciesRunsAgainstRealPostgres
-
-# Observed: GetCatalogItemVariables: unexpected error = check catalog item:
-# scoped query: no caller identity on context () (first error line,
-# truncated). Cause not triaged.
-CatalogRepository_GetCatalogItemVariables_ExtraFieldsAndChoices
-
-# Observed: Leave: query worklog leave: scoped query: no caller identity on
-# context () (first error line, truncated). Cause not triaged.
-WorklogIntegration_LeaveFollowsTheTagsTimesheetFlag
-
-# Observed: ListKnowledgeBases with a NULL active row: list knowledge bases:
-# ERROR: column "is_public" does not exist () (first error line, truncated).
-# Cause not triaged. Likely follows the failed knowledge-base migrations
-# listed in the migration health report.
+# Blocked by migrations: knowledge_base.is_public. The code reads and writes
+# this column (list, rename, set active, seed), but no migration in the
+# repository adds it to knowledge_base (the only is_public column is on the
+# product version table), so every statement fails with column "is_public" does
+# not exist. The tests are correct; they pass once a migration adds the column.
+# Not caused by the 12 failing empty-database migrations.
 KnowledgeBaseListNullActive
-
-# Observed: MoveSpans: query worklog move spans: scoped query: no caller
-# identity on context () (first error line, truncated). Cause not triaged.
-ScheduleIntegration_WorklogMoveSpansKeepLeaveOnTheMovesTeam
-
-# Observed: PatchChangeRequest(): assignedTeamId does not refer to an existing
-# record (first error line, truncated). Cause not triaged.
-ChangeRequestIntegration_PatchAssignedTeamID
-
-# Observed: a.txt is not listed on the converted ticket () (first error line,
-# truncated). Cause not triaged.
-CaseTypeTransferIntegration_AttachmentsAreAvailableOnTheConvertedTicket
-
-# Observed: add external communication: add outage communication: scoped: set
-# is_internal: error preprocessing batch (): E (first error line, truncated).
-# Cause not triaged.
-OutageCommunicationChannelLive
-
-# Observed: an SME value was stored (first error line, truncated). Cause not
-# triaged.
-CaseAlertIntegration_Values
-
-# Observed: asha@example.com is on ALLO_INT and must not appear; present=true
-# (first error line, truncated). Cause not triaged.
-WorklogAllocationsRemoveMembers
-
-# Observed: batch fields wrong: {Kind:batch Subject:regtest batch one
-# CreatedBy:system CreatedOn:2026-12-05T16:13:35Z Upda (first error line,
-# truncated). Cause not triaged.
-AnnouncementRegistryRowsFilterKeepsAllMembersIntegration
-
-# Observed: exec UPDATE change_request SET customer_group_id = $1 WHERE id = :
-# scoped exec: ERROR: insert or update on tab (first error line, truncated).
-# Cause not triaged.
-ChangeRequestScopeIntegration_LegacyStoredGroupIsIgnored
-
-# Observed: find unmonitored offering: no rows in result set (first error
-# line, truncated). Cause not triaged.
-OutageNotificationFieldsLive
-
-# Observed: find unmonitored offering: no rows in result set (first error
-# line, truncated). Cause not triaged.
-PGOutageServiceLive
-
-# Observed: got 0 call requests, want 2 (first error line, truncated). Cause
-# not triaged.
-CallRequestNumberIntegration
-
-# Observed: inactive deployment UUID must not be visible by default, got
-# map[UUID:true] (first error line, truncated). Cause not triaged.
-DeploymentRLSIntegration_IncludeInactive
-
-# Observed: new route differs from the Go grouping (first error line,
-# truncated). Cause not triaged.
-AnnouncementRegistryRowsParityWithGoGroupingIntegration
-
-# Observed: offset 0 limit 50 differs from the Go grouping (first error line,
-# truncated). Cause not triaged.
-AnnouncementRegistryRowsVolumeIntegration
-
-# Observed: pick unmonitored offerings: can't scan into dest[0] (): cannot
-# scan NULL into *string (first error line, truncated). Cause not triaged.
-OutageAffectedCIsLive
-
-# Observed: remove with a tier = {Removed:false Member:false Role: AlertTier:
-# RemovedTurns:0}, <nil>; want kept with T3 (first error line, truncated).
-# Cause not triaged.
-ScheduleIntegration_TeamMemberAddAndRemove
-
-# Observed: rename missing id: err = &fmt.wrapError{msg:"update knowledge base
-# name: ERROR: column \"is_public\" does not (first error line, truncated).
-# Cause not triaged. Likely follows the failed knowledge-base migrations
-# listed in the migration health report.
 KnowledgeBaseByIDMissingAndMalformed
-
-# Observed: seed (): ERROR: inconsistent types deduced for parameter $2 ()
-# (first error line, truncated). Cause not triaged.
-AccountDefaultWatcherEmailsIntegration
-
-# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
-# violates foreign key constraint "work_item_ (first error line, truncated).
-# Cause not triaged.
-BillableIntegration_EnteringLowWithExistingPatchTagStaysNonBillable
-
-# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
-# violates foreign key constraint "work_item_ (first error line, truncated).
-# Cause not triaged.
-BillableIntegration_EnteringLowWithoutPatchTagBecomesBillable
-
-# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
-# violates foreign key constraint "work_item_ (first error line, truncated).
-# Cause not triaged.
-BillableIntegration_LeaveAndReenterLowAfterPatchStaysNonBillable
-
-# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
-# violates foreign key constraint "work_item_ (first error line, truncated).
-# Cause not triaged.
-BillableIntegration_LeavingLowMakesTimeCardsNonBillable
-
-# Observed: seed (): scoped exec: ERROR: insert or update on table "work_item"
-# violates foreign key constraint "work_item_ (first error line, truncated).
-# Cause not triaged.
-BillableIntegration_PatchTagAddedWhileAlreadyLowSetsNonBillable
-
-# Observed: seed: ERROR: column "is_public" of relation "knowledge_base" does
-# not exist () (first error line, truncated). Cause not triaged. Likely
-# follows the failed knowledge-base migrations listed in the migration health
-# report.
 KnowledgeBaseListPublicOnly
 
-# Observed: seed: scoped exec: ERROR: new row for relation "work_item"
-# violates check constraint "work_item_wso2_id_requir (first error line,
-# truncated). Cause not triaged.
-ClockStateIntegration_IncidentAssignmentGroupName
+# Blocked by migrations: 0184_outage_communication_channel.sql fails on an empty
+# database (relation "outage_communication" does not exist: the table is created
+# by 000105, which the canonical order applies later), so outage_communication
+# has no channel column and creating an outage with a communication fails with
+# column "channel" does not exist. The three service tests below also had to
+# create their own service offerings (an empty database has none); that fixture
+# is in place, and with 0184 applied by hand all four pass.
+OutageCommunicationChannelLive
+OutageNotificationFieldsLive
+PGOutageServiceLive
+OutageAffectedCIsLive
 
-# Observed: table "change_request_deployment": relrowsecurity = false, want
-# true () (first error line, truncated). Cause not triaged.
+# Blocked by migrations: 100024_change_request_project_links_rls.sql fails on an
+# empty database (relation "change_request_environment" does not exist: 0192
+# dropped it), so row-level security is never enabled on
+# change_request_deployment and change_request_deployed_product, which this test
+# asserts.
 RLSSchemaIntegration_EveryProtectedTableHasForceRowLevelSecurity
-
-# Observed: table "pending_verification" has row-level security enabled but is
-# missing from rlsProtectedTables: add it so (first error line, truncated).
-# Cause not triaged.
-RLSSchemaIntegration_EveryProtectedTableHasAPolicyForEveryCommand
-
-# Observed: tie rule differs from the Go grouping (first error line,
-# truncated). Cause not triaged.
-AnnouncementRegistryRowsCaseInTwoPublishedRequestsIntegration
-
-# Observed: want exactly the orphan deployment, got 0 rows (first error line,
-# truncated). Cause not triaged.
-DeploymentRLSIntegration_ProductCountExcludesInactiveProducts

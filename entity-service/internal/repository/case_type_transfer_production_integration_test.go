@@ -260,6 +260,21 @@ func TestCaseTypeTransferIntegration_AttachmentsAreAvailableOnTheConvertedTicket
 	f.exec(t, `INSERT INTO case_attachment (id, case_id, storage_key, filename, mime_type, size_bytes, uploaded_by, status)
 		VALUES (gen_random_uuid(), $1, $2, 'still-uploading.bin', 'application/octet-stream', 1, $3, 'pending')`, ctQueryID, ctBulkMarker, f.userID)
 
+	// The attachment list reads work_item_attachment, not case_attachment (nothing
+	// writes the older table any more), so the listed files are rows of that
+	// table: the fixture's own, an uploaded one, a synced one, and a portal
+	// upload still in flight (PENDING with no legacy state), which stays out.
+	// Its rows go with the work item when the fixture cleans up.
+	for _, a := range []struct{ name, mime, status string }{
+		{"a.txt", "text/plain", "COMPLETE"},
+		{"customer-logs.zip", "application/zip", "COMPLETE"},
+		{"config.xml", "text/xml", "COMPLETE"},
+		{"still-uploading.bin", "application/octet-stream", "PENDING"},
+	} {
+		f.exec(t, `INSERT INTO work_item_attachment (id, created_on, updated_on, created_by, updated_by, name, content_type, work_item_id, size_bytes, status)
+			VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $3, $4, 1, $5::attachment_status_enum)`, ctActor, a.name, a.mime, ctQueryID, a.status)
+	}
+
 	if _, err := f.repo.TransferCaseType(f.ctx, ctEngagementPlan(ctQueryID), nil); err != nil {
 		t.Fatalf("TransferCaseType: %v", err)
 	}
@@ -275,7 +290,7 @@ func TestCaseTypeTransferIntegration_AttachmentsAreAvailableOnTheConvertedTicket
 			t.Errorf("attachment %s belongs to %s, want the converted ticket", a.Name, a.ReferenceID)
 		}
 	}
-	// the fixture's own attachment (a.txt), the portal one and the ServiceNow one; not the pending one
+	// the fixture's own attachment (a.txt), the uploaded one and the synced one; not the pending one
 	for _, want := range []string{"a.txt", "customer-logs.zip", "config.xml"} {
 		if !names[want] {
 			t.Errorf("%s is not listed on the converted ticket (listed: %v)", want, names)

@@ -113,6 +113,7 @@ func TestChangeRequestCreateIntegration_PortalPersistsAssignmentGroup(t *testing
 	scoped := changeRequestCreatePool(t)
 	repo := repository.NewChangeRequestRepository(scoped)
 	sys := repository.WithSystemIdentity(context.Background())
+	ensureExampleCorpGroup(t, scoped)
 
 	groupID := seededGroupID
 	resp, err := repo.CreateChangeRequest(sys, domain.CreateChangeRequestRequest{

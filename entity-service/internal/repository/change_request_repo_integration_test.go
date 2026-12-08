@@ -855,6 +855,7 @@ func TestChangeRequestIntegration_PatchAssignedTeamID(t *testing.T) {
 	scoped := repository.NewScoped(pool)
 	repo := repository.NewChangeRequestRepository(scoped)
 	seedChangeRequestForAssignedTeamTest(t, scoped)
+	ensureExampleCorpGroup(t, scoped)
 	sys := repository.WithSystemIdentity(context.Background())
 
 	teamID := seededGroupID
@@ -6869,6 +6870,7 @@ func (f *crFlow) wantValidationMessage(what string, err error, want string) {
 func TestChangeRequestScopeIntegration_LegacyStoredGroupIsIgnored(t *testing.T) {
 	f := newCRFlow(t)
 	f.seedScope()
+	ensureExampleCorpGroup(f.t, f.scoped)
 	id := f.mustCreateScoped(func(r *domain.CreateChangeRequestRequest) { r.ProjectID = scopeStrp(crScopeProjectB) })
 	f.execSQL(`UPDATE change_request SET customer_group_id = $1 WHERE id = $2`, seededGroupID, id)
 	if got := contactNames(f.get(id).CustomerContacts); strings.Join(got, ",") != "Carol Cook" {

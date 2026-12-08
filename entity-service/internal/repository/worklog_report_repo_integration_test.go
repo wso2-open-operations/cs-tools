@@ -34,7 +34,7 @@ import (
 // under their own team is not a move.
 func TestScheduleIntegration_WorklogMoveSpansKeepLeaveOnTheMovesTeam(t *testing.T) {
 	repo, pool := newScheduleIntegrationRepo(t)
-	ctx := context.Background()
+	ctx := WithSystemIdentity(context.Background())
 	kind := moveKind(t, pool)
 	t.Cleanup(func() {
 		mustExec(t, pool, `DELETE FROM team_schedule_absence WHERE user_id = ANY($1::uuid[])`,

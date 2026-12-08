@@ -785,7 +785,9 @@ func TestSLAEngineIntegration_ActiveClockPoliciesRunsAgainstRealPostgres(t *test
 	scoped := repository.NewScoped(pool)
 	repo := repository.NewSLAEngineRepository(scoped, "")
 
-	policy, err := repo.FindPolicyByName(ctx, "P0 - Resolution (Open Source)", "RESOLUTION")
+	// A policy every migrated database has (migration 0136 seeds it), so the
+	// test does not depend on policy rows that only a synced database holds.
+	policy, err := repo.FindPolicyByName(ctx, "P0 - Resolution (Managed Services)", "RESOLUTION")
 	if err != nil {
 		t.Fatalf("FindPolicyByName(resolution): %v", err)
 	}

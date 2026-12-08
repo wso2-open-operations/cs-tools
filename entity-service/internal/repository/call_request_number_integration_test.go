@@ -79,7 +79,10 @@ func TestCallRequestNumberIntegration(t *testing.T) {
 	create()
 	create()
 
-	rows, err := pool.Query(ctx, `SELECT number FROM customer_call WHERE work_item_id = $1 ORDER BY number`, crnCaseID)
+	// customer_call is protected by row-level security: read it back through the
+	// scoped pool with the system identity, as the creates above did. The bare
+	// pool carries no identity and sees no rows as the application role.
+	rows, err := scoped.Query(ctx, `SELECT number FROM customer_call WHERE work_item_id = $1 ORDER BY number`, crnCaseID)
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
