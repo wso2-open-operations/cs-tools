@@ -147,14 +147,17 @@ incident's first alert.
 
 One incident for a group of alerts with one root cause, raised beside the default flow, which it never changes: every
 alert still gets its own incident (or note) from the processor. Code: `service/smart_incident_worker.go`,
-`repository/smart_incident_repo.go`, `internal/smartincident` (the AI client), migrations 0323 (tables) and 100031
-(RLS, internal only). Wired in `server/alert_pipeline.go`, stopped with the pipeline.
+`repository/smart_incident_repo.go`, `internal/smartincident` (the AI client), migrations 0323 (tables), 0324 (the
+stored plan, `FAILED`, retention indexes) and 100031 (RLS, internal only). Wired in `server/alert_pipeline.go`,
+stopped with the pipeline. Assigning and closing run in two loops, so a slow analysis never holds up assignment.
 
 - **Mode** (`ALERT_SMART_INCIDENT_MODE`): `off` (default) starts nothing; `shadow` (needs `hybrid` or `v2`) closes
   windows, asks the AI and records the groups, raising nothing; `on` (needs `v2`) raises them.
 - **Windows.** Every `ALERT_SMART_INCIDENT_POLL_INTERVAL` (default 15s) the worker, under an advisory lock one replica
   holds, puts the alerts of the last two windows that have none into a window of their deployment (the panel's key:
-  trimmed, lower-case service and environment), in gateway order. A firing alert joins the open window covering its
+  trimmed, lower-case service and environment), in gateway order. After a stop (a deploy, an outage) it reads from
+  two windows before the last assignment instead, at most an hour further back: alerts received in a longer stop are
+  never windowed (their default incidents still cover them). A firing alert joins the open window covering its
   time or opens one of `ALERT_SMART_GROUP_WINDOW`; a resolving alert joins only a window that already holds its alert
   type; an alert with no service or environment is never grouped. A window that opens right after the last one of
   its deployment points to it, and its incident's note names the earlier smart incidents.
@@ -162,18 +165,30 @@ alert still gets its own incident (or note) from the processor. Code: `service/s
 - **Closing** (30s after `closes_on`, claimed with a 5 min lease, so two replicas never close one window):
   no firing type = `AUTO_RESOLVED`; one = `SINGLE_ALERT`, no AI call; two or more are sent to
   csm-ai-integration-service (`POST /ai/smart-incidents/analyse`), which groups them by root cause and ranks the
-  causes with a confidence (0-100) and evidence alert ids. A group of one type raises nothing (its default incident
-  covers it). Outcome `CREATED` or `NO_GROUP`.
+  causes with a confidence (0-100) and evidence alert ids. A group needs two or more firing types: one firing type,
+  with or without resolving ones, raises nothing (its default incident covers it). Outcome `CREATED` or `NO_GROUP`.
+- **The AI's answer is checked here too** (`smartWindowPlan`): only the window's own alert types are used, each in
+  one group; the title becomes one plain line of at most 255 characters (an empty one gets "<service> <env>: N
+  alerts"); the other text loses control characters and is capped at 4000; root causes need a description, are
+  ranked by their place with a confidence clamped to 0-100, and keep only evidence ids of the window's alerts.
+- **Decided once** (`on`): the groups are stored on the window (`plan`) before the first incident is created, so a
+  retry raises the same groups under the same tags and never asks the model again.
 - **What the AI gets: cleaned fields only**, one row per type: id, ALT number, source, metric, severity, category,
   firing or resolving, first and last received, fire count, plus the window's service and environment. Never the raw
   body, the alert identifier, the gateway's delivery id or any incident data (`client_test.go` pins the 10 keys).
-- **AI failure.** A retryable failure (5xx, 429, timeout) releases the window to be tried again a minute later per
-  attempt, 3 attempts; then, or at once for a refusal (400, 422, not configured) or more than 50 types, the window
-  falls back to one smart incident of every firing type (`analysis_status` `FALLBACK`, not marked AI generated).
+- **AI failure.** A retryable failure (5xx, 429, timeout) releases the window to be tried again (a minute, doubling
+  per attempt, at most 30), 3 attempts; then, or at once for a refusal (400, 422, not configured) or more than 50
+  types, the window falls back to one smart incident of every firing type (`analysis_status` `FALLBACK`, not marked
+  AI generated). A failure because the service is stopping is neither: the window is given back, claimable at once,
+  and the attempt is not counted.
+- **Create failure.** A create that fails is tried again on the same wait, against the same attempts; on the
+  window's last attempt the window is closed `FAILED` with its error (`last_error`), each group recorded with the
+  incident made for it, if any.
 - **The incident** (`on`): `CreateIncident` as the alert processor's caller, subject = the group's title, impact and
   urgency from its worst firing alert (never from the model), category `SECURITY` when an alert says so, else
   `SERVICE_INTERRUPTION`, the window's service (else `INCIDENT_DEFAULT_SERVICE_ID`). Correlation id
-  `[smart:<window id>:<group>]`, looked up first, so a retry never raises it twice. The creation note lists the
+  `[smart:<window id>:<group>]`, looked up first, so a retry never raises it twice (the tag is only that key: whether
+  an incident is smart is decided by its `smart_incident` row). The creation note lists the
   alerts (linked like the processor's notes) and their incidents, and says when the grouping is AI generated; it
   carries none of the model's text. The AI's title, summary, reasoning and root causes are kept in `smart_incident`
   and shown by the portal.
@@ -186,8 +201,12 @@ alert still gets its own incident (or note) from the processor. Code: `service/s
   (`to_regclass`). Not mirrored to ServiceNow under dual-write. The portal warns first, naming them.
 - **Read API:** `GET /incidents/{id}/smart-incident` (internal only) returns `smartIncident` (the analysis, ranked root
   causes, the grouped alerts with their incidents and states) or `partOf` (the smart incidents an incident's alerts
-  were grouped into). `POST /incidents/search` takes `filters.smartOnly` and returns `smart` on each row (PostgreSQL
-  data sources; the ServiceNow one refuses `smartOnly`).
+  were grouped into). `POST /incidents/search` takes `filters.smartOnly` and returns `smart` on each row, both decided
+  by a `smart_incident` row naming the incident, never by its correlation id, which any creator can set (PostgreSQL
+  data sources; the ServiceNow one refuses `smartOnly`; a database without 0323 reads every incident as not smart).
+- **Retention.** Once an hour the worker deletes the alert assignments of windows closed over 30 days ago (only
+  assigning and closing read them) and those windows themselves when they raised no incident; a window that raised an
+  incident is kept with its groups as that incident's record, so those rows grow with the smart incidents.
 - **Not yet:** a firing alert of a type already in an open smart incident, arriving after its window closed, is not
   attached to it (late attach); it opens a new window.
 

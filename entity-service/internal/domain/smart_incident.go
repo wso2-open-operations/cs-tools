@@ -38,6 +38,9 @@ const (
 	SmartOutcomeAutoResolved = "AUTO_RESOLVED"
 	// SmartOutcomeSingleAlert: one alert type is still firing; its default incident covers it, and no AI call is made.
 	SmartOutcomeSingleAlert = "SINGLE_ALERT"
+	// SmartOutcomeFailed: creating a smart incident kept failing until the window's last attempt; the groups are
+	// recorded, each with the incident made for it, if any, and the window keeps the last error.
+	SmartOutcomeFailed = "FAILED"
 )
 
 // Smart window analysis statuses.
@@ -74,6 +77,9 @@ type SmartWindow struct {
 	OpenedOn    time.Time
 	ClosesOn    time.Time
 	Attempts    int
+	// Plan is the window's grouping, stored before any incident is created (on), so a retry creates the same groups;
+	// nil until the window has been analysed.
+	Plan *SmartWindowPlan
 	// PreviousWindowID is the window of the same service and environment that closed before this one opened, within
 	// one window; empty when none (RIA's continuation link).
 	PreviousWindowID string
@@ -96,33 +102,39 @@ type NewSmartWindow struct {
 
 // SmartRootCause is one ranked root cause of a smart incident; rank 1 is the most likely.
 type SmartRootCause struct {
-	Rank            int
-	Description     string
-	ConfidenceScore int
-	// EvidenceAlertIDs are alert ids of the smart incident's own alerts.
-	EvidenceAlertIDs []string
+	Rank            int    `json:"rank"`
+	Description     string `json:"description"`
+	ConfidenceScore int    `json:"confidenceScore"`
+	// EvidenceAlertIDs are alert ids of the window's alerts.
+	EvidenceAlertIDs []string `json:"evidenceAlertIds"`
 }
 
 // SmartMember is one alert of a smart incident and the default incident it was linked to when the smart incident
 // was made.
 type SmartMember struct {
-	AlertID     string
-	Fingerprint string
-	IncidentID  string
+	AlertID     string `json:"alertId"`
+	Fingerprint string `json:"fingerprint"`
+	IncidentID  string `json:"incidentId,omitempty"`
 }
 
 // SmartIncidentRecord is one group of a window: a smart incident, or in shadow the one that would have been made.
 type SmartIncidentRecord struct {
-	GroupIndex int
-	// IncidentID is the incident made for it; empty in shadow.
-	IncidentID  string
-	Title       string
-	Summary     string
-	Reasoning   string
-	AIGenerated bool
-	Leftover    bool
-	RootCauses  []SmartRootCause
-	Members     []SmartMember
+	GroupIndex int `json:"groupIndex"`
+	// IncidentID is the incident made for it; empty in shadow, and in a stored plan.
+	IncidentID  string           `json:"incidentId,omitempty"`
+	Title       string           `json:"title"`
+	Summary     string           `json:"summary"`
+	Reasoning   string           `json:"reasoning"`
+	AIGenerated bool             `json:"aiGenerated"`
+	Leftover    bool             `json:"leftover"`
+	RootCauses  []SmartRootCause `json:"rootCauses"`
+	Members     []SmartMember    `json:"members"`
+}
+
+// SmartWindowPlan is a window's grouping as decided once: its analysis status and the groups to raise, in order.
+type SmartWindowPlan struct {
+	AnalysisStatus string                `json:"analysisStatus"`
+	Incidents      []SmartIncidentRecord `json:"incidents"`
 }
 
 // SmartWindowResult closes a window.
@@ -132,6 +144,8 @@ type SmartWindowResult struct {
 	AnalysisStatus string
 	Mode           SmartIncidentMode
 	Incidents      []SmartIncidentRecord
+	// LastError is kept on a FAILED window.
+	LastError string
 }
 
 // IncidentSmartIncident is GET /incidents/{id}/smart-incident: the smart incident the incident is, if any, and the

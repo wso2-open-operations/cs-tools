@@ -146,8 +146,27 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 		}, wantErr: "set together"},
 		{name: "smart incidents with all the AI credentials", change: func(c *Config) {
 			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAIURL = "https://ai.example"
 			c.AlertSmartIncidentAITokenURL, c.AlertSmartIncidentAIClientID, c.AlertSmartIncidentAIClientSecret = "https://sts.example/token", "client", "secret"
 		}},
+		{name: "smart incidents with credentials and a plain http AI URL", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAITokenURL, c.AlertSmartIncidentAIClientID, c.AlertSmartIncidentAIClientSecret = "https://sts.example/token", "client", "secret"
+		}, wantErr: "ALERT_SMART_INCIDENT_AI_URL must be https"},
+		{name: "smart incidents with credentials and a plain http token URL", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAIURL = "https://ai.example"
+			c.AlertSmartIncidentAITokenURL, c.AlertSmartIncidentAIClientID, c.AlertSmartIncidentAIClientSecret = "http://sts.example/token", "client", "secret"
+		}, wantErr: "ALERT_SMART_INCIDENT_AI_TOKEN_URL must be https"},
+		{name: "smart incidents with credentials and a token URL with no host", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAIURL = "https://ai.example"
+			c.AlertSmartIncidentAITokenURL, c.AlertSmartIncidentAIClientID, c.AlertSmartIncidentAIClientSecret = "https:///token", "client", "secret"
+		}, wantErr: "ALERT_SMART_INCIDENT_AI_TOKEN_URL must be an http(s) URL with a host"},
+		{name: "smart incidents with an AI URL that is only a scheme", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentAIURL = "https://"
+		}, wantErr: "ALERT_SMART_INCIDENT_AI_URL must be an http(s) URL with a host"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

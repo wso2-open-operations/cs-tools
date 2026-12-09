@@ -18,6 +18,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -34,14 +35,23 @@ type SmartIncidentRepository interface {
 	// replica holds it.
 	WithAssignLock(ctx context.Context, fn func(SmartAssignTx) error) (bool, error)
 	// ClaimDueWindow claims the oldest open window that closed before closedBefore and is not claimed, for lease,
-	// counting the attempt; false when there is none.
+	// counting the attempt; false when there is none. The window carries its stored plan, if any.
 	ClaimDueWindow(ctx context.Context, closedBefore time.Time, lease time.Duration) (domain.SmartWindow, bool, error)
+	// SaveWindowPlan stores an open window's grouping, before any of its incidents is created.
+	SaveWindowPlan(ctx context.Context, windowID string, plan domain.SmartWindowPlan) error
+	// InterruptWindow gives back a window whose work was cut short by a shutdown: claimable at once, and the attempt
+	// its claim counted is not counted.
+	InterruptWindow(ctx context.Context, windowID string) error
+	// PurgeClosedWindows deletes, at most batch of each, the alert assignments of windows closed before closedBefore
+	// and those windows that raised no incident (their groups go with them); a window that raised an incident is kept
+	// as that incident's record. It returns how many rows it deleted, and refuses a cutoff less than a day ago.
+	PurgeClosedWindows(ctx context.Context, closedBefore time.Time, batch int) (int64, error)
 	// WindowAlerts returns a window's alerts with their default incidents, in received order.
 	WindowAlerts(ctx context.Context, windowID string) ([]domain.SmartAlert, error)
 	// ReleaseWindow gives a claimed window back, to be claimed again from retryAt.
 	ReleaseWindow(ctx context.Context, windowID string, retryAt time.Time, lastError string) error
 	// CompleteWindow closes a window and records its smart incidents, in one transaction. Recording a group again
-	// replaces it.
+	// replaces it. The window keeps result.LastError (a FAILED window's), else none.
 	CompleteWindow(ctx context.Context, result domain.SmartWindowResult) error
 	// IncidentByCorrelationID returns an incident with exactly this correlation id, in any state.
 	IncidentByCorrelationID(ctx context.Context, correlationID string) (string, bool, error)
@@ -62,6 +72,8 @@ type SmartAssignTx interface {
 	CreateWindow(ctx context.Context, w domain.NewSmartWindow) (string, error)
 	// Assign puts an alert in a window.
 	Assign(ctx context.Context, alertID, windowID, fingerprint string) error
+	// LastAssignedOn returns when an alert was last put in a window; zero when none ever was.
+	LastAssignedOn(ctx context.Context) (time.Time, error)
 }
 
 const smartAlertColumns = `a.id::text, a.number, coalesce(a.source, ''), coalesce(a.service, ''), coalesce(a.environment, ''),
@@ -101,7 +113,30 @@ WHERE w.id = (
   LIMIT 1
   FOR UPDATE SKIP LOCKED)
 RETURNING w.id::text, w.group_key, w.service, w.environment, w.opened_on, w.closes_on, w.attempts,
-  coalesce(w.previous_window_id::text, '')`
+  coalesce(w.previous_window_id::text, ''), w.plan`
+
+const saveSmartWindowPlanQuery = `UPDATE smart_incident_window SET plan = $2 WHERE id = $1::uuid AND state = 'OPEN'`
+
+// interruptSmartWindowQuery takes back the attempt the claim counted.
+const interruptSmartWindowQuery = `UPDATE smart_incident_window SET claimed_until = NULL, attempts = greatest(attempts - 1, 0)
+WHERE id = $1::uuid AND state = 'OPEN'`
+
+// purgeSmartAssignmentsQuery: an assignment is read only while its window is open and while it closes.
+const purgeSmartAssignmentsQuery = `DELETE FROM smart_incident_window_alert
+WHERE alert_id IN (
+  SELECT wa.alert_id FROM smart_incident_window_alert wa
+  JOIN smart_incident_window w ON w.id = wa.window_id
+  WHERE w.state = 'DONE' AND w.closed_on < $1
+  LIMIT $2)`
+
+// purgeSmartWindowsQuery deletes closed windows that raised no incident; the cascades take their groups, root causes
+// and members, and a window pointing to one loses the link.
+const purgeSmartWindowsQuery = `DELETE FROM smart_incident_window
+WHERE id IN (
+  SELECT w.id FROM smart_incident_window w
+  WHERE w.state = 'DONE' AND w.closed_on < $1
+    AND NOT EXISTS (SELECT 1 FROM smart_incident s WHERE s.window_id = w.id AND s.incident_id IS NOT NULL)
+  LIMIT $2)`
 
 const smartWindowAlertsQuery = `SELECT ` + smartAlertColumns + `, coalesce(a.incident_id::text, ''), coalesce(wi.number, '')
 FROM smart_incident_window_alert wa
@@ -114,7 +149,8 @@ const releaseSmartWindowQuery = `UPDATE smart_incident_window SET claimed_until 
 WHERE id = $1::uuid AND state = 'OPEN'`
 
 const completeSmartWindowQuery = `UPDATE smart_incident_window
-SET state = 'DONE', outcome = $2, analysis_status = $3, closed_on = now(), claimed_until = NULL, last_error = NULL
+SET state = 'DONE', outcome = $2, analysis_status = $3, closed_on = now(), claimed_until = NULL,
+  last_error = nullif(left($4, 1000), '')
 WHERE id = $1::uuid`
 
 const upsertSmartIncidentQuery = `INSERT INTO smart_incident (window_id, group_index, incident_id, title, summary, reasoning, ai_generated, leftover, mode)
@@ -204,6 +240,17 @@ func (t smartAssignTx) CreateWindow(ctx context.Context, w domain.NewSmartWindow
 	return id, nil
 }
 
+func (t smartAssignTx) LastAssignedOn(ctx context.Context) (time.Time, error) {
+	var last *time.Time
+	if err := t.tx.QueryRow(ctx, `SELECT max(created_on) FROM smart_incident_window_alert`).Scan(&last); err != nil {
+		return time.Time{}, fmt.Errorf("last smart assignment: %w", err)
+	}
+	if last == nil {
+		return time.Time{}, nil
+	}
+	return *last, nil
+}
+
 func (t smartAssignTx) Assign(ctx context.Context, alertID, windowID, fingerprint string) error {
 	if _, err := t.tx.Exec(ctx, assignSmartAlertQuery, alertID, windowID, fingerprint); err != nil {
 		return fmt.Errorf("assign alert %s to smart window: %w", alertID, err)
@@ -213,15 +260,60 @@ func (t smartAssignTx) Assign(ctx context.Context, alertID, windowID, fingerprin
 
 func (r *smartIncidentRepository) ClaimDueWindow(ctx context.Context, closedBefore time.Time, lease time.Duration) (domain.SmartWindow, bool, error) {
 	var w domain.SmartWindow
+	var plan []byte
 	err := r.db.QueryRow(ctx, claimSmartWindowQuery, closedBefore, lease.Seconds()).Scan(&w.ID, &w.GroupKey, &w.Service,
-		&w.Environment, &w.OpenedOn, &w.ClosesOn, &w.Attempts, &w.PreviousWindowID)
+		&w.Environment, &w.OpenedOn, &w.ClosesOn, &w.Attempts, &w.PreviousWindowID, &plan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.SmartWindow{}, false, nil
 	}
 	if err != nil {
 		return domain.SmartWindow{}, false, fmt.Errorf("claim smart window: %w", err)
 	}
+	if len(plan) > 0 {
+		var p domain.SmartWindowPlan
+		if err := json.Unmarshal(plan, &p); err != nil {
+			return domain.SmartWindow{}, false, fmt.Errorf("read smart window %s plan: %w", w.ID, err)
+		}
+		w.Plan = &p
+	}
 	return w, true, nil
+}
+
+func (r *smartIncidentRepository) SaveWindowPlan(ctx context.Context, windowID string, plan domain.SmartWindowPlan) error {
+	body, err := json.Marshal(plan)
+	if err != nil {
+		return fmt.Errorf("encode smart window plan: %w", err)
+	}
+	if _, err := r.db.Exec(ctx, saveSmartWindowPlanQuery, windowID, body); err != nil {
+		return fmt.Errorf("save smart window plan: %w", err)
+	}
+	return nil
+}
+
+func (r *smartIncidentRepository) InterruptWindow(ctx context.Context, windowID string) error {
+	if _, err := r.db.Exec(ctx, interruptSmartWindowQuery, windowID); err != nil {
+		return fmt.Errorf("interrupt smart window: %w", err)
+	}
+	return nil
+}
+
+// minSmartWindowRetention is the least age PurgeClosedWindows deletes at: a cutoff closer to now (a bad clock, a
+// retention of 0) would delete windows still being written.
+const minSmartWindowRetention = 24 * time.Hour
+
+func (r *smartIncidentRepository) PurgeClosedWindows(ctx context.Context, closedBefore time.Time, batch int) (int64, error) {
+	if time.Since(closedBefore) < minSmartWindowRetention {
+		return 0, fmt.Errorf("purge closed smart windows: refusing a cutoff less than %s ago", minSmartWindowRetention)
+	}
+	var deleted int64
+	for _, q := range []string{purgeSmartAssignmentsQuery, purgeSmartWindowsQuery} {
+		tag, err := r.db.Exec(ctx, q, closedBefore, max(batch, 1))
+		if err != nil {
+			return deleted, fmt.Errorf("purge closed smart windows: %w", err)
+		}
+		deleted += tag.RowsAffected()
+	}
+	return deleted, nil
 }
 
 func (r *smartIncidentRepository) WindowAlerts(ctx context.Context, windowID string) ([]domain.SmartAlert, error) {
@@ -251,7 +343,7 @@ func (r *smartIncidentRepository) ReleaseWindow(ctx context.Context, windowID st
 
 func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain.SmartWindowResult) error {
 	return r.db.InTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, completeSmartWindowQuery, res.WindowID, res.Outcome, res.AnalysisStatus); err != nil {
+		if _, err := tx.Exec(ctx, completeSmartWindowQuery, res.WindowID, res.Outcome, res.AnalysisStatus, res.LastError); err != nil {
 			return fmt.Errorf("complete smart window: %w", err)
 		}
 		for _, rec := range res.Incidents {

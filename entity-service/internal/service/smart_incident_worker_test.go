@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,20 +57,51 @@ type fakeSmartRepo struct {
 	previous   []string
 	lockHeld   bool
 	finalError string
+
+	plans        map[string]domain.SmartWindowPlan // stored plans, by window id
+	interrupted  []string
+	lastAssigned time.Time    // LastAssignedOn's answer
+	since        time.Time    // the bound UnassignedAlerts was last asked for
+	assignPasses atomic.Int32 // WithAssignLock calls (the run loop's test reads it while the loops run)
+	purges       []time.Time  // PurgeClosedWindows' closedBefore, per call
+	purged       []int64      // PurgeClosedWindows' answers, in order; 0 once used up
 }
 
 func newFakeSmartRepo() *fakeSmartRepo {
-	return &fakeSmartRepo{assigned: map[string]string{}, byTag: map[string]string{}, services: map[string]string{}}
+	return &fakeSmartRepo{assigned: map[string]string{}, byTag: map[string]string{}, services: map[string]string{},
+		plans: map[string]domain.SmartWindowPlan{}}
 }
 
 func (r *fakeSmartRepo) WithAssignLock(ctx context.Context, fn func(repository.SmartAssignTx) error) (bool, error) {
+	r.assignPasses.Add(1)
 	if r.lockHeld {
 		return false, nil
 	}
 	return true, fn(r)
 }
-func (r *fakeSmartRepo) UnassignedAlerts(context.Context, time.Time, int) ([]domain.SmartAlert, error) {
+func (r *fakeSmartRepo) UnassignedAlerts(_ context.Context, since time.Time, _ int) ([]domain.SmartAlert, error) {
+	r.since = since
 	return r.unassigned, nil
+}
+func (r *fakeSmartRepo) LastAssignedOn(context.Context) (time.Time, error) {
+	return r.lastAssigned, nil
+}
+func (r *fakeSmartRepo) SaveWindowPlan(_ context.Context, id string, plan domain.SmartWindowPlan) error {
+	r.plans[id] = plan
+	return nil
+}
+func (r *fakeSmartRepo) InterruptWindow(_ context.Context, id string) error {
+	r.interrupted = append(r.interrupted, id)
+	return nil
+}
+func (r *fakeSmartRepo) PurgeClosedWindows(_ context.Context, before time.Time, _ int) (int64, error) {
+	r.purges = append(r.purges, before)
+	if len(r.purged) == 0 {
+		return 0, nil
+	}
+	n := r.purged[0]
+	r.purged = r.purged[1:]
+	return n, nil
 }
 func (r *fakeSmartRepo) RecentWindows(context.Context, time.Time) ([]domain.SmartWindow, error) {
 	return r.open, nil
@@ -89,11 +121,19 @@ func (r *fakeSmartRepo) ClaimDueWindow(context.Context, time.Time, time.Duration
 		}
 		w := r.dueQueue[0]
 		r.dueQueue = r.dueQueue[1:]
-		return w, true, nil
+		return r.withPlan(w), true, nil
 	}
 	w := *r.due
 	r.due = nil
-	return w, true, nil
+	return r.withPlan(w), true, nil
+}
+
+// withPlan gives a claimed window its stored plan, as the claim query does.
+func (r *fakeSmartRepo) withPlan(w domain.SmartWindow) domain.SmartWindow {
+	if p, ok := r.plans[w.ID]; ok && w.Plan == nil {
+		w.Plan = &p
+	}
+	return w
 }
 func (r *fakeSmartRepo) WindowAlerts(context.Context, string) ([]domain.SmartAlert, error) {
 	return r.windowAll, nil
@@ -135,7 +175,9 @@ func (a *fakeAnalyser) Analyse(_ context.Context, req smartincident.Request) (sm
 
 type fakeSmartIncidents struct {
 	creates []domain.CreateIncidentRequest
-	repo    *fakeSmartRepo
+	// plansAtCreate is how many plans the repo held at each create.
+	plansAtCreate []int
+	repo          *fakeSmartRepo
 	// failOn makes the create of the subject named fail, once per entry.
 	failOn map[string]bool
 }
@@ -146,6 +188,9 @@ func (f *fakeSmartIncidents) CreateIncident(_ context.Context, req domain.Create
 		return domain.CreateIncidentResponse{}, errors.New("entity store unavailable")
 	}
 	f.creates = append(f.creates, req)
+	if f.repo != nil {
+		f.plansAtCreate = append(f.plansAtCreate, len(f.repo.plans))
+	}
 	id := fmt.Sprintf("smart-inc-%d", len(f.creates))
 	if req.CorrelationID != nil && f.repo != nil {
 		f.repo.byTag[*req.CorrelationID] = id
@@ -576,10 +621,18 @@ func TestAFailedCreateIsRetriedWithoutADuplicate(t *testing.T) {
 		t.Errorf("last error %q", repo.finalError)
 	}
 
+	// The model would now group differently; the retry raises the stored groups and does not ask it.
+	ai.res = smartincident.Result{Groups: []smartincident.Group{{Title: "Other", AlertIDs: []string{"a1", "a3"}}}}
 	repo.due = dueWindow(2)
 	repo.windowAll = fourTypes()
 	if _, err := w.FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if ai.calls != 1 {
+		t.Errorf("the model was asked %d times, want once: a retry raises the stored groups", ai.calls)
+	}
+	if len(incidents.plansAtCreate) == 0 || incidents.plansAtCreate[0] != 1 {
+		t.Errorf("plans held at the first create %v, want the plan stored before it", incidents.plansAtCreate)
 	}
 	if len(incidents.creates) != 2 || incidents.creates[0].Subject != "First" || incidents.creates[1].Subject != "Second" {
 		t.Fatalf("creates %+v, want First once and Second once", incidents.creates)

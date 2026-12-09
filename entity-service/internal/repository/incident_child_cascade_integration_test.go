@@ -452,8 +452,12 @@ func TestChildIncidentCascade_ResolvesASmartIncidentsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The smart incident is told apart by its [smart:...] correlation id: the smartOnly filter and the list's flag.
+	// The smart incident is told apart by its smart_incident row, not by a correlation id another creator can set: the
+	// member below carries a forged [smart:...] tag and is still not smart.
 	if _, err := db.Exec(ctx, `UPDATE incident SET correlation_id = '[smart:' || $2 || ':0]' WHERE id = $1::uuid`, smart, windowID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE incident SET correlation_id = '[smart:forged:0]' WHERE id = $1::uuid`, member); err != nil {
 		t.Fatal(err)
 	}
 	views, total, err := repository.NewIncidentRepository(db).SearchIncidents(ctx, domain.SearchIncidentsRequest{

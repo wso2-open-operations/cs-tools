@@ -19,6 +19,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -306,9 +307,6 @@ func (c *Config) validateSmartIncidents() error {
 	if c.AlertSmartIncidentAIURL == "" {
 		return fmt.Errorf("ALERT_SMART_INCIDENT_MODE %s needs ALERT_SMART_INCIDENT_AI_URL, csm-ai-integration-service's base URL", c.AlertSmartIncidentMode)
 	}
-	if !strings.HasPrefix(c.AlertSmartIncidentAIURL, "https://") && !strings.HasPrefix(c.AlertSmartIncidentAIURL, "http://") {
-		return fmt.Errorf("ALERT_SMART_INCIDENT_AI_URL must be an http(s) URL")
-	}
 	set := 0
 	for _, v := range []string{c.AlertSmartIncidentAITokenURL, c.AlertSmartIncidentAIClientID, c.AlertSmartIncidentAIClientSecret} {
 		if v != "" {
@@ -317,6 +315,30 @@ func (c *Config) validateSmartIncidents() error {
 	}
 	if set != 0 && set != 3 {
 		return fmt.Errorf("ALERT_SMART_INCIDENT_AI_TOKEN_URL, ALERT_SMART_INCIDENT_AI_CLIENT_ID and ALERT_SMART_INCIDENT_AI_CLIENT_SECRET must be set together or not at all")
+	}
+	// With credentials, the client secret goes to the token URL and a bearer token to the AI URL: both must be https.
+	// Plain http is only for a local stack with none.
+	credentials := set == 3
+	if err := checkSmartIncidentURL("ALERT_SMART_INCIDENT_AI_URL", c.AlertSmartIncidentAIURL, credentials); err != nil {
+		return err
+	}
+	if credentials {
+		if err := checkSmartIncidentURL("ALERT_SMART_INCIDENT_AI_TOKEN_URL", c.AlertSmartIncidentAITokenURL, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkSmartIncidentURL refuses a value that is not an absolute http(s) URL with a host, and plain http when
+// credentials are sent. The value is not quoted: a URL may carry a token in its query.
+func checkSmartIncidentURL(name, raw string, credentials bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return fmt.Errorf("%s must be an http(s) URL with a host", name)
+	}
+	if credentials && u.Scheme != "https" {
+		return fmt.Errorf("%s must be https when ALERT_SMART_INCIDENT_AI_CLIENT_ID and _CLIENT_SECRET are set: the secret and the token must not cross the network in clear", name)
 	}
 	return nil
 }

@@ -452,8 +452,7 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 		add("inc.correlation_id = $%d", *f.CorrelationID)
 	}
 	if f.SmartOnly {
-		// A smart incident's correlation id is its tag, [smart:<window>:<group>] (SmartIncidentWorker).
-		where += " AND inc.correlation_id LIKE '[smart:%'"
+		where += " AND " + incidentIsSmart
 	}
 	if f.SearchQuery != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.SearchQuery)
@@ -566,7 +565,26 @@ const incidentSelectColumns = `
 	ae.id, COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
 	wi.created_on, wi.created_by, wi.updated_on, wi.updated_by,
 	sag.id, sag.name,
-	COALESCE(inc.correlation_id LIKE '[smart:%', FALSE)`
+	` + incidentIsSmart
+
+// incidentIsSmart decides a smart incident from the table that records them (smart_incident, migration 0323, served by
+// idx_smart_incident_incident), not from its correlation id, which other creators can set. Row-level security hides
+// that table from a caller that is not internal, for whom it reads false. withoutSmartIncidentTables swaps it for
+// FALSE on a database without 0323.
+const incidentIsSmart = `EXISTS (SELECT 1 FROM smart_incident s WHERE s.incident_id = inc.id)`
+
+// withoutSmartIncidentTables makes a query that reads incidentIsSmart run on a database without migration 0323, where
+// no incident is smart, instead of failing every incident search.
+func withoutSmartIncidentTables(ctx context.Context, q rowQuerier, sql ...*string) error {
+	present, err := smartIncidentTablesPresent(ctx, q)
+	if err != nil || present {
+		return err
+	}
+	for _, s := range sql {
+		*s = strings.ReplaceAll(*s, incidentIsSmart, "FALSE")
+	}
+	return nil
+}
 
 // incidentSearchGroupJoin resolves the assignment group the search list shows
 // (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins).
@@ -651,6 +669,9 @@ func (r *incidentRepo) SearchIncidents(ctx context.Context, req domain.SearchInc
 		`SELECT %s %s %s %s ORDER BY %s %s, wi.id LIMIT $%d OFFSET $%d`,
 		incidentSelectColumns, incidentFromJoins, incidentSearchGroupJoin, where, sortCol, sortDir, len(args)+1, len(args)+2,
 	)
+	if err := withoutSmartIncidentTables(ctx, r.db, &countQuery, &dataQuery); err != nil {
+		return nil, 0, fmt.Errorf("search incidents: %w", err)
+	}
 	dataArgs := append(append([]any{}, args...), req.Pagination.Limit, req.Pagination.Offset)
 
 	var total int
@@ -729,6 +750,9 @@ func (r *incidentRepo) AggregateIncidents(ctx context.Context, req domain.Search
 		%s %s AND %s IS NOT NULL
 		GROUP BY %s
 		ORDER BY bucket_count DESC, bucket`, col, incidentFromJoins, where, col, col)
+	if err := withoutSmartIncidentTables(ctx, r.db, &query); err != nil {
+		return domain.AggregateResponse{}, fmt.Errorf("aggregate incidents: %w", err)
+	}
 
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
@@ -1641,13 +1665,13 @@ var smartIncidentTablesSeen atomic.Bool
 
 // smartIncidentTablesPresent reports whether migration 0323 is applied, so a build that runs before it keeps resolving
 // incidents (without the smart cascade) instead of failing every resolve.
-func smartIncidentTablesPresent(ctx context.Context, tx pgx.Tx) (bool, error) {
+func smartIncidentTablesPresent(ctx context.Context, q rowQuerier) (bool, error) {
 	if smartIncidentTablesSeen.Load() {
 		return true, nil
 	}
 	var present bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('smart_incident_member') IS NOT NULL`).Scan(&present); err != nil {
-		return false, fmt.Errorf("update incident: check smart incident tables: %w", err)
+	if err := q.QueryRow(ctx, `SELECT to_regclass('smart_incident_member') IS NOT NULL`).Scan(&present); err != nil {
+		return false, fmt.Errorf("check smart incident tables: %w", err)
 	}
 	if present {
 		smartIncidentTablesSeen.Store(true)
