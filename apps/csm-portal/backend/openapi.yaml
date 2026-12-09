@@ -2727,6 +2727,679 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /audit-log/search:
+    post:
+      summary: One page of the audit log, newest first.
+      operationId: searchAuditLog
+      description: >
+        Backed by entity-service. Admin-only. Every filter is an exact match and optional (tableName, recordId,
+        fieldName, action UPDATE or DELETE, createdBy, from, to). The period is at most 366 days (30 by default).
+        Pass the previous page's nextCursor in pagination.cursor for the next page. A delete is one row with the field
+        name __row__ and the whole old row as oldValue, or in older rows one row per column; a masked column's value is
+        "[hidden]". Never cached.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  properties:
+                    tableName: { type: string }
+                    recordId: { type: string }
+                    fieldName: { type: string }
+                    action: { type: string, enum: [UPDATE, DELETE] }
+                    createdBy: { type: string }
+                    from: { type: string, format: date-time }
+                    to: { type: string, format: date-time }
+                pagination:
+                  type: object
+                  properties:
+                    limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+                    cursor: { type: string }
+      responses:
+        "200":
+          description: One page (entries, nextCursor, from, to).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        createdOn: { type: string, format: date-time }
+                        schemaName: { type: string }
+                        tableName: { type: string }
+                        recordId: { type: string }
+                        fieldName: { type: string }
+                        action: { type: string, enum: [INSERT, UPDATE, DELETE], description: "INSERT only in rows written by an older trigger." }
+                        oldValue: { description: "The value before, as JSON (null when none)." }
+                        newValue: { description: "The value after, as JSON (null for a delete)." }
+                        createdBy: { type: string }
+                        transactionId: { type: integer, format: int64 }
+                        requestId: { type: string, nullable: true }
+                  nextCursor: { type: string, description: Empty on the last page. }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+        "400":
+          description: Bad request (the entity service's reason is kept, for example a period over 366 days).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (admin only).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found (the audit log is switched off in the entity service, or the table does not exist).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /audit-log/tables:
+    get:
+      summary: Every table of the audit schema and whether it is audited.
+      operationId: listAuditTables
+      description: >
+        Backed by entity-service. Admin-only. status is AUDITED, NOT_AUDITED (stopped, with a reason) or UNREGISTERED
+        (never audited). triggerPresent is false for an audited table whose trigger is missing or disabled.
+      responses:
+        "200":
+          description: The tables, by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tables:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        schemaName: { type: string }
+                        tableName: { type: string }
+                        status: { type: string, enum: [AUDITED, NOT_AUDITED, UNREGISTERED] }
+                        keyColumns: { type: array, items: { type: string } }
+                        excludedColumns: { type: array, items: { type: string } }
+                        maskedColumns: { type: array, items: { type: string } }
+                        reason: { type: string, nullable: true }
+                        registeredOn: { type: string, format: date-time, nullable: true }
+                        triggerPresent: { type: boolean }
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (admin only).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found (the audit log is switched off in the entity service, or the table does not exist).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /audit-log/tables/{table}/columns:
+    get:
+      summary: The columns of one table, for choosing what to leave out or hide.
+      operationId: listAuditTableColumns
+      description: Backed by entity-service. Admin-only.
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema:
+            type: string
+          description: A table of the audit schema, as GET /audit-log/tables lists it.
+      responses:
+        "200":
+          description: The columns in table order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  columns:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        columnName: { type: string }
+                        dataType: { type: string }
+                        isKey: { type: boolean }
+                        isBinary: { type: boolean, description: "Never logged, whatever is chosen." }
+        "400":
+          description: Bad request (the table name is not an identifier).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden (admin only).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found (the audit log is switched off in the entity service, or the table does not exist).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /audit-log/requests:
+    post:
+      summary: Ask for a change to what is audited. Another admin has to approve it.
+      operationId: createAuditChangeRequest
+      description: >
+        Backed by entity-service. Admin-only. Nothing changes until a different admin approves the request. action fits the
+        table's state: START for a table never audited, EDIT or STOP for an audited one, RESUME for a stopped one. START and
+        EDIT carry excludedColumns (never logged) and maskedColumns (logged as changed, value hidden); STOP needs a reason;
+        RESUME takes nothing. A logged value cannot be taken back. A table has one open request, which expires after 7 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tableName, action]
+              properties:
+                tableName: { type: string }
+                action: { type: string, enum: [START, EDIT, STOP, RESUME] }
+                keyColumns: { type: array, items: { type: string }, description: "START and EDIT: default is the primary key." }
+                excludedColumns: { type: array, items: { type: string } }
+                maskedColumns: { type: array, items: { type: string } }
+                reason: { type: string, maxLength: 500, description: "STOP: required." }
+      responses:
+        "201":
+          description: The request, waiting for approval.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  tableName: { type: string }
+                  action: { type: string, enum: [START, EDIT, STOP, RESUME] }
+                  keyColumns: { type: array, items: { type: string } }
+                  excludedColumns: { type: array, items: { type: string } }
+                  maskedColumns: { type: array, items: { type: string } }
+                  reason: { type: string, nullable: true }
+                  requestedBy: { type: string }
+                  requestedOn: { type: string, format: date-time }
+                  expiresOn: { type: string, format: date-time }
+                  status: { type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED] }
+                  decidedBy: { type: string, nullable: true }
+                  decidedOn: { type: string, format: date-time, nullable: true }
+                  decisionNote: { type: string, nullable: true }
+        "400":
+          description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden (admin only, or not allowed to decide this request)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "Not found (the audit log is switched off in the entity service, or the table or request does not exist)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: "Conflict (the table already has a request waiting, the request is already decided, or the table changed since)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    get:
+      summary: The requests to change what is audited, newest first.
+      operationId: listAuditChangeRequests
+      description: Backed by entity-service. Admin-only. At most 200, newest first; truncated says older ones were left out.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ALL, PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED]
+          description: One state, or ALL (the default).
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  truncated: { type: boolean, description: "True when older requests were left out (200 are returned at most): choose a status to narrow the list." }
+                  requests:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        tableName: { type: string }
+                        action: { type: string, enum: [START, EDIT, STOP, RESUME] }
+                        keyColumns: { type: array, items: { type: string } }
+                        excludedColumns: { type: array, items: { type: string } }
+                        maskedColumns: { type: array, items: { type: string } }
+                        reason: { type: string, nullable: true }
+                        requestedBy: { type: string }
+                        requestedOn: { type: string, format: date-time }
+                        expiresOn: { type: string, format: date-time }
+                        status: { type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED] }
+                        decidedBy: { type: string, nullable: true }
+                        decidedOn: { type: string, format: date-time, nullable: true }
+                        decisionNote: { type: string, nullable: true }
+        "400":
+          description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden (admin only, or not allowed to decide this request)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "Not found (the audit log is switched off in the entity service, or the table or request does not exist)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /audit-log/requests/{id}/approve:
+    post:
+      summary: Approve a request, which makes the change.
+      operationId: approveAuditChangeRequest
+      description: >
+        Backed by entity-service. Admin-only, and not the person who asked. The table is checked again first; if it changed since
+        the request was made the answer is 409 and nothing is changed. A busy table answers 503: the request stays open, try again.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500, description: An optional note. }
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  tableName: { type: string }
+                  action: { type: string, enum: [START, EDIT, STOP, RESUME] }
+                  keyColumns: { type: array, items: { type: string } }
+                  excludedColumns: { type: array, items: { type: string } }
+                  maskedColumns: { type: array, items: { type: string } }
+                  reason: { type: string, nullable: true }
+                  requestedBy: { type: string }
+                  requestedOn: { type: string, format: date-time }
+                  expiresOn: { type: string, format: date-time }
+                  status: { type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED] }
+                  decidedBy: { type: string, nullable: true }
+                  decidedOn: { type: string, format: date-time, nullable: true }
+                  decisionNote: { type: string, nullable: true }
+        "400":
+          description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden (admin only, or not allowed to decide this request)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "Not found (the audit log is switched off in the entity service, or the table or request does not exist)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: "Conflict (the request is no longer open, or the table changed since it was made so the change no longer fits)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "The table was busy; try again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /audit-log/requests/{id}/reject:
+    post:
+      summary: Turn a request down.
+      operationId: rejectAuditChangeRequest
+      description: >
+        Backed by entity-service. Admin-only, and not the person who asked, who cancels instead. A note is required.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, minLength: 1, maxLength: 500, pattern: '\S', description: "Why the request is turned down; not blank. Shown to the person who asked." }
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  tableName: { type: string }
+                  action: { type: string, enum: [START, EDIT, STOP, RESUME] }
+                  keyColumns: { type: array, items: { type: string } }
+                  excludedColumns: { type: array, items: { type: string } }
+                  maskedColumns: { type: array, items: { type: string } }
+                  reason: { type: string, nullable: true }
+                  requestedBy: { type: string }
+                  requestedOn: { type: string, format: date-time }
+                  expiresOn: { type: string, format: date-time }
+                  status: { type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED] }
+                  decidedBy: { type: string, nullable: true }
+                  decidedOn: { type: string, format: date-time, nullable: true }
+                  decisionNote: { type: string, nullable: true }
+        "400":
+          description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden (admin only, or not allowed to decide this request)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "Not found (the audit log is switched off in the entity service, or the table or request does not exist)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: "Conflict (the request is no longer open: already approved, rejected or cancelled, or expired)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /audit-log/requests/{id}/cancel:
+    post:
+      summary: Withdraw a request.
+      operationId: cancelAuditChangeRequest
+      description: >
+        Backed by entity-service. Only the person who asked.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500, description: An optional note. }
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  tableName: { type: string }
+                  action: { type: string, enum: [START, EDIT, STOP, RESUME] }
+                  keyColumns: { type: array, items: { type: string } }
+                  excludedColumns: { type: array, items: { type: string } }
+                  maskedColumns: { type: array, items: { type: string } }
+                  reason: { type: string, nullable: true }
+                  requestedBy: { type: string }
+                  requestedOn: { type: string, format: date-time }
+                  expiresOn: { type: string, format: date-time }
+                  status: { type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED] }
+                  decidedBy: { type: string, nullable: true }
+                  decidedOn: { type: string, format: date-time, nullable: true }
+                  decisionNote: { type: string, nullable: true }
+        "400":
+          description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden (admin only, or not allowed to decide this request)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "Not found (the audit log is switched off in the entity service, or the table or request does not exist)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: "Conflict (the request is no longer open: already approved, rejected or cancelled, or expired)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /teams/{id}/lead:
     post:
       summary: Assign a user as the team's one lead.
