@@ -19825,6 +19825,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
+          headers:
+            Retry-After:
+              description: Seconds until the next lookup is allowed.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
           content:
@@ -19914,6 +19924,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
+          headers:
+            Retry-After:
+              description: Seconds until the next lookup is allowed.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "502":
           description: WSO2 Cloud's directory could not be read.
           content:
@@ -19975,6 +19995,16 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: No region asked knows this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
+          headers:
+            Retry-After:
+              description: Seconds until the next lookup is allowed.
+              schema: {type: integer}
           content:
             application/json:
               schema:

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -123,7 +124,21 @@ type Wso2CloudRequestHandler struct {
 	regions []string
 	plans   wso2cloud.Plans
 	access  *AccessGuard
+	// dirLimiter caps each user's Directory API lookups (WithDirectoryRateLimit).
+	dirLimiter *GenerateRateLimiter
 }
+
+// errCodeWso2CloudDirectoryRateLimited is the errorCode of the 429 a user over their Directory lookup limit gets.
+const errCodeWso2CloudDirectoryRateLimited = "wso2_cloud_directory_rate_limited"
+
+// Defaults for WithDirectoryRateLimit. WSO2 Cloud's Directory API allows 600
+// calls a minute for all its callers together (PLG's reveal included), so one
+// user must not be able to use it up: a request page reads a name or two, and
+// a search is one call.
+const (
+	DefaultWso2CloudDirectoryLimitPerMinute = 30
+	DefaultWso2CloudDirectoryLimitPerDay    = 2000
+)
 
 // NewWso2CloudRequestHandler creates a Wso2CloudRequestHandler. A nil applier
 // refuses every approval (wso2cloud.NotConnected).
@@ -159,6 +174,43 @@ func regionMessage(err error, regions []string) string {
 func (h *Wso2CloudRequestHandler) WithDirectory(d wso2cloud.Directory) *Wso2CloudRequestHandler {
 	h.directory = d
 	return h
+}
+
+// WithDirectoryRateLimit caps how many Directory API lookups (an org by id or
+// handle, a user's email) one user can make, so one person cannot use up the
+// Directory API's shared limit for everyone. A refused lookup is a 429 that
+// never reaches WSO2 Cloud. Without it there is no per-user cap.
+func (h *Wso2CloudRequestHandler) WithDirectoryRateLimit(l *GenerateRateLimiter) *Wso2CloudRequestHandler {
+	h.dirLimiter = l
+	return h
+}
+
+// allowDirectoryCall records one Directory API lookup for the caller, or
+// writes the 429 and returns false when they are over their limit.
+func (h *Wso2CloudRequestHandler) allowDirectoryCall(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo) bool {
+	if h.dirLimiter == nil {
+		return true
+	}
+	key := user.UserID
+	if key == "" {
+		key = strings.ToLower(user.Email)
+	}
+	ok, retryAfter, daily := h.dirLimiter.Allow(key)
+	if ok {
+		return true
+	}
+	secs := int(math.Ceil(retryAfter.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	slog.InfoContext(r.Context(), "wso2 cloud: directory lookups rate limited", "daily", daily, "retryAfterSeconds", secs)
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	msg := fmt.Sprintf("You've looked up a lot of WSO2 Cloud organizations and users in a short time. Try again in %d seconds.", secs)
+	if daily {
+		msg = "You've reached today's limit of WSO2 Cloud directory lookups. Try again later."
+	}
+	writeErrorCode(w, http.StatusTooManyRequests, msg, errCodeWso2CloudDirectoryRateLimited)
+	return false
 }
 
 // WithPlans sets the Enterprise plans an upgrade may ask for
@@ -599,6 +651,9 @@ func (h *Wso2CloudRequestHandler) LookupOrganization(w http.ResponseWriter, r *h
 		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
 		return
 	}
+	if !h.allowDirectoryCall(w, r, user) {
+		return
+	}
 	region := strings.TrimSpace(r.URL.Query().Get("region"))
 	org, err := h.directory.OrganizationByHandle(r.Context(), region, handle)
 	var regionErr *wso2cloud.RegionError
@@ -644,6 +699,9 @@ func (h *Wso2CloudRequestHandler) directoryLookup(w http.ResponseWriter, r *http
 	}
 	if h.directory == nil {
 		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
+		return
+	}
+	if !h.allowDirectoryCall(w, r, user) {
 		return
 	}
 	region := strings.TrimSpace(r.URL.Query().Get("region"))

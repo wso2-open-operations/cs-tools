@@ -33,7 +33,8 @@ const (
 // POST /dashboards/generate: at most perMinute in any 60 seconds and perDay
 // in any 24 hours. It keeps each user's recent call times in memory, so the
 // limits are per backend instance; that is enough to stop one user running
-// up the model bill, which is what it is for.
+// up the model bill, which is what it is for. The WSO2 Cloud tab reuses it to
+// cap each user's Directory API lookups (Wso2CloudRequestHandler.WithDirectoryRateLimit).
 type GenerateRateLimiter struct {
 	perMinute, perDay int
 	now               func() time.Time

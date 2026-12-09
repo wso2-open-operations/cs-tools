@@ -144,6 +144,12 @@ func main() {
 		slog.Error("invalid dashboard generate limit configuration", "err", err)
 		os.Exit(1)
 	}
+	// Per-user limits on WSO2 Cloud Directory API lookups: its limit is shared by every caller.
+	wso2CloudDirectoryLimits, err := loadWso2CloudDirectoryLimits(os.Getenv)
+	if err != nil {
+		slog.Error("invalid WSO2 Cloud directory limit configuration", "err", err)
+		os.Exit(1)
+	}
 	if aiCfg.Enabled() && aiCfg.Timeout >= reqTimeouts.RESTWrite {
 		slog.Warn("CSM_AI_INTEGRATION_SERVICE_TIMEOUT should be shorter than REST_WRITE_TIMEOUT",
 			"aiTimeout", aiCfg.Timeout, "writeTimeout", reqTimeouts.RESTWrite)
@@ -1021,7 +1027,8 @@ func main() {
 	// request is pending and that nobody approves their own.
 	wso2CloudRequestHandler := handler.NewWso2CloudRequestHandler(customerEntityClient, wso2Cloud.Applier).
 		WithAccessGuard(accessGuard).WithSubscriptions(wso2Cloud.Subscriptions, wso2Cloud.Regions).WithPlans(wso2CloudPlans).
-		WithAICredits(wso2Cloud.AICredits).WithDirectory(wso2Cloud.Directory)
+		WithAICredits(wso2Cloud.AICredits).WithDirectory(wso2Cloud.Directory).
+		WithDirectoryRateLimit(handler.NewGenerateRateLimiter(wso2CloudDirectoryLimits.PerMinute, wso2CloudDirectoryLimits.PerDay))
 	route("POST /wso2-cloud-requests", handler.PermWrite, wso2CloudRequestHandler.CreateRequest)
 	route("POST /wso2-cloud-requests/search", handler.PermViewOperations, wso2CloudRequestHandler.SearchRequests)
 	route("GET /wso2-cloud-requests/{id}", handler.PermViewOperations, wso2CloudRequestHandler.GetRequest)

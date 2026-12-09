@@ -1010,3 +1010,101 @@ func TestWso2CloudRequestHandler_LookupOrganization(t *testing.T) {
 		}
 	})
 }
+
+func TestWso2CloudRequestHandler_DirectoryRateLimit(t *testing.T) {
+	// Two lookups a minute per user, so the third is refused.
+	newHandler := func(dir *fakeDirectory) *Wso2CloudRequestHandler {
+		return NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil).WithDirectory(dir).
+			WithDirectoryRateLimit(NewGenerateRateLimiter(2, 100))
+	}
+	getOrg := func(h *Wso2CloudRequestHandler, user *middleware.UserInfo, id string) *httptest.ResponseRecorder {
+		r := wcrRequest(http.MethodGet, "", user)
+		r.SetPathValue("orgId", id)
+		w := httptest.NewRecorder()
+		h.GetOrganization(w, r)
+		return w
+	}
+	getUser := func(h *Wso2CloudRequestHandler, user *middleware.UserInfo) *httptest.ResponseRecorder {
+		r := wcrRequest(http.MethodGet, "", user)
+		r.SetPathValue("userId", wcrOrgID)
+		w := httptest.NewRecorder()
+		h.GetUser(w, r)
+		return w
+	}
+	lookup := func(h *Wso2CloudRequestHandler, user *middleware.UserInfo, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.LookupOrganization(w, wcrRequest(http.MethodPost, body, user))
+		return w
+	}
+
+	t.Run("the three routes share one budget, and a refused lookup never reaches WSO2 Cloud", func(t *testing.T) {
+		dir := &fakeDirectory{handle: "acme", email: "jane@acme.com"}
+		h := newHandler(dir)
+		if w := getOrg(h, testCsEngineerUser, wcrOrgID); w.Code != http.StatusOK {
+			t.Fatalf("first: %d", w.Code)
+		}
+		if w := lookup(h, testCsEngineerUser, `{"handle":"acme"}`); w.Code != http.StatusOK {
+			t.Fatalf("second: %d", w.Code)
+		}
+		w := getUser(h, testCsEngineerUser)
+		if w.Code != http.StatusTooManyRequests {
+			t.Fatalf("third: status %d, want 429", w.Code)
+		}
+		if ra := w.Header().Get("Retry-After"); ra == "" || ra == "0" {
+			t.Errorf("Retry-After %q", ra)
+		}
+		if !strings.Contains(w.Body.String(), "wso2_cloud_directory_rate_limited") || !strings.Contains(w.Body.String(), "Try again in") {
+			t.Errorf("body %s", w.Body)
+		}
+		if len(dir.asked) != 2 {
+			t.Errorf("WSO2 Cloud was asked %d times, want 2: %v", len(dir.asked), dir.asked)
+		}
+		if w := lookup(h, testCsEngineerUser, `{"handle":"acme"}`); w.Code != http.StatusTooManyRequests {
+			t.Errorf("lookup after the limit: %d", w.Code)
+		}
+	})
+	t.Run("each user has their own budget", func(t *testing.T) {
+		h := newHandler(&fakeDirectory{handle: "acme"})
+		other := &middleware.UserInfo{Email: "other@example.com", UserID: "0d0b6f0e-1111-4222-8333-944455556666"}
+		for i := 0; i < 2; i++ {
+			getOrg(h, testCsEngineerUser, wcrOrgID)
+		}
+		if w := getOrg(h, testCsEngineerUser, wcrOrgID); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("first user's third: %d", w.Code)
+		}
+		if w := getOrg(h, other, wcrOrgID); w.Code != http.StatusOK {
+			t.Fatalf("second user: %d", w.Code)
+		}
+	})
+	t.Run("a request refused before any lookup does not use the budget", func(t *testing.T) {
+		h := newHandler(&fakeDirectory{handle: "acme"})
+		for i := 0; i < 5; i++ {
+			if w := lookup(h, testCsEngineerUser, `{"handle":"-bad"}`); w.Code != http.StatusBadRequest {
+				t.Fatalf("bad handle: %d", w.Code)
+			}
+			if w := getOrg(h, testCsEngineerUser, "not-a-uuid"); w.Code != http.StatusBadRequest {
+				t.Fatalf("bad id: %d", w.Code)
+			}
+		}
+		if w := lookup(h, testCsEngineerUser, `{"handle":"acme"}`); w.Code != http.StatusOK {
+			t.Fatalf("a good lookup after bad ones: %d", w.Code)
+		}
+	})
+	t.Run("the daily limit says so", func(t *testing.T) {
+		h := NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil).WithDirectory(&fakeDirectory{handle: "acme"}).
+			WithDirectoryRateLimit(NewGenerateRateLimiter(1, 1))
+		getOrg(h, testCsEngineerUser, wcrOrgID)
+		w := getOrg(h, testCsEngineerUser, wcrOrgID)
+		if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "today's limit") {
+			t.Fatalf("status %d body %s", w.Code, w.Body)
+		}
+	})
+	t.Run("without a limiter nothing is capped", func(t *testing.T) {
+		h := NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil).WithDirectory(&fakeDirectory{handle: "acme"})
+		for i := 0; i < 50; i++ {
+			if w := getOrg(h, testCsEngineerUser, wcrOrgID); w.Code != http.StatusOK {
+				t.Fatalf("lookup %d: %d", i, w.Code)
+			}
+		}
+	})
+}

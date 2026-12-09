@@ -689,6 +689,13 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   the client is the region's billing client. A region with none shows ids only (startup warns). `dry_run` answers
   sample names, and knows four sample orgs (`dryRunOrgs`, the webapp's sample users' orgs) by id and by handle;
   any other handle is not found there. Nothing here caches what it reads.
+- **Each user's Directory lookups are capped** (`WithDirectoryRateLimit`, reusing `GenerateRateLimiter`): the Directory API
+  allows 600 calls a minute for all its callers together (PLG's reveal included), so `GET /wso2-cloud/organizations/{orgId}`,
+  `POST /wso2-cloud/organizations/lookup` and `GET /wso2-cloud/users/{userId}` share one per-user budget,
+  `WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE` (default 30) and `_PER_DAY` (default 2000), whole numbers > 0 (startup fails
+  otherwise). Over it is a 429 with `Retry-After` and `errorCode: wso2_cloud_directory_rate_limited`, and WSO2 Cloud is
+  not called; a request refused for bad input does not count. The limits are per backend instance (in memory). The
+  Salesforce link's handle read after an approval is not counted (it is not a person's lookup).
 - **Every billing call names the person it is made for** (`X-Acting-User`, WSO2 Cloud's audit log): the handler
   puts the caller's identity provider user id (the token's `UserID`, never the email, which WSO2 Cloud refuses)
   in the context with `wso2cloud.WithActingUser`: the approver on an approval, the requester on a customer
