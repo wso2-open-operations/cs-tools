@@ -120,7 +120,6 @@ src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @t
 src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
-src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
