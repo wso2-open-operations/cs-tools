@@ -6667,6 +6667,18 @@ components:
             Present only for an internal user: the ids of the projects they are
             a registered contact of. The webapps let staff close a case only in
             these projects; entity-service checks it again on the close.
+        portalViews:
+          type: array
+          items:
+            type: string
+            enum: [my, all]
+          description: >-
+            Present only for an internal user while
+            CUSTOMER_PORTAL_VIEW_MODES_ENABLED is on: the views they may send in
+            the x-portal-view header. "my" is a customer on the projects they
+            are a contact of; "all" (staff, only for a user in a write group)
+            is every project. A request for a view the user may not use is a
+            403. isReadOnly is false whenever this is present.
 
     UserUpdateRequest:
       type: object

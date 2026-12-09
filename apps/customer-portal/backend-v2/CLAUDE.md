@@ -701,6 +701,14 @@ is never scoped (`entity.Client.GetMe` strips the marker). A resolve failure in 
 logged and the request is marked anyway, so a failure can only narrow a read, never widen it.
 Their writes stay blocked, except closing a case (above).
 
+**View modes** (`CUSTOMER_PORTAL_VIEW_MODES_ENABLED`, exactly `true`, off by default; turn it on in entity-service first).
+The webapp sends `x-portal-view: my|all` and `middleware.PortalView` (after `ScopeInternalReadOnly`) forwards it on every
+entity call (`entity.WithPortalView`; `GetMe` strips it, and the contact-project lookup always uses `my`). Only an internal
+user is touched: no header or an unknown one means `my`, `all` needs a user not blocked by the write group (else 403), and a
+failed lookup counts as `my`. With it on, `IsInternalWriteBlocked` is false and `GET /users/me` returns `portalViews` and
+`isReadOnly: false`: in My the user is a customer, so entity-service decides what they may do. `ScopeInternalReadOnly` still
+runs; entity-service ignores its header once its own flag is on.
+
 A customer, a partner and an internal user in a write group are untouched by all of this.
 
 **Known gap, not covered by this change**: a handful of write-shaped routes are registered as bare

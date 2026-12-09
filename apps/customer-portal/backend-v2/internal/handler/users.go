@@ -67,6 +67,21 @@ type UserHandler struct {
 	internalWriteGroups []string
 	// contacts backs GetMe's contactProjectIds; nil leaves it unset.
 	contacts contactProjectsProvider
+	// views backs GetMe's portalViews; nil leaves it unset.
+	views portalViewsProvider
+}
+
+// portalViewsProvider lists the views the caller may use.
+// middleware.CachedRoleResolver implements it.
+type portalViewsProvider interface {
+	PortalViews(ctx context.Context) ([]string, error)
+}
+
+// WithPortalViews wires the provider behind GetMe's portalViews. Returns h for
+// chaining.
+func (h *UserHandler) WithPortalViews(p portalViewsProvider) *UserHandler {
+	h.views = p
+	return h
 }
 
 // contactProjectsProvider lists the projects the caller is a registered
@@ -146,6 +161,18 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	resp := dto.MapUserMe(result)
 	resp.IsReadOnly = h.isReadOnly(result.UserType, user.Groups)
+
+	if h.views != nil {
+		views, verr := h.views.PortalViews(r.Context())
+		if verr != nil {
+			// Best effort: without the tabs the user sees My projects only.
+			slog.ErrorContext(r.Context(), "could not resolve portal views", "userID", user.UserID, "err", summarizeErr(verr))
+		}
+		if len(views) > 0 {
+			resp.PortalViews = views
+			resp.IsReadOnly = false
+		}
+	}
 
 	// The frontend lets staff close cases only in projects they are a contact of.
 	if result.UserType == entity.UserTypeInternal && h.contacts != nil {

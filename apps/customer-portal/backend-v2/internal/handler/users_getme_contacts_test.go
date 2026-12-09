@@ -67,3 +67,38 @@ func TestGetMe_ContactProjectIDs(t *testing.T) {
 		t.Error("a customer must not get the field")
 	}
 }
+
+type fixedViews []string
+
+func (f fixedViews) PortalViews(context.Context) ([]string, error) { return f, nil }
+
+// TestGetMe_PortalViews pins that the tabs are reported only when the resolver
+// has some, and that such a user is not read-only: in My they are a customer.
+func TestGetMe_PortalViews(t *testing.T) {
+	read := func(views fixedViews, groups []string) map[string]any {
+		h := NewUserHandler(internalUserClient{entity.UserTypeInternal}, noopSCIMUserClient{}, false, []string{"writers"}).
+			WithPortalViews(views)
+		req := getMeRequest()
+		req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "u", Groups: groups}))
+		rec := httptest.NewRecorder()
+		h.GetMe(rec, req)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return body
+	}
+
+	staff := read(fixedViews{"my", "all"}, []string{"writers"})
+	if v, _ := staff["portalViews"].([]any); len(v) != 2 || staff["isReadOnly"] != false {
+		t.Errorf("staff: %v", staff)
+	}
+	other := read(fixedViews{"my"}, []string{"other"})
+	if v, _ := other["portalViews"].([]any); len(v) != 1 || other["isReadOnly"] != false {
+		t.Errorf("other internal user: %v", other)
+	}
+	off := read(nil, []string{"other"})
+	if _, has := off["portalViews"]; has || off["isReadOnly"] != true {
+		t.Errorf("view modes off must change nothing: %v", off)
+	}
+}

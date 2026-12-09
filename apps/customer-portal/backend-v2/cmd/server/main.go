@@ -244,10 +244,15 @@ func main() {
 	instanceHandler := handler.NewInstanceHandler(entityClient)
 	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
 	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts)
+	// CUSTOMER_PORTAL_VIEW_MODES_ENABLED gives an internal user the My / All
+	// tabs. Turn it on in entity-service first: until then entity-service
+	// ignores the view and an internal user keeps the old scope.
+	viewModesEnabled := os.Getenv("CUSTOMER_PORTAL_VIEW_MODES_ENABLED") == "true"
 	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
 		WithInternalWriteGroups(internalWriteGroups).
+		WithViewModes(viewModesEnabled).
 		WithProjectSearcher(entityClient)
-	userHandler.WithContactProjects(roleResolver)
+	userHandler.WithContactProjects(roleResolver).WithPortalViews(roleResolver)
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(entityClient,
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {
 			return middleware.CheckPermission(w, r, roleResolver, m, a)
@@ -424,7 +429,9 @@ func main() {
 				middleware.CorrelationID(
 					middleware.AuthWithValidator(tokenValidator)(
 						middleware.ScopeInternalReadOnly(roleResolver)(
-							middleware.Logger(middleware.NormalizeSysIDs(mux)),
+							middleware.PortalView(roleResolver)(
+								middleware.Logger(middleware.NormalizeSysIDs(mux)),
+							),
 						),
 					),
 				),

@@ -255,6 +255,8 @@ type CachedRoleResolver struct {
 	internalWriteGroups []string
 	// projects is set via WithProjectSearcher; see ContactProjectIDs.
 	projects ProjectSearcher
+	// viewModes is set via WithViewModes; see PortalViews.
+	viewModes bool
 }
 
 // contactProjectPageSize and maxContactProjectPages bound the project search
@@ -291,6 +293,15 @@ func NewCachedRoleResolver(client EntityUserClient, ttl time.Duration) *CachedRo
 // exactly as it always has.
 func (r *CachedRoleResolver) WithInternalWriteGroups(groups []string) *CachedRoleResolver {
 	r.internalWriteGroups = groups
+	return r
+}
+
+// WithViewModes turns on the My / All views for internal users
+// (CUSTOMER_PORTAL_VIEW_MODES_ENABLED). Off, nothing here changes. On, an
+// internal user is no longer blocked from writing: in the My view entity-service
+// treats them as a customer, so it decides what they may write.
+func (r *CachedRoleResolver) WithViewModes(enabled bool) *CachedRoleResolver {
+	r.viewModes = enabled
 	return r
 }
 
@@ -379,7 +390,34 @@ func (r *CachedRoleResolver) GetRoles(ctx context.Context) ([]CanonicalRole, err
 // genuine customer/partner) is never blocked by this gate -- their write
 // access is governed entirely by permissionMatrix, unaffected.
 func (r *CachedRoleResolver) IsInternalWriteBlocked(ctx context.Context) (bool, error) {
+	if r.viewModes {
+		return false, nil
+	}
 	return r.IsReadOnlyInternal(ctx)
+}
+
+// PortalViews lists the views the caller may use: nothing for a customer or
+// partner, or while view modes are off; My for an internal user who is
+// read-only (not in a write group); My and All for any other internal user.
+func (r *CachedRoleResolver) PortalViews(ctx context.Context) ([]string, error) {
+	if !r.viewModes {
+		return nil, nil
+	}
+	entry, err := r.resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if entry.userType != entity.UserTypeInternal {
+		return nil, nil
+	}
+	readOnly, err := r.IsReadOnlyInternal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if readOnly {
+		return []string{entity.PortalViewMy}, nil
+	}
+	return []string{entity.PortalViewMy, entity.PortalViewAll}, nil
 }
 
 // IsReadOnlyInternal reports whether the caller is an INTERNAL-type user who
@@ -418,7 +456,9 @@ func (r *CachedRoleResolver) ContactProjectIDs(ctx context.Context) ([]string, e
 	if r.projects == nil {
 		return nil, nil
 	}
-	scoped := entity.WithScopeToMemberships(ctx)
+	// Always the customer view: this lists the user's own projects, even while
+	// the request is in the All view.
+	scoped := entity.WithPortalView(entity.WithScopeToMemberships(ctx), entity.PortalViewMy)
 	var ids []string
 	for page := 0; page < maxContactProjectPages; page++ {
 		resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
