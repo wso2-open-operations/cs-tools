@@ -4,8 +4,8 @@ Go HTTP server (`net/http`, standard library only) that owns all core CS-platfor
 
 ## Architecture
 
-> PostgreSQL is the only data source; there is no `DATA_SOURCE` setting. The `sn_writeback_failures` table and the `sn_*` id columns remain in the
-> schema (migrations are forward-only); nothing writes the table.
+> PostgreSQL is the only data source; there is no `DATA_SOURCE` setting. Migration 0325 dropped the `sn_writeback_failures` table and the
+> `sn_sys_id` columns on `customer_call` and `time_card`; `work_item_tag.sn_sys_id` remains because migrated tag rows carry a value there.
 
 > **`cmd/` holds exactly one directory: `cmd/api`.** Never add a second
 > `package main` there — Choreo's build picks this service's main package from
@@ -6769,8 +6769,8 @@ ServiceNow, and the ones raised before this rule, were never asked through our f
 they carry no customer-stage rows (and `customer_approval_required` /
 `customer_review_required` are false on migrated rows), so "designated" alone would hide
 every one of them from the customers who see them today. No existing column says where a
-row came from (`created_by` is an email on both, `sn_sys_id` columns exist on other
-tables only, number series and id shapes are unsafe) and no column may be added, so the
+row came from (`created_by` is an email on both, the only `sn_sys_id` column left is on
+`work_item_tag`, number series and id shapes are unsafe) and no column may be added, so the
 one deterministic marker is **time**: `work_item.created_on` against the instant in
 **`CR_STRICT_VISIBILITY_FROM`** (RFC 3339 with a zone). Created **before** it = legacy;
 at or after = strict. **Unset or empty = no cutover: every change request is legacy**

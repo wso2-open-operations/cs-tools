@@ -41,8 +41,7 @@ Backend starts at `http://localhost:8080`.
 ## Prerequisites
 
 - Go `1.26+` — [install](https://go.dev/doc/install)
-- A running instance of `cs-tools/entity-service` (see its own README for `DATA_SOURCE` setup —
-  `GET`/`PATCH /users/me` require `DATA_SOURCE=servicenow`)
+- A running instance of `cs-tools/entity-service` (see its own README for setup)
 - A running instance of the WSO2 Updates service and the SCIM operations service (for the
   `/updates/*` routes and phone-number fields on `/users/me`)
 - A running instance of the AI chat agent (a separate Python service, not entity-service — for
@@ -197,7 +196,7 @@ Every flag for that cutover is named `CSM_MIGRATION_*`, is opt-in (on only when 
 | Variable | Description |
 |---|---|
 | `CSM_MIGRATION_FIRST_ACCESS_ENABLED` | After a profile load, ask entity-service (`POST /users/me/memberships/register`) to complete the caller's onboarding: clear their Salesforce lockout flag, set the membership to `REGISTERED`, refresh the CSM database. Runs after the response is written, on its own context; a failure is logged and dropped. entity-service only registers that route when its own `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` and membership-ingest flags are on |
-| `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` | Read the project contact list (`GET /projects/{id}/contacts`) and the admin check behind every contact write from the CSM database through entity-service, and send the writes (invite, role change, remove, and `POST /projects/{id}/contacts/{email}/resend-invitation`) to entity-service, which updates Postgres and Salesforce in one transaction. The invite pre-check `POST /projects/{id}/contacts/validate` asks entity-service's invitation dry run, which runs the same checks as the invite and writes nothing. Off, the list, validate, invite, role change and remove go to the pre-cutover onboarding service unchanged and resend answers `404`. entity-service only registers these routes when its own `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is on and its `DATA_SOURCE` is exactly `postgres` |
+| `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` | Read the project contact list (`GET /projects/{id}/contacts`) and the admin check behind every contact write from the CSM database through entity-service, and send the writes (invite, role change, remove, and `POST /projects/{id}/contacts/{email}/resend-invitation`) to entity-service, which updates Postgres and Salesforce in one transaction. The invite pre-check `POST /projects/{id}/contacts/validate` asks entity-service's invitation dry run, which runs the same checks as the invite and writes nothing. Off, the list, validate, invite, role change and remove go to the pre-cutover onboarding service unchanged and resend answers `404`. entity-service only registers these routes when its own `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is on |
 
 ### Server
 
@@ -328,10 +327,9 @@ backend-v2/
 ## API Endpoints
 
 - `GET /health` — liveness check, no auth
-- `GET /users/me` — current user's profile; name/timezone/roles from entity-service (requires
-  `DATA_SOURCE=servicenow`), phone number from SCIM
+- `GET /users/me` — current user's profile; name/timezone/roles from entity-service, phone number from SCIM
 - `PATCH /users/me` — update phone number (SCIM) and/or timezone (entity-service); at least one required
-- `POST /accounts/search` — search accounts (normalizes entity-service's Postgres/ServiceNow shapes into one)
+- `POST /accounts/search` — search accounts (normalizes entity-service's response into the DTO shape)
 - `GET /accounts/{id}` — get account by ID (same normalization)
 - `POST /projects/search` — search projects
 - `GET /projects/{id}` — get project by ID

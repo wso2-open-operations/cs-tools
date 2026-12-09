@@ -129,10 +129,8 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 
 // Case is the report-relevant subset of entity-service's case-search result
 // (domain.SearchCaseView there). Account and AssignedTo are "" when
-// entity-service returns no value for that case — an unassigned case, or a
-// data source that doesn't populate account details (see entity-service's
-// own CLAUDE.md on DATA_SOURCE=servicenow-gated fields) — rather than a
-// pointer a caller has to nil-check.
+// entity-service returns no value for that case (for example an unassigned
+// case) rather than a pointer a caller has to nil-check.
 type Case struct {
 	ID         string
 	Number     string

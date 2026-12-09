@@ -433,19 +433,16 @@ type ProjectChangeRequestStatsResponse struct {
 
 // --- accounts ---
 //
-// entity-service returns a different wire shape for these two endpoints
-// depending on its DATA_SOURCE (postgres vs servicenow) — unlike projects and
-// cases, account responses have not been unified upstream. The structs below
-// are a superset of both shapes: JSON key names never collide between the two
-// data sources (they use different field names for the same concept, e.g.
-// "tier" vs "classification", "agentEnabled" vs "hasAgent"), and every date/
-// time field is typed as *string here since a Go string field decodes a JSON
-// string value regardless of whether the source type was time.Time or a
-// plain string — so only the fields the active data source actually
-// populates come out non-nil.
+// entity-service serves these from PostgreSQL. The structs below are a
+// superset that also carries key names from the earlier ServiceNow-era shape
+// (e.g. "tier" vs "classification", "agentEnabled" vs "hasAgent"); JSON key
+// names never collide, and every date/time field is typed as *string here
+// since a Go string field decodes a JSON string value regardless of whether
+// the source type was time.Time or a plain string — so only the fields
+// entity-service actually populates come out non-nil.
 
 // SupportTierRef is a compact reference to a support tier carrying its label
-// (ServiceNow data source, GET /accounts/{id} only).
+// (GET /accounts/{id} only).
 type SupportTierRef struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -1604,11 +1601,11 @@ type SearchCommentsResponse struct {
 
 // --- products ---
 //
-// Like accounts, entity-service returns a different wire shape for these
-// routes depending on its DATA_SOURCE. The structs below are a superset of
-// both shapes for the same reasons documented on AccountSummary/AccountDetail
-// above: no colliding JSON keys, and every ambiguous-typed field (class,
-// dates) is typed as *string so either shape decodes cleanly.
+// Like accounts, the structs below are a superset that also carries key names
+// from the earlier ServiceNow-era shape, for the same reasons documented on
+// AccountSummary/AccountDetail above: no colliding JSON keys, and every
+// ambiguous-typed field (class, dates) is typed as *string so either shape
+// decodes cleanly.
 
 // ProductView is a single search result item from POST /products/search.
 type ProductView struct {
@@ -1881,10 +1878,6 @@ type SearchConversationsResponse struct {
 }
 
 // --- change requests ---
-//
-// entity-service only supports change requests on its ServiceNow data
-// source — DATA_SOURCE=postgres deployments don't register these routes at
-// all (404, not a data-shape difference like accounts/products).
 
 // CreateChangeRequestRequest is the input for POST /change-requests. Subject
 // is the only required field. entity-service's category/priority/impact/

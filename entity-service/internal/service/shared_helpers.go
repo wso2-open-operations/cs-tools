@@ -2156,8 +2156,7 @@ type snDateTimeLayout struct {
 
 // snSlashCreatedOnLayout is a third datetime format ServiceNow has started
 // sending for these same fields: slash-separated, day-first (DD/MM/YYYY),
-// e.g. "15/10/2026 13:48:20" — observed repeatedly in sn_writeback_failures
-// under entity_type=case_comment, operation=create. Same root cause as
+// e.g. "15/10/2026 13:48:20", seen on case comment creates. Same root cause as
 // snAltCreatedOnLayout (GlideRecord.getDisplayValue() rendering per session
 // locale instead of the canonical getValue()), just a different locale's
 // date ordering/separator.

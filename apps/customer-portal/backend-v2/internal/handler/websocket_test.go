@@ -760,11 +760,10 @@ func TestHandleWebSocket_CreateConversationError(t *testing.T) {
 func strPtr(s string) *string { return &s }
 
 // TestHandleWebSocket_ActivatesOpenConversationOnReply is the regression
-// guard for a real, reported bug: under DATA_SOURCE=postgres-servicenow-dual-write
-// a conversation is created in ServiceNow's own OPEN state (not the ACTIVE
-// state a conversation is meant to start in), and nothing ever moved it to
-// ACTIVE once Novera actually replied -- a conversation stayed "Open" in the
-// UI forever, however many messages were exchanged. handleMessage must PATCH
+// guard for a real, reported bug: a conversation in OPEN state (not the
+// ACTIVE state a conversation is meant to start in) was never moved to
+// ACTIVE once Novera actually replied -- it stayed "Open" in the UI forever,
+// however many messages were exchanged. handleMessage must PATCH
 // the conversation to ACTIVE once the agent's reply has been persisted,
 // whenever the conversation's current state (as entity-service reports it)
 // is OPEN.

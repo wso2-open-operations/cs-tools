@@ -39,186 +39,69 @@ Choreo publishes the wildcard route.
 ## This service is M2M-only — no end-user identity is ever forwarded
 
 Earlier revisions of this service optionally forwarded a caller-supplied
-`x-user-id-token` header to entity-service, for entity-service's ServiceNow-backed
-operations (which require a forwarded end-user identity and reject M2M-only
-requests — confirmed directly against `cs_entity_service`, which returns 401
-`Missing or invalid user ID token header.` on every such resource with no
-exceptions). That pass-through has been removed: this service's identity to
-entity-service is now unconditionally M2M, with no mechanism anywhere to carry an
-end-user token. Do not re-add one without confirming this decision no longer
-holds — see git history for the removal if context is needed.
+`x-user-id-token` header to entity-service. That pass-through has been removed:
+this service's identity to entity-service is unconditionally M2M, with no
+mechanism anywhere to carry an end-user token. Do not re-add one without
+confirming this decision no longer holds — see git history for the removal if
+context is needed.
 
-Practical implication: this service can only ever serve entity-service data that
-doesn't require a forwarded user identity (Postgres-backed operations). Any
-operation that can reach a ServiceNow-backed entity-service operation that
-*strictly requires* a forwarded user identity will get a mapped 401 from
-`mapUpstreamError` unconditionally, since there is no longer any path for a
-user token to reach entity-service. **`POST /incidents`/`POST /incidents/search`
-are a documented exception to this** — see their own paragraph below — because
-their underlying ServiceNow operation has a separately-configured M2M
-credential fallback, so it doesn't strictly require a forwarded user token the
-way `UpdateProject` does. (`CreateCaseComment` used to be in the same
-unconditional bucket as `UpdateProject` too, but no longer is on
-`DATA_SOURCE=postgres` -- see its own paragraph below.)
+Practical implication: an entity-service operation that strictly requires a
+forwarded user identity gets a mapped 401 from `mapUpstreamError` here, since
+there is no path for a user token to reach entity-service. Many operations do
+not need one: entity-service resolves a caller whose client id is in its
+`M2M_CLIENT_IDS` as an internal caller, and some writes take an `actorEmail`
+instead (below).
 
-**`PATCH /projects/{id}` (`UpdateProject`) is kept despite this — deliberately, not
-by oversight.** It was added for the Account Closure Process (ACP) automation, but
-it targets a ServiceNow-data-source-only entity-service operation that requires a
-forwarded end-user identity — something this service structurally cannot provide
-under an M2M-only model. **Every call to this endpoint currently receives a mapped
-401 from `mapUpstreamError`, unconditionally.** It's kept for API-shape
-completeness (a real caller has somewhere to point at, and the shape of the
-request/response is documented and stable), not because it works today.
+**`PATCH /projects/{id}` (`UpdateProject`)** was added for the Account Closure
+Process (ACP) automation. With no forwarded token, entity-service's
+`pgProjectUpdateService.resolveUpdatedBy` resolves the caller to its own client
+id only when that client has unrestricted scope (`M2M_CLIENT_IDS`); otherwise
+the call gets a mapped 401.
 
-**`POST /incidents` (`CreateIncident`) and `POST /incidents/search`
-(`SearchIncidents`) are NOT in the same "always 401" state as `UpdateProject`,
-despite proxying ServiceNow-backed entity-service incident operations.** Their
-underlying ServiceNow layer has a deliberate fallback: when no end-user identity
-token is forwarded, it uses a separately-configured M2M ServiceNow credential
-instead of erroring, and only 401s if that fallback credential is itself
-unconfigured in the target environment. A live end-to-end call through this
-exact path against `wso2sndev` on 2026-09-20 succeeded with no 401, creating a
-real incident (`INC0096966`). So whether these two endpoints 401 depends on the
-target ServiceNow environment's M2M credential configuration — it is not an
-unconditional consequence of this service being M2M-only. Treat a 401 from
-either endpoint as a possible outcome that depends on the environment's M2M
-ServiceNow credential: check that credential before retrying, and don't treat
-the 401 as proof the endpoint is permanently broken.
+**`POST /incidents`, `POST /incidents/search`, `POST /services/search` and
+`PATCH /incidents/{id}`** proxy Postgres-backed entity-service operations.
+`CreateIncident` attributes the create to the forwarded user, else to the
+calling client's id; `UpdateIncident` (wired updatable in
+`NewIncidentServiceWithPublisher`) attributes notes from a caller with no
+forwarded token to a system actor. `POST /services/search` backs
+`sre-alert-ingestion-service`'s live service-UUID resolution fallback (see that
+service's own CLAUDE.md) — a static label-to-UUID map is consulted first,
+synchronously, before an alert is ever buffered; this endpoint is only called,
+at delivery-attempt time, for a label the static map doesn't cover.
+`PATCH /incidents/{id}` was added for `sre-alert-ingestion-service`'s
+group-attach work-note push (see that service's own CLAUDE.md): when it attaches
+a new alert to an already-existing incident instead of creating one, it pushes a
+work note summarizing the new alert via this endpoint — best-effort,
+non-blocking, matching that service's existing failure-tolerance conventions.
 
-**`POST /services/search` (`SearchITServices`) uses this exact same
-M2M-fallback mechanism** — it proxies a ServiceNow-backed entity-service CMDB
-IT-service search operation, confirmed to go through the identical code path
-as `CreateIncident`/`SearchIncidents` above. It works over M2M the same way
-those two now do: a 401 is possible if the target environment's M2M
-ServiceNow credential isn't configured, but that is not unconditional.
+**`PATCH /cases/{id}` (`PatchCase`)** does not always need a forwarded token. A
+pure M2M caller is resolved to its own client id for the plain-field bundle
+(subject, description, deploymentId, deployedProductId, the fix-ETA group,
+relatedCaseId, workaroundProvided) and for `markFixIssued` with an `actorEmail`
+(trusted M2M clients only). The watch-list, assignee and acknowledge actions
+need a real end-user token and get a mapped 401 without one.
 
-**`PATCH /incidents/{id}` (`PatchIncident`) uses this exact same M2M-fallback
-mechanism as `CreateIncident`/`SearchIncidents`/`SearchITServices` above — but
-unlike `PATCH /cases/{id}` below, it has no Postgres-data-source path at
-all.** On `DATA_SOURCE=postgres`, entity-service's `incidentService.UpdateIncident`
-unconditionally returns a 503 (not supported on this data source yet — several
-fields have no backing Postgres column, and others would need comment-table
-side effects not implemented there); there is no field combination that
-succeeds. On `DATA_SOURCE=servicenow`, it goes through the identical
-M2M-credential-fallback code path as the other three endpoints above: a 401
-is possible if the target environment's M2M ServiceNow credential isn't
-configured, but not unconditional. **Do not describe this endpoint as "always
-401" (that's `UpdateProject`'s situation) or as a field-dependent partial
-exception like `PATCH /cases/{id}` (that endpoint's Postgres path narrows to
-specific fields instead of failing outright) — its actual behavior is
-"unconditionally ServiceNow-backed, no Postgres fallback, M2M-credential-
-dependent on that data source."**
-
-**`POST /services/search` (`SearchITServices`) uses this exact same
-M2M-fallback mechanism** — it proxies a ServiceNow-backed entity-service CMDB
-IT-service search operation, confirmed to go through the identical code path
-as `CreateIncident`/`SearchIncidents` above. It works over M2M the same way
-those two now do: a 401 is possible if the target environment's M2M
-ServiceNow credential isn't configured, but that is not unconditional. This
-endpoint backs `sre-alert-ingestion-service`'s live service-UUID resolution
-fallback (see that service's own CLAUDE.md) — a static label-to-UUID map is
-consulted first, synchronously, before an alert is ever buffered; this
-endpoint is only called, at delivery-attempt time, for a label the static map
-doesn't cover.
-
-**`PATCH /incidents/{id}` (`PatchIncident`) uses this exact same M2M-fallback
-mechanism as `CreateIncident`/`SearchIncidents`/`SearchITServices` above — but
-unlike `PATCH /cases/{id}` below, it has no Postgres-data-source path at
-all.** On `DATA_SOURCE=postgres`, entity-service's `incidentService.UpdateIncident`
-unconditionally returns a 503 (not supported on this data source yet — several
-fields have no backing Postgres column, and others would need comment-table
-side effects not implemented there); there is no field combination that
-succeeds. On `DATA_SOURCE=servicenow`, it goes through the identical
-M2M-credential-fallback code path as the other three endpoints above: a 401
-is possible if the target environment's M2M ServiceNow credential isn't
-configured, but not unconditional. **Do not describe this endpoint as "always
-401" (that's `UpdateProject`'s situation) or as a field-dependent partial
-exception like `PATCH /cases/{id}` (that endpoint's Postgres path narrows to
-specific fields instead of failing outright) — its actual behavior is
-"unconditionally ServiceNow-backed, no Postgres fallback, M2M-credential-
-dependent on that data source."** Added for `sre-alert-ingestion-service`'s
-group-attach work-note push (see that service's own CLAUDE.md): when it
-attaches a new alert to an already-existing incident instead of creating one,
-it pushes a work note summarizing the new alert via this endpoint —
-best-effort, non-blocking, matching that service's existing failure-tolerance
-conventions.
-
-The "deferred pending a captured end-user token" history below (from the owning
-team's internal issue, written by the engineer who built the ACP path) describes
-`UpdateProject`'s situation specifically — that endpoint's ServiceNow operation
-has no equivalent M2M fallback, so it remains unconditionally 401 as described.
-
-**`PATCH /cases/{id}` (`PatchCase`) is a partial exception to "always 401" —
-know the difference before assuming every writable endpoint here behaves like
-`UpdateProject`, and know that its behavior depends on entity-service's own
-data source, not just on which fields are sent.**
-
-- On `DATA_SOURCE=postgres`, a state/severity/workState update (optionally
-  combined with resolutionCode/cause/closeNotes when state is closed or
-  solution_proposed) **succeeds** through this M2M-only service — that path in
-  entity-service's `case_service.go` never checks a forwarded identity token.
-  Every other field this request shape accepts (watchList, assigneeEmail,
-  type and its companions, parentId, relatedCaseId, autocloseHoldUntil,
-  subject, description, deploymentId, deployedProductId, the fix-ETA group,
-  acknowledge, workaroundProvided) is rejected there with a **400**, not a
-  401 — entity-service's Postgres path explicitly refuses them as
-  ServiceNow-only, without ever reaching a token check.
-- On `DATA_SOURCE=servicenow`, entity-service's `sn_case_service.go` requires
-  a forwarded identity token for every field this operation accepts,
-  including a bare state/severity/workState update — so on that data source,
-  every call through this service gets a mapped **401**, the same as
-  `UpdateProject`, with no field combination that succeeds.
-
-Don't assume a 401 here means the endpoint is broken the way `UpdateProject`
-is, and don't assume a 400 here means bad input from the caller — check both
-which fields were sent and which data source entity-service is running.
-
-**`POST /cases/{id}/comments` (`CreateCaseComment`) is now a partial
-exception to "always 401" too, mirroring `POST /cases/{id}/tags`'s M2M
-`actorEmail` path. Know the difference before assuming it's still stuck in
-the always-401 state described in earlier revisions of this doc.**
-
-- On `DATA_SOURCE=postgres`, this handler injects this service's own
-  configured `UMT_INTEGRATION_ACTOR_EMAIL` into the request body as
-  `actorEmail`, never taken from the caller, the same way `AddCaseTag`
-  injects it. entity-service checks it against its own
-  `M2M_TRUSTED_ACTOR_EMAILS` allowlist and, when it matches, creates the
-  comment with no forwarded token required. **Succeeds** today when
-  `UMT_INTEGRATION_ACTOR_EMAIL` is configured and allowlisted; **403** if
-  it's unset or not on the allowlist.
-- On `DATA_SOURCE=servicenow`, entity-service's `sn_case_service.go` never
-  hard-required a token locally to begin with, it just forwards whatever
-  `x-user-id-token` is on the request (possibly empty) straight to
-  ServiceNow, and a caller-supplied `actorEmail` is accepted but silently
-  ignored there (a plain passthrough, mirroring `AddCaseTagAs`'s own SN-mode
-  counterpart). Since this service never forwards a token, every call on
-  this data source still gets a mapped **401** from ServiceNow itself, same
-  as before this fix.
-
-`POST /cases/{id}/tags` (`AddCaseTag`, see `cases.go`) injects
-`UMT_INTEGRATION_ACTOR_EMAIL` the same way, for the same
-Postgres-succeeds/ServiceNow-still-401 split described above.
+**`POST /cases/{id}/comments` (`CreateCaseComment`) and
+`POST /cases/{id}/tags` (`AddCaseTag`)** inject this service's own configured
+`UMT_INTEGRATION_ACTOR_EMAIL` into the request body as `actorEmail`, never taken
+from the caller. entity-service honors it only when this service's client id is
+in its `M2M_CLIENT_IDS`: the write succeeds with no forwarded token when it is,
+and returns **403** when `UMT_INTEGRATION_ACTOR_EMAIL` is unset or the client id
+is not in that list.
 
 ## `POST /alert-incident-mappings` and `POST /alert-incident-mappings/lookup` are functional today
 
 **Unlike `PATCH /projects/{id}` above, these two endpoints are NOT stuck in an
-always-401 state.** They proxy a Postgres-only entity-service operation with no
-ServiceNow dependency, so no forwarded end-user identity is required — this
-service's M2M-only identity to entity-service is sufficient on its own. A
+always-401 state.** They proxy a Postgres-only entity-service operation, so no forwarded end-user
+identity is required — this service's M2M-only identity to entity-service is sufficient on its own. A
 caller through Choreo's gateway can expect a real `201`/`200` from these today,
-not a guaranteed `401`. (`POST /incidents` and `POST /incidents/search` are
-also not guaranteed-401 — see their own paragraph above — but unlike these two,
-their success still depends on the target ServiceNow environment's M2M
-credential being configured.) Don't assume every endpoint in this service is in
-the "kept for API-shape completeness, doesn't work yet" state described above —
-check whether the underlying entity-service operation is ServiceNow-backed
-(needs either a forwarded identity or a configured M2M fallback) or
-Postgres-only (works fine over M2M unconditionally) before documenting a new
-endpoint one way or the other.
+not a guaranteed `401`. Don't assume every endpoint in this service gets a 401 —
+check whether the underlying entity-service operation requires a forwarded
+identity before documenting a new endpoint one way or the other.
 
-## Contacts and opportunity reads on `DATA_SOURCE=postgres`
+## Contacts and opportunity reads
 
-Contacts search and opportunity/invoice/link reads work over M2M only if this service's client id is in entity-service's `AUTH_INTERNAL_CLIENT_IDS`; otherwise 401/403.
+Contacts search and opportunity/invoice/link reads work over M2M only if this service's client id is in entity-service's `M2M_CLIENT_IDS`; otherwise 401/403.
 
 ## Catalog searches (`/products`, `/deployments`, `/deployed-products`)
 
@@ -305,11 +188,10 @@ make build   # runs tests then compiles ./cmd/server
 
 0. **Confirm the upstream operation doesn't require a forwarded end-user
    identity first.** This service is M2M-only with no mechanism to carry one —
-   if the entity-service operation you want to expose is ServiceNow-backed and
-   requires `x-user-id-token`, calls will always 401 here (see `UpdateProject`
-   above, kept deliberately in that state). Know this going in rather than being
-   surprised by it later — a new endpoint in this situation should document the
-   same "always 401 today" reality rather than implying it works.
+   if the entity-service operation you want to expose requires
+   `x-user-id-token`, calls will 401 here. Know this going in rather than being
+   surprised by it later — a new endpoint in this situation should document that
+   reality rather than implying it works.
 1. **Upstream client** (`internal/entity/entity.go`) — add a method on `Client`
    that calls `c.do()`; use `url.PathEscape()` for every path parameter
 2. **Handler interface** — extend the local interface in the relevant handler file

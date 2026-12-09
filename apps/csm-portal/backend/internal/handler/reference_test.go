@@ -18,9 +18,12 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -319,6 +322,48 @@ type fakeTeamSearchClient struct {
 func (f *fakeTeamSearchClient) SearchTeams(_ context.Context, body []byte) ([]byte, error) {
 	f.body = body
 	return f.resp, f.err
+}
+
+// pagedTeamSearchClient serves total teams and, like entity-service, refuses a
+// page larger than 50.
+type pagedTeamSearchClient struct {
+	total int
+	pages []int
+}
+
+func (f *pagedTeamSearchClient) SearchTeams(_ context.Context, body []byte) ([]byte, error) {
+	var req struct {
+		Pagination struct{ Limit, Offset int } `json:"pagination"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	if req.Pagination.Limit > 50 {
+		return nil, errors.New("limit cannot exceed 50")
+	}
+	f.pages = append(f.pages, req.Pagination.Limit)
+	teams := []map[string]string{}
+	for i := req.Pagination.Offset; i < min(req.Pagination.Offset+req.Pagination.Limit, f.total); i++ {
+		teams = append(teams, map[string]string{"id": fmt.Sprintf("team-%d", i), "name": fmt.Sprintf("Team %d", i)})
+	}
+	return json.Marshal(map[string]any{"teams": teams, "total": f.total})
+}
+
+func TestReferenceHandler_SearchTeams_PagesLargeRequests(t *testing.T) {
+	fake := &pagedTeamSearchClient{total: 120}
+	h := NewReferenceHandler(testDirectory(t)).WithEntityClient(fake)
+	w := httptest.NewRecorder()
+	h.SearchTeams(w, withUser(httptest.NewRequest(http.MethodPost, "/teams/search",
+		strings.NewReader(`{"pagination":{"limit":120}}`))))
+
+	assertStatus(t, w, http.StatusOK)
+	got := decodeJSON[directory.SearchTeamsResponse](t, w)
+	if len(got.Teams) != 120 || got.Total != 120 {
+		t.Errorf("got %d teams, total %d, want 120 and 120", len(got.Teams), got.Total)
+	}
+	if want := []int{50, 50, 20}; !slices.Equal(fake.pages, want) {
+		t.Errorf("upstream page sizes = %v, want %v", fake.pages, want)
+	}
 }
 
 func TestReferenceHandler_SearchTeams_FromEntityService(t *testing.T) {

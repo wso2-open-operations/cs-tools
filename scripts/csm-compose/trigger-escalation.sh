@@ -21,9 +21,8 @@
 #
 # WHY THIS EXISTS, AND WHAT IT IS NOT
 #
-# POST /incidents returns 503 on DATA_SOURCE=postgres, so a local stack cannot
-# create an incident the way production does. Everything after the publish is
-# real and running, though, so this skips only the creation: the topic, the
+# This skips the case creation itself and publishes the event directly.
+# Everything after the publish is real and running: the topic, the
 # consumer group, the decode and the engine are all the live ones.
 #
 # It publishes using entity-service's OWN copy of the event struct. The two

@@ -477,8 +477,7 @@ func (c *CustomerEntityClient) PatchDeployment(ctx context.Context, deploymentID
 }
 
 // SetDeploymentAirGapped calls PUT /deployments/{id}/air-gapped on the entity service.
-// The route is internal-only and Postgres-only there (absent under DATA_SOURCE=servicenow,
-// so a 404 means either an unknown deployment or a ServiceNow-backed entity service).
+// The route is internal-only there; a 404 means an unknown deployment.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) SetDeploymentAirGapped(ctx context.Context, deploymentID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPut, fmt.Sprintf("/deployments/%s/air-gapped", url.PathEscape(deploymentID)), body)
