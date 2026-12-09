@@ -42,7 +42,8 @@ type AccessService interface {
 	//      from x-user-id-token (step 4), never unconditionally trusted --
 	//      checked first, and deliberately not overridable by this client id
 	//      also appearing in M2MClientIDs or equaling CSMPortalBackendClientID by
-	//      mistake (see AccessClientConfig's own doc comment).
+	//      mistake (see AccessClientConfig's own doc comment). For an INTERNAL-only
+	//      user its view header decides the scope (see internalViewFor).
 	//   2. Otherwise, Bearer names CSMPortalBackendClientID: unrestricted ONLY if
 	//      x-user-id-token's email also ends in CSMPortalUserDomain
 	//      (case-insensitive); otherwise refused (403) outright, not
@@ -84,6 +85,10 @@ type AccessClientConfig struct {
 	// checked first and always resolved from the forwarded user token,
 	// never unconditionally trusted -- see ResolveScope.
 	CustomerPortalBackendClientID string
+	// ViewModesEnabled is config.Config.CustomerPortalViewModesEnabled: the
+	// customer portal backend's x-portal-view header decides how an INTERNAL
+	// user is scoped. Off, only the older x-scope-to-memberships header counts.
+	ViewModesEnabled bool
 }
 
 type accessService struct {
@@ -140,7 +145,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 			if id.UserEmail == "" {
 				return AccessScope{}, &apierror.UnauthorizedError{Msg: "a user token (x-user-id-token) is required for this client"}
 			}
-			scope, err := s.scopeForUser(ctx, id.UserEmail, id.ScopeToMemberships)
+			scope, err := s.scopeForUser(ctx, id.UserEmail, s.internalViewFor(id))
 			if err != nil {
 				return AccessScope{}, err
 			}
@@ -172,7 +177,35 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 	if id.UserEmail == "" {
 		return AccessScope{}, &apierror.UnauthorizedError{Msg: "a user token (x-user-id-token) or an authorized internal client credential is required"}
 	}
-	return s.scopeForUser(ctx, id.UserEmail, false)
+	return s.scopeForUser(ctx, id.UserEmail, internalViewStaff)
+}
+
+// internalView is how an INTERNAL-only user is scoped. It never changes what
+// an external user gets.
+type internalView int
+
+const (
+	internalViewStaff       internalView = iota // every project, as staff (the default)
+	internalViewMemberships                     // contact projects only, still as staff
+	internalViewCustomer                        // contact projects only, as a customer
+)
+
+const portalViewAll = "all"
+
+// internalViewFor picks the view for a customer portal backend request. With
+// view modes on, the tab decides and anything but "all" gets the lowest
+// privilege, so a missing header never widens access.
+func (s *accessService) internalViewFor(id auth.Identity) internalView {
+	if !s.client.ViewModesEnabled {
+		if id.ScopeToMemberships {
+			return internalViewMemberships
+		}
+		return internalViewStaff
+	}
+	if id.PortalView == portalViewAll {
+		return internalViewStaff
+	}
+	return internalViewCustomer
 }
 
 // isCSMPortalUserDomain reports whether email ends in
@@ -193,7 +226,7 @@ func (s *accessService) isCSMPortalUserDomain(email string) bool {
 // is ambiguous. An email with no row at all is refused: unlike an internal
 // caller (see ResolveScope), a non-internal caller gets no benefit of the
 // doubt for an unknown user.
-func (s *accessService) scopeForUser(ctx context.Context, email string, scopeToMemberships bool) (AccessScope, error) {
+func (s *accessService) scopeForUser(ctx context.Context, email string, view internalView) (AccessScope, error) {
 	users, err := s.repo.UsersByEmail(ctx, email)
 	if err != nil {
 		return AccessScope{}, err
@@ -226,16 +259,17 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, scopeToM
 		// genuinely WSO2 staff; see AccessScope.HasInternalAccess's own doc
 		// comment for why that distinction has to survive this branch.
 		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: internal}, nil
-	case internal && !other && scopeToMemberships:
+	case internal && !other && view != internalViewStaff:
 		// Opt-in by the customer portal backend (the only caller that reaches
-		// here with the flag; see ResolveScope): an INTERNAL user scoped like
-		// an external one, to the projects they are a registered contact of.
-		// This only narrows what the unrestricted branch below would return.
+		// here with a view other than staff; see ResolveScope): an INTERNAL
+		// user scoped like an external one, to the projects they are a
+		// registered contact of. This only narrows what the unrestricted
+		// branch below would return. As a customer they get no internal access.
 		ids, err := s.repo.RegisteredProjectIDs(ctx, email)
 		if err != nil {
 			return AccessScope{}, err
 		}
-		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: true, AuditActor: email}, nil
+		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: view == internalViewMemberships, AuditActor: email}, nil
 	case internal && !other:
 		// AuditActor, not ViewerEmail (which also marks a CSM portal caller, see
 		// user_service.go): staff using a portal are still named in the audit log.

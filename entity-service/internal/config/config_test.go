@@ -1289,3 +1289,16 @@ func TestLoad_AuditLogEnabled(t *testing.T) {
 		}
 	}
 }
+
+// TestLoad_CustomerPortalViewModesEnabled pins the view modes switch: off unless
+// it parses as true, so a typo keeps internal users treated as before.
+func TestLoad_CustomerPortalViewModesEnabled(t *testing.T) {
+	for value, want := range map[string]bool{
+		"": false, "true": true, "false": false, "garbage": false,
+	} {
+		t.Setenv("CUSTOMER_PORTAL_VIEW_MODES_ENABLED", value)
+		if got := Load().CustomerPortalViewModesEnabled; got != want {
+			t.Errorf("CUSTOMER_PORTAL_VIEW_MODES_ENABLED=%q -> %v, want %v", value, got, want)
+		}
+	}
+}

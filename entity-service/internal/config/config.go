@@ -693,6 +693,13 @@ type Config struct {
 	// wired to unconditional, RLS-bypassing access to every project and
 	// case for every customer.
 	CustomerPortalBackendClientID string
+	// CustomerPortalViewModesEnabled lets the customer portal backend choose, per
+	// request, how an internal user is treated: as a customer on their own
+	// projects ("my", the default) or as staff ("all")
+	// (CUSTOMER_PORTAL_VIEW_MODES_ENABLED). Defaults to false, which keeps
+	// today's behaviour. Turn it on only after the customer portal web app
+	// ships its tabs, or staff lose their all-projects list.
+	CustomerPortalViewModesEnabled bool
 	// SalesEntity* is the Choreo connection to REST sales/sales-entity-service
 	// (POST /customer-search), not GraphQL sales/entity-graphql-service and not
 	// Salesforce. The four connection fields are all-or-nothing like Event Hub.
@@ -973,6 +980,7 @@ func Load() *Config {
 	cfg.ACPInternalEmailDomains = splitComma(os.Getenv("ACP_INTERNAL_EMAIL_DOMAINS"))
 	cfg.ACPReactivationPollInterval = envDuration("ACP_REACTIVATION_POLL_INTERVAL", 5*time.Second)
 	cfg.AuditLogEnabled = getBoolOrDefault("CSM_AUDIT_LOG_ENABLED", false)
+	cfg.CustomerPortalViewModesEnabled = getBoolOrDefault("CUSTOMER_PORTAL_VIEW_MODES_ENABLED", false)
 	cfg.AuditLogMonthsAhead = envIntInRange("CSM_AUDIT_LOG_MONTHS_AHEAD", 3, 2, 24)
 	cfg.AuditLogRetentionMonths = envIntInRange("CSM_AUDIT_LOG_RETENTION_MONTHS", 18, 12, 120)
 	cfg.CSMMigrationCustomerEngagementIngestEnabled = envFlagOn("CSM_MIGRATION_CUSTOMER_ENGAGEMENT_INGEST_ENABLED")

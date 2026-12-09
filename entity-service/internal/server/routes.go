@@ -74,6 +74,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		CSMPortalBackendClientID:      cfg.CSMPortalBackendClientID,
 		CSMPortalUserDomain:           cfg.CSMPortalUserDomain,
 		CustomerPortalBackendClientID: cfg.CustomerPortalBackendClientID,
+		ViewModesEnabled:              cfg.CustomerPortalViewModesEnabled,
 	})
 
 	userRepo := repository.NewUserRepository(db)

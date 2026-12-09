@@ -468,3 +468,73 @@ func TestAccessService_ResolveScope_ScopeToMemberships(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessService_ResolveScope_PortalView(t *testing.T) {
+	viewModesOn := testClientConfig
+	viewModesOn.ViewModesEnabled = true
+
+	internalUser := []repository.AccessUser{userOf("INTERNAL", true)}
+	tests := []struct {
+		name         string
+		config       AccessClientConfig
+		id           auth.Identity
+		users        []repository.AccessUser
+		wantAll      bool
+		wantProjects []string
+		wantInternal bool // HasInternalAccess
+	}{
+		{"flag off: the view header changes nothing for staff",
+			testClientConfig, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", PortalView: "my"},
+			internalUser, true, nil, true},
+		{"flag off: the older header still scopes staff, who stay staff",
+			testClientConfig, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ScopeToMemberships: true, PortalView: "all"},
+			internalUser, false, []string{"p1"}, true},
+		{"flag on: no view is a customer on their contact projects",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com"},
+			internalUser, false, []string{"p1"}, false},
+		{"flag on: my is a customer on their contact projects",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", PortalView: "my"},
+			internalUser, false, []string{"p1"}, false},
+		{"flag on: an unknown view gets the lowest privilege",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", PortalView: "everything"},
+			internalUser, false, []string{"p1"}, false},
+		{"flag on: all is staff",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", PortalView: "all"},
+			internalUser, true, nil, true},
+		{"flag on: the older header does not widen or narrow anything",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ScopeToMemberships: true, PortalView: "all"},
+			internalUser, true, nil, true},
+		{"flag on: all on a customer changes nothing",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "c@example.com", PortalView: "all"},
+			[]repository.AccessUser{userOf("EXTERNAL", true)}, false, []string{"p1"}, false},
+		{"flag on: all on a mixed identity still follows the external rule",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "m@wso2.com", PortalView: "all"},
+			[]repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, false, []string{"p1"}, true},
+		{"flag on: the CSM portal client ignores the view",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com", PortalView: "my"},
+			nil, true, nil, true},
+		{"flag on: a machine client ignores the view",
+			viewModesOn, auth.Identity{Validated: true, ClientID: "csm-backend", UserEmail: "s@wso2.com", PortalView: "my"},
+			nil, true, nil, false},
+		{"flag on: a user token with no client ignores the view",
+			viewModesOn, auth.Identity{Validated: true, UserEmail: "s@wso2.com", PortalView: "my"},
+			internalUser, true, nil, true},
+	}
+	for _, tt := range tests {
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}}
+		scope, err := NewAccessService(repo, tt.config).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if scope.Unrestricted != tt.wantAll {
+			t.Errorf("%s: Unrestricted = %v, want %v", tt.name, scope.Unrestricted, tt.wantAll)
+		}
+		if !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
+			t.Errorf("%s: ProjectIDs = %v, want %v", tt.name, scope.ProjectIDs, tt.wantProjects)
+		}
+		if scope.HasInternalAccess != tt.wantInternal {
+			t.Errorf("%s: HasInternalAccess = %v, want %v", tt.name, scope.HasInternalAccess, tt.wantInternal)
+		}
+	}
+}
