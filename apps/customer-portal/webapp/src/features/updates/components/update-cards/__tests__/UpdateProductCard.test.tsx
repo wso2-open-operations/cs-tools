@@ -22,7 +22,8 @@ import type { RecommendedUpdateLevelItem } from "@features/updates/types/updates
 const mockItem: RecommendedUpdateLevelItem = {
   productName: "WSO2 Identity Server",
   productBaseVersion: "6.1.0",
-  startingUpdateLevel: 10,
+  // Starting level differs from endingUpdateLevel on purpose so a wrong-field read fails the test.
+  startingUpdateLevel: 9,
   recommendedUpdateLevel: 15,
   installedUpdatesCount: 5,
   installedSecurityUpdatesCount: 2,
