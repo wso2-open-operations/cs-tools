@@ -360,7 +360,7 @@ func BuildPlan(ctx context.Context, t Trigger, policies map[string]PriorityPolic
 	return plan, nil
 }
 
-// lastScheduled is when the plan's last call or rung email is due: the
+// lastScheduled is when the plan's last call, rung email or push is due: the
 // ladder's whole length. Zero for a plan with neither.
 func (p Plan) lastScheduled() time.Time {
 	var last time.Time
@@ -368,6 +368,11 @@ func (p Plan) lastScheduled() time.Time {
 		last = p.Calls[n-1].At
 	}
 	for _, m := range p.Emails {
+		if m.At.After(last) {
+			last = m.At
+		}
+	}
+	for _, m := range p.Pushes {
 		if m.At.After(last) {
 			last = m.At
 		}

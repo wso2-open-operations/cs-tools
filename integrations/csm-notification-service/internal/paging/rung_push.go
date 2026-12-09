@@ -123,7 +123,11 @@ func (e *Engine) planPushes(ctx context.Context, plan *Plan, got map[Level][]Rec
 		}
 		var to []Recipient
 		if holders != nil {
-			all, err := holders.TierHolders(ctx, level, t.Routing)
+			// Whoever holds the tier when the rung opens, as BuildPlan asks
+			// for the rung's call: at a handover that is the incoming holder.
+			rc := t.Routing
+			rc.At = at
+			all, err := holders.TierHolders(ctx, level, rc)
 			if err != nil {
 				slog.WarnContext(ctx, "escalation: could not read the rung's tier holders; pushing the rung's call people",
 					"incidentId", t.IncidentID, "level", level.String(), "err", err)

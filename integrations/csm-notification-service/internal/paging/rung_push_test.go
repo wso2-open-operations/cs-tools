@@ -249,3 +249,45 @@ func TestTierHolders_EveryHolderPickFirst(t *testing.T) {
 		t.Errorf("L4 holders = %v; want nobody", emails(got))
 	}
 }
+
+// A rung's push goes to whoever holds its tier when the rung opens, as the
+// rung's call does: across a handover, the incoming L2 and not the one who
+// has gone off.
+func TestRungPush_TierHoldersWhenTheRungOpens(t *testing.T) {
+	ctx := context.Background()
+	push, store, now := &fakePush{}, newMemStore(), testClock
+	e := pushEngine(overlapRota(), push, store, &now)
+	e.resolver = NewTeamScheduleResolver(handoverReader{
+		stubScheduleReader: overlapRota(),
+		handover:           testClock.Add(5 * time.Minute),
+		after: []onDutyAssignment{
+			held("a-l1-tz2", "apollo", "SRE_TZ2_L1", ""),
+			held("a-l2-new", "apollo", "SRE_TZ2", "L2"),
+			held("a-l3", "apollo", "SRE_TZ2", "L3"),
+		},
+	}, sreTeams, nil)
+	if err := e.Handle(ctx, created(t, "Apollo", "HIGH")); err != nil {
+		t.Fatal(err)
+	}
+	tickAt(t, e, &now, testClock)
+	tickAt(t, e, &now, testClock.Add(5*time.Minute))
+	if len(push.sent) != 2 {
+		t.Fatalf("pushes %v; want the L1 and L2 pushes", pushTargets(push.sent))
+	}
+	if got := push.sent[1].Target.Users; !reflect.DeepEqual(got, []string{"a-l2-new@example.com"}) {
+		t.Errorf("L2 push to %v; want only the incoming L2", got)
+	}
+}
+
+// A plan with pushes but no calls is as long as its last push, so the stale
+// check does not drop it while a push is still due.
+func TestPlan_LastScheduledCountsPushes(t *testing.T) {
+	last := testClock.Add(10 * time.Minute)
+	p := Plan{Pushes: []PlannedPush{{Level: Level0, At: testClock}, {Level: Level2, At: last}}}
+	if got := p.lastScheduled(); !got.Equal(last) {
+		t.Errorf("lastScheduled = %v; want the last push, %v", got, last)
+	}
+	if got := (Plan{}).lastScheduled(); !got.IsZero() {
+		t.Errorf("empty plan lastScheduled = %v; want zero", got)
+	}
+}
