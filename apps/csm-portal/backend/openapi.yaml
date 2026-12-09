@@ -3279,7 +3279,7 @@ paths:
         onboardingGoLivePlanDate, onboardingGoLiveDate, onboardingExpiryDate,
         onboardingProductionReadinessCompletionDate)
         need onboarding_lead or admin (a cs_engineer alone gets 403); every other field needs cs_engineer or admin (an onboarding_lead
-        alone gets 403); closureState needs project_state_manager or admin, and suspensionProcessOverridden needs admin. A body mixing fields needs
+        alone gets 403); closureState and suspensionProcessOverridden need project_state_manager or admin. A body mixing fields needs
         every permission the fields it sets require. The caller also needs
         read access to the project separately: onboarding_lead and project_state_manager grant none.
       operationId: patchProjectsId
@@ -26421,7 +26421,7 @@ components:
         simple toggles; the closure-state fields track sub-states of an
         Account Closure Process and are only applicable to projects sourced
         from the backing data source. closureState requires the project_state_manager or admin role;
-        suspensionProcessOverridden requires the admin role;
+        suspensionProcessOverridden requires the project_state_manager or admin role;
         onboardingStatus, onboardingOwner and the five onboarding dates
         require the onboarding_lead or admin role; every other field requires the ordinary write permission
         (cs_engineer or admin).
