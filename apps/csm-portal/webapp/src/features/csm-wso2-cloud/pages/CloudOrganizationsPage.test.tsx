@@ -18,11 +18,16 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DIRECTORY_DOWN, fakeCloudBackend, ORGS } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import CloudOrganizationsPage from "./CloudOrganizationsPage";
 
 // QueryErrorState reaches the real API config, which reads window.config at load.
 vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
+vi.mock("@api/backend/client", async (importOriginal) => {
+  const { fakeCloudBackend } = await import("@features/csm-wso2-cloud/test/fakeCloudRequestsBackend");
+  return { ...(await importOriginal<object>()), useBackendApi: () => fakeCloudBackend.api };
+});
 
 function DetailProbe() {
   const location = useLocation();
@@ -48,51 +53,85 @@ function renderPage(initialEntry = "/wso2-cloud/organizations") {
   );
 }
 
-describe("CloudOrganizationsPage", () => {
-  it("lists every organisation an owner has", async () => {
-    renderPage();
-    fireEvent.change(screen.getByLabelText("Search organizations"), { target: { value: "jane.doe@example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+function search(value: string) {
+  fireEvent.change(screen.getByLabelText("Find an organization"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+}
 
-    expect(await screen.findByText("acme-dev")).toBeInTheDocument();
-    expect(screen.getByText("acme")).toBeInTheDocument();
-    expect(screen.queryByText("globex")).not.toBeInTheDocument();
+describe("CloudOrganizationsPage", () => {
+  beforeEach(() => fakeCloudBackend.reset());
+
+  it("asks for an exact handle or ID before searching, and says what WSO2 Cloud cannot search", () => {
+    renderPage();
+    expect(screen.getByText("Enter an organization's exact handle or ID to find it.")).toBeInTheDocument();
+    expect(screen.getByText(/does not offer search by part of a handle, name or email/)).toBeInTheDocument();
   });
 
-  it("opens an organisation directly when its exact handle is searched", async () => {
+  it("opens an organisation directly when its exact handle is searched, case ignored", async () => {
     renderPage();
-    fireEvent.change(screen.getByLabelText("Search organizations"), { target: { value: "globex" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    search("GLOBEX");
 
     expect(await screen.findByText("detail page")).toBeInTheDocument();
-    expect(screen.getByTestId("from")).toHaveTextContent("/wso2-cloud/organizations?q=globex");
+    expect(screen.getByTestId("from")).toHaveTextContent("/wso2-cloud/organizations?q=GLOBEX");
+    expect(fakeCloudBackend.handleLookups).toEqual(["globex"]);
   });
 
-  it("lists an exact match instead of reopening it when reached with the query already in the URL", async () => {
+  it("opens an organisation by its ID without a handle lookup", async () => {
+    renderPage();
+    search(ORGS.acme.id.toUpperCase());
+
+    expect(await screen.findByText("detail page")).toBeInTheDocument();
+    expect(fakeCloudBackend.handleLookups).toEqual([]);
+  });
+
+  it("refuses an email or a partial name without asking WSO2 Cloud", () => {
+    renderPage();
+    search("jane.doe@example.com");
+    expect(screen.getByText(/cannot find an organization by email/)).toBeInTheDocument();
+    search("Acme Corp");
+    expect(screen.getByText(/That is not a handle/)).toBeInTheDocument();
+    expect(fakeCloudBackend.handleLookups).toEqual([]);
+  });
+
+  it("says when no organisation has the handle", async () => {
+    renderPage();
+    search("nobody");
+    expect(await screen.findByText('No WSO2 Cloud organization has the handle "nobody".')).toBeInTheDocument();
+  });
+
+  it("shows WSO2 Cloud's refusal: an ambiguous handle, or the directory not connected", async () => {
+    fakeCloudBackend.ambiguousHandles = ["acme"];
+    renderPage();
+    search("acme");
+    expect(await screen.findByText(/More than one WSO2 Cloud organization has this handle/)).toBeInTheDocument();
+
+    fakeCloudBackend.directoryDown = true;
+    search("acme-dev");
+    expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
+  });
+
+  it("lists the match instead of reopening it when reached with the query already in the URL", async () => {
     renderPage("/wso2-cloud/organizations?q=globex");
 
-    expect(await screen.findByText("Globex")).toBeInTheDocument();
+    expect(await screen.findByText("Globex Corporation")).toBeInTheDocument();
+    expect(screen.getByText(ORGS.globex.id)).toBeInTheDocument();
+    expect(screen.getByText("EU")).toBeInTheDocument();
     expect(screen.queryByText("detail page")).not.toBeInTheDocument();
   });
 
-  it("still opens an exact match submitted after an empty search", async () => {
+  it("still opens a match submitted after an empty search", async () => {
     renderPage();
-    const box = () => screen.getByLabelText("Search organizations");
-    fireEvent.change(box(), { target: { value: "jane.doe@example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText("acme-dev")).toBeInTheDocument();
-
-    fireEvent.change(box(), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.change(box(), { target: { value: "globex" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    search("nobody");
+    expect(await screen.findByText(/No WSO2 Cloud organization has the handle/)).toBeInTheDocument();
+    search("");
+    search("acme");
 
     expect(await screen.findByText("detail page")).toBeInTheDocument();
   });
 
-  it("opens the exact match when the same query is submitted again", async () => {
+  it("opens the match when the same query is submitted again", async () => {
     renderPage("/wso2-cloud/organizations?q=globex");
-    expect(await screen.findByText("Globex")).toBeInTheDocument();
+    expect(await screen.findByText("Globex Corporation")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
 

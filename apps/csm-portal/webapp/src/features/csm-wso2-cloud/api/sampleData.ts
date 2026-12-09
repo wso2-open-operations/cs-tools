@@ -15,18 +15,17 @@
 // under the License.
 
 /**
- * In-memory sample organisations and users for the WSO2 Cloud section.
+ * In-memory sample users for the WSO2 Cloud section.
  *
- * The WSO2 Cloud API the Ops portal calls for organisation search and user
- * lookups is still to be confirmed with the cloud team. The organisation and
- * user hooks go through the functions below, so swapping in the real API means
- * changing those hooks' `queryFn` and deleting this file, not touching the
- * pages. Requests are real: they come from the portal backend
- * (`cloudRequestsApi.ts`), and approving one does not change anything here.
+ * WSO2 Cloud's Directory API only gives a user's email from their id: no
+ * search, no status and no user actions, so the user hooks go through the
+ * functions below until WSO2 Cloud offers more. Organisations and requests are
+ * real: they come from the portal backend (`cloudRequestsApi.ts`), and approving
+ * a request does not change anything here.
  *
  * Everything here is made up.
  */
-import type { CloudOrganization, CloudUser } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import type { CloudUser } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 const SAMPLE_DELAY_MS = 300;
 
@@ -34,68 +33,14 @@ function delay<T>(value: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(value), SAMPLE_DELAY_MS));
 }
 
-const ORGANIZATIONS: CloudOrganization[] = [
-  {
-    id: "0f6c1a52-5b1e-4c39-9a51-2d7e1f3b8a01",
-    handle: "acme",
-    name: "Acme Corp",
-    owner: { id: "u-1001", email: "jane.doe@example.com" },
-    tier: "free",
-    limits: {
-      monthlyActiveUsers: 1000,
-      serviceProviders: 5,
-      identityProviders: 1,
-      subOrganizations: 1,
-      supportLevel: "community",
-    },
-    createdOn: "2025-02-10T10:44:56Z",
-  },
-  {
-    id: "4b2d9e7c-0a3f-4e11-8c6d-7f5a2b9c1e02",
-    handle: "acme-dev",
-    name: "Acme Corp (dev)",
-    owner: { id: "u-1001", email: "jane.doe@example.com" },
-    tier: "payg",
-    limits: {
-      monthlyActiveUsers: 15000,
-      serviceProviders: 20,
-      identityProviders: 5,
-      subOrganizations: 10,
-      supportLevel: "community",
-    },
-    createdOn: "2025-06-02T08:15:00Z",
-  },
-  {
-    id: "9e8a7b6c-1d2e-4f30-a1b2-c3d4e5f60703",
-    handle: "globex",
-    name: "Globex",
-    owner: { id: "u-1002", email: "john.smith@example.com" },
-    tier: "enterprise",
-    limits: {
-      monthlyActiveUsers: 250000,
-      serviceProviders: 100,
-      identityProviders: 25,
-      subOrganizations: 50,
-      supportLevel: "premium",
-    },
-    createdOn: "2024-11-20T14:02:11Z",
-  },
-  {
-    id: "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e04",
-    handle: "initech",
-    name: "Initech",
-    owner: { id: "u-1003", email: "alex.lee@example.org" },
-    tier: "free",
-    limits: {
-      monthlyActiveUsers: 1000,
-      serviceProviders: 5,
-      identityProviders: 1,
-      subOrganizations: 1,
-      supportLevel: "community",
-    },
-    createdOn: "2026-03-14T09:30:00Z",
-  },
-];
+// The organisations the sample users belong to. The backend's dry-run Directory
+// knows the same ids and handles, so they open on a local stack.
+const ORG_IDS = {
+  acme: "0f6c1a52-5b1e-4c39-9a51-2d7e1f3b8a01",
+  acmeDev: "4b2d9e7c-0a3f-4e11-8c6d-7f5a2b9c1e02",
+  globex: "9e8a7b6c-1d2e-4f30-a1b2-c3d4e5f60703",
+  initech: "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e04",
+};
 
 const USERS: CloudUser[] = [
   {
@@ -109,8 +54,8 @@ const USERS: CloudUser[] = [
     disabled: false,
     failedLoginAttempts: 0,
     organizations: [
-      { id: ORGANIZATIONS[0].id, handle: "acme" },
-      { id: ORGANIZATIONS[1].id, handle: "acme-dev" },
+      { id: ORG_IDS.acme, handle: "acme" },
+      { id: ORG_IDS.acmeDev, handle: "acme-dev" },
     ],
   },
   {
@@ -124,7 +69,7 @@ const USERS: CloudUser[] = [
     lockedReason: "Too many failed sign-in attempts",
     disabled: false,
     failedLoginAttempts: 5,
-    organizations: [{ id: ORGANIZATIONS[2].id, handle: "globex" }],
+    organizations: [{ id: ORG_IDS.globex, handle: "globex" }],
   },
   {
     id: "u-1003",
@@ -135,33 +80,9 @@ const USERS: CloudUser[] = [
     locked: false,
     disabled: false,
     failedLoginAttempts: 0,
-    organizations: [{ id: ORGANIZATIONS[3].id, handle: "initech" }],
+    organizations: [{ id: ORG_IDS.initech, handle: "initech" }],
   },
 ];
-
-/**
- * Matches an organisation on its handle, name or id, or on its owner's email.
- * An exact handle or id match comes back alone, so the search page can open
- * that organisation directly.
- */
-export function searchOrganizations(query: string): Promise<CloudOrganization[]> {
-  const q = query.trim().toLowerCase();
-  if (!q) return delay([...ORGANIZATIONS]);
-  const exact = ORGANIZATIONS.find((o) => o.handle === q || o.id === q);
-  if (exact) return delay([exact]);
-  return delay(
-    ORGANIZATIONS.filter(
-      (o) =>
-        o.handle.includes(q) ||
-        o.name.toLowerCase().includes(q) ||
-        o.owner.email.toLowerCase().includes(q),
-    ),
-  );
-}
-
-export function getOrganization(id: string): Promise<CloudOrganization | null> {
-  return delay(ORGANIZATIONS.find((o) => o.id === id) ?? null);
-}
 
 export function searchUsers(query: string): Promise<CloudUser[]> {
   const q = query.trim().toLowerCase();

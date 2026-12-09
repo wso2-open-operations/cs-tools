@@ -19405,6 +19405,65 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/{orgId}/monthly-active-users:
+    get:
+      summary: A WSO2 Cloud organization's monthly active users.
+      operationId: getWso2CloudOrganizationMau
+      description: >
+        From the entity service: {orgId, months: [{month, activeUsers, computedAt}]},
+        the latest computed months, newest first (YYYY-MM, UTC), with the number of
+        different people who used the WSO2 Cloud console for the org that month (0
+        when none). Counted once a day from Moesif by csm-scheduled-tasks; empty
+        when no month has been computed yet. Counts only.
+      parameters:
+        - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: months, in: query, required: false, description: "How many months, 1 to 24 (default 12).", schema: {type: integer, minimum: 1, maximum: 24}}
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orgId:
+                    type: string
+                  months:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        month:
+                          type: string
+                        activeUsers:
+                          type: integer
+                        computedAt:
+                          type: string
+                          format: date-time
+        "400":
+          description: The organization id is not a UUID, or months is not 1 to 24.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /wso2-cloud/salesforce-accounts/{accountId}:
     get:
       summary: Check a Salesforce account for a customer upgrade.
@@ -19768,6 +19827,89 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: WSO2 Cloud's directory could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The directory is not connected here, or is busy (rate limit).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /wso2-cloud/organizations/lookup:
+    post:
+      summary: Find the WSO2 Cloud organization with this exact handle.
+      operationId: lookupWso2CloudOrganization
+      description: >
+        Read from WSO2 Cloud's Directory API each time and sent with
+        Cache-Control no-store. The handle is matched exactly, case ignored;
+        the API has no partial, name or email search. The handle is sent in
+        the body, never the URL, and is never logged. Without a region every
+        region this deployment reaches is asked, US first.
+      parameters:
+        - name: region
+          in: query
+          required: false
+          description: The WSO2 Cloud region to ask (one of GET /wso2-cloud/regions).
+          schema: {type: string, enum: [us, eu]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [handle]
+              additionalProperties: false
+              properties:
+                handle:
+                  type: string
+                  description: 2 to 63 letters, digits and hyphens, starting with a letter or digit (lower-cased before the check).
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, handle, region]
+                properties:
+                  id: {type: string}
+                  name: {type: string}
+                  handle: {type: string, description: As WSO2 Cloud stores it (older handles can have capitals).}
+                  region: {type: string}
+        "400":
+          description: Not a handle, the body is not exactly {"handle"}, or the region is not available here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No region asked has an organization with this handle.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: More than one organization has this handle.
           content:
             application/json:
               schema:

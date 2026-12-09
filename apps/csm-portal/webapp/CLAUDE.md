@@ -1084,9 +1084,18 @@ sharing by link"); the webapp only shows them.
 
 `features/csm-wso2-cloud`. The backend half is in `apps/csm-portal/backend/CLAUDE.md`, "WSO2 Cloud requests".
 
-- **Organizations and users are sample data** (`api/sampleData.ts`) until WSO2 Cloud shares its org and
-  user API. Only their hooks' `queryFn` read it, so connecting the real API means changing those hooks and
-  deleting the file. The pages carry no notice saying so (removed on request).
+- **Organizations are real, users are sample data.** The Organizations page finds one org by its exact handle
+  (`POST /wso2-cloud/organizations/lookup`) or its id (`GET /wso2-cloud/organizations/{id}`), from WSO2 Cloud's
+  Directory API: there is no partial, name or email search, so `utils/orgSearch.ts` refuses those before any call,
+  and a submitted search that finds the org opens it. The org page shows what the API gives (id, handle, name,
+  region) and the org's plans from its region's billing API; owner, created and the limits the Ops portal showed
+  read "Not available from WSO2 Cloud yet" (asked for on purpose, until an API gives them). Users stay sample data
+  (`api/sampleData.ts`): the Directory API only gives a user's email. The pages carry no notice saying so.
+- **Monthly active users are real**, counted from Moesif once a day by csm-scheduled-tasks' `wso2_cloud_mau` and read
+  through `GET /wso2-cloud/organizations/{id}/monthly-active-users` (`useGetCloudOrganizationMau`). The org page shows
+  this month so far and last month in the Subscription card and the last 12 computed months in a table; a computed
+  month with no activity is 0, and no computed month reads "No MAU recorded yet." `utils/mau.ts` works in UTC months.
+  The fake backend's `mau` (org id to months, newest first) and `mauFailure` drive the tests.
 - **Requests are real** (`api/cloudRequestsApi.ts`, stored by entity-service), but only an Enterprise upgrade
   is carried out (through the billing API of the org's region). Lock, unlock, disable, enable and delete
   have nothing to carry them out yet: the backend refuses their approval (the request stays pending), and
@@ -1097,7 +1106,8 @@ sharing by link"); the webapp only shows them.
   emails, so nothing sends `targetLabel` any more: lists, dialogs and summaries show the id, and the request page
   reads the org's handle or the user's email live (`useGetCloudTargetName`, `GET /wso2-cloud/organizations/{id}` /
   `GET /wso2-cloud/users/{id}`, not retried or refetched on focus), showing the id with "not available" when WSO2
-  Cloud cannot say. The fake backend keeps its directory in `directory`.
+  Cloud cannot say. The fake backend keeps its directory in `directory` (ids to a handle or email) and its
+  organisations in `organizations` (`ORGS`, with `directoryDown`, `ambiguousHandles` and `handleLookups`).
 - **The org page's Upgrade button checks the subscription** (mentor, 2026-12-01: no separate check step).
   `useCheckUpgradeKind` reads the org's Salesforce record afresh: under an account with an active subscription it is a
   customer upgrade, anything else (no record, no account, lapsed, Salesforce down) an internal one. The kind rides to

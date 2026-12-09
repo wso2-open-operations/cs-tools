@@ -15,15 +15,24 @@
 // under the License.
 
 import { useQuery } from "@tanstack/react-query";
-import { getOrganization } from "@features/csm-wso2-cloud/api/sampleData";
+import { useBackendApi } from "@api/backend/client";
+import { getCloudOrganization } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
 import type { CloudOrganization } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
-/** One organisation, or `null` when there is none with that id. Sample data for now. */
+/**
+ * One organisation from WSO2 Cloud's Directory API, or `null` when no region knows the id.
+ * Looked up each time it is shown, never stored (the API's terms). Not retried and not
+ * refetched on focus: every call is audited, and a 503 means WSO2 Cloud is not connected.
+ */
 export function useGetCloudOrganization(id: string | undefined) {
+  const api = useBackendApi();
   return useQuery<CloudOrganization | null, Error>({
     queryKey: [WSO2_CLOUD_QUERY_KEY, "organization", id],
-    queryFn: () => getOrganization(id as string),
+    queryFn: () => getCloudOrganization(api, id as string),
     enabled: !!id,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60 * 1000,
   });
 }

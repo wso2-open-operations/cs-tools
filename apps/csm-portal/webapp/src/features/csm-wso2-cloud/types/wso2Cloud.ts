@@ -18,61 +18,36 @@
  * Shapes for the WSO2 Cloud section: the organisation and user management that
  * used to live in the separate Ops portal.
  *
- * These are the frontend's own types. Requests come from the portal backend
- * (`../api/cloudRequestsApi.ts` maps them onto these types). Organisations and
- * users have no backend yet (the WSO2 Cloud API is still to come), so their
- * hooks serve sample data in this shape; when the real API is known, map its
- * responses onto these types rather than changing the pages.
+ * These are the frontend's own types. Requests and organisations come from the
+ * portal backend (`../api/cloudRequestsApi.ts` maps them onto these types).
+ * Users have no backend yet (WSO2 Cloud's user API is still to come), so their
+ * hooks serve sample data in this shape.
  */
 
-export type CloudTier = "free" | "payg" | "enterprise";
-
-export const CLOUD_TIER_LABELS: Record<CloudTier, string> = {
-  free: "Free",
-  payg: "Pay as you go",
-  enterprise: "Enterprise",
-};
-
-export type CloudSupportLevel = "community" | "standard" | "premium";
-
-export const CLOUD_SUPPORT_LEVEL_LABELS: Record<CloudSupportLevel, string> = {
-  community: "Community",
-  standard: "Standard",
-  premium: "Premium",
-};
-
-/** What an organisation's subscription allows. */
-export interface CloudOrganizationLimits {
-  monthlyActiveUsers: number;
-  serviceProviders: number;
-  identityProviders: number;
-  subOrganizations: number;
-  supportLevel: CloudSupportLevel;
-}
-
-export const CLOUD_LIMIT_LABELS: Record<keyof CloudOrganizationLimits, string> = {
-  monthlyActiveUsers: "Monthly active users",
-  serviceProviders: "Service providers",
-  identityProviders: "Identity providers",
-  subOrganizations: "Sub-organizations",
-  supportLevel: "Support level",
-};
-
-export interface CloudUserRef {
-  id: string;
-  email: string;
-}
-
+/**
+ * An organisation as WSO2 Cloud's Directory API describes it: its id, name and
+ * handle, and the region that knew it. That is all a real organisation carries for
+ * now (no owner, creation date or limits); the API's terms say these are looked up
+ * each time and never stored.
+ */
 export interface CloudOrganization {
   /** The organisation's UUID. */
   id: string;
-  /** The unique handle (shown as "Domain" in the Ops portal). */
+  /** The unique handle (shown as "Domain" in the Ops portal), as WSO2 Cloud stores it. */
   handle: string;
   name: string;
-  owner: CloudUserRef;
-  tier: CloudTier;
-  limits: CloudOrganizationLimits;
-  createdOn: string;
+  /** The WSO2 Cloud region (us or eu) whose Directory API answered. */
+  region: string;
+}
+
+/** One computed month of an organisation's monthly active users (people who used the WSO2 Cloud console). */
+export interface CloudOrganizationMauMonth {
+  /** YYYY-MM (UTC). */
+  month: string;
+  /** 0 when the organisation had no console activity that month. */
+  activeUsers: number;
+  /** When the count was last read from Moesif (ISO). */
+  computedAt: string;
 }
 
 export interface CloudOrganizationRef {

@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -51,6 +52,9 @@ const (
 	errMsgWso2CloudDirNotConnected  = "WSO2 Cloud's directory is not connected here, so names and emails cannot be shown."
 	errMsgWso2CloudDirBusy          = "WSO2 Cloud's directory is busy. Try again in a minute."
 	errMsgWso2CloudDirFailed        = "Failed to read this from WSO2 Cloud's directory."
+	errMsgWso2CloudBadHandle        = "Enter an organization's exact handle: 2 to 63 letters, digits and hyphens, starting with a letter or digit."
+	errMsgWso2CloudBadMAUMonths     = "months must be a whole number from 1 to 24."
+	errMsgWso2CloudHandleAmbiguous  = "More than one WSO2 Cloud organization has this handle. Search by its organization ID instead."
 	errMsgWso2CloudSubsNotConnected = "WSO2 Cloud is not connected yet, so the organization's subscriptions cannot be loaded."
 	errMsgWso2CloudNoSubscription   = "The customer's Salesforce account no longer has an active subscription, so this upgrade cannot be approved. The request stays pending."
 	errMsgWso2CloudSalesforceCheck  = "Failed to check the customer's Salesforce subscription. The request stays pending."
@@ -560,6 +564,64 @@ func (h *Wso2CloudRequestHandler) GetOrganization(w http.ResponseWriter, r *http
 	}, "This organization was not found in WSO2 Cloud.")
 }
 
+// LookupOrganization handles POST /wso2-cloud/organizations/lookup with
+// {"handle": "..."}: the one organization whose handle matches exactly (case
+// ignored), read from WSO2 Cloud's Directory each time (never stored). The
+// Directory API has no partial, name or email search. The handle is in the
+// body, not the URL, and is never logged: handles are personal data.
+// ?region= names the region; without it every region is asked, US first.
+func (h *Wso2CloudRequestHandler) LookupOrganization(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	var body struct {
+		Handle string `json:"handle"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, errMsgWso2CloudBadHandle)
+		return
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		writeError(w, http.StatusBadRequest, errMsgWso2CloudBadHandle)
+		return
+	}
+	handle := strings.ToLower(strings.TrimSpace(body.Handle))
+	if !wso2cloud.HandleRe.MatchString(handle) {
+		writeError(w, http.StatusBadRequest, errMsgWso2CloudBadHandle)
+		return
+	}
+	if h.directory == nil {
+		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
+		return
+	}
+	region := strings.TrimSpace(r.URL.Query().Get("region"))
+	org, err := h.directory.OrganizationByHandle(r.Context(), region, handle)
+	var regionErr *wso2cloud.RegionError
+	switch {
+	case err == nil:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONValue(w, http.StatusOK, org)
+	case errors.As(err, &regionErr):
+		writeError(w, http.StatusBadRequest, regionMessage(err, h.regions))
+	case errors.Is(err, wso2cloud.ErrDirectoryNotFound):
+		writeError(w, http.StatusNotFound, "No WSO2 Cloud organization has this handle.")
+	case errors.Is(err, wso2cloud.ErrDirectoryAmbiguous):
+		writeError(w, http.StatusConflict, errMsgWso2CloudHandleAmbiguous)
+	case errors.Is(err, wso2cloud.ErrDirectoryNotConnected):
+		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
+	case errors.Is(err, wso2cloud.ErrDirectoryBusy):
+		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirBusy)
+	default:
+		slog.ErrorContext(r.Context(), "wso2 cloud: directory handle lookup failed", "userID", user.UserID, "err", err)
+		writeError(w, http.StatusBadGateway, errMsgWso2CloudDirFailed)
+	}
+}
+
 // GetUser handles GET /wso2-cloud/users/{userId}: the user's email, read from
 // WSO2 Cloud's Directory each time (never stored).
 func (h *Wso2CloudRequestHandler) GetUser(w http.ResponseWriter, r *http.Request) {
@@ -621,6 +683,32 @@ func (h *Wso2CloudRequestHandler) GetOrganizationSalesforce(w http.ResponseWrite
 		return
 	}
 	h.forward(w, r, user.UserID, http.MethodGet, "/wso2-cloud/organizations/"+strings.ToLower(orgID)+"/salesforce", nil, http.StatusOK, "Failed to load the organization's Salesforce details.")
+}
+
+// GetOrganizationMAU handles GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12: the org's
+// monthly active users (different people who used the WSO2 Cloud console), newest month first, as
+// csm-scheduled-tasks' wso2_cloud_mau job stored them in entity-service. Counts only.
+func (h *Wso2CloudRequestHandler) GetOrganizationMAU(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	orgID := r.PathValue("orgId")
+	if !uuidRe.MatchString(orgID) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	path := "/wso2-cloud/organizations/" + strings.ToLower(orgID) + "/monthly-active-users"
+	if months := r.URL.Query().Get("months"); months != "" {
+		n, err := strconv.Atoi(months)
+		if err != nil || n < 1 || n > 24 {
+			writeError(w, http.StatusBadRequest, errMsgWso2CloudBadMAUMonths)
+			return
+		}
+		path += "?months=" + strconv.Itoa(n)
+	}
+	h.forward(w, r, user.UserID, http.MethodGet, path, nil, http.StatusOK, "Failed to load the organization's monthly active users.")
 }
 
 // GetSalesforceAccount handles GET /wso2-cloud/salesforce-accounts/{accountId}:

@@ -41,6 +41,11 @@ func (f *fakeLookup) GetOrg(context.Context, string) (*cloudclient.Org, error) {
 	return f.org, f.err
 }
 
+func (f *fakeLookup) LookupOrg(context.Context, string) (*cloudclient.Org, error) {
+	f.calls++
+	return f.org, f.err
+}
+
 func (f *fakeLookup) GetUserEmail(context.Context, string) (*cloudclient.UserEmail, error) {
 	f.calls++
 	return f.email, f.err
@@ -169,5 +174,76 @@ func TestFromEnvDirectory(t *testing.T) {
 	conn, _ = FromEnv(func(string) string { return "" })
 	if _, err := conn.Directory.User(context.Background(), "", "x"); !errors.Is(err, ErrDirectoryNotConnected) {
 		t.Fatalf("not connected: %v", err)
+	}
+}
+
+func TestRegionalDirectory_OrganizationByHandle(t *testing.T) {
+	const orgID = "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e"
+	t.Run("asks US first, then EU, and names the region that knew it", func(t *testing.T) {
+		us := &fakeLookup{err: cloudclient.ErrNotFound}
+		eu := &fakeLookup{org: &cloudclient.Org{UUID: orgID, FriendlyName: "Acme", Handle: "Acme"}}
+		d := regionalDirectory{regions: []string{"us", "eu"}, clients: map[string]directoryLookup{"us": us, "eu": eu}}
+		got, err := d.OrganizationByHandle(context.Background(), "", "acme")
+		if err != nil || got != (DirectoryOrg{ID: orgID, Name: "Acme", Handle: "Acme", Region: "eu"}) || us.calls != 1 {
+			t.Fatalf("got %+v err %v us calls %d", got, err, us.calls)
+		}
+	})
+	t.Run("no region knows it", func(t *testing.T) {
+		d := regionalDirectory{regions: []string{"us", "eu"}, clients: map[string]directoryLookup{
+			"us": &fakeLookup{err: cloudclient.ErrNotFound}, "eu": &fakeLookup{err: cloudclient.ErrNotFound}}}
+		if _, err := d.OrganizationByHandle(context.Background(), "", "acme"); !errors.Is(err, ErrDirectoryNotFound) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("an ambiguous handle stops the search", func(t *testing.T) {
+		eu := &fakeLookup{org: &cloudclient.Org{UUID: orgID}}
+		d := regionalDirectory{regions: []string{"us", "eu"}, clients: map[string]directoryLookup{
+			"us": &fakeLookup{err: cloudclient.ErrAmbiguous}, "eu": eu}}
+		if _, err := d.OrganizationByHandle(context.Background(), "", "acme"); !errors.Is(err, ErrDirectoryAmbiguous) || eu.calls != 0 {
+			t.Fatalf("err %v eu calls %d", err, eu.calls)
+		}
+	})
+	t.Run("an answer without an id is a failure, not an org", func(t *testing.T) {
+		d := regionalDirectory{regions: []string{"us"}, clients: map[string]directoryLookup{"us": &fakeLookup{org: &cloudclient.Org{Handle: "acme"}}}}
+		if _, err := d.OrganizationByHandle(context.Background(), "", "acme"); err == nil || errors.Is(err, ErrDirectoryNotFound) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("not connected", func(t *testing.T) {
+		if _, err := (notConnectedDirectory{}).OrganizationByHandle(context.Background(), "", "acme"); !errors.Is(err, ErrDirectoryNotConnected) {
+			t.Fatalf("err %v", err)
+		}
+	})
+}
+
+func TestDryRunDirectory_SampleOrganizations(t *testing.T) {
+	d := dryRunDirectory{}
+	got, err := d.OrganizationByHandle(context.Background(), "", "ACME-dev")
+	if err != nil || got.Handle != "acme-dev" {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+	byID, err := d.Organization(context.Background(), "", got.ID)
+	if err != nil || byID != got {
+		t.Fatalf("by id %+v err %v", byID, err)
+	}
+	if _, err := d.OrganizationByHandle(context.Background(), "", "nobody"); !errors.Is(err, ErrDirectoryNotFound) {
+		t.Fatalf("unknown handle: %v", err)
+	}
+	if _, err := d.OrganizationByHandle(context.Background(), "us", "globex"); !errors.Is(err, ErrDirectoryNotFound) {
+		t.Fatalf("globex is in eu: %v", err)
+	}
+	if other, _ := d.Organization(context.Background(), "", "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e"); other.Handle != "sample-6b1f0c2e" {
+		t.Fatalf("any other id still gets a sample name: %+v", other)
+	}
+}
+
+func TestHandleRe(t *testing.T) {
+	for h, want := range map[string]bool{
+		"ac": true, "acme-corp": true, "9lives": true, strings.Repeat("a", 63): true,
+		"a": false, "-acme": false, "Acme": false, "acme_corp": false, "acme corp": false, strings.Repeat("a", 64): false,
+	} {
+		if HandleRe.MatchString(h) != want {
+			t.Errorf("%q: want %v", h, want)
+		}
 	}
 }

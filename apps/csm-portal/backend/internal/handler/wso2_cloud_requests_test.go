@@ -52,6 +52,14 @@ func (d *fakeDirectory) Organization(_ context.Context, region, orgID string) (w
 	return wso2cloud.DirectoryOrg{ID: orgID, Name: "Acme", Handle: d.handle, Region: "eu"}, nil
 }
 
+func (d *fakeDirectory) OrganizationByHandle(_ context.Context, region, handle string) (wso2cloud.DirectoryOrg, error) {
+	d.asked = append(d.asked, region+"/"+handle)
+	if d.err != nil {
+		return wso2cloud.DirectoryOrg{}, d.err
+	}
+	return wso2cloud.DirectoryOrg{ID: wcrOrgID, Name: "Acme", Handle: d.handle, Region: "us"}, nil
+}
+
 func (d *fakeDirectory) User(_ context.Context, region, userID string) (wso2cloud.DirectoryUser, error) {
 	d.asked = append(d.asked, region+"/"+userID)
 	if d.err != nil {
@@ -745,6 +753,35 @@ func TestWso2CloudRequestHandler_SalesforceRoutes(t *testing.T) {
 			t.Fatalf("not a UUID: status %d", w.Code)
 		}
 	})
+	t.Run("monthly active users, lower-cased, months checked before any call", func(t *testing.T) {
+		fake := &fakeWso2CloudRequestClient{stored: `{"orgId":"x","months":[]}`}
+		r := wcrRequest(http.MethodGet, "", testCsEngineerUser)
+		r.SetPathValue("orgId", "6B1F0C2E-8F6B-4F0A-9D5C-5B1F2A3C4D5E")
+		w := httptest.NewRecorder()
+		NewWso2CloudRequestHandler(fake, nil).GetOrganizationMAU(w, r)
+		if w.Code != http.StatusOK || !fake.calledPath(http.MethodGet, "/wso2-cloud/organizations/6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e/monthly-active-users") {
+			t.Fatalf("status %d, calls %+v", w.Code, fake.calls)
+		}
+		r = wcrRequest(http.MethodGet, "", testCsEngineerUser)
+		r.URL.RawQuery = "months=24"
+		r.SetPathValue("orgId", "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e")
+		w = httptest.NewRecorder()
+		NewWso2CloudRequestHandler(fake, nil).GetOrganizationMAU(w, r)
+		if w.Code != http.StatusOK || !fake.calledPath(http.MethodGet, "/wso2-cloud/organizations/6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e/monthly-active-users?months=24") {
+			t.Fatalf("months=24: status %d, calls %+v", w.Code, fake.calls)
+		}
+		for _, bad := range []struct{ org, months string }{{"acme", ""}, {"6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e", "0"}, {"6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e", "25"}, {"6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e", "x"}} {
+			fake := &fakeWso2CloudRequestClient{}
+			r := wcrRequest(http.MethodGet, "", testCsEngineerUser)
+			r.URL.RawQuery = "months=" + bad.months
+			r.SetPathValue("orgId", bad.org)
+			w := httptest.NewRecorder()
+			NewWso2CloudRequestHandler(fake, nil).GetOrganizationMAU(w, r)
+			if w.Code != http.StatusBadRequest || len(fake.calls) != 0 {
+				t.Errorf("%+v: status %d, calls %d", bad, w.Code, len(fake.calls))
+			}
+		}
+	})
 	t.Run("account check validates the id before any call", func(t *testing.T) {
 		for id, want := range map[string]int{"001000000000001": http.StatusOK, "001000000000001AAA": http.StatusOK, "006000000000001": http.StatusBadRequest, "001%2F..": http.StatusBadRequest} {
 			fake := &fakeWso2CloudRequestClient{stored: `{"hasActiveSubscription":true}`}
@@ -914,4 +951,62 @@ func TestWso2CloudRequestHandler_DirectoryLookups(t *testing.T) {
 			t.Errorf("%s: status %d, want %d", name, w.Code, c.want)
 		}
 	}
+}
+
+func TestWso2CloudRequestHandler_LookupOrganization(t *testing.T) {
+	lookup := func(dir wso2cloud.Directory, body, query string) *httptest.ResponseRecorder {
+		r := wcrRequest(http.MethodPost, body, testCsEngineerUser)
+		r.URL.RawQuery = query
+		w := httptest.NewRecorder()
+		h := NewWso2CloudRequestHandler(&fakeWso2CloudRequestClient{}, nil)
+		if dir != nil {
+			h = h.WithDirectory(dir)
+		}
+		h.LookupOrganization(w, r)
+		return w
+	}
+	t.Run("finds the org by its handle, lower-cased, uncached", func(t *testing.T) {
+		dir := &fakeDirectory{handle: "Acme-Corp"}
+		w := lookup(dir, `{"handle":"  ACME-Corp "}`, "region=us")
+		var got wso2cloud.DirectoryOrg
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		if w.Code != http.StatusOK || got.ID != wcrOrgID || got.Handle != "Acme-Corp" ||
+			w.Header().Get("Cache-Control") != "no-store" || fmt.Sprint(dir.asked) != "[us/acme-corp]" {
+			t.Fatalf("status %d body %s asked %v", w.Code, w.Body, dir.asked)
+		}
+	})
+	cases := map[string]struct {
+		dir  wso2cloud.Directory
+		body string
+		want int
+	}{
+		"no body":               {&fakeDirectory{}, ``, http.StatusBadRequest},
+		"an unknown key":        {&fakeDirectory{}, `{"handle":"acme","name":"x"}`, http.StatusBadRequest},
+		"two objects":           {&fakeDirectory{}, `{"handle":"acme"}{}`, http.StatusBadRequest},
+		"too short":             {&fakeDirectory{}, `{"handle":"a"}`, http.StatusBadRequest},
+		"starts with a hyphen":  {&fakeDirectory{}, `{"handle":"-acme"}`, http.StatusBadRequest},
+		"a space inside":        {&fakeDirectory{}, `{"handle":"acme corp"}`, http.StatusBadRequest},
+		"an email":              {&fakeDirectory{}, `{"handle":"jane@acme.com"}`, http.StatusBadRequest},
+		"64 characters":         {&fakeDirectory{}, `{"handle":"` + strings.Repeat("a", 64) + `"}`, http.StatusBadRequest},
+		"not connected":         {nil, `{"handle":"acme"}`, http.StatusServiceUnavailable},
+		"not found":             {&fakeDirectory{err: wso2cloud.ErrDirectoryNotFound}, `{"handle":"acme"}`, http.StatusNotFound},
+		"ambiguous":             {&fakeDirectory{err: wso2cloud.ErrDirectoryAmbiguous}, `{"handle":"acme"}`, http.StatusConflict},
+		"busy":                  {&fakeDirectory{err: wso2cloud.ErrDirectoryBusy}, `{"handle":"acme"}`, http.StatusServiceUnavailable},
+		"directory not set up":  {&fakeDirectory{err: wso2cloud.ErrDirectoryNotConnected}, `{"handle":"acme"}`, http.StatusServiceUnavailable},
+		"an upstream failure":   {&fakeDirectory{err: errors.New("status 500")}, `{"handle":"acme"}`, http.StatusBadGateway},
+		"63 characters is fine": {&fakeDirectory{}, `{"handle":"` + strings.Repeat("a", 63) + `"}`, http.StatusOK},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if w := lookup(c.dir, c.body, ""); w.Code != c.want {
+				t.Fatalf("status %d, want %d: %s", w.Code, c.want, w.Body)
+			}
+		})
+	}
+	t.Run("an unknown region is refused", func(t *testing.T) {
+		dir := &fakeDirectory{err: &wso2cloud.RegionError{}}
+		if w := lookup(dir, `{"handle":"acme"}`, "region=ap"); w.Code != http.StatusBadRequest {
+			t.Fatalf("status %d", w.Code)
+		}
+	})
 }

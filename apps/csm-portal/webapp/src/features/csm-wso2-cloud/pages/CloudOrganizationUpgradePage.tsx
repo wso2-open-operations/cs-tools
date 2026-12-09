@@ -39,7 +39,6 @@ import { usePostCloudRequest } from "@features/csm-wso2-cloud/api/usePostCloudRe
 import {
   BackButton,
   SectionCard,
-  TierChip,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
@@ -263,12 +262,9 @@ function UpgradeForm({
 
       <Box>
         <Typography variant="h5">Upgrade {org.handle}</Typography>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.5 }}>
-          <Typography variant="body2" color="text.secondary">
-            Current tier
-          </Typography>
-          <TierChip tier={org.tier} />
-        </Box>
+        <Typography variant="body2" color="text.secondary" sx={{ fontFamily: "monospace" }}>
+          {org.id}
+        </Typography>
       </Box>
 
       {regions.isLoading ? (

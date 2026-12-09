@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -47,7 +48,14 @@ var (
 	// ErrDirectoryBusy: the Directory API's rate limit (600 calls a minute for
 	// every caller together) was reached.
 	ErrDirectoryBusy = errors.New("wso2 cloud: the directory is busy")
+	// ErrDirectoryAmbiguous: a handle matched more than one organization.
+	ErrDirectoryAmbiguous = errors.New("wso2 cloud: the handle matches more than one organization")
 )
+
+// HandleRe is what the Directory API accepts as a handle to find, once
+// lower-cased: 2 to 63 lower-case letters, digits and hyphens, starting with a
+// letter or digit.
+var HandleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
 
 // DirectoryOrg is an organization as the Directory API describes it.
 type DirectoryOrg struct {
@@ -70,6 +78,9 @@ type DirectoryUser struct {
 // first that knows the id.
 type Directory interface {
 	Organization(ctx context.Context, region, orgID string) (DirectoryOrg, error)
+	// OrganizationByHandle finds the one organization with this exact handle
+	// (case ignored). There is no partial or name search.
+	OrganizationByHandle(ctx context.Context, region, handle string) (DirectoryOrg, error)
 	User(ctx context.Context, region, userID string) (DirectoryUser, error)
 }
 
@@ -86,12 +97,36 @@ func (notConnectedDirectory) Organization(context.Context, string, string) (Dire
 	return DirectoryOrg{}, ErrDirectoryNotConnected
 }
 
+func (notConnectedDirectory) OrganizationByHandle(context.Context, string, string) (DirectoryOrg, error) {
+	return DirectoryOrg{}, ErrDirectoryNotConnected
+}
+
 func (notConnectedDirectory) User(context.Context, string, string) (DirectoryUser, error) {
 	return DirectoryUser{}, ErrDirectoryNotConnected
 }
 
-// dryRunDirectory answers every id with a sample name, for local stacks.
+// dryRunDirectory answers every id with a sample name, for local stacks. Its
+// sample organizations (the webapp's sample users belong to them) can also be
+// found by handle; any other handle is not found.
 type dryRunDirectory struct{}
+
+var dryRunOrgs = []DirectoryOrg{
+	{ID: "0f6c1a52-5b1e-4c39-9a51-2d7e1f3b8a01", Name: "Acme Corp", Handle: "acme", Region: "us"},
+	{ID: "4b2d9e7c-0a3f-4e11-8c6d-7f5a2b9c1e02", Name: "Acme Corp (dev)", Handle: "acme-dev", Region: "us"},
+	{ID: "9e8a7b6c-1d2e-4f30-a1b2-c3d4e5f60703", Name: "Globex", Handle: "globex", Region: "eu"},
+	{ID: "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e04", Name: "Initech", Handle: "initech", Region: "us"},
+}
+
+// dryRunFind is the sample organization match finds, in the named region (any
+// region when it is empty).
+func dryRunFind(region string, match func(DirectoryOrg) bool) (DirectoryOrg, bool) {
+	for _, o := range dryRunOrgs {
+		if match(o) && (region == "" || strings.EqualFold(region, o.Region)) {
+			return o, true
+		}
+	}
+	return DirectoryOrg{}, false
+}
 
 func dryRunRegion(region string) string {
 	if region == "" {
@@ -109,7 +144,17 @@ func shortID(id string) string {
 }
 
 func (dryRunDirectory) Organization(_ context.Context, region, orgID string) (DirectoryOrg, error) {
+	if o, ok := dryRunFind(region, func(o DirectoryOrg) bool { return strings.EqualFold(o.ID, orgID) }); ok {
+		return o, nil
+	}
 	return DirectoryOrg{ID: orgID, Name: "Sample organization " + shortID(orgID), Handle: "sample-" + shortID(orgID), Region: dryRunRegion(region)}, nil
+}
+
+func (dryRunDirectory) OrganizationByHandle(_ context.Context, region, handle string) (DirectoryOrg, error) {
+	if o, ok := dryRunFind(region, func(o DirectoryOrg) bool { return strings.EqualFold(o.Handle, handle) }); ok {
+		return o, nil
+	}
+	return DirectoryOrg{}, ErrDirectoryNotFound
 }
 
 func (dryRunDirectory) User(_ context.Context, region, userID string) (DirectoryUser, error) {
@@ -119,6 +164,7 @@ func (dryRunDirectory) User(_ context.Context, region, userID string) (Directory
 // directoryLookup is the part of cloudclient.Client this package calls.
 type directoryLookup interface {
 	GetOrg(ctx context.Context, orgID string) (*cloudclient.Org, error)
+	LookupOrg(ctx context.Context, handle string) (*cloudclient.Org, error)
 	GetUserEmail(ctx context.Context, userID string) (*cloudclient.UserEmail, error)
 }
 
@@ -171,6 +217,8 @@ func ask[T any](d regionalDirectory, region string, get func(directoryLookup) (T
 			continue
 		case errors.Is(err, cloudclient.ErrRateLimited):
 			failure = ErrDirectoryBusy
+		case errors.Is(err, cloudclient.ErrAmbiguous):
+			return zero, "", ErrDirectoryAmbiguous
 		default:
 			failure = fmt.Errorf("wso2 cloud directory (%s): %w", r, err)
 		}
@@ -191,6 +239,19 @@ func (d regionalDirectory) Organization(ctx context.Context, region, orgID strin
 		id = orgID
 	}
 	return DirectoryOrg{ID: id, Name: org.FriendlyName, Handle: org.Handle, Region: r}, nil
+}
+
+// OrganizationByHandle asks each region in turn, US first: a handle is unique
+// within a region, and a region answers 404 for an org of the other one.
+func (d regionalDirectory) OrganizationByHandle(ctx context.Context, region, handle string) (DirectoryOrg, error) {
+	org, r, err := ask(d, region, func(c directoryLookup) (*cloudclient.Org, error) { return c.LookupOrg(ctx, handle) })
+	if err != nil {
+		return DirectoryOrg{}, err
+	}
+	if org.UUID == "" {
+		return DirectoryOrg{}, fmt.Errorf("wso2 cloud directory (%s): the lookup returned no organization id", r)
+	}
+	return DirectoryOrg{ID: org.UUID, Name: org.FriendlyName, Handle: org.Handle, Region: r}, nil
 }
 
 func (d regionalDirectory) User(ctx context.Context, region, userID string) (DirectoryUser, error) {

@@ -31,28 +31,23 @@ import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchCloudOrganizations } from "@features/csm-wso2-cloud/api/useSearchCloudOrganizations";
 import CloudSearchBar from "@features/csm-wso2-cloud/components/CloudSearchBar";
-import {
-  TierChip,
-} from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
-import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { ORG_SEARCH_HINT, parseOrgSearch } from "@features/csm-wso2-cloud/utils/orgSearch";
 
-const COLUMNS = ["Handle", "Name", "Owner", "Tier", "Created"];
-const SKELETON_ROWS = 4;
+const COLUMNS = ["Handle", "Name", "Organization ID", "Region"];
 
 /**
- * Find an organisation by its handle, name or id, or by its owner's email.
- *
- * Searching for one organisation's exact handle or id opens it directly;
- * anything else (an owner with several organisations, a partial name) lists
- * the matches. The query lives in `?q=` so Back from an organisation returns
- * to the same results.
+ * Find an organisation by its exact handle or its id, through WSO2 Cloud's Directory
+ * API. That API has no partial, name or email search, so a search finds at most one
+ * organisation; a submitted search that finds it opens it directly. The query lives in
+ * `?q=` so Back from an organisation returns to the same result.
  */
 export default function CloudOrganizationsPage(): JSX.Element {
   const navigate = useNavTransition();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q") ?? "";
+  const parsed = parseOrgSearch(query);
   const { data, isLoading, isFetching, isError, error } = useSearchCloudOrganizations(query);
   const organizations = data ?? [];
 
@@ -76,8 +71,8 @@ export default function CloudOrganizationsPage(): JSX.Element {
   useEffect(() => {
     if (!exactFor || handled.current === exactFor.n || exactFor.query !== query || isFetching || !data) return;
     handled.current = exactFor.n;
-    const q = query.toLowerCase();
-    if (data.length === 1 && (data[0].handle === q || data[0].id === q)) {
+    // Every match is exact (the API has no partial search), so a found organisation opens.
+    if (data.length === 1) {
       navigate(`${WSO2_CLOUD_BASE}/organizations/${data[0].id}`, { state: { from: listPath } });
     }
   }, [exactFor, data, isFetching, query, navigate, listPath]);
@@ -97,13 +92,18 @@ export default function CloudOrganizationsPage(): JSX.Element {
         </Typography>
       </Box>
 
-      <CloudSearchBar
-        key={query}
-        initialValue={query}
-        label="Search organizations"
-        placeholder="Handle, name, organisation ID or owner email"
-        onSearch={handleSearch}
-      />
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
+        <CloudSearchBar
+          key={query}
+          initialValue={query}
+          label="Find an organization"
+          placeholder="Exact handle or organization ID"
+          onSearch={handleSearch}
+        />
+        <Typography variant="caption" color="text.secondary">
+          {ORG_SEARCH_HINT}
+        </Typography>
+      </Box>
 
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
         <TableContainer>
@@ -116,27 +116,33 @@ export default function CloudOrganizationsPage(): JSX.Element {
               </TableRow>
             </TableHead>
             <TableBody>
-              {isLoading ? (
-                Array.from({ length: SKELETON_ROWS }).map((_, i) => (
-                  <TableRow key={i}>
-                    {COLUMNS.map((c) => (
-                      <TableCell key={c}>
-                        <Skeleton variant="rounded" width="70%" height={18} />
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))
+              {parsed.kind === "empty" || parsed.kind === "invalid" ? (
+                <TableRow>
+                  <TableCell colSpan={COLUMNS.length} align="center" sx={{ py: 4 }}>
+                    <Typography variant="body2" color="text.secondary">
+                      {parsed.kind === "invalid" ? parsed.reason : "Enter an organization's exact handle or ID to find it."}
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : isLoading ? (
+                <TableRow>
+                  {COLUMNS.map((c) => (
+                    <TableCell key={c}>
+                      <Skeleton variant="rounded" width="70%" height={18} />
+                    </TableCell>
+                  ))}
+                </TableRow>
               ) : isError ? (
                 <TableRow>
                   <TableCell colSpan={COLUMNS.length} align="center">
-                    <QueryErrorState message="Failed to load organizations." error={error} />
+                    <QueryErrorState message={error?.message || "Failed to find the organization."} error={error} />
                   </TableCell>
                 </TableRow>
               ) : organizations.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={COLUMNS.length} align="center" sx={{ py: 4 }}>
                     <Typography variant="body2" color="text.secondary">
-                      No organizations match "{query}".
+                      No WSO2 Cloud organization has the {parsed.kind === "id" ? "ID" : "handle"} "{query.trim()}".
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -158,15 +164,12 @@ export default function CloudOrganizationsPage(): JSX.Element {
                         {o.name}
                       </Typography>
                     </TableCell>
-                    <TableCell sx={{ maxWidth: 280 }}>
-                      <Typography variant="body2" noWrap title={o.owner.email}>
-                        {o.owner.email}
+                    <TableCell sx={{ maxWidth: 320 }}>
+                      <Typography variant="body2" noWrap title={o.id} sx={{ fontFamily: "monospace" }}>
+                        {o.id}
                       </Typography>
                     </TableCell>
-                    <TableCell>
-                      <TierChip tier={o.tier} />
-                    </TableCell>
-                    <TableCell>{formatDateTime(o.createdOn)}</TableCell>
+                    <TableCell>{o.region.toUpperCase()}</TableCell>
                   </TableRow>
                 ))
               )}

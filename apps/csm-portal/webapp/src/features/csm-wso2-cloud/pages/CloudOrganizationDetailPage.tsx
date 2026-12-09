@@ -14,13 +14,28 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Alert, Box, Button, Link, Skeleton, Typography } from "@wso2/oxygen-ui";
+import {
+  Alert,
+  Box,
+  Button,
+  Link,
+  Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Typography,
+} from "@wso2/oxygen-ui";
 import { CircleArrowUp } from "@wso2/oxygen-ui-icons-react";
 import { useEffect, useRef, useState, type JSX } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useCheckUpgradeKind } from "@features/csm-wso2-cloud/api/useGetCloudSalesforce";
 import { useGetCloudOrganization } from "@features/csm-wso2-cloud/api/useGetCloudOrganization";
+import { useGetCloudOrganizationMau } from "@features/csm-wso2-cloud/api/useGetCloudOrganizationMau";
+import { useGetCloudSubscriptions } from "@features/csm-wso2-cloud/api/useGetCloudSubscriptions";
 import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
 import ConfirmRequestDialog from "@features/csm-wso2-cloud/components/ConfirmRequestDialog";
 import {
@@ -30,20 +45,175 @@ import {
   MetaGrid,
   NOT_CARRIED_OUT_PENDING,
   SectionCard,
-  TierChip,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
-import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import {
+  CLOUD_REGIONS,
   CLOUD_REQUEST_TYPE_LABELS,
-  CLOUD_SUPPORT_LEVEL_LABELS,
+  type CloudOrganization,
   type NewCloudRequest,
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
+import { monthLabel, monthName, summarizeMau, utcMonthKey } from "@features/csm-wso2-cloud/utils/mau";
+
+/** Shown where the Ops portal had a value that WSO2 Cloud's APIs do not give yet. */
+const NOT_AVAILABLE_YET = "Not available from WSO2 Cloud yet";
+
+/** The limits the Ops portal showed per organisation; no WSO2 Cloud API gives them yet. */
+const LIMIT_LABELS = [
+  "Service providers",
+  "Identity providers",
+  "Sub-organizations",
+  "Support level",
+];
+
+function NotAvailable(): JSX.Element {
+  return (
+    <Typography component="span" variant="body2" color="text.secondary">
+      {NOT_AVAILABLE_YET}
+    </Typography>
+  );
+}
 
 /**
- * One organisation: who owns it, what its subscription allows, and the two
- * actions an account manager takes on it, Upgrade and Delete. Both raise a
- * request for approval rather than changing anything directly.
+ * The organisation's product plans, from its region's billing API (an audited call, made
+ * once when the page opens).
+ */
+function SubscriptionPlans({ org }: { org: CloudOrganization }): JSX.Element {
+  // The region whose Directory API knew the organisation is the billing API to ask.
+  const region = CLOUD_REGIONS.find((r) => r === org.region.toLowerCase());
+  const { data, isLoading, error } = useGetCloudSubscriptions(org.id, region);
+  if (isLoading) return <Skeleton variant="rounded" width={240} height={18} />;
+  if (error) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {error.message || "The plans could not be read from WSO2 Cloud."}
+      </Typography>
+    );
+  }
+  if (!data || data.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        No subscriptions.
+      </Typography>
+    );
+  }
+  return (
+    <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+      {data.map((s) => (
+        <li key={s.id}>
+          <Typography variant="body2">
+            {s.product}: <code>{s.planCode}</code> ({s.status})
+          </Typography>
+        </li>
+      ))}
+    </Box>
+  );
+}
+
+const MAU_EXPLAINED =
+  "Different people who used the WSO2 Cloud console for this organization in the month (UTC), counted once a day from Moesif.";
+
+/** This month's MAU so far and last month's, for the Subscription card. */
+function MauSummaryCell({ orgId, now }: { orgId: string; now: Date }): JSX.Element {
+  const { data, isLoading, error } = useGetCloudOrganizationMau(orgId);
+  if (isLoading) return <Skeleton variant="rounded" width={200} height={18} />;
+  if (error) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {error.message || "Monthly active users could not be loaded."}
+      </Typography>
+    );
+  }
+  const months = data ?? [];
+  if (months.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        No MAU recorded yet.
+      </Typography>
+    );
+  }
+  const { thisMonth, lastMonth } = summarizeMau(months, now);
+  const parts: string[] = [];
+  if (thisMonth) parts.push(`${thisMonth.activeUsers.toLocaleString("en-US")} this month so far`);
+  if (lastMonth) parts.push(`${lastMonth.activeUsers.toLocaleString("en-US")} in ${monthName(lastMonth.month)}`);
+  // Neither month counted (the job has not run lately): show the latest month there is.
+  if (parts.length === 0) parts.push(`${months[0].activeUsers.toLocaleString("en-US")} in ${monthLabel(months[0].month)}`);
+  const updated = thisMonth ?? lastMonth ?? months[0];
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column" }}>
+      <Typography variant="body2">{parts.join(", ")}</Typography>
+      <Typography variant="caption" color="text.secondary">
+        Updated {formatDateTime(updated.computedAt)}
+      </Typography>
+    </Box>
+  );
+}
+
+/** The last 12 computed months of MAU, newest first. */
+function MauHistory({ orgId, now }: { orgId: string; now: Date }): JSX.Element {
+  const { data, isLoading, error } = useGetCloudOrganizationMau(orgId);
+  const current = utcMonthKey(now);
+  const months = data ?? [];
+  return (
+    <SectionCard title="Monthly active users">
+      <Typography variant="body2" color="text.secondary">
+        {MAU_EXPLAINED}
+      </Typography>
+      {error ? (
+        <Alert severity="warning">{error.message || "Monthly active users could not be loaded."}</Alert>
+      ) : (
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden", maxWidth: 480 }}>
+          <TableContainer>
+            <Table size="small" aria-label="Monthly active users by month" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
+              <TableHead>
+                <TableRow sx={{ bgcolor: "action.hover" }}>
+                  <TableCell>Month</TableCell>
+                  <TableCell align="right">Active users</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {isLoading ? (
+                  <TableRow>
+                    <TableCell colSpan={2}>
+                      <Skeleton variant="rounded" height={24} />
+                    </TableCell>
+                  </TableRow>
+                ) : months.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={2}>
+                      <Typography variant="body2" color="text.secondary">
+                        No MAU recorded yet.
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  months.map((m) => (
+                    <TableRow key={m.month}>
+                      <TableCell>
+                        {monthLabel(m.month)}
+                        {m.month === current ? " (so far)" : ""}
+                      </TableCell>
+                      <TableCell align="right">{m.activeUsers.toLocaleString("en-US")}</TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Box>
+      )}
+    </SectionCard>
+  );
+}
+
+/**
+ * One organisation, as WSO2 Cloud's Directory API describes it (id, handle, name and
+ * region, read each time and never stored), its plans from billing, and the two actions an
+ * account manager takes on it, Upgrade and Delete. Both raise a request for approval
+ * rather than changing anything directly. Owner, creation date and limits, which the Ops
+ * portal showed, are marked as not available until a WSO2 Cloud API gives them. Monthly
+ * active users come from Moesif, counted once a day by csm-scheduled-tasks.
  *
  * Enterprise login (the organisation's IdP and domain mappings) is left out
  * on purpose: it does not work in the Ops portal either, and comes later.
@@ -56,8 +226,10 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
     (location.state as { from?: string } | undefined)?.from ?? `${WSO2_CLOUD_BASE}/organizations`;
   const here = `${location.pathname}${location.search}`;
 
-  const { data: org, isLoading, isError } = useGetCloudOrganization(organizationId);
+  const { data: org, isLoading, isError, error } = useGetCloudOrganization(organizationId);
   const { data: requests } = useGetCloudRequests();
+  // Kept in state: the React Compiler would cache a clock read in render (see the webapp's CLAUDE.md).
+  const [now] = useState(() => new Date());
   const [deleteRequest, setDeleteRequest] = useState<NewCloudRequest | null>(null);
   const [raised, setRaised] = useState(false);
   const checkUpgradeKind = useCheckUpgradeKind();
@@ -84,7 +256,19 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
     );
   }
 
-  if (isError || !org) {
+  if (isError) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        {back}
+        <Typography variant="h5">Organization could not be loaded</Typography>
+        <Typography variant="body2" color="text.secondary">
+          {error?.message || "WSO2 Cloud did not answer."}
+        </Typography>
+      </Box>
+    );
+  }
+
+  if (!org) {
     return (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {back}
@@ -106,8 +290,7 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
 
       <Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-          <Typography variant="h5">{org.handle}</Typography>
-          <TierChip tier={org.tier} />
+          <Typography variant="h5">{org.handle || org.id}</Typography>
         </Box>
         <Typography variant="body2" color="text.secondary" sx={{ fontFamily: "monospace" }}>
           {org.id}
@@ -137,16 +320,13 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
           </MetaCell>
           <MetaCell label="Handle">{org.handle}</MetaCell>
           <MetaCell label="Name">{org.name}</MetaCell>
+          <MetaCell label="Region">{org.region.toUpperCase()}</MetaCell>
           <MetaCell label="Owner">
-            <Link
-              component={RouterLink}
-              to={`${WSO2_CLOUD_BASE}/users/${org.owner.id}`}
-              state={{ from: here }}
-            >
-              {org.owner.email}
-            </Link>
+            <NotAvailable />
           </MetaCell>
-          <MetaCell label="Created">{formatDateTime(org.createdOn)}</MetaCell>
+          <MetaCell label="Created">
+            <NotAvailable />
+          </MetaCell>
         </MetaGrid>
       </SectionCard>
 
@@ -175,20 +355,21 @@ export default function CloudOrganizationDetailPage(): JSX.Element {
         }
       >
         <MetaGrid>
-          <MetaCell label="Tier">
-            <TierChip tier={org.tier} />
+          <MetaCell label="Plans">
+            <SubscriptionPlans org={org} />
           </MetaCell>
           <MetaCell label="Monthly active users">
-            {org.limits.monthlyActiveUsers.toLocaleString()}
+            <MauSummaryCell orgId={org.id} now={now} />
           </MetaCell>
-          <MetaCell label="Service providers">{org.limits.serviceProviders}</MetaCell>
-          <MetaCell label="Identity providers">{org.limits.identityProviders}</MetaCell>
-          <MetaCell label="Sub-organizations">{org.limits.subOrganizations}</MetaCell>
-          <MetaCell label="Support level">
-            {CLOUD_SUPPORT_LEVEL_LABELS[org.limits.supportLevel]}
-          </MetaCell>
+          {LIMIT_LABELS.map((label) => (
+            <MetaCell key={label} label={label}>
+              <NotAvailable />
+            </MetaCell>
+          ))}
         </MetaGrid>
       </SectionCard>
+
+      <MauHistory orgId={org.id} now={now} />
 
       <DangerZone
         actions={[

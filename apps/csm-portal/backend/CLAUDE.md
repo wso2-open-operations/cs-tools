@@ -599,7 +599,9 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 | `GET /wso2-cloud/regions` | `PermViewOperations` | the regions this deployment reaches (`WSO2_CLOUD_REGIONS`; dry_run: us and eu; not connected: none) |
 | `GET /wso2-cloud/plans` | `PermViewOperations` | `WSO2_CLOUD_ENTERPRISE_PLANS`, product to `[{code, label}]` |
 | `GET /wso2-cloud/organizations/{orgId}`, `GET /wso2-cloud/users/{userId}` | `PermViewOperations` | an org's name and handle, a user's email, from WSO2 Cloud's Directory API (`?region`; without it every region is asked, US first); `Cache-Control: no-store`; 404 when no region knows the id, 503 not connected or rate-limited |
+| `POST /wso2-cloud/organizations/lookup` | `PermViewOperations` | the one org whose handle matches exactly, case ignored (`{"handle"}` in the body, never the URL, never logged; `?region` as above); the Directory API has no partial, name or email search. 400 not a handle (2 to 63 lower-case letters, digits, hyphens, first a letter or digit), 404 none, 409 more than one, 503 not connected or busy |
 | `GET /wso2-cloud/organizations/{orgId}/salesforce` | `PermViewOperations` | the org's Salesforce record and account, from entity-service |
+| `GET /wso2-cloud/organizations/{orgId}/monthly-active-users` | `PermViewOperations` | the org's monthly active users (different people who used the WSO2 Cloud console), newest month first, `?months` 1-24 (default 12), from entity-service; counted daily from Moesif by csm-scheduled-tasks' `wso2_cloud_mau`; counts only |
 | `GET /wso2-cloud/salesforce-accounts/{accountId}` | `PermViewOperations` | check an Account id before raising a customer upgrade; the id is validated here |
 | `PUT /wso2-cloud-requests/{id}/salesforce-link` | `PermApproveWso2CloudRequest` | retry a failed Salesforce link |
 
@@ -685,7 +687,8 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   `WSO2_CLOUD_<REGION>_DIRECTORY_BASE_URL`, else `CLOUD_API_BASE_URL` when there is one region; the token URL is
   `_DIRECTORY_TOKEN_URL`, else `CLOUD_API_TOKEN_URL` with the shared base URL, else the region's billing token URL;
   the client is the region's billing client. A region with none shows ids only (startup warns). `dry_run` answers
-  sample names. Nothing here caches what it reads.
+  sample names, and knows four sample orgs (`dryRunOrgs`, the webapp's sample users' orgs) by id and by handle;
+  any other handle is not found there. Nothing here caches what it reads.
 - **Every billing call names the person it is made for** (`X-Acting-User`, WSO2 Cloud's audit log): the handler
   puts the caller's identity provider user id (the token's `UserID`, never the email, which WSO2 Cloud refuses)
   in the context with `wso2cloud.WithActingUser`: the approver on an approval, the requester on a customer

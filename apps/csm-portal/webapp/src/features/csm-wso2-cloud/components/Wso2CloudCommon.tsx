@@ -17,11 +17,7 @@
 import { Box, Button, Card, Chip, Typography } from "@wso2/oxygen-ui";
 import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
 import type { JSX, ReactNode } from "react";
-import {
-  CLOUD_TIER_LABELS,
-  type CloudRequestStatus,
-  type CloudTier,
-} from "@features/csm-wso2-cloud/types/wso2Cloud";
+import type { CloudRequestStatus } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /**
  * Said on a request that is not an Enterprise upgrade. Nothing can carry it
@@ -113,17 +109,6 @@ export function MetaCell({
         {children}
       </Typography>
     </Box>
-  );
-}
-
-export function TierChip({ tier }: { tier: CloudTier }): JSX.Element {
-  return (
-    <Chip
-      size="small"
-      variant="outlined"
-      label={CLOUD_TIER_LABELS[tier]}
-      color={tier === "enterprise" ? "primary" : "default"}
-    />
   );
 }
 

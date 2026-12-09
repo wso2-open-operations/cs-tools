@@ -26,6 +26,7 @@
  * a message written for the user, which `BackendApiError.message` holds.
  */
 import type { BackendApi } from "@api/backend/client";
+import { errorStatus } from "@features/csm-wso2-cloud/utils/errorStatus";
 import { formatDate } from "@features/csm-wso2-cloud/utils/format";
 import {
   CLOUD_REGIONS,
@@ -35,6 +36,8 @@ import {
   type AICreditUsagePage,
   type CloudCreditLimit,
   CLOUD_REQUEST_TYPE_LABELS,
+  type CloudOrganization,
+  type CloudOrganizationMauMonth,
   type CloudPlansByProduct,
   type CloudRegion,
   type CloudSalesforceAccount,
@@ -340,6 +343,64 @@ export async function getCloudTargetName(
   }
   const user = await api.get<{ email: string }>(`/wso2-cloud/users/${id}${query}`);
   return user?.email || null;
+}
+
+interface BeCloudOrganization {
+  id?: string;
+  name?: string;
+  handle?: string;
+  region?: string;
+}
+
+function mapCloudOrganization(o: BeCloudOrganization | null, fallbackId: string): CloudOrganization | null {
+  if (!o) return null;
+  return { id: o.id || fallbackId, name: o.name ?? "", handle: o.handle ?? "", region: o.region ?? "" };
+}
+
+/**
+ * One organisation by its id, read from WSO2 Cloud's Directory API (every region is asked,
+ * US first, unless `region` names one). `null` when no region knows it.
+ */
+export async function getCloudOrganization(
+  api: BackendApi,
+  id: string,
+  region?: CloudRegion | string,
+): Promise<CloudOrganization | null> {
+  const query = region ? `?region=${encodeURIComponent(region)}` : "";
+  const org = await api.get<BeCloudOrganization>(`/wso2-cloud/organizations/${encodeURIComponent(id)}${query}`);
+  return mapCloudOrganization(org, id);
+}
+
+interface BeCloudOrganizationMau {
+  months?: { month?: string; activeUsers?: number; computedAt?: string }[] | null;
+}
+
+/**
+ * An organisation's monthly active users, newest month first: the computed months only, so an
+ * empty list means none has been computed yet. Counted once a day from Moesif.
+ */
+export async function getCloudOrganizationMau(api: BackendApi, id: string, months = 12): Promise<CloudOrganizationMauMonth[]> {
+  const res = await api.get<BeCloudOrganizationMau>(
+    `/wso2-cloud/organizations/${encodeURIComponent(id)}/monthly-active-users?months=${months}`,
+  );
+  return (res?.months ?? [])
+    .filter((m) => typeof m.month === "string" && /^\d{4}-\d{2}$/.test(m.month))
+    .map((m) => ({ month: m.month as string, activeUsers: Math.max(0, m.activeUsers ?? 0), computedAt: m.computedAt ?? "" }));
+}
+
+/**
+ * The one organisation whose handle matches exactly (case ignored), or `null` when none does.
+ * The handle goes in the body, not the URL: handles are personal data. WSO2 Cloud offers no
+ * partial, name or email search.
+ */
+export async function lookupCloudOrganization(api: BackendApi, handle: string): Promise<CloudOrganization | null> {
+  try {
+    const org = await api.post<{ handle: string }, BeCloudOrganization>("/wso2-cloud/organizations/lookup", { handle });
+    return mapCloudOrganization(org, "");
+  } catch (err) {
+    if (errorStatus(err) === 404) return null;
+    throw err;
+  }
 }
 
 /**

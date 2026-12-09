@@ -43,7 +43,11 @@ import type {
   AICreditUsage,
   CloudPlansByProduct,
   CloudSubscription,
+  CloudOrganizationMauMonth,
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
+
+/** The backend's words when WSO2 Cloud's Directory API is not connected. */
+export const DIRECTORY_DOWN = "WSO2 Cloud's directory is not connected here, so names and emails cannot be shown.";
 
 /** A refusal, shaped like `BackendApiError` where the pages read it. */
 export class FakeBackendError extends Error {
@@ -162,6 +166,17 @@ function defaultSubscriptions(): CloudSubscription[] {
   ];
 }
 
+/** WSO2 Cloud's organisations, as its Directory API describes them (the sample users' orgs). */
+export const ORGS = {
+  acme: { id: "0f6c1a52-5b1e-4c39-9a51-2d7e1f3b8a01", name: "Acme Corp", handle: "acme", region: "us" },
+  acmeDev: { id: "4b2d9e7c-0a3f-4e11-8c6d-7f5a2b9c1e02", name: "Acme Corp (dev)", handle: "acme-dev", region: "us" },
+  globex: { id: "9e8a7b6c-1d2e-4f30-a1b2-c3d4e5f60703", name: "Globex Corporation", handle: "Globex", region: "eu" },
+};
+
+function defaultOrganizations(): Record<string, { name: string; handle: string; region: string }> {
+  return Object.fromEntries(Object.values(ORGS).map(({ id, ...rest }) => [id, { ...rest }]));
+}
+
 function defaultPlans(): CloudPlansByProduct {
   return {
     identity: [
@@ -210,6 +225,14 @@ class FakeCloudBackend {
     "u-1002": "john.smith@example.com",
     "org-globex": "globex",
   };
+  /** WSO2 Cloud's Directory API for organisations: id to name, handle and region. Other ids use `directory`. */
+  organizations = defaultOrganizations();
+  /** When true, the Directory API is not connected here (503). */
+  directoryDown = false;
+  /** Handles WSO2 Cloud finds more than one organisation for (409). */
+  ambiguousHandles: string[] = [];
+  /** Every handle looked up, so a test can see what was (and was not) asked. */
+  handleLookups: string[] = [];
   /** When set, a read of an organisation's Salesforce record waits for it before answering. */
   organizationSalesforceGate: Promise<void> | null = null;
   /** How many of the next account reads fail (500) before they answer again. */
@@ -224,6 +247,10 @@ class FakeCloudBackend {
   aiCreditOverrides: Record<string, AICreditOverride[]> = {};
   /** Every AI credit read, so a test can count the billing calls a page makes. */
   aiCreditReads: string[] = [];
+  /** Organisations' monthly active users, newest month first; an organisation not listed has none computed. */
+  mau: Record<string, CloudOrganizationMauMonth[]> = {};
+  /** When set, the MAU read fails with this status. */
+  mauFailure: number | null = null;
   private seq = 3;
 
   reset(): void {
@@ -232,6 +259,12 @@ class FakeCloudBackend {
     this.aiCreditsMissingIn = [];
     this.aiCreditOverrides = {};
     this.aiCreditReads = [];
+    this.mau = {};
+    this.mauFailure = null;
+    this.organizations = defaultOrganizations();
+    this.directoryDown = false;
+    this.ambiguousHandles = [];
+    this.handleLookups = [];
     this.requests = seeded();
     this.me = "engineer@example.com";
     this.isAdmin = false;
@@ -474,9 +507,18 @@ class FakeCloudBackend {
   /** Answers a GET; a refusal (404 included) throws, as the real backend answers it. */
   private read = async <T>(path: string): Promise<T | null> => {
       if (path === "/wso2-cloud/plans") return { plans: this.plans } as T;
+      const mau = path.match(/^\/wso2-cloud\/organizations\/([^/?]+)\/monthly-active-users(?:\?months=(\d+))?$/);
+      if (mau) {
+        if (this.mauFailure) throw new FakeBackendError(this.mauFailure, "Failed to load the organization's monthly active users.");
+        const id = decodeURIComponent(mau[1]).toLowerCase();
+        return { orgId: id, months: (this.mau[id] ?? []).slice(0, Number(mau[2] ?? 12)) } as T;
+      }
       const named = path.match(/^\/wso2-cloud\/(organizations|users)\/([^/?]+)(?:\?region=[a-z]+)?$/);
       if (named) {
         const id = decodeURIComponent(named[2]);
+        if (this.directoryDown) throw new FakeBackendError(503, DIRECTORY_DOWN);
+        const org = named[1] === "organizations" ? this.organizations[id] : undefined;
+        if (org) return { id, ...org } as T;
         const name = this.directory[id];
         if (!name) throw new FakeBackendError(404, "Not found in WSO2 Cloud.");
         return (named[1] === "organizations" ? { id, name, handle: name, region: "us" } : { id, email: name, region: "us" }) as T;
@@ -548,6 +590,20 @@ class FakeCloudBackend {
         // cannot be applied the request stays pending and the error is the answer.
         if (created.upgradeKind === "customer") return this.resolve(created.id, { status: "approved" }) as TRes;
         return created as TRes;
+      }
+      if (path === "/wso2-cloud/organizations/lookup") {
+        const handle = String((body as { handle?: unknown }).handle ?? "").trim().toLowerCase();
+        this.handleLookups.push(handle);
+        if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(handle)) {
+          throw new FakeBackendError(400, "Enter an organization's exact handle: 2 to 63 letters, digits and hyphens, starting with a letter or digit.");
+        }
+        if (this.directoryDown) throw new FakeBackendError(503, DIRECTORY_DOWN);
+        if (this.ambiguousHandles.includes(handle)) {
+          throw new FakeBackendError(409, "More than one WSO2 Cloud organization has this handle. Search by its organization ID instead.");
+        }
+        const found = Object.entries(this.organizations).find(([, o]) => o.handle.toLowerCase() === handle);
+        if (!found) throw new FakeBackendError(404, "No WSO2 Cloud organization has this handle.");
+        return { id: found[0], ...found[1] } as TRes;
       }
       if (path === `${BASE}/search`) {
         const { pagination } = body as { pagination: { limit: number; offset: number } };

@@ -14,16 +14,36 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { searchOrganizations } from "@features/csm-wso2-cloud/api/sampleData";
+import { useQuery } from "@tanstack/react-query";
+import { useBackendApi } from "@api/backend/client";
+import { getCloudOrganization, lookupCloudOrganization } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
 import type { CloudOrganization } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import { parseOrgSearch } from "@features/csm-wso2-cloud/utils/orgSearch";
 
-/** Organisations matching a handle, name, id or owner email. Sample data for now. */
+/**
+ * The organisation an exact handle or id names, read from WSO2 Cloud's Directory API:
+ * an empty list when none matches, at most one otherwise (the API has no partial, name
+ * or email search). Nothing is asked for blank or unsearchable input (`parseOrgSearch`).
+ * Not retried and not refetched on focus: every call is audited and the API allows 600
+ * calls a minute for all its callers together.
+ */
 export function useSearchCloudOrganizations(query: string) {
+  const api = useBackendApi();
+  const parsed = parseOrgSearch(query);
+  const key = parsed.kind === "id" ? parsed.id : parsed.kind === "handle" ? parsed.handle : null;
   return useQuery<CloudOrganization[], Error>({
-    queryKey: [WSO2_CLOUD_QUERY_KEY, "organizations", query.trim().toLowerCase()],
-    queryFn: () => searchOrganizations(query),
-    placeholderData: keepPreviousData,
+    queryKey: [WSO2_CLOUD_QUERY_KEY, "organizations", parsed.kind, key],
+    queryFn: async () => {
+      const org =
+        parsed.kind === "id"
+          ? await getCloudOrganization(api, parsed.id)
+          : await lookupCloudOrganization(api, (parsed as { handle: string }).handle);
+      return org ? [org] : [];
+    },
+    enabled: parsed.kind === "id" || parsed.kind === "handle",
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60 * 1000,
   });
 }
