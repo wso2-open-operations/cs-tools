@@ -84,12 +84,12 @@ func seedClosedByFixture(t *testing.T, pool *pgxpool.Pool) {
 	mustExecScoped(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type)
 		VALUES ($1, $2, $2, 'test', 'test', 'CB-TEST-0001', 'CB-TEST-WSO2-0001', 'closed-by integration test fixture', 'CASE')`,
 		cbCaseID, now)
-	mustExec(`INSERT INTO "case" (id, state) VALUES ($1, 'OPEN')`, cbCaseID)
+	mustExecScoped(`INSERT INTO "case" (id, state) VALUES ($1, 'OPEN')`, cbCaseID)
 
 	mustExecScoped(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type)
 		VALUES ($1, $2, $2, 'test', 'test', 'CB-TEST-0002', 'CB-TEST-WSO2-0002', 'closed-by integration test fixture (engagement)', 'ENGAGEMENT')`,
 		cbEngagementID, now)
-	mustExec(`INSERT INTO engagement (id, state) VALUES ($1, 'OPEN')`, cbEngagementID)
+	mustExecScoped(`INSERT INTO engagement (id, state) VALUES ($1, 'OPEN')`, cbEngagementID)
 }
 
 // TestClosedByIntegration_ClosingACaseStampsTheActor is the round trip for

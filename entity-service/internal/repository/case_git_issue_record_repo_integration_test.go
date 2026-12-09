@@ -45,9 +45,11 @@ func TestCaseGitIssueRecordIntegration(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	var caseID string
-	// Only an empty database is a reason to skip; an unreachable one or a
+	// Pick a work item that has its "case" row: other tests leave bare
+	// type = 'CASE' work items behind in a reused database, and recording
+	// against one of those is a 404 by design. Only an empty database is a reason to skip; an unreachable one or a
 	// missing table must fail, or a configured run passes without checking.
-	err = pool.QueryRow(ctx, `SELECT id::text FROM work_item WHERE type = 'CASE' LIMIT 1`).Scan(&caseID)
+	err = pool.QueryRow(ctx, `SELECT wi.id::text FROM work_item wi JOIN "case" c ON c.id = wi.id WHERE wi.type = 'CASE' ORDER BY wi.id LIMIT 1`).Scan(&caseID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		t.Skip("no case in the database to record against")
 	}
