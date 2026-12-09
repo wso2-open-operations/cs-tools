@@ -4639,11 +4639,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
-      summary: Set an account's CRE and/or SRE team.
+      summary: Set an account's CRE and/or SRE team, or its AI tool setting.
       description: |
         Postgres data source only; there is no ServiceNow equivalent. Provide `creTeamId`,
-        `sreTeamId`, or both. A field left out of the request body leaves that team assignment
-        unchanged; there is currently no way to clear an assignment back to no team once set.
+        `sreTeamId`, `isAiUseEnabled`, or any combination. A field left out of the request
+        body leaves that value unchanged; there is currently no way to clear an assignment back
+        to no team once set. `isAiUseEnabled` is accepted only from the CSM portal backend
+        (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in internal person, and any other
+        caller that sends it is a 403; whether that person is an admin is the portal backend's
+        own check. A request with only team fields keeps its existing rule.
       operationId: patchAccountTeams
       parameters:
         - name: id
@@ -25171,6 +25175,14 @@ components:
           description: >-
             The account's life cycle (Salesforce account status), e.g. Customer, Prospect,
             Partner, Lost Customer, Lost Prospect. Always null on the ServiceNow data source.
+        isAiUseEnabled:
+          type: boolean
+          description: >-
+            Whether the AI tools may be used for the account (`account.ai_tool_use_enabled`,
+            default true). Internal callers only (internal staff and authorized internal
+            service clients): this route is internal-only and no customer-facing shape
+            carries it. Absent on the ServiceNow data source and when
+            the database does not have the column yet.
 
     SearchAccountsResponse:
       type: object
@@ -25561,6 +25573,13 @@ components:
           type: boolean
         kbReferencesEnabled:
           type: boolean
+        isAiUseEnabled:
+          type: boolean
+          description: >-
+            Whether the AI tools may be used for the account (`account.ai_tool_use_enabled`,
+            default true). Returned only to internal staff reading through an internal portal:
+            a customer, and the customer portal's backend, never get it. Absent when not
+            returned or when the database does not have the column yet.
         isPartner:
           type: boolean
           nullable: true
@@ -27151,8 +27170,8 @@ components:
     UpdateAccountTeamsRequest:
       type: object
       description: |
-        At least one of `creTeamId`/`sreTeamId` must be provided. A field left out of the
-        request body leaves that team assignment unchanged; there is currently no way to
+        At least one of `creTeamId`/`sreTeamId`/`isAiUseEnabled` must be provided. A field
+        left out of the request body leaves that value unchanged; there is currently no way to
         clear an assignment back to no team once set.
       properties:
         creTeamId:
@@ -27163,6 +27182,9 @@ components:
           type: string
           format: uuid
           description: References an existing team. Omit to leave the account's SRE team unchanged.
+        isAiUseEnabled:
+          type: boolean
+          description: Turns the AI tools on or off for the account. CSM portal backend only (403 otherwise).
       anyOf:
         - required:
             - creTeamId
@@ -27174,6 +27196,11 @@ components:
           properties:
             sreTeamId:
               type: string
+        - required:
+            - isAiUseEnabled
+          properties:
+            isAiUseEnabled:
+              type: boolean
 
     UpdateCaseRequest:
       type: object

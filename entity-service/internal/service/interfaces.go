@@ -242,10 +242,13 @@ type AccountService interface {
 	// the account with the given UUID. A ValidationError is returned for a
 	// malformed UUID; a NotFoundError if no account matches.
 	GetAccountHealthDetail(ctx context.Context, id string) (domain.AccountHealthDetail, error)
-	// UpdateAccountTeams sets the account's CRE and/or SRE team (Postgres data
-	// source only). A ValidationError is returned for a malformed UUID, if
-	// neither field is provided, or if a provided team ID does not reference
-	// an existing team; a NotFoundError if no account matches.
+	// UpdateAccountTeams sets the account's CRE and/or SRE team and, for the
+	// CSM portal backend acting for a signed-in internal person only, its AI tool
+	// setting (a 403 for any other caller that sends it; team-only requests keep
+	// their existing rule). Postgres data source only. A ValidationError is
+	// returned for a malformed UUID, if no field is provided, or if a provided
+	// team ID does not reference an existing team; a NotFoundError if no account
+	// matches.
 	//
 	// This is a temporary override, not a durable value: the ServiceNow-to-
 	// Postgres sync maps u_integration_cs_team/u_sre_team into these same

@@ -285,7 +285,7 @@ func (c *CustomerEntityClient) SearchAccountContacts(ctx context.Context, accoun
 }
 
 // UpdateAccountTeams calls PATCH /accounts/{id} on the entity service to update an
-// account's CRE team and/or SRE team assignment.
+// account's CRE team and/or SRE team assignment, or its AI tool setting.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) UpdateAccountTeams(ctx context.Context, id string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/accounts/%s", url.PathEscape(id)), body)

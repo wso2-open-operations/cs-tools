@@ -848,6 +848,14 @@ caller is refused. A grant needs an active internal user; both changes are idemp
 it can be removed) and is left out of `deescalators`. Escalating is unchanged (any internal engineer).
 entity-service does not enforce de-escalation itself, as before: csm-portal-backend decides from this response.
 
+## Account AI tool setting (`account.ai_tool_use_enabled`)
+
+Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE`: whether the AI tools may be used for the account. It is separate from the Novera chat flag (`ai_gen_response_enabled`, returned as `agentEnabled`).
+
+- **Internal only.** It is returned as `isAiUseEnabled` on `GET /accounts/{id}` (an internal-only route, so internal staff and internal service clients) and as `account.isAiUseEnabled` on `GET /projects/{id}`, the project one only for internal staff on an internal portal (`scope.Unrestricted && !scope.ViaCustomerPortal`, like the onboarding price), so the customer portal's backend never receives it and its DTOs do not carry it. Both are read by their own query, so a database that has not applied the migration still serves the account and the project: only a missing column (SQLSTATE `42703`) leaves the field out; any other failure on the account read is an error, so a stored `false` never reads as enabled. It is on no search or other customer-facing shape.
+- **Changed through the existing `PATCH /accounts/{id}`** (`isAiUseEnabled`, alone or with the team fields). A request that carries it is admitted only for the CSM portal backend's client id acting for a signed-in person (`WithAIToolUsageAdmin`, the same split as who may de-escalate: its `PermAdmin` route gate is the one admin check); any other caller gets a 403. A request with only team fields keeps the old rule (any internal caller), and its SQL never names the new column, so team edits work on a database that has not applied the migration yet.
+- **Salesforce never writes it** (`TestUpdateAccountFromSalesforceQuery_ColumnSet` pins that).
+
 ## Salesforce Account ingest
 
 `POST /salesforce/events` accepts the ASB envelope `{eventType, entity, referenceId}`
@@ -897,7 +905,7 @@ the list.
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.
 - Never written: `number` on an existing row (a new row gets the Salesforce Id,
   decision D9), `cre_team_id`, `sre_team_id`, `support_tier`, `support_timezone`,
-  `suspension_process_state`, the two AI flags, `drive_location`.
+  `suspension_process_state`, the AI flags (`ai_gen_response_enabled`, `smart_knowledge_base_suggestions_enabled`, `ai_tool_use_enabled`), `drive_location`.
 - Person references resolve by email against `"user"` (`LookupUserIDByEmail`); an
   email with no user logs a WARN with the role and email, and writes NULL
   (`account_manager_id`, `technical_owner_id`) or keeps the stored value (the three

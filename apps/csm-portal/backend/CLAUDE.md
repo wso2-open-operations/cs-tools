@@ -873,6 +873,10 @@ is missing. It fails closed on any lookup error. The admin names them through `C
 (`GET /case-escalation-access/deescalators`, `PUT`/`DELETE .../{userId}`), all `PermAdmin`, forwarded to
 entity-service, which does not re-check the admin role: it trusts this backend's client id (the one admin check is `PermAdmin` here), refuses any other caller, and keeps its own refusal reason.
 
+## Account AI tool setting (`isAiUseEnabled` on `PATCH /accounts/{id}`)
+
+The existing `PATCH /accounts/{id}` (`AccountHandler.UpdateAccountTeams`, `PermAdmin`, body forwarded as is) also carries `isAiUseEnabled`, which turns the AI tools on or off for an account (`account.ai_tool_use_enabled`, default on). Only admins reach it here, and entity-service admits that field only from this backend's client id acting for a signed-in person (a team-only PATCH keeps its old rule). The value comes back as `isAiUseEnabled` on `GET /accounts/{id}` (absent reads as on). It is internal: the customer portal backend never maps it. The case schema's `isNoveraChatEnabled` (the Novera chat flag, a different setting) and `isAiUseEnabled` (this one) are spec only: nothing in this backend fills either.
+
 ## Audit log screen (`/audit-log/...`, Admin > Audit log)
 
 `AuditLogAdminHandler` proxies entity-service's audit log API for the admin screen: `POST /audit-log/search`, `GET /audit-log/tables`,

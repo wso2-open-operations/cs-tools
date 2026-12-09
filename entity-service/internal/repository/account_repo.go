@@ -67,6 +67,10 @@ type AccountRow struct {
 	SreTeamName                 *string
 	HasAgent                    *bool
 	HasKbReferences             *bool
+	// AiUseEnabled is account.ai_tool_use_enabled, filled only by
+	// GetAccountByID (the search reads leave it nil); nil also means it could
+	// not be read.
+	AiUseEnabled *bool
 	// LifeCycle is account.life_cycle (Salesforce's account status:
 	// Customer, Prospect, ...).
 	LifeCycle *string
@@ -96,13 +100,15 @@ type AccountRepository interface {
 	// the account with the given UUID, or a NotFoundError if no such account
 	// exists. See account_health_detail.go for the statements it runs.
 	GetAccountHealthDetail(ctx context.Context, id string) (AccountHealthDetailRow, error)
-	// UpdateAccountTeams sets the account's CRE and/or SRE team. A nil
+	// UpdateAccountTeams sets the account's CRE and/or SRE team and, when
+	// aiUseEnabled is non-nil, its AI tool setting (a nil leaves it
+	// unchanged, and a request without it never names the column). A nil
 	// creTeamID/sreTeamID leaves that assignment unchanged; there is no way
 	// to explicitly clear an assignment to "no team" via this method (see
 	// its caller, AccountService.UpdateAccountTeams, for why). Returns a
 	// ValidationError if either non-nil id does not reference an existing
 	// team row, or a NotFoundError if the account does not exist.
-	UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string) (AccountRow, error)
+	UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string, aiUseEnabled *bool) (AccountRow, error)
 	// UpsertFromSalesforce writes one Salesforce Account and records state
 	// in salesforce_ingest_state within the same transaction.
 	UpsertFromSalesforce(ctx context.Context, row domain.SalesforceAccountUpsert, state domain.UpsertSalesforceIngestStateRequest) error
@@ -270,6 +276,20 @@ func (r *accountRepo) GetAccountByID(ctx context.Context, id string) (AccountRow
 		slog.WarnContext(ctx, "get account by id: arr unavailable", "accountId", id, "error", arrErr)
 	}
 	a.ArrToday = arr
+	// Read apart from the shared column list, so a database that has not applied
+	// the migration yet still serves every other account read: only a missing
+	// column leaves the field out. Any other failure is an error, since an
+	// account that stores false must never read as enabled because this query
+	// failed.
+	var aiUse bool
+	switch err := r.db.QueryRow(ctx, `SELECT ai_tool_use_enabled FROM account WHERE id = $1`, id).Scan(&aiUse); {
+	case err == nil:
+		a.AiUseEnabled = &aiUse
+	case isUndefinedColumn(err):
+		slog.WarnContext(ctx, "get account by id: ai_tool_use_enabled column is missing; apply its migration", "accountId", id)
+	default:
+		return AccountRow{}, fmt.Errorf("get account by id: read ai tool use setting: %w", err)
+	}
 	return a, nil
 }
 
@@ -286,9 +306,28 @@ const updateAccountTeamsQuery = `
 	    updated_on = now()
 	WHERE id = $1`
 
+// updateAccountTeamsAndAIToolQuery is the same update plus the AI tool setting.
+// It is used only when the request carries that setting, so a team-only update
+// keeps working on a database that has not applied the column's migration yet.
+const updateAccountTeamsAndAIToolQuery = `
+	UPDATE account
+	SET cre_team_id = COALESCE($2::uuid, cre_team_id),
+	    sre_team_id = COALESCE($3::uuid, sre_team_id),
+	    ai_tool_use_enabled = $4::boolean,
+	    updated_on = now()
+	WHERE id = $1`
+
 // UpdateAccountTeams implements AccountRepository.
-func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string) (AccountRow, error) {
-	tag, err := r.db.Exec(ctx, updateAccountTeamsQuery, accountID, creTeamID, sreTeamID)
+func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string, aiUseEnabled *bool) (AccountRow, error) {
+	var (
+		tag pgconn.CommandTag
+		err error
+	)
+	if aiUseEnabled != nil {
+		tag, err = r.db.Exec(ctx, updateAccountTeamsAndAIToolQuery, accountID, creTeamID, sreTeamID, *aiUseEnabled)
+	} else {
+		tag, err = r.db.Exec(ctx, updateAccountTeamsQuery, accountID, creTeamID, sreTeamID)
+	}
 	if err != nil {
 		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23503" {
 			// foreign_key_violation — creTeamID or sreTeamID does not reference an existing team.
@@ -299,7 +338,18 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 	if tag.RowsAffected() == 0 {
 		return AccountRow{}, &apierror.NotFoundError{Msg: "account not found"}
 	}
-	return r.GetAccountByID(ctx, accountID)
+	row, err := r.GetAccountByID(ctx, accountID)
+	if err != nil {
+		// The update above is committed; say so, so the failure is not read as a rollback.
+		return AccountRow{}, fmt.Errorf("account updated, but reading it back failed: %w", err)
+	}
+	return row, nil
+}
+
+// isUndefinedColumn reports whether err is Postgres' "column does not exist" (42703).
+func isUndefinedColumn(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42703"
 }
 
 const salesforceSyncActor = domain.SalesforceSyncActor

@@ -74,8 +74,10 @@ func (h *AccountHandler) GetAccountHealthDetail(w http.ResponseWriter, r *http.R
 }
 
 // PatchAccountTeams handles PATCH /accounts/{id}, setting the account's CRE
-// and/or SRE team. Accepts creTeamId, sreTeamId, or both; at least one is
-// required.
+// and/or SRE team and, from the CSM portal backend only, its AI tool setting
+// (the service refuses any other caller that sends isAiUseEnabled). Accepts
+// creTeamId, sreTeamId and isAiUseEnabled in any combination; at least one
+// is required.
 func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Request) {
 	var req domain.UpdateAccountTeamsRequest
 	if !decodeRequest(w, r, &req) {

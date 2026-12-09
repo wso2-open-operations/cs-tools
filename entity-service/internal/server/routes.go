@@ -393,7 +393,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var customerHealthHandler *handler.CustomerHealthHandler
 
 	accountRepo := repository.NewAccountRepository(repository.NewScoped(db))
-	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo, accessSvc))
+	accountHandler := handler.NewAccountHandler(service.WithAIToolUsageAdmin(service.NewAccountService(accountRepo, accessSvc), cfg.CSMPortalBackendClientID))
 
 	// teamHandler: see TeamService's own doc comment for why this is a new
 	// capability, not a migrated one. Gated on db != nil like every other

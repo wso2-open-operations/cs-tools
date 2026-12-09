@@ -78,6 +78,12 @@ export interface Account {
   // `csmProjects.ts`, which is a different shape and stays as it is.)
   hasAgent: boolean;
   hasKbReferences: boolean;
+  /**
+   * Whether the AI tools may be used for the account (default on). Internal
+   * staff only; absent when the backing data source does not carry it, which
+   * reads as on.
+   */
+  isAiUseEnabled?: boolean;
   createdOn: string;
   updatedOn: string;
   /** Google Drive folder URL for the account's shared documents, when set. */
