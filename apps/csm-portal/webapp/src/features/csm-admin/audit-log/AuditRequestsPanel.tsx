@@ -16,7 +16,6 @@
 import {
   Alert,
   Box,
-  Button,
   Chip,
   FormControl,
   InputLabel,
@@ -34,6 +33,7 @@ import {
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
+import { Check, Link as LinkIcon, Undo2, X } from "@wso2/oxygen-ui-icons-react";
 import { useState, type ChangeEvent, type JSX } from "react";
 import type { BeAuditChangeRequest, BeAuditRequestStatus } from "@api/backend/types";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
@@ -44,6 +44,7 @@ import {
   AUDIT_REQUEST_STATUS_LABEL,
   isOwnRequest,
 } from "@features/csm-admin/audit-log/auditRequestFormat";
+import AuditIconAction from "@features/csm-admin/audit-log/AuditIconAction";
 import { auditShareUrl, useCopyLink } from "@features/csm-admin/audit-log/useCopyLink";
 import { useGetAuditChangeRequests } from "@features/csm-admin/audit-log/useAuditLog";
 
@@ -138,30 +139,34 @@ function RequestRow({ request, own, highlighted, onDecide }: RequestRowProps): J
         )}
       </TableCell>
       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-        <Tooltip title="Copy a link to this request to send to another admin" describeChild>
-          <Button
-            size="small"
-            color="inherit"
-            onClick={() => void link.copy(shareUrl)}
-          >
-            {link.state === "copied" ? "Link copied" : "Copy link"}
-          </Button>
-        </Tooltip>
+        <AuditIconAction
+          label={link.state === "copied" ? "Link copied" : "Copy link"}
+          hint={link.state === "copied" ? "Link copied" : "Copy a link to this request to send to another admin"}
+          icon={link.state === "copied" ? <Check size={16} /> : <LinkIcon size={16} />}
+          onClick={() => void link.copy(shareUrl)}
+        />
         {request.status === "PENDING" &&
           (own ? (
-            <Tooltip title="Another admin has to approve your request." describeChild>
-              <Button size="small" color="inherit" onClick={() => onDecide(request, "cancel")}>
-                Cancel request
-              </Button>
-            </Tooltip>
+            <AuditIconAction
+              label="Cancel request"
+              hint="Cancel request. Another admin has to approve your request."
+              icon={<Undo2 size={16} />}
+              onClick={() => onDecide(request, "cancel")}
+            />
           ) : (
             <>
-              <Button size="small" onClick={() => onDecide(request, "approve")}>
-                Approve
-              </Button>
-              <Button size="small" color="error" onClick={() => onDecide(request, "reject")}>
-                Reject
-              </Button>
+              <AuditIconAction
+                label="Approve"
+                color="primary"
+                icon={<Check size={16} />}
+                onClick={() => onDecide(request, "approve")}
+              />
+              <AuditIconAction
+                label="Reject"
+                color="error"
+                icon={<X size={16} />}
+                onClick={() => onDecide(request, "reject")}
+              />
             </>
           ))}
         {link.state === "failed" && (
@@ -274,7 +279,7 @@ export default function AuditRequestsPanel({ currentEmail, focusRequestId }: Aud
                 <TableCell>Change</TableCell>
                 <TableCell>Asked by</TableCell>
                 <TableCell>Status</TableCell>
-                <TableCell align="right" />
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
