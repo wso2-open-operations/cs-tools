@@ -32,7 +32,7 @@ const registerLockTimeout = "2s"
 
 // AuditLogAdminRepository reads the audit log and changes what is audited, for the
 // CSM portal's admin screen. It calls audit_log_search, audit_table_overview and
-// audit_table_columns (migration 0318), the audit_request_* functions (0320) and
+// audit_table_columns (migration 0318), the audit_change_request_* functions (0320) and
 // register_audit / unregister_audit (0295), all SECURITY DEFINER, so the application
 // role needs EXECUTE on them and nothing on the audit tables themselves. Nothing here
 // changes what is audited except an approved request.
@@ -223,11 +223,11 @@ func (r *auditLogAdminRepository) CreateChangeRequest(ctx context.Context, actor
 	var created domain.AuditChangeRequest
 	err := r.db.InTx(actorContext(ctx, actor), func(tx pgx.Tx) error {
 		var id string
-		if err := tx.QueryRow(ctx, `SELECT audit_request_create($1, $2, $3::text[], $4::text[], $5::text[], $6, $7, $8)::text`,
+		if err := tx.QueryRow(ctx, `SELECT audit_change_request_create($1, $2, $3::text[], $4::text[], $5::text[], $6, $7, $8)::text`,
 			p.Table, p.Action, auditNonNil(p.Keys), auditNonNil(p.Excluded), auditNonNil(p.Masked), auditFilter(p.Reason), actor, p.ExpiryDays).Scan(&id); err != nil {
 			return err
 		}
-		row, err := scanAuditRequest(tx.QueryRow(ctx, `SELECT `+auditRequestColumns+` FROM audit_request_take($1::uuid)`, id))
+		row, err := scanAuditRequest(tx.QueryRow(ctx, `SELECT `+auditRequestColumns+` FROM audit_change_request_lock($1::uuid)`, id))
 		if err != nil {
 			return err
 		}
@@ -246,7 +246,7 @@ func (r *auditLogAdminRepository) CreateChangeRequest(ctx context.Context, actor
 
 // ListChangeRequests implements AuditLogAdminRepository.
 func (r *auditLogAdminRepository) ListChangeRequests(ctx context.Context, actor, status string, limit int) ([]domain.AuditChangeRequest, error) {
-	rows, err := r.db.Query(actorContext(ctx, actor), `SELECT `+auditRequestColumns+` FROM audit_request_list($1, $2)`, auditFilter(status), limit)
+	rows, err := r.db.Query(actorContext(ctx, actor), `SELECT `+auditRequestColumns+` FROM audit_change_request_list($1, $2)`, auditFilter(status), limit)
 	if err != nil {
 		return nil, fmt.Errorf("audit log: list requests: %w", err)
 	}
@@ -269,7 +269,7 @@ func (r *auditLogAdminRepository) ListChangeRequests(ctx context.Context, actor,
 func (r *auditLogAdminRepository) DecideChangeRequest(ctx context.Context, actor, id, status, note string, decide AuditRequestDecision) (domain.AuditChangeRequest, error) {
 	var decided domain.AuditChangeRequest
 	err := r.db.InTx(actorContext(ctx, actor), func(tx pgx.Tx) error {
-		row, err := scanAuditRequest(tx.QueryRow(ctx, `SELECT `+auditRequestColumns+` FROM audit_request_take($1::uuid)`, id))
+		row, err := scanAuditRequest(tx.QueryRow(ctx, `SELECT `+auditRequestColumns+` FROM audit_change_request_lock($1::uuid)`, id))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrAuditRequestNotFound
 		}
@@ -296,7 +296,7 @@ func (r *auditLogAdminRepository) DecideChangeRequest(ctx context.Context, actor
 			}
 		}
 		var closed bool
-		if err := tx.QueryRow(ctx, `SELECT audit_request_finish($1::uuid, $2, $3, $4)`, id, status, actor, auditFilter(note)).Scan(&closed); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT audit_change_request_decide($1::uuid, $2, $3, $4)`, id, status, actor, auditFilter(note)).Scan(&closed); err != nil {
 			return fmt.Errorf("audit log: close request: %w", err)
 		}
 		if !closed {
