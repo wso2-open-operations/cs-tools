@@ -83,8 +83,7 @@ fresh_db() {
   # they do in the pre-commit check's apply from empty. They are listed and skipped; any that the alert flow needs
   # (the alert, incident, work item and comment migrations) failing stops the run.
   local f n=0 failed=""
-  for f in $(cd entity-service/migrations && { ls [0-9][0-9][0-9][0-9]_*.sql | sort; ls 1[0-9][0-9][0-9][0-9][0-9]_*.sql | sort;
-             ls 0[0-9][0-9][0-9][0-9][0-9]_*.up.sql 2>/dev/null | sort || true; }); do
+  for f in $(cd entity-service/migrations && { ls [0-9][0-9][0-9][0-9]_*.sql | sort; ls 1[0-9][0-9][0-9][0-9][0-9]_*.sql | sort; }); do
     if psql_db -d "$DB" < "entity-service/migrations/$f" >/dev/null 2>"$WORK/migrate.err"; then
       n=$((n + 1))
       continue
