@@ -1,7 +1,9 @@
 # Internal users in the Customer Portal — proposal
 
-**Status:** proposal, nothing built. Every "today" statement below was checked against the code
-(`access_service.go`, `scoped.go`, `rls.go`, migrations 100001–100028, `case_state_transitions.go`).
+**Status:** phase 1 is built in entity-service only, behind `CUSTOMER_PORTAL_VIEW_MODES_ENABLED` (off by
+default): the `x-portal-view` header (`my` / `all`) and the customer and staff scopes. The Customer Portal
+backend, the web app and phase 2 (Owned accounts) are not built. Every "today" statement below was checked
+against the code (`access_service.go`, `scoped.go`, `rls.go`, migrations 100001–100028, `case_state_transitions.go`).
 
 **Audience:** entity-service, customer-portal and CSM-portal engineers; the product owner for the open
 questions in section 9.
@@ -64,8 +66,10 @@ Split the one flag into two independent facts and make the second one a per-requ
 
 1. **Visibility** — which projects' rows a request can read. Still done by RLS, still by the cached
    `app.viewer_project_ids` array (migration 100013). Nothing new in the policies.
-2. **Behaviour** — customer, staff, or read-only. Carried as `AccessScope.Mode` (`CUSTOMER | STAFF | READ_ONLY`),
-   which decides `app.is_internal`, `HasInternalAccess`, which state-transition table applies, and whether
+2. **Behaviour** — customer, staff, or read-only. Phase 1 adds no field for it: customer mode is the scope an
+   external user gets (`Unrestricted` and `HasInternalAccess` false), staff mode is today's. Those two flags
+   already decide `app.is_internal`, which state-transition table applies and what is visible. A `Mode`
+   (`CUSTOMER | STAFF | READ_ONLY`) is added with the read-only mode in phase 2, where it also decides whether
    writes are allowed.
 
 The customer portal backend states the tab (`my`, `all`, `owned`) on each request; entity-service **validates
@@ -75,12 +79,12 @@ only sees the GUCs entity-service sets.
 ## 4. Mode resolution (entity-service, customer-portal client id only)
 
 `ResolveScope` already has a branch for the customer portal backend. It gains a `view` input (from the
-backend, e.g. header `X-Portal-View`). Resolution, in order:
+backend, header `x-portal-view`, read only while the flag is on). Resolution, in order:
 
 ```
-view missing or "my"        -> CUSTOMER   (default is the LOWEST privilege, also for staff)
-view == "all"               -> allowed only if the person is entitled to it, else 403
-                               -> STAFF   (exactly today's internal scope)
+view missing, "my" or unknown -> CUSTOMER (default is the LOWEST privilege, also for staff)
+view == "all"               -> STAFF (exactly today's internal scope). The backend sends it only for
+                               entitled people; entity-service does not re-check (see below)
 view == "owned"             -> allowed only if the person owns an account, else 403
                                -> READ_ONLY
 ```
@@ -171,10 +175,10 @@ Today `internal := scope.Unrestricted || scope.HasInternalAccess` is used for th
 resolution-field requirement and similar. With CUSTOMER mode both flags are false, so these paths already do
 the right thing. Implementation checklist:
 
-- `AccessScope` gains `Mode`; `HasInternalAccess` is false whenever Mode ≠ STAFF on the customer-portal path.
+- `HasInternalAccess` is false in customer mode on the customer-portal path (built; no `Mode` field yet, see section 3).
 - `ViaCustomerPortal` stays (STAFF in the customer portal still uses customer-style counts).
 - Audit: the person is named by email in every mode. `AuditActor` is set for CUSTOMER too, so internal people
-  acting as a customer are identifiable. Add `mode` to the audit line.
+  acting as a customer are identifiable (built and checked). The mode itself is not recorded on the audit line yet.
 - `GET /users/me` (customer portal) returns `portalViews: ["my","all"|"owned"]` so the web app builds tabs from
   one source instead of guessing from roles. Add `capabilities` (e.g. `canWrite`) per mode for the UI to hide actions.
 - Existing UI-only fields in `GET /users/me` (customer portal backend-v2): `contactProjectIds` (every internal
