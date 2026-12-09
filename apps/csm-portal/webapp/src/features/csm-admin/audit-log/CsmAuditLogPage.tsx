@@ -44,7 +44,7 @@ export default function CsmAuditLogPage(): JSX.Element {
   const [seenLink, setSeenLink] = useState(linkKey);
   if (linkKey !== seenLink) {
     setSeenLink(linkKey);
-    if (linkedView === "requests" || linkedView === "tables") setView(linkedView);
+    setView(linkedView === "requests" || linkedView === "tables" ? linkedView : "log");
   }
   const tables = useGetAuditTables();
   const { user } = useCurrentUser();

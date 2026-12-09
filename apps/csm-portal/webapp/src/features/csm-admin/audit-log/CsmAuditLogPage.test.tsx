@@ -657,19 +657,49 @@ describe("CsmAuditLogPage: requests", () => {
     const row = screen.getByText("widget").closest("tr") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: "Copy link" }));
     expect(await within(row).findByText(/could not be copied/)).toBeInTheDocument();
+    const box = within(row).getByLabelText("Link to this request") as HTMLInputElement;
+    expect(new URL(box.value).searchParams.get("request")).toBe("0199bbbb-0000-7000-8000-000000000001");
   });
 
   it("opens a shared link on the Requests tab with that request marked, even if it is decided", async () => {
-    requestRows = [
+    const all = [
       changeRequest({ id: "0199bbbb-0000-7000-8000-000000000001", tableName: "widget" }),
       changeRequest({ id: "0199bbbb-0000-7000-8000-000000000003", tableName: "gadget", status: "APPROVED", decidedBy: "other@example.com", decidedOn: "2026-12-04T08:00:00Z" }),
     ];
+    // Like the server: a PENDING query leaves out the approved one.
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/audit-log/tables") return { tables };
+      if (path.startsWith("/audit-log/requests")) {
+        return { requests: path.includes("status=PENDING") ? all.filter((r) => r.status === "PENDING") : all };
+      }
+      return { columns };
+    });
     renderPage("/?view=requests&request=0199bbbb-0000-7000-8000-000000000003");
     const row = (await screen.findByText("gadget")).closest("tr") as HTMLElement;
     expect(row).toHaveAttribute("aria-current", "true");
     expect(screen.getByText("widget").closest("tr")).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("tab", { name: /Requests/ })).toHaveAttribute("aria-selected", "true");
-    expect(getMock.mock.calls.some((c) => String(c[0]).includes("status=ALL") || !String(c[0]).includes("status="))).toBe(true);
+    const listCalls = getMock.mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/audit-log/requests"));
+    expect(listCalls.some((p) => p.includes("status=ALL") || !p.includes("status="))).toBe(true);
+  });
+
+  it("goes back to the log when the address loses its view", async () => {
+    function Go(): JSX.Element {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate("/")}>clear link</button>;
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={["/?view=requests"]}>
+        <QueryClientProvider client={queryClient}>
+          <Go />
+          <CsmAuditLogPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("tab", { name: /Requests/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByText("clear link"));
+    expect(screen.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("says so when the request in a shared link is not there", async () => {

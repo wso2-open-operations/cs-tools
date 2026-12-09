@@ -30,6 +30,7 @@ import {
   TableHead,
   TablePagination,
   TableRow,
+  TextField,
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
@@ -80,6 +81,7 @@ interface RequestRowProps {
 
 function RequestRow({ request, own, highlighted, onDecide }: RequestRowProps): JSX.Element {
   const link = useCopyLink();
+  const shareUrl = auditShareUrl(new URLSearchParams({ view: "requests", request: request.id }));
   return (
     <TableRow
       selected={highlighted}
@@ -140,7 +142,7 @@ function RequestRow({ request, own, highlighted, onDecide }: RequestRowProps): J
           <Button
             size="small"
             color="inherit"
-            onClick={() => void link.copy(auditShareUrl(new URLSearchParams({ view: "requests", request: request.id })))}
+            onClick={() => void link.copy(shareUrl)}
           >
             {link.state === "copied" ? "Link copied" : "Copy link"}
           </Button>
@@ -163,9 +165,18 @@ function RequestRow({ request, own, highlighted, onDecide }: RequestRowProps): J
             </>
           ))}
         {link.state === "failed" && (
-          <Typography variant="caption" color="error" display="block">
-            The link could not be copied. Copy it from the address bar instead.
-          </Typography>
+          <Box sx={{ mt: 0.5, textAlign: "left" }}>
+            <Typography variant="caption" color="error" display="block">
+              The link could not be copied. Select it below and copy it instead.
+            </Typography>
+            <TextField
+              size="small"
+              fullWidth
+              value={shareUrl}
+              onFocus={(event) => event.target.select()}
+              slotProps={{ htmlInput: { readOnly: true, "aria-label": "Link to this request" } }}
+            />
+          </Box>
         )}
       </TableCell>
     </TableRow>
@@ -200,7 +211,7 @@ export default function AuditRequestsPanel({ currentEmail, focusRequestId }: Aud
   const focusIndex = focusRequestId ? requests.findIndex((r) => r.id === focusRequestId) : -1;
   // Go to the page that holds the linked request once, when it first shows up, so paging away stays possible.
   const [jumpedTo, setJumpedTo] = useState<string | undefined>(undefined);
-  if (focusIndex >= 0 && jumpedTo !== focusRequestId) {
+  if (status === "ALL" && focusIndex >= 0 && jumpedTo !== focusRequestId) {
     setJumpedTo(focusRequestId);
     setPage(Math.floor(focusIndex / rowsPerPage));
   }
