@@ -701,7 +701,7 @@ func (p Plan) executionSummary(placed []bool, failed []string, cancelledAt *time
 		if cancelledAt != nil && !b.opensA.Before(*cancelledAt) {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("[%s][%s][OK][Start : Escalation Step]", b.opensA.Format(stamp), b.level))
+		lines = append(lines, fmt.Sprintf("[%s][%s][OK][Start : Call level]", b.opensA.Format(stamp), b.level))
 		for ii, is := range b.issues {
 			lines = append(lines, fmt.Sprintf("[%s][%s][ERROR][%s][%s]",
 				is.At.Format(stamp), is.Level, is.Reason, is.Detail))
