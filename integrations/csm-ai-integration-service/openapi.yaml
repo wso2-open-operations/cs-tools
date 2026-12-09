@@ -118,7 +118,12 @@ paths:
         alerts by root cause and ranks each group's root causes (rank 1 is the
         most likely). Every firing alert is in exactly one group; firing
         alerts the model placed nowhere are returned in one group with
-        leftover true. Alert ids in the reply are always ids from the request.
+        leftover true. Every group holds at least one firing alert: a group
+        of resolving alerts only is dropped, and a resolving alert placed in
+        no group is not returned at all. Every root cause has at least one
+        evidence alert of its own group. Alert ids in the reply are always
+        ids from the request. The call has its own timeout,
+        SMART_INCIDENT_TIMEOUT (504 when it runs out).
       operationId: analyseSmartIncident
       requestBody:
         required: true
@@ -162,7 +167,7 @@ components:
   schemas:
     AnalyseSmartIncidentRequest:
       type: object
-      required: [service, environment, alerts]
+      required: [service, environment, windowStart, windowEnd, alerts]
       additionalProperties: false
       properties:
         service:
@@ -175,6 +180,7 @@ components:
         windowEnd:
           type: string
           format: date-time
+          description: Not before windowStart.
         alerts:
           type: array
           minItems: 2
@@ -263,7 +269,8 @@ components:
           maximum: 100
         evidence:
           type: array
-          description: Alert ids of the same group.
+          minItems: 1
+          description: Alert ids of the same group; a cause none of them backs is not returned.
           items:
             type: string
     ClassifyEmailDomainRequest:

@@ -24,6 +24,7 @@ See `CLAUDE.md` for what lives here and what stays in the backend.
 | `CLAUDE_TIMEOUT` | `45s` | One model call's timeout (Go duration, > 0) |
 | `EMAIL_DOMAIN_MODEL` | `claude-haiku-5-5` | Model asked about email domains the rules leave open |
 | `SMART_INCIDENT_MODEL` | `claude-opus-5-5` | Model that groups a window of SRE alerts by root cause (`POST /ai/smart-incidents/analyse`) |
+| `SMART_INCIDENT_TIMEOUT` | `90s` | That call's own timeout (Go duration, > 0); keep it under entity-service's client timeout (120s) |
 
 A bad value or a key without `CLAUDE_BASE_URL` fails the start.
 

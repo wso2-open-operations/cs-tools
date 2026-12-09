@@ -103,19 +103,23 @@ inside `<alert_data>` tags marked untrusted, plain text only. Two things differ 
 alerts by root cause (one smart incident per group) instead of describing the window as one incident, and it sees
 **only the cleaned fields**.
 
-- **Body** `{service, environment, windowStart, windowEnd, alerts}`: 2 to 50 alerts, one per alert type
-  (fingerprint), ids unique, at least one `firing`. Each alert is `{id, number, source, metricName, severity,
+- **Body** `{service, environment, windowStart, windowEnd, alerts}`: both window times set and the end not before
+  the start, 2 to 50 alerts, one per alert type (fingerprint), ids unique, at least one `firing`. Each alert is `{id, number, source, metricName, severity,
   category, state, firstReceivedOn, lastReceivedOn, fireCount}` and nothing else (unknown fields are a 400). Raw
   bodies, the source's alert identifier, delivery ids, URLs, architecture documents, change records, past
   incidents and runbooks are never sent, by decision: alert data must not reach the AI beyond these fields. Even so,
   every field is cleaned again before the call (`cleanInput`): control characters and the boundary tags removed,
   links, email addresses, cloud resource names (ARNs) and IP addresses (IPv4, and IPv6 in any form, compressed
-  `fd00::1` included) replaced. The alerts' own ids are not sent: the model sees `alert-1` to `alert-N` in the
+  `fd00::1` included, and one followed by a colon) replaced, and every whitespace run, line breaks included, made one
+  space. Only a run that parses as an address is replaced, so a time (`10:30:45`) or a name like `db:ab:cd` stays.
+  The service and environment are inside the `<alert_data>` block with the alerts (they come from the alert source's
+  payload), never in the instructions around it. The alerts' own ids are not sent: the model sees `alert-1` to `alert-N` in the
   request's order (`promptID`), because cleaning could leave two ids the same (two addresses both read `[ip]`).
 - **Answer** `{groups: [{title, summary, reasoning, alertIds, rootCauses: [{rank, description, confidenceScore,
   evidence}], leftover}], usage}`. The model answers in a JSON schema (structured output), then `readReply` checks
-  it: ids must be ones the model was given, mapped back to the request's ids, and each alert is in at most one group (the first that names it); evidence is
-  limited to the group's own alerts; confidence is clamped to 0-100; text loses control characters, markup, links
+  it: ids must be ones the model was given, mapped back to the request's ids, and each alert is in at most one group (the first kept group that names it); a group with no firing alert
+  is dropped (its monitors have recovered), so a resolving alert placed nowhere is not returned; evidence is
+  limited to the group's own alerts, and a root cause none of them backs is dropped; confidence is clamped to 0-100; text loses control characters, markup, links
   and the boundary tags and is capped (title 160 characters); at most 50 groups and 20 root causes each. **Root
   causes are ranked in code**, not by the model: confidence, then evidence count, then the earliest evidence alert
   (an alert with no first-received time is left out of that; a cause with none ranks after one with a time)
@@ -125,6 +129,8 @@ alerts by root cause (one smart incident per group) instead of describing the wi
 - **Errors** as for dashboards: 400 `invalid_request`, 503 `not_configured`, then the model's. entity-service
   retries a failed window and falls back after its last attempt; this service makes one call (with the SDK's one
   retry) per request.
+- **Timeout** `SMART_INCIDENT_TIMEOUT`, default 90s, its own (each attempt and the whole call), not `CLAUDE_TIMEOUT`:
+  this call is the longest. Keep it under entity-service's smart incident client timeout (120s).
 - **Model** `SMART_INCIDENT_MODEL`, default `claude-opus-5-5` (accuracy matters most here), up to 8192 output
   tokens, the system prompt cached.
 - **Logs** hold counts only (alerts, groups, tokens, outcome, duration), never an alert field or the model's text.
@@ -233,7 +239,8 @@ of its own beyond an example; the backend checks every code the model writes aga
   `csm-integration-service` plus `UserID`. Correlation IDs carry the `cai-` prefix.
 - **No prompts, drafts or model answers in logs.** They are users' text; log lengths, token counts,
   outcome and duration only.
-- The server's `WriteTimeout` follows the model's: `CLAUDE_TIMEOUT` plus a minute, never under two minutes
+- The server's `WriteTimeout` follows the model's: the longer of `CLAUDE_TIMEOUT` and `SMART_INCIDENT_TIMEOUT`
+  plus a minute, never under two minutes
   (`writeTimeout` in `cmd/server/main.go`), because a generate call waits for the model. The backend's own
   client timeout (`CSM_AI_INTEGRATION_SERVICE_TIMEOUT`, 55 s) must stay above `CLAUDE_TIMEOUT` (45 s).
 - Update `openapi.yaml` with every route change.

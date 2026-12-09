@@ -44,6 +44,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
 // Alert states.
@@ -149,13 +150,20 @@ func NewAnalyzer(client *anthropic.Client, model string, timeout time.Duration) 
 	return &Analyzer{client: client, model: model, timeout: timeout}
 }
 
-// Validate checks and normalises a request: a service and environment, 2 to
-// MaxAlerts alerts with unique ids, at least one of them firing.
+// Validate checks and normalises a request: a service and environment, a
+// window with both ends set and the end not before the start, 2 to MaxAlerts
+// alerts with unique ids, at least one of them firing.
 func Validate(req Request) (Request, error) {
 	req.Service = strings.TrimSpace(req.Service)
 	req.Environment = strings.TrimSpace(req.Environment)
 	if req.Service == "" || req.Environment == "" {
 		return Request{}, fmt.Errorf("%w: service and environment are required", ErrInvalidRequest)
+	}
+	if req.WindowStart.IsZero() || req.WindowEnd.IsZero() {
+		return Request{}, fmt.Errorf("%w: windowStart and windowEnd are required", ErrInvalidRequest)
+	}
+	if req.WindowEnd.Before(req.WindowStart) {
+		return Request{}, fmt.Errorf("%w: windowEnd is before windowStart", ErrInvalidRequest)
 	}
 	if n := len(req.Alerts); n < MinAlerts || n > MaxAlerts {
 		return Request{}, fmt.Errorf("%w: %d to %d alerts are required", ErrInvalidRequest, MinAlerts, MaxAlerts)
@@ -215,6 +223,12 @@ func (a *Analyzer) Analyze(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// The shared client bounds each attempt by CLAUDE_TIMEOUT; this call has
+	// its own (SMART_INCIDENT_TIMEOUT), for the attempt as for the whole call.
+	var opts []option.RequestOption
+	if a.timeout > 0 {
+		opts = append(opts, option.WithRequestTimeout(a.timeout))
+	}
 	start := time.Now()
 	msg, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:     anthropic.Model(a.model),
@@ -224,7 +238,7 @@ func (a *Analyzer) Analyze(ctx context.Context, req Request) (Result, error) {
 		System:       []anthropic.TextBlockParam{{Text: systemPrompt, CacheControl: anthropic.NewCacheControlEphemeralParam()}},
 		Messages:     []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(user))},
 		OutputConfig: anthropic.OutputConfigParam{Format: anthropic.JSONOutputFormatParam{Schema: replySchema}},
-	})
+	}, opts...)
 	took := time.Since(start)
 	if err != nil {
 		var apiErr *anthropic.Error
@@ -332,9 +346,18 @@ func promptID(i int) string {
 	return "alert-" + strconv.Itoa(i+1)
 }
 
-// userMessage is the window: service, environment and the alerts, each under
-// its promptID and with each field redacted and cleaned, inside one
-// <alert_data> block.
+// promptData is the whole <alert_data> block. The service and environment come
+// from the alert source's payload, so they sit inside the untrusted block with
+// the alerts, never in the instructions around it.
+type promptData struct {
+	Service     string        `json:"service"`
+	Environment string        `json:"environment"`
+	Alerts      []promptAlert `json:"alerts"`
+}
+
+// userMessage is the window: its times, then the service, environment and the
+// alerts, each under its promptID and with each field redacted and cleaned,
+// inside one <alert_data> block.
 func userMessage(req Request) (string, error) {
 	alerts := make([]promptAlert, len(req.Alerts))
 	for i, a := range req.Alerts {
@@ -351,13 +374,16 @@ func userMessage(req Request) (string, error) {
 			FireCount:       a.FireCount,
 		}
 	}
-	data, err := json.MarshalIndent(alerts, "", "  ")
+	data, err := json.MarshalIndent(promptData{
+		Service:     cleanInput(req.Service, 128),
+		Environment: cleanInput(req.Environment, 64),
+		Alerts:      alerts,
+	}, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Service: %s\nEnvironment: %s\nWindow: %s to %s\n\n## Alerts\n<alert_data>\n%s\n</alert_data>",
-		cleanInput(req.Service, 128), cleanInput(req.Environment, 64),
+	fmt.Fprintf(&b, "Window: %s to %s\n\n## Service, environment and alerts\n<alert_data>\n%s\n</alert_data>",
 		req.WindowStart.UTC().Format(time.RFC3339), req.WindowEnd.UTC().Format(time.RFC3339), data)
 	return b.String(), nil
 }
@@ -377,11 +403,14 @@ type rawReply struct {
 }
 
 // readReply turns the model's reply into validated groups: ids the model was
-// given only (promptID), mapped back to the request's own ids, each alert in at most one group (the first that names it),
-// evidence from the group's own alerts, confidence clamped to 0-100, text
-// cleaned and capped, root causes ranked, and the firing alerts placed
-// nowhere put in one leftover group. A reply with no usable group is
-// ErrUnusable, so the caller falls back to one group for the window.
+// given only (promptID), mapped back to the request's own ids, each alert in at
+// most one group (the first kept group that names it), a group with no firing
+// alert dropped (its alerts have recovered; a resolving alert placed nowhere
+// is dropped too), evidence from the group's own alerts and a root cause with
+// none left dropped, confidence clamped to 0-100, text cleaned and capped, root
+// causes ranked, and the firing alerts placed nowhere put in one leftover
+// group. A reply with no usable group is ErrUnusable, so the caller falls back
+// to one group for the window.
 func readReply(msg *anthropic.Message, req Request) ([]Group, string, error) {
 	switch msg.StopReason {
 	case anthropic.StopReasonRefusal:
@@ -414,17 +443,23 @@ func readReply(msg *anthropic.Message, req Request) ([]Group, string, error) {
 		}
 		var ids []string
 		inGroup := map[string]bool{}
+		firing := false
 		for _, pid := range rg.AlertIDs {
 			a, ok := byPromptID[strings.TrimSpace(pid)]
-			if !ok || placed[a.ID] {
+			if !ok || placed[a.ID] || inGroup[a.ID] {
 				continue
 			}
-			placed[a.ID] = true
 			inGroup[a.ID] = true
 			ids = append(ids, a.ID)
+			firing = firing || a.State == StateFiring
 		}
-		if len(ids) == 0 {
+		// A group of recovered monitors only would raise an incident for
+		// nothing; its alerts stay unplaced (none of them is firing).
+		if !firing {
 			continue
+		}
+		for _, id := range ids {
+			placed[id] = true
 		}
 		var causes []RootCause
 		for _, rc := range rg.RootCauses {
@@ -443,6 +478,12 @@ func readReply(msg *anthropic.Message, req Request) ([]Group, string, error) {
 					seen[a.ID] = true
 					evidence = append(evidence, a.ID)
 				}
+			}
+			// A cause no alert of the group backs (the model cited only
+			// alerts of another group, or none) is not kept: a ranked cause
+			// always has an alert behind it.
+			if len(evidence) == 0 {
+				continue
 			}
 			causes = append(causes, RootCause{Description: desc, ConfidenceScore: clampScore(rc.ConfidenceScore), Evidence: evidence})
 		}
@@ -541,6 +582,9 @@ var (
 	// "::1", IPv4-mapped, with a zone): checked by net.ParseIP, not the regex.
 	ipv6Runs = regexp.MustCompile(`[0-9A-Za-z_.%]*:[0-9A-Za-z_.%:]*:[0-9A-Za-z_.%:]*`)
 	spaces   = regexp.MustCompile(`[ \t]+`)
+	// Every whitespace run, line breaks included: an input field is one line,
+	// so a newline in it can never start a line of its own in the prompt.
+	inputSpaces = regexp.MustCompile(`\s+`)
 )
 
 // cleanInput is a defensive pass over a cleaned field before it reaches the
@@ -553,18 +597,28 @@ func cleanInput(s string, max int) string {
 	s = emails.ReplaceAllString(s, "[email]")
 	s = arns.ReplaceAllString(s, "[resource]")
 	s = redactIPv6(s)
-	s = ipv6.ReplaceAllString(s, "[ip]")
+	s = ipv6.ReplaceAllStringFunc(s, func(m string) string {
+		// Only a real address: "10:30:45" or "db:ab:cd" keeps its meaning.
+		if net.ParseIP(m) != nil {
+			return "[ip]"
+		}
+		return m
+	})
 	s = ipv4.ReplaceAllString(s, "[ip]")
-	return capRunes(strings.TrimSpace(spaces.ReplaceAllString(s, " ")), max)
+	return capRunes(strings.TrimSpace(inputSpaces.ReplaceAllString(s, " ")), max)
 }
 
 // redactIPv6 replaces every IPv6 address, compressed or not. A run of address
 // characters is an address when net.ParseIP reads it, or when the part after
-// one of its colons is ("addr:fd00::1"); a trailing full stop is kept as text.
+// one of its colons is ("addr:fd00::1"); a trailing full stop, and one trailing
+// colon that does not end the address ("fd00::1234: refused"), are kept as text.
 // The ipv6 pattern still runs after it, for the expanded hex runs it catches.
 func redactIPv6(s string) string {
 	return ipv6Runs.ReplaceAllStringFunc(s, func(run string) string {
 		core := strings.TrimRight(run, ".")
+		if !strings.HasSuffix(core, "::") {
+			core = strings.TrimSuffix(core, ":")
+		}
 		tail := run[len(core):]
 		for start := 0; ; {
 			if isIPv6(core[start:]) {

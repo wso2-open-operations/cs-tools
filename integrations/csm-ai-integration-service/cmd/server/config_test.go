@@ -36,7 +36,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 	if c.Enabled() || c.Model != defaultClaudeModel || c.Timeout != defaultClaudeTimeout ||
 		c.BaseURL != "" || c.IgnoredCatalogueVars != nil || c.EmailDomainModel != defaultEmailDomainModel ||
-		c.SmartIncidentModel != defaultSmartIncidentModel {
+		c.SmartIncidentModel != defaultSmartIncidentModel || c.SmartIncidentTimeout != defaultSmartIncidentTimeout {
 		t.Errorf("defaults = %+v", c)
 	}
 	if c.GatewayHost() != "none" {
@@ -48,19 +48,20 @@ func TestLoadConfigDefaults(t *testing.T) {
 // and trimmed.
 func TestLoadConfigReadsAndTrimsEveryVariable(t *testing.T) {
 	c, err := loadConfig(env(map[string]string{
-		"ANTHROPIC_API_KEY":    " key\n",
-		"CLAUDE_MODEL":         " claude-opus-5-5 ",
-		"CLAUDE_TIMEOUT":       "90s",
-		"CLAUDE_BASE_URL":      " https://gateway.example.test/v1/anthropic?x=1 ",
-		"EMAIL_DOMAIN_MODEL":   " claude-sonnet-5-5 ",
-		"SMART_INCIDENT_MODEL": " claude-sonnet-5-5 ",
+		"ANTHROPIC_API_KEY":      " key\n",
+		"CLAUDE_MODEL":           " claude-opus-5-5 ",
+		"CLAUDE_TIMEOUT":         "90s",
+		"CLAUDE_BASE_URL":        " https://gateway.example.test/v1/anthropic?x=1 ",
+		"EMAIL_DOMAIN_MODEL":     " claude-sonnet-5-5 ",
+		"SMART_INCIDENT_MODEL":   " claude-sonnet-5-5 ",
+		"SMART_INCIDENT_TIMEOUT": " 3m ",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := config{APIKey: "key", Model: "claude-opus-5-5", Timeout: 90 * time.Second,
 		BaseURL: "https://gateway.example.test/v1/anthropic?x=1", EmailDomainModel: "claude-sonnet-5-5",
-		SmartIncidentModel: "claude-sonnet-5-5"}
+		SmartIncidentModel: "claude-sonnet-5-5", SmartIncidentTimeout: 3 * time.Minute}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("config = %+v, want %+v", c, want)
 	}
@@ -131,6 +132,27 @@ func TestLoadConfigIgnoresTheOldCatalogueVariables(t *testing.T) {
 		if !reflect.DeepEqual(cfg.IgnoredCatalogueVars, tc.want) {
 			t.Errorf("%s: IgnoredCatalogueVars = %v, want %v", name, cfg.IgnoredCatalogueVars, tc.want)
 		}
+	}
+}
+
+func TestLoadConfigRefusesABadSmartIncidentTimeout(t *testing.T) {
+	for _, raw := range []string{"soon", "0s", "-1m"} {
+		if _, err := loadConfig(env(map[string]string{"SMART_INCIDENT_TIMEOUT": raw})); err == nil {
+			t.Errorf("SMART_INCIDENT_TIMEOUT=%q accepted", raw)
+		}
+	}
+}
+
+func TestLongestTimeoutCoversTheAnalysis(t *testing.T) {
+	c, err := loadConfig(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LongestTimeout() != defaultSmartIncidentTimeout {
+		t.Errorf("LongestTimeout() = %v, want the analysis's %v", c.LongestTimeout(), defaultSmartIncidentTimeout)
+	}
+	if got := writeTimeout(c.LongestTimeout()); got < defaultSmartIncidentTimeout+time.Minute {
+		t.Errorf("writeTimeout %v leaves no room for an analysis", got)
 	}
 }
 
