@@ -33,7 +33,7 @@ import {
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
-import { Ban, Pencil, Play, Plus } from "@wso2/oxygen-ui-icons-react";
+import { Pencil, Play, Plus, Square } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type ChangeEvent, type JSX } from "react";
 import type { BeAuditChangeRequest, BeAuditTable, BeAuditTableStatus } from "@api/backend/types";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
@@ -285,7 +285,7 @@ export default function AuditedTablesPanel({ tables, pendingRequests, isLoading,
                                 <AuditIconAction
                                   label="Request stop"
                                   color="error"
-                                  icon={<Ban size={16} />}
+                                  icon={<Square size={16} />}
                                   disabled={waiting}
                                   onClick={() => setStopping(table)}
                                 />
