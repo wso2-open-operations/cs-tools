@@ -59,7 +59,7 @@ func (l PortalLinks) CaseLink(caseID string) string {
 }
 
 // StopLink is the CSM portal's "Stop call alerts" page for one chain:
-// /operations/call-alerts/stop?type=<case|incident>&id=<id>. The portal checks
+// /operations/call-alerts/stop?id=<id>&type=<case|incident>. The portal checks
 // who may stop calls and asks for a reason; the card only links there.
 func (l PortalLinks) StopLink(targetType, id string) string {
 	base := strings.TrimRight(strings.TrimSpace(l.CSMBaseURL), "/")

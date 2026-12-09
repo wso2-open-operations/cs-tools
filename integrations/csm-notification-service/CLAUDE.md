@@ -331,7 +331,14 @@ Only what is running stops; nothing is remembered past it, so a later event star
   "Stopped manually" prefix.
 - Tests: `paging/manual_stop_test.go`, `smegitissue/pager_manual_stop_test.go`,
   `mailpaging/manual_stop_test.go`, `dispatch/call_stop_test.go`, `events/paging_stop_test.go`,
-  `notifications/stop_calls_link_test.go`.
+  `notifications/stop_calls_link_test.go`; failures, retries, repeats and missing links in
+  `paging/manual_stop_more_test.go`, `paging/manual_stop_links_test.go`,
+  `mailpaging/manual_stop_errors_test.go`, `smegitissue/pager_manual_stop_more_test.go`,
+  `dispatch/call_stop_more_test.go`, `events/paging_stop_more_test.go`,
+  `notifications/stop_calls_link_more_test.go`.
+- **Known gap**: if `RemoveWakes` fails after the chain was marked cancelled, the retry finds
+  `Cancelled` set and skips the stopped reply, so the room never sees it (the stop itself still
+  completes). `TestManualStop_RemoveWakesAndDeleteErrorsAreReturned` leaves that reply count unpinned.
 
 ### Adding a new event type
 
