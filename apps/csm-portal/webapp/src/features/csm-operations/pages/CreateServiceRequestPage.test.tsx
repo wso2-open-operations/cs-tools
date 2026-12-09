@@ -435,12 +435,16 @@ describe("CreateServiceRequestPage — project picker offers eligible subscripti
     expect(offered("managed_cloud_subscription")).toBe(true);
   });
 
-  it("does not offer other subscription types", () => {
-    expect(offered("subscription")).toBe(false);
+  it("offers subscription", () => {
+    expect(offered("subscription")).toBe(true);
   });
 
-  it("does not offer cloud_evaluation_support", () => {
-    expect(offered("cloud_evaluation_support")).toBe(false);
+  it("does not offer other subscription types", () => {
+    expect(offered("evaluation_subscription")).toBe(false);
+  });
+
+  it("offers cloud_evaluation_support", () => {
+    expect(offered("cloud_evaluation_support")).toBe(true);
   });
 });
 

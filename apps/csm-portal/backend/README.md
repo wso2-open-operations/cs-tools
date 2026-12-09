@@ -522,6 +522,13 @@ Notes:
   pipeline's retention period ends. Shutdown waits for a call still retrying, within the shutdown
   window. Deploy the pipeline's grace period (wso2-enterprise/cloud-sre-common#687) before this:
   an older pipeline deletes the logs as soon as the case closes.
+- Staff raise service requests, such as a Component Log Request, for CDP customers too, whose
+  products are categorised `cl`. For Cloud Support, Cloud Evaluation Support, Managed Cloud
+  Subscription and Subscription projects, `GET /projects/{id}` reports `hasSr: true`, and `GET /projects/{id}/metadata` turns on
+  service request access and adds `cl` to a non-empty `srProductCategories`
+  (`project_staff_service_requests.go`). On a project or product its own type doesn't allow service
+  requests on, the entity service offers staff only staff-only (`csm_only`) items and skips the
+  category check only for them, so no other item becomes raisable. The customer portal is unchanged.
 
 ### Feature flags
 
