@@ -36,10 +36,11 @@
 -- NULL on every existing row: they are pending exactly as before.
 --
 -- The enum, table and index are created first, with the exact definitions
--- from 000086_create_cloud_status_events.up.sql, all guarded (duplicate_object
--- / IF NOT EXISTS). make migrate applies every 4-digit file before the
--- 6-digit ones, so on a database built from empty 000086 has not run yet when
--- this file does, and the ALTERs below failed with `relation
+-- from 000086_create_cloud_status_events.up.sql (since renamed
+-- 0334_create_cloud_status_events.sql), all guarded (duplicate_object / IF NOT
+-- EXISTS). make migrate applied every 4-digit file before the 6-digit ones,
+-- and 0334 still runs after this file, so on a database built from empty
+-- 000086 has not run yet when this file does, and the ALTERs below failed with `relation
 -- "cloud_status_events" does not exist`. Where 000086 already ran, these
 -- statements are no-ops; where it has not, 000086 finds everything in place
 -- later and does nothing. A database that recorded this file never re-runs

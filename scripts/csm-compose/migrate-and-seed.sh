@@ -69,13 +69,8 @@ apply_pending_migrations() {
   db="$1"; dir="$2"
   ensure_migrations_table "$db"
   # Ordering: the 4-digit NNNN_*.sql files (the convention, see above) in
-  # numeric order, THEN any legacy 6-digit 000NNN_*.up.sql stragglers. Those
-  # predate the renumbering but depend on tables the 4-digit files create (e.g.
-  # 000087 triggers on `outage`, from 0083), yet `sort -V` would run them
-  # first: leading zeros make 000086 sort below 0001. *.down.sql files are
-  # rollbacks and must never be applied on the way up.
-  files="$( { ls "${dir}"/[0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort -t_ -k1 -V;
-              ls "${dir}"/[0-9][0-9][0-9][0-9][0-9][0-9]_*.up.sql 2>/dev/null | sort -t_ -k1 -V; } )"
+  # numeric order.
+  files="$(ls "${dir}"/[0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort -t_ -k1 -V)"
   for f in $files; do
     version="$(basename "$f" .sql)"
     already="$($PSQL -d "$db" -tAc "SELECT 1 FROM schema_migrations WHERE version = '${version}'")"

@@ -28,9 +28,11 @@
 -- 0180_native_number_series already creates it (START 10000).
 --
 -- The table itself is created first, with the exact definition and index
--- from 000105_outage_communications.up.sql, both IF NOT EXISTS. make migrate
--- applies every 4-digit file before the 6-digit ones, so on a database built
--- from empty 000105 has not run yet when this file does, and the ALTER below
+-- from 000105_outage_communications.up.sql (since renamed
+-- 0336_outage_communications.sql), both IF NOT EXISTS. make migrate applied
+-- every 4-digit file before the 6-digit ones, and 0336 still runs after this
+-- file, so on a database built from empty 000105 has not run yet when this
+-- file does, and the ALTER below
 -- failed with `relation "outage_communication" does not exist`. Where 000105
 -- already ran, both statements are no-ops; where it has not, 000105 finds the
 -- table and index in place later and does nothing. A database that recorded
