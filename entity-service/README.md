@@ -191,12 +191,11 @@ separate scheduled-task component that calls this service's `/scheduled-tasks/at
   convention another component of the platform uses against the same database, so keep it.
 - There is no query-generation step. `queries/entity.sql` and `sqlc.yaml` exist but are empty.
   SQL is written by hand in `internal/repository`.
-- Migration files come in three number spaces, applied in this order:
-  1. `NNNN_<description>.sql`: four-digit, single-file, no separate up or down. The current convention.
+- Migration files come in two number spaces, applied in this order:
+  1. `NNNN_<description>.sql`: four-digit, single-file, no separate up or down. The convention for
+     every schema migration.
   2. `1NNNNN_<description>.sql`: six-digit, 100000 and above. Row-level-security policy migrations,
      applied after every schema migration so the tables they protect already exist.
-  3. `0NNNNN_<description>.up.sql` (with `.down.sql` rollbacks that are never auto-applied): legacy
-     files numbered 000086 to 000105, applied last.
 - Run the service as a non-superuser database role. PostgreSQL superusers bypass
   row-level security, so a superuser connection hides policy problems. The local compose stack
   migrates as an admin role and runs the service as a separate application role for this reason.

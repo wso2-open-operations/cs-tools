@@ -74,6 +74,6 @@ name order. Three consequences:
   would run them ahead of `0001`. That is how the Team Schedule's original
   files broke `make migrate` until they were rewritten as 0152–0155.
 
-`scripts/csm-compose/migrate-and-seed.sh` (the local compose stack) still
-iterates the old `*.up.sql` names and keeps its own `schema_migrations` table.
-It has not been moved to the new convention yet.
+`scripts/csm-compose/migrate-and-seed.sh` (the local compose stack) applies
+only the `NNNN_*.sql` files and keeps its own `schema_migrations` table, keyed
+by filename without `.sql`.
