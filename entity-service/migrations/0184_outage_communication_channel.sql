@@ -26,7 +26,27 @@
 --
 -- The outage_number_seq that 000106 also created is not repeated here:
 -- 0180_native_number_series already creates it (START 10000).
+--
+-- The table itself is created first, with the exact definition and index
+-- from 000105_outage_communications.up.sql, both IF NOT EXISTS. make migrate
+-- applies every 4-digit file before the 6-digit ones, so on a database built
+-- from empty 000105 has not run yet when this file does, and the ALTER below
+-- failed with `relation "outage_communication" does not exist`. Where 000105
+-- already ran, both statements are no-ops; where it has not, 000105 finds the
+-- table and index in place later and does nothing. A database that recorded
+-- this file never re-runs it.
 BEGIN;
+
+CREATE TABLE IF NOT EXISTS outage_communication (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    outage_id UUID NOT NULL REFERENCES outage(id) ON DELETE CASCADE,
+    comment TEXT NOT NULL,
+    created_on TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by VARCHAR(255)
+);
+
+CREATE INDEX IF NOT EXISTS idx_outage_communication_outage
+    ON outage_communication (outage_id, created_on DESC);
 
 ALTER TABLE outage_communication
     ADD COLUMN IF NOT EXISTS channel VARCHAR(20) NOT NULL DEFAULT 'external';
