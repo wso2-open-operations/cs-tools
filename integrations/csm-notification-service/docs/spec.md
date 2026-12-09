@@ -304,7 +304,8 @@ manually", never the reason, name or email.
 #### 2.1.7.2 The Call alerts tab
 
 The case and incident pages have a **Call alerts** tab, shown to the same
-people who may stop calls. It shows where the chain is (the level being
+people who may stop that record's calls: the portal admin and the CRE and CS
+heads on both, a CRE rota admin on a case, an SRE rota admin on an incident. It shows where the chain is (the level being
 called now, or how it ended), who each level calls, when, and how each call
 went, with **Stop calls** while it rings, and the earlier chains below.
 Each level carries its role as its own ladder names it ("L1 Support" on the

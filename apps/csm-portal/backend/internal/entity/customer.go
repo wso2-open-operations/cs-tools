@@ -1304,9 +1304,14 @@ func (c *CustomerEntityClient) TestPagingContact(ctx context.Context, userID str
 }
 
 // GetCallAlertStopPermission calls GET /call-alert-stops/permission: whether
-// the caller may stop a running call chain by hand.
-func (c *CustomerEntityClient) GetCallAlertStopPermission(ctx context.Context) ([]byte, error) {
-	return c.do(ctx, http.MethodGet, "/call-alert-stops/permission", nil)
+// the caller may stop a running call chain of targetType by hand (any, when
+// empty).
+func (c *CustomerEntityClient) GetCallAlertStopPermission(ctx context.Context, targetType string) ([]byte, error) {
+	path := "/call-alert-stops/permission"
+	if targetType != "" {
+		path += "?targetType=" + url.QueryEscape(targetType)
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
 }
 
 // StopCallAlerts calls POST /call-alert-stops: stop one running call chain.

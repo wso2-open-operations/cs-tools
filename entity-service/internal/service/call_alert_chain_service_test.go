@@ -200,26 +200,34 @@ func TestCallAlertChain_PutIsForServicesOnly(t *testing.T) {
 	}
 }
 
-// Who may see the tab: the same people who may stop calls.
+// Who may see the tab: the same people who may stop that target's calls. A
+// case's: the portal admin, a CRE rota admin and the two heads. An incident's:
+// the portal admin, an SRE rota admin and the two heads.
 func TestCallAlertChain_ListWho(t *testing.T) {
-	cases := map[string]bool{
-		"admin@wso2.com": true, "rota@wso2.com": true, "sreadmin@wso2.com": true,
-		"crehead@wso2.com": true, "cshead@wso2.com": true,
-		"vegalead@wso2.com": false, "amhead@wso2.com": false, "eng@wso2.com": false, "nobody@wso2.com": false,
-	}
-	for email, allowed := range cases {
-		svc, repo := chainFixture()
-		repo.rows = []domain.CallAlertChain{{ChainID: "x"}}
-		got, err := svc.List(pagingCaller(email), "incident", strings.ToUpper(chainIncidentID))
-		if allowed {
-			if err != nil || len(got.Chains) != 1 || repo.listed[0] != "incident:"+chainIncidentID {
-				t.Errorf("%s: got %+v, %v, listed %v", email, got, err, repo.listed)
+	for target, cases := range map[string]map[string]bool{
+		"incident": {
+			"admin@wso2.com": true, "sreadmin@wso2.com": true, "crehead@wso2.com": true, "cshead@wso2.com": true,
+			"rota@wso2.com": false, "vegalead@wso2.com": false, "amhead@wso2.com": false, "eng@wso2.com": false, "nobody@wso2.com": false,
+		},
+		"case": {
+			"admin@wso2.com": true, "rota@wso2.com": true, "crehead@wso2.com": true, "cshead@wso2.com": true,
+			"sreadmin@wso2.com": false, "vegalead@wso2.com": false, "amhead@wso2.com": false, "eng@wso2.com": false, "nobody@wso2.com": false,
+		},
+	} {
+		for email, allowed := range cases {
+			svc, repo := chainFixture()
+			repo.rows = []domain.CallAlertChain{{ChainID: "x"}}
+			got, err := svc.List(pagingCaller(email), target, strings.ToUpper(chainIncidentID))
+			if allowed {
+				if err != nil || len(got.Chains) != 1 || repo.listed[0] != target+":"+chainIncidentID {
+					t.Errorf("%s / %s: got %+v, %v, listed %v", target, email, got, err, repo.listed)
+				}
+				continue
 			}
-			continue
-		}
-		var f *apierror.ForbiddenError
-		if !errors.As(err, &f) || len(repo.listed) != 0 {
-			t.Errorf("%s: err = %v; want 403 before reading", email, err)
+			var f *apierror.ForbiddenError
+			if !errors.As(err, &f) || len(repo.listed) != 0 {
+				t.Errorf("%s / %s: err = %v; want 403 before reading", target, email, err)
+			}
 		}
 	}
 }

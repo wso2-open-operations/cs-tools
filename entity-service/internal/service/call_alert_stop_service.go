@@ -39,8 +39,10 @@ import (
 // It records who stopped what and why, and publishes paging.stop_requested
 // on the main topic for csm-notification-service to act on.
 type CallAlertStopService interface {
-	// Permission reports whether the caller may stop call alerts.
-	Permission(ctx context.Context) (domain.CallAlertStopPermission, error)
+	// Permission reports whether the caller may stop call alerts of
+	// targetType (case, incident, git_issue, mail_alert), or of any target
+	// when targetType is empty.
+	Permission(ctx context.Context, targetType string) (domain.CallAlertStopPermission, error)
 	// Stop records and publishes one stop.
 	Stop(ctx context.Context, req domain.CallAlertStopRequest) (domain.CallAlertStop, error)
 }
@@ -66,43 +68,73 @@ const callAlertStopReasonMax = 500
 // gitIssueTarget is owner/repo#number, as the SME Git issue calls key it.
 var gitIssueTarget = regexp.MustCompile(`^[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]{0,9}$`)
 
-// canStopCalls is who may stop a call alert by hand: a portal admin, a rota
-// admin of any family (CRE, SRE, SME), and the CRE head or CS head. A team
-// lead may not: a stop silences the calls for everyone.
-func (a pagingAuthority) canStopCalls() bool {
-	return a.portalAdmin || a.creRotaAdmin || a.sreRotaAdmin || a.smeRotaAdmin || a.head
+// canStopCalls is who may stop a call alert by hand, per target. The portal
+// admin and the CRE head and CS head may stop any. Otherwise only the rota
+// admin of the family whose calls they are: CRE for a case, SRE for an
+// incident. A Git issue's or an alert email's calls, or no target named (the
+// question "may this person stop anything?"), take a rota admin of any family
+// (CRE, SRE, SME). A team lead may not: a stop silences the calls for everyone.
+func (a pagingAuthority) canStopCalls(targetType string) bool {
+	if a.portalAdmin || a.head {
+		return true
+	}
+	switch targetType {
+	case events.StopTargetCase:
+		return a.creRotaAdmin
+	case events.StopTargetIncident:
+		return a.sreRotaAdmin
+	default:
+		return a.creRotaAdmin || a.sreRotaAdmin || a.smeRotaAdmin
+	}
 }
 
-// caller is the signed-in person and whether they may stop calls.
-func (s *callAlertStopService) caller(ctx context.Context) (string, bool, error) {
+// stopRefusal is the 403 for a caller who may not stop targetType's calls.
+func stopRefusal(targetType, verb string) error {
+	switch targetType {
+	case events.StopTargetCase:
+		return &apierror.ForbiddenError{Msg: "only a portal admin, a CRE rota admin, or the CRE or CS head can " + verb + " a case's call alerts"}
+	case events.StopTargetIncident:
+		return &apierror.ForbiddenError{Msg: "only a portal admin, an SRE rota admin, or the CRE or CS head can " + verb + " an incident's call alerts"}
+	default:
+		return &apierror.ForbiddenError{Msg: "only a portal admin, a CRE, SRE or SME rota admin, or the CRE or CS head can " + verb + " call alerts"}
+	}
+}
+
+// caller is the signed-in person and what they may stop.
+func (s *callAlertStopService) caller(ctx context.Context) (string, pagingAuthority, error) {
 	return stopCallsCaller(ctx, s.access, s.paging, "call alerts can only be stopped by internal staff")
 }
 
-// stopCallsCaller is the signed-in person and whether they may stop call
-// alerts, which also decides who sees the Call alerts tab. internalMsg is the
+// stopCallsCaller is the signed-in person and their paging authority, whose
+// canStopCalls also decides who sees the Call alerts tab. internalMsg is the
 // refusal for a caller who is not internal staff.
-func stopCallsCaller(ctx context.Context, access AccessService, paging repository.PagingChainRepository, internalMsg string) (string, bool, error) {
+func stopCallsCaller(ctx context.Context, access AccessService, paging repository.PagingChainRepository, internalMsg string) (string, pagingAuthority, error) {
 	if err := RequireInternalCaller(ctx, access, internalMsg); err != nil {
-		return "", false, err
+		return "", pagingAuthority{}, err
 	}
 	email := auth.IdentityFromContext(ctx).UserEmail
 	if email == "" {
-		return "", false, &apierror.ForbiddenError{Msg: "call alerts need a user token, not a service credential"}
+		return "", pagingAuthority{}, &apierror.ForbiddenError{Msg: "call alerts need a user token, not a service credential"}
 	}
 	c, err := paging.CallerAuthority(ctx, email)
 	if err != nil {
-		return "", false, err
+		return "", pagingAuthority{}, err
 	}
-	return email, authorityOf(c).canStopCalls(), nil
+	return email, authorityOf(c), nil
 }
 
 // Permission implements CallAlertStopService.
-func (s *callAlertStopService) Permission(ctx context.Context) (domain.CallAlertStopPermission, error) {
-	_, ok, err := s.caller(ctx)
+func (s *callAlertStopService) Permission(ctx context.Context, targetType string) (domain.CallAlertStopPermission, error) {
+	switch targetType {
+	case "", events.StopTargetCase, events.StopTargetIncident, events.StopTargetGitIssue, events.StopTargetMailAlert:
+	default:
+		return domain.CallAlertStopPermission{}, &apierror.ValidationError{Msg: "targetType must be case, incident, git_issue or mail_alert"}
+	}
+	_, a, err := s.caller(ctx)
 	if err != nil {
 		return domain.CallAlertStopPermission{}, err
 	}
-	return domain.CallAlertStopPermission{CanStop: ok}, nil
+	return domain.CallAlertStopPermission{CanStop: a.canStopCalls(targetType)}, nil
 }
 
 // Stop implements CallAlertStopService.
@@ -115,13 +147,12 @@ func (s *callAlertStopService) Stop(ctx context.Context, req domain.CallAlertSto
 	if err != nil {
 		return domain.CallAlertStop{}, err
 	}
-	email, ok, err := s.caller(ctx)
+	email, a, err := s.caller(ctx)
 	if err != nil {
 		return domain.CallAlertStop{}, err
 	}
-	if !ok {
-		return domain.CallAlertStop{}, &apierror.ForbiddenError{
-			Msg: "only a portal admin, a CRE, SRE or SME rota admin, or the CRE or CS head can stop call alerts"}
+	if !a.canStopCalls(req.TargetType) {
+		return domain.CallAlertStop{}, stopRefusal(req.TargetType, "stop")
 	}
 	if s.publisher == nil {
 		return domain.CallAlertStop{}, &apierror.ServiceUnavailableError{Msg: "call alerts cannot be stopped on this deployment"}

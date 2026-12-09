@@ -19,6 +19,7 @@ import { useState, type JSX } from "react";
 import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
 import {
   CALL_ALERT_REASON_MAX,
+  DEFAULT_CALL_ALERT_STOP_REASON,
   callAlertReasonError,
   stopCallAlertsErrorMessage,
   useStopCallAlerts,
@@ -40,7 +41,7 @@ export default function StopCallAlertsDialog({
   noun,
   onClose,
 }: StopCallAlertsDialogProps): JSX.Element {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(DEFAULT_CALL_ALERT_STOP_REASON);
   const [touched, setTouched] = useState(false);
   const stop = useStopCallAlerts();
   const { showSuccess } = useSuccessBanner();

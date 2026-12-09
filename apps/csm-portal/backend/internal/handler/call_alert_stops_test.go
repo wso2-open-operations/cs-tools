@@ -28,13 +28,15 @@ import (
 )
 
 type fakeCallAlertStopClient struct {
-	calls int
-	body  string
-	err   error
+	calls      int
+	body       string
+	targetType string
+	err        error
 }
 
-func (f *fakeCallAlertStopClient) GetCallAlertStopPermission(context.Context) ([]byte, error) {
+func (f *fakeCallAlertStopClient) GetCallAlertStopPermission(_ context.Context, targetType string) ([]byte, error) {
 	f.calls++
+	f.targetType = targetType
 	return []byte(`{"canStop":true}`), f.err
 }
 
@@ -70,6 +72,18 @@ func TestCallAlertStops_PassThrough(t *testing.T) {
 		t.Fatalf("permission: %d %s", w.Code, w.Body.String())
 	}
 
+	// The target type reaches entity-service, which answers for that kind:
+	// a case's calls are CRE's, an incident's SRE's.
+	for _, typ := range []string{"case", "incident", "git_issue", "mail_alert"} {
+		w = httptest.NewRecorder()
+		r := stopRequest(http.MethodGet, "", true)
+		r.URL.RawQuery = "targetType=" + typ
+		h.GetPermission(w, r)
+		if w.Code != http.StatusOK || c.targetType != typ {
+			t.Fatalf("permission for %s: %d, forwarded %q", typ, w.Code, c.targetType)
+		}
+	}
+
 	w = httptest.NewRecorder()
 	h.Stop(w, stopRequest(http.MethodPost, stopBody, true))
 	if w.Code != http.StatusAccepted || c.body != stopBody || !strings.Contains(w.Body.String(), `"status":"sent"`) {
@@ -102,6 +116,13 @@ func TestCallAlertStops_RefusesWithoutCallingUpstream(t *testing.T) {
 	NewCallAlertStopHandler(c).GetPermission(w, stopRequest(http.MethodGet, "", false))
 	if w.Code != http.StatusUnauthorized || c.calls != 0 {
 		t.Fatalf("anonymous permission: %d, calls %d", w.Code, c.calls)
+	}
+	w = httptest.NewRecorder()
+	r := stopRequest(http.MethodGet, "", true)
+	r.URL.RawQuery = "targetType=problem%26x%3D1"
+	NewCallAlertStopHandler(c).GetPermission(w, r)
+	if w.Code != http.StatusBadRequest || c.calls != 0 {
+		t.Fatalf("unknown target type: %d, calls %d", w.Code, c.calls)
 	}
 }
 

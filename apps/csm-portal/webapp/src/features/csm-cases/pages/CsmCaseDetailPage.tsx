@@ -163,7 +163,6 @@ import { scrollToFragmentWithRetry } from "@features/csm-cases/utils/permalinkSc
 import CaseMetaBand from "@features/csm-cases/components/CaseMetaBand";
 import RefreshButton from "@components/RefreshButton";
 import ExportPdfButton from "@components/ExportPdfButton";
-import StopCallAlertsButton from "@features/csm-operations/components/StopCallAlertsButton";
 import CallAlertsTab from "@features/csm-operations/components/CallAlertsTab";
 import { useCallAlertStopPermission } from "@features/csm-operations/api/useCallAlertStops";
 import {
@@ -803,7 +802,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // The Call alerts tab is for the people who may stop calls. While the answer
   // loads a `?tab=call-alerts` link selects nothing; once it is "no" (or fails)
   // the "force to Activities" effect below falls back.
-  const callAlertPermission = useCallAlertStopPermission();
+  const callAlertPermission = useCallAlertStopPermission("case");
   const canSeeCallAlerts = callAlertPermission.data === true;
   const callAlertsRefused =
     callAlertPermission.isError || (callAlertPermission.isSuccess && !canSeeCallAlerts);
@@ -2594,7 +2593,6 @@ export default function CsmCaseDetailPage(): JSX.Element {
           Back
         </Button>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <StopCallAlertsButton targetType="case" targetId={c.id} noun="case" />
           {canWrite && (
             <ExportPdfButton
               onExport={handleExportCasePdf}

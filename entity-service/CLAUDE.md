@@ -582,12 +582,16 @@ it during shutdown, after `srv.Shutdown`.
 
 `CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
 call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
-`GET /call-alert-stops/permission` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
+`GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
 reason}` → 202 with the saved stop). The CSM portal backend proxies both.
 
-- **Who**: `canStopCalls` over the paging caller authority (`pagingAuthority`): portal admin, CRE/SRE/SME
-  rota admin, or a head (CRE or CS). No team lead of any family: a stop silences the calls for everyone.
-  The caller must be internal with an email (403 otherwise).
+- **Who**: `canStopCalls(targetType)` over the paging caller authority (`pagingAuthority`). The portal
+  admin and a head (CRE or CS) may stop anything. Otherwise the rota admin of the family whose calls
+  they are: a CRE rota admin a `case`'s, an SRE rota admin an `incident`'s; a `git_issue`'s or
+  `mail_alert`'s, or no `targetType` on the permission read ("may stop anything?"), any CRE/SRE/SME
+  rota admin. So an SRE rota admin is refused on a case and a CRE rota admin on an incident (403
+  naming who may). No team lead of any family: a stop silences the calls for everyone. The caller must
+  be internal with an email (403 otherwise). An unknown `targetType` on the permission read is a 400.
 - **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
   `owner/repo#n` (lower-cased, the SME pager's schedule id), `mail_alert` a rule name (trimmed, at most
   200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
@@ -620,7 +624,9 @@ case and incident call chain for the portal's Call alerts tab. csm-notification-
   a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain. Then
   any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start).
 - `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
-  `canStopCalls` (`stopCallsCaller`, shared with the stop service); anyone else 403.
+  `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
+  CRE rota admin, an incident's for an SRE rota admin, both for the portal admin and the heads; anyone
+  else 403.
 - Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
 - Tests: `call_alert_chain_service_test.go`.
 

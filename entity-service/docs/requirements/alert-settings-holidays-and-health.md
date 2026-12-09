@@ -124,8 +124,10 @@ refused.
 
 **CUS-443** The service shall let an allowed person stop a call chain that is ringing now: a
 case's, an incident's (with its specialist pages), an SME Git issue's or an alert email rule's.
-The allowed people are a CRE, SRE or SME rota admin, the portal admin, the CRE head and the CS
-head. Anyone else is refused, team leads included.
+The portal admin, the CRE head and the CS head may stop any of them. A case's calls (CRE) may
+also be stopped by a CRE rota admin, an incident's (SRE) by an SRE rota admin, and a Git issue's
+or an alert email's by any CRE, SRE or SME rota admin. Anyone else is refused, team leads
+included, and so is a rota admin of the other family.
 
 **CUS-444** A stop shall carry a reason of 3 to 500 characters. The target is checked first (a
 case or incident id, `owner/repository#number` for a Git issue, a rule name for an alert email),
@@ -138,8 +140,9 @@ person is told it failed.
 **CUS-446** Only the chain running at the time stops. A later event starts a new chain as usual.
 The event names the person by name only, never by email.
 
-**CUS-447** The portal shall be able to ask whether the person may stop calls, so it shows the
-button only to them.
+**CUS-447** The portal shall be able to ask whether the person may stop calls of a given kind
+(case, incident, Git issue, alert email, or any), so it shows the Call alerts tab only to them.
+A stop starts with the reason "False alarm", which the person may change.
 
 ### Seeing the call chain
 
@@ -150,7 +153,7 @@ email. A report older than the stored one, or for a chain that already ended, is
 chain for the same record and ladder marks the running one replaced.
 
 **CUS-449** The portal shall show a record's chains (newest first, at most 10) only to the people
-who may stop calls (CUS-443); anyone else is refused.
+who may stop that record's calls (CUS-443); anyone else is refused.
 
 ## 4. Public holidays
 

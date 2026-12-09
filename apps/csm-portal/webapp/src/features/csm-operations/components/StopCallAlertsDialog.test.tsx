@@ -30,7 +30,7 @@ vi.mock("@context/success-banner/SuccessBannerContext", () => ({ useSuccessBanne
 
 import { BackendApiError } from "@api/backend/client";
 import StopCallAlertsDialog from "./StopCallAlertsDialog";
-import StopCallAlertsButton from "./StopCallAlertsButton";
+import { useCallAlertStopPermission, type CallAlertTargetType } from "@features/csm-operations/api/useCallAlertStops";
 
 function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -47,9 +47,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("StopCallAlertsDialog", () => {
+  it("starts with the reason False alarm, so Stop calls works at once", async () => {
+    api.post.mockResolvedValue({ id: "x", status: "sent" });
+    const onClose = vi.fn();
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={onClose} />);
+    expect(reason()).toHaveValue("False alarm");
+    fireEvent.click(screen.getByRole("button", { name: "Stop calls" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledWith("/call-alert-stops", { targetType: "case", targetId: ID, reason: "False alarm" });
+  });
+
   it("blocks a reason shorter than 3 characters", () => {
     wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
     const stop = screen.getByRole("button", { name: "Stop calls" });
+    fireEvent.change(reason(), { target: { value: "" } });
     expect(stop).toBeDisabled();
     fireEvent.change(reason(), { target: { value: " ab " } });
     expect(stop).toBeDisabled();
@@ -85,25 +96,34 @@ describe("StopCallAlertsDialog", () => {
   });
 });
 
-describe("StopCallAlertsButton", () => {
-  it("is hidden when the caller cannot stop calls", async () => {
-    api.get.mockResolvedValue({ canStop: false });
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission"));
-    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
-  });
+describe("useCallAlertStopPermission", () => {
+  function Probe({ targetType }: { targetType?: CallAlertTargetType }) {
+    const { data, isSuccess } = useCallAlertStopPermission(targetType);
+    return <div data-testid="answer">{isSuccess ? String(data) : "loading"}</div>;
+  }
 
-  it("is hidden when the permission check fails", async () => {
-    api.get.mockRejectedValue(new BackendApiError(500, "boom", undefined));
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    await waitFor(() => expect(api.get).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
-  });
-
-  it("opens the dialog when the caller can stop calls", async () => {
+  it("asks about the record's own kind: a case's calls are CRE's, an incident's SRE's", async () => {
     api.get.mockResolvedValue({ canStop: true });
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    fireEvent.click(await screen.findByRole("button", { name: /stop call alerts/i }));
-    expect(screen.getByRole("heading", { name: "Stop call alerts" })).toBeInTheDocument();
+    wrap(
+      <>
+        <Probe targetType="case" />
+        <Probe targetType="incident" />
+      </>,
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission?targetType=case");
+    expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission?targetType=incident");
+  });
+
+  it("asks about any target when no kind is given", async () => {
+    api.get.mockResolvedValue({ canStop: true });
+    wrap(<Probe />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission"));
+  });
+
+  it("reads a failed check as no", async () => {
+    api.get.mockRejectedValue(new BackendApiError(500, "boom", undefined));
+    wrap(<Probe targetType="case" />);
+    expect(await screen.findByText("false")).toBeInTheDocument();
   });
 });

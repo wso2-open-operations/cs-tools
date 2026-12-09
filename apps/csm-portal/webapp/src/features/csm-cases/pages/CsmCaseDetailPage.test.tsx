@@ -54,18 +54,19 @@ vi.mock("@api/backend/client", () => ({
   },
 }));
 
-// The header's "Stop call alerts" button reads the caller's permission over the
-// backend; it has its own tests (StopCallAlertsDialog.test.tsx).
-vi.mock("@features/csm-operations/components/StopCallAlertsButton", () => ({ default: () => null }));
-
-// Who may see the Call alerts tab: the same answer as "may stop calls". The
-// tab itself has its own tests (CallAlertsTab.test.tsx); here it is a probe.
-const { callAlertPermission } = vi.hoisted(() => ({
+// Who may see the Call alerts tab: the same answer as "may stop this kind of
+// record's calls" (askedFor records the kind asked about). The tab itself has
+// its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission, askedFor } = vi.hoisted(() => ({
   callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false },
+  askedFor: [] as (string | undefined)[],
 }));
 vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
   ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
-  useCallAlertStopPermission: () => callAlertPermission,
+  useCallAlertStopPermission: (targetType?: string) => {
+    askedFor.push(targetType);
+    return callAlertPermission;
+  },
 }));
 vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
   default: ({ targetType, targetId }: { targetType: string; targetId: string }) => (
@@ -1087,6 +1088,16 @@ describe("CsmCaseDetailPage — Call alerts tab", () => {
     callAlertPermission.data = false;
     callAlertPermission.isSuccess = true;
     callAlertPermission.isError = false;
+    askedFor.length = 0;
+  });
+
+  it("asks only about a case's (CRE) calls, and the header has no Stop call alerts button", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1");
+    expect(askedFor.length).toBeGreaterThan(0);
+    expect(new Set(askedFor)).toEqual(new Set(["case"]));
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
   });
 
   it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {

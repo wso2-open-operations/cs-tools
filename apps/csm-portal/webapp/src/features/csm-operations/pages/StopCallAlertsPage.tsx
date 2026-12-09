@@ -19,6 +19,7 @@ import { useState, type JSX } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router";
 import {
   CALL_ALERT_REASON_MAX,
+  DEFAULT_CALL_ALERT_STOP_REASON,
   callAlertReasonError,
   stopCallAlertsErrorMessage,
   useCallAlertStopPermission,
@@ -50,12 +51,13 @@ function recordPath(type: CallAlertTargetType, id: string): string | null {
  */
 export default function StopCallAlertsPage(): JSX.Element {
   const [params] = useSearchParams();
-  const permission = useCallAlertStopPermission();
   const stop = useStopCallAlerts();
   const [type, setType] = useState<CallAlertTargetType>(parseType(params.get("type")));
+  // Asked per kind: a CRE rota admin may stop a case's calls, not an incident's.
+  const permission = useCallAlertStopPermission(type);
   // useSearchParams already decodes %2F / %23 once.
   const [targetId, setTargetId] = useState(params.get("id") ?? "");
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(DEFAULT_CALL_ALERT_STOP_REASON);
   const [touched, setTouched] = useState(false);
 
   const option = TYPE_OPTIONS.find((o) => o.value === type) ?? TYPE_OPTIONS[0];

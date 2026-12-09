@@ -202,13 +202,12 @@ func (s *callAlertChainService) List(ctx context.Context, targetType, targetID s
 	if err := validateUUIDs("targetId", []string{id}); err != nil {
 		return domain.CallAlertChainList{}, err
 	}
-	_, ok, err := stopCallsCaller(ctx, s.access, s.paging, "call alerts can only be seen by internal staff")
+	_, a, err := stopCallsCaller(ctx, s.access, s.paging, "call alerts can only be seen by internal staff")
 	if err != nil {
 		return domain.CallAlertChainList{}, err
 	}
-	if !ok {
-		return domain.CallAlertChainList{}, &apierror.ForbiddenError{
-			Msg: "only a portal admin, a CRE, SRE or SME rota admin, or the CRE or CS head can see call alerts"}
+	if !a.canStopCalls(targetType) {
+		return domain.CallAlertChainList{}, stopRefusal(targetType, "see")
 	}
 	chains, err := s.chains.List(ctx, targetType, id, callAlertChainListLimit)
 	if err != nil {
