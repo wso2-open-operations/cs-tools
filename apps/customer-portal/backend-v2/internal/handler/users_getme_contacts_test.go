@@ -38,42 +38,6 @@ func (internalUserClient) PatchMe(context.Context, entity.PatchUserMeRequest) (e
 
 func (internalUserClient) RegisterInvitedMemberships(context.Context) error { return nil }
 
-type fixedWritable []middleware.WritableProject
-
-func (f fixedWritable) WritableProjects(context.Context) ([]middleware.WritableProject, error) {
-	return f, nil
-}
-
-// TestGetMe_WritableProjectIDs pins that only a read-only user is told which
-// projects they may still write in.
-func TestGetMe_WritableProjectIDs(t *testing.T) {
-	read := func(userType string, groups []string) map[string]any {
-		h := NewUserHandler(internalUserClient{userType}, noopSCIMUserClient{}, false, []string{"writers"}).
-			WithWritableProjects(fixedWritable{{ID: "p-1", Key: "KEYA"}})
-		req := getMeRequest()
-		req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "u", Groups: groups}))
-		rec := httptest.NewRecorder()
-		h.GetMe(rec, req)
-		var body map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		return body
-	}
-
-	ro := read(entity.UserTypeInternal, []string{"other"})
-	ids, _ := ro["writableProjectIds"].([]any)
-	if ro["isReadOnly"] != true || len(ids) != 1 || ids[0] != "p-1" {
-		t.Errorf("read-only internal user: %v", ro)
-	}
-	if _, has := read(entity.UserTypeInternal, []string{"writers"})["writableProjectIds"]; has {
-		t.Error("an internal user in a write group must not get the field")
-	}
-	if _, has := read("external", []string{"other"})["writableProjectIds"]; has {
-		t.Error("a customer must not get the field")
-	}
-}
-
 type fixedContacts []string
 
 func (f fixedContacts) ContactProjectIDs(context.Context) ([]string, error) { return f, nil }

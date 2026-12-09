@@ -65,8 +65,6 @@ type UserHandler struct {
 	// middleware.CachedRoleResolver.IsInternalWriteBlocked, which enforces
 	// the same rule server-side on every write route.
 	internalWriteGroups []string
-	// writable backs GetMe's writableProjectIds; nil leaves it unset.
-	writable writableProjectsProvider
 	// contacts backs GetMe's contactProjectIds; nil leaves it unset.
 	contacts contactProjectsProvider
 }
@@ -81,19 +79,6 @@ type contactProjectsProvider interface {
 // Returns h for chaining.
 func (h *UserHandler) WithContactProjects(p contactProjectsProvider) *UserHandler {
 	h.contacts = p
-	return h
-}
-
-// writableProjectsProvider is the part of middleware.CachedRoleResolver that
-// lists the projects a read-only internal user may still write in.
-type writableProjectsProvider interface {
-	WritableProjects(ctx context.Context) ([]middleware.WritableProject, error)
-}
-
-// WithWritableProjects wires the provider behind GetMe's writableProjectIds.
-// Returns h for chaining.
-func (h *UserHandler) WithWritableProjects(p writableProjectsProvider) *UserHandler {
-	h.writable = p
 	return h
 }
 
@@ -161,17 +146,6 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	resp := dto.MapUserMe(result)
 	resp.IsReadOnly = h.isReadOnly(result.UserType, user.Groups)
-	if resp.IsReadOnly && h.writable != nil {
-		projects, werr := h.writable.WritableProjects(r.Context())
-		if werr != nil {
-			// Best effort: without the list the user is simply read-only
-			// everywhere, which is the safe answer.
-			slog.ErrorContext(r.Context(), "could not resolve writable projects", "userID", user.UserID, "err", summarizeErr(werr))
-		}
-		for _, p := range projects {
-			resp.WritableProjectIDs = append(resp.WritableProjectIDs, p.ID)
-		}
-	}
 
 	// The frontend lets staff close cases only in projects they are a contact of.
 	if result.UserType == entity.UserTypeInternal && h.contacts != nil {
