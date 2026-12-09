@@ -13061,8 +13061,9 @@ product for a staff-only item never offers an item that would be refused;
 customers' catalog is unchanged. A `csm_only` item also matches a routing
 rule's `product_unit` only on a known, equal unit. The cloud products have no
 unit recorded, so it is taken from their product line ("WSO2 Developer
-Platform" is CHOREO; the others stay unknown): the Component Log Request's
-CL + CHOREO rule (0313) puts it on CDP Choreo, not the other cloud products.
+Platform" is CHOREO, Bijira and Devant are BIJIRA and DEVANT; Asgardeo stays
+unknown): the Component Log Request's CL + CHOREO/BIJIRA/DEVANT rules (0313,
+0331) put it on CDP Choreo, Bijira and Devant, not Asgardeo.
 
 **Fail-closed on an uncategorized deployed product, by deliberate product
 decision — the opposite of `SearchDeployedProducts`' own read-side
