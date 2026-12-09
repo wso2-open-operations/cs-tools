@@ -289,6 +289,15 @@ func checkAuditColumns(columns []domain.AuditTableColumn, req domain.RegisterAud
 		return nil, nil, nil, err
 	}
 
+	// A binary column is never logged, so there is no value to hide. register_audit also
+	// stores it as left out, which would make masking it a column that is both, and a
+	// stopped table with such settings could not be turned back on.
+	for _, c := range masked {
+		if byName[c].IsBinary {
+			return nil, nil, nil, &apierror.ValidationError{Msg: "a binary column is never logged, so it cannot be masked: " + quoteForMessage(c)}
+		}
+	}
+
 	// A column is left out or has its value hidden, not both: the screen cannot make that
 	// choice and a request that does is ambiguous about what is recorded.
 	leftOut := make(map[string]bool, len(excluded))

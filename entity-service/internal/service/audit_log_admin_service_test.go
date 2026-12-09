@@ -279,6 +279,7 @@ func TestAuditLogAdminRequestChecksTheChange(t *testing.T) {
 		"excluded explicit key":   {KeyColumns: []string{"note"}, ExcludedColumns: []string{"note"}},
 		"binary key":              {KeyColumns: []string{"blob"}},
 		"left out and masked":     {ExcludedColumns: []string{"note"}, MaskedColumns: []string{"note"}},
+		"masked binary column":    {MaskedColumns: []string{"blob"}},
 	} {
 		req.TableName, req.Action = "thing", domain.AuditActionStart
 		wantInvalid(t, ask(req), name)

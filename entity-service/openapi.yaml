@@ -20005,6 +20005,9 @@ paths:
         and the whole old row as `oldValue`, or, in rows written before that shape, one row per column. A masked column's
         value is `"[hidden]"`. The response is never cached.
       operationId: searchAuditLog
+      security:
+        - clientAssertion: []
+          userIdToken: []
       requestBody:
         required: false
         content:
@@ -20057,6 +20060,9 @@ paths:
         registered and turned off (with the reason); `UNREGISTERED` were never registered. `triggerPresent` is false
         for an audited table whose trigger is missing or disabled, which the weekly upkeep puts back.
       operationId: listAuditTables
+      security:
+        - clientAssertion: []
+          userIdToken: []
       responses:
         "200":
           description: The tables, by name.
@@ -20094,6 +20100,9 @@ paths:
       summary: The columns of one table, for choosing what to leave out or hide (CSM portal backend only).
       description: Registered only when CSM_AUDIT_LOG_ENABLED=true.
       operationId: listAuditTableColumns
+      security:
+        - clientAssertion: []
+          userIdToken: []
       parameters:
         - name: table
           in: path
@@ -20145,6 +20154,9 @@ paths:
         `reason`. RESUME takes nothing: the table comes back with the settings it has when it is approved. A table has one
         open request at a time, and an open request expires after 7 days.
       operationId: createAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
       requestBody:
         required: true
         content:
@@ -20199,6 +20211,9 @@ paths:
       summary: The requests to change what is audited, newest first (CSM portal backend only).
       description: Registered only when CSM_AUDIT_LOG_ENABLED=true. At most 200. `status` filters by state; the default is every state.
       operationId: listAuditChangeRequests
+      security:
+        - clientAssertion: []
+          userIdToken: []
       parameters:
         - name: status
           in: query
@@ -20254,6 +20269,9 @@ paths:
         together. Creating or dropping the trigger locks the table against writes, so it gives up after 2 seconds with a 503;
         the request stays open, try again. The change to the registry is logged under the approver.
       operationId: approveAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
       parameters:
         - name: id
           in: path
@@ -20324,6 +20342,9 @@ paths:
       description: |
         Registered only when CSM_AUDIT_LOG_ENABLED=true. Any admin except the person who asked, who cancels instead. A note is required.
       operationId: rejectAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
       parameters:
         - name: id
           in: path
@@ -20388,6 +20409,9 @@ paths:
       description: |
         Registered only when CSM_AUDIT_LOG_ENABLED=true. Only the person who asked.
       operationId: cancelAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
       parameters:
         - name: id
           in: path
@@ -36218,7 +36242,7 @@ components:
         tableName: {type: string}
         recordId: {type: string}
         fieldName: {type: string}
-        action: {type: string, enum: [UPDATE, DELETE]}
+        action: {type: string, enum: [INSERT, UPDATE, DELETE], description: INSERT only in rows written by an older trigger.}
         oldValue: {description: "The value before, as JSON; null when there was none."}
         newValue: {description: "The value after, as JSON; null for a delete."}
         createdBy: {type: string}
