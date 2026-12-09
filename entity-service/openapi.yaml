@@ -14102,7 +14102,7 @@ paths:
                     type: string
                     enum: [sent]
         "400":
-          description: Bad request: an unknown target type, a malformed target or a reason outside 3 to 500 characters.
+          description: "Bad request: an unknown target type, a malformed target or a reason outside 3 to 500 characters."
           content:
             application/json:
               schema:
