@@ -711,6 +711,14 @@ func (r *projectRepo) GetProjectByID(ctx context.Context, id string, scope Searc
 			slog.WarnContext(ctx, "get project by id: onboarding package price unavailable", "projectId", id, "error", priceErr)
 		}
 		v.OnboardingPackagePrice = price
+		// The account's AI tool setting is internal-only too. It is read apart from
+		// the main query, so a database without the column yet still serves the
+		// project, and a failed read leaves the field out.
+		aiUse, aiUseErr := readProjectAccountAIUseEnabled(ctx, r.db, id)
+		if aiUseErr != nil {
+			slog.WarnContext(ctx, "get project by id: account ai use setting unavailable", "projectId", id, "error", aiUseErr)
+		}
+		v.Account.IsAiUseEnabled = aiUse
 	}
 	// The backing data source stores a sign-inverted consumed balance for some
 	// projects; normalise at read, leaving the stored value untouched.

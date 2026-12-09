@@ -492,3 +492,21 @@ func TestParsePaginationParams(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateAccountTeams_ForwardsTheAIToolSetting(t *testing.T) {
+	const accountID = "11111111-1111-1111-1111-111111111111"
+	var gotID string
+	var gotBody []byte
+	h := NewAccountHandler(&mockEntityAccountClient{updateAccountTeamsFn: func(_ context.Context, id string, body []byte) ([]byte, error) {
+		gotID, gotBody = id, body
+		return []byte(`{"isAiUseEnabled":false}`), nil
+	}})
+	r := withUser(httptest.NewRequest(http.MethodPatch, "/accounts/"+accountID, strings.NewReader(`{"isAiUseEnabled":false}`)))
+	r.SetPathValue("id", accountID)
+	w := httptest.NewRecorder()
+	h.UpdateAccountTeams(w, r)
+	assertStatus(t, w, http.StatusOK)
+	if gotID != accountID || string(gotBody) != `{"isAiUseEnabled":false}` {
+		t.Fatalf("forwarded id=%q body=%s", gotID, gotBody)
+	}
+}

@@ -176,6 +176,7 @@ func main() {
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
+	auditLogAdminHandler := handler.NewAuditLogAdminHandler(customerEntityClient)
 	announcementExcludedProjectKeys := loadAnnouncementExcludedProjectKeys()
 	customerEntityDataSource := loadCustomerEntityDataSource()
 	validateAnnouncementDataSourceCompatibility(customerEntityDataSource, announcementExcludedProjectKeys)
@@ -642,10 +643,24 @@ func main() {
 	route("GET /case-escalation-access/deescalators", handler.PermAdmin, caseEscalationAccessHandler.ListDeescalators)
 	route("PUT /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.PutDeescalator)
 	route("DELETE /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.DeleteDeescalator)
+	// Admin-only: the audit log screen (Admin > Audit log): search the log, see which
+	// tables are audited, and ask for a change to that (another admin approves it). entity-service accepts only this
+	// backend's client id acting for the signed-in person.
+	route("POST /audit-log/search", handler.PermAdmin, auditLogAdminHandler.Search)
+	route("GET /audit-log/tables", handler.PermAdmin, auditLogAdminHandler.ListTables)
+	route("GET /audit-log/tables/{table}/columns", handler.PermAdmin, auditLogAdminHandler.ListColumns)
+	// What is audited changes only through a request that a second admin approves.
+	route("POST /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.CreateRequest)
+	route("GET /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.ListRequests)
+	route("POST /audit-log/requests/{id}/approve", handler.PermAdmin, auditLogAdminHandler.Approve)
+	route("POST /audit-log/requests/{id}/reject", handler.PermAdmin, auditLogAdminHandler.Reject)
+	route("POST /audit-log/requests/{id}/cancel", handler.PermAdmin, auditLogAdminHandler.Cancel)
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
 	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
-	// staff role should be able to set it.
+	// staff role should be able to set it. The same route carries the account's
+	// AI tool setting (isAiUseEnabled), also admin-only here; entity-service
+	// admits that field only from this backend.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
 	route("POST /accounts/search", handler.PermViewSharedEntity, accountHandler.SearchAccounts)
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)

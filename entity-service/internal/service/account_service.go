@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -33,6 +34,9 @@ type accountService struct {
 	repo repository.AccountRepository
 	// access decides who may see the account's ARR. Nil means nobody does.
 	access AccessService
+	// csmPortalBackendClientID is the only client that may change an account's AI
+	// tool setting (see UpdateAccountTeams). Empty means nobody may.
+	csmPortalBackendClientID string
 }
 
 // NewAccountService constructs an AccountService backed by the given repository.
@@ -57,6 +61,53 @@ func (s *accountService) callerMaySeeCommercialData(ctx context.Context) bool {
 		return false
 	}
 	return scope.Unrestricted && scope.HasInternalAccess && !scope.ViaCustomerPortal
+}
+
+// callerMayReadAccountSettings is true for internal callers on an internal
+// portal: staff and internal service clients. A customer and WSO2 staff looking
+// at a customer's view through the customer portal's backend never get the
+// account's internal settings (the AI use switch); an identity that cannot be
+// resolved is not trusted.
+func (s *accountService) callerMayReadAccountSettings(ctx context.Context) bool {
+	if s.access == nil {
+		return false
+	}
+	scope, err := s.access.ResolveScope(ctx)
+	if err != nil {
+		return false
+	}
+	return scope.Unrestricted && !scope.ViaCustomerPortal
+}
+
+// WithAIToolUsageAdmin lets the CSM portal backend, acting for a signed-in
+// internal person, send isAiUseEnabled on PATCH /accounts/{id}. Whether the person is an
+// admin is that backend's own PermAdmin check on its route, not a second role
+// list here (the same split as who may de-escalate a case). Any other service
+// is returned unchanged.
+func WithAIToolUsageAdmin(svc AccountService, csmPortalBackendClientID string) AccountService {
+	if s, ok := svc.(*accountService); ok {
+		s.csmPortalBackendClientID = csmPortalBackendClientID
+	}
+	return svc
+}
+
+// requireAIToolAdminCaller admits only the CSM portal backend acting for a
+// signed-in internal person to change the AI tool setting.
+func (s *accountService) requireAIToolAdminCaller(ctx context.Context) error {
+	if s.access == nil {
+		return &apierror.ForbiddenError{Msg: "the AI tool setting is only available to internal staff"}
+	}
+	if err := RequireInternalCaller(ctx, s.access, "the AI tool setting is only available to internal staff"); err != nil {
+		return err
+	}
+	id := auth.IdentityFromContext(ctx)
+	if id.UserEmail == "" {
+		return &apierror.ForbiddenError{Msg: "the AI tool setting needs a user token, not a service credential"}
+	}
+	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
+		return &apierror.ForbiddenError{Msg: "the AI tool setting can only be changed through the CSM Portal"}
+	}
+	return nil
 }
 
 // SearchAccounts implements AccountService.
@@ -96,6 +147,9 @@ func (s *accountService) GetAccountByID(ctx context.Context, id string) (domain.
 		return domain.AccountDetail{}, err
 	}
 	detail := accountRowToDetail(row)
+	if !s.callerMayReadAccountSettings(ctx) {
+		detail.AiUseEnabled = nil
+	}
 	if s.callerMaySeeCommercialData(ctx) {
 		if row.ArrToday != nil {
 			v := strconv.FormatFloat(*row.ArrToday, 'f', -1, 64)
@@ -128,8 +182,8 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 	if err := validateUUIDs("id", []string{req.ID}); err != nil {
 		return domain.AccountDetail{}, err
 	}
-	if req.CreTeamID == nil && req.SreTeamID == nil {
-		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId or sreTeamId must be provided"}
+	if req.CreTeamID == nil && req.SreTeamID == nil && req.AiUseEnabled == nil {
+		return domain.AccountDetail{}, &apierror.ValidationError{Msg: "at least one of creTeamId, sreTeamId or isAiUseEnabled must be provided"}
 	}
 	ids := []string{}
 	if req.CreTeamID != nil {
@@ -142,11 +196,21 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 		return domain.AccountDetail{}, err
 	}
 
-	row, err := s.repo.UpdateAccountTeams(ctx, req.ID, req.CreTeamID, req.SreTeamID)
+	if req.AiUseEnabled != nil {
+		if err := s.requireAIToolAdminCaller(ctx); err != nil {
+			return domain.AccountDetail{}, err
+		}
+	}
+
+	row, err := s.repo.UpdateAccountTeams(ctx, req.ID, req.CreTeamID, req.SreTeamID, req.AiUseEnabled)
 	if err != nil {
 		return domain.AccountDetail{}, err
 	}
-	return accountRowToDetail(row), nil
+	detail := accountRowToDetail(row)
+	if !s.callerMayReadAccountSettings(ctx) {
+		detail.AiUseEnabled = nil
+	}
+	return detail, nil
 }
 
 // accountTeamRef builds an EntityRef from a joined "group" id/name pair,
@@ -327,5 +391,6 @@ func accountRowToDetail(row repository.AccountRow) domain.AccountDetail {
 		IsPartner:              accountIsPartner(row.Classification),
 		HasPrimaryPartner:      &row.HasPrimaryPartner,
 		LifeCycle:              row.LifeCycle,
+		AiUseEnabled:     row.AiUseEnabled,
 	}
 }

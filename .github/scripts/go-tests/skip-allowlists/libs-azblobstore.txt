@@ -1,0 +1,9 @@
+# Tests allowed to skip in the Go services PR workflow. One regular expression
+# per line, fullmatch against "<package path>/<Test>[/<subtest>]" relative to the
+# module root; a line starting with "msg: " is searched in the skip message
+# instead. Anything that skips and is not listed fails the leg: see
+# ../check-skips.py. Every entry needs a reason above it.
+
+# Needs a blob-storage emulator endpoint (AZBLOBSTORE_TEST_ENDPOINT). The
+# workflow provides none: not covered by this suite.
+msg: AZBLOBSTORE_TEST_ENDPOINT is not set

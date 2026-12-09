@@ -190,9 +190,10 @@ export interface PortalAccess {
   canUpdateProjectClosureState: boolean;
   /**
    * Excluding a project from the automatic closure process via
-   * `PATCH /projects/{id}`'s `suspensionProcessOverridden` field. `admin`
-   * only, same shape as {@link canUpdateProjectClosureState} — mirrors the
-   * backend's in-handler `PermAdmin` narrowing on that field. Decides only
+   * `PATCH /projects/{id}`'s `suspensionProcessOverridden` field. `admin` or
+   * `project_state_manager`, same as {@link canUpdateProjectClosureState} —
+   * mirrors the backend's in-handler `PermManageProjectClosureState` check on
+   * that field. Decides only
    * whether the switch is editable; the backend's 403 is the real gate.
    */
   canUpdateProjectSuspensionOverride: boolean;
@@ -488,7 +489,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canCreateUser: isAdmin,
     canMakeUserInternal: isAdmin,
     canUpdateProjectClosureState: isAdmin || has(PORTAL_ROLE.projectStateManager),
-    canUpdateProjectSuspensionOverride: isAdmin,
+    canUpdateProjectSuspensionOverride: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canEditProjectOnboarding: isAdmin || has(PORTAL_ROLE.onboardingLead),
     canManageProductCatalog: isAdmin || has(PORTAL_ROLE.productCatalogManager),
     canUseSecurityCenter: full || has(PORTAL_ROLE.securityTeam),

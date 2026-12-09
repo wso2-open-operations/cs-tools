@@ -81,7 +81,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `CSM_ACP_REOPEN_TEST_PROJECT_SF_ID` | no | — | When set, the reopen check acts on this one Salesforce project only (15- or 18-character id). For staging tests |
 | `ACP_INTERNAL_EMAIL_DOMAINS` | no | `@wso2.com` | Comma-separated domains the "Back to Open state" notice may go to. Each must start with `@` (it is matched as a suffix, so `wso2.com` would admit `someone@notwso2.com`); `Validate` refuses anything else. Add a domain here, not in code, when internal addresses move to another one |
 | `ACP_REACTIVATION_POLL_INTERVAL` | no | `5s` | How often `ProjectReactivationDrainer` looks for queued "Back to Open state" notices. Its own setting, so tuning `INCIDENT_REPORT_POLL_INTERVAL` never changes it |
-| `CSM_AUDIT_LOG_ENABLED` | no | `false` | Registers `POST /audit-log/maintenance`, the audit log's upkeep (see "Audit log maintenance" below). Off = the route is not registered and answers 404, and nothing runs. Parsed as a boolean; an unparseable value keeps it off, with a warning. Turn it on only once migration `0295` is applied and the database role has `EXECUTE` on the audit functions, then turn on csm-scheduled-tasks' `AUDIT_LOG_MAINTENANCE_ENABLED` |
+| `CSM_AUDIT_LOG_ENABLED` | no | `false` | Registers `POST /audit-log/maintenance`, the audit log's upkeep, and the CSM portal's audit log screen API (`/audit-log/search`, `/audit-log/tables...`); see "Audit log maintenance" below. Off = the routes are not registered and answer 404, and nothing runs. Parsed as a boolean; an unparseable value keeps it off, with a warning. Turn it on only once migration `0295` is applied and the database role has `EXECUTE` on the audit functions, then turn on csm-scheduled-tasks' `AUDIT_LOG_MAINTENANCE_ENABLED` |
 | `CSM_AUDIT_LOG_MONTHS_AHEAD` | no | `3` | Months past the current one that get an audit log partition when `POST /audit-log/maintenance` runs (see "Audit log maintenance" below). Must be 2 to 24: below 2 the log's own health check reports a problem every day. Any other value falls back to 3, with a warning naming it |
 | `CSM_AUDIT_LOG_RETENTION_MONTHS` | no | `18` | How long audit rows are kept. Each weekly `POST /audit-log/maintenance` run deletes (detaches and drops) the monthly partitions that ended at least this many months ago; nothing is archived. Must be 12 to 120: the floor stops a typo from deleting recent history. Any other value falls back to 18, with a warning naming it |
 | `SALESFORCE_INGEST_RETRY_INTERVAL` | no | `5m` | How often the Salesforce ingest retry worker re-runs memberships whose DATABASE step FAILED because their project or account was not in CSM yet, and how old such a failure must be before it is re-run (see "Salesforce ingest ledger and the delayed-retry job" below). `0` disables the job, and so does an unparseable or negative value (logged as a warning; it fails closed rather than falling back to `5m`). Only runs when `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=true` |
@@ -367,6 +367,17 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
 - **Locks are bounded.** The partition functions and a repairing `audit_reconcile` set a 2s `lock_timeout` first, so it covers the wait for the advisory lock too. A timeout is a step error, and the next weekly run tries again.
 - **Health** (`audit_partition_health(p_months_ahead)`) reports rows in the catch-all partition, and the current month and any of the next `CSM_AUDIT_LOG_MONTHS_AHEAD` months with no monthly partition, checked month by month, so a missed month is reported on the next run. Data past retention is not reported: a failed deletion is already a step error, and a second alert would cost more than the storage it protects. `SELECT count(*) FROM audit_partition_health()` (2 months ahead) works for a monitoring role even if the scheduled task is down.
 
+### The admin screen (CSM portal)
+
+Migration `0318` adds three `SECURITY DEFINER` readers (`0320` adds the change-request functions below), so the application role reads the log without any privilege on the tables: `audit_log_search` (one page, newest first, keyset cursor, a window of at most 366 days, 30 by default, so Postgres skips the partitions outside it), `audit_table_overview` (every table of the schema as `AUDITED`, `NOT_AUDITED` or `UNREGISTERED`) and `audit_table_columns`. Code: `service/audit_log_admin_service.go`, `repository/audit_log_admin_repo.go`, `handler/audit_log_admin_handler.go`; routes behind `CSM_AUDIT_LOG_ENABLED`.
+
+- **`audit_table_columns` marks only the primary key's key columns** (`0319`), not columns that ride along in its `INCLUDE` list, the same as `register_audit` chooses its default key.
+- **Only csm-portal-backend, for a signed-in internal person**, as for the de-escalators: whether they are an admin is that backend's own check, not a role list here. Responses carry `Cache-Control: no-store` because rows hold old and new values.
+- `POST /audit-log/search` (filters are exact matches: table, record id, field, action, actor, window), `GET /audit-log/tables`, `GET /audit-log/tables/{table}/columns`, and the change requests below.
+- **Changing what is audited needs a second admin** (migration `0320`, table `audit_change_request`). There is no route that registers or stops a table directly. An admin asks with `POST /audit-log/requests` `{tableName, action}`: `START` a table never audited, `EDIT` or `STOP` an audited one (a reason is required), `RESUME` a stopped one (it comes back with the settings it has when approved). START and EDIT carry the excluded and masked columns, checked now against the table (they must exist, a key cannot be excluded, masked or binary, a column is not both). Another admin then calls `POST /audit-log/requests/{id}/approve`; `reject` needs a note; only the asker can `cancel`. The asker approving or rejecting their own request is a 403 (compared by email, ignoring case): this rule is here, not only in the screen, because it is the whole point. A table has one open request (a second is a 409, from a unique index) and an open request expires after 7 days (`audit_change_request_expire`, run by every list, create and take, so there is no job to schedule). `GET /audit-log/requests?status=` lists them, newest first, 200 at most; `truncated: true` says older ones were left out and the status filter narrows the list. Resuming checks the stored settings against the table again at approval, like a start or edit (a dropped column is a 409). `audit_change_request_lock` reads the clock again once the row is locked and closes a request that ran out while it waited as expired, so an expired request is never applied.
+- **An approval is one transaction**: the request row is locked (`audit_change_request_lock`, `FOR UPDATE`, so two admins deciding at once cannot both win), the rules run on it as it is now, the table is checked again (a change in its state or columns since the request is a 409 and nothing happens), `register_audit` / `unregister_audit` run with a 2 s `lock_timeout` (a busy table is a 503 and the request stays open, try again), and `audit_change_request_decide` closes it. The change to `audit_config` and to the request are logged under the approver; the asker is in `requested_by`. **A logged value cannot be taken back**, so the screen asks for exclusions before the first request.
+- The call runs with the person as the audit actor, so the change to `audit_config` is itself logged under them.
+
 ### Retention: 18 months, set in configuration
 
 `CSM_AUDIT_LOG_RETENTION_MONTHS` (default 18, from 12 to 120) is the only place the period is set. The SQL functions take it as an argument. Nothing is archived, and nothing is deleted row by row.
@@ -378,7 +389,7 @@ Other tables are added in their own migration when wanted. The Salesforce ingest
 
 ### Operating it
 
-- **Grants.** The application role needs `EXECUTE` on `audit_create_partitions(int)`, `audit_partition_health(int)`, `audit_reconcile(boolean)`, `audit_delete_expired_partitions(int, text)` and `audit_delete_expired_default_rows(int, text)`, and nothing on the audit tables. The functions are `SECURITY DEFINER` and revoked from `PUBLIC`, as is the trigger function `audit_log_row_change()` (a trigger needs no grant to run). The role must not own the audit tables, or it could drop the trigger or insert rows. Without the grants the daily run fails and mails every day. Re-running `0295` drops a function whose name or signature changed, and its grant goes with it.
+- **Grants.** The application role needs `EXECUTE` on `audit_create_partitions(int)`, `audit_partition_health(int)`, `audit_reconcile(boolean)`, `audit_delete_expired_partitions(int, text)` and `audit_delete_expired_default_rows(int, text)`, and nothing on the audit tables. The admin screen (below) also needs `EXECUTE` on `register_audit(text, text, text[], text[], text[])`, `unregister_audit(text, text, text)`, `audit_change_request_submit(text, text, text[], text[], text[], text, text, int)`, `audit_change_request_list(text, int)`, `audit_change_request_lock(uuid)`, `audit_change_request_decide(uuid, text, text, text)`, `audit_change_request_expire()`, `audit_log_search(text, text, text, text, text, timestamptz, timestamptz, timestamptz, uuid, int)`, `audit_table_overview()` and `audit_table_columns(text)`. The functions are `SECURITY DEFINER` and revoked from `PUBLIC`, as is the trigger function `audit_log_row_change()` (a trigger needs no grant to run). The role must not own the audit tables, or it could drop the trigger or insert rows. Without the five maintenance grants the weekly run fails and mails. The admin screen's grants are not exercised by that run (it never calls them), so no mail confirms them: after granting them, open the screen and check that the log, the table list and a request all load. Re-running `0295` drops a function whose name or signature changed, and its grant goes with it.
 - **Who may read the log.** It holds old and new field values, so `0295` revokes everything on `csm_audit_log` and `audit_config` from `PUBLIC` and grants `SELECT` on `csm_audit_log` only to the login-less role `csm_audit_reader`. It creates that role only when the migration role has `CREATEROLE`; otherwise it prints a notice and nobody but the owner can read. In prod a DBA runs this, adding only named people, never the application role or `PUBLIC`:
 
   ```sql
@@ -864,6 +875,14 @@ caller is refused. A grant needs an active internal user; both changes are idemp
 it can be removed) and is left out of `deescalators`. Escalating is unchanged (any internal engineer).
 entity-service does not enforce de-escalation itself, as before: csm-portal-backend decides from this response.
 
+## Account AI tool setting (`account.ai_tool_use_enabled`)
+
+Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE`: whether the AI tools may be used for the account. It is separate from the Novera chat flag (`ai_gen_response_enabled`, returned as `agentEnabled`).
+
+- **Internal only.** It is returned as `isAiUseEnabled` on `GET /accounts/{id}` (an internal-only route, so internal staff and internal service clients) and as `account.isAiUseEnabled` on `GET /projects/{id}`, the project one only for internal staff on an internal portal (`scope.Unrestricted && !scope.ViaCustomerPortal`, like the onboarding price), so the customer portal's backend never receives it and its DTOs do not carry it. Both are read by their own query, so a database that has not applied the migration still serves the account and the project: only a missing column (SQLSTATE `42703`) leaves the field out; any other failure on the account read is an error, so a stored `false` never reads as enabled. It is on no search or other customer-facing shape.
+- **Changed through the existing `PATCH /accounts/{id}`** (`isAiUseEnabled`, alone or with the team fields). A request that carries it is admitted only for the CSM portal backend's client id acting for a signed-in person (`WithAIToolUsageAdmin`, the same split as who may de-escalate: its `PermAdmin` route gate is the one admin check); any other caller gets a 403. A request with only team fields keeps the old rule (any internal caller), and its SQL never names the new column, so team edits work on a database that has not applied the migration yet.
+- **Salesforce never writes it** (`TestUpdateAccountFromSalesforceQuery_ColumnSet` pins that).
+
 ## Salesforce Account ingest
 
 `POST /salesforce/events` accepts the ASB envelope `{eventType, entity, referenceId}`
@@ -913,7 +932,7 @@ the list.
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.
 - Never written: `number` on an existing row (a new row gets the Salesforce Id,
   decision D9), `cre_team_id`, `sre_team_id`, `support_tier`, `support_timezone`,
-  `suspension_process_state`, the two AI flags, `drive_location`.
+  `suspension_process_state`, the AI flags (`ai_gen_response_enabled`, `smart_knowledge_base_suggestions_enabled`, `ai_tool_use_enabled`), `drive_location`.
 - Person references resolve by email against `"user"` (`LookupUserIDByEmail`); an
   email with no user logs a WARN with the role and email, and writes NULL
   (`account_manager_id`, `technical_owner_id`) or keeps the stored value (the three
@@ -9142,12 +9161,13 @@ through the Postgres enum functions above. `incident_task` has no unambiguous st
 list, so its `"state"` filter takes the `incident_task_state_enum` label strings
 (case-insensitive) directly.
 
+**Incident `productName` is applied, by the incident's service name.** An incident has no product of its own, so the filter matches `inc.service_id` against the `service` rows whose name (trimmed, case-insensitive) is one of the values, as a union; an incident with no service never matches. It was once accepted and ignored, which made the Product filter on the incidents list return every incident. Incident `assignmentGroupId` is applied too (`wi.assignment_group_id`).
+
 **Filters with no backing column are accepted, validated, and silently not
 applied** (never rejected outright) -- matching `changeRequestWhereClause`'s
 own established precedent for the identical class of gap (e.g.
-`change_request`'s own `assignmentGroupId`): `assignmentGroupId` on all
-three of Incident/Problem/IncidentTask, `configurationItemId`, and
-`productName` on Incident. **`incidentStateKeys` is not one of them**: it is
+`change_request`'s own `assignmentGroupId`): `assignmentGroupId` on
+Problem/IncidentTask and `configurationItemId`. **`incidentStateKeys` is not one of them**: it is
 ServiceNow's legacy `incident_state` field, which this schema has no column
 for, but ignoring it is not harmless -- a request for the New and In Progress
 incidents of a service then answers with every incident the service ever had
