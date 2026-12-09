@@ -18,6 +18,7 @@ package handler
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -273,5 +274,31 @@ func TestAuditLogAdmin_NoDirectRouteToChangeATable(t *testing.T) {
 	}
 	if regexp.MustCompile(`route\("(PUT|PATCH|POST|DELETE) /audit-log/tables`).Match(src) {
 		t.Error("a route changes an audited table directly; it must go through /audit-log/requests")
+	}
+}
+
+// A body whose length is not declared (chunked) and turns out to hold no bytes is an
+// absent body, as an empty one is; a body with bytes must still be JSON.
+func TestAuditLogAdmin_AnEmptyBodyOfUnknownLengthIsNoBody(t *testing.T) {
+	fake := &fakeAuditLogClient{}
+	h := NewAuditLogAdminHandler(fake)
+
+	unknown := func(body string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/audit-log/search", io.NopCloser(strings.NewReader(body)))
+		r.ContentLength = -1
+		return withUser(r)
+	}
+
+	w := httptest.NewRecorder()
+	h.Search(w, unknown(""))
+	if w.Code != http.StatusOK || fake.got != "search" || fake.body != "" {
+		t.Fatalf("empty chunked body: status %d, got %q body %q", w.Code, fake.got, fake.body)
+	}
+
+	w = httptest.NewRecorder()
+	fake.got = ""
+	h.Search(w, unknown("nope"))
+	if w.Code != http.StatusBadRequest || fake.got != "" {
+		t.Fatalf("malformed chunked body: status %d, got %q", w.Code, fake.got)
 	}
 }

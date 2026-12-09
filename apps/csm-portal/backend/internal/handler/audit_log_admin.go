@@ -18,7 +18,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -57,13 +59,31 @@ func NewAuditLogAdminHandler(entity entityAuditLogClient) *AuditLogAdminHandler 
 }
 
 // optionalJSONBody reads the body when there is one. A request with none is valid (the
-// default search, the default columns): it is forwarded empty, and entity-service accepts
-// that. A body that is present must be JSON.
+// default search, the default columns, an approval): it is forwarded empty, and
+// entity-service accepts that. "None" means no bytes, so a body of unknown length that
+// turns out to be empty counts too. A body that is present must be JSON.
 func optionalJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	if r.ContentLength == 0 {
+	if r.ContentLength == 0 || r.Body == nil || r.Body == http.NoBody {
 		return nil, true
 	}
-	return readJSONBody(w, r)
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		if _, ok := err.(*http.MaxBytesError); ok {
+			writeError(w, http.StatusRequestEntityTooLarge, ErrMsgTooLarge)
+			return nil, false
+		}
+		writeError(w, http.StatusBadRequest, errMsgReadBody)
+		return nil, false
+	}
+	if len(body) == 0 {
+		return nil, true
+	}
+	if !json.Valid(body) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return nil, false
+	}
+	return body, true
 }
 
 func writeAuditJSON(w http.ResponseWriter, status int, body []byte) {
