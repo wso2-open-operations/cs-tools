@@ -16,9 +16,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import type { ReactNode } from "react";
+import type { JSX, ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 
 const getMock = vi.fn();
 const postMock = vi.fn();
@@ -120,6 +120,43 @@ describe("CsmAuditLogPage: the log", () => {
     expect(path).toBe("/audit-log/search");
     expect(body.pagination).toEqual({ limit: 25 });
     expect(Date.parse(body.filters.to) - Date.parse(body.filters.from)).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("connects the selected tab to its panel", async () => {
+    mockApi([{ entries: [], nextCursor: "" }]);
+    renderPage();
+    const tab = await screen.findByRole("tab", { name: "Log" });
+    const panel = await screen.findByRole("tabpanel");
+    expect(tab).toHaveAttribute("aria-controls", panel.id);
+    expect(panel).toHaveAttribute("aria-labelledby", tab.id);
+    fireEvent.click(screen.getByRole("tab", { name: "Audited tables" }));
+    expect(await screen.findByRole("tabpanel")).toHaveAttribute("aria-labelledby", screen.getByRole("tab", { name: "Audited tables" }).id);
+  });
+
+  it("follows a link opened while the page is showing", async () => {
+    mockApi([{ entries: [], nextCursor: "" }]);
+    function GoToLink(): JSX.Element {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate("/?table=account&action=DELETE")}>open link</button>;
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <QueryClientProvider client={queryClient}>
+          <GoToLink />
+          <CsmAuditLogPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("tab", { name: "Log" });
+    await waitFor(() => expect(searchCalls()).toHaveLength(1));
+
+    fireEvent.click(screen.getByText("open link"));
+    await waitFor(() => expect(searchCalls().length).toBeGreaterThan(1));
+    expect(screen.getByLabelText("Table")).toHaveValue("account");
+    const body = searchCalls()[searchCalls().length - 1][1] as { filters: { tableName: string; action: string } };
+    expect(body.filters.tableName).toBe("account");
+    expect(body.filters.action).toBe("DELETE");
   });
 
   it("shows a delete as one row that opens in full", async () => {
@@ -363,6 +400,25 @@ describe("CsmAuditLogPage: audited tables", () => {
     expect(putMock).not.toHaveBeenCalled();
     expect(patchMock).not.toHaveBeenCalled();
     expect(await screen.findByText(/Another admin has to approve it before anything changes/)).toBeInTheDocument();
+  });
+
+  it("asks for an edit with the table's own keys and without settings for columns it no longer has", async () => {
+    await openTables();
+    // "account" is registered with excluded and masked columns the table does not have now.
+    const row = screen.getByText("account").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: /Request edit/ }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByLabelText("Hide the value of secret");
+    fireEvent.click(within(dialog).getByLabelText("Leave out name"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(requestCalls()).toHaveLength(1));
+    expect(requestCalls()[0][1]).toEqual({
+      tableName: "account",
+      action: "EDIT",
+      keyColumns: ["id"],
+      excludedColumns: ["name"],
+      maskedColumns: [],
+    });
   });
 
   it("asks to stop auditing only with a reason", async () => {

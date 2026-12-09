@@ -54,27 +54,34 @@ export default function CsmAuditLogPage(): JSX.Element {
         </Alert>
       )}
       <Tabs value={view} onChange={(_, next: AuditLogView) => setView(next)} aria-label="Audit log views">
-        <Tab value="log" label="Log" />
-        <Tab value="tables" label="Audited tables" />
-        <Tab value="requests" label={pendingRequests.length > 0 ? `Requests (${pendingRequests.length})` : "Requests"} />
+        <Tab value="log" label="Log" id="audit-tab-log" aria-controls={view === "log" ? "audit-panel" : undefined} />
+        <Tab value="tables" label="Audited tables" id="audit-tab-tables" aria-controls={view === "tables" ? "audit-panel" : undefined} />
+        <Tab
+          value="requests"
+          label={pendingRequests.length > 0 ? `Requests (${pendingRequests.length})` : "Requests"}
+          id="audit-tab-requests"
+          aria-controls={view === "requests" ? "audit-panel" : undefined}
+        />
       </Tabs>
       {view === "tables" && pending.isError && (
         <Alert severity="warning">
           Could not check which requests are waiting for approval, so a table may already have one. A second request for it is refused.
         </Alert>
       )}
-      {view === "log" ? (
-        <AuditLogViewer tableNames={tableNames} />
-      ) : view === "tables" ? (
-        <AuditedTablesPanel
-          tables={tables.data ?? []}
-          pendingRequests={pendingRequests}
-          isLoading={tables.isLoading}
-          isError={tables.isError}
-        />
-      ) : (
-        <AuditRequestsPanel currentEmail={user?.email} />
-      )}
+      <Box role="tabpanel" id="audit-panel" aria-labelledby={`audit-tab-${view}`}>
+        {view === "log" ? (
+          <AuditLogViewer tableNames={tableNames} />
+        ) : view === "tables" ? (
+          <AuditedTablesPanel
+            tables={tables.data ?? []}
+            pendingRequests={pendingRequests}
+            isLoading={tables.isLoading}
+            isError={tables.isError}
+          />
+        ) : (
+          <AuditRequestsPanel currentEmail={user?.email} />
+        )}
+      </Box>
     </Box>
   );
 }

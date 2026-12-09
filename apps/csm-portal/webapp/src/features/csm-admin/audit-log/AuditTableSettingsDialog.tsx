@@ -68,8 +68,18 @@ export default function AuditTableSettingsDialog({ table, onClose, onRequested }
   };
 
   const submit = (): void => {
+    // A setting for a column the table no longer has would be refused, so it is dropped here.
+    const existing = new Set((columns.data ?? []).map((c) => c.columnName));
+    const stillThere = (list: string[]): string[] => list.filter((c) => existing.has(c));
     save.mutate(
-      { tableName: table.tableName, action: editing ? "EDIT" : "START", excludedColumns: excluded, maskedColumns: masked },
+      {
+        tableName: table.tableName,
+        action: editing ? "EDIT" : "START",
+        // An edit keeps the keys the table was registered with; a start takes its primary key.
+        ...(editing ? { keyColumns: table.keyColumns } : {}),
+        excludedColumns: stillThere(excluded),
+        maskedColumns: stillThere(masked),
+      },
       {
         onSuccess: () => {
           onRequested(`Your request for ${table.tableName} was sent. Another admin has to approve it before anything changes.`);
