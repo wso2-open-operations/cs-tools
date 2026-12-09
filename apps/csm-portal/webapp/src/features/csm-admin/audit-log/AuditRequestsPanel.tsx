@@ -204,8 +204,11 @@ export default function AuditRequestsPanel({ currentEmail, focusRequestId }: Aud
 
   // A link opened while this tab is showing: look for that request among all of them.
   const [seenFocus, setSeenFocus] = useState(focusRequestId);
+  // The request the page last jumped to; forgotten when the link changes so a return to it jumps again.
+  const [jumpedTo, setJumpedTo] = useState<string | undefined>(undefined);
   if (focusRequestId !== seenFocus) {
     setSeenFocus(focusRequestId);
+    setJumpedTo(undefined);
     if (focusRequestId) {
       setStatus("ALL");
       setPage(0);
@@ -215,7 +218,6 @@ export default function AuditRequestsPanel({ currentEmail, focusRequestId }: Aud
   const requests = query.data?.requests ?? [];
   const focusIndex = focusRequestId ? requests.findIndex((r) => r.id === focusRequestId) : -1;
   // Go to the page that holds the linked request once, when it first shows up, so paging away stays possible.
-  const [jumpedTo, setJumpedTo] = useState<string | undefined>(undefined);
   if (status === "ALL" && focusIndex >= 0 && jumpedTo !== focusRequestId) {
     setJumpedTo(focusRequestId);
     setPage(Math.floor(focusIndex / rowsPerPage));
