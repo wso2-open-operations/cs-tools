@@ -204,11 +204,13 @@ export default function AuditRequestsPanel({ currentEmail, focusRequestId }: Aud
 
   // A link opened while this tab is showing: look for that request among all of them.
   const [seenFocus, setSeenFocus] = useState(focusRequestId);
-  // The request the page last jumped to; forgotten when the link changes so a return to it jumps again.
-  const [jumpedTo, setJumpedTo] = useState<string | undefined>(undefined);
+  // Where the page last jumped to, and whether the admin has paged since; both are forgotten when the link changes.
+  const [jumped, setJumped] = useState<{ id: string; index: number } | null>(null);
+  const [pagedAway, setPagedAway] = useState(false);
   if (focusRequestId !== seenFocus) {
     setSeenFocus(focusRequestId);
-    setJumpedTo(undefined);
+    setJumped(null);
+    setPagedAway(false);
     if (focusRequestId) {
       setStatus("ALL");
       setPage(0);
@@ -217,9 +219,16 @@ export default function AuditRequestsPanel({ currentEmail, focusRequestId }: Aud
 
   const requests = query.data?.requests ?? [];
   const focusIndex = focusRequestId ? requests.findIndex((r) => r.id === focusRequestId) : -1;
-  // Go to the page that holds the linked request once, when it first shows up, so paging away stays possible.
-  if (status === "ALL" && focusIndex >= 0 && jumpedTo !== focusRequestId) {
-    setJumpedTo(focusRequestId);
+  // Go to the page that holds the linked request when it first shows up, and follow it if a refresh moves it,
+  // until the admin pages by hand, so paging away stays possible.
+  if (
+    status === "ALL" &&
+    focusRequestId &&
+    focusIndex >= 0 &&
+    !pagedAway &&
+    (jumped?.id !== focusRequestId || jumped.index !== focusIndex)
+  ) {
+    setJumped({ id: focusRequestId, index: focusIndex });
     setPage(Math.floor(focusIndex / rowsPerPage));
   }
   const lastPage = Math.max(0, Math.ceil(requests.length / rowsPerPage) - 1);
@@ -320,11 +329,15 @@ export default function AuditRequestsPanel({ currentEmail, focusRequestId }: Aud
             component="div"
             count={requests.length}
             page={currentPage}
-            onPageChange={(_, next) => setPage(next)}
+            onPageChange={(_, next) => {
+              setPage(next);
+              setPagedAway(true);
+            }}
             rowsPerPage={rowsPerPage}
             onRowsPerPageChange={(event: ChangeEvent<HTMLInputElement>) => {
               setRowsPerPage(parseInt(event.target.value, 10));
               setPage(0);
+              setPagedAway(true);
             }}
             rowsPerPageOptions={ROWS_PER_PAGE_OPTIONS}
             showFirstButton
