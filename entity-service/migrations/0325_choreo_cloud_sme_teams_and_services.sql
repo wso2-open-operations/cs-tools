@@ -35,7 +35,10 @@
 --
 -- Nothing existing is touched: every row is new, keyed by a team key, a rota,
 -- zone or window code, or a service name that nothing holds today, and a row
--- whose key or name is already taken is left alone. The existing WSO2 Cloud
+-- whose key or name is already taken is left alone. A team type that already
+-- has a rota (one rota per type) keeps it and gets no rota, zones or windows
+-- from here, and a NOTICE names it. A zone or window code held by another row
+-- is left as it is, and no existing zone is updated. The existing WSO2 Cloud
 -- SME teams (cloud-core, cloud-agent), the Choreo Runtime team and the Choreo
 -- V1 routes are not changed. The teams have no members yet, so each rota has
 -- nobody on duty until members, leads and rota assignments are added.
@@ -68,38 +71,64 @@ FROM (VALUES
 WHERE NOT EXISTS (SELECT 1 FROM team t WHERE lower(t.key) = v.key);
 
 -- ── Their rotas ───────────────────────────────────────────────────────────
+-- One rota per team type (a unique index on the lower-cased type): a team that
+-- was already given a rota, for instance through the SME team endpoint, keeps
+-- it, and gets no rota, zones or windows from here.
 INSERT INTO team_schedule_rota
     (code, label, family, team_type, rotates, escalation_minutes, source_sheet, sort_order, created_by, updated_by)
-VALUES
-    ('SME_CC_CORE',   'Choreo Cloud - Core',                    'SME', 'sme-choreo-cloud-core',           'WEEKLY', 5, NULL, 200, 'migration', 'migration'),
-    ('SME_CC_AGENT',  'Choreo Cloud - Agent Manager Platform',  'SME', 'sme-choreo-cloud-agent-manager',  'WEEKLY', 5, NULL, 210, 'migration', 'migration'),
-    ('SME_CC_INTEG',  'Choreo Cloud - Integration Platform',    'SME', 'sme-choreo-cloud-integration',    'WEEKLY', 5, NULL, 220, 'migration', 'migration'),
-    ('SME_CC_APIM',   'Choreo Cloud - API Management Platform', 'SME', 'sme-choreo-cloud-api-management', 'WEEKLY', 5, NULL, 230, 'migration', 'migration'),
-    ('SME_CC_IDP',    'Choreo Cloud - Identity Platform',       'SME', 'sme-choreo-cloud-identity',       'WEEKLY', 5, NULL, 240, 'migration', 'migration')
+SELECT v.code, v.label, 'SME', v.team_type, 'WEEKLY', 5, NULL, v.sort_order, 'migration', 'migration'
+FROM (VALUES
+    ('SME_CC_CORE',  'Choreo Cloud - Core',                    'sme-choreo-cloud-core',           200),
+    ('SME_CC_AGENT', 'Choreo Cloud - Agent Manager Platform',  'sme-choreo-cloud-agent-manager',  210),
+    ('SME_CC_INTEG', 'Choreo Cloud - Integration Platform',    'sme-choreo-cloud-integration',    220),
+    ('SME_CC_APIM',  'Choreo Cloud - API Management Platform', 'sme-choreo-cloud-api-management', 230),
+    ('SME_CC_IDP',   'Choreo Cloud - Identity Platform',       'sme-choreo-cloud-identity',       240)
+) AS v(code, label, team_type, sort_order)
+WHERE NOT EXISTS (SELECT 1 FROM team_schedule_rota r WHERE lower(r.team_type) = lower(v.team_type))
 ON CONFLICT (code) DO NOTHING;
+
+DO $$
+DECLARE
+    held RECORD;
+BEGIN
+    FOR held IN
+        SELECT v.team_type, r.code AS rota_code
+        FROM (VALUES
+            ('SME_CC_CORE',  'sme-choreo-cloud-core'),
+            ('SME_CC_AGENT', 'sme-choreo-cloud-agent-manager'),
+            ('SME_CC_INTEG', 'sme-choreo-cloud-integration'),
+            ('SME_CC_APIM',  'sme-choreo-cloud-api-management'),
+            ('SME_CC_IDP',   'sme-choreo-cloud-identity')
+        ) AS v(code, team_type)
+        JOIN team_schedule_rota r ON lower(r.team_type) = lower(v.team_type)
+        WHERE r.code <> v.code
+    LOOP
+        RAISE NOTICE 'team type % already has rota %: its Choreo Cloud rota, zones and windows were not created',
+            held.team_type, held.rota_code;
+    END LOOP;
+END
+$$;
 
 -- ── Their zones: a Day and a Night one each, each its own weekend zone ────
-INSERT INTO team_schedule_zone (code, label, sort_order, rota_id, created_by, updated_by)
-SELECT v.code, v.label, v.sort_order, r.id, 'migration', 'migration'
-FROM (VALUES
-    ('CCC_D',  'Choreo Cloud Core · Day',         2001, 'SME_CC_CORE'),
-    ('CCC_N',  'Choreo Cloud Core · Night',       2002, 'SME_CC_CORE'),
-    ('CCAM_D', 'Choreo Cloud Agent Manager · Day',   2011, 'SME_CC_AGENT'),
-    ('CCAM_N', 'Choreo Cloud Agent Manager · Night', 2012, 'SME_CC_AGENT'),
-    ('CCIN_D', 'Choreo Cloud Integration · Day',     2021, 'SME_CC_INTEG'),
-    ('CCIN_N', 'Choreo Cloud Integration · Night',   2022, 'SME_CC_INTEG'),
-    ('CCAP_D', 'Choreo Cloud API Management · Day',   2031, 'SME_CC_APIM'),
-    ('CCAP_N', 'Choreo Cloud API Management · Night', 2032, 'SME_CC_APIM'),
-    ('CCID_D', 'Choreo Cloud Identity · Day',     2041, 'SME_CC_IDP'),
-    ('CCID_N', 'Choreo Cloud Identity · Night',   2042, 'SME_CC_IDP')
-) AS v(code, label, sort_order, rota_code)
-JOIN team_schedule_rota r ON r.code = v.rota_code
+-- The id is chosen here so a new zone can name itself as its weekend zone in
+-- the same insert; a zone that already holds one of these codes is left as it is.
+INSERT INTO team_schedule_zone (id, code, label, sort_order, rota_id, weekend_zone_id, created_by, updated_by)
+SELECT n.zone_id, n.code, n.label, n.sort_order, r.id, n.zone_id, 'migration', 'migration'
+FROM (SELECT v.code, v.label, v.sort_order, v.rota_code, gen_random_uuid() AS zone_id
+      FROM (VALUES
+    ('CCC_D',  'Choreo Cloud Core · Day',                      2001, 'SME_CC_CORE'),
+    ('CCC_N',  'Choreo Cloud Core · Night',                    2002, 'SME_CC_CORE'),
+    ('CCAM_D', 'Choreo Cloud Agent Manager · Day',             2011, 'SME_CC_AGENT'),
+    ('CCAM_N', 'Choreo Cloud Agent Manager · Night',           2012, 'SME_CC_AGENT'),
+    ('CCIN_D', 'Choreo Cloud Integration · Day',               2021, 'SME_CC_INTEG'),
+    ('CCIN_N', 'Choreo Cloud Integration · Night',             2022, 'SME_CC_INTEG'),
+    ('CCAP_D', 'Choreo Cloud API Management · Day',            2031, 'SME_CC_APIM'),
+    ('CCAP_N', 'Choreo Cloud API Management · Night',          2032, 'SME_CC_APIM'),
+    ('CCID_D', 'Choreo Cloud Identity · Day',                  2041, 'SME_CC_IDP'),
+    ('CCID_N', 'Choreo Cloud Identity · Night',                2042, 'SME_CC_IDP')
+) AS v(code, label, sort_order, rota_code)) AS n
+JOIN team_schedule_rota r ON r.code = n.rota_code
 ON CONFLICT (code) DO NOTHING;
-
-UPDATE team_schedule_zone SET weekend_zone_id = id, updated_on = NOW()
- WHERE code IN ('CCC_D', 'CCC_N', 'CCAM_D', 'CCAM_N', 'CCIN_D', 'CCIN_N',
-                'CCAP_D', 'CCAP_N', 'CCID_D', 'CCID_N')
-   AND weekend_zone_id IS NULL;
 
 -- ── Their windows: one escalation window per zone, every day ──────────────
 -- As 0217's: tier left to the assignment, on the rotation, active at once.
@@ -113,18 +142,19 @@ SELECT v.code, v.label, 'SME'::team_schedule_shift_family_enum, z.id,
        v.short_code, v.colour_token, v.sort_order, TRUE,
        'migration', 'migration'
 FROM (VALUES
-    ('SME_CCC_DAY',    'Choreo Cloud Core day escalation',              'CCC_D',   360, 1080, 'Day',   'TZ1', 1201),
-    ('SME_CCC_NIGHT',  'Choreo Cloud Core night escalation',            'CCC_N',  1080, 1800, 'Night', 'TZ3', 1202),
-    ('SME_CCAM_DAY',   'Choreo Cloud Agent Manager day escalation',     'CCAM_D',  360, 1080, 'Day',   'TZ1', 1211),
-    ('SME_CCAM_NIGHT', 'Choreo Cloud Agent Manager night escalation',   'CCAM_N', 1080, 1800, 'Night', 'TZ3', 1212),
-    ('SME_CCIN_DAY',   'Choreo Cloud Integration day escalation',       'CCIN_D',  360, 1080, 'Day',   'TZ1', 1221),
-    ('SME_CCIN_NIGHT', 'Choreo Cloud Integration night escalation',     'CCIN_N', 1080, 1800, 'Night', 'TZ3', 1222),
-    ('SME_CCAP_DAY',   'Choreo Cloud API Management day escalation',    'CCAP_D',  360, 1080, 'Day',   'TZ1', 1231),
-    ('SME_CCAP_NIGHT', 'Choreo Cloud API Management night escalation',  'CCAP_N', 1080, 1800, 'Night', 'TZ3', 1232),
-    ('SME_CCID_DAY',   'Choreo Cloud Identity day escalation',          'CCID_D',  360, 1080, 'Day',   'TZ1', 1241),
-    ('SME_CCID_NIGHT', 'Choreo Cloud Identity night escalation',        'CCID_N', 1080, 1800, 'Night', 'TZ3', 1242)
-) AS v(code, label, zone_code, start_minute, end_minute, short_code, colour_token, sort_order)
+    ('SME_CCC_DAY',    'Choreo Cloud Core day escalation',              'CCC_D',   360, 1080, 'Day',   'TZ1', 1201, 'SME_CC_CORE'),
+    ('SME_CCC_NIGHT',  'Choreo Cloud Core night escalation',            'CCC_N',  1080, 1800, 'Night', 'TZ3', 1202, 'SME_CC_CORE'),
+    ('SME_CCAM_DAY',   'Choreo Cloud Agent Manager day escalation',     'CCAM_D',  360, 1080, 'Day',   'TZ1', 1211, 'SME_CC_AGENT'),
+    ('SME_CCAM_NIGHT', 'Choreo Cloud Agent Manager night escalation',   'CCAM_N', 1080, 1800, 'Night', 'TZ3', 1212, 'SME_CC_AGENT'),
+    ('SME_CCIN_DAY',   'Choreo Cloud Integration day escalation',       'CCIN_D',  360, 1080, 'Day',   'TZ1', 1221, 'SME_CC_INTEG'),
+    ('SME_CCIN_NIGHT', 'Choreo Cloud Integration night escalation',     'CCIN_N', 1080, 1800, 'Night', 'TZ3', 1222, 'SME_CC_INTEG'),
+    ('SME_CCAP_DAY',   'Choreo Cloud API Management day escalation',    'CCAP_D',  360, 1080, 'Day',   'TZ1', 1231, 'SME_CC_APIM'),
+    ('SME_CCAP_NIGHT', 'Choreo Cloud API Management night escalation',  'CCAP_N', 1080, 1800, 'Night', 'TZ3', 1232, 'SME_CC_APIM'),
+    ('SME_CCID_DAY',   'Choreo Cloud Identity day escalation',          'CCID_D',  360, 1080, 'Day',   'TZ1', 1241, 'SME_CC_IDP'),
+    ('SME_CCID_NIGHT', 'Choreo Cloud Identity night escalation',        'CCID_N', 1080, 1800, 'Night', 'TZ3', 1242, 'SME_CC_IDP')
+) AS v(code, label, zone_code, start_minute, end_minute, short_code, colour_token, sort_order, rota_code)
 JOIN team_schedule_zone z ON z.code = v.zone_code
+JOIN team_schedule_rota r ON r.id = z.rota_id AND r.code = v.rota_code
 ON CONFLICT (code) DO NOTHING;
 
 -- ── The services, supported by Artemis ────────────────────────────────────
