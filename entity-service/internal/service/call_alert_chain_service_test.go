@@ -58,7 +58,7 @@ func chainFixture() (*callAlertChainService, *stubChainRepo) {
 	paging := pagingFixture()
 	paging.callers["sreadmin@wso2.com"] = repository.PagingCaller{GlobalRoles: []string{"sre_rota_admin"}}
 	repo := &stubChainRepo{}
-	return NewCallAlertChainService(paging, repo, alwaysUnrestrictedAccess{}).(*callAlertChainService), repo
+	return NewCallAlertChainService(paging, repo, alwaysUnrestrictedAccess{}, []string{"cs_admin"}).(*callAlertChainService), repo
 }
 
 func serviceCaller() context.Context {
@@ -229,6 +229,23 @@ func TestCallAlertChain_ListWho(t *testing.T) {
 				t.Errorf("%s / %s: err = %v; want 403 before reading", target, email, err)
 			}
 		}
+	}
+}
+
+// A token holding an AUTH_ADMIN_ROLES role may read the tab, as it may stop
+// the calls; another casing of the role is not that role.
+func TestCallAlertChain_ListTokenOnlyAdmin(t *testing.T) {
+	tokenCaller := func(roles ...string) context.Context {
+		return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "tokenadmin@wso2.com", Roles: roles})
+	}
+	svc, repo := chainFixture()
+	repo.rows = []domain.CallAlertChain{{ChainID: "x"}}
+	if got, err := svc.List(tokenCaller("cs_admin"), "case", chainIncidentID); err != nil || len(got.Chains) != 1 {
+		t.Fatalf("token admin: %+v, %v; want the chains", got, err)
+	}
+	var f *apierror.ForbiddenError
+	if _, err := svc.List(tokenCaller("CS_ADMIN"), "case", chainIncidentID); !errors.As(err, &f) {
+		t.Fatalf("other casing: err = %v, want 403", err)
 	}
 }
 

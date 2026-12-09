@@ -45,12 +45,15 @@ type callAlertChainService struct {
 	paging repository.PagingChainRepository
 	chains repository.CallAlertChainRepository
 	access AccessService
+	// adminRoles is AUTH_ADMIN_ROLES, as on the stop service: who may stop
+	// calls may read them.
+	adminRoles []string
 }
 
 // NewCallAlertChainService constructs the service.
 func NewCallAlertChainService(paging repository.PagingChainRepository, chains repository.CallAlertChainRepository,
-	access AccessService) CallAlertChainService {
-	return &callAlertChainService{paging: paging, chains: chains, access: access}
+	access AccessService, adminRoles []string) CallAlertChainService {
+	return &callAlertChainService{paging: paging, chains: chains, access: access, adminRoles: adminRoles}
 }
 
 // Bounds on a snapshot. A chain has at most five levels; these leave room.
@@ -209,7 +212,7 @@ func (s *callAlertChainService) List(ctx context.Context, targetType, targetID s
 	if err := validateUUIDs("targetId", []string{id}); err != nil {
 		return domain.CallAlertChainList{}, err
 	}
-	_, a, err := stopCallsCaller(ctx, s.access, s.paging, "call alerts can only be seen by internal staff")
+	_, a, err := stopCallsCaller(ctx, s.access, s.paging, s.adminRoles, "call alerts can only be seen by internal staff")
 	if err != nil {
 		return domain.CallAlertChainList{}, err
 	}

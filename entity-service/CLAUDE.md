@@ -594,22 +594,26 @@ it during shutdown, after `srv.Shutdown`.
 `CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
 call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
 `GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
-reason}` → 202 with the saved stop). The CSM portal backend proxies both.
+reason}` → 202 with the saved stop). The CSM portal backend proxies both behind `PermView` (a rota
+admin may hold only the view role), so this check is the only one.
 
 - **Who**: `canStopCalls(targetType)` over the paging caller authority (`pagingAuthority`). The portal
-  admin and a head (CRE or CS) may stop anything. Otherwise the rota admin of the family whose calls
-  they are: a CRE rota admin a `case`'s, an SRE rota admin an `incident`'s; a `git_issue`'s or
-  `mail_alert`'s, or no `targetType` on the permission read ("may stop anything?"), any CRE/SRE/SME
-  rota admin. So an SRE rota admin is refused on a case and a CRE rota admin on an incident (403
-  naming who may). No team lead of any family: a stop silences the calls for everyone. The caller must
-  be internal with an email (403 otherwise). An unknown `targetType` on the permission read is a 400.
+  admin and a head (CRE or CS) may stop anything; so may a holder of an `AUTH_ADMIN_ROLES` token role
+  (`holdsAnyRole`, read as portal admin, as `rota_access_service` checks admins). Otherwise the rota
+  admin of the family whose calls they are: a CRE rota admin a `case`'s, an SRE rota admin an
+  `incident`'s; a `git_issue`'s or `mail_alert`'s, or no `targetType` on the permission read ("may stop
+  anything?"), any CRE/SRE/SME rota admin. So an SRE rota admin is refused on a case and a CRE rota
+  admin on an incident (403 naming who may). No team lead of any family: a stop silences the calls for
+  everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
+  permission read is a 400. The Call alerts tab (`GET /call-alert-chains`) uses the same check.
 - **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
   `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
   200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
   is a 400 before anything is saved.
 - **Order**: the row is saved in `call_alert_stop` (migration 0325: target, reason, requester email,
   `requested_on`, `published_on`), then `paging.stop_requested` is published on the main topic keyed by
-  the target, then `published_on` is set. A publish failure is a 503 and leaves the row without
+  the target, then `published_on` is set. `requestedAt` is RFC 3339 with its fraction of a second, so the
+  notification service can tell a chain started later in the stop's own second. A publish failure is a 503 and leaves the row without
   `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
 - **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
   `@`, becomes "someone"), never by email. The notification service no longer shows it: its card, case

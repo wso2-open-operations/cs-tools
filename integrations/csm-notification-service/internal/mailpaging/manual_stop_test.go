@@ -18,6 +18,7 @@ package mailpaging
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -134,5 +135,103 @@ func TestStopMark_OutlivesTheLongestLevelWait(t *testing.T) {
 	mr.FastForward(maxLevelWait + leaseTTL)
 	if _, ok, err := s.RuleStoppedAt(ctx, "sre"); err != nil || !ok {
 		t.Fatalf("stop mark gone after the longest wait (ok %v, err %v)", ok, err)
+	}
+}
+
+// The stop and the alert's receive time are compared to the millisecond: an
+// alert received later in the stop's own second starts a ladder the stop
+// leaves alone; one received earlier in that second is stopped. A stop time
+// in whole seconds (an older entity-service) still covers its whole second.
+func TestManualStop_SubSecondOrder(t *testing.T) {
+	sec := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		received time.Time
+		stop     time.Time
+		removed  int
+	}{
+		{"alert after the stop in its second", sec.Add(900 * time.Millisecond), sec.Add(100 * time.Millisecond), 0},
+		{"alert before the stop in its second", sec.Add(50 * time.Millisecond), sec.Add(100 * time.Millisecond), 1},
+		{"whole-second stop covers its second", sec.Add(500 * time.Millisecond), sec, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, st, _, now := newTestEngine(t, true)
+			*now = tc.received.Add(time.Second)
+			ctx := context.Background()
+			a := alert
+			a.ReceivedAt = tc.received.Format(time.RFC3339Nano)
+			if err := e.HandleAlert(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			removed, err := e.StopRule(ctx, "sre", tc.stop)
+			if err != nil || removed != tc.removed {
+				t.Fatalf("StopRule = %d, %v; want %d removed", removed, err, tc.removed)
+			}
+			// The level-in-flight check reads the same rule.
+			pending, _ := st.Pending(ctx)
+			for _, m := range pending {
+				var s step
+				if err := json.Unmarshal([]byte(m), &s); err != nil {
+					t.Fatal(err)
+				}
+				if e.stoppedByHand(ctx, s) {
+					t.Fatal("a level the stop left pending is dropped when it comes due")
+				}
+			}
+		})
+	}
+}
+
+// A step stored before the millisecond start existed is compared by its
+// whole-second start.
+func TestManualStop_OldStepComparedBySeconds(t *testing.T) {
+	e, st, _, _ := newTestEngine(t, true)
+	ctx := context.Background()
+	sec := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	old, _ := json.Marshal(step{AlertID: "old", Rule: "sre", Subject: "x", Started: sec.Unix()})
+	if err := st.Schedule(ctx, string(old), sec); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := e.StopRule(ctx, "sre", sec.Add(100*time.Millisecond)); err != nil || removed != 1 {
+		t.Fatalf("StopRule = %d, %v; want the old step removed", removed, err)
+	}
+}
+
+// The Redis stop mark keeps milliseconds, and a mark stored in seconds by an
+// older build still reads.
+func TestRedisStore_StopMarkMilliseconds(t *testing.T) {
+	mr := miniredis.RunT(t)
+	s := NewRedisStore(redis.NewClient(&redis.Options{Addr: mr.Addr()}))
+	ctx := context.Background()
+	at := time.Date(2026, 12, 8, 7, 0, 0, 250*int(time.Millisecond), time.UTC)
+	if err := s.MarkRuleStopped(ctx, "sre", at); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := s.RuleStoppedAt(ctx, "sre"); !ok || err != nil || !got.Equal(at) {
+		t.Fatalf("stop mark = %v %v %v; want %v", got, ok, err, at)
+	}
+	mr.Set(stoppedKeyPrefix+"db", "1765177200")
+	if got, ok, err := s.RuleStoppedAt(ctx, "db"); !ok || err != nil || !got.Equal(time.Unix(1765177200, 0)) {
+		t.Fatalf("old seconds mark = %v %v %v", got, ok, err)
+	}
+}
+
+// Without a receive time, the ladder's start is fixed once per alert in
+// Redis: a retry, from this replica or another, gets the same start, so it
+// schedules the identical step.
+func TestRedisStore_FirstStartIsFixedOnce(t *testing.T) {
+	mr := miniredis.RunT(t)
+	s := NewRedisStore(redis.NewClient(&redis.Options{Addr: mr.Addr()}))
+	ctx := context.Background()
+	first := time.Date(2026, 12, 8, 7, 0, 0, 123*int(time.Millisecond), time.UTC)
+	got, err := s.FirstStart(ctx, "m1/sre", first)
+	if err != nil || !got.Equal(first) {
+		t.Fatalf("FirstStart = %v, %v; want %v", got, err, first)
+	}
+	if got, err := s.FirstStart(ctx, "m1/sre", first.Add(7*time.Second)); err != nil || !got.Equal(first) {
+		t.Fatalf("second FirstStart = %v, %v; want the first %v", got, err, first)
+	}
+	if ttl := mr.TTL(firstStartPrefix + "m1/sre"); ttl <= 0 {
+		t.Fatalf("first-start key has no expiry (%v)", ttl)
 	}
 }

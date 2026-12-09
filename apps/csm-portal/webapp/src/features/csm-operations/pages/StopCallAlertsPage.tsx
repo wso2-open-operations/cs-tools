@@ -21,6 +21,7 @@ import {
   CALL_ALERT_REASON_MAX,
   DEFAULT_CALL_ALERT_STOP_REASON,
   callAlertReasonError,
+  callAlertReasonLength,
   stopCallAlertsErrorMessage,
   useCallAlertStopPermission,
   useStopCallAlerts,
@@ -117,7 +118,10 @@ export default function StopCallAlertsPage(): JSX.Element {
           fullWidth
           value={type}
           disabled={stop.isPending}
-          onChange={(e) => setType(parseType(e.target.value))}
+          onChange={(e) => {
+            setType(parseType(e.target.value));
+            if (stop.isError) stop.reset();
+          }}
         >
           {TYPE_OPTIONS.map((o) => (
             <MenuItem key={o.value} value={o.value}>
@@ -132,7 +136,10 @@ export default function StopCallAlertsPage(): JSX.Element {
           fullWidth
           value={targetId}
           disabled={stop.isPending}
-          onChange={(e) => setTargetId(e.target.value)}
+          onChange={(e) => {
+            setTargetId(e.target.value);
+            if (stop.isError) stop.reset();
+          }}
           helperText={option.hint}
         />
         {open && (
@@ -149,10 +156,13 @@ export default function StopCallAlertsPage(): JSX.Element {
           size="small"
           value={reason}
           disabled={stop.isPending}
-          onChange={(e) => setReason(e.target.value)}
-          onBlur={() => setTouched((t) => t || reason.trim().length > 0)}
+          onChange={(e) => {
+            setReason(e.target.value);
+            if (stop.isError) stop.reset();
+          }}
+          onBlur={() => setTouched((t) => t || callAlertReasonLength(reason) > 0)}
           error={touched && problem !== null}
-          helperText={`${touched && problem ? `${problem} ` : ""}${reason.trim().length}/${CALL_ALERT_REASON_MAX}`}
+          helperText={`${touched && problem ? `${problem} ` : ""}${callAlertReasonLength(reason)}/${CALL_ALERT_REASON_MAX}`}
         />
         <Button
           type="submit"

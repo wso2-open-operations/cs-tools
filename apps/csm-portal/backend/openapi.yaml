@@ -17699,7 +17699,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
-          description: Forbidden.
+          description: The caller has no portal access.
           content:
             application/json:
               schema:
@@ -17718,8 +17718,9 @@ paths:
         Records the stop with its reason and sends it to the notification service, which ends the
         chain that is running now: a case's CRE and SRE calls, an incident's calls and its SME pages,
         an SME Git issue's calls, or an alert email rule's ladders. Only the running chain stops; a
-        later event starts a new one as usual. 403 for a caller who may not stop calls, 503 when the
-        stop could not be sent.
+        later event starts a new one as usual. Any signed-in portal user reaches entity-service,
+        which decides who may stop (a rota admin may hold only the view role); 403 for a caller who
+        may not stop calls, 503 when the stop could not be sent.
       requestBody:
         required: true
         content:

@@ -90,9 +90,27 @@ export function stopCallAlertsErrorMessage(err: unknown): string {
   return "Could not stop the call alerts. Please try again.";
 }
 
+/**
+ * The reason as the service stores it: runs of control characters become one
+ * space, then trimmed (Go: strings.FieldsFunc(reason, unicode.IsControl) joined
+ * by " ", TrimSpace).
+ */
+export function normaliseCallAlertReason(reason: string): string {
+  return reason
+    .split(/\p{Cc}+/u)
+    .filter((part) => part !== "")
+    .join(" ")
+    .trim();
+}
+
+/** The length the service counts: Unicode code points of the normalised reason. */
+export function callAlertReasonLength(reason: string): number {
+  return [...normaliseCallAlertReason(reason)].length;
+}
+
 /** Null when the reason is acceptable, else what is wrong with it. */
 export function callAlertReasonError(reason: string): string | null {
-  const n = reason.trim().length;
+  const n = callAlertReasonLength(reason);
   if (n < CALL_ALERT_REASON_MIN) return `Reason must be at least ${CALL_ALERT_REASON_MIN} characters.`;
   if (n > CALL_ALERT_REASON_MAX) return `Reason must be at most ${CALL_ALERT_REASON_MAX} characters.`;
   return null;

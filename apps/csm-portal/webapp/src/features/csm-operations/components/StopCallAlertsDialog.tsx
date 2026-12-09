@@ -21,6 +21,7 @@ import {
   CALL_ALERT_REASON_MAX,
   DEFAULT_CALL_ALERT_STOP_REASON,
   callAlertReasonError,
+  callAlertReasonLength,
   stopCallAlertsErrorMessage,
   useStopCallAlerts,
   type CallAlertTargetType,
@@ -90,10 +91,13 @@ export default function StopCallAlertsDialog({
             autoFocus
             value={reason}
             disabled={busy}
-            onChange={(e) => setReason(e.target.value)}
-            onBlur={() => setTouched((t) => t || reason.trim().length > 0)}
+            onChange={(e) => {
+              setReason(e.target.value);
+              if (stop.isError) stop.reset();
+            }}
+            onBlur={() => setTouched((t) => t || callAlertReasonLength(reason) > 0)}
             error={touched && problem !== null}
-            helperText={`${touched && problem ? `${problem} ` : ""}${reason.trim().length}/${CALL_ALERT_REASON_MAX}`}
+            helperText={`${touched && problem ? `${problem} ` : ""}${callAlertReasonLength(reason)}/${CALL_ALERT_REASON_MAX}`}
           />
         </Box>
       </DialogContent>

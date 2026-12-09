@@ -52,14 +52,18 @@ type callAlertStopService struct {
 	stops     repository.CallAlertStopRepository
 	access    AccessService
 	publisher EventPublisherService
-	now       func() time.Time
+	// adminRoles is AUTH_ADMIN_ROLES: a token holding one is a portal admin
+	// even without the stored admin role, as on the rota access tab.
+	adminRoles []string
+	now        func() time.Time
 }
 
 // NewCallAlertStopService constructs the service; a nil publisher makes
 // every stop a 503 (nothing could reach the calls).
 func NewCallAlertStopService(paging repository.PagingChainRepository, stops repository.CallAlertStopRepository,
-	access AccessService, publisher EventPublisherService) CallAlertStopService {
-	return &callAlertStopService{paging: paging, stops: stops, access: access, publisher: publisher, now: time.Now}
+	access AccessService, publisher EventPublisherService, adminRoles []string) CallAlertStopService {
+	return &callAlertStopService{paging: paging, stops: stops, access: access, publisher: publisher,
+		adminRoles: adminRoles, now: time.Now}
 }
 
 // callAlertStopReasonMax bounds the reason; it is shown on a Chat card.
@@ -105,19 +109,24 @@ func stopRefusal(targetType, verb string) error {
 
 // caller is the signed-in person and what they may stop.
 func (s *callAlertStopService) caller(ctx context.Context) (string, pagingAuthority, error) {
-	return stopCallsCaller(ctx, s.access, s.paging, "call alerts can only be stopped by internal staff")
+	return stopCallsCaller(ctx, s.access, s.paging, s.adminRoles, "call alerts can only be stopped by internal staff")
 }
 
 // stopCallsCaller is the signed-in person and their paging authority, whose
-// canStopCalls also decides who sees the Call alerts tab. internalMsg is the
-// refusal for a caller who is not internal staff.
-func stopCallsCaller(ctx context.Context, access AccessService, paging repository.PagingChainRepository, internalMsg string) (string, pagingAuthority, error) {
+// canStopCalls also decides who sees the Call alerts tab. A token holding an
+// AUTH_ADMIN_ROLES role (adminRoles) is a portal admin, as on the rota access
+// tab. internalMsg is the refusal for a caller who is not internal staff.
+func stopCallsCaller(ctx context.Context, access AccessService, paging repository.PagingChainRepository, adminRoles []string, internalMsg string) (string, pagingAuthority, error) {
 	if err := RequireInternalCaller(ctx, access, internalMsg); err != nil {
 		return "", pagingAuthority{}, err
 	}
-	email := auth.IdentityFromContext(ctx).UserEmail
+	id := auth.IdentityFromContext(ctx)
+	email := id.UserEmail
 	if email == "" {
 		return "", pagingAuthority{}, &apierror.ForbiddenError{Msg: "call alerts need a user token, not a service credential"}
+	}
+	if holdsAnyRole(id.Roles, adminRoles) {
+		return email, pagingAuthority{portalAdmin: true, leadOf: map[string]bool{}, headOf: map[string]bool{}}, nil
 	}
 	c, err := paging.CallerAuthority(ctx, email)
 	if err != nil {
@@ -173,7 +182,9 @@ func (s *callAlertStopService) Stop(ctx context.Context, req domain.CallAlertSto
 	}
 	payload, err := json.Marshal(events.PagingStopRequestedPayload{
 		TargetType: req.TargetType, TargetID: target, Reason: reason,
-		RequestedBy: name, RequestedAt: at.Format(time.RFC3339),
+		// Nanoseconds: the notification service compares it with when a
+		// chain or page started, so a whole second would blur the cutoff.
+		RequestedBy: name, RequestedAt: at.Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return domain.CallAlertStop{}, fmt.Errorf("marshal stop request: %w", err)

@@ -89,6 +89,8 @@ type fakeStore struct {
 	started map[string]bool
 	wake    map[string]time.Time
 	stopped map[string]time.Time
+	// firstStart is FirstStart's fixed start per alert.
+	firstStart map[string]time.Time
 	// markFails fails that many MarkStarted calls.
 	markFails int
 }
@@ -118,6 +120,19 @@ func (s *fakeStore) RuleStoppedAt(_ context.Context, rule string) (time.Time, bo
 	defer s.mu.Unlock()
 	at, ok := s.stopped[strings.ToLower(rule)]
 	return at, ok, nil
+}
+
+func (s *fakeStore) FirstStart(_ context.Context, id string, at time.Time) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.firstStart == nil {
+		s.firstStart = map[string]time.Time{}
+	}
+	if got, ok := s.firstStart[id]; ok {
+		return got, nil
+	}
+	s.firstStart[id] = at.Truncate(time.Millisecond)
+	return s.firstStart[id], nil
 }
 
 func (s *fakeStore) Started(_ context.Context, id string) (bool, error) {

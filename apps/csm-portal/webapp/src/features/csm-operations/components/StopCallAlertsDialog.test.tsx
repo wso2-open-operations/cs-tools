@@ -33,7 +33,7 @@ import StopCallAlertsDialog from "./StopCallAlertsDialog";
 import { useCallAlertStopPermission, type CallAlertTargetType } from "@features/csm-operations/api/useCallAlertStops";
 
 function wrap(ui: React.ReactElement) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 const ID = "11111111-1111-1111-1111-111111111111";
@@ -93,6 +93,41 @@ describe("StopCallAlertsDialog", () => {
     expect(await screen.findByText("Only rota admins can stop calls")).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(showSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe("StopCallAlertsDialog reason length", () => {
+  it("counts Unicode code points: 499 letters and one emoji is accepted and counts 500", () => {
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: `${"a".repeat(499)}\u{1F642}` } });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
+    expect(screen.getByText("500/500")).toBeInTheDocument();
+  });
+
+  it("rejects a reason of 2 code points (an emoji and a letter)", () => {
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: "\u{1F642}a" } });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
+    expect(screen.getByText("2/500")).toBeInTheDocument();
+  });
+
+  it("counts a run of control characters as one space", () => {
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: "a\u0000\u0001\u0002b" } });
+    expect(screen.getByText("3/500")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
+  });
+});
+
+describe("StopCallAlertsDialog submission error", () => {
+  it("clears the old error when the reason is edited, and keeps it until then", async () => {
+    api.post.mockRejectedValue(new BackendApiError(403, "Only rota admins can stop calls", undefined));
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: "because" } });
+    fireEvent.click(screen.getByRole("button", { name: "Stop calls" }));
+    expect(await screen.findByText("Only rota admins can stop calls")).toBeInTheDocument();
+    fireEvent.change(reason(), { target: { value: "because 2" } });
+    await waitFor(() => expect(screen.queryByText("Only rota admins can stop calls")).not.toBeInTheDocument());
   });
 });
 

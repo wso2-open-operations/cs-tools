@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
 )
 
 // Scenario: an admin stops an issue's calls by hand (paging.stop_requested).
@@ -133,5 +135,72 @@ func TestScenario_StopDuringTheCheckRingsNobody(t *testing.T) {
 	}
 	if got := lastNote(t, ent); !strings.Contains(got, "stopped during the check") {
 		t.Errorf("summary = %q", got)
+	}
+}
+
+// stopOnCall stops the issue's calls while its nth call is being placed.
+type stopOnCall struct {
+	p     *Pager
+	id    string
+	n     int
+	calls int
+}
+
+func (c *stopOnCall) MakeCall(ctx context.Context, _ string, _ string) (notifications.Call, error) {
+	c.calls++
+	if c.calls == c.n {
+		_ = c.p.Stop(ctx, c.id, "stopped during the last round")
+	}
+	return notifications.Call{SID: "CA1"}, nil
+}
+
+// A stop made while the last round is ringing is not lost when that round
+// ends the schedule: the summary carries the stop's reason, not the ordinary
+// "all rounds completed".
+func TestScenario_StopDuringTheLastRoundKeepsItsReason(t *testing.T) {
+	ctx := context.Background()
+	caller := &stopOnCall{n: 3}
+	p, _, clk := setupWith(t, &fakeEntity{saved: savedJSON}, caller)
+	ent := p.entity.(*fakeEntity)
+	ev := p0("Product B")
+	caller.p, caller.id = p, ladderID(ev.Repository, ev.IssueNumber)
+	if err := p.HandleOpened(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 40*time.Minute)
+	if caller.calls != 3 {
+		t.Fatalf("calls = %d, want 3 (one per round)", caller.calls)
+	}
+	got := lastNote(t, ent)
+	if !strings.Contains(got, "stopped manually: stopped during the last round") {
+		t.Fatalf("summary = %q, want the stop's reason", got)
+	}
+}
+
+// A stop mark that cannot be read holds the step back instead of ringing:
+// the claim lapses and the step is tried again, so an accepted stop is never
+// skipped by one failed read.
+func TestScenario_UnreadableStopMarkRingsNobody(t *testing.T) {
+	ctx := context.Background()
+	p, _, call, clk := setup(t, &countingChecker{})
+	ev := p0("Product B")
+	if err := p.HandleOpened(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	// A key of the wrong type makes every GET of the mark fail.
+	mark := stopPrefix + ladderID(ev.Repository, ev.IssueNumber)
+	if err := p.rdb.HSet(ctx, mark, "x", "y").Err(); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 11*time.Minute)
+	if call.calls != 0 {
+		t.Fatalf("calls = %d with an unreadable stop mark, want none", call.calls)
+	}
+	if err := p.rdb.Del(ctx, mark).Err(); err != nil {
+		t.Fatal(err)
+	}
+	advance(t, p, clk, 20*time.Minute)
+	if call.calls == 0 {
+		t.Fatal("the round never rang once the mark could be read")
 	}
 }

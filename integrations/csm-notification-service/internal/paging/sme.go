@@ -468,10 +468,30 @@ func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredA
 	if e.cfg.Kind != LadderSRE || !e.cfg.SME.Enabled {
 		return nil
 	}
+	// Stop the ladders while their pages are still open: closing a page
+	// forgets its team, so a ladder whose stop failed after that would be
+	// found by no retry and ring on. A stop already done is a no-op.
+	open, err := e.store.SMEPagesThrough(ctx, incidentID, answeredAt)
+	if err != nil {
+		return fmt.Errorf("escalation: list SME pages for %s: %w", incidentID, err)
+	}
+	if err := e.stopSMELadders(ctx, incidentID, open, reason); err != nil {
+		return err
+	}
 	teams, err := e.store.CloseSMEPages(ctx, incidentID, answeredAt)
 	if err != nil {
 		return fmt.Errorf("escalation: close SME pages for %s: %w", incidentID, err)
 	}
+	// A page opened between the two reads is stopped here.
+	err = e.stopSMELadders(ctx, incidentID, teams, reason)
+	if len(teams) > 0 {
+		slog.InfoContext(ctx, "escalation: SME pages closed", "incidentId", incidentID, "closed", len(teams), "reason", loggedReason(reason))
+	}
+	return err
+}
+
+// stopSMELadders stops the incident's SME ladder of each team, if any.
+func (e *Engine) stopSMELadders(ctx context.Context, incidentID string, teams []string, reason cancelReason) error {
 	var errs []error
 	for _, team := range teams {
 		key := smeLadderKey(incidentID, team)
@@ -483,9 +503,6 @@ func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredA
 		if found {
 			errs = append(errs, e.stopLadder(ctx, key, st, reason))
 		}
-	}
-	if len(teams) > 0 {
-		slog.InfoContext(ctx, "escalation: SME pages closed", "incidentId", incidentID, "closed", len(teams), "reason", loggedReason(reason))
 	}
 	return errors.Join(errs...)
 }

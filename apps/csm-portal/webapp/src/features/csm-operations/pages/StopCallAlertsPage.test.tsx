@@ -31,7 +31,7 @@ import { BackendApiError } from "@api/backend/client";
 import StopCallAlertsPage from "./StopCallAlertsPage";
 
 function renderAt(url: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[url]}>
@@ -94,21 +94,58 @@ describe("StopCallAlertsPage", () => {
     expect(screen.queryByText(/only CRE, SRE and SME rota admins/i)).not.toBeInTheDocument();
   });
 
-  it("shows a retryable error, not the denial, when the permission check fails", async () => {
+  it("keeps Stop calls unavailable and shows a retryable error when the permission check fails, until Try again succeeds", async () => {
     api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
     api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
     api.get.mockResolvedValue({ canStop: true });
-    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/operations/call-alerts/stop?id=x&type=case"]}>
-          <StopCallAlertsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderAt("/operations/call-alerts/stop?id=x&type=case");
     expect(await screen.findByText("We couldn't check whether you may stop call alerts.")).toBeInTheDocument();
     expect(screen.queryByText(/only CRE, SRE and SME rota admins/i)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "done now" } });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByLabelText(/reason/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled());
+    expect(screen.queryByText("We couldn't check whether you may stop call alerts.")).not.toBeInTheDocument();
+  });
+
+  it("treats a 403 on the permission check as a denial, not an error", async () => {
+    api.get.mockRejectedValue(new BackendApiError(403, "no", undefined));
+    renderAt("/operations/call-alerts/stop?id=x&type=case");
+    expect(await screen.findByText(/only CRE, SRE and SME rota admins/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("counts the reason in Unicode code points", async () => {
+    api.get.mockResolvedValue({ canStop: true });
+    renderAt("/operations/call-alerts/stop?id=x&type=case");
+    const field = await screen.findByLabelText(/reason/i);
+    fireEvent.change(field, { target: { value: `${"a".repeat(499)}\u{1F642}` } });
+    expect(screen.getByText("500/500")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
+    fireEvent.change(field, { target: { value: "\u{1F642}a" } });
+    expect(screen.getByText("2/500")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
+  });
+
+  it("clears the old submission error when any editable field changes", async () => {
+    api.get.mockResolvedValue({ canStop: true });
+    api.post.mockRejectedValue(new BackendApiError(403, "Only rota admins can stop calls", undefined));
+    renderAt("/operations/call-alerts/stop?id=x&type=case");
+    const submitFailing = async (): Promise<void> => {
+      fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "because" } });
+      fireEvent.click(screen.getByRole("button", { name: "Stop calls" }));
+      expect(await screen.findByText("Only rota admins can stop calls")).toBeInTheDocument();
+    };
+    await screen.findByLabelText(/reason/i);
+    await submitFailing();
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "because 2" } });
+    await waitFor(() => expect(screen.queryByText("Only rota admins can stop calls")).not.toBeInTheDocument());
+    await submitFailing();
+    fireEvent.change(screen.getByLabelText(/target/i), { target: { value: "y" } });
+    await waitFor(() => expect(screen.queryByText("Only rota admins can stop calls")).not.toBeInTheDocument());
+    await submitFailing();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /type/i }));
+    fireEvent.click(await screen.findByRole("option", { name: "Incident" }));
+    await waitFor(() => expect(screen.queryByText("Only rota admins can stop calls")).not.toBeInTheDocument());
   });
 });

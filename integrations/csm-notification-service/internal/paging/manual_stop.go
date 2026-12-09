@@ -93,8 +93,7 @@ func (e *Engine) handleStopRequest(ctx context.Context, p events.PagingStopReque
 	case st.Plan.Trigger.isCase() != wantCase:
 		slog.WarnContext(ctx, "escalation: manual stop names the other kind of record; chain left running",
 			"incidentId", id, "ladder", e.cfg.Kind, "target", p.TargetType)
-	// requestedAt is whole seconds: a chain started in that second still stops.
-	case atErr == nil && st.Plan.Trigger.At.Truncate(time.Second).After(requestedAt):
+	case atErr == nil && startedAfterStop(st.Plan.Trigger.At, requestedAt):
 		// A late delivery (a retry, the dead-letter topic): the chain it was
 		// asked for has ended, and this one started after the stop.
 		slog.InfoContext(ctx, "escalation: manual stop is older than the running chain; chain left running",
@@ -112,4 +111,15 @@ func (e *Engine) handleStopRequest(ctx context.Context, p events.PagingStopReque
 		errs = append(errs, e.closeSMEPages(ctx, id, at, reason))
 	}
 	return errors.Join(errs...)
+}
+
+// startedAfterStop reports whether a chain started at started is newer than a
+// stop asked for at requestedAt. A stop time in whole seconds (an older
+// entity-service) covers a chain started within that second; one with a
+// fraction of a second is compared exactly.
+func startedAfterStop(started, requestedAt time.Time) bool {
+	if requestedAt.Nanosecond() == 0 {
+		started = started.Truncate(time.Second)
+	}
+	return started.After(requestedAt)
 }

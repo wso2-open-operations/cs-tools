@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -543,6 +544,32 @@ func (s *Store) CloseSMEPage(ctx context.Context, incidentID, team string) error
 		return err
 	}
 	return s.rdb.SRem(ctx, smeOpenPrefix+incidentID, team).Err()
+}
+
+// SMEPagesThrough lists the SME teams whose pages on the incident are open
+// and were raised at or before at. It changes nothing, so a stop can cancel
+// their ladders before CloseSMEPages forgets them.
+func (s *Store) SMEPagesThrough(ctx context.Context, incidentID string, at time.Time) ([]string, error) {
+	teams, err := s.rdb.SMembers(ctx, smeOpenPrefix+incidentID).Result()
+	if err != nil {
+		return nil, err
+	}
+	var open []string
+	for _, team := range teams {
+		raw, err := s.rdb.Get(ctx, smePageKey(incidentID, team)).Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if raised, perr := time.Parse(time.RFC3339Nano, raw); perr == nil && raised.After(at) {
+			continue
+		}
+		open = append(open, team)
+	}
+	sort.Strings(open)
+	return open, nil
 }
 
 // CloseSMEPages records an assignment made at answeredAt: the SME pages on
