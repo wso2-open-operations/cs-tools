@@ -133,6 +133,14 @@ describe("IncidentsFilterBar", () => {
     });
   });
 
+  it("toggles the smart-incidents-only filter on, and shows it checked when active", () => {
+    const { onChange } = renderFilterBar();
+    const checkbox = screen.getByRole("checkbox", { name: /smart incidents only/i });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(onChange).toHaveBeenCalledWith({ ...DEFAULT_INCIDENT_FILTERS, smartOnly: true });
+  });
+
   it("reflects an already-active SLA-violated filter as checked", () => {
     renderFilterBar({ filters: { ...DEFAULT_INCIDENT_FILTERS, slaViolated: true } });
     expect(screen.getByRole("checkbox", { name: /sla violated/i })).toBeChecked();

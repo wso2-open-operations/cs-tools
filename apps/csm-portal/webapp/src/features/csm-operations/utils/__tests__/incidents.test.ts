@@ -145,6 +145,7 @@ describe("buildIncidentSearchFilters", () => {
       updatedStartDate: "",
       updatedEndDate: "",
       anyOf: [],
+      smartOnly: false,
     };
     expect(buildIncidentSearchFilters(filters, "timeout")).toEqual({
       searchQuery: "timeout",
@@ -156,6 +157,17 @@ describe("buildIncidentSearchFilters", () => {
         { field: "productName", op: "in", values: ["Choreo"] },
       ],
     });
+  });
+
+  it("sends smartOnly as a flat key only when it is on", () => {
+    expect(buildIncidentSearchFilters({ ...DEFAULT_INCIDENT_FILTERS, smartOnly: true }, "")).toEqual({
+      smartOnly: true,
+    });
+    expect(buildIncidentSearchFilters(DEFAULT_INCIDENT_FILTERS, "")).not.toHaveProperty("smartOnly");
+  });
+
+  it("counts smartOnly as one active filter", () => {
+    expect(countActiveIncidentFilters({ ...DEFAULT_INCIDENT_FILTERS, smartOnly: true })).toBe(1);
   });
 
   it("sends selected SRE teams as an assignmentGroupId/in generic filter entry", () => {

@@ -3129,6 +3129,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /sre-alerts/facets", internalOnly(accessSvc, sreAlertHandler.GetSreAlertFacets))
 		mux.HandleFunc("GET /sre-alerts/{id}", internalOnly(accessSvc, sreAlertHandler.GetSreAlert))
 		mux.HandleFunc("GET /incidents/{id}/deployment-alerts", internalOnly(accessSvc, sreAlertHandler.GetIncidentDeploymentAlerts))
+		// Smart incidents (migration 0323): read only, under the caller's identity, so their RLS applies too.
+		smartIncidentHandler := handler.NewSmartIncidentHandler(service.NewSmartIncidentReadService(
+			repository.NewSmartIncidentReader(repository.NewScoped(db))))
+		mux.HandleFunc("GET /incidents/{id}/smart-incident", internalOnly(accessSvc, smartIncidentHandler.GetIncidentSmartIncident))
 	}
 
 	// Postgres-backed, and deliberately separate from outageHandler above:

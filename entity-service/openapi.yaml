@@ -17394,6 +17394,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /incidents/{id}/smart-incident:
+    get:
+      summary: The incident's smart incident side.
+      description: >
+        For a smart incident (one raised for a group of alerts with one root cause), smartIncident holds the analysis:
+        title, summary, reasoning, whether it is AI generated, the root causes ranked with a confidence (0-100) and
+        evidence alerts, and every grouped alert with the incident it raised and that incident's state. For another
+        incident, partOf lists the smart incidents its alerts were grouped into (resolving one resolves it). Both empty
+        otherwise. Read only. Internal callers only.
+      operationId: getIncidentSmartIncident
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's UUID.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The smart incident side.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentSmartIncident'
+        "400":
+          description: The id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Incident not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /alert-mute-rules/search:
     post:
       summary: Search alert mute rules.
@@ -41455,6 +41510,77 @@ components:
               type: string
               nullable: true
               description: The source's request body as text, kept on every alert of a message; null when no body was stored.
+    IncidentSmartIncident:
+      type: object
+      required: [incidentId, smartIncident, partOf]
+      properties:
+        incidentId:
+          type: string
+          format: uuid
+        smartIncident:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/SmartIncidentDetail'
+        partOf:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/SmartIncidentRef'
+    SmartIncidentDetail:
+      type: object
+      properties:
+        title: {type: string}
+        summary: {type: string}
+        reasoning: {type: string}
+        aiGenerated:
+          type: boolean
+          description: False when the analysis was unavailable and the window fell back to one group.
+        leftover:
+          type: boolean
+          description: The alerts the analysis could not place under a root cause.
+        mode: {type: string, enum: [shadow, on]}
+        analysisStatus: {type: string, enum: [OK, FALLBACK, SKIPPED]}
+        service: {type: string}
+        environment: {type: string}
+        windowStart: {type: string, format: date-time}
+        windowEnd: {type: string, format: date-time}
+        rootCauses:
+          type: array
+          items:
+            type: object
+            properties:
+              rank: {type: integer, minimum: 1}
+              description: {type: string}
+              confidenceScore: {type: integer, minimum: 0, maximum: 100}
+              evidence:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    alertId: {type: string, format: uuid}
+                    alertNumber: {type: string}
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              alertId: {type: string, format: uuid}
+              alertNumber: {type: string}
+              source: {type: string}
+              metricName: {type: string}
+              severity: {type: string}
+              receivedOn: {type: string, format: date-time, nullable: true}
+              incidentId: {type: string, format: uuid}
+              incidentNumber: {type: string}
+              incidentState: {type: string}
+    SmartIncidentRef:
+      type: object
+      properties:
+        incidentId: {type: string, format: uuid}
+        number: {type: string}
+        subject: {type: string}
+        state: {type: string}
     IncidentDeploymentAlerts:
       type: object
       required: [status, service, environment, windowStart, windowEnd, alerts, total]
@@ -42939,6 +43065,12 @@ components:
                 parentIncident), not the generic parent record parentIds
                 matches. PostgreSQL data sources only; the ServiceNow data
                 source answers 400.
+            smartOnly:
+              type: boolean
+              description: >-
+                Only smart incidents (raised for a group of alerts with one root
+                cause; correlation id [smart:...]). PostgreSQL data sources only;
+                the ServiceNow data source refuses it with a 400.
             number:
               type: string
               description: >-
@@ -43022,6 +43154,12 @@ components:
                 parentIncident), not the generic parent record parentIds
                 matches. PostgreSQL data sources only; the ServiceNow data
                 source answers 400.
+            smartOnly:
+              type: boolean
+              description: >-
+                Only smart incidents (raised for a group of alerts with one root
+                cause; correlation id [smart:...]). PostgreSQL data sources only;
+                the ServiceNow data source refuses it with a 400.
             number:
               type: string
               description: >-
@@ -43096,6 +43234,11 @@ components:
           type: string
         updatedBy:
           type: string
+        smart:
+          type: boolean
+          description: >-
+            A smart incident: raised by the smart incident flow for a group of
+            alerts with one root cause. Always false on the ServiceNow data source.
 
     SearchIncidentsResponse:
       type: object

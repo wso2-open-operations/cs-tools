@@ -2619,6 +2619,8 @@ func (d *Dispatcher) handleIncidentCreated(ctx context.Context, record eventbus.
 	}
 	if d.claim(callKey) {
 		switch {
+		case p.SuppressPaging:
+			slog.InfoContext(ctx, "dispatch: incident.created asks for no page (smart incident); not calling", "incident", p.Number)
 		case !d.callSendingEnabled:
 			slog.InfoContext(ctx, "dispatch: call sending disabled (CALL_SENDING_ENABLED=false); not calling", "to", maskPhone(callTo))
 		case callTo == "":

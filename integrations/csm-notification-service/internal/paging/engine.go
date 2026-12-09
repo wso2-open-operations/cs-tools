@@ -788,6 +788,11 @@ func (e *Engine) Handle(ctx context.Context, record eventbus.Record) error {
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return fmt.Errorf("escalation: decode incident.created payload: %w", err)
 		}
+		if p.SuppressPaging {
+			// A smart incident: the incidents of its alerts already paged.
+			slog.InfoContext(ctx, "escalation: incident.created asks for no page; no ladder", "incidentId", env.EntityID)
+			return nil
+		}
 		return e.start(ctx, triggerFromCreated(env.EntityID, p), false)
 	case events.TypeIncidentPriorityElevated:
 		var p events.IncidentPriorityElevatedPayload

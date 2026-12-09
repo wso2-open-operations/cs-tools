@@ -19,6 +19,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -47,6 +48,19 @@ const (
 	maxAlertConsumerConcurrency   = 64
 	maxAlertRelatedIncidentWindow = 7 * 24 * time.Hour
 	maxAlertSmartGroupWindow      = time.Hour
+	minAlertSmartIncidentPoll     = time.Second
+	maxAlertSmartIncidentPoll     = 5 * time.Minute
+)
+
+// SmartIncidentMode is ALERT_SMART_INCIDENT_MODE: off (default), shadow (windows are analysed and recorded, no
+// incident is raised) or on (one incident per group).
+type SmartIncidentMode string
+
+// Smart incident modes.
+const (
+	SmartIncidentModeOff    SmartIncidentMode = "off"
+	SmartIncidentModeShadow SmartIncidentMode = "shadow"
+	SmartIncidentModeOn     SmartIncidentMode = "on"
 )
 
 // AlertConnectionsPerWorker is how many pool connections one alert consumer worker can hold at once: deciding an alert
@@ -99,26 +113,55 @@ type AlertingConfig struct {
 	// looks for other alerts of the same service and environment (ALERT_SMART_GROUP_WINDOW, default 2m, at most 1h;
 	// 0 lists only alerts received at the same instant). The panel reads stored alerts, so it applies in every version.
 	AlertSmartGroupWindow time.Duration
+
+	// AlertSmartIncidentMode turns the smart incident flow on (ALERT_SMART_INCIDENT_MODE: off, shadow or on; default
+	// off). The per-alert flow runs unchanged in every mode.
+	AlertSmartIncidentMode SmartIncidentMode
+	// AlertSmartIncidentPollInterval is how often the worker assigns new alerts to windows and closes a due window
+	// (ALERT_SMART_INCIDENT_POLL_INTERVAL, default 15s, 1s to 5m).
+	AlertSmartIncidentPollInterval time.Duration
+	// AlertSmartIncidentPage lets a smart incident page like any other (ALERT_SMART_INCIDENT_PAGE, default false): off,
+	// its incident.created carries suppressPaging and csm-notification-service places no call.
+	AlertSmartIncidentPage bool
+	// AlertSmartIncidentAIURL is csm-ai-integration-service's base URL (ALERT_SMART_INCIDENT_AI_URL); required in shadow
+	// and on. The token URL, client id and secret (ALERT_SMART_INCIDENT_AI_TOKEN_URL, _CLIENT_ID, _CLIENT_SECRET) are
+	// all or none; none sends no Authorization header (local use).
+	AlertSmartIncidentAIURL          string
+	AlertSmartIncidentAITokenURL     string
+	AlertSmartIncidentAIClientID     string
+	AlertSmartIncidentAIClientSecret string
 }
 
 func loadAlertingConfig() AlertingConfig {
 	return AlertingConfig{
-		AlertingVersion:                 AlertingVersion(strings.ToLower(strings.TrimSpace(getEnvOrDefault("ALERTING_VERSION", string(AlertingVersionV1))))),
-		AlertServiceBusConnectionString: strings.TrimSpace(os.Getenv("ALERT_SERVICEBUS_CONNECTION_STRING")),
-		AlertServiceBusPriorityQueues:   envList("ALERT_SERVICEBUS_PRIORITY_QUEUES"),
-		AlertServiceBusStandardQueues:   envList("ALERT_SERVICEBUS_STANDARD_QUEUES"),
-		AlertSQSPriorityQueueURLs:       envList("ALERT_SQS_PRIORITY_QUEUE_URLS"),
-		AlertSQSStandardQueueURLs:       envList("ALERT_SQS_STANDARD_QUEUE_URLS"),
-		AlertSQSDeadLetterQueueURL:      strings.TrimSpace(os.Getenv("ALERT_SQS_DEAD_LETTER_QUEUE_URL")),
-		AlertSQSRegion:                  strings.TrimSpace(os.Getenv("ALERT_SQS_REGION")),
-		AlertSQSAccessKeyID:             strings.TrimSpace(os.Getenv("ALERT_SQS_ACCESS_KEY_ID")),
-		AlertSQSSecretAccessKey:         os.Getenv("ALERT_SQS_SECRET_ACCESS_KEY"),
-		AlertConsumerConcurrency:        envIntInRange("ALERT_CONSUMER_CONCURRENCY", 8, 1, maxAlertConsumerConcurrency),
-		AlertProcessorCallerID:          strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
-		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 10*time.Minute),
-		AlertRelatedIncidentWindow:      envDurationOrZero("ALERT_RELATED_INCIDENT_WINDOW", 2*time.Minute),
-		AlertSmartGroupWindow:           envDurationOrZero("ALERT_SMART_GROUP_WINDOW", 2*time.Minute),
+		AlertingVersion:                  AlertingVersion(strings.ToLower(strings.TrimSpace(getEnvOrDefault("ALERTING_VERSION", string(AlertingVersionV1))))),
+		AlertServiceBusConnectionString:  strings.TrimSpace(os.Getenv("ALERT_SERVICEBUS_CONNECTION_STRING")),
+		AlertServiceBusPriorityQueues:    envList("ALERT_SERVICEBUS_PRIORITY_QUEUES"),
+		AlertServiceBusStandardQueues:    envList("ALERT_SERVICEBUS_STANDARD_QUEUES"),
+		AlertSQSPriorityQueueURLs:        envList("ALERT_SQS_PRIORITY_QUEUE_URLS"),
+		AlertSQSStandardQueueURLs:        envList("ALERT_SQS_STANDARD_QUEUE_URLS"),
+		AlertSQSDeadLetterQueueURL:       strings.TrimSpace(os.Getenv("ALERT_SQS_DEAD_LETTER_QUEUE_URL")),
+		AlertSQSRegion:                   strings.TrimSpace(os.Getenv("ALERT_SQS_REGION")),
+		AlertSQSAccessKeyID:              strings.TrimSpace(os.Getenv("ALERT_SQS_ACCESS_KEY_ID")),
+		AlertSQSSecretAccessKey:          os.Getenv("ALERT_SQS_SECRET_ACCESS_KEY"),
+		AlertConsumerConcurrency:         envIntInRange("ALERT_CONSUMER_CONCURRENCY", 8, 1, maxAlertConsumerConcurrency),
+		AlertProcessorCallerID:           strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
+		AlertProcessorMaxIncidentAge:     envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 10*time.Minute),
+		AlertRelatedIncidentWindow:       envDurationOrZero("ALERT_RELATED_INCIDENT_WINDOW", 2*time.Minute),
+		AlertSmartGroupWindow:            envDurationOrZero("ALERT_SMART_GROUP_WINDOW", 2*time.Minute),
+		AlertSmartIncidentMode:           SmartIncidentMode(strings.ToLower(strings.TrimSpace(getEnvOrDefault("ALERT_SMART_INCIDENT_MODE", string(SmartIncidentModeOff))))),
+		AlertSmartIncidentPollInterval:   envDurationOrZero("ALERT_SMART_INCIDENT_POLL_INTERVAL", 15*time.Second),
+		AlertSmartIncidentPage:           getBoolOrDefault("ALERT_SMART_INCIDENT_PAGE", false),
+		AlertSmartIncidentAIURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("ALERT_SMART_INCIDENT_AI_URL")), "/"),
+		AlertSmartIncidentAITokenURL:     strings.TrimSpace(os.Getenv("ALERT_SMART_INCIDENT_AI_TOKEN_URL")),
+		AlertSmartIncidentAIClientID:     strings.TrimSpace(os.Getenv("ALERT_SMART_INCIDENT_AI_CLIENT_ID")),
+		AlertSmartIncidentAIClientSecret: os.Getenv("ALERT_SMART_INCIDENT_AI_CLIENT_SECRET"),
 	}
+}
+
+// SmartIncidentsEnabled reports whether the smart incident worker runs: a mode other than off, with the pipeline on.
+func (c *AlertingConfig) SmartIncidentsEnabled() bool {
+	return c.AlertConsumerEnabled() && (c.AlertSmartIncidentMode == SmartIncidentModeShadow || c.AlertSmartIncidentMode == SmartIncidentModeOn)
 }
 
 // envDurationOrZero reads a duration where 0 is a meaningful value. A value that does not parse, or a negative one,
@@ -193,10 +236,15 @@ func (c *Config) validateAlerting() error {
 	}
 	switch c.AlertingVersion {
 	case "", AlertingVersionV1:
-		return nil
 	case AlertingVersionHybrid, AlertingVersionV2:
 	default:
 		return fmt.Errorf("ALERTING_VERSION must be v1, hybrid or v2, got %q", c.AlertingVersion)
+	}
+	if err := c.validateSmartIncidents(); err != nil {
+		return err
+	}
+	if !c.AlertConsumerEnabled() {
+		return nil
 	}
 	if !c.HasDatabase() {
 		return fmt.Errorf("ALERTING_VERSION %s needs DB_USER, DB_PASSWORD and DB_NAME: alerts are stored in the database", c.AlertingVersion)
@@ -230,6 +278,67 @@ func (c *Config) validateAlerting() error {
 	}
 	if v := c.AlertProcessorCallerID; v != "" && !validate.IsUUID(v) {
 		return fmt.Errorf("ALERT_PROCESSOR_CALLER_ID %q is not a valid UUID", v)
+	}
+	return nil
+}
+
+// validateSmartIncidents checks the smart incident flow. Off checks nothing else. shadow needs the pipeline (hybrid or
+// v2), on needs it live (v2); both need a window to group by and the AI service.
+func (c *Config) validateSmartIncidents() error {
+	switch c.AlertSmartIncidentMode {
+	case "", SmartIncidentModeOff:
+		return nil
+	case SmartIncidentModeShadow, SmartIncidentModeOn:
+	default:
+		return fmt.Errorf("ALERT_SMART_INCIDENT_MODE must be off, shadow or on, got %q", c.AlertSmartIncidentMode)
+	}
+	if !c.AlertConsumerEnabled() {
+		return fmt.Errorf("ALERT_SMART_INCIDENT_MODE %s needs ALERTING_VERSION hybrid or v2: it groups the pipeline's alerts", c.AlertSmartIncidentMode)
+	}
+	if c.AlertSmartIncidentMode == SmartIncidentModeOn && c.AlertingVersion != AlertingVersionV2 {
+		return fmt.Errorf("ALERT_SMART_INCIDENT_MODE on needs ALERTING_VERSION v2: hybrid raises no incident; use shadow")
+	}
+	if c.AlertSmartGroupWindow <= 0 {
+		return fmt.Errorf("ALERT_SMART_INCIDENT_MODE %s needs ALERT_SMART_GROUP_WINDOW above 0: it is the window alerts are grouped in", c.AlertSmartIncidentMode)
+	}
+	if p := c.AlertSmartIncidentPollInterval; p < minAlertSmartIncidentPoll || p > maxAlertSmartIncidentPoll {
+		return fmt.Errorf("ALERT_SMART_INCIDENT_POLL_INTERVAL (%s) must be from %s to %s", p, minAlertSmartIncidentPoll, maxAlertSmartIncidentPoll)
+	}
+	if c.AlertSmartIncidentAIURL == "" {
+		return fmt.Errorf("ALERT_SMART_INCIDENT_MODE %s needs ALERT_SMART_INCIDENT_AI_URL, csm-ai-integration-service's base URL", c.AlertSmartIncidentMode)
+	}
+	set := 0
+	for _, v := range []string{c.AlertSmartIncidentAITokenURL, c.AlertSmartIncidentAIClientID, c.AlertSmartIncidentAIClientSecret} {
+		if v != "" {
+			set++
+		}
+	}
+	if set != 0 && set != 3 {
+		return fmt.Errorf("ALERT_SMART_INCIDENT_AI_TOKEN_URL, ALERT_SMART_INCIDENT_AI_CLIENT_ID and ALERT_SMART_INCIDENT_AI_CLIENT_SECRET must be set together or not at all")
+	}
+	// With credentials, the client secret goes to the token URL and a bearer token to the AI URL: both must be https.
+	// Plain http is only for a local stack with none.
+	credentials := set == 3
+	if err := checkSmartIncidentURL("ALERT_SMART_INCIDENT_AI_URL", c.AlertSmartIncidentAIURL, credentials); err != nil {
+		return err
+	}
+	if credentials {
+		if err := checkSmartIncidentURL("ALERT_SMART_INCIDENT_AI_TOKEN_URL", c.AlertSmartIncidentAITokenURL, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkSmartIncidentURL refuses a value that is not an absolute http(s) URL with a host, and plain http when
+// credentials are sent. The value is not quoted: a URL may carry a token in its query.
+func checkSmartIncidentURL(name, raw string, credentials bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return fmt.Errorf("%s must be an http(s) URL with a host", name)
+	}
+	if credentials && u.Scheme != "https" {
+		return fmt.Errorf("%s must be https when ALERT_SMART_INCIDENT_AI_CLIENT_ID and _CLIENT_SECRET are set: the secret and the token must not cross the network in clear", name)
 	}
 	return nil
 }

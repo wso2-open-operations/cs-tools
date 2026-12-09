@@ -839,6 +839,22 @@ func TestEngine_PriorityWithNoPolicyIsSkipped(t *testing.T) {
 	}
 }
 
+// A smart incident asks for no page: its alerts' own incidents already paged.
+func TestEngine_CreatedWithSuppressPagingStartsNoLadder(t *testing.T) {
+	store := newMemStore()
+	e := testEngine(store, &fakeCaller{}, &fakeNotes{}, enabled())
+	p := events.IncidentCreatedPayload{
+		Title: "Orders DB saturated", ShortDescription: "smart incident", Number: "INC0012345", Priority: "CRITICAL",
+		Team: "Atlas", ABTEligible: abtYes(), ReportedAt: ist(2026, 9, 9, 10, 0).Format(time.RFC3339), SuppressPaging: true,
+	}
+	if err := e.Handle(context.Background(), record(t, events.TypeIncidentCreated, p)); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.states) != 0 {
+		t.Error("no ladder should be scheduled for an incident that asks for no page")
+	}
+}
+
 // A publisher that has not been updated still emits incident.created with no
 // priority. That must keep working exactly as before, not error.
 func TestEngine_CreatedWithoutEscalationFieldsIsSkipped(t *testing.T) {

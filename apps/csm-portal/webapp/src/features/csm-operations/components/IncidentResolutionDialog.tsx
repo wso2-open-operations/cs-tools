@@ -34,6 +34,8 @@ import {
   INCIDENT_RESOLUTION_CODES,
   INCIDENT_RESOLUTION_CODE_LABELS,
 } from "@features/csm-operations/utils/incidentResolution";
+import SmartIncidentResolveWarning from "@features/csm-operations/components/SmartIncidentResolveWarning";
+import type { SmartLinkedIncident } from "@features/csm-operations/utils/smartIncidents";
 import type { BeIncidentResolutionCode, BeIncidentState } from "@api/backend/types";
 
 interface IncidentResolutionDialogProps {
@@ -43,6 +45,9 @@ interface IncidentResolutionDialogProps {
   /** Open child incidents (not Resolved, Closed or Cancelled) of this one.
    * Resolving it resolves them too, so the dialog says so. */
   openChildCount?: number;
+  /** For a smart incident: the open incidents its alerts raised. Resolving it resolves them too, so the dialog
+   * warns first and names them. */
+  smartLinkedIncidents?: SmartLinkedIncident[];
   onClose: () => void;
   onSubmit: (fields: {
     resolutionCode: BeIncidentResolutionCode;
@@ -61,6 +66,7 @@ export default function IncidentResolutionDialog({
   target,
   isSubmitting,
   openChildCount = 0,
+  smartLinkedIncidents = [],
   onClose,
   onSubmit,
 }: IncidentResolutionDialogProps): JSX.Element {
@@ -89,6 +95,7 @@ export default function IncidentResolutionDialog({
             children). Children without a resolution of their own get this one.
           </Alert>
         )}
+        {target === "RESOLVED" && <SmartIncidentResolveWarning linked={smartLinkedIncidents} />}
         <FormControl fullWidth size="small" required error={touched && !hasCode}>
           <InputLabel
             id="incident-resolution-code-label"

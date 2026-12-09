@@ -84,7 +84,8 @@ export function usePatchIncident(): UseMutationResult<
  * refreshed, and the child lists with them. A bulk run passes all its updates
  * at once: those prefix-wide refreshes then happen once for the run (and once
  * more after the flows, on one timer), not once per incident, since each one
- * refetches every incident page in the cache.
+ * refetches every incident page in the cache. A smart incident's linked
+ * incidents are resolved the same way, so its panels are refreshed too.
  */
 export function refreshIncidentRecords(
   queryClient: QueryClient,
@@ -111,6 +112,8 @@ export function refreshIncidentRecords(
   const ids = updates.map((u) => u.id);
   refreshDetailAndNotes(ids);
   for (const id of ids) invalidate([ApiQueryKeys.CSM_INCIDENT_TASKS, id]);
+  // Resolving a smart incident resolves the incidents its alerts raised, and their states show on its panel.
+  if (resolvesChildren) invalidate([ApiQueryKeys.INCIDENT_SMART_INCIDENT]);
   // The update writes a field-change entry to the activity feed.
   if (resolvesChildren) invalidate([ApiQueryKeys.INCIDENT_ACTIVITIES]);
   else for (const id of ids) invalidate([ApiQueryKeys.INCIDENT_ACTIVITIES, id]);

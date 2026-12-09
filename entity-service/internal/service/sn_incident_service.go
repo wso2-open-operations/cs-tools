@@ -381,6 +381,9 @@ func (s *snIncidentService) SearchIncidents(ctx context.Context, req domain.Sear
 		// The ServiceNow integration has no parent_incident filter to map it onto.
 		return domain.SearchIncidentsResponse{}, &apierror.ValidationError{Msg: "filters.parentIncidentIds is not supported by this data source"}
 	}
+	if req.Filters.SmartOnly {
+		return domain.SearchIncidentsResponse{}, &apierror.ValidationError{Msg: "filters.smartOnly is not supported by this data source"}
+	}
 	parsedFilters, err := ParseIncidentFieldFilters(req.Filters.Filters, time.Now().UTC())
 	if err != nil {
 		return domain.SearchIncidentsResponse{}, err
@@ -547,6 +550,9 @@ func (s *snIncidentService) AggregateIncidents(ctx context.Context, req domain.A
 	if len(req.Filters.ParentIncidentIDs) > 0 {
 		// The ServiceNow integration has no parent_incident filter to map it onto.
 		return domain.AggregateResponse{}, &apierror.ValidationError{Msg: "filters.parentIncidentIds is not supported by this data source"}
+	}
+	if req.Filters.SmartOnly {
+		return domain.AggregateResponse{}, &apierror.ValidationError{Msg: "filters.smartOnly is not supported by this data source"}
 	}
 	parsedFilters, err := ParseIncidentFieldFilters(req.Filters.Filters, time.Now().UTC())
 	if err != nil {
@@ -1117,6 +1123,7 @@ func publishIncidentCreatedEvent(ctx context.Context, publisher EventPublisherSe
 		ShortDescription: shortDescription,
 		Number:           number,
 		ReportedAt:       snTimeToRFC3339(ctx, "sn create incident", "createdOn", createdOn),
+		SuppressPaging:   req.SuppressPaging,
 	}
 	// How it was raised, from the request until the view below says otherwise:
 	// it decides whether a monitoring-raised incident climbs the SRE ladder.

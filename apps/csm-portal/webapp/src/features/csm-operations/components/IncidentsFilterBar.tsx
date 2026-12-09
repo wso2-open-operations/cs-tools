@@ -258,6 +258,20 @@ export default function IncidentsFilterBar({
           />
         ),
       }),
+      yesAdvancedField<IncidentFilters>({
+        key: "smartOnly",
+        label: "Smart incident",
+        prop: "smartOnly",
+        render: ({ id, values, onChange: set }) => (
+          <MultiSelectField
+            id={id}
+            label="Value"
+            values={values}
+            options={[{ value: "true", label: "Yes" }]}
+            onChange={(next) => set(next.slice(-1))}
+          />
+        ),
+      }),
       dateAdvancedField<IncidentFilters>({ key: "created", label: "Created", from: "createdStartDate", to: "createdEndDate" }),
       dateAdvancedField<IncidentFilters>({ key: "updated", label: "Updated", from: "updatedStartDate", to: "updatedEndDate" }),
     ],
@@ -483,6 +497,23 @@ export default function IncidentsFilterBar({
                   />
                 }
                 label="SLA violated"
+              />
+            </Grid>
+
+            <Grid
+              size={{ xs: 12, sm: 6, md: 4 }}
+              sx={{ display: "flex", alignItems: "center", height: 40 }}
+            >
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    id="incident-filter-smart-only"
+                    size="small"
+                    checked={filters.smartOnly}
+                    onChange={(e) => onChange({ ...filters, smartOnly: e.target.checked })}
+                  />
+                }
+                label="Smart incidents only"
               />
             </Grid>
 

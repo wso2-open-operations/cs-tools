@@ -706,25 +706,25 @@ type SNSupportTierRef struct {
 // sources for GET /accounts/{id}. SupportTier is returned as an {id, label}
 // object. Fields not available from a given data source are left nil.
 type AccountDetail struct {
-	ID                     string            `json:"id"`
-	Name                   string            `json:"name"`
-	Number                 string            `json:"number"`
-	Classification         string            `json:"classification"`
-	Pod                    *string           `json:"pod"`
-	SfID                   *string           `json:"sfId"`
-	Region                 *string           `json:"region"`
-	Country                *string           `json:"country"`
-	City                   *string           `json:"city"`
-	DriveLocation          *string           `json:"driveLocation"`
-	SupportTier            *SNSupportTierRef `json:"supportTier"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Number         string            `json:"number"`
+	Classification string            `json:"classification"`
+	Pod            *string           `json:"pod"`
+	SfID           *string           `json:"sfId"`
+	Region         *string           `json:"region"`
+	Country        *string           `json:"country"`
+	City           *string           `json:"city"`
+	DriveLocation  *string           `json:"driveLocation"`
+	SupportTier    *SNSupportTierRef `json:"supportTier"`
 	// ArrToday is the account's current ARR (Salesforce Account.ARR_TODAY__c,
 	// converted to USD) as a decimal string. On Postgres: set only for internal callers on
 	// an internal portal, null for everyone else and until synced.
-	ArrToday               *string           `json:"arrToday"`
-	TechnicalOwner         *PersonRef        `json:"technicalOwner"`
-	AccountManager         *PersonRef        `json:"accountManager"`
-	RenewalAccountManager  *PersonRef        `json:"renewalAccountManager"`
-	CustomerSuccessManager *PersonRef        `json:"customerSuccessManager"`
+	ArrToday               *string    `json:"arrToday"`
+	TechnicalOwner         *PersonRef `json:"technicalOwner"`
+	AccountManager         *PersonRef `json:"accountManager"`
+	RenewalAccountManager  *PersonRef `json:"renewalAccountManager"`
+	CustomerSuccessManager *PersonRef `json:"customerSuccessManager"`
 	// CreTeam is the account's CRE (customer relationship engineering) team,
 	// resolved to a named group reference -- account.cre_team_id (migration
 	// 000074) on the Postgres data source. Mirrors AccountRef.CreTeam.
@@ -7061,6 +7061,9 @@ type SearchIncidentsFilters struct {
 	// without depending on free-text SearchQuery matching visible fields like
 	// Subject or WorkNotes.
 	CorrelationID *string `json:"correlationId,omitempty"`
+	// SmartOnly keeps the smart incidents (one per root-cause group of a window of SRE alerts), told apart by their
+	// [smart:...] correlation id. PostgreSQL only; the ServiceNow data source rejects it.
+	SmartOnly bool `json:"smartOnly,omitempty"`
 	// Filters is the generic field/op/values filter array. Supported fields:
 	//   - "state" (op in): domain IncidentState enum values (NEW,
 	//     IN_PROGRESS, ON_HOLD, RESOLVED, CLOSED, CANCELLED), translated to
@@ -7177,6 +7180,8 @@ type SearchIncidentView struct {
 	CreatedBy       string     `json:"createdBy"`
 	UpdatedOn       string     `json:"updatedOn"`
 	UpdatedBy       string     `json:"updatedBy"`
+	// Smart is true for a smart incident (PostgreSQL only; always false from ServiceNow).
+	Smart bool `json:"smart"`
 }
 
 // SearchIncidentsResponse is the paginated result of an incident search.
@@ -7357,6 +7362,10 @@ type CreateIncidentRequest struct {
 	// (max length 40; name kept as ServiceNow spells it, misspelling
 	// included). Also persisted on this service's own Postgres incident row.
 	Environment *string `json:"environment,omitempty"`
+	// SuppressPaging marks incident.created so csm-notification-service places no call and starts no call ladder for
+	// it. Set only in process, by the smart incident flow while ALERT_SMART_INCIDENT_PAGE is off: a smart incident
+	// groups alerts whose own incidents already paged. Never read from a request body.
+	SuppressPaging bool `json:"-"`
 }
 
 // IncidentCreateDefaults is the output for GET /incidents/create-defaults:

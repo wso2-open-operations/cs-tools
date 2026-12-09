@@ -12310,6 +12310,73 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /incidents/{id}/smart-incident:
+    get:
+      summary: The incident's smart incident side.
+      description: >
+        Proxied from entity-service. For a smart incident, smartIncident holds the AI analysis (title, summary,
+        reasoning, ranked root causes with confidence and evidence alerts) and the grouped alerts with the incidents
+        they raised; for another incident, partOf lists the smart incidents its alerts were grouped into. Read only.
+        Requires PermViewOperations.
+      operationId: getIncidentSmartIncident
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's UUID.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                description: entity-service's IncidentSmartIncident, unchanged.
+                properties:
+                  incidentId:
+                    type: string
+                    format: uuid
+                  smartIncident:
+                    type: object
+                    nullable: true
+                  partOf:
+                    type: array
+                    nullable: true
+                    items:
+                      type: object
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Incident not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /problems:
     post:
       summary: Create a new problem (ServiceNow data source only).
@@ -34345,6 +34412,12 @@ components:
                 `[<incident id>]` lists that incident's direct child incidents.
                 Each entry must be a UUID, otherwise 400. PostgreSQL data source
                 only; the ServiceNow data source answers 400 to a non-empty list.
+            smartOnly:
+              type: boolean
+              description: >-
+                Only smart incidents (raised for a group of alerts with one root
+                cause). Forwarded as is. PostgreSQL data sources only; the
+                ServiceNow data source answers 400.
             number:
               type: string
               description: >-
@@ -34521,6 +34594,9 @@ components:
           format: date-time
         updatedBy:
           type: string
+        smart:
+          type: boolean
+          description: A smart incident (raised for a group of alerts with one root cause).
 
     CreateIncidentPayload:
       type: object

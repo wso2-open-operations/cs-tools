@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -450,6 +451,9 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 	if f.CorrelationID != nil && *f.CorrelationID != "" {
 		add("inc.correlation_id = $%d", *f.CorrelationID)
 	}
+	if f.SmartOnly {
+		where += " AND " + incidentIsSmart
+	}
 	if f.SearchQuery != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.SearchQuery)
 		pattern := "%" + escaped + "%"
@@ -560,7 +564,27 @@ const incidentSelectColumns = `
 	parent_inc.id, parent_inc_wi.number,
 	ae.id, COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
 	wi.created_on, wi.created_by, wi.updated_on, wi.updated_by,
-	sag.id, sag.name`
+	sag.id, sag.name,
+	` + incidentIsSmart
+
+// incidentIsSmart decides a smart incident from the table that records them (smart_incident, migration 0323, served by
+// idx_smart_incident_incident), not from its correlation id, which other creators can set. Row-level security hides
+// that table from a caller that is not internal, for whom it reads false. withoutSmartIncidentTables swaps it for
+// FALSE on a database without 0323.
+const incidentIsSmart = `EXISTS (SELECT 1 FROM smart_incident s WHERE s.incident_id = inc.id)`
+
+// withoutSmartIncidentTables makes a query that reads incidentIsSmart run on a database without migration 0323, where
+// no incident is smart, instead of failing every incident search.
+func withoutSmartIncidentTables(ctx context.Context, q rowQuerier, sql ...*string) error {
+	present, err := smartIncidentTablesPresent(ctx, q)
+	if err != nil || present {
+		return err
+	}
+	for _, s := range sql {
+		*s = strings.ReplaceAll(*s, incidentIsSmart, "FALSE")
+	}
+	return nil
+}
 
 // incidentSearchGroupJoin resolves the assignment group the search list shows
 // (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins).
@@ -579,6 +603,7 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		createdOn, updatedOn         time.Time
 		createdBy, updatedBy         string
 		agID, agName                 *string
+		smart                        bool
 	)
 	if err := row.Scan(
 		&id, &number, &subject, &openedOn,
@@ -589,11 +614,12 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		&aeID, &aeName,
 		&createdOn, &createdBy, &updatedOn, &updatedBy,
 		&agID, &agName,
+		&smart,
 	); err != nil {
 		return domain.SearchIncidentView{}, err
 	}
 	v := domain.SearchIncidentView{
-		ID: &id, Number: &number, Subject: &subject,
+		ID: &id, Number: &number, Subject: &subject, Smart: smart,
 		Priority: priority, State: incidentStateFromEnum(state), Category: category,
 		CreatedOn: createdOn.UTC().Format(time.RFC3339), CreatedBy: createdBy,
 		UpdatedOn: updatedOn.UTC().Format(time.RFC3339), UpdatedBy: updatedBy,
@@ -643,6 +669,9 @@ func (r *incidentRepo) SearchIncidents(ctx context.Context, req domain.SearchInc
 		`SELECT %s %s %s %s ORDER BY %s %s, wi.id LIMIT $%d OFFSET $%d`,
 		incidentSelectColumns, incidentFromJoins, incidentSearchGroupJoin, where, sortCol, sortDir, len(args)+1, len(args)+2,
 	)
+	if err := withoutSmartIncidentTables(ctx, r.db, &countQuery, &dataQuery); err != nil {
+		return nil, 0, fmt.Errorf("search incidents: %w", err)
+	}
 	dataArgs := append(append([]any{}, args...), req.Pagination.Limit, req.Pagination.Offset)
 
 	var total int
@@ -721,6 +750,9 @@ func (r *incidentRepo) AggregateIncidents(ctx context.Context, req domain.Search
 		%s %s AND %s IS NOT NULL
 		GROUP BY %s
 		ORDER BY bucket_count DESC, bucket`, col, incidentFromJoins, where, col, col)
+	if err := withoutSmartIncidentTables(ctx, r.db, &query); err != nil {
+		return domain.AggregateResponse{}, fmt.Errorf("aggregate incidents: %w", err)
+	}
 
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
@@ -1597,6 +1629,56 @@ func cascadeIncidentTaskClosure(ctx context.Context, tx pgx.Tx, incidentID, inci
 // note).
 const childIncidentResolvedNote = "Resolved based on resolution of Parent Incident."
 
+// smartIncidentMemberResolvedNote is the comment on an alert's incident resolved because the smart incident that
+// grouped it was (the portal warns before that resolve).
+const smartIncidentMemberResolvedNote = "Resolved with smart incident %s."
+
+// openChildIncidentsQuery locks the open child incidents of $1; the last column is false (none is a smart member).
+const openChildIncidentsQuery = `
+		SELECT inc.id::text, wi.number, inc.state::text, inc.resolution_code::text, FALSE
+		FROM incident inc
+		JOIN work_item wi ON wi.id = inc.id
+		WHERE inc.parent_incident_id = $1
+		  AND inc.state NOT IN ('RESOLVED', 'CLOSED', 'CANCELED')
+		ORDER BY inc.id
+		FOR UPDATE OF inc`
+
+// openChildAndSmartMemberIncidentsQuery is openChildIncidentsQuery plus, when $1 is a smart incident, the open
+// incidents of the alerts it grouped (smart_incident_member, migration 0323); the last column marks those that are
+// only members. Row-level security hides the members from a caller that is not internal, who resolves the children
+// alone.
+const openChildAndSmartMemberIncidentsQuery = `
+		SELECT inc.id::text, wi.number, inc.state::text, inc.resolution_code::text,
+		       inc.parent_incident_id IS DISTINCT FROM $1::uuid
+		FROM incident inc
+		JOIN work_item wi ON wi.id = inc.id
+		WHERE (inc.parent_incident_id = $1::uuid
+		       OR inc.id IN (SELECT m.incident_id FROM smart_incident s
+		                     JOIN smart_incident_member m ON m.smart_incident_id = s.id
+		                     WHERE s.incident_id = $1::uuid AND m.incident_id IS NOT NULL))
+		  AND inc.state NOT IN ('RESOLVED', 'CLOSED', 'CANCELED')
+		ORDER BY inc.id
+		FOR UPDATE OF inc`
+
+// smartIncidentTablesSeen is set once smart_incident_member exists, so the check runs once per process after that.
+var smartIncidentTablesSeen atomic.Bool
+
+// smartIncidentTablesPresent reports whether migration 0323 is applied, so a build that runs before it keeps resolving
+// incidents (without the smart cascade) instead of failing every resolve.
+func smartIncidentTablesPresent(ctx context.Context, q rowQuerier) (bool, error) {
+	if smartIncidentTablesSeen.Load() {
+		return true, nil
+	}
+	var present bool
+	if err := q.QueryRow(ctx, `SELECT to_regclass('smart_incident_member') IS NOT NULL`).Scan(&present); err != nil {
+		return false, fmt.Errorf("check smart incident tables: %w", err)
+	}
+	if present {
+		smartIncidentTablesSeen.Store(true)
+	}
+	return present, nil
+}
+
 // maxChildIncidentCascadeDepth is how many levels of child incidents below the
 // resolved one cascadeChildIncidentResolution follows. The visited set already
 // stops a loop in bad data; this stops a runaway chain.
@@ -1622,25 +1704,28 @@ const maxChildIncidentCascadeDepth = 10
 // data. Only Resolved cascades: Closed, Canceled and a re-open leave the
 // children alone. Any failure fails the parent's update with it.
 func cascadeChildIncidentResolution(ctx context.Context, tx pgx.Tx, parentID, actorEmail string, visited map[string]bool, depth int) ([]ResolvedChildIncident, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT inc.id::text, wi.number, inc.state::text, inc.resolution_code::text
-		FROM incident inc
-		JOIN work_item wi ON wi.id = inc.id
-		WHERE inc.parent_incident_id = $1
-		  AND inc.state NOT IN ('RESOLVED', 'CLOSED', 'CANCELED')
-		ORDER BY inc.id
-		FOR UPDATE OF inc`, parentID)
+	smartMembers, err := smartIncidentTablesPresent(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	query := openChildIncidentsQuery
+	if smartMembers {
+		query = openChildAndSmartMemberIncidentsQuery
+	}
+	rows, err := tx.Query(ctx, query, parentID)
 	if err != nil {
 		return nil, fmt.Errorf("update incident: read open child incidents: %w", err)
 	}
 	type child struct {
 		id, number, state string
 		code              *string
+		// smartMember: resolved because it is one of a smart incident's alert incidents, not its child.
+		smartMember bool
 	}
 	var children []child
 	for rows.Next() {
 		var c child
-		if err := rows.Scan(&c.id, &c.number, &c.state, &c.code); err != nil {
+		if err := rows.Scan(&c.id, &c.number, &c.state, &c.code, &c.smartMember); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("update incident: scan open child incident: %w", err)
 		}
@@ -1659,13 +1744,24 @@ func cascadeChildIncidentResolution(ctx context.Context, tx pgx.Tx, parentID, ac
 			children[0].number, maxChildIncidentCascadeDepth)}
 	}
 
-	note := childIncidentResolvedNote
 	var resolved []ResolvedChildIncident
+	var smartNote string
 	for _, c := range children {
 		if visited[c.id] {
 			continue
 		}
 		visited[c.id] = true
+		note := childIncidentResolvedNote
+		if c.smartMember {
+			if smartNote == "" {
+				var number string
+				if err := tx.QueryRow(ctx, `SELECT number FROM work_item WHERE id = $1`, parentID).Scan(&number); err != nil {
+					return nil, fmt.Errorf("update incident: read smart incident number: %w", err)
+				}
+				smartNote = fmt.Sprintf(smartIncidentMemberResolvedNote, number)
+			}
+			note = smartNote
+		}
 		var code *string
 		if err := tx.QueryRow(ctx, `
 			UPDATE incident c

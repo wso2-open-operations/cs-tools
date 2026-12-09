@@ -202,3 +202,10 @@ failure class turns up during review that isn't on this list, add it here in the
       (100029_sre_alert_rls was removed, and 0315 excludes `alert` from the audit log).
 - [ ] A limit on what a new alert may join (the open-incident age cap) applies to firing alerts only: a resolving alert
       raises nothing, so a capped lookup drops it and leaves an incident older than the cap with no recovery note.
+- [ ] A retried job keyed by an idempotency tag stores the decision the tag names before acting on it: the smart
+      incident worker asked the model again on every retry, so `[smart:<window>:<group>]` found an incident made for a
+      different grouping; a failure that is not the decider's (a create) also counts against the attempts, or it retries forever.
+- [ ] A background loop's look-back is longer than anything else in that loop can block, or runs in its own loop: the smart
+      incident flush (an AI call of up to 120 s per window) shared one goroutine with a 4.5-minute assignment look-back.
+- [ ] A value another service returns is checked against what the table allows (a CHECK, a primary key, a column length)
+      before it is stored: one duplicate rank or confidence of 150 from the model would fail the window's write on every retry.

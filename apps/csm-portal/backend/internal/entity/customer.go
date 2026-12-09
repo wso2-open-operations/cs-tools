@@ -1251,6 +1251,13 @@ func (c *CustomerEntityClient) GetIncidentDeploymentAlerts(ctx context.Context, 
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/incidents/%s/deployment-alerts", url.PathEscape(incidentID)), nil)
 }
 
+// GetIncidentSmartIncident calls GET /incidents/{id}/smart-incident on the
+// entity service: the incident's smart incident and the smart incidents that
+// grouped its alerts. Response is returned as raw JSON.
+func (c *CustomerEntityClient) GetIncidentSmartIncident(ctx context.Context, incidentID string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/incidents/%s/smart-incident", url.PathEscape(incidentID)), nil)
+}
+
 // CreateOutage calls POST /outages on the entity service.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) CreateOutage(ctx context.Context, body []byte) ([]byte, error) {
