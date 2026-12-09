@@ -187,8 +187,10 @@ the right thing. Implementation checklist:
   (`AUTH_INTERNAL_WRITE_PROJECT_KEYS`, `writableProjectIds`) is removed: "My projects" is enforced server-side
   as CUSTOMER mode, so a non-CS internal contact gets customer rights in every contact project.
 - Customer portal backend-v2 (built): forwards `x-portal-view` (`my`/`all`) from the tab on every entity call (lists, search, by-id, cases,
-  comments, attachments). The webapp keeps the tab in the URL (`?view=all`) so a project opened from a tab
-  stays in that tab's mode after a refresh.
+  comments, attachments). The webapp (built) keeps the picked tab in `sessionStorage` (per browser tab,
+  survives a refresh) and the shared fetch client adds the header, because a `?view=` on the hub URL would not
+  reach project pages. Switching tabs refetches all cached data; with two views the single-project redirect is
+  skipped so the tabs stay reachable.
 - The membership/invite flow must be able to create a `project_contact` for an internal email without making
   an EXTERNAL `user` row that changes their staff type (USR-012 says internal wins). **To verify** in
   `project_membership_write_service.go`; if it creates a row, CUSTOMER mode still works (it ignores row type)

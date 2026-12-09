@@ -1,0 +1,71 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+/**
+ * Which projects an internal user is looking at: only the ones they are a
+ * contact of ("my") or every project as staff ("all").
+ */
+export type PortalView = "my" | "all";
+
+export const PORTAL_VIEW_HEADER = "x-portal-view";
+
+// sessionStorage keeps the choice per browser tab and across a refresh, and
+// project pages read it too, which a ?view= query on the hub URL could not.
+const PORTAL_VIEW_KEY = "portal_view";
+
+/**
+ * Reads the view picked in this browser tab.
+ *
+ * @returns {PortalView | null} The stored view, or null when none was picked.
+ */
+export function getStoredPortalView(): PortalView | null {
+  try {
+    const stored = sessionStorage.getItem(PORTAL_VIEW_KEY);
+    return stored === "my" || stored === "all" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remembers the view picked in this browser tab.
+ *
+ * @param {PortalView} view - The view to remember.
+ */
+export function setStoredPortalView(view: PortalView): void {
+  try {
+    sessionStorage.setItem(PORTAL_VIEW_KEY, view);
+  } catch {
+    return;
+  }
+}
+
+/**
+ * Drops a stored view the user is no longer entitled to, so it is not sent
+ * (the backend refuses "all" for someone without it).
+ *
+ * @param {string[] | undefined} allowedViews - The views from /users/me.
+ */
+export function discardDisallowedPortalView(allowedViews?: string[]): void {
+  const stored = getStoredPortalView();
+  if (stored && !allowedViews?.includes(stored)) {
+    try {
+      sessionStorage.removeItem(PORTAL_VIEW_KEY);
+    } catch {
+      return;
+    }
+  }
+}

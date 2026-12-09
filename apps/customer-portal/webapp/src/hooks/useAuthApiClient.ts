@@ -16,6 +16,7 @@
 
 import { useAsgardeo } from "@asgardeo/react";
 import { ASGARDEO_UNAUTHENTICATED_CODE } from "@constants/apiConstants";
+import { PORTAL_VIEW_HEADER, getStoredPortalView } from "@utils/portalView";
 
 // Shared across every caller's hook instance. Each useAuthApiClient() call
 // creates its own authFetch closure, so this lives at module scope to ensure
@@ -74,6 +75,10 @@ export function useAuthApiClient() {
     const headers = new Headers(options?.headers);
     headers.set("Authorization", `Bearer ${token}`);
     headers.set("x-user-id-token", token);
+    const portalView = getStoredPortalView();
+    if (portalView && !headers.has(PORTAL_VIEW_HEADER)) {
+      headers.set(PORTAL_VIEW_HEADER, portalView);
+    }
     if (!headers.has("Accept")) {
       headers.set("Accept", "application/json");
     }

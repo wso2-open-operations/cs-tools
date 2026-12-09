@@ -39,6 +39,7 @@ import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import ProjectCard from "@features/project-hub/components/ProjectCard";
 import ProjectCardSkeleton from "@features/project-hub/components/project-card/ProjectCardSkeleton";
 import PartnerGlobalSearch from "@features/project-hub/components/PartnerGlobalSearch";
+import PortalViewTabs from "@features/project-hub/components/PortalViewTabs";
 import UserGlobalSearch from "@features/project-hub/components/UserGlobalSearch";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import { hasPartnerAccess } from "@features/settings/constants/settingsConstants";
@@ -72,11 +73,20 @@ import {
 } from "@features/project-hub/utils/projectHub";
 
 /**
- * ProjectHub component.
+ * ProjectHub component: the view tabs (internal users only) above the project list.
  *
  * @returns {JSX.Element} The ProjectHub component.
  */
 export default function ProjectHub(): JSX.Element {
+  return (
+    <>
+      <PortalViewTabs />
+      <ProjectHubContent />
+    </>
+  );
+}
+
+function ProjectHubContent(): JSX.Element {
   const theme = useTheme();
   const isLgUp = useMediaQuery(theme.breakpoints.up("lg"));
   const isXlUp = useMediaQuery(theme.breakpoints.up("xl"));
@@ -198,8 +208,13 @@ export default function ProjectHub(): JSX.Element {
     !isFetchingNextPage &&
     projects.every((p) => p.closureState === ProjectClosureState.SUSPENDED);
 
+  // Someone who can switch views must see the tabs, so one project in "My
+  // projects" must not send them straight into it.
+  const hasViewTabs = (userDetails?.portalViews?.length ?? 0) > 1;
+
   const isRedirectingToSingleProject =
     !isPartner &&
+    !hasViewTabs &&
     !isLoading &&
     !isAuthLoading &&
     !isError &&

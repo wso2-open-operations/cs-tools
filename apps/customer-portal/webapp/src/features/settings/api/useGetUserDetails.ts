@@ -21,6 +21,7 @@ import type { UserDetails } from "@features/settings/types/users";
 import { useLogger } from "@hooks/useLogger";
 import { AUTH_NOT_READY_ERROR_MESSAGE } from "@constants/apiConstants";
 import { setUserPreferredTimeZone } from "@utils/dateTime";
+import { PORTAL_VIEW_HEADER, discardDisallowedPortalView } from "@utils/portalView";
 import { ApiError } from "@utils/ApiError";
 import { CORRELATION_ID_HEADER, newCorrelationId } from "@utils/correlationId";
 
@@ -53,7 +54,12 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
         const response = await authFetch(requestUrl, {
           method: "GET",
           cache: "no-store",
-          headers: { [CORRELATION_ID_HEADER]: correlationId },
+          // Always "my" so a stale "all" can never lock the user out of the
+          // call that says which views they are allowed.
+          headers: {
+            [CORRELATION_ID_HEADER]: correlationId,
+            [PORTAL_VIEW_HEADER]: "my",
+          },
         });
 
         logger.debug(`[useGetUserDetails] Response status: ${response.status}`);
@@ -87,6 +93,7 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
               ? String(tzRaw)
               : "";
         setUserPreferredTimeZone(timeZone);
+        discardDisallowedPortalView(data.portalViews as string[] | undefined);
         return { ...data, timeZone } as UserDetails;
       } catch (error) {
         if (

@@ -14,6 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import type { PortalView } from "@utils/portalView";
+
 // Response type for user details.
 export type UserDetails = {
   id: string;
@@ -30,6 +32,9 @@ export type UserDetails = {
   // Always false for a genuine customer/partner -- see
   // useCustomerPermissions, which is where this actually gates write UI.
   isReadOnly?: boolean;
+  // Only present for an internal user when the backend has view modes on: the
+  // project views they may switch between ("my" always, "all" for staff).
+  portalViews?: PortalView[];
   // Only present for an internal user: the ids of the projects they are a
   // registered contact of. Staff may close cases in these projects only.
   contactProjectIds?: string[];
