@@ -288,3 +288,37 @@ func TestInternalUserViewModes_OwnedSeesTheOwnedAccountsProjectsAsACustomer(t *t
 		t.Errorf("my: an owned-only project's case is visible %d times, want 0", got)
 	}
 }
+
+// The owned view reads, but every write fails in the database whatever the
+// request-level check does: here a write goes straight through the scoped
+// repository, as a handler that slipped past the check would.
+func TestInternalUserViewModes_OwnedCannotWrite(t *testing.T) {
+	pool := ivmPool(t)
+	seedInternalUserViewModes(t, pool)
+	scoped := repository.NewScoped(pool)
+	access := ivmAccessService(pool)
+	ctx := repository.WithSystemIdentity(context.Background())
+	now := time.Now().UTC()
+	if _, err := pool.Exec(ctx, `INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id, technical_owner_id)
+		VALUES ($1, $2, $2, 'test', 'test', 'View Modes Owned Account', 'IVM-ACC-2', 'sf-ivm-acc-2', $3)`, ivmOwnedAcctID, now, ivmUserID); err != nil {
+		t.Fatalf("seed owned account: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE project SET account_id = $1 WHERE id = $2`, ivmOwnedAcctID, ivmOtherProj); err != nil {
+		t.Fatalf("move project: %v", err)
+	}
+
+	owned := ivmContext(t, access, ivmCustomerPortalClient, "owned")
+	if got := ivmCount(t, owned, scoped, `SELECT count(*) FROM work_item WHERE id = $1`, ivmOtherCase); got != 1 {
+		t.Fatalf("owned: the owned case is visible %d times, want 1", got)
+	}
+	_, err := scoped.Exec(owned, `UPDATE work_item SET subject = 'changed by an owner' WHERE id = $1`, ivmOtherCase)
+	if !repository.IsReadOnlyViolation(err) {
+		t.Errorf("owned: write error = %v, want a read-only violation", err)
+	}
+
+	// The same person in "my" is a customer on their contact project and may write there.
+	my := ivmContext(t, access, ivmCustomerPortalClient, "my")
+	if _, err := scoped.Exec(my, `UPDATE work_item SET subject = 'changed as a customer' WHERE id = $1`, ivmContactCase); err != nil {
+		t.Errorf("my: write on a contact project failed: %v", err)
+	}
+}

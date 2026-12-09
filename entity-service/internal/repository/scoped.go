@@ -41,6 +41,14 @@ func IsRLSPolicyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42501"
 }
 
+// IsReadOnlyViolation reports whether err is Postgres refusing a write inside a
+// read-only transaction, which is what a read-only caller (SearchScope.ReadOnly)
+// runs in.
+func IsReadOnlyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "25006"
+}
+
 // callerIdentityContextKey is the context key a resolved caller identity is
 // stored under, set once per request by the server's identity middleware
 // (after auth.Middleware resolves who is calling) and read by every Scoped

@@ -47,8 +47,11 @@ func viewerProjectIDsStatement(scope SearchScope) (string, []any) {
 		return "SELECT set_config('app.viewer_project_ids', '{}', true)", nil
 	case scope.ReadOnly:
 		// The owned projects were already resolved into ProjectIDs, from the
-		// database, so no second query is needed.
-		return "SELECT set_config('app.viewer_project_ids', $1, true)", []any{"{" + strings.Join(scope.ProjectIDs, ",") + "}"}
+		// database, so no second query is needed. The same statement makes the
+		// transaction read only: every write then fails (SQLSTATE 25006) whatever
+		// the policies say, with no extra round trip and no policy to maintain.
+		return "SELECT set_config('app.viewer_project_ids', $1, true), set_config('transaction_read_only', 'on', true)",
+			[]any{"{" + strings.Join(scope.ProjectIDs, ",") + "}"}
 	default:
 		return setViewerProjectIDsSQL, []any{scope.ViewerEmail}
 	}
