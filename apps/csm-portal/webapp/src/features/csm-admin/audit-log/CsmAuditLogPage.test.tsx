@@ -636,4 +636,49 @@ describe("CsmAuditLogPage: requests", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Requests" }));
     expect(await screen.findByText("Nothing is waiting for approval.")).toBeInTheDocument();
   });
+
+  it("copies a link to one request for another admin", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await openRequests();
+    const row = screen.getByText("widget").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const url = new URL(writeText.mock.calls[0][0]);
+    expect(url.searchParams.get("view")).toBe("requests");
+    expect(url.searchParams.get("request")).toBe("0199bbbb-0000-7000-8000-000000000001");
+    expect([...url.searchParams.keys()].sort()).toEqual(["request", "view"]);
+    expect(await within(row).findByRole("button", { name: "Link copied" })).toBeInTheDocument();
+  });
+
+  it("says so on the row when the browser refuses to copy", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockRejectedValue(new Error("no")) }, configurable: true });
+    await openRequests();
+    const row = screen.getByText("widget").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Copy link" }));
+    expect(await within(row).findByText(/could not be copied/)).toBeInTheDocument();
+  });
+
+  it("opens a shared link on the Requests tab with that request marked, even if it is decided", async () => {
+    requestRows = [
+      changeRequest({ id: "0199bbbb-0000-7000-8000-000000000001", tableName: "widget" }),
+      changeRequest({ id: "0199bbbb-0000-7000-8000-000000000003", tableName: "gadget", status: "APPROVED", decidedBy: "other@example.com", decidedOn: "2026-12-04T08:00:00Z" }),
+    ];
+    renderPage("/?view=requests&request=0199bbbb-0000-7000-8000-000000000003");
+    const row = (await screen.findByText("gadget")).closest("tr") as HTMLElement;
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(screen.getByText("widget").closest("tr")).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("tab", { name: /Requests/ })).toHaveAttribute("aria-selected", "true");
+    expect(getMock.mock.calls.some((c) => String(c[0]).includes("status=ALL") || !String(c[0]).includes("status="))).toBe(true);
+  });
+
+  it("says so when the request in a shared link is not there", async () => {
+    renderPage("/?view=requests&request=0199bbbb-0000-7000-8000-0000000000ff");
+    expect(await screen.findByText(/The request in this link was not found/)).toBeInTheDocument();
+  });
+
+  it("does not mention a link when none was opened", async () => {
+    await openRequests();
+    expect(screen.queryByText(/The request in this link was not found/)).not.toBeInTheDocument();
+  });
 });

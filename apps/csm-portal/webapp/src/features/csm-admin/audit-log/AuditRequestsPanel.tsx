@@ -43,6 +43,7 @@ import {
   AUDIT_REQUEST_STATUS_LABEL,
   isOwnRequest,
 } from "@features/csm-admin/audit-log/auditRequestFormat";
+import { auditShareUrl, useCopyLink } from "@features/csm-admin/audit-log/useCopyLink";
 import { useGetAuditChangeRequests } from "@features/csm-admin/audit-log/useAuditLog";
 
 const ROWS_PER_PAGE_OPTIONS = [25, 50, 100];
@@ -52,6 +53,8 @@ type StatusFilter = BeAuditRequestStatus | "ALL";
 interface AuditRequestsPanelProps {
   /** The signed-in person's email: their own requests are cancelled, never approved. */
   currentEmail: string | undefined;
+  /** A request named by a shared link: it is shown whatever its status and scrolled into view. */
+  focusRequestId?: string;
 }
 
 function CountChip({ label, names }: { label: string; names: string[] }): JSX.Element | null {
@@ -71,12 +74,20 @@ function when(value: string | null): string {
 interface RequestRowProps {
   request: BeAuditChangeRequest;
   own: boolean;
+  highlighted: boolean;
   onDecide: (request: BeAuditChangeRequest, decision: AuditDecision) => void;
 }
 
-function RequestRow({ request, own, onDecide }: RequestRowProps): JSX.Element {
+function RequestRow({ request, own, highlighted, onDecide }: RequestRowProps): JSX.Element {
+  const link = useCopyLink();
   return (
-    <TableRow>
+    <TableRow
+      selected={highlighted}
+      aria-current={highlighted ? "true" : undefined}
+      ref={(row: HTMLTableRowElement | null) => {
+        if (highlighted) row?.scrollIntoView?.({ block: "center" });
+      }}
+    >
       <TableCell>{request.tableName}</TableCell>
       <TableCell sx={{ maxWidth: 320 }}>
         <Typography variant="body2">{AUDIT_ACTION_LABEL[request.action]}</Typography>
@@ -125,6 +136,15 @@ function RequestRow({ request, own, onDecide }: RequestRowProps): JSX.Element {
         )}
       </TableCell>
       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+        <Tooltip title="Copy a link to this request to send to another admin" describeChild>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => void link.copy(auditShareUrl(new URLSearchParams({ view: "requests", request: request.id })))}
+          >
+            {link.state === "copied" ? "Link copied" : "Copy link"}
+          </Button>
+        </Tooltip>
         {request.status === "PENDING" &&
           (own ? (
             <Tooltip title="Another admin has to approve your request." describeChild>
@@ -142,6 +162,11 @@ function RequestRow({ request, own, onDecide }: RequestRowProps): JSX.Element {
               </Button>
             </>
           ))}
+        {link.state === "failed" && (
+          <Typography variant="caption" color="error" display="block">
+            The link could not be copied. Copy it from the address bar instead.
+          </Typography>
+        )}
       </TableCell>
     </TableRow>
   );
@@ -152,15 +177,33 @@ function RequestRow({ request, own, onDecide }: RequestRowProps): JSX.Element {
  * than the one who asked approves it: the person who asked sees Cancel, everyone else
  * Approve and Reject. A request nobody decides expires after 7 days.
  */
-export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelProps): JSX.Element {
-  const [status, setStatus] = useState<StatusFilter>("PENDING");
+export default function AuditRequestsPanel({ currentEmail, focusRequestId }: AuditRequestsPanelProps): JSX.Element {
+  // A shared link may name a request that is already decided or expired, so it opens on All.
+  const [status, setStatus] = useState<StatusFilter>(focusRequestId ? "ALL" : "PENDING");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(ROWS_PER_PAGE_OPTIONS[0]);
   const [deciding, setDeciding] = useState<{ request: BeAuditChangeRequest; decision: AuditDecision } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const query = useGetAuditChangeRequests(status);
 
+  // A link opened while this tab is showing: look for that request among all of them.
+  const [seenFocus, setSeenFocus] = useState(focusRequestId);
+  if (focusRequestId !== seenFocus) {
+    setSeenFocus(focusRequestId);
+    if (focusRequestId) {
+      setStatus("ALL");
+      setPage(0);
+    }
+  }
+
   const requests = query.data?.requests ?? [];
+  const focusIndex = focusRequestId ? requests.findIndex((r) => r.id === focusRequestId) : -1;
+  // Go to the page that holds the linked request once, when it first shows up, so paging away stays possible.
+  const [jumpedTo, setJumpedTo] = useState<string | undefined>(undefined);
+  if (focusIndex >= 0 && jumpedTo !== focusRequestId) {
+    setJumpedTo(focusRequestId);
+    setPage(Math.floor(focusIndex / rowsPerPage));
+  }
   const lastPage = Math.max(0, Math.ceil(requests.length / rowsPerPage) - 1);
   const currentPage = Math.min(page, lastPage);
   const pageRows = requests.slice(currentPage * rowsPerPage, (currentPage + 1) * rowsPerPage);
@@ -176,6 +219,11 @@ export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelP
         </Alert>
       )}
       {query.isError && <Alert severity="error">Could not load the requests.</Alert>}
+      {focusRequestId && status === "ALL" && query.data && focusIndex < 0 && (
+        <Alert severity="info">
+          The request in this link was not found. It may be older than the newest 200 requests, or the link may be wrong.
+        </Alert>
+      )}
       {query.data?.truncated && (
         <Alert severity="info">Showing the newest 200 requests. Choose a status to narrow the list.</Alert>
       )}
@@ -241,6 +289,7 @@ export default function AuditRequestsPanel({ currentEmail }: AuditRequestsPanelP
                     key={request.id}
                     request={request}
                     own={isOwnRequest(request, currentEmail)}
+                    highlighted={request.id === focusRequestId}
                     onDecide={(target, decision) => setDeciding({ request: target, decision })}
                   />
                 ))
