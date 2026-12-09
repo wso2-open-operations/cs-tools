@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/amusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/autoclosure"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/deprecatedusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/eolusagescan"
@@ -475,7 +476,7 @@ func reportTaskNames() []string {
 	for _, v := range regressionscan.DefaultVariants() {
 		names = append(names, regressionscan.TaskName(v))
 	}
-	names = append(names, deprecatedusagescan.TaskName)
+	names = append(names, deprecatedusagescan.TaskName, amusagescan.TaskName)
 	return names
 }
 
