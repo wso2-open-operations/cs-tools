@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 import type { JSX } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -157,6 +157,19 @@ describe("IncidentDeploymentAlertsPanel", () => {
     renderPanel();
     expect(screen.getByText(new RegExp(text))).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("says something for a status this build does not know, and for an empty answer", () => {
+    mockResult({
+      data: { ...listed({ alerts: [], total: 0 }), status: "paused" as never, service: "", environment: "" },
+    });
+    renderPanel();
+    expect(screen.getByText("No deployment alerts to show for this incident.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    cleanup();
+    mockResult({ data: null });
+    renderPanel();
+    expect(screen.getByText("No deployment alerts to show for this incident.")).toBeInTheDocument();
   });
 
   it("shows an error when the panel cannot load", () => {

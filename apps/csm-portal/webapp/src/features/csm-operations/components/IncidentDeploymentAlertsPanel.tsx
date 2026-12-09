@@ -53,6 +53,17 @@ const STATUS_MESSAGES: Record<Exclude<BeDeploymentAlertsStatus, "listed">, strin
     "This incident is on the default service: CSM did not know its alert's service, so alerts are not grouped by it.",
 };
 
+/**
+ * Shown for an empty answer and for a status this build does not know (the API is not bound by the type), so the
+ * card always says something instead of rendering empty.
+ */
+const FALLBACK_MESSAGE = "No deployment alerts to show for this incident.";
+
+/** The message for a status other than `listed`, or the fallback for one this build does not know. */
+function statusMessage(status: string): string {
+  return (STATUS_MESSAGES as Record<string, string | undefined>)[status] ?? FALLBACK_MESSAGE;
+}
+
 const TIME_ONLY: Intl.DateTimeFormatOptions = { timeStyle: "short" };
 
 interface IncidentDeploymentAlertsPanelProps {
@@ -87,7 +98,7 @@ export default function IncidentDeploymentAlertsPanel({ incidentId }: IncidentDe
   } else if (!isLoading && (!data || data.status !== "listed")) {
     body = (
       <Typography variant="body2" color="text.secondary">
-        {data ? STATUS_MESSAGES[data.status] : "This incident was not found."}
+        {data ? statusMessage(data.status) : FALLBACK_MESSAGE}
       </Typography>
     );
   }

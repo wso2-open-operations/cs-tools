@@ -133,10 +133,12 @@ incident's first alert.
   else, so the later slices that group by it use the same rule.
 - **Window:** `ALERT_SMART_GROUP_WINDOW` (default 2m, at most 1h) either side of that alert, both edges included.
 - **Listed:** every alert with that key in the window except the incident's own, oldest first, at most 100, each with
-  the incident it went to (or none). `total` counts them all.
+  the incident it went to (or none). `total` counts them all; it comes from the same statement as the page
+  (`count(*) OVER ()`), so the two never disagree.
 - **No list** (`status`): `no_alerts` (none linked), `no_deployment` (a blank service or environment), and
   `default_service` (the incident is on `INCIDENT_DEFAULT_SERVICE_ID`: CSM did not know the alert's service, so the
-  name is not one to group by). An unknown incident is a 404.
+  name is not one to group by). An unknown incident is a 404. The portal shows a generic line for a status it does
+  not know, so a new status never leaves the card empty.
 - **No new index.** `alert_gateway_received_on_idx` bounds the rows to the window before the key is compared. An
   index on the key waits until the key is final (slice A).
 - **Not in the alert pipeline:** it reads the stored alerts, so it works under every `ALERTING_VERSION`.

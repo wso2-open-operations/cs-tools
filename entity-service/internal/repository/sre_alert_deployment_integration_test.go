@@ -47,6 +47,8 @@ const (
 	itDeployIncidentEmpty = "22222222-0000-4000-8000-0000000000a4"
 	itDeployIncidentRLS   = "22222222-0000-4000-8000-0000000000a5"
 	itDeployService       = "22222222-0000-4000-8000-0000000000b1"
+	// itDeployOtherService is a default service id that is not the incident's: it only has to differ.
+	itDeployOtherService = "22222222-0000-4000-8000-0000000000b2"
 )
 
 var itDeployIncidents = []string{itDeployIncidentA, itDeployIncidentB, itDeployIncidentBlank, itDeployIncidentEmpty, itDeployIncidentRLS}
@@ -191,7 +193,7 @@ func TestSreAlertRepositoryIntegration_DeploymentAlerts(t *testing.T) {
 	if err != nil || def.Status != domain.DeploymentAlertsDefaultService || len(def.Alerts) != 0 || def.WindowStart != nil {
 		t.Fatalf("default service: %+v, %v; want status default_service and no alerts", def, err)
 	}
-	other, err := repo.DeploymentAlerts(ctx, domain.DeploymentAlertsQuery{IncidentID: a, Window: window, Limit: 100, DefaultServiceID: itDeployIncidentB})
+	other, err := repo.DeploymentAlerts(ctx, domain.DeploymentAlertsQuery{IncidentID: a, Window: window, Limit: 100, DefaultServiceID: itDeployOtherService})
 	if err != nil || other.Status != domain.DeploymentAlertsListed || other.Total != 3 {
 		t.Fatalf("another default service: %+v, %v; want the listed alerts", other, err)
 	}
@@ -236,7 +238,10 @@ func TestSreAlertRepositoryIntegration_DeploymentAlertsHiddenWithoutInternalIden
 	if err != nil {
 		t.Fatalf("DeploymentAlerts as a customer: %v", err)
 	}
-	if got != nil && len(got.Alerts) != 0 {
-		t.Fatalf("a caller that is not internal saw %v, want no alerts", alertNumbers(got.Alerts))
+	// Nothing about the deployment may show, not only the rows: no total, no key and no window.
+	if got != nil && (len(got.Alerts) != 0 || got.Total != 0 || got.Service != "" || got.Environment != "" ||
+		got.WindowStart != nil || got.WindowEnd != nil) {
+		t.Fatalf("a caller that is not internal saw %v (total %d, deployment %q / %q, window %v - %v), want nothing",
+			alertNumbers(got.Alerts), got.Total, got.Service, got.Environment, got.WindowStart, got.WindowEnd)
 	}
 }

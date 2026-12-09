@@ -295,22 +295,17 @@ func (r *sreAlertRepository) DeploymentAlerts(ctx context.Context, q domain.Depl
 	}
 	start, end := first.Add(-q.Window), first.Add(q.Window)
 	out.Status, out.Service, out.Environment, out.WindowStart, out.WindowEnd = domain.DeploymentAlertsListed, service, environment, &start, &end
-	args := []any{service, environment, start, end, q.IncidentID}
-	if err := r.db.QueryRow(ctx, `SELECT count(*)`+sreAlertFrom+deploymentAlertsWhere, args...).Scan(&out.Total); err != nil {
-		return nil, fmt.Errorf("count deployment alerts of incident %s: %w", q.IncidentID, err)
-	}
-	if out.Total == 0 {
-		return out, nil
-	}
-	rows, err := r.db.Query(ctx, `SELECT `+sreAlertListColumns+sreAlertFrom+deploymentAlertsWhere+
-		` ORDER BY a.gateway_received_on, a.number LIMIT $6`, append(args, q.Limit)...)
+	// One statement, so the total and the page come from one snapshot and one scan of the window: count(*) OVER () is
+	// the number of matching rows before the LIMIT. A page with no row means no match (the limit is at least 1).
+	rows, err := r.db.Query(ctx, `SELECT `+sreAlertListColumns+`, count(*) OVER ()`+sreAlertFrom+deploymentAlertsWhere+
+		` ORDER BY a.gateway_received_on, a.number LIMIT $6`, service, environment, start, end, q.IncidentID, max(q.Limit, 1))
 	if err != nil {
 		return nil, fmt.Errorf("deployment alerts of incident %s: %w", q.IncidentID, err)
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.SreAlertListItem, error) {
 		var item domain.SreAlertListItem
 		var inc sreAlertIncidentCols
-		if err := row.Scan(sreAlertListDests(&item, &inc)...); err != nil {
+		if err := row.Scan(append(sreAlertListDests(&item, &inc), &out.Total)...); err != nil {
 			return item, err
 		}
 		item.Incident = inc.ref()
