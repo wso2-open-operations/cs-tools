@@ -1765,6 +1765,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream rejected this service's M2M credential)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream denied this service access to the incident)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No incident has that UUID or number
           content:
@@ -1832,6 +1844,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream denied this service access to the incident)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No incident has that UUID or number
           content:
@@ -1845,7 +1863,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "422":
-          description: No CSM user has the acknowledgedBy email
+          description: No active CSM user, or more than one, has the acknowledgedBy email
           content:
             application/json:
               schema:

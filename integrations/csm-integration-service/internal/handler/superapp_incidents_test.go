@@ -37,6 +37,7 @@ const (
 type fakeSuperAppEntity struct {
 	incident     map[string]any    // entity-service IncidentView; nil means 404
 	users        map[string]string // user id → email
+	inactive     map[string]bool   // user ids that are not active
 	getErr       error
 	updateErr    error
 	updateCalls  int
@@ -86,6 +87,7 @@ func (f *fakeSuperAppEntity) SearchUsers(_ context.Context, body []byte) ([]byte
 		Filters struct {
 			Emails  []string `json:"emails"`
 			UserIDs []string `json:"userIds"`
+			Active  *bool    `json:"active"`
 		} `json:"filters"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -93,6 +95,9 @@ func (f *fakeSuperAppEntity) SearchUsers(_ context.Context, body []byte) ([]byte
 	}
 	var found []map[string]string
 	for id, email := range f.users {
+		if req.Filters.Active != nil && *req.Filters.Active == f.inactive[id] {
+			continue
+		}
 		for _, want := range req.Filters.UserIDs {
 			if want == id {
 				found = append(found, map[string]string{"id": id, "email": email})
@@ -274,6 +279,28 @@ func TestSuperAppAcknowledgeIncident(t *testing.T) {
 		assertStatus(t, w, http.StatusOK)
 		if entity.updateCalls != 1 {
 			t.Errorf("updates = %d, want 1", entity.updateCalls)
+		}
+	})
+
+	t.Run("an email two active users share is 422, not a guess", func(t *testing.T) {
+		entity := newSAEntity(newSAIncident("NEW", ""))
+		entity.users[saOtherID] = "me@wso2.com"
+		w := acknowledgeSuperAppIncident(NewSuperAppIncidentHandler(entity), saIncidentID, `{"acknowledgedBy":"me@wso2.com"}`)
+		assertStatus(t, w, http.StatusUnprocessableEntity)
+		assertErrorMessage(t, w, errMsgAcknowledgerAmbiguous)
+		if entity.updateCalls != 0 {
+			t.Errorf("updates = %d, want none", entity.updateCalls)
+		}
+	})
+
+	t.Run("an inactive user with the same email is not assigned", func(t *testing.T) {
+		entity := newSAEntity(newSAIncident("NEW", ""))
+		entity.users[saOtherID] = "me@wso2.com"
+		entity.inactive = map[string]bool{saOtherID: true}
+		w := acknowledgeSuperAppIncident(NewSuperAppIncidentHandler(entity), saIncidentID, `{"acknowledgedBy":"me@wso2.com"}`)
+		assertStatus(t, w, http.StatusOK)
+		if entity.updateBody["assignedEngineerId"] != saUserID {
+			t.Errorf("assignedEngineerId = %v, want the active user %s", entity.updateBody["assignedEngineerId"], saUserID)
 		}
 	})
 

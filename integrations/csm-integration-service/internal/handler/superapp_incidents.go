@@ -64,6 +64,7 @@ const (
 	errMsgInvalidIncidentID      = "Invalid incident ID: expected an incident UUID or number."
 	errMsgInvalidAcknowledgedBy  = "The 'acknowledgedBy' field must be an email address."
 	errMsgAcknowledgerNotFound   = "No CSM user has the email in 'acknowledgedBy'."
+	errMsgAcknowledgerAmbiguous  = "More than one active CSM user has the email in 'acknowledgedBy'."
 	errMsgAcknowledgeFailed      = "Failed to acknowledge incident."
 	errMsgGetSuperAppIncidentErr = "Failed to retrieve incident."
 )
@@ -157,6 +158,10 @@ func (h *SuperAppIncidentHandler) AcknowledgeIncident(w http.ResponseWriter, r *
 	}
 
 	userID, err := h.userIDByEmail(r.Context(), email)
+	if errors.Is(err, errAmbiguousUser) {
+		writeError(w, http.StatusUnprocessableEntity, errMsgAcknowledgerAmbiguous)
+		return
+	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity SearchUsers failed", "err", summarizeErr(err))
 		mapUpstreamError(w, err, errMsgAcknowledgeFailed)
@@ -263,11 +268,19 @@ func (h *SuperAppIncidentHandler) resolveIncidentID(ctx context.Context, raw str
 	return found.Incidents[0].ID, nil
 }
 
-// userIDByEmail returns the platform user UUID for an email, or "" when no user has it.
+// errAmbiguousUser is userIDByEmail's answer when more than one active user has the email.
+var errAmbiguousUser = errors.New("more than one active user has the email")
+
+// userIDByEmail returns the UUID of the one active platform user with an email, or "" when
+// there is none. Emails are not unique on users, so it never picks among several: more than
+// one is errAmbiguousUser, and the incident is not assigned to a guess.
 func (h *SuperAppIncidentHandler) userIDByEmail(ctx context.Context, email string) (string, error) {
-	users, err := h.searchUsers(ctx, map[string][]string{"emails": {email}})
+	users, err := h.searchUsers(ctx, map[string]any{"emails": []string{email}, "active": true}, 2)
 	if err != nil || len(users) == 0 {
 		return "", err
+	}
+	if len(users) > 1 {
+		return "", errAmbiguousUser
 	}
 	return users[0].ID, nil
 }
@@ -275,7 +288,7 @@ func (h *SuperAppIncidentHandler) userIDByEmail(ctx context.Context, email strin
 // userEmail returns a user's email, or nil when it cannot be looked up; acknowledgedBy is
 // informational, so a failed lookup does not fail the request.
 func (h *SuperAppIncidentHandler) userEmail(ctx context.Context, userID string) *string {
-	users, err := h.searchUsers(ctx, map[string][]string{"userIds": {userID}})
+	users, err := h.searchUsers(ctx, map[string]any{"userIds": []string{userID}}, 1)
 	if err != nil {
 		slog.WarnContext(ctx, "entity SearchUsers failed; acknowledgedBy left empty", "err", summarizeErr(err))
 		return nil
@@ -291,10 +304,10 @@ type entityUser struct {
 	Email string `json:"email"`
 }
 
-func (h *SuperAppIncidentHandler) searchUsers(ctx context.Context, filters map[string][]string) ([]entityUser, error) {
+func (h *SuperAppIncidentHandler) searchUsers(ctx context.Context, filters map[string]any, limit int) ([]entityUser, error) {
 	body, err := json.Marshal(map[string]any{
 		"filters":    filters,
-		"pagination": map[string]int{"limit": 1},
+		"pagination": map[string]int{"limit": limit},
 	})
 	if err != nil {
 		return nil, err
