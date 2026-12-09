@@ -4103,6 +4103,28 @@ export interface BeSreAlertSearchResponse {
   limit: number;
 }
 
+/**
+ * Why an incident's deployment panel lists alerts or not: `listed` (its first alert names a deployment; the list may
+ * still be empty), `no_alerts` (no alert is linked), `no_deployment` (the first alert has a blank service or
+ * environment) or `default_service` (the incident is on the default service, so its service name is no deployment).
+ */
+export type BeDeploymentAlertsStatus = "listed" | "no_alerts" | "no_deployment" | "default_service";
+
+/** `GET /incidents/{id}/deployment-alerts`: other alerts from the same deployment around the incident's first alert. */
+export interface BeIncidentDeploymentAlerts {
+  status: BeDeploymentAlertsStatus;
+  /** The deployment's service, lower case and trimmed; empty unless `status` is `listed`. */
+  service: string;
+  /** The deployment's environment, lower case and trimmed; empty unless `status` is `listed`. */
+  environment: string;
+  windowStart: string | null;
+  windowEnd: string | null;
+  /** Oldest first, at most 100; never the incident's own alerts. */
+  alerts: BeSreAlert[];
+  /** Every match; can exceed `alerts.length`. */
+  total: number;
+}
+
 /** Distinct filter values of the alerts received in the last 30 days. */
 export interface BeSreAlertFacets {
   environments: string[];

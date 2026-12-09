@@ -1244,6 +1244,13 @@ func (c *CustomerEntityClient) GetSreAlertFacets(ctx context.Context) ([]byte, e
 	return c.do(ctx, http.MethodGet, "/sre-alerts/facets", nil)
 }
 
+// GetIncidentDeploymentAlerts calls GET /incidents/{id}/deployment-alerts on the
+// entity service: the incident page's deployment panel. Response is returned as
+// raw JSON.
+func (c *CustomerEntityClient) GetIncidentDeploymentAlerts(ctx context.Context, incidentID string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/incidents/%s/deployment-alerts", url.PathEscape(incidentID)), nil)
+}
+
 // CreateOutage calls POST /outages on the entity service.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) CreateOutage(ctx context.Context, body []byte) ([]byte, error) {

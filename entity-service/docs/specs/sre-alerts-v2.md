@@ -122,6 +122,27 @@ Alert Edge (a stand-in locally and in CI), which queues them on SQS and Service 
 to the right incident with the right work notes, or dead-lettered, in `v2` and in `hybrid`, locally, in CI or against the
 dev environment. Scenarios and how to run it: `sre-alerts-v2-e2e.md`.
 
+## Smart incidents, slice 1: the deployment panel
+
+Read only: it shows a grouping, it makes none. `GET /incidents/{id}/deployment-alerts` (internal only; the portal's
+incident page, Alerts tab, under the incident's own alerts) lists other alerts from the same deployment as the
+incident's first alert.
+
+- **Deployment key:** `lower(btrim(service))` and `lower(btrim(environment))` of the first alert (the oldest linked
+  one, by `gateway_received_on` then number). Computed in SQL in `SreAlertRepository.DeploymentAlerts` and nowhere
+  else, so the later slices that group by it use the same rule.
+- **Window:** `ALERT_SMART_GROUP_WINDOW` (default 2m, at most 1h) either side of that alert, both edges included.
+- **Listed:** every alert with that key in the window except the incident's own, oldest first, at most 100, each with
+  the incident it went to (or none). `total` counts them all; it comes from the same statement as the page
+  (`count(*) OVER ()`), so the two never disagree.
+- **No list** (`status`): `no_alerts` (none linked), `no_deployment` (a blank service or environment), and
+  `default_service` (the incident is on `INCIDENT_DEFAULT_SERVICE_ID`: CSM did not know the alert's service, so the
+  name is not one to group by). An unknown incident is a 404. The portal shows a generic line for a status it does
+  not know, so a new status never leaves the card empty.
+- **No new index.** `alert_gateway_received_on_idx` bounds the rows to the window before the key is compared. An
+  index on the key waits until the key is final (slice A).
+- **Not in the alert pipeline:** it reads the stored alerts, so it works under every `ALERTING_VERSION`.
+
 ## Phase 2 (before v2 replaces v1)
 
 1. **Mute rules** once they are on main: hold back matching alerts (MUTED) and re-check them when the rule ends.

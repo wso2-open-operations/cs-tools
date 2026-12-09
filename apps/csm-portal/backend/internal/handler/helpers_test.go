@@ -1452,6 +1452,14 @@ type mockEntitySreAlertClient struct {
 	searchFn func(ctx context.Context, body []byte) ([]byte, error)
 	getFn    func(ctx context.Context, id string) ([]byte, error)
 	facetsFn func(ctx context.Context) ([]byte, error)
+	deployFn func(ctx context.Context, incidentID string) ([]byte, error)
+}
+
+func (m *mockEntitySreAlertClient) GetIncidentDeploymentAlerts(ctx context.Context, incidentID string) ([]byte, error) {
+	if m.deployFn != nil {
+		return m.deployFn(ctx, incidentID)
+	}
+	return []byte(`{"status":"no_alerts","service":"","environment":"","windowStart":null,"windowEnd":null,"alerts":[],"total":0}`), nil
 }
 
 func (m *mockEntitySreAlertClient) SearchSreAlerts(ctx context.Context, body []byte) ([]byte, error) {

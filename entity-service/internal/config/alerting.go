@@ -46,6 +46,7 @@ const (
 const (
 	maxAlertConsumerConcurrency   = 64
 	maxAlertRelatedIncidentWindow = 7 * 24 * time.Hour
+	maxAlertSmartGroupWindow      = time.Hour
 )
 
 // AlertConnectionsPerWorker is how many pool connections one alert consumer worker can hold at once: deciding an alert
@@ -94,6 +95,10 @@ type AlertingConfig struct {
 	// alert of it opens a new incident linked to it as its parent (ALERT_RELATED_INCIDENT_WINDOW, default 2m, 0 = no
 	// link, at most 7 days). It never holds a page back: the new incident pages as any other.
 	AlertRelatedIncidentWindow time.Duration
+	// AlertSmartGroupWindow is how far either side of an incident's first alert the incident page's deployment panel
+	// looks for other alerts of the same service and environment (ALERT_SMART_GROUP_WINDOW, default 2m, at most 1h;
+	// 0 lists only alerts received at the same instant). The panel reads stored alerts, so it applies in every version.
+	AlertSmartGroupWindow time.Duration
 }
 
 func loadAlertingConfig() AlertingConfig {
@@ -112,6 +117,7 @@ func loadAlertingConfig() AlertingConfig {
 		AlertProcessorCallerID:          strings.TrimSpace(os.Getenv("ALERT_PROCESSOR_CALLER_ID")),
 		AlertProcessorMaxIncidentAge:    envDurationOrOff("ALERT_PROCESSOR_MAX_INCIDENT_AGE", 10*time.Minute),
 		AlertRelatedIncidentWindow:      envDurationOrZero("ALERT_RELATED_INCIDENT_WINDOW", 2*time.Minute),
+		AlertSmartGroupWindow:           envDurationOrZero("ALERT_SMART_GROUP_WINDOW", 2*time.Minute),
 	}
 }
 
@@ -179,8 +185,12 @@ func (c *AlertingConfig) AlertSQSResolvedRegion() string {
 	return ""
 }
 
-// validateAlerting refuses a hybrid or v2 deployment that could not run the whole pipeline. v1 checks nothing.
+// validateAlerting refuses a hybrid or v2 deployment that could not run the whole pipeline. v1 checks only the
+// deployment panel's window, which every version uses.
 func (c *Config) validateAlerting() error {
+	if c.AlertSmartGroupWindow > maxAlertSmartGroupWindow {
+		return fmt.Errorf("ALERT_SMART_GROUP_WINDOW (%s) must be at most %s", c.AlertSmartGroupWindow, maxAlertSmartGroupWindow)
+	}
 	switch c.AlertingVersion {
 	case "", AlertingVersionV1:
 		return nil

@@ -177,6 +177,14 @@ vi.mock("@features/csm-operations/api/useSearchChildIncidents", () => ({
 const sreAlertSearchMock = vi.hoisted(() => vi.fn());
 let sreAlertRows: BeSreAlert[] = [];
 vi.mock("@features/csm-operations/api/useSreAlerts", () => ({
+  useGetIncidentDeploymentAlerts: () => ({
+    data: { status: "no_alerts", service: "", environment: "", windowStart: null, windowEnd: null, alerts: [], total: 0 },
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    dataUpdatedAt: 0,
+    refetch: vi.fn(),
+  }),
   useSearchSreAlerts: (payload: unknown) => {
     sreAlertSearchMock(payload);
     return {

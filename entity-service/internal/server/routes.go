@@ -3123,10 +3123,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// only, read-only, and internal only twice over: internalOnly on the route and alert's own RLS.
 	// /sre-alerts, because /alerts/{id} is ServiceNow's incident alert.
 	if db != nil {
-		sreAlertHandler := handler.NewSreAlertHandler(service.NewSreAlertService(repository.NewSreAlertRepository(repository.NewScoped(db))))
+		sreAlertHandler := handler.NewSreAlertHandler(service.NewSreAlertService(repository.NewSreAlertRepository(repository.NewScoped(db)),
+			service.WithDeploymentPanel(cfg.AlertSmartGroupWindow, cfg.IncidentDefaultServiceID)))
 		mux.HandleFunc("POST /sre-alerts/search", internalOnly(accessSvc, sreAlertHandler.SearchSreAlerts))
 		mux.HandleFunc("GET /sre-alerts/facets", internalOnly(accessSvc, sreAlertHandler.GetSreAlertFacets))
 		mux.HandleFunc("GET /sre-alerts/{id}", internalOnly(accessSvc, sreAlertHandler.GetSreAlert))
+		mux.HandleFunc("GET /incidents/{id}/deployment-alerts", internalOnly(accessSvc, sreAlertHandler.GetIncidentDeploymentAlerts))
 	}
 
 	// Postgres-backed, and deliberately separate from outageHandler above:

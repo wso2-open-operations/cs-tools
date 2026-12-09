@@ -17339,6 +17339,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /incidents/{id}/deployment-alerts:
+    get:
+      summary: The incident's deployment panel.
+      description: >
+        Other alerts from the same deployment as the incident's first alert (the oldest linked alert): the same service
+        and environment, ignoring case and surrounding spaces, received within ALERT_SMART_GROUP_WINDOW (default 2m)
+        either side of it, oldest first, at most 100. The incident's own alerts are left out. status says why the list
+        is empty when it is: no_alerts (none linked), no_deployment (the first alert has a blank service or environment)
+        or default_service (the incident is on INCIDENT_DEFAULT_SERVICE_ID). Read only. Internal callers only.
+      operationId: getIncidentDeploymentAlerts
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's UUID.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The deployment and its other alerts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentDeploymentAlerts'
+        "400":
+          description: The id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Incident not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /alert-mute-rules/search:
     post:
       summary: Search alert mute rules.
@@ -41400,6 +41455,34 @@ components:
               type: string
               nullable: true
               description: The source's request body as text, kept on every alert of a message; null when no body was stored.
+    IncidentDeploymentAlerts:
+      type: object
+      required: [status, service, environment, windowStart, windowEnd, alerts, total]
+      properties:
+        status:
+          type: string
+          enum: [listed, no_alerts, no_deployment, default_service]
+        service:
+          type: string
+          description: The deployment's service, lower case and trimmed; empty unless status is listed.
+        environment:
+          type: string
+          description: The deployment's environment, lower case and trimmed; empty unless status is listed.
+        windowStart:
+          type: string
+          format: date-time
+          nullable: true
+        windowEnd:
+          type: string
+          format: date-time
+          nullable: true
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SreAlertListItem'
+        total:
+          type: integer
+          description: Every matching alert; alerts holds at most 100 of them.
     SreAlertFacets:
       type: object
       properties:

@@ -18,6 +18,7 @@ import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
 import type {
+  BeIncidentDeploymentAlerts,
   BeSreAlertDetail,
   BeSreAlertFacets,
   BeSreAlertSearchPayload,
@@ -67,5 +68,22 @@ export function useSreAlertFacets(): UseQueryResult<BeSreAlertFacets, Error> {
         sources: [],
       },
     staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * The incident page's deployment panel (`GET /incidents/{id}/deployment-alerts`): other alerts of the service and
+ * environment of the incident's first alert, around that alert. The backend decides the deployment and the window.
+ */
+export function useGetIncidentDeploymentAlerts(
+  incidentId: string | undefined,
+): UseQueryResult<BeIncidentDeploymentAlerts | null, Error> {
+  const api = useBackendApi();
+  return useQuery<BeIncidentDeploymentAlerts | null, Error>({
+    queryKey: [ApiQueryKeys.INCIDENT_DEPLOYMENT_ALERTS, incidentId ?? ""],
+    queryFn: () =>
+      api.get<BeIncidentDeploymentAlerts>(`/incidents/${encodeURIComponent(incidentId ?? "")}/deployment-alerts`),
+    enabled: !!incidentId,
+    staleTime: 30_000,
   });
 }

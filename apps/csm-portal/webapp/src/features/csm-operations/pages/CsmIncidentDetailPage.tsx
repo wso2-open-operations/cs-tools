@@ -69,6 +69,7 @@ import EntityRefLink from "@features/csm-operations/components/EntityRefLink";
 import { WorkItemSlaTable } from "@features/csm-sla/components/WorkItemSlaTable";
 import IncidentTasksWidget from "@features/csm-operations/components/IncidentTasksWidget";
 import ChildIncidentsWidget from "@features/csm-operations/components/ChildIncidentsWidget";
+import IncidentDeploymentAlertsPanel from "@features/csm-operations/components/IncidentDeploymentAlertsPanel";
 import IncidentSreAlertsWidget from "@features/csm-operations/components/IncidentSreAlertsWidget";
 import { useSearchChildIncidents } from "@features/csm-operations/api/useSearchChildIncidents";
 import { INCIDENT_RESOLUTION_CODE_LABELS } from "@features/csm-operations/utils/incidentResolution";
@@ -1330,8 +1331,11 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       )}
 
       {activeTab === "alerts" && (
-        // Mounted only while this tab is active, so the alert search is lazy.
-        <IncidentSreAlertsWidget incidentId={incident.id as string} />
+        // Mounted only while this tab is active, so the alert search and the deployment panel are lazy.
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <IncidentSreAlertsWidget incidentId={incident.id as string} />
+          <IncidentDeploymentAlertsPanel incidentId={incident.id as string} />
+        </Box>
       )}
 
       {activeTab === "sla" && (

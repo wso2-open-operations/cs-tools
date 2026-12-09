@@ -41,6 +41,7 @@ func alertingConfig() Config {
 		AlertConsumerConcurrency:        8,
 		AlertProcessorCallerID:          "00000000-0000-4000-8000-000000000002",
 		AlertProcessorMaxIncidentAge:    10 * time.Minute,
+		AlertSmartGroupWindow:           2 * time.Minute,
 	}
 	return c
 }
@@ -53,6 +54,13 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 	}{
 		{name: "complete", change: func(*Config) {}},
 		{name: "v1 ignores everything else", change: func(c *Config) { c.AlertingConfig = AlertingConfig{AlertingVersion: AlertingVersionV1} }},
+		// The deployment panel reads stored alerts in every version, so its window is checked under v1 too.
+		{name: "v1 with a smart group window over 1h", change: func(c *Config) {
+			c.AlertingConfig = AlertingConfig{AlertingVersion: AlertingVersionV1, AlertSmartGroupWindow: 2 * time.Hour}
+		}, wantErr: "ALERT_SMART_GROUP_WINDOW"},
+		{name: "a smart group window of 0", change: func(c *Config) { c.AlertSmartGroupWindow = 0 }},
+		{name: "a smart group window of 1h", change: func(c *Config) { c.AlertSmartGroupWindow = time.Hour }},
+		{name: "a smart group window over 1h", change: func(c *Config) { c.AlertSmartGroupWindow = time.Hour + time.Second }, wantErr: "ALERT_SMART_GROUP_WINDOW"},
 		{name: "unknown version", change: func(c *Config) { c.AlertingVersion = "v3" }, wantErr: "ALERTING_VERSION must be"},
 		{name: "no database", change: func(c *Config) { c.DBUser, c.DBPassword, c.DBName = "", "", "" }, wantErr: "DB_USER"},
 		{name: "no default service", change: func(c *Config) { c.IncidentDefaultServiceID = "" }, wantErr: "INCIDENT_DEFAULT_SERVICE_ID"},
@@ -147,7 +155,7 @@ func TestAlertQueuesWithoutPipeline(t *testing.T) {
 }
 
 func TestLoad_AlertingDefaults(t *testing.T) {
-	for _, key := range []string{"ALERTING_VERSION", "ALERT_CONSUMER_CONCURRENCY", "ALERT_PROCESSOR_MAX_INCIDENT_AGE", "ALERT_RELATED_INCIDENT_WINDOW"} {
+	for _, key := range []string{"ALERTING_VERSION", "ALERT_CONSUMER_CONCURRENCY", "ALERT_PROCESSOR_MAX_INCIDENT_AGE", "ALERT_RELATED_INCIDENT_WINDOW", "ALERT_SMART_GROUP_WINDOW"} {
 		t.Setenv(key, "")
 	}
 	c := Load()
@@ -159,6 +167,20 @@ func TestLoad_AlertingDefaults(t *testing.T) {
 	}
 	if c.AlertRelatedIncidentWindow != 2*time.Minute {
 		t.Errorf("related incident window %s, want 2m", c.AlertRelatedIncidentWindow)
+	}
+	if c.AlertSmartGroupWindow != 2*time.Minute {
+		t.Errorf("smart group window %s, want 2m", c.AlertSmartGroupWindow)
+	}
+}
+
+func TestLoad_AlertSmartGroupWindow(t *testing.T) {
+	t.Setenv("ALERT_SMART_GROUP_WINDOW", "90s")
+	if c := Load(); c.AlertSmartGroupWindow != 90*time.Second {
+		t.Errorf("smart group window %s, want 90s", c.AlertSmartGroupWindow)
+	}
+	t.Setenv("ALERT_SMART_GROUP_WINDOW", "two minutes")
+	if c := Load(); c.AlertSmartGroupWindow != 2*time.Minute {
+		t.Errorf("smart group window %s for a value that does not parse, want the default 2m", c.AlertSmartGroupWindow)
 	}
 }
 
