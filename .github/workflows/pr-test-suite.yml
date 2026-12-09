@@ -1,0 +1,195 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+
+# Manual "test this pull request" suite. This is the ONLY entry point: nothing
+# here runs on push or pull_request. Dispatch it from the Actions tab or with
+#   gh workflow run pr-test-suite.yml -f pr=<PR URL or number>
+# See README-pr-test-suite.md.
+#
+# Commit binding: resolve turns the pull request into ONE exact 40-hex commit
+# sha and every component receives only that sha as `ref`. For an open,
+# mergeable PR that is GitHub's test merge commit (the PR merged into its
+# base, verified to have the PR head as second parent); otherwise the PR head
+# commit alone, and the summary says so loudly. The PR moving mid-run changes
+# nothing: the sha is fixed.
+#
+# Suite code vs code under test, on purpose: the `uses: ./.github/workflows/...`
+# lines below, and every gate script the suite runs, come from the suite's own
+# checkout, which is whatever the dispatching ref contains (the suite's own
+# branch), never the pull request. The pull request is checked out separately
+# into pr/ by each reusable workflow through its `repository` and `ref`
+# inputs and is treated as data. A PR that edits these workflows does not
+# change how it is tested.
+#
+# `repository` must be the upstream repository or a fork of it.
+#
+# GitHub only lets you dispatch a workflow_dispatch workflow that exists on
+# the repository's default branch (or one already registered by an earlier
+# event on another branch). See README-pr-test-suite.md.
+name: PR test suite
+
+run-name: "PR test suite: ${{ inputs.pr }} (${{ inputs.components }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request URL (https://github.com/<owner>/<repo>/pull/<n>) or number"
+        required: true
+        type: string
+      components:
+        description: "all, or a comma list of: entity-service, go-services, webapps, openapi"
+        required: false
+        default: all
+        type: string
+      repository:
+        description: "Repository the PR belongs to (a full PR URL overrides this)"
+        required: false
+        default: wso2-open-operations/cs-tools
+        type: string
+
+permissions:
+  contents: read
+
+# One run per PR input string: a newer dispatch for the same input replaces
+# the older one. (The number is only known after resolve, so a URL and a bare
+# number for the same PR do not share a group.)
+concurrency:
+  group: pr-test-suite-${{ inputs.repository }}-${{ inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: Resolve PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    timeout-minutes: 10
+    outputs:
+      repository: ${{ steps.resolve.outputs.repository }}
+      number: ${{ steps.resolve.outputs.number }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      components: ${{ steps.resolve.outputs.components }}
+      run_entity_service: ${{ steps.resolve.outputs.run_entity_service }}
+      run_go_services: ${{ steps.resolve.outputs.run_go_services }}
+      run_webapps: ${{ steps.resolve.outputs.run_webapps }}
+      run_openapi: ${{ steps.resolve.outputs.run_openapi }}
+    steps:
+      # The resolver script comes from the suite's own ref, not the PR.
+      - name: Checkout suite scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+          # No caching anywhere in this suite.
+
+      # Inputs reach the script through env only, never through the command
+      # line. The PR title and body are untrusted and are read by the script
+      # from the API, so they never touch an expression either.
+      - name: Resolve pull request and components
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_INPUT: ${{ inputs.pr }}
+          REPOSITORY: ${{ inputs.repository }}
+          COMPONENTS: ${{ inputs.components }}
+        run: bash .github/scripts/resolve-pr.sh
+
+  entity-service:
+    name: Entity service
+    needs: resolve
+    if: needs.resolve.outputs.run_entity_service == 'true'
+    uses: ./.github/workflows/_pr-entity-service.yml
+    with:
+      repository: ${{ needs.resolve.outputs.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  go-services:
+    name: Go services
+    needs: resolve
+    if: needs.resolve.outputs.run_go_services == 'true'
+    uses: ./.github/workflows/_pr-go-services.yml
+    with:
+      repository: ${{ needs.resolve.outputs.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  webapps:
+    name: Webapps
+    needs: resolve
+    if: needs.resolve.outputs.run_webapps == 'true'
+    uses: ./.github/workflows/_pr-webapps.yml
+    with:
+      repository: ${{ needs.resolve.outputs.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  openapi:
+    name: OpenAPI specs
+    needs: resolve
+    if: needs.resolve.outputs.run_openapi == 'true'
+    uses: ./.github/workflows/_pr-openapi.yml
+    with:
+      repository: ${{ needs.resolve.outputs.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  report:
+    name: Report
+    needs: [resolve, entity-service, go-services, webapps, openapi]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarize and gate
+        env:
+          RESOLVE: ${{ needs.resolve.result }}
+          ENTITY_SERVICE: ${{ needs.entity-service.result }}
+          GO_SERVICES: ${{ needs.go-services.result }}
+          WEBAPPS: ${{ needs.webapps.result }}
+          OPENAPI: ${{ needs.openapi.result }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+          TESTED_REF: ${{ needs.resolve.outputs.ref }}
+        run: |
+          set -u
+          {
+            printf '## Result\n\n'
+            printf 'PR #%s, tested commit `%s`\n\n' "${PR_NUMBER:-?}" "${TESTED_REF:-?}"
+            printf '| Component | Result |\n|---|---|\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          if [ "$RESOLVE" != "success" ]; then
+            printf '| resolve | %s |\n' "$RESOLVE" >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          fi
+          row() {
+            case "$2" in
+              success) printf '| %s | passed |\n' "$1" ;;
+              skipped) printf '| %s | not selected |\n' "$1" ;;
+              *) printf '| %s | **%s** |\n' "$1" "$2"; return 1 ;;
+            esac
+          }
+          { row entity-service "$ENTITY_SERVICE" || failed=1
+            row go-services "$GO_SERVICES" || failed=1
+            row webapps "$WEBAPPS" || failed=1
+            row openapi "$OPENAPI" || failed=1
+          } >> "$GITHUB_STEP_SUMMARY"
+          # "not selected" is only trustworthy when resolve succeeded.
+          if [ "$failed" -ne 0 ]; then
+            printf '\nAt least one selected component did not pass.\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::At least one selected component did not pass (see the summary)."
+            exit 1
+          fi
+          printf '\nAll selected components passed.\n' >> "$GITHUB_STEP_SUMMARY"

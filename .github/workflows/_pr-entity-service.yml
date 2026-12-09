@@ -1,0 +1,251 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Reusable entity-service check, called by pr-test-suite.yml. Never runs on its
+# own: workflow_call only, no secrets, fictional data, throwaway database.
+#
+# Trust split. The PR is untrusted input, so two checkouts are made, both with
+# persist-credentials: false:
+#   suite/  this repository at the commit the suite itself runs from
+#           (github.sha). All CI helpers, the known-failures list and the skip
+#           allowlist come from here: .github/scripts/entity-service/.
+#   pr/     the code under test, at exactly inputs.ref. inputs.ref must be a
+#           full 40-hex commit sha: it is validated before checkout and the
+#           checked-out HEAD is compared with it afterwards. The PR can change
+#           Go code, tests and migrations, but not the scripts or lists that
+#           judge them. Nothing is cached (no actions/cache, setup-go cache off).
+#
+# What it checks, in a PostgreSQL 18 service container:
+#   1. go build and go vet of pr/entity-service.
+#   2. Every migration applied from an empty database in the canonical order
+#      (4-digit track, then the 1NNNNN RLS track, then the 6-digit .up.sql
+#      track), then the test database variables are set.
+#   3. go test -json -count=1 -p 1 over ./... . Tests named in
+#      known-failures.txt are excluded (-skip); each group has its observed
+#      reason above it. That list is debt, never a place to park a red test.
+#   4. Skips FAIL the job unless listed in skip-allowlist.txt. Most integration
+#      tests skip silently when their database variable is unset, so a plain
+#      `go test` is green while running almost nothing; a skip here means a
+#      test lost its database and must be fixed or listed, with a reason.
+#
+# Informational, never fails the job (steps marked continue-on-error):
+#   - Migration health: every migration file applied one at a time to a second
+#     fresh database, with the count of failures and the first error line of
+#     each in the step summary and in the migration-health artifact.
+#   - Route hit map: a static estimate of which registered routes no test file
+#     mentions. Not coverage.
+#
+# Reading the lists (in suite/.github/scripts/entity-service/): a line in
+# known-failures.txt is an exact top-level test name without its "Test" prefix
+# (letters, digits and underscores only; the Test step rejects anything else,
+# so a wildcard cannot hide a future test). A line in skip-allowlist.txt is a regular
+# expression matched against "<package path>/<TestName>", or "msg: <regex>"
+# to match the text the test printed when it skipped.
+name: PR entity-service tests
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: Repository to test, as owner/name
+        required: true
+        type: string
+      ref:
+        description: Exact 40-hex commit sha to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-entity-service-${{ inputs.repository }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  entity-service:
+    name: Entity service
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: pr/entity-service
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: csm_test
+          # Throwaway CI container. Some tests create a short-lived role with
+          # no password and connect as it, which needs trust auth.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d csm_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      SUPER_URL: postgres://postgres:postgres@127.0.0.1:5432/csm_test?sslmode=disable
+      APP_URL: postgres://csm_app:csm_app_pw@127.0.0.1:5432/csm_test?sslmode=disable
+      HEALTH_URL: postgres://postgres:postgres@127.0.0.1:5432/csm_migration_health?sslmode=disable
+      # Suite-owned helpers and lists, never taken from the PR tree.
+      CI_DIR: ${{ github.workspace }}/suite/.github/scripts/entity-service
+      ENTITY_DIR: ${{ github.workspace }}/pr/entity-service
+      REF_INPUT: ${{ inputs.ref }}
+
+    steps:
+      - name: Validate ref
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ! [[ "$REF_INPUT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::ref must be a full 40-hex commit sha"
+            exit 1
+          fi
+
+      - name: Checkout suite (trusted scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: suite
+          persist-credentials: false
+
+      - name: Checkout PR (code under test)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: pr
+          persist-credentials: false
+
+      - name: Assert checked-out commit
+        working-directory: ${{ github.workspace }}
+        run: |
+          actual=$(git -C pr rev-parse HEAD)
+          if [ "$actual" != "$REF_INPUT" ]; then
+            echo "::error::pr checkout is $actual, expected $REF_INPUT"
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: pr/entity-service/go.mod
+          cache: false
+
+      - name: Prepare output directory
+        run: |
+          echo "OUT_DIR=$RUNNER_TEMP/entity-service-out" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/entity-service-out"
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      # Same file order as `make migrate`, but a failing file is recorded and
+      # the loop carries on (see apply-migrations.sh), so the tests
+      # still run and show what that failure breaks. Writes the test database
+      # variables to $GITHUB_ENV.
+      - name: Migrate and prepare test database
+        env:
+          MIGRATION_REPORT: ${{ runner.temp }}/entity-service-out/test-db-migration-report.tsv
+        run: $CI_DIR/test-db-setup.sh >> "$GITHUB_ENV"
+
+      # -p 1: packages share one database and fixture ids, and run in parallel
+      # they delete each other's rows (observed foreign-key failures).
+      - name: Test
+        run: |
+          rc=0
+          if grep -Ev '^[[:space:]]*(#|$)' "$CI_DIR/known-failures.txt" | grep -Evq '^[A-Za-z0-9_]+$'; then
+            echo "::error::known-failures.txt entries must be exact test names (letters, digits, underscore)"
+            grep -Ev '^[[:space:]]*(#|$)' "$CI_DIR/known-failures.txt" | grep -Ev '^[A-Za-z0-9_]+$'
+            exit 1
+          fi
+          exclude=$({ grep -Ev '^[[:space:]]*(#|$)' "$CI_DIR/known-failures.txt" || true; } | paste -sd'|' -)
+          skip_args=()
+          if [ -n "$exclude" ]; then skip_args=(-skip "^Test(${exclude})\$"); fi
+          go test -json -count=1 -p 1 "${skip_args[@]}" ./... \
+            > "$OUT_DIR/go-test.json" || rc=$?
+          # No pipefail here: take the checker's own status from PIPESTATUS right
+          # after the pipeline, or a failing checker is hidden by a successful tee.
+          python3 "$CI_DIR/check-skips.py" "$OUT_DIR/go-test.json" "$CI_DIR/skip-allowlist.txt" \
+            | tee "$OUT_DIR/check-skips.txt"
+          skips_rc=${PIPESTATUS[0]}
+          if [ "$skips_rc" -ne 0 ]; then rc=$skips_rc; fi
+          python3 "$CI_DIR/ci-summary.py" tests "$OUT_DIR/go-test.json" "$OUT_DIR/check-skips.txt" \
+            >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      # Informational. Applies each migration file to a brand-new database,
+      # independent of the test database, and reports how many fail.
+      - name: Migration health (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/csm_test?sslmode=disable" \
+            -v ON_ERROR_STOP=1 -c "CREATE DATABASE csm_migration_health"
+          "$CI_DIR/apply-migrations.sh" "$HEALTH_URL" "$OUT_DIR/migration-health.tsv"
+          python3 "$CI_DIR/ci-summary.py" migrations "$OUT_DIR/migration-health.tsv" \
+            | tee "$OUT_DIR/migration-health.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Informational. Static estimate of routes no test file mentions.
+      - name: Route hit map (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          python3 "$CI_DIR/route-hit-map.py" --root "$ENTITY_DIR" --csv "$OUT_DIR/route-hit-map.csv" --md "$OUT_DIR/route-hit-map.md"
+          cat "$OUT_DIR/route-hit-map.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: entity-service-test-results
+          path: |
+            ${{ runner.temp }}/entity-service-out/go-test.json
+            ${{ runner.temp }}/entity-service-out/check-skips.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload migration health
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: entity-service-migration-health
+          path: |
+            ${{ runner.temp }}/entity-service-out/migration-health.tsv
+            ${{ runner.temp }}/entity-service-out/migration-health.md
+            ${{ runner.temp }}/entity-service-out/test-db-migration-report.tsv
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload route hit map
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: entity-service-route-hit-map
+          path: |
+            ${{ runner.temp }}/entity-service-out/route-hit-map.csv
+            ${{ runner.temp }}/entity-service-out/route-hit-map.md
+          if-no-files-found: ignore
+          retention-days: 14
