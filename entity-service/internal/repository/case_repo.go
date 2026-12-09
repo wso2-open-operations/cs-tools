@@ -895,7 +895,7 @@ func createCaseTx(ctx context.Context, tx pgx.Tx, req domain.CreateCaseRequest) 
 		row = tx.QueryRow(ctx, createServiceRequestPortalQuery,
 			req.CreatedBy, req.ProjectID, req.DeploymentID, req.DeployedProductID,
 			req.Subject, req.Description,
-			req.ConversationID, caseSeverityToEnum[req.Severity],
+			req.ConversationID, caseSeverityToEnum[req.Severity], req.IsInternal,
 		)
 	case "engagement":
 		row = tx.QueryRow(ctx, createEngagementPortalQuery,
@@ -1152,12 +1152,12 @@ const createServiceRequestPortalQuery = `
 			id, created_on, updated_on, created_by, updated_by,
 			number, wso2_id, subject, description, type,
 			project_id, deployment_id, deployed_product_id, opened_by_user_id, account_id,
-			conversation_id
+			conversation_id, is_internal
 		)
 		SELECT gen_random_uuid(), NOW(), NOW(), creator.email, creator.email,
 		       next_work_item_number('SERVICE_REQUEST'::work_item_type_enum), next_wso2_id($2::uuid), $5, $6, 'SERVICE_REQUEST'::work_item_type_enum,
 		       $2::uuid, $3::uuid, $4::uuid, creator.id, p.account_id,
-		       NULLIF($7, '')::uuid
+		       NULLIF($7, '')::uuid, $9
 		FROM creator
 		LEFT JOIN project p ON p.id = $2::uuid
 		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
@@ -1412,13 +1412,13 @@ const createServiceRequestFromServiceNowQuery = `
 			id, created_on, updated_on, created_by, updated_by,
 			number, wso2_id, subject, description, type,
 			project_id, deployment_id, deployed_product_id, account_id,
-			conversation_id
+			conversation_id, is_internal
 		)
 		VALUES (
 			$1, NOW(), NOW(), $2, $2,
 			$3, $4, $5, $6, 'SERVICE_REQUEST'::work_item_type_enum,
 			$7, $8, $9, (SELECT account_id FROM project WHERE id = $7),
-			$11
+			$11, $13
 		)
 		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
 		          subject, description, created_on, updated_on
@@ -1696,7 +1696,7 @@ func (r *caseRepo) CreateCaseFromServiceNow(ctx context.Context, req domain.Crea
 			number, wso2ID, req.Subject, req.Description,
 			req.ProjectID, deploymentIDArg, deployedProductIDArg,
 			state,
-			conversationIDArg, caseSeverityToEnum[req.Severity],
+			conversationIDArg, caseSeverityToEnum[req.Severity], req.IsInternal,
 		)
 	case "engagement":
 		row = r.db.QueryRow(ctx, createEngagementFromServiceNowQuery,
@@ -1842,7 +1842,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		        closer.id, COALESCE(closer.name, NULLIF(TRIM(CONCAT_WS(' ', closer.first_name, closer.last_name)), '')),
 		        pw.id, pw.number, pw.type::TEXT,
 		        rc_wi.id, rc_wi.number, rc_wi.type::TEXT,
-		        conv.id, conv.subject
+		        conv.id, conv.subject,
+		        wi.is_internal
 		 FROM work_item wi
 		 LEFT JOIN "case" c ON c.id = wi.id
 		 `+caseLikeJoins+`
@@ -1886,6 +1887,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		&pcID, &pcNum, &pcType,
 		&rcID, &rcNum, &rcType,
 		&convID, &convSubject,
+		&cv.IsInternal,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CaseView{}, &apierror.NotFoundError{Msg: "case not found"}

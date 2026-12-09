@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -187,6 +188,59 @@ func TestCatalogService_PassesCallerToRepo(t *testing.T) {
 			}
 			if repo.includeCSMOnly != tt.want {
 				t.Fatalf("GetCatalogItemVariables includeCSMOnly = %v, want %v", repo.includeCSMOnly, tt.want)
+			}
+		})
+	}
+}
+
+func TestCaseService_CreateCase_StaffOnlyItemByStaffIsInternal(t *testing.T) {
+	tests := []struct {
+		name   string
+		access stubAccess
+		items  csmOnlyCatalogItems
+		want   bool
+	}{
+		{"staff-only item, CSM portal staff", stubAccess{scope: csmOnlyStaffScope}, stubCSMOnlyItems{csmOnly: true}, true},
+		{"ordinary item, CSM portal staff", stubAccess{scope: csmOnlyStaffScope}, stubCSMOnlyItems{}, false},
+		{"ordinary item, customer", stubAccess{scope: csmOnlyCustomerScope}, stubCSMOnlyItems{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var created domain.CreateCaseRequest
+			repo := &stubCaseRepo{
+				createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.Case, error) {
+					created = req
+					return domain.Case{ID: "case-1"}, nil
+				},
+			}
+			svc := WithCSMOnlyCatalogItemCheck(NewCaseService(repo, stubUserRepo{}, nil, tt.access, nil), tt.items)
+
+			req := validServiceRequestCreateCaseRequest()
+			req.CreatedBy = "system"
+			if _, err := svc.CreateCase(context.Background(), req); err != nil {
+				t.Fatalf("CreateCase: %v", err)
+			}
+			if created.IsInternal != tt.want {
+				t.Fatalf("created IsInternal = %v, want %v", created.IsInternal, tt.want)
+			}
+		})
+	}
+}
+
+func TestWatchListUserEmails_InternalCaseKeepsOnlyStaff(t *testing.T) {
+	watchList := []domain.WatchListUser{{Email: "cre@wso2.com"}, {Email: "customer@example.com"}, {}}
+	for _, tt := range []struct {
+		name     string
+		internal bool
+		want     []string
+	}{
+		{"internal case", true, []string{"cre@wso2.com"}},
+		{"ordinary case", false, []string{"cre@wso2.com", "customer@example.com"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := watchListUserEmails(domain.CaseView{WatchList: watchList, IsInternal: tt.internal})
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("watchListUserEmails = %v, want %v", got, tt.want)
 			}
 		})
 	}

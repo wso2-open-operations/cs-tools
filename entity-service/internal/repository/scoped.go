@@ -198,8 +198,9 @@ func isInternalStaffArg(scope SearchScope) string {
 func queueIdentity(batch *pgx.Batch, scope SearchScope) {
 	isInternal, viewerEmail := identityArgs(scope)
 	// app.is_internal_staff rides in the same statement (no extra round trip):
-	// see isInternalStaffArg.
-	batch.Queue("SELECT set_config('app.is_internal', $1, true), set_config('app.is_internal_staff', $2, true)", isInternal, isInternalStaffArg(scope))
+	// see isInternalStaffArg. So does app.via_customer_portal, which hides
+	// internal work items from the customer portal (migration 100032).
+	batch.Queue("SELECT set_config('app.is_internal', $1, true), set_config('app.is_internal_staff', $2, true), set_config('app.via_customer_portal', $3, true)", isInternal, isInternalStaffArg(scope), strconv.FormatBool(scope.ViaCustomerPortal))
 	// app.audit_actor rides in the same statement (no extra round trip): see
 	// SearchScope.AuditActor.
 	batch.Queue("SELECT set_config('app.viewer_email', $1, true), set_config('app.audit_actor', $2, true)", viewerEmail, scope.auditActor())
